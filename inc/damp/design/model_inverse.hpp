@@ -57,6 +57,7 @@
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/eigen.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"

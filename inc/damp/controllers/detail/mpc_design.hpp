@@ -34,6 +34,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/decomposition.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/delay_split.hpp"
 #include "damp/systems/discretization.hpp"

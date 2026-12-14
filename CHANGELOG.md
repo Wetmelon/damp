@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
 and [known limitations](docs/known_limitations.md)).
 
+## [Unreleased]
+
+### Changed
+
+- Breaking: `matrix/matrix.hpp` is the matrix type alone, so a file that includes it and calls a solve, an eigensolver or `expm` also includes `matrix/linalg.hpp` or that function's module (`solve.hpp`, `eigen.hpp`, …); `control.hpp` includes them all. `A.inverse()` is `mat::inverse(A)` ([#443](https://github.com/Wetmelon/damp/issues/443)).
+
 ## [0.5.1] — 2026-12-13
 
 0.5.0 fixed: an LQI's or LQGI's integrators on a second predict and with several inputs on their limits, a linearization at the origin that carried a zero point, the at-rest test of a linearization and trim, and constexpr designs at about half the evaluation budget. Two changes break: a linearization without an `OperatingPoint` is about no point, and the g++ floor is 13.3.

@@ -14,6 +14,7 @@
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 
@@ -257,7 +258,7 @@ TEST_SUITE("Lead-Lag Compensator") {
 
         // DC gain of combined = lead_dc * lag_dc = 0.41421... * 10 = 4.1421...
         // Compute via state-space: -C * A^-1 * B + D
-        auto A_inv = ss.A.inverse();
+        auto A_inv = mat::inverse(ss.A);
         REQUIRE(A_inv.has_value());
         auto dc = (ss.C * (-A_inv.value()) * ss.B + ss.D);
         CHECK(dc(0, 0) == doctest::Approx(0.4142135623730950 * 10.0).epsilon(1e-10));

@@ -4,13 +4,12 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #pragma once
-// IWYU pragma: private, include "damp/matrix/matrix.hpp"
 
 /**
  * @file solve.hpp
  * @brief Linear-system solvers built on the factorizations in decomposition.hpp:
  *        triangular substitution, Cholesky/LDLᵀ/LU solves, the SPD-aware generic
- *        solve(), and the Matrix::inverse() definition.
+ *        solve(), and inverse().
  */
 
 #include "damp/backend.hpp"
@@ -451,7 +450,7 @@ constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, con
 /**
  * @brief Solve AX = B — Cholesky when Hermitian, else LU
  *
- * Primary entry for linear solves. Prefer this over Matrix::inverse when
+ * Primary entry for linear solves. Prefer this over inverse() when
  * the goal is @f$ A^{-1} B @f$ rather than the inverse matrix itself.
  *
  * Cholesky reads only the lower triangle, so its backward error includes the
@@ -483,23 +482,25 @@ constexpr damp::optional<Matrix<N, M, T>> solve(const Matrix<N, N, T>& A, const 
     return Xopt;
 }
 
-} // namespace mat
-
 /**
- * @brief Matrix inverse A⁻¹ via mat::solve(A, I)
+ * @brief Inverse A⁻¹ of a square matrix, by mat::solve(A, I)
  *
- * Use only when the inverse matrix itself is the deliverable. For
- * @f$ A^{-1} b @f$ / @f$ A^{-1} B @f$, call mat::solve directly.
+ * Solves @f$ A X = I @f$: Cholesky when A is Hermitian positive definite, else LU with partial
+ * pivoting, as solve() does. Prefer solve() (or cholesky_solve() and lu_solve()) wherever the
+ * inverse is only a step to a product, @f$ A^{-1} b @f$ or @f$ A^{-1} B @f$: a solve is cheaper
+ * and more accurate than forming the inverse and multiplying by it. Use this only when the
+ * inverse matrix itself is the deliverable.
  *
- * @return Inverse if nonsingular, damp::nullopt otherwise
+ * @param A Square matrix
+ * @return A⁻¹, or damp::nullopt if both factorizations refuse A (A singular or not finite)
  * @note Compare with MATLAB®'s inv(A).
- * @see mat::solve(), mat::cholesky_solve(), mat::lu_solve()
+ * @see solve(), cholesky_solve(), lu_solve()
  */
-template<size_t Rows, size_t Cols, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<Rows, Cols, T>> Matrix<Rows, Cols, T>::inverse() const
-    requires(Rows == Cols)
-{
-    return mat::solve(*this, Matrix<Rows, Cols, T>::identity());
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> inverse(const Matrix<N, N, T>& A) {
+    return mat::solve(A, Matrix<N, N, T>::identity());
 }
+
+} // namespace mat
 
 } // namespace damp

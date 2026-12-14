@@ -12,8 +12,10 @@
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/matrix/svd.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -318,7 +320,7 @@ TEST_SUITE("pseudo_inverse") {
     TEST_CASE("Square nonsingular: pseudoinverse equals inverse") {
         const Matrix A = {{2.0, 0.0, 1.0}, {1.0, 3.0, 2.0}, {1.0, 0.0, 4.0}};
         const auto   P = pseudo_inverse(A).value();
-        const auto   Inv = A.inverse().value();
+        const auto   Inv = mat::inverse(A).value();
         double       e = 0.0;
         for (size_t i = 0; i < 3; ++i) {
             for (size_t j = 0; j < 3; ++j) {

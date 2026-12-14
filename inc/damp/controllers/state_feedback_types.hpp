@@ -31,6 +31,7 @@
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/svd.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"

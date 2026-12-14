@@ -15,9 +15,12 @@
 #include <utility>
 
 #include "damp/estimation/kalman.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -132,7 +135,7 @@ TEST_SUITE("non-finite input to the factorizations") {
         CHECK_FALSE(mat::lu_decomposition(A).has_value());
         CHECK_FALSE(mat::lu_solve(A, b).has_value());
         CHECK_FALSE(mat::solve(A, b).has_value());
-        CHECK_FALSE(A.inverse().has_value());
+        CHECK_FALSE(mat::inverse(A).has_value());
     }
 
     TEST_CASE_TEMPLATE("triangular solves refuse a NaN or ±Inf on the diagonal", T, float, double) {

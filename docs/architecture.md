@@ -48,7 +48,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 ## Vocabulary
 
-- The matrices are `Matrix`, `ColVec`, `RowVec` and their views; `matrix.hpp` includes `block`, `colvec`, `concat`, `const_matrix`, `core`, `decomposition`, `eigen`, `functions`, `generalized_eigen`, `pattern_matrix`, `rowvec`, `solve`, `svd` and `views`, in any order.
+- The matrices are `Matrix`, `ColVec`, `RowVec` and their views. `matrix.hpp` is the type: it includes `block`, `colvec`, `concat`, `const_matrix`, `core`, `matrix_traits`, `pattern_matrix`, `rowvec` and `views`, in any order. The linear algebra is in `linalg.hpp`, which includes `matrix.hpp` and the modules `decomposition`, `eigen`, `functions`, `generalized_eigen`, `solve` and `svd`; a header includes the module it calls.
 - A plant is a `StateSpace`.
 - The geometry types are `DCM`, `Quaternion` and `Euler`: `EulerZYX` is aerospace yaw-pitch-roll, and `EulerXYZ` robotics roll-pitch-yaw.
 

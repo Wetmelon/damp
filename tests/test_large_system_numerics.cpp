@@ -11,7 +11,10 @@
 #include "damp/design/stability.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/eigen.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -260,7 +263,7 @@ TEST_SUITE("4x4 DARE and LQR") {
 
         // Verify DARE equation: P = A'PA - A'PB(R + B'PB)^{-1}B'PA + Q
         auto S = R + B.transpose() * P * B;
-        auto S_inv_opt = S.inverse();
+        auto S_inv_opt = mat::inverse(S);
         REQUIRE(S_inv_opt.has_value());
         auto K = S_inv_opt.value() * B.transpose() * P * A;
         auto P_check = Q + A.transpose() * P * A - A.transpose() * P * B * K;
@@ -367,7 +370,7 @@ TEST_SUITE("4x4 Kalman Filter Design") {
 TEST_SUITE("4x4 Matrix Inverse") {
     TEST_CASE("4x4 identity inverse") {
         auto I = Matrix<4, 4, double>::identity();
-        auto I_inv_opt = I.inverse();
+        auto I_inv_opt = mat::inverse(I);
 
         REQUIRE(I_inv_opt.has_value());
         auto I_inv = I_inv_opt.value();
@@ -388,7 +391,7 @@ TEST_SUITE("4x4 Matrix Inverse") {
             {0.0, 0.0, 0.0, 5.0}
         };
 
-        auto D_inv_opt = D.inverse();
+        auto D_inv_opt = mat::inverse(D);
         REQUIRE(D_inv_opt.has_value());
         auto D_inv = D_inv_opt.value();
 
@@ -406,7 +409,7 @@ TEST_SUITE("4x4 Matrix Inverse") {
             {13.0, 14.0, 15.0, 17.0}
         };
 
-        auto A_inv_opt = A.inverse();
+        auto A_inv_opt = mat::inverse(A);
         REQUIRE(A_inv_opt.has_value());
         const auto& A_inv = A_inv_opt.value();
 
@@ -429,7 +432,7 @@ TEST_SUITE("4x4 Matrix Inverse") {
             {9.0, 10.0, 11.0, 12.0}
         };
 
-        auto S_inv_opt = S.inverse();
+        auto S_inv_opt = mat::inverse(S);
         CHECK_FALSE(S_inv_opt.has_value());
     }
 }
@@ -627,7 +630,7 @@ TEST_SUITE("Larger Systems (5x5+)") {
             }
         }
 
-        auto A_inv_opt = A.inverse();
+        auto A_inv_opt = mat::inverse(A);
         REQUIRE(A_inv_opt.has_value());
 
         const auto& A_inv = A_inv_opt.value();

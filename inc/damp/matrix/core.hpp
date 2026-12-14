@@ -1182,21 +1182,6 @@ public:
     }
 
     /**
-     * @brief Matrix inverse A⁻¹ via mat::solve(A, I)
-     *
-     * Solves @f$ A X = I @f$ (Cholesky when Hermitian PD, else LU with partial
-     * pivoting). Prefer mat::solve / @ref mat::cholesky_solve when the
-     * inverse is only an intermediate (@f$ A^{-1} b @f$) — this method is for
-     * when the inverse matrix itself is the deliverable.
-     *
-     * @return Inverse if nonsingular, damp::nullopt if singular
-     * @note Compare with MATLAB®'s inv(A).
-     * @see mat::solve()
-     */
-    [[nodiscard]] constexpr damp::optional<Matrix> inverse() const
-        requires(Rows == Cols);
-
-    /**
      * @brief Extract a row as a 1×Cols matrix
      * @param r_idx Row index
      * @return Row vector

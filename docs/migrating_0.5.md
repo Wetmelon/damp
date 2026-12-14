@@ -155,3 +155,12 @@ The names from before 0.4's runtime contract are gone, with no aliases ([#259](h
 | `delay.get_delay_samples()` (`Delay`) | `delay.delay_samples()` |
 | `level.update(volts)`, `steer.update(adc)`, `rail.update(v_a, v_b)`, `button.update(raw, dt)` (`io::AnalogInput`, `AxisInput`, `RedundantAnalogPair`, `Button`) | `level.step(volts)`, `steer.step(adc)`, `rail.step(v_a, v_b)`, `button.step(raw, dt)` |
 | `solver.get_step_size()`, `solver.get_options()` (the host ODE solvers) | `solver.step_size()`, `solver.options()` |
+
+## 0.5.1 to 0.5.2
+
+`matrix/matrix.hpp` is the matrix type, its views and its patterns. The linear algebra is in six modules, `decomposition.hpp`, `solve.hpp`, `eigen.hpp`, `svd.hpp`, `functions.hpp` and `generalized_eigen.hpp`, and `matrix/linalg.hpp` includes them all with `matrix.hpp` ([#443](https://github.com/Wetmelon/damp/issues/443)). `control.hpp` includes `linalg.hpp`, so a file that includes `control.hpp` changes only its inverses.
+
+| 0.5.1 | 0.5.2 |
+| --- | --- |
+| `#include "damp/matrix/matrix.hpp"` alone, and a call to `mat::solve`, `mat::cholesky`, `mat::compute_eigenvalues`, `mat::svd`, `mat::expm` or another linear-algebra function | `#include "damp/matrix/linalg.hpp"`, or the module the function is in: `mat::solve` in `solve.hpp`, `mat::compute_eigenvalues` in `eigen.hpp`, and so on |
+| `A.inverse()` on a `Matrix` | `mat::inverse(A)`, in `solve.hpp`, returning the same `damp::optional`; `mat::solve(A, B)` where the inverse only multiplies B. `DCM`, `Quaternion` and `Transform4` keep their `inverse()` |

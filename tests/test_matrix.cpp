@@ -13,6 +13,7 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "fmt/core.h"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -342,20 +343,20 @@ TEST_CASE("Matrix fill, data, dims") {
     static_assert(Matrix<2, 3, double>::cols() == 3);
 }
 
-TEST_CASE("Matrix inverse() - 1x1 matrix") {
-    Matrix mat = {{2.0f}};
-    auto   inv = mat.inverse();
+TEST_CASE("mat::inverse - 1x1 matrix") {
+    Matrix A = {{2.0f}};
+    auto   inv = mat::inverse(A);
     REQUIRE(inv.has_value());
     CHECK(inv->operator()(0, 0) == doctest::Approx(0.5f)); // through √2, so not exact in general
 
-    // Test identity property: mat * inv = identity
-    auto product = mat * inv.value();
+    // Test identity property: A * inv = identity
+    auto product = A * inv.value();
     CHECK(product(0, 0) == doctest::Approx(1.0));
 }
 
-TEST_CASE("Matrix inverse() - 2x2 matrix") {
-    Matrix mat = {{4.0f, 2.0f}, {7.0f, 6.0f}};
-    auto   inv = mat.inverse();
+TEST_CASE("mat::inverse - 2x2 matrix") {
+    Matrix A = {{4.0f, 2.0f}, {7.0f, 6.0f}};
+    auto   inv = mat::inverse(A);
     REQUIRE(inv.has_value());
 
     // Expected inverse of [[4, 2], [7, 6]] is [[0.6, -0.2], [-0.7, 0.4]]
@@ -364,20 +365,20 @@ TEST_CASE("Matrix inverse() - 2x2 matrix") {
     CHECK(inv->operator()(1, 0) == doctest::Approx(-0.7));
     CHECK(inv->operator()(1, 1) == doctest::Approx(0.4));
 
-    // Test identity property: mat * inv = identity
-    auto product = mat * inv.value();
+    // Test identity property: A * inv = identity
+    auto product = A * inv.value();
     CHECK(product(0, 0) == doctest::Approx(1.0));
     CHECK(product(0, 1) == doctest::Approx(0.0));
     CHECK(product(1, 0) == doctest::Approx(0.0));
     CHECK(product(1, 1) == doctest::Approx(1.0));
 }
 
-TEST_CASE("Matrix inverse() - singular matrix returns nullopt") {
+TEST_CASE("mat::inverse - singular matrix returns nullopt") {
     Matrix singular = {
         {1.0f, 2.0f},
         {2.0f, 4.0f} // determinant = 0
     };
-    auto inv = singular.inverse();
+    auto inv = mat::inverse(singular);
     CHECK_FALSE(inv.has_value());
 }
 
@@ -408,8 +409,8 @@ TEST_CASE("Matrix-matrix multiplication - various dimensions") {
 
 TEST_CASE("Matrix operations with floating point precision") {
     // Test inverse with floating point precision
-    Matrix mat = {{1.0, 0.5}, {0.5, 1.0}};
-    auto   inv = mat.inverse();
+    Matrix A = {{1.0, 0.5}, {0.5, 1.0}};
+    auto   inv = mat::inverse(A);
     CHECK(inv.has_value());
 
     // Expected inverse of [[1, 0.5], [0.5, 1]] is [[1.333..., -0.666...], [-0.666..., 1.333...]]
@@ -419,7 +420,7 @@ TEST_CASE("Matrix operations with floating point precision") {
     CHECK(inv->operator()(1, 1) == doctest::Approx(1.333333333).epsilon(1e-6));
 
     // Test identity property
-    auto product = mat * inv.value();
+    auto product = A * inv.value();
     CHECK(product(0, 0) == doctest::Approx(1.0).epsilon(1e-12));
     CHECK(product(0, 1) == doctest::Approx(0.0).epsilon(1e-12));
     CHECK(product(1, 0) == doctest::Approx(0.0).epsilon(1e-12));
@@ -519,14 +520,14 @@ TEST_SUITE("Matrix Inversion Tests") {
 
         for (size_t i = 0; i < num_tests; ++i) {
             // Generate a random matrix
-            auto mat = make_random_matrix<N, N>(rng);
+            auto A = make_random_matrix<N, N>(rng);
 
             // Take its inverse
-            auto inv = mat.inverse();
+            auto inv = mat::inverse(A);
             REQUIRE(inv.has_value());
 
-            // Verify that mat * inv = identity
-            auto ident = mat * inv.value();
+            // Verify that A * inv = identity
+            auto ident = A * inv.value();
             for (size_t r = 0; r < N; ++r) {
                 for (size_t c = 0; c < N; ++c) {
                     if (r == c) {
@@ -750,7 +751,7 @@ TEST_CASE("Matrix inverse") {
         {1.0, 1.0},
     };
 
-    auto A_inv_opt = A.inverse();
+    auto A_inv_opt = mat::inverse(A);
     REQUIRE(A_inv_opt.has_value());
     const auto& A_inv = *A_inv_opt;
 
@@ -770,7 +771,7 @@ TEST_CASE("Matrix inverse") {
         {2.0, 4.0} // rank deficient
     };
 
-    auto singular_inv = singular.inverse();
+    auto singular_inv = mat::inverse(singular);
     CHECK(!singular_inv.has_value());
 }
 
@@ -789,7 +790,7 @@ TEST_CASE("Matrix inverse 3x3") {
         {-4.006417732725574e-02, -1.348646011238505e+00, 1.338637035691151e+00},
     };
 
-    auto actual_inv_opt = A.inverse();
+    auto actual_inv_opt = mat::inverse(A);
     REQUIRE(actual_inv_opt.has_value());
 
     Matrix<3, 3, T> actual_inv = actual_inv_opt.value();
@@ -825,7 +826,7 @@ TEST_CASE("Matrix inverse 4x4") {
         {-4.723745476684392e-01, -3.141472402757916e-01, 5.017832785754724e-01, 1.331834327233001e-01},
     };
 
-    auto actual_inv_opt = A.inverse();
+    auto actual_inv_opt = mat::inverse(A);
     REQUIRE(actual_inv_opt.has_value());
 
     Matrix<4, 4, T> actual_inv = actual_inv_opt.value();
@@ -862,7 +863,7 @@ TEST_CASE("Matrix inverse 5x5") {
         {-1.276051129676750e-01, -4.064613301355580e-02, -2.806368143768866e-01, -5.705959758948312e-01, -2.723571841992745e-01},
     };
 
-    auto actual_inv_opt = A.inverse();
+    auto actual_inv_opt = mat::inverse(A);
     REQUIRE(actual_inv_opt.has_value());
 
     Matrix<5, 5, T> actual_inv = actual_inv_opt.value();
@@ -902,7 +903,7 @@ TEST_CASE("Matrix inverse 6x6") {
         {-1.167364951804336e+01, -2.101217341412075e+01, -1.125402782479168e+01, 1.942558268741152e+01, 7.597070438874137e+00, 7.967423400536967e+00},
     };
 
-    auto actual_inv_opt = A.inverse();
+    auto actual_inv_opt = mat::inverse(A);
     REQUIRE(actual_inv_opt.has_value());
 
     Matrix<6, 6, T> actual_inv = actual_inv_opt.value();
@@ -944,7 +945,7 @@ TEST_CASE("Matrix inverse 7x7") {
         {-3.967150438433407e-02, -1.530945170711477e+00, -7.620017678490418e-02, 5.962915524434225e-01, -3.588802287843774e-01, 8.471419376657615e-01, 6.397205918165388e-01},
     };
 
-    auto actual_inv_opt = A.inverse();
+    auto actual_inv_opt = mat::inverse(A);
     REQUIRE(actual_inv_opt.has_value());
 
     Matrix<7, 7, T> actual_inv = actual_inv_opt.value();
@@ -988,7 +989,7 @@ TEST_CASE("Matrix inverse 8x8") {
         {2.249058165060260e-01, 1.532438643522488e-01, -1.938736014870986e+00, 9.179479619102422e-01, 7.450317307629486e-01, 1.565749057052497e-01, -7.528853401498666e-01, -1.999349149170280e+00},
     };
 
-    auto actual_inv_opt = A.inverse();
+    auto actual_inv_opt = mat::inverse(A);
     REQUIRE(actual_inv_opt.has_value());
 
     Matrix<8, 8, T> actual_inv = actual_inv_opt.value();
@@ -1033,7 +1034,7 @@ TEST_CASE("Matrix inverse 9x9") {
         {-8.857319326276011e-01, 4.384454293852911e-01, 2.115174119645866e-01, 6.525741674084081e-01, 7.757671890040314e-01, -4.528915057168739e-01, -3.946981929263851e-01, 2.664245051373069e-01, 7.564952431955441e-02},
     };
 
-    auto actual_inv_opt = A.inverse();
+    auto actual_inv_opt = mat::inverse(A);
     REQUIRE(actual_inv_opt.has_value());
 
     Matrix<9, 9, T> actual_inv = actual_inv_opt.value();

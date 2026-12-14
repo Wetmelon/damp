@@ -13,8 +13,10 @@
 
 #include "damp/math/complex.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/rowvec.hpp"
+#include "damp/matrix/solve.hpp"
 #include "doctest.h"
 
 using namespace damp;

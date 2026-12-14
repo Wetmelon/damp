@@ -16,7 +16,7 @@
  * @c Law<kRes, float> on a @c constexpr design, then @c step in the interrupt. Same objects in SIL.
  *
  * This umbrella is the embeddable surface:
- * - linear algebra + pluggable math backend (via matrix / math includes)
+ * - the matrix type and linear algebra (matrix.hpp, linalg.hpp) + pluggable math backend
  * - LTI systems (SS / TF / ZPK) + @c design:: synthesis (@c discretize, @c InputDelay and @c OutputDelay in N delay states)
  * - core design-is-deploy controllers and estimators (including MPC / MHE on the
  *   allocation-free QP, ESKF / attitude fusion and the strapdown INS)
@@ -45,6 +45,7 @@
 #include "damp/math/complex.hpp"    // IWYU pragma: export
 #include "damp/math/math.hpp"       // IWYU pragma: export
 #include "damp/math/split_real.hpp" // IWYU pragma: export
+#include "damp/matrix/linalg.hpp"   // IWYU pragma: export
 #include "damp/matrix/matrix.hpp"   // IWYU pragma: export
 
 // --- Runtime taxonomy (controller/estimator/source concepts) -----------------

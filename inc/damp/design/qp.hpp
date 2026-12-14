@@ -41,6 +41,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/toolbox/bounds.hpp"

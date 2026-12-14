@@ -25,6 +25,7 @@
 #include "damp/design/lyapunov.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/svd.hpp"
 #include "damp/systems/state_space.hpp"

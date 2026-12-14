@@ -11,8 +11,12 @@
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
+#include "damp/matrix/solve.hpp"
+#include "damp/matrix/svd.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -796,7 +800,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         REQUIRE(x.has_value());
         CHECK(x.value()(0, 0) == doctest::Approx(1.0f / 3.0f).epsilon(1e-5));
         CHECK(x.value()(1, 0) == doctest::Approx(1.0f / 3.0f).epsilon(1e-5));
-        const auto inv = A.inverse();
+        const auto inv = mat::inverse(A);
         REQUIRE(inv.has_value());
         CHECK(inv.value()(0, 1) == doctest::Approx(-1.0f / 6.0f * 1e-19f).epsilon(1e-5));
     }
@@ -880,7 +884,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         for (const T x : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
             const Matrix<2, 2, T> A{{T(2), x}, {T(0.1), T(3)}};
             CHECK_FALSE(is_symmetric_or_hermitian(A));
-            CHECK_FALSE(A.inverse().has_value());
+            CHECK_FALSE(mat::inverse(A).has_value());
             CHECK_FALSE(solve(A, Matrix<2, 2, T>::identity()).has_value());
             CHECK_FALSE(mat::pow(A, -1).has_value());
             // An infinite pivot read as roundoff of its infinite magnitude, and LU zeroed it.
@@ -891,7 +895,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         using C = complex<T>;
         const Matrix<2, 2, C> Ac{{C{T(2), T(0)}, C{runtime_nan<T>(), T(0)}}, {C{T(0.1), T(0)}, C{T(3), T(0)}}};
         CHECK_FALSE(is_symmetric_or_hermitian(Ac));
-        CHECK_FALSE(Ac.inverse().has_value());
+        CHECK_FALSE(mat::inverse(Ac).has_value());
     }
 
     TEST_CASE("lu_decomposition refuses a column whose skipped entry still carries digits; solve falls back to Cholesky") {
