@@ -35,7 +35,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/state_feedback_design.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/controllers/lqg.hpp"                    // IWYU pragma: export
 #include "damp/controllers/lqgi.hpp"                   // IWYU pragma: export
 #include "damp/controllers/lqi.hpp"                    // IWYU pragma: export

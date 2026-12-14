@@ -28,7 +28,6 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
-#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export
 #include "damp/systems/state_space.hpp"

@@ -15,11 +15,9 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/lq_cost.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/detail/sampled_model.hpp"
-#include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/poles.hpp"
 #include "damp/design/status.hpp"

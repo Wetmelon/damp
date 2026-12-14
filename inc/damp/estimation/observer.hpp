@@ -33,11 +33,11 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp" // Domain, delays_of, check_delays
-#include "damp/controllers/law.hpp"               // IWYU pragma: export
+#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/poles.hpp" // detail::pole_scalar, detail::pole_list
 #include "damp/estimation/detail/placed_filter.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp" // IWYU pragma: export
