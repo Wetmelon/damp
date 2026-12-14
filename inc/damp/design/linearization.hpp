@@ -41,6 +41,7 @@
 #include "damp/concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
@@ -122,7 +123,7 @@ struct RestTolerance {
     /** @brief The same tolerances in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr RestTolerance<NX, NY, U> as() const {
-        return RestTolerance<NX, NY, U>{drift.template as<U>(), output.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -405,20 +406,8 @@ struct [[nodiscard]] LinearizationResult {
 
     /** @brief The same linearization in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr auto as() const {
-        using Out = LinearizationResult<NX, NU, NY, U, OP>;
-        return Out{
-            A.template as<U>(),
-            B.template as<U>(),
-            C.template as<U>(),
-            D.template as<U>(),
-            operating_point.template as<U>(),
-            drift.template as<U>(),
-            static_cast<U>(epsilon),
-            rest_tolerance.template as<U>(),
-            success,
-            status
-        };
+    [[nodiscard]] constexpr LinearizationResult<NX, NU, NY, U, OP> as() const {
+        return detail::convert<T, U>(*this);
     }
 
     /**

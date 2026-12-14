@@ -43,6 +43,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/lyapunov.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
@@ -88,13 +89,7 @@ struct [[nodiscard]] BalancedRealizationResult {
     /** @brief The same realization in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr BalancedRealizationResult<NX, NU, NY, U, NW, NV> as() const {
-        return BalancedRealizationResult<NX, NU, NY, U, NW, NV>{
-            balanced.template as<U>(),
-            sigma.template as<U>(),
-            transform.template as<U>(),
-            success,
-            status
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -120,13 +115,7 @@ struct [[nodiscard]] BalancedReductionResult {
     /** @brief The same reduced model in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr BalancedReductionResult<NR, NU, NY, U, NW, NV> as() const {
-        return BalancedReductionResult<NR, NU, NY, U, NW, NV>{
-            reduced.template as<U>(),
-            sigma_kept.template as<U>(),
-            static_cast<U>(error_bound),
-            success,
-            status
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

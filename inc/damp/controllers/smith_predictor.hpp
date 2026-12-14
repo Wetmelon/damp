@@ -77,6 +77,7 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/filters/detail/ring.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/discretization.hpp"
@@ -127,20 +128,7 @@ struct [[nodiscard]] SmithPredictorResult {
      */
     template<typename U>
     [[nodiscard]] constexpr SmithPredictorResult<U, N> as() const {
-        return SmithPredictorResult<U, N>{
-            .pid = pid.template as<U>(),
-            .a = static_cast<U>(a),
-            .b = static_cast<U>(b),
-            .b_fresh = static_cast<U>(b_fresh),
-            .b_stale = static_cast<U>(b_stale),
-            .delay_samples = delay_samples,
-            .Ts = static_cast<U>(Ts),
-            .K = static_cast<U>(K),
-            .tau = static_cast<U>(tau),
-            .delay = static_cast<U>(delay),
-            .success = success,
-            .status = status,
-        };
+        return detail::convert<T, U>(*this);
     }
 
     /**

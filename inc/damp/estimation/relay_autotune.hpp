@@ -89,6 +89,7 @@
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export
@@ -126,7 +127,7 @@ struct RelayTestSpec {
     /** @brief The same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr RelayTestSpec<U> as() const {
-        return RelayTestSpec<U>{static_cast<U>(amplitude), static_cast<U>(hysteresis), static_cast<U>(amplitude_neg)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -147,6 +148,12 @@ struct LimitCycle {
     size_t warmup{2};                              ///< The half-periods discarded as transient; default 2
     size_t measure{6};                             ///< The half-periods averaged for Tᵤ, ≥ 2, rounded up to an even count; default 6
     T      period_tolerance{static_cast<T>(0.05)}; ///< The full periods' spread (max − min)/mean at which the cycle counts as settled, > 0; default 0.05
+
+    /** @brief The same option in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr LimitCycle<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -175,7 +182,7 @@ struct RelayLimits {
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr RelayLimits<U> as() const {
-        return {input.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -199,16 +206,7 @@ struct [[nodiscard]] RelayTestResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr RelayTestResult<U> as() const {
-        return RelayTestResult<U>{
-            relay.template as<U>(),
-            operating_point.template as<U>(),
-            LimitCycle<U>{cycle.warmup, cycle.measure, static_cast<U>(cycle.period_tolerance)},
-            static_cast<U>(timeout),
-            limits.template as<U>(),
-            static_cast<U>(Ts),
-            success,
-            status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -37,11 +38,7 @@ struct Tone {
      */
     template<typename U>
     [[nodiscard]] constexpr Tone<U> as() const {
-        return Tone<U>{
-            static_cast<U>(amplitude),
-            static_cast<U>(freq_hz),
-            static_cast<U>(phase_rad),
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -88,6 +85,12 @@ struct MultiSineConfig {
         }
         return has_energy;
     }
+
+    /** @brief The same configuration in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr MultiSineConfig<NTones, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -116,11 +119,7 @@ struct [[nodiscard]] MultiSineResult {
      */
     template<typename U>
     [[nodiscard]] constexpr MultiSineResult<NTones, U> as() const {
-        MultiSineConfig<NTones, U> cfg_u{};
-        for (size_t i = 0; i < NTones; ++i) {
-            cfg_u.tones[i] = config.tones[i].template as<U>();
-        }
-        return MultiSineResult<NTones, U>{cfg_u, success, static_cast<U>(Ts), status};
+        return detail::convert<T, U>(*this);
     }
 };
 

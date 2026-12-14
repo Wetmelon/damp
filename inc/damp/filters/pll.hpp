@@ -22,6 +22,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/filters/sogi.hpp"
@@ -58,7 +59,7 @@ struct PLLSpec {
     /** @brief The same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PLLSpec<U> as() const {
-        return PLLSpec<U>{static_cast<U>(bandwidth), static_cast<U>(damping)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -94,7 +95,7 @@ struct [[nodiscard]] PLLResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PLLResult<U> as() const {
-        return PLLResult<U>{gains.template as<U>(), static_cast<U>(nominal_frequency), static_cast<U>(Ts), loop_filter.template as<U>(), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

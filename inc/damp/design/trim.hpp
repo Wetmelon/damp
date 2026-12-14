@@ -26,6 +26,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp" // IWYU pragma: export (TrackedOutputs)
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -144,7 +145,7 @@ struct [[nodiscard]] TrimResult {
     /** @brief The same result in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr TrimResult<NX, NU, NY, U> as() const {
-        return TrimResult<NX, NU, NY, U>{operating_point.template as<U>(), iterations, success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

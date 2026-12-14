@@ -26,6 +26,7 @@
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -58,7 +59,7 @@ struct ADRCGains {
     /** @brief The same gains in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ADRCGains<U> as() const {
-        return ADRCGains<U>{static_cast<U>(wc), static_cast<U>(wo), static_cast<U>(b0)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -78,7 +79,7 @@ struct ADRCLimits {
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ADRCLimits<U> as() const {
-        return ADRCLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -121,19 +122,7 @@ struct [[nodiscard]] ADRCResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ADRCResult<NX, U> as() const {
-        return ADRCResult<NX, U>{
-            .gains = gains.template as<U>(),
-            .beta = beta.template as<U>(),
-            .Kp = static_cast<U>(Kp),
-            .Kd = static_cast<U>(Kd),
-            .Phi = Phi.template as<U>(),
-            .Gamma = ColVec<NX + 1, U>(Gamma.template as<U>()),
-            .L = ColVec<NX + 1, U>(L.template as<U>()),
-            .limits = limits.template as<U>(),
-            .Ts = static_cast<U>(Ts),
-            .success = success,
-            .status = status,
-        };
+        return detail::convert<T, U>(*this);
     }
 
     /** @brief The observer this law ticks: @ref design::eso of the same ω_o, b₀ and T_s. */

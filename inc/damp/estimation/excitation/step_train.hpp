@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -49,6 +50,12 @@ struct StepTrainConfig {
         }
         return true;
     }
+
+    /** @brief The same configuration in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr StepTrainConfig<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -76,16 +83,7 @@ struct [[nodiscard]] StepTrainResult {
      */
     template<typename U>
     [[nodiscard]] constexpr StepTrainResult<U> as() const {
-        return StepTrainResult<U>{
-            StepTrainConfig<U>{
-                static_cast<U>(config.amplitude),
-                static_cast<U>(config.hold_s),
-                config.cycles,
-            },
-            success,
-            static_cast<U>(Ts),
-            status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

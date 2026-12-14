@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/filters/iir_design.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/discretization.hpp"
@@ -63,16 +64,7 @@ struct [[nodiscard]] LowPassResult {
 
     template<typename U>
     [[nodiscard]] constexpr LowPassResult<N, U> as() const {
-        LowPassResult<N, U> out{};
-        for (size_t i = 0; i <= N; ++i) {
-            out.b[i] = static_cast<U>(b[i]);
-        }
-        for (size_t i = 0; i < N; ++i) {
-            out.a[i] = static_cast<U>(a[i]);
-        }
-        out.success = success;
-        out.status = status;
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

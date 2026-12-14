@@ -64,6 +64,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/trajectory/trajectory_types.hpp"
 
@@ -87,7 +88,7 @@ struct ServoCommand {
     /** @brief Precision rebind. */
     template<typename U>
     [[nodiscard]] constexpr ServoCommand<U> as() const {
-        return ServoCommand<U>{static_cast<U>(position), static_cast<U>(velocity), static_cast<U>(torque)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -132,7 +133,7 @@ struct ServoAxis {
     /** @brief Precision rebind. */
     template<typename U>
     [[nodiscard]] constexpr ServoAxis<U> as() const {
-        return ServoAxis<U>{static_cast<U>(turns_per_unit), static_cast<U>(position_offset)};
+        return detail::convert<T, U>(*this);
     }
 };
 

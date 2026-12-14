@@ -28,6 +28,7 @@
 #include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -63,6 +64,7 @@ struct DOBSpec {
     /** @brief The same tuning in another scalar: a leak time left unbounded stays unbounded. */
     template<typename U>
     [[nodiscard]] constexpr DOBSpec<U> as() const {
+        static_assert(detail::member_count<DOBSpec> == 2, "DOBSpec: a member added here needs a line in as<U>()");
         const auto leak_u = Bounds<1, T>{.lower = ColVec<1, T>{T{0}}, .upper = ColVec<1, T>{leak_time}}.template as<U>().upper(0); // Bounds::as reads max()/4 and above as unbounded
         return DOBSpec<U>{static_cast<U>(bandwidth), leak_u};
     }
@@ -94,7 +96,7 @@ struct DOBLimits {
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr DOBLimits<U> as() const {
-        return {disturbance.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -120,17 +122,7 @@ struct [[nodiscard]] DOBResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr DOBResult<U> as() const {
-        return DOBResult<U>{
-            gains.template as<U>(),
-            static_cast<U>(innovation_weight),
-            static_cast<U>(leak),
-            static_cast<U>(Ts),
-            static_cast<U>(deadband),
-            limits.template as<U>(),
-            static_cast<U>(steady_state_gain),
-            success,
-            status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -375,32 +367,7 @@ struct [[nodiscard]] ClassicalDobResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ClassicalDobResult<NBn, NAn, NQn, NQd, damp::remove_const_t<U>> as() const {
-        ClassicalDobResult<NBn, NAn, NQn, NQd, damp::remove_const_t<U>> out{};
-        using O = damp::remove_const_t<U>;
-        for (size_t i = 0; i < NFyNum; ++i) {
-            out.fy_num[i] = static_cast<O>(fy_num[i]);
-        }
-        for (size_t i = 0; i < NFyDen; ++i) {
-            out.fy_den[i] = static_cast<O>(fy_den[i]);
-        }
-        for (size_t i = 0; i < NQn; ++i) {
-            out.fu_num[i] = static_cast<O>(fu_num[i]);
-        }
-        for (size_t i = 0; i < NQd; ++i) {
-            out.fu_den[i] = static_cast<O>(fu_den[i]);
-        }
-        for (size_t i = 0; i < NBn; ++i) {
-            out.pn_num[i] = static_cast<O>(pn_num[i]);
-        }
-        for (size_t i = 0; i < NAn; ++i) {
-            out.pn_den[i] = static_cast<O>(pn_den[i]);
-        }
-        out.q_step = static_cast<O>(q_step);
-        out.Ts = static_cast<O>(Ts);
-        out.limits = limits.template as<O>();
-        out.success = success;
-        out.status = status;
-        return out;
+        return detail::convert<T, U>(*this);
     }
 
     /**

@@ -52,6 +52,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/eigen.hpp"
@@ -97,17 +98,7 @@ struct [[nodiscard]] PolyRootsResult {
 
     template<typename U>
     [[nodiscard]] constexpr PolyRootsResult<N, U> as() const {
-        PolyRootsResult<N, U> out{};
-        out.success = success;
-        if constexpr (N > 1) {
-            for (size_t i = 0; i < N - 1; ++i) {
-                out.roots[i] = damp::complex<U>{
-                    static_cast<U>(roots[i].real()),
-                    static_cast<U>(roots[i].imag())
-                };
-            }
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -204,15 +195,7 @@ struct ZPK {
 
     template<typename U>
     [[nodiscard]] constexpr ZPK<Nz, Np, U> as() const {
-        ZPK<Nz, Np, U> result{};
-        for (size_t i = 0; i < Nz; ++i) {
-            result.zeros[i] = damp::complex<U>{static_cast<U>(zeros[i].real()), static_cast<U>(zeros[i].imag())};
-        }
-        for (size_t j = 0; j < Np; ++j) {
-            result.poles[j] = damp::complex<U>{static_cast<U>(poles[j].real()), static_cast<U>(poles[j].imag())};
-        }
-        result.gain = static_cast<U>(gain);
-        return result;
+        return detail::convert<T, U>(*this);
     }
 
     /**
@@ -433,7 +416,7 @@ struct [[nodiscard]] ZPKResult {
 
     template<typename U>
     [[nodiscard]] constexpr ZPKResult<Nz, Np, U> as() const {
-        return ZPKResult<Nz, Np, U>{zpk.template as<U>(), success};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -672,15 +655,7 @@ struct [[nodiscard]] StateSpaceZPKResult {
 
     template<typename U>
     [[nodiscard]] constexpr StateSpaceZPKResult<NX, U> as() const {
-        StateSpaceZPKResult<NX, U> o{};
-        o.n_zeros = n_zeros;
-        o.gain = static_cast<U>(gain);
-        o.success = success;
-        for (size_t i = 0; i < NX; ++i) {
-            o.poles[i] = damp::complex<U>{static_cast<U>(poles[i].real()), static_cast<U>(poles[i].imag())};
-            o.zeros[i] = damp::complex<U>{static_cast<U>(zeros[i].real()), static_cast<U>(zeros[i].imag())};
-        }
-        return o;
+        return detail::convert<T, U>(*this);
     }
 
     /**

@@ -50,6 +50,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/qp.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -94,12 +95,7 @@ struct [[nodiscard]] CommandProjectionResult {
 
     template<typename U>
     [[nodiscard]] constexpr CommandProjectionResult<NU, U> as() const {
-        return CommandProjectionResult<NU, U>{
-            u.template as<U>(),
-            success,
-            modified,
-            status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

@@ -62,6 +62,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -167,15 +168,7 @@ struct StateSpace {
 
     template<typename U>
     [[nodiscard]] constexpr StateSpace<NX, NU, NY, U, NW, NV> as() const {
-        return StateSpace<NX, NU, NY, U, NW, NV>{
-            A.template as<U>(),
-            B.template as<U>(),
-            C.template as<U>(),
-            D.template as<U>(),
-            G.template as<U>(),
-            H.template as<U>(),
-            static_cast<U>(Ts)
-        };
+        return detail::convert<T, U>(*this);
     }
 
     /**

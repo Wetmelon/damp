@@ -58,6 +58,7 @@
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -83,7 +84,7 @@ struct LeadLagGains {
     /** @brief The same section in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr LeadLagGains<U> as() const {
-        return LeadLagGains<U>{static_cast<U>(K), static_cast<U>(z), static_cast<U>(p)};
+        return detail::convert<T, U>(*this);
     }
 
     /** @brief Continuous-time transfer function C(s) = K(s + z)/(s + p): num = {K, K·z}, den = {1, p}. */
@@ -145,7 +146,7 @@ struct LeadLagLimits {
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr LeadLagLimits<U> as() const {
-        return LeadLagLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -177,11 +178,7 @@ struct [[nodiscard]] LeadLagResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr LeadLagResult<U, NS> as() const {
-        LeadLagResult<U, NS> out{.limits = limits.template as<U>(), .Ts = static_cast<U>(Ts), .success = success, .status = status};
-        for (size_t i = 0; i < NS; ++i) {
-            out.gains[i] = gains[i].template as<U>();
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 
     /** @brief Continuous-time transfer function Π K_i(s + z_i)/(s + p_i), highest power of s first. */

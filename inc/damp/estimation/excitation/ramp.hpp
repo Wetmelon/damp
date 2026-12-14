@@ -14,6 +14,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -50,6 +51,12 @@ struct RampConfig {
         }
         return true;
     }
+
+    /** @brief The same configuration in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr RampConfig<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -77,16 +84,7 @@ struct [[nodiscard]] RampResult {
      */
     template<typename U>
     [[nodiscard]] constexpr RampResult<U> as() const {
-        return RampResult<U>{
-            RampConfig<U>{
-                static_cast<U>(config.target),
-                static_cast<U>(config.rate),
-                static_cast<U>(config.hold_at_end_s),
-            },
-            success,
-            static_cast<U>(Ts),
-            status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

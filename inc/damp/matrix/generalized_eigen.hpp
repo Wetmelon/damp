@@ -39,6 +39,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/core.hpp"
@@ -69,13 +70,7 @@ struct [[nodiscard]] GeneralizedEigenResult {
     /** @brief The same eigenvalues in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr GeneralizedEigenResult<N, U> as() const {
-        GeneralizedEigenResult<N, U> out{};
-        for (size_t i = 0; i < N; ++i) {
-            out.values[i] = damp::complex<U>{static_cast<U>(values[i].real()), static_cast<U>(values[i].imag())};
-        }
-        out.n_finite = n_finite;
-        out.success = success;
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

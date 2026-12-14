@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -117,6 +118,12 @@ struct PRBSConfig {
         }
         return true;
     }
+
+    /** @brief The same configuration in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr PRBSConfig<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -146,18 +153,7 @@ struct [[nodiscard]] PRBSResult {
      */
     template<typename U>
     [[nodiscard]] constexpr PRBSResult<U> as() const {
-        return PRBSResult<U>{
-            PRBSConfig<U>{
-                static_cast<U>(config.amplitude),
-                config.lfsr_order,
-                static_cast<U>(config.clock_period_s),
-                config.seed,
-            },
-            period_bits,
-            success,
-            static_cast<U>(Ts),
-            status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

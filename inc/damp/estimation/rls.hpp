@@ -39,6 +39,7 @@
 #include "damp/design/input_limits.hpp" // box_of
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
@@ -67,6 +68,7 @@ struct RlsGains {
     /** @brief The same gains in another scalar: an unbounded memory stays unbounded. */
     template<typename U>
     [[nodiscard]] constexpr RlsGains<U> as() const {
+        static_assert(detail::member_count<RlsGains> == 2, "RlsGains: a member added here needs a line in as<U>()");
         const auto memory_u = Bounds<1, T>{.lower = ColVec<1, T>{T{0}}, .upper = ColVec<1, T>{memory}}.template as<U>().upper(0); // Bounds::as reads max()/4 and above as unbounded
         return RlsGains<U>{memory_u, static_cast<U>(p0)};
     }
@@ -106,7 +108,7 @@ struct RlsLimits {
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr RlsLimits<NP, U> as() const {
-        return {parameters.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -193,6 +195,7 @@ struct [[nodiscard]] RlsResult {
      */
     template<typename U>
     [[nodiscard]] constexpr RlsResult<NP, damp::remove_const_t<U>> as() const {
+        static_assert(detail::member_count<RlsResult> == 7, "RlsResult: a member added here needs a line in as<U>()");
         using out_t = damp::remove_const_t<U>;
         using out_scalar = scalar_type_t<out_t>;
         RlsResult<NP, out_t> out{

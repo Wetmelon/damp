@@ -18,6 +18,7 @@
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -53,7 +54,7 @@ struct SMCGains {
     /** @brief The same gains in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SMCGains<U> as() const {
-        return SMCGains<U>{static_cast<U>(lambda), static_cast<U>(k), static_cast<U>(b0), static_cast<U>(phi)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -73,7 +74,7 @@ struct SMCLimits {
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SMCLimits<U> as() const {
-        return SMCLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -101,7 +102,7 @@ struct [[nodiscard]] SMCResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SMCResult<U> as() const {
-        return SMCResult<U>{gains.template as<U>(), limits.template as<U>(), static_cast<U>(Ts), success, status};
+        return detail::convert<T, U>(*this);
     }
 
     /**

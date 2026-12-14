@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp::design {
@@ -53,7 +54,7 @@ struct LQRCost {
     /** @brief The cost in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr LQRCost<NX, NU, U> as() const {
-        return LQRCost<NX, NU, U>{.Q = Q.template as<U>(), .R = R.template as<U>(), .N = N.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 

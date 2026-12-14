@@ -25,6 +25,7 @@
  * @see damp/math/geometry.hpp for Quaternion / DCM / Euler / Transform4.
  */
 
+#include "damp/detail/convert.hpp"
 #include "damp/math/geometry.hpp" // Quaternion, Vec3, Transform4
 #include "damp/matrix/colvec.hpp"
 
@@ -105,6 +106,7 @@ struct Pose {
      */
     template<typename U>
     [[nodiscard]] constexpr Pose<U> as() const {
+        static_assert(detail::member_count<Pose> == 2, "Pose: a member added here needs a line in as<U>()");
         return {
             .orientation = Quaternion<U>{
                 static_cast<U>(orientation.w()),

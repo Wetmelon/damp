@@ -14,6 +14,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/model_result.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -43,7 +44,7 @@ struct [[nodiscard]] FirstOrderCoeffs {
      */
     template<typename U>
     [[nodiscard]] constexpr FirstOrderCoeffs<U> as() const {
-        return {static_cast<U>(b0), static_cast<U>(b1), static_cast<U>(a1), success, status};
+        return detail::convert<T, U>(*this);
     }
 
     /**
@@ -84,7 +85,7 @@ struct [[nodiscard]] SecondOrderCoeffs {
      */
     template<typename U>
     [[nodiscard]] constexpr SecondOrderCoeffs<U> as() const {
-        return {static_cast<U>(b0), static_cast<U>(b1), static_cast<U>(b2), static_cast<U>(a1), static_cast<U>(a2), success, status};
+        return detail::convert<T, U>(*this);
     }
 
     /**

@@ -20,6 +20,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
@@ -51,7 +52,7 @@ struct [[nodiscard]] ThermistorResult {
     /** @brief Re-cast the coefficients to a different scalar type. */
     template<typename U>
     [[nodiscard]] constexpr ThermistorResult<U> as() const {
-        return ThermistorResult<U>{static_cast<U>(a), static_cast<U>(b), static_cast<U>(c), success};
+        return detail::convert<T, U>(*this);
     }
 };
 

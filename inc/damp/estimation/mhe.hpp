@@ -112,6 +112,7 @@
 #include "damp/design/qp.hpp"           // IWYU pragma: export
 #include "damp/design/state_limits.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // IWYU pragma: export
@@ -201,7 +202,7 @@ struct MHELimits {
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr MHELimits<NXC, U, ND> as() const {
-        return {state.template as<U>(), disturbance.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -309,6 +310,7 @@ struct [[nodiscard]] MHEResult {
     /** @brief The design in another scalar; refused (singular) when H does not factor in it. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
+        static_assert(detail::member_count<MHEResult> == 26, "MHEResult: a member added here needs a line in as<U>()");
         as_t<U> out{
             .H = H.template as<U>(),
             .A_con = A_con.template as<U>(),

@@ -20,6 +20,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/encoder/tracker.hpp" // EncoderTracker
 #include "damp/math/math.hpp"       // damp::abs, damp::isfinite
 #include "damp/math/split_real.hpp" // SplitReal
@@ -63,7 +64,7 @@ struct EncoderGateConfig {
 
     template<typename U>
     [[nodiscard]] constexpr EncoderGateConfig<U> as() const {
-        return {static_cast<U>(tolerance), static_cast<U>(max_accel), static_cast<U>(stale_time), resync_count};
+        return detail::convert<T, U>(*this);
     }
 };
 

@@ -27,6 +27,7 @@
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
@@ -50,6 +51,7 @@ struct NoEstimator {
     /** @brief Any scalar: still nothing. */
     template<typename U>
     [[nodiscard]] constexpr NoEstimator as() const {
+        static_assert(detail::member_count<NoEstimator> == 0, "NoEstimator: a member added here needs a line in as<U>()");
         return {};
     }
 };
@@ -485,7 +487,7 @@ struct IntegralDesign {
     /** @brief The same integral action in the scalar U. */
     template<typename U>
     [[nodiscard]] constexpr IntegralDesign<NI, NX, NU, NY, U> as() const {
-        return {Ci.template as<U>(), Ci_x.template as<U>(), Ci_u.template as<U>(), static_cast<U>(step), unwind.template as<U>(), unseen.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -587,27 +589,8 @@ struct [[nodiscard]] StateFeedbackResult {
 
     /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
-    [[nodiscard]] constexpr auto as() const {
-        using Out = StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO, NYP>;
-        Out out{K.template as<U>(), S.template as<U>(), array_as<damp::complex<U>>(e), success, status, static_cast<U>(Ts), observer.template as<U>()};
-        if constexpr (NI > 0) {
-            out.integral = integral.template as<U>();
-            out.tracking_time = static_cast<U>(tracking_time);
-        }
-        if constexpr (kTarget) {
-            out.target = target.template as<U>();
-        }
-        if constexpr (HO) {
-            out.fade_time = static_cast<U>(fade_time);
-        }
-        if constexpr (kPoint) {
-            out.operating_point = operating_point.template as<U>();
-        }
-        if constexpr (kPointReference) {
-            out.reference_map = reference_map.template as<U>();
-        }
-        out.limits = limits.template as<U>();
-        return out;
+    [[nodiscard]] constexpr StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO, NYP> as() const {
+        return detail::convert<T, U>(*this);
     }
 
     /**

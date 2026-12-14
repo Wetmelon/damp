@@ -22,6 +22,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/qp.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
@@ -48,6 +49,7 @@ struct [[nodiscard]] InvariantSetResult {
 
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
+        static_assert(detail::member_count<InvariantSetResult> == 5, "InvariantSetResult: a member added here needs a line in as<U>()");
         return InvariantSetResult<NT_max, NX, NG, U, K_max>{
             G.template as<U>(),
             detail::convert_bounds<U>(h),

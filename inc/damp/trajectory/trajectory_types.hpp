@@ -27,6 +27,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -157,12 +158,7 @@ struct Jet {
 
     template<typename U>
     [[nodiscard]] constexpr Jet<N, damp::remove_const_t<U>> as() const {
-        using O = damp::remove_const_t<U>;
-        Jet<N, O> out{};
-        for (size_t i = 0; i < N; ++i) {
-            out.d[i] = static_cast<O>(d[i]);
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

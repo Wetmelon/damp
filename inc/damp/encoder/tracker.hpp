@@ -21,6 +21,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
@@ -45,7 +46,7 @@ struct EncoderTrackerSpec {
     /** @brief The same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr EncoderTrackerSpec<U> as() const {
-        return EncoderTrackerSpec<U>{static_cast<U>(bandwidth)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -83,7 +84,7 @@ struct [[nodiscard]] EncoderTrackerResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr EncoderTrackerResult<U> as() const {
-        return EncoderTrackerResult<U>{gains.template as<U>(), static_cast<U>(kp), static_cast<U>(ki), static_cast<U>(Ts), x0.template as<U>(), interpolate_position, success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

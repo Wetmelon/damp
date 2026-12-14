@@ -33,6 +33,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
@@ -100,18 +101,8 @@ struct [[nodiscard]] ESOResult {
     }
 
     template<typename U>
-    [[nodiscard]] constexpr auto as() const {
-        return ESOResult<NX, U>{
-            static_cast<U>(wo),
-            static_cast<U>(b0),
-            beta.template as<U>(),
-            Phi.template as<U>(),
-            Gamma.template as<U>(),
-            L.template as<U>(),
-            success,
-            status,
-            static_cast<U>(Ts),
-        };
+    [[nodiscard]] constexpr ESOResult<NX, U> as() const {
+        return detail::convert<T, U>(*this);
     }
 };
 
