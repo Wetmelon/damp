@@ -748,7 +748,7 @@ private:
         if constexpr (!Store::constant) {
             const StateSpace<NX, NU, NY, T> model = plant_of(sys);
             const Matrix<NX, NY, T>         gain = M.template as<T>();
-            if constexpr (detail::is_masked_matrix<typename Store::Gain>) {
+            if constexpr (detail::is_pattern_matrix<typename Store::Gain>) {
                 const bool fits = model_admits(model) && Store::Gain::fits(gain);
                 if (valid_ && !fits && damp::is_constant_evaluated()) {
                     detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a matrix the Law's store has no place for
@@ -910,12 +910,12 @@ struct ObserverMatrices {
             return design;
         }
     }(); ///< The observer's half of it
-    static constexpr auto kA = filter.sys.A;                          ///< A
-    static constexpr auto kB = filter.sys.B;                          ///< B
-    static constexpr auto kC = filter.sys.C;                          ///< C
-    static constexpr auto kD = filter.sys.D;                          ///< D
-    static constexpr auto kM = filter.M;                              ///< M
-    static constexpr bool feedthrough = nonzero_mask<kD>.count() > 0; ///< D has a nonzero: the observer holds the input for it
+    static constexpr auto kA = filter.sys.A;                                   ///< A
+    static constexpr auto kB = filter.sys.B;                                   ///< B
+    static constexpr auto kC = filter.sys.C;                                   ///< C
+    static constexpr auto kD = filter.sys.D;                                   ///< D
+    static constexpr auto kM = filter.M;                                       ///< M
+    static constexpr bool feedthrough = nonzero_pattern<kD>.value_count() > 0; ///< D has a nonzero: the observer holds the input for it
     static constexpr bool disturbance_limited = [] {
         if constexpr (requires { design.limits.disturbance; }) {
             return bounds_anything(design.limits.disturbance);

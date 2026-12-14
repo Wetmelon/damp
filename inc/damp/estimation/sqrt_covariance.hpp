@@ -430,8 +430,8 @@ inline constexpr auto nonzero_columns_from = [] {
 }();
 
 /** @brief Row @p R of @p F times column @p J of the lower-triangular `S`: a term for each nonzero of the row at or below the diagonal of that column, and nothing else. */
-template<size_t R, size_t J, const auto& P, size_t N, typename T, size_t... I>
-[[nodiscard]] constexpr T pattern_row_times_factor_column(const PatternMatrix<P, T>& F, const Matrix<N, N, T>& S, damp::index_sequence<I...> /*nonzeros*/) {
+template<size_t R, size_t J, const auto& P, typename V, size_t N, typename T, size_t... I>
+[[nodiscard]] constexpr T pattern_row_times_factor_column(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S, damp::index_sequence<I...> /*nonzeros*/) {
     if constexpr (sizeof...(I) == 0) {
         static_cast<void>(F);
         static_cast<void>(S);
@@ -442,8 +442,8 @@ template<size_t R, size_t J, const auto& P, size_t N, typename T, size_t... I>
 }
 
 /** @brief Row @p R of @p F times column @p J of the lower-triangular @p S, over the row's nonzeros at or below the diagonal. */
-template<size_t R, size_t J, const auto& P, size_t N, typename T>
-[[nodiscard]] constexpr T pattern_row_times_factor_column(const PatternMatrix<P, T>& F, const Matrix<N, N, T>& S) {
+template<size_t R, size_t J, const auto& P, typename V, size_t N, typename T>
+[[nodiscard]] constexpr T pattern_row_times_factor_column(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
     return pattern_row_times_factor_column<R, J>(F, S, damp::make_index_sequence<nonzero_columns_from<P, R, J>.n>{});
 }
 
@@ -451,8 +451,8 @@ template<size_t R, size_t J, const auto& P, size_t N, typename T>
 // data, not in lambdas (pattern_matrix.hpp): none reads a closure's captures through a pointer.
 
 /** @brief Column @p J of A S into S, its rows `I`: the column computed whole first, since every row reads it. */
-template<size_t J, const auto& P, size_t N, typename T, size_t... I>
-constexpr void times_factor_column_in_place(const PatternMatrix<P, T>& A, Matrix<N, N, T>& S, damp::index_sequence<I...> /*rows*/) {
+template<size_t J, const auto& P, typename V, size_t N, typename T, size_t... I>
+constexpr void times_factor_column_in_place(const PatternMatrix<P, T, V>& A, Matrix<N, N, T>& S, damp::index_sequence<I...> /*rows*/) {
     T column[N]; // written before it is read
     ((column[I] = pattern_row_times_factor_column<I, J>(A, S)), ...);
     for (size_t i = 0; i < N; ++i) {
@@ -461,20 +461,20 @@ constexpr void times_factor_column_in_place(const PatternMatrix<P, T>& A, Matrix
 }
 
 /** @brief Columns @p J of A S into S. */
-template<const auto& P, size_t N, typename T, size_t... J>
-constexpr void times_factor_columns_in_place(const PatternMatrix<P, T>& A, Matrix<N, N, T>& S, damp::index_sequence<J...> /*columns*/) {
+template<const auto& P, typename V, size_t N, typename T, size_t... J>
+constexpr void times_factor_columns_in_place(const PatternMatrix<P, T, V>& A, Matrix<N, N, T>& S, damp::index_sequence<J...> /*columns*/) {
     (times_factor_column_in_place<J>(A, S, damp::make_index_sequence<N>{}), ...);
 }
 
 /** @brief Row @p M of C S into @p CS, its entries @p K. */
-template<size_t M, const auto& P, size_t NX, size_t NY, typename T, size_t... K>
-constexpr void reading_row_times_factor(const PatternMatrix<P, T>& C, const Matrix<NX, NX, T>& S, Matrix<NY, NX, T>& CS, damp::index_sequence<K...> /*columns*/) {
+template<size_t M, const auto& P, typename V, size_t NX, size_t NY, typename T, size_t... K>
+constexpr void reading_row_times_factor(const PatternMatrix<P, T, V>& C, const Matrix<NX, NX, T>& S, Matrix<NY, NX, T>& CS, damp::index_sequence<K...> /*columns*/) {
     ((CS(M, K) = pattern_row_times_factor_column<M, K>(C, S)), ...);
 }
 
 /** @brief Rows @p M of C S into @p CS. */
-template<const auto& P, size_t NX, size_t NY, typename T, size_t... M>
-constexpr void reading_rows_times_factor(const PatternMatrix<P, T>& C, const Matrix<NX, NX, T>& S, Matrix<NY, NX, T>& CS, damp::index_sequence<M...> /*rows*/) {
+template<const auto& P, typename V, size_t NX, size_t NY, typename T, size_t... M>
+constexpr void reading_rows_times_factor(const PatternMatrix<P, T, V>& C, const Matrix<NX, NX, T>& S, Matrix<NY, NX, T>& CS, damp::index_sequence<M...> /*rows*/) {
     (reading_row_times_factor<M>(C, S, CS, damp::make_index_sequence<NX>{}), ...);
 }
 
@@ -502,8 +502,8 @@ constexpr void times_factor_in_place(const Matrix<N, N, T>& A, Matrix<N, N, T>& 
 }
 
 /** @brief @p S ← A S in place for an A whose zeros and ones are known at compile time: no term for a zero, no multiply for a one. */
-template<const auto& P, size_t N, typename T>
-constexpr void times_factor_in_place(const PatternMatrix<P, T>& A, Matrix<N, N, T>& S) {
+template<const auto& P, typename V, size_t N, typename T>
+constexpr void times_factor_in_place(const PatternMatrix<P, T, V>& A, Matrix<N, N, T>& S) {
     static_assert(P.rows() == N && P.cols() == N, "A S takes a square A of S's size.");
     times_factor_columns_in_place(A, S, damp::make_index_sequence<N>{});
 }
@@ -568,9 +568,9 @@ constexpr void reading_times_factor(const Matrix<NY, NX, T>& C, const Matrix<NX,
 }
 
 /** @brief @p CS = C S for a lower-triangular S and a C whose zeros and ones are known at compile time. */
-template<const auto& P, size_t NX, size_t NY, typename T>
-constexpr void reading_times_factor(const PatternMatrix<P, T>& C, const Matrix<NX, NX, T>& S, Matrix<NY, NX, T>& CS) {
-    static_assert(PatternMatrix<P, T>::NR == NY && PatternMatrix<P, T>::NC == NX, "C is NY × NX.");
+template<const auto& P, typename V, size_t NX, size_t NY, typename T>
+constexpr void reading_times_factor(const PatternMatrix<P, T, V>& C, const Matrix<NX, NX, T>& S, Matrix<NY, NX, T>& CS) {
+    static_assert(PatternMatrix<P, T, V>::NR == NY && PatternMatrix<P, T, V>::NC == NX, "C is NY × NX.");
     reading_rows_times_factor(C, S, CS, damp::make_index_sequence<NY>{});
 }
 

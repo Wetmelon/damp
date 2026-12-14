@@ -8,7 +8,14 @@
 
 /**
  * @file pattern_matrix.hpp
- * @brief A matrix whose zeros and ones are known at compile time and whose other entries are runtime values
+ * @brief A matrix whose zeros and ones are known at compile time and whose other entries are values:
+ *        runtime ones, or constants of the type
+ *
+ * One SparsityPattern describes every matrix whose structure is known at compile time, and one
+ * class holds it: PatternMatrix, its values held as members (a Jacobian filled every tick, the gains
+ * of a `constexpr` design's Law<kRes, T>::Tunable) or as constants of the type (Law<kRes, T>). Two
+ * kernels read that one layout: the masked product with a vector (detail::sparse_mul), and the
+ * covariance products (quadratic_form, times_transpose, and A S and C S of a square-root filter).
  */
 
 #include "damp/backend.hpp"
@@ -140,7 +147,14 @@ struct SparsityPattern {
 
 namespace detail {
 
-/** @brief For each entry of @p P, its place among the runtime values. */
+/**
+ * @brief The layout of @p P's values: for each entry, by row, its place among the entries the pattern
+ *        holds as values, which are numbered by row, then by column
+ *
+ * The one index map every PatternMatrix reads, whether its values are members or constants of the
+ * type: the slot of entry (r, c) is pattern_slots<P>[r·C + c] where P(r, c) is a value, and means
+ * nothing elsewhere. The columns a row reads are nonzero_columns<P, R>, in column order.
+ */
 template<const auto& P>
 inline constexpr auto pattern_slots = [] {
     using Pattern = damp::remove_cvref_t<decltype(P)>;
@@ -151,6 +165,16 @@ inline constexpr auto pattern_slots = [] {
         n += (P.entries[i] == PatternEntry::value) ? size_t{1} : size_t{0};
     }
     return slots;
+}();
+
+/** @brief The nonzero columns of row @p R of @p P before column @p NCol: a prefix of nonzero_columns<P, R>, which lists them in column order. */
+template<const auto& P, size_t R, size_t NCol>
+inline constexpr size_t pattern_row_leading = [] {
+    size_t n = 0;
+    for (size_t k = 0; k < nonzero_columns<P, R>.n; ++k) {
+        n += (nonzero_columns<P, R>.col[k] < NCol) ? size_t{1} : size_t{0};
+    }
+    return n;
 }();
 
 /** @brief Whether each row of a square @p P is a unit row. */
@@ -201,15 +225,145 @@ inline constexpr auto pattern_sandwich_reads = [] {
     return reads;
 }();
 
+/**
+ * @brief A PatternMatrix's values held as members: one number per entry @p P holds as a value, by
+ *        row (one unused number when there are none). PatternMatrix's default.
+ */
+template<const auto& P, typename T>
+using PatternValues = damp::array<T, (P.value_count() > 0) ? P.value_count() : 1>;
+
+/** @brief No values and no storage: the members of a store whose pattern holds none (an all-zero gain, a feedthrough D = 0). */
+struct NoValues {};
+
+/** @brief A store's values as members (detail::MaskedOf): PatternValues, or NoValues where @p P holds none, so the store costs no RAM. */
+template<const auto& P, typename T>
+using StoreValues = damp::conditional_t<(P.value_count() > 0), PatternValues<P, T>, NoValues>;
+
+/**
+ * @brief A PatternMatrix's values as constants of the type: @p V's entries, which every product reads
+ *        as literals. No storage, and nothing to set.
+ *
+ * @tparam V An array with static storage, usable in constant expressions: the entries the pattern holds as values, by row
+ */
+template<const auto& V>
+struct ConstantValues {
+    static constexpr const auto& all = V; ///< Every value, for a read at a run-time index
+
+    /** @brief Value @p K, a constant expression in any build. */
+    template<size_t K>
+    static constexpr auto entry = V[K];
+
+    /** @brief Value @p k, read at a run-time index. */
+    [[nodiscard]] constexpr auto operator[](size_t k) const { return V[k]; }
+};
+
+/** @brief Whether @p Values holds a PatternMatrix's values as constants of the type (ConstantValues). */
+template<typename Values>
+inline constexpr bool is_constant_values = false;
+
+/** @brief ConstantValues. */
+template<const auto& V>
+inline constexpr bool is_constant_values<ConstantValues<V>> = true;
+
 } // namespace detail
 
-template<const auto& P, typename T>
+template<const auto& P, typename T = float, typename Values = detail::PatternValues<P, T>>
 struct PatternMatrix;
 
 namespace detail {
 
-// The pattern products fold over the pattern's entries in function templates whose parameters are
-// the data, not in lambdas: a fold a compiler leaves out of line then reads its operands as
+/**
+ * @brief Entry @p C of `x`: x[C] of a vector, or x.at<C>() of a reader that forms the entry from
+ *        the pieces it reads (a law's deviation from its reference, StateFeedbackCore's), so a masked
+ *        product reads a vector that is never built
+ */
+template<size_t C, typename X>
+[[nodiscard]] constexpr auto column_entry(const X& x) {
+    if constexpr (requires { x.template at<C>(); }) {
+        return x.template at<C>();
+    } else {
+        return x[C];
+    }
+}
+
+/**
+ * @brief Row @p R of @p m times `x`, over the columns @p Columns lists, the @p I-th of them each:
+ *        their terms' sum in column order, with no initial zero (0 for none)
+ *
+ * Each term is PatternMatrix::times, so a one costs no multiply. A fold over the pattern in a
+ * function whose parameters are the data, so no product reads a closure's captures through a
+ * pointer when the compiler leaves it out of line.
+ *
+ * @tparam Columns A column list with static storage, `.n` columns in `.col`: nonzero_columns, or a part of one
+ */
+template<size_t R, const auto& Columns, typename T, typename M, typename X, size_t... I>
+[[nodiscard]] constexpr T pattern_terms(const M& m, const X& x, damp::index_sequence<I...> /*columns*/) {
+    if constexpr (sizeof...(I) == 0) {
+        static_cast<void>(m);
+        static_cast<void>(x);
+        return T{0};
+    } else {
+        return (... + m.template times<R, Columns.col[I]>(column_entry<Columns.col[I]>(x)));
+    }
+}
+
+/**
+ * @brief Row @p R of @p m times @p x over its first @p NCol columns: the terms of its nonzero
+ *        entries there in column order, with no term for any other entry and no initial zero. A
+ *        row with none is 0, whatever @p x holds.
+ */
+template<size_t R, size_t NCol, const auto& P, typename T, typename V, typename X>
+[[nodiscard]] constexpr T masked_row_times(const PatternMatrix<P, T, V>& m, const X& x) {
+    return pattern_terms<R, nonzero_columns<P, R>, T>(m, x, damp::make_index_sequence<pattern_row_leading<P, R, NCol>>{});
+}
+
+/** @brief Rows @p R of the masked product over the first @p NCol columns, into `out`: one masked_row_times each. */
+template<size_t NCol, size_t NOut, const auto& P, typename T, typename V, typename X, size_t... R>
+constexpr void masked_rows(ColVec<NOut, T>& out, const PatternMatrix<P, T, V>& m, const X& x, damp::index_sequence<R...> /*rows*/) {
+    ((out[R] = masked_row_times<R, NCol>(m, x)), ...);
+}
+
+/**
+ * @brief The masked product: @p m times @p x, each row the sum of its nonzero entries' terms
+ *
+ * Expanded at compile time over the pattern's nonzero entries (nonzero_columns, pattern_slots), so
+ * an entry that is exactly 0 is no code: no load, no multiply, no add, under any floating-point
+ * flags. A one is its column's entry, with no multiply, and a value its value times it: a load of
+ * a member, or a literal where the values are constants of the type. A row with no nonzero entry
+ * is exactly 0, even where @p x has an ∞ or a NaN in the columns it does not read. Each store has a
+ * constant index, so a small result stays in registers.
+ *
+ * The product with a vector of every PatternMatrix, and so of every matrix of a `constexpr`
+ * design's Law and its ::Tunable (detail::MaskedOf, detail::ConstantMasked).
+ *
+ * @param m The matrix on its pattern
+ * @param x The vector, one entry per column
+ */
+template<const auto& P, typename T, typename V, size_t N>
+[[nodiscard]] constexpr ColVec<damp::remove_cvref_t<decltype(P)>::rows(), T> sparse_mul(const PatternMatrix<P, T, V>& m, const ColVec<N, T>& x) {
+    using Pattern = damp::remove_cvref_t<decltype(P)>;
+    static_assert(N == Pattern::cols(), "The masked product takes a vector with one entry per column.");
+    ColVec<Pattern::rows(), T> out{};
+    masked_rows<N>(out, m, x, damp::make_index_sequence<Pattern::rows()>{});
+    return out;
+}
+
+/**
+ * @brief The masked product of the leading @p NRow × @p NCol block: sparse_mul over the nonzero
+ *        entries in the first @p NRow rows and @p NCol columns only (an observer's model on the
+ *        law's states, without the disturbance's)
+ */
+template<size_t NRow, size_t NCol, const auto& P, typename T, typename V>
+[[nodiscard]] constexpr ColVec<NRow, T> sparse_mul_leading(const PatternMatrix<P, T, V>& m, const ColVec<NCol, T>& x) {
+    using Pattern = damp::remove_cvref_t<decltype(P)>;
+    static_assert(NRow <= Pattern::rows() && NCol <= Pattern::cols(), "The leading block is inside the matrix.");
+    ColVec<NRow, T> out{};
+    masked_rows<NCol>(out, m, x, damp::make_index_sequence<NRow>{});
+    return out;
+}
+
+// The covariance products fold over the pattern's entries in function templates whose parameters
+// are the data, not in lambdas: a fold a compiler leaves out of line then reads its operands as
 // arguments, not as a closure's captures through a pointer, and none needs to be forced inline.
 // A dense operand is read through a pointer to its first entry and a stride, so one function reads
 // a vector, a row of a matrix (stride 1) or a column of one (stride: its column count).
@@ -218,8 +372,8 @@ namespace detail {
  * @brief Row @p R of @p F times the entries base[c·Stride] of its nonzero columns c, the @p I-th
  *        of them each: the sum of the row's nonzero terms and nothing else (0 for none)
  */
-template<size_t R, size_t Stride, const auto& P, typename T, size_t... I>
-[[nodiscard]] constexpr T pattern_row_terms(const PatternMatrix<P, T>& F, const T* base, damp::index_sequence<I...> /*nonzeros*/) {
+template<size_t R, size_t Stride, const auto& P, typename T, typename V, size_t... I>
+[[nodiscard]] constexpr T pattern_row_terms(const PatternMatrix<P, T, V>& F, const T* base, damp::index_sequence<I...> /*nonzeros*/) {
     if constexpr (sizeof...(I) == 0) {
         static_cast<void>(F);
         static_cast<void>(base);
@@ -230,22 +384,22 @@ template<size_t R, size_t Stride, const auto& P, typename T, size_t... I>
 }
 
 /** @brief Row @p R of @p F times base[c·Stride]: pattern_row_terms over the row's nonzero columns. */
-template<size_t R, size_t Stride, const auto& P, typename T>
-[[nodiscard]] constexpr T pattern_row_dot(const PatternMatrix<P, T>& F, const T* base) {
+template<size_t R, size_t Stride, const auto& P, typename T, typename V>
+[[nodiscard]] constexpr T pattern_row_dot(const PatternMatrix<P, T, V>& F, const T* base) {
     return pattern_row_terms<R, Stride>(F, base, damp::make_index_sequence<nonzero_columns<P, R>.n>{});
 }
 
 /** @brief out[R·Stride] = row @p R of @p F times in[c·Stride], for each row R: F times a vector (Stride 1) or a column of a matrix. */
-template<size_t Stride, const auto& P, typename T, size_t... R>
-constexpr void pattern_rows_times(const PatternMatrix<P, T>& F, const T* in, T* out, damp::index_sequence<R...> /*rows*/) {
+template<size_t Stride, const auto& P, typename T, typename V, size_t... R>
+constexpr void pattern_rows_times(const PatternMatrix<P, T, V>& F, const T* in, T* out, damp::index_sequence<R...> /*rows*/) {
     ((out[R * Stride] = pattern_row_dot<R, Stride>(F, in)), ...);
 }
 
 /** @brief Entry (@p R, @p C) of @p F set to @p v where the pattern holds a runtime value there; nothing where it knows the entry. */
-template<size_t R, size_t C, const auto& P, typename T>
-constexpr void pattern_set_entry(PatternMatrix<P, T>& F, T v) {
+template<size_t R, size_t C, const auto& P, typename T, typename V>
+constexpr void pattern_set_entry(PatternMatrix<P, T, V>& F, T v) {
     if constexpr (P(R, C) == PatternEntry::value) {
-        F.values[pattern_slots<P>[(R * P.cols()) + C]] = v;
+        F.template at<R, C>() = v;
     } else {
         static_cast<void>(F);
         static_cast<void>(v);
@@ -253,20 +407,20 @@ constexpr void pattern_set_entry(PatternMatrix<P, T>& F, T v) {
 }
 
 /** @brief Row @p I of @p block into @p F at (@p R0, @p C0), its entries `J`: pattern_set_entry each. */
-template<size_t R0, size_t C0, size_t I, const auto& P, typename T, size_t BR, size_t BC, size_t... J>
-constexpr void pattern_set_block_row(PatternMatrix<P, T>& F, const Matrix<BR, BC, T>& block, damp::index_sequence<J...> /*columns*/) {
+template<size_t R0, size_t C0, size_t I, const auto& P, typename T, typename V, size_t BR, size_t BC, size_t... J>
+constexpr void pattern_set_block_row(PatternMatrix<P, T, V>& F, const Matrix<BR, BC, T>& block, damp::index_sequence<J...> /*columns*/) {
     (pattern_set_entry<R0 + I, C0 + J>(F, block(I, J)), ...);
 }
 
 /** @brief Rows @p I of @p block into @p F at (@p R0, @p C0). */
-template<size_t R0, size_t C0, const auto& P, typename T, size_t BR, size_t BC, size_t... I>
-constexpr void pattern_set_block(PatternMatrix<P, T>& F, const Matrix<BR, BC, T>& block, damp::index_sequence<I...> /*rows*/) {
+template<size_t R0, size_t C0, const auto& P, typename T, typename V, size_t BR, size_t BC, size_t... I>
+constexpr void pattern_set_block(PatternMatrix<P, T, V>& F, const Matrix<BR, BC, T>& block, damp::index_sequence<I...> /*rows*/) {
     (pattern_set_block_row<R0, C0, I>(F, block, damp::make_index_sequence<BC>{}), ...);
 }
 
 /** @brief w(I, L) = row @p I of @p F times column @p L of @p S, where F S Fᵀ reads it (pattern_sandwich_reads). */
-template<size_t I, size_t L, const auto& P, size_t N, typename T>
-constexpr void sandwich_left_entry(const PatternMatrix<P, T>& F, const Matrix<N, N, T>& S, T (&w)[N][N]) {
+template<size_t I, size_t L, const auto& P, typename V, size_t N, typename T>
+constexpr void sandwich_left_entry(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S, T (&w)[N][N]) {
     if constexpr (pattern_sandwich_reads<P>[(I * N) + L]) {
         w[I][L] = pattern_row_dot<I, N>(F, S.data() + L);
     } else {
@@ -277,20 +431,20 @@ constexpr void sandwich_left_entry(const PatternMatrix<P, T>& F, const Matrix<N,
 }
 
 /** @brief Row @p I of W = F S, the entries @p L that F S Fᵀ reads. */
-template<size_t I, const auto& P, size_t N, typename T, size_t... L>
-constexpr void sandwich_left_row(const PatternMatrix<P, T>& F, const Matrix<N, N, T>& S, T (&w)[N][N], damp::index_sequence<L...> /*columns*/) {
+template<size_t I, const auto& P, typename V, size_t N, typename T, size_t... L>
+constexpr void sandwich_left_row(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S, T (&w)[N][N], damp::index_sequence<L...> /*columns*/) {
     (sandwich_left_entry<I, L>(F, S, w), ...);
 }
 
 /** @brief The rows @p I of W = F S that F S Fᵀ reads. */
-template<const auto& P, size_t N, typename T, size_t... I>
-constexpr void sandwich_left(const PatternMatrix<P, T>& F, const Matrix<N, N, T>& S, T (&w)[N][N], damp::index_sequence<I...> /*rows*/) {
+template<const auto& P, typename V, size_t N, typename T, size_t... I>
+constexpr void sandwich_left(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S, T (&w)[N][N], damp::index_sequence<I...> /*rows*/) {
     (sandwich_left_row<I>(F, S, w, damp::make_index_sequence<N>{}), ...);
 }
 
 /** @brief Entry (@p I, @p J) of F S Fᵀ from W = F S, and its mirror, for J ≤ I; nothing where both rows are unit rows (it is S's own). */
-template<size_t I, size_t J, const auto& P, size_t N, typename T>
-constexpr void sandwich_entry(const PatternMatrix<P, T>& F, Matrix<N, N, T>& S, const T (&w)[N][N]) {
+template<size_t I, size_t J, const auto& P, typename V, size_t N, typename T>
+constexpr void sandwich_entry(const PatternMatrix<P, T, V>& F, Matrix<N, N, T>& S, const T (&w)[N][N]) {
     constexpr auto& unit = pattern_unit_rows<P>;
     if constexpr (J <= I && !(unit[I] && unit[J])) {
         T v{};
@@ -313,22 +467,22 @@ constexpr void sandwich_entry(const PatternMatrix<P, T>& F, Matrix<N, N, T>& S, 
 }
 
 /** @brief Row @p I of F S Fᵀ, its entries @p J. */
-template<size_t I, const auto& P, size_t N, typename T, size_t... J>
-constexpr void sandwich_row(const PatternMatrix<P, T>& F, Matrix<N, N, T>& S, const T (&w)[N][N], damp::index_sequence<J...> /*columns*/) {
+template<size_t I, const auto& P, typename V, size_t N, typename T, size_t... J>
+constexpr void sandwich_row(const PatternMatrix<P, T, V>& F, Matrix<N, N, T>& S, const T (&w)[N][N], damp::index_sequence<J...> /*columns*/) {
     (sandwich_entry<I, J>(F, S, w), ...);
 }
 
 /** @brief Rows @p I of F S Fᵀ into S, from W = F S. */
-template<const auto& P, size_t N, typename T, size_t... I>
-constexpr void sandwich(const PatternMatrix<P, T>& F, Matrix<N, N, T>& S, const T (&w)[N][N], damp::index_sequence<I...> /*rows*/) {
+template<const auto& P, typename V, size_t N, typename T, size_t... I>
+constexpr void sandwich(const PatternMatrix<P, T, V>& F, Matrix<N, N, T>& S, const T (&w)[N][N], damp::index_sequence<I...> /*rows*/) {
     (sandwich_row<I>(F, S, w, damp::make_index_sequence<N>{}), ...);
 }
 
 } // namespace detail
 
 /**
- * @brief The runtime values of a sparsity pattern, and nothing else: an entry the pattern knows has
- *        no storage, and in a product it has no term (a 0) or no multiply (a 1)
+ * @brief A matrix on a sparsity pattern: an entry the pattern knows has no storage, and in a product
+ *        it has no term (a 0) or no multiply (a 1); the other entries are its values
  *
  * For a matrix whose numbers change every tick but whose shape does not: an error-state Jacobian
  * that depends on the attitude, a measurement Jacobian. A matrix whose numbers are known as well
@@ -342,26 +496,90 @@ constexpr void sandwich(const PatternMatrix<P, T>& F, Matrix<N, N, T>& S, const 
  * ColVec<2, float> y = F * x; // y₀ = x₀ + dt·x₁, y₁ = x₁
  * @endcode
  *
- * @tparam P The pattern, with static storage and usable in constant expressions
- * @tparam T Scalar
+ * The same class is the store of every matrix of a `constexpr` design's Law: its ::Tunable holds
+ * the design's nonzeros as members (detail::MaskedOf), and the Law holds them as constants of the
+ * type (detail::ConstantMasked, @p Values a detail::ConstantValues), which every product reads as
+ * literals.
+ *
+ * @tparam P      The pattern, with static storage and usable in constant expressions
+ * @tparam T      Scalar
+ * @tparam Values Where the values live: members (detail::PatternValues, the default) or constants of the type (detail::ConstantValues)
  */
-template<const auto& P, typename T = float>
+template<const auto& P, typename T, typename Values>
 struct PatternMatrix {
     using Pattern = damp::remove_cvref_t<decltype(P)>; ///< The pattern's type
     using Scalar = T;                                  ///< The scalar
 
-    static constexpr size_t NR = Pattern::rows(); ///< Rows
-    static constexpr size_t NC = Pattern::cols(); ///< Columns
-    static constexpr size_t NV = P.value_count(); ///< Runtime values
+    static constexpr size_t         NR = Pattern::rows();                          ///< Rows
+    static constexpr size_t         NC = Pattern::cols();                          ///< Columns
+    static constexpr size_t         NV = P.value_count();                          ///< Entries the pattern holds as values
+    static constexpr bool           constant = detail::is_constant_values<Values>; ///< The values are constants of the type: no storage, nothing to set
+    static constexpr const Pattern& pattern = P;                                   ///< The pattern
 
-    damp::array<T, (NV > 0) ? NV : 1> values{}; ///< The runtime values, by row (one unused number when there are none)
+    [[no_unique_address]] Values values{}; ///< The values, by row: members (one unused number when there are none), or constants of the type in no storage
 
-    /** @brief The storage of entry (@p R, @p C), which has to be a runtime value. */
+    constexpr PatternMatrix() = default;
+
+    /**
+     * @brief From `m`: its values. An entry the pattern knows has no place: one that is not what
+     *        the pattern says (0 or 1) does not compile when constant-evaluated, and is left out at
+     *        run time (check fits() first, as a set_gains does).
+     */
+    constexpr explicit PatternMatrix(const Matrix<NR, NC, T>& m)
+        requires(!constant)
+    {
+        for (size_t r = 0; r < NR; ++r) {
+            for (size_t c = 0; c < NC; ++c) {
+                if constexpr (NV > 0) {
+                    if (P(r, c) == PatternEntry::value) {
+                        values[detail::pattern_slots<P>[(r * NC) + c]] = m(r, c);
+                        continue;
+                    }
+                }
+                if (m(r, c) != known(r, c) && damp::is_constant_evaluated()) {
+                    detail::refuse_initializer_overflow(); // an entry the pattern has no place for
+                }
+            }
+        }
+    }
+
+    /** @brief Rows. */
+    [[nodiscard]] static constexpr size_t rows() { return NR; }
+
+    /** @brief Columns. */
+    [[nodiscard]] static constexpr size_t cols() { return NC; }
+
+    /**
+     * @brief Whether @p m can be stored here: every entry finite (damp::isfinite, on the bits), and
+     *        every entry the pattern knows exactly what it says, 0 or 1
+     */
+    [[nodiscard]] static constexpr bool fits(const Matrix<NR, NC, T>& m) {
+        for (size_t r = 0; r < NR; ++r) {
+            for (size_t c = 0; c < NC; ++c) {
+                if (!damp::isfinite(m(r, c)) || (P(r, c) != PatternEntry::value && m(r, c) != known(r, c))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** @brief The storage of entry (@p R, @p C), which has to be a value: values held as members only. */
     template<size_t R, size_t C>
-    [[nodiscard]] constexpr T& at() {
+    [[nodiscard]] constexpr T& at()
+        requires(!constant)
+    {
         static_assert(R < NR && C < NC, "That entry is outside the pattern.");
         static_assert(P(R, C) == PatternEntry::value, "The pattern knows that entry: it has no storage.");
         return values[detail::pattern_slots<P>[(R * NC) + C]];
+    }
+
+    /** @brief The value of entry (@p R, @p C), which has to be a value: a constant expression where the values are constants of the type. */
+    template<size_t R, size_t C>
+    [[nodiscard]] constexpr T at() const {
+        static_assert(R < NR && C < NC, "That entry is outside the pattern.");
+        static_assert(P(R, C) == PatternEntry::value, "The pattern knows that entry: it has no value.");
+        return value<detail::pattern_slots<P>[(R * NC) + C]>();
     }
 
     /** @brief One entry, read at run time: for checks and display, not for a tick. */
@@ -372,7 +590,11 @@ struct PatternMatrix {
             case PatternEntry::one:
                 return T{1};
             default:
-                return values[detail::pattern_slots<P>[(r * NC) + c]];
+                if constexpr (NV == 0) {
+                    return T{0}; // no entry is a value
+                } else {
+                    return values[detail::pattern_slots<P>[(r * NC) + c]];
+                }
         }
     }
 
@@ -389,7 +611,9 @@ struct PatternMatrix {
 
     /** @brief Write the runtime values of a block at (@p R0, @p C0) from `block`: entries the pattern knows are left out. */
     template<size_t R0, size_t C0, size_t BR, size_t BC>
-    constexpr void set_block(const Matrix<BR, BC, T>& block) {
+    constexpr void set_block(const Matrix<BR, BC, T>& block)
+        requires(!constant)
+    {
         static_assert(R0 + BR <= NR && C0 + BC <= NC, "The block does not fit inside the pattern.");
         detail::pattern_set_block<R0, C0>(*this, block, damp::make_index_sequence<BR>{});
     }
@@ -403,7 +627,7 @@ struct PatternMatrix {
         } else if constexpr (P(R, C) == PatternEntry::one) {
             return v;
         } else {
-            return values[detail::pattern_slots<P>[(R * NC) + C]] * v;
+            return value<detail::pattern_slots<P>[(R * NC) + C]>() * v;
         }
     }
 
@@ -416,12 +640,8 @@ struct PatternMatrix {
         return row_read<R>(read, damp::make_index_sequence<detail::nonzero_columns<P, R>.n>{});
     }
 
-    /** @brief This matrix times a vector. */
-    [[nodiscard]] constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const {
-        ColVec<NR, T> out{detail::unfilled}; // every row written
-        detail::pattern_rows_times<1>(*this, x.data(), out.data(), damp::make_index_sequence<NR>{});
-        return out;
-    }
+    /** @brief This matrix times a vector: the masked product (detail::sparse_mul), its nonzero terms and nothing else. */
+    [[nodiscard]] constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const { return detail::sparse_mul(*this, x); }
 
     /** @brief This matrix times a dense one, column by column: a loop over the columns, the pattern's terms in each. */
     template<size_t K>
@@ -434,6 +654,19 @@ struct PatternMatrix {
     }
 
 private:
+    /** @brief Value @p K, by the layout's numbering: a member's load, or a constant of the type. */
+    template<size_t K>
+    [[nodiscard]] constexpr T value() const {
+        if constexpr (constant) {
+            return Values::template entry<K>;
+        } else {
+            return values[K];
+        }
+    }
+
+    /** @brief What the pattern knows entry (@p r, @p c) to be: 1 for a one, 0 otherwise. */
+    [[nodiscard]] static constexpr T known(size_t r, size_t c) { return (P(r, c) == PatternEntry::one) ? T{1} : T{0}; }
+
     /** @brief row_dot over the row's nonzero columns @p I. */
     template<size_t R, typename Read, size_t... I>
     [[nodiscard]] constexpr T row_read(const Read& read, damp::index_sequence<I...> /*nonzeros*/) const {
@@ -447,10 +680,10 @@ private:
 };
 
 /** @brief A dense matrix times Hᵀ for a sparse H: A Hᵀ. */
-template<const auto& P, typename T, size_t K, size_t NC>
-[[nodiscard]] constexpr Matrix<K, PatternMatrix<P, T>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T>& h) {
-    static_assert(NC == PatternMatrix<P, T>::NC, "A Hᵀ needs A with as many columns as H.");
-    constexpr size_t NR = PatternMatrix<P, T>::NR;
+template<const auto& P, typename T, typename V, size_t K, size_t NC>
+[[nodiscard]] constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T, V>& h) {
+    static_assert(NC == PatternMatrix<P, T, V>::NC, "A Hᵀ needs A with as many columns as H.");
+    constexpr size_t NR = PatternMatrix<P, T, V>::NR;
     Matrix<K, NR, T> out{detail::unfilled}; // every entry written
     for (size_t i = 0; i < K; ++i) {
         detail::pattern_rows_times<1>(h, a.data() + (i * NC), out.data() + (i * NR), damp::make_index_sequence<NR>{});
@@ -471,8 +704,8 @@ template<const auto& P, typename T, size_t K, size_t NC>
  *
  * @tparam P F's pattern, square
  */
-template<const auto& P, size_t N, typename T>
-constexpr void quadratic_form_in_place(const PatternMatrix<P, T>& F, Matrix<N, N, T>& S) {
+template<const auto& P, typename V, size_t N, typename T>
+constexpr void quadratic_form_in_place(const PatternMatrix<P, T, V>& F, Matrix<N, N, T>& S) {
     static_assert(P.rows() == N && P.cols() == N, "F S Fᵀ takes a square F of S's size.");
     T w[N][N]; // written before it is read, only where the result reads it
     detail::sandwich_left(F, S, w, damp::make_index_sequence<N>{});
@@ -481,7 +714,11 @@ constexpr void quadratic_form_in_place(const PatternMatrix<P, T>& F, Matrix<N, N
 
 namespace detail {
 
-/** @brief The sparsity pattern of a constant matrix `M`: its exact zeros and ones, and every other entry a value. */
+/**
+ * @brief The sparsity pattern of a constant matrix `M`: its exact zeros and ones, and every other
+ *        entry a value. A −0 is 0; an entry of 1e-20 is a value like any other. The structure of a
+ *        `constexpr` design's Law<kRes, T> (detail::ConstantMasked).
+ */
 template<const auto& M>
 inline constexpr auto pattern_of = [] {
     using Stored = damp::remove_cvref_t<decltype(M)>;
@@ -497,39 +734,57 @@ inline constexpr auto pattern_of = [] {
 }();
 
 /**
- * @brief A constant matrix @p M as a PatternMatrix whose values are constants too: the pattern
- *        products and quadratic forms then skip its zeros and ones and read its other entries as literals
+ * @brief The entries of a constant matrix `M` that are not exactly 0, every one a value: the
+ *        structure of a `constexpr` design's Law<kRes, T>::Tunable (detail::MaskedOf)
+ *
+ * An exact 1 stays a value, because a retune may move it: a zero is the only structural promise a
+ * design makes. A −0 is 0; an entry of 1e-20 is held like any other.
  */
 template<const auto& M>
-inline constexpr auto as_pattern_matrix = [] {
+inline constexpr auto nonzero_pattern = [] {
     using Stored = damp::remove_cvref_t<decltype(M)>;
-    PatternMatrix<pattern_of<M>, typename Stored::value_type> out{};
+    using Value = Stored::value_type;
+    SparsityPattern<Stored::rows(), Stored::cols()> p{};
+    for (size_t r = 0; r < Stored::rows(); ++r) {
+        for (size_t c = 0; c < Stored::cols(); ++c) {
+            p.entries[(r * Stored::cols()) + c] = (M(r, c) == Value{0}) ? PatternEntry::zero : PatternEntry::value;
+        }
+    }
+    return p;
+}();
+
+/** @brief The entries of a constant matrix `M` that pattern_of<M> holds as values, by row, then by column: the constants of its store (detail::ConstantMasked). */
+template<const auto& M>
+inline constexpr auto constant_values = [] {
+    using Stored = damp::remove_cvref_t<decltype(M)>;
+    using Value = Stored::value_type;
+    constexpr size_t                    N = pattern_of<M>.value_count();
+    damp::array<Value, (N > 0) ? N : 1> out{};
+    size_t                              k = 0;
     for (size_t r = 0; r < Stored::rows(); ++r) {
         for (size_t c = 0; c < Stored::cols(); ++c) {
             if (pattern_of<M>(r, c) == PatternEntry::value) {
-                out.values[pattern_slots<pattern_of<M>>[(r * Stored::cols()) + c]] = M(r, c);
+                out[k] = M(r, c);
+                ++k;
             }
         }
     }
     return out;
 }();
 
-} // namespace detail
-
-namespace detail {
-
-/** @brief Whether M is a PatternMatrix. */
+/** @brief Whether M is a PatternMatrix, its values members or constants of the type. */
 template<typename M>
 inline constexpr bool is_pattern_matrix = false;
 
-template<const auto& P, typename T>
-inline constexpr bool is_pattern_matrix<PatternMatrix<P, T>> = true;
+/** @brief A PatternMatrix. */
+template<const auto& P, typename T, typename V>
+inline constexpr bool is_pattern_matrix<PatternMatrix<P, T, V>> = true;
 
 } // namespace detail
 
 /** @brief F S Fᵀ for a symmetric S (quadratic_form_in_place, on a copy). */
-template<const auto& P, size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> quadratic_form(const PatternMatrix<P, T>& F, const Matrix<N, N, T>& S) {
+template<const auto& P, typename V, size_t N, typename T>
+[[nodiscard]] constexpr Matrix<N, N, T> quadratic_form(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
     Matrix<N, N, T> out = S;
     quadratic_form_in_place(F, out);
     return out;

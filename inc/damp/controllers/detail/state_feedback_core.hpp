@@ -94,7 +94,7 @@ struct RateLimit {
 /**
  * @brief Where a state-feedback law keeps its matrices: in the object, dense, any value at run
  *        time. The store of `Law<kRes, T>::Dense` and of a law built from a design at run time;
- *        its products are the full mask's (detail::full_mask).
+ *        its products are dense, every entry a term.
  */
 struct HeldGains {
     static constexpr bool constant = false;           ///< The matrices are members

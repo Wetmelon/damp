@@ -47,7 +47,7 @@ namespace damp {
  * state and an MHE are the exceptions: their Law is their runtime, which keeps the flag.
  *
  * Every product with a matrix of a `constexpr` design's Law or ::Tunable goes through one masked
- * product (controllers/detail/masked_gains.hpp: sparse_mul), expanded at compile time over the
+ * product (matrix/pattern_matrix.hpp: sparse_mul), expanded at compile time over the
  * entries of the design's matrix that are not exactly 0: the Law holds those entries' values as
  * constants of the type, ::Tunable as members, and ::Dense holds every entry, its product the
  * dense one. A zero entry is never written into the code, so it costs nothing under any

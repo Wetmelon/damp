@@ -1428,12 +1428,12 @@ struct HeldKalman {
  * @brief A `constexpr` design::kalman's model and noise as constants of the type: the store of the
  *        KalmanFilter that Law<kRes, T>::Recursive names
  *
- * A, B, C and D hold the design's nonzeros as constants, so the products A x̂, B u, C x̂ and D u are
- * masked by the design's zeros (detail::sparse_mul): no term for an exact zero (a delay state's),
- * under any floating-point flags, and no multiply for an exact one. A and C are also patterns
- * holding their values, so the products A S and C S skip the same terms. The factors of G Q Gᵀ and
- * H R Hᵀ are constants, and the covariance starts at the design's steady state, factored in the
- * design's own scalar.
+ * A, B, C and D are the design's matrices on their patterns, their values constants of the type
+ * (detail::ConstantMasked), so the products A x̂, B u, C x̂ and D u are masked by the design's zeros
+ * (detail::sparse_mul): no term for an exact zero (a delay state's), under any floating-point
+ * flags, and no multiply for an exact one. The square-root update takes the same A and C, so the
+ * products A S and C S skip the same terms. The factors of G Q Gᵀ and H R Hᵀ are constants, and
+ * the covariance starts at the design's steady state, factored in the design's own scalar.
  *
  * @tparam Res A design::kalman result with static storage, `constexpr`
  * @tparam T   The runtime scalar
@@ -1695,7 +1695,7 @@ struct KalmanFilter {
         u_prev_ = u;
         x = (sys.A * x) + (sys.B * deviation(u));
         if constexpr (Store::constant) {
-            detail::sqrt_time_update<kTriangularNoise>(S_, detail::as_pattern_matrix<Store::kA>, Store::kGamma);
+            detail::sqrt_time_update<kTriangularNoise>(S_, sys.A, Store::kGamma);
         } else {
             detail::sqrt_time_update<kTriangularNoise>(S_, sys.A, Gamma_);
         }
@@ -1709,7 +1709,7 @@ struct KalmanFilter {
         }
         const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(reading(y) - ((sys.C * xhat) + (sys.D * deviation(u_prev_)))); };
         if constexpr (Store::constant) {
-            record(on_estimate<true>(innovation, detail::as_pattern_matrix<Store::kC>, Store::kReadingFactor));
+            record(on_estimate<true>(innovation, sys.C, Store::kReadingFactor));
         } else {
             record(on_estimate<true>(innovation, sys.C, Lr_));
         }

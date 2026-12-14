@@ -485,7 +485,7 @@ A design made at start-up:
 
 The masked product:
 
-- Every product with a matrix of a `constexpr` design's `Law` goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`).
+- Every product with a matrix of a `constexpr` design's `Law` goes through one masked product, `detail::sparse_mul` (`matrix/pattern_matrix.hpp`), the product of the matrix on its `SparsityPattern` (`PatternMatrix`) with a vector.
 - It is expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags.
 - Some stores are dense on purpose:
   - An MPC's QP data, in members ([#227](https://github.com/Wetmelon/damp/issues/227)).

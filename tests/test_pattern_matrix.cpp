@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_eskf.hpp"
@@ -188,6 +189,39 @@ TEST_SUITE("PatternMatrix") {
     TEST_CASE("the identity leaves S alone: no write, no rounding") {
         const Matrix<5, 5> s = spd<5>(0.6);
         CHECK(gap(quadratic_form(PatternMatrix<kAllUnit, double>{}, s), s) == 0.0);
+    }
+
+    TEST_CASE("one from a dense matrix takes its values, and fits() checks the zeros and ones the pattern knows") {
+        const Matrix<3, 7>                  d{{0.0, 0.0, 1.0, 0.0, 0.0, 0.5, -0.25}, {0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.75}, {0.0, 0.0, 0.0, 0.0, 1.0, -1.5, 3.0}};
+        const PatternMatrix<kLever, double> h{d};
+        CHECK(gap(h.to_matrix(), d) == 0.0);
+        CHECK(h.at<1, 6>() == 0.75);
+        CHECK(PatternMatrix<kLever, double>::fits(d));
+        Matrix<3, 7> moved_one = d;
+        moved_one(0, 2) = 2.0;
+        CHECK(!PatternMatrix<kLever, double>::fits(moved_one));
+        Matrix<3, 7> off_pattern = d;
+        off_pattern(2, 0) = 0.5;
+        CHECK(!PatternMatrix<kLever, double>::fits(off_pattern));
+        static_assert(!PatternMatrix<kLever, double>::constant);
+        static_assert(PatternMatrix<kLever, double>::rows() == 3 && PatternMatrix<kLever, double>::cols() == 7);
+    }
+
+    TEST_CASE("its values as constants of the type: the same products, in no storage") {
+        static constexpr Matrix kF{{1.0, 0.25, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.5, 0.0, 0.75, 1.0}, {0.0, 0.0, 0.0, 1.0}};
+        using Constant = detail::ConstantMasked<kF>;
+        static_assert(std::is_empty_v<Constant> && Constant::constant && Constant::NV == 3);
+        static_assert(std::is_same_v<Constant::Pattern, SparsityPattern<4, 4>>);
+        const PatternMatrix<detail::pattern_of<kF>, double> held{kF};
+        const Matrix<4, 4>                                  s = spd<4>(0.8);
+        const Matrix<4, 4>                                  dense = kF * s * kF.transpose();
+        CHECK(gap(quadratic_form(Constant{}, s), dense) <= 1e-12 * dense.norm());
+        CHECK(gap(quadratic_form(Constant{}, s), quadratic_form(held, s)) <= 1e-12 * dense.norm());
+        CHECK(gap(Constant{} * s, kF * s) <= 1e-12 * dense.norm());
+        CHECK(gap(times_transpose(s, Constant{}), s * kF.transpose()) <= 1e-12 * dense.norm());
+        CHECK(gap(Constant{}.to_matrix(), kF) == 0.0);
+        static_assert(Constant{}.at<2, 2>() == 0.75);      // a constant expression
+        static_assert(Constant{}.times<1, 1>(2.5) == 2.5); // a one: no multiply
     }
 
     TEST_CASE("it works in constant evaluation") {
