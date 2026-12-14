@@ -109,6 +109,18 @@ constexpr auto                         kLqgDistBare = lqr_of(kNoise, InputDistur
 constexpr auto                         kLqgDistDisturbance = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
 constexpr auto                         kLqgDistPoint = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // the target's offset, the filter's anchor about the point
 
+// The LQG on a nonlinear model linearized (#396): at the origin with no point, which the design
+// runs about none, and at a point where u = x + x³ holds it, which it runs about. The origin
+// unnamed costs no point on either spelling, its zeros as members on ::Tunable included.
+constexpr ColVec<2, double> stiffening(const ColVec<2, double>& x, const ColVec<1, double>& u) {
+    return ColVec{x(1), u(0) - x(0) - (x(0) * x(0) * x(0))};
+}
+constexpr ColVec<1, double> position(const ColVec<2, double>& x, const ColVec<1, double>& /*u*/) {
+    return ColVec{x(0)};
+}
+constexpr auto kLqgLinBare = state_feedback(linearize(stiffening, position), 0.01, kCost, kNoise);
+constexpr auto kLqgLinPoint = state_feedback(linearize(stiffening, position, OperatingPoint{.x = {0.5, 0.0}, .u = {0.625}}), 0.01, kCost, kNoise);
+
 // The model inverses, on a lag the stable inverse takes, held at x = 0.4 by u = 0.8.
 constexpr StateSpace<2, 1, 1> kLag{.A = {{0.0, 1.0}, {-2.0, -3.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
 constexpr OperatingPoint      kHeld{.x = {0.4, 0.0}, .u = {0.8}, .y = {0.45}};
@@ -235,6 +247,9 @@ PFU_TRACKING(lqi, point, kLqiPoint)
 PFU_FILTERED(lqg, bare, kLqgBare)
 PFU_FILTERED(lqg, input, kLqgInput)
 PFU_FILTERED(lqg, point, kLqgPoint)
+
+PFU_FILTERED(lqg_lin, bare, kLqgLinBare)
+PFU_FILTERED(lqg_lin, point, kLqgLinPoint)
 
 PFU_OFFSET(lqg_dist, bare, kLqgDistBare)
 PFU_OFFSET(lqg_dist, disturbance, kLqgDistDisturbance)

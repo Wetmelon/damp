@@ -168,7 +168,8 @@ TEST_SUITE("Linearization at an OperatingPoint") {
     TEST_CASE_TEMPLATE("the origin form deduces NX and NU from a lambda's parameter types", T, float, double) {
         const auto f = [](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec{x(1), -damp::sin(x(0)) + u(0)}; };
         const auto lin = design::linearize(f);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 2, T>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 2, T>>); // about no point
+        static_assert(!std::remove_cvref_t<decltype(lin)>::about_point);
         REQUIRE(lin.success);
         // The point written out, as the old (f, x_op, u_op) call took it: the same Jacobians
         const auto explicit_zero = design::linearize(f, design::OperatingPoint{.x = {T{0}, T{0}}, .u = {T{0}}});
@@ -182,7 +183,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
     TEST_CASE_TEMPLATE("a generic model takes its sizes and scalar from the point", T, float, double) {
         const auto f = [](const auto& x, const auto& u) { return ColVec{x(1), -damp::sin(x(0)) + u(0)}; };
         const auto lin = design::linearize(f, design::OperatingPoint{.x = {T{0.5}, T{0}}, .u = {T{0}}});
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 2, T>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 2, T, true>>); // about the point given
         REQUIRE(lin.success);
         CHECK(lin.A(1, 0) == doctest::Approx(-std::cos(0.5)).epsilon(static_cast<double>(damp::cbrt(damp::eps<T>()))));
         CHECK(lin.operating_point.x(0) == T{0.5});
@@ -191,7 +192,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
 
     TEST_CASE("a field left out is zero, sized from the model, and a point in another scalar is converted") {
         const auto lin = design::linearize(damped_pendulum, angle, design::OperatingPoint{.x = {0.5f, 0.0f}});
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 1, double>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 1, double, true>>);
         CHECK(lin.success);
         CHECK(lin.operating_point.u(0) == 0.0);
         CHECK(lin.operating_point.x(0) == static_cast<double>(0.5f));

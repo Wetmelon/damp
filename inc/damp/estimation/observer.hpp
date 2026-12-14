@@ -389,6 +389,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
  *   (LinearizationResult::drift): the filter would predict no motion at x_op under u_op, where the
  *   model moves.
+ * - `output_offset`: a linearization without an OperatingPoint whose output at the origin,
+ *   h(0, 0), is not 0: the law, about no point, would take it for a deviation.
  *
  * @par Algorithm
  * A noise's gain solves the filter DARE (design::kalman). Poles are placed where the Kalman design

@@ -44,7 +44,8 @@ inline constexpr double u_max = 1.0; // the actuator's limit, in u's units
 }
 
 // The model at rest at the origin, linearized at compile time (central differences): with no
-// OperatingPoint, linearize takes the origin, its sizes from plant_nonlinear's parameter types
+// OperatingPoint, linearize takes the origin, its sizes from plant_nonlinear's parameter types, and
+// the result is about no point, so the law holds none
 inline constexpr auto origin = design::linearize(plant_nonlinear, plant_output);
 
 /**

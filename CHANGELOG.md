@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: `design::linearize` without an `OperatingPoint` gives a result about no point, so a design on it is the plain design and its `::Tunable` and `::Dense` hold no zero point; a model whose output at the origin isn't 0 is refused with the new `DesignStatus::output_offset` and takes `OperatingPoint{}` ([#396](https://github.com/Wetmelon/damp/issues/396)).
+
 ### Fixed
 
 - An LQI or LQGI whose integrated outputs read the input no longer kicks its integrators when `predict()` runs twice with no `control()` between, and under back-calculation a second predict no longer takes the clamp's excess back twice ([#403](https://github.com/Wetmelon/damp/issues/403)).
