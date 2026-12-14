@@ -147,6 +147,10 @@ T slew_gap(const StateSpace<NXM, 1, 1, T>& model, A& rated, B& outside, Feed fee
     return worst;
 }
 
+/// The LQI with kBound that takes the whole excess back each tick (back-calculation at T_t = Ts).
+constexpr auto kTracked = design::state_feedback(plant(), kTs, kFree, kBound, design::IntegralAction{.Q = 80.0, .tracking_time = kTs});
+static_assert(kTracked.success);
+
 /// A few hundred ticks of a closed loop keep a rounding difference near its size: well under this.
 template<typename T>
 constexpr T tol = T{1024} * eps<T>();
@@ -757,6 +761,28 @@ TEST_SUITE("LQ limits") {
             const T expect = (xi + (static_cast<T>(kTs) * e)) + (share * ((u - asked) / du_dxi));
             CHECK(damp::abs(law.integral.xi(0) - expect) <= T{16} * eps<T>() * (damp::abs(xi) + damp::abs(expect) + static_cast<T>(kTs) * damp::abs(e)));
         }
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time: a second predict before the next control does not take the excess back again: at T_t = Ts the command at ξ stays on the limit (#403)", T, float, double) {
+        //! The excess was the last command's, asked at the ξ before the first predict moved it: a
+        //! second predict took it back again, and at T_t = Ts put the command as far under the
+        //! limit as it had been over it, less the limit.
+        const T    du_dxi = static_cast<T>(-kTracked.K(0, 2));
+        const T    lim = static_cast<T>(kLimit);
+        const auto check = [&](auto& law) {
+            law.integral.xi(0) = T{3} * lim / du_dxi; // asks three times the limit
+            law.update(ColVec<2, T>{});
+            REQUIRE(law.control(ColVec<1, T>{T{0}}) == lim); // at r = 0 and x = 0: no error, so no step
+            const T tol = static_cast<T>(1e-4) * lim;        // (∂u/∂ξ)⁺·∂u/∂ξ is 1 to the SVD's accuracy
+            law.predict();
+            CHECK(damp::abs((du_dxi * law.integral.xi(0)) - lim) <= tol); // the whole excess taken back: on the limit
+            law.predict();
+            CHECK(damp::abs((du_dxi * law.integral.xi(0)) - lim) <= tol); // and nothing more: was −lim
+        };
+        LQI tracked{kTracked.template as<T>()};
+        check(tracked);
+        Law<kTracked, T> constant;
+        check(constant);
     }
 
     TEST_CASE_TEMPLATE("tracking_time: the law's own clamp and one reported with back_calculate are one tick", T, float, double) {

@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
 and [known limitations](docs/known_limitations.md)).
 
+## [Unreleased]
+
+### Fixed
+
+- An LQI or LQGI whose integrated outputs read the input no longer kicks its integrators when `predict()` runs twice with no `control()` between, and under back-calculation a second predict no longer takes the clamp's excess back twice ([#403](https://github.com/Wetmelon/damp/issues/403)).
+
 ## [0.5.0] — 2026-12-09
 
 The API shape in one breaking release: designs and laws about an operating point, absolute at every boundary; the spec after the plant names its type; options that exclude each other refused together; one tick shape and return type for every law and estimator; and the old names and namespaces gone. Each break is marked, and [docs/migrating_0.5.md](docs/migrating_0.5.md) lists them.

@@ -142,6 +142,14 @@ constexpr auto                   kLqiFed = design::state_feedback(kFed, kWeights
 constexpr auto                   kLqgiFed = design::state_feedback(kFed, kWeights, design::IntegralAction{.Q = 20.0}, kNoise, kFedPoint);
 static_assert(kLqiFed.success && kLqgiFed.success);
 
+// The same cart far from 0, y_op = x_op + D·u_op, and the laws on its deviations by hand.
+constexpr design::OperatingPoint kFedFar{.x = {4096.0, 0.0}, .u = {2.0}, .y = {4097.0}};
+constexpr auto                   kLqiFedFar = design::state_feedback(kFed, kWeights, design::IntegralAction{.Q = 20.0}, kFedFar);
+constexpr auto                   kLqiFedFarHand = design::state_feedback(kFed, kWeights, design::IntegralAction{.Q = 20.0});
+constexpr auto                   kLqgiFedFar = design::state_feedback(kFed, kWeights, design::IntegralAction{.Q = 20.0}, kNoise, kFedFar);
+constexpr auto                   kLqgiFedFarHand = design::state_feedback(kFed, kWeights, design::IntegralAction{.Q = 20.0}, kNoise);
+static_assert(kLqiFedFar.success && kLqiFedFarHand.success && kLqgiFedFar.success && kLqgiFedFarHand.success);
+
 // The model the loops below run on, in deviations from the point.
 constexpr auto kModel = *discretize(kCart, kTs);
 
@@ -261,6 +269,47 @@ void check_far(Law& law, Hand& hand, const Tick& tick, const HandTick& hand_tick
 }
 
 /**
+ * @brief An LQI (@p Filtered false: on the measured state) or LQGI on kFed about kFedFar against
+ *        the hand-offset one, given the same float readings and r, handed over, and the hand law
+ *        the input the plant took: every fifth tick misses its control, so the plant runs a second
+ *        period on the same input and both laws predict twice (#403).
+ */
+template<bool Filtered, typename Law, typename Hand>
+void check_far_fed(Law& law, Hand& hand) {
+    const float               u_op = static_cast<float>(kFedFar.u(0));
+    const float               y_op = static_cast<float>(kFedFar.y(0));
+    const float               x_op = static_cast<float>(kFedFar.x(0));
+    const Matrix<2, 2, float> A = kFed.A.as<float>();
+    const Matrix<2, 1, float> B = kFed.B.as<float>();
+    ColVec<2, float>          dx{-0.3f, 0.0f};
+    float                     du = 0.0f; // the input held over the last period, less u_op
+    for (int k = 0; k < 300; ++k) {
+        const float r = handed_over(y_op + 0.25f);
+        float       u = 0.0f;
+        float       u_hand = 0.0f;
+        if constexpr (Filtered) {
+            const float y = handed_over(dx(0) + (0.5f * du) + y_op); // the reading carries the input held over the period before it
+            u = law.step(r, ColVec{y});
+            u_hand = hand.step(handed_over(r - y_op), ColVec{handed_over(y - y_op)}) + u_op;
+        } else {
+            const ColVec<2, float> x{handed_over(dx(0) + x_op), handed_over(dx(1))};
+            u = law.step(r, x);
+            u_hand = hand.step(handed_over(r - y_op), ColVec{handed_over(x(0) - x_op), x(1)}) + u_op;
+        }
+        CHECK(within_ulps(u, u_hand, 64.0f, u_op));
+        du = u - u_op;
+        hand.back_calculate(ColVec{handed_over(du)}); // the input the plant took: an LQG's compensator alone can be unstable, and would amplify the two laws' rounding apart
+        dx = ColVec<2, float>((A * dx) + (B * ColVec{du}));
+        if (k % 5 == 4) { // a missed control: a second period on the same input, and a second predict
+            law.predict();
+            hand.predict();
+            dx = ColVec<2, float>((A * dx) + (B * ColVec{du}));
+        }
+    }
+    CHECK(within_ulps(law.integral.xi(0), hand.integral.xi(0), 64.0f, 1.0f));
+}
+
+/**
  * @brief A filter about the far point against the same filter on deviations by hand, both given
  *        the same float reading and input, handed over as a sensor's and an actuator's are: the
  *        deviation each stores agrees to a few ulps, and the estimate read out is that deviation
@@ -341,6 +390,10 @@ void check_at_rest(Law& law, const Reading& reading) {
         for (int k = 0; k < 4; ++k) {
             CHECK(within_ulps(law.step(r, reading), u_op, T{8}, u_op));
             CHECK(damp::abs(law.integral.xi(0)) <= T{8} * eps<T>()); // the first predict integrated −Ts·Ci·D·u_op
+            if (k % 2 == 1) {
+                law.predict(); // the ISR's trailing predict: the next step's is a second with no control between, which integrated −Ts·Ci·D·u_op (#403)
+                CHECK(damp::abs(law.integral.xi(0)) <= T{8} * eps<T>());
+            }
         }
         law.reset();
     }
@@ -901,6 +954,29 @@ TEST_SUITE("Operating point designs") {
         check_at_rest<T>(lqgi, y);
         typename Law<kLqgiFed, T>::Dense lqgi_dense{kLqgiFed.as<T>()};
         check_at_rest<T>(lqgi_dense, y);
+    }
+
+    TEST_CASE("An LQI or LQGI whose integrated output reads the input, far from 0 in float, a missed control among its ticks: the hand-offset law's, the Law and ::Dense (#403)") {
+        {
+            Law<kLqiFedFar, float>     law;
+            Law<kLqiFedFarHand, float> hand;
+            check_far_fed<false>(law, hand);
+        }
+        {
+            Law<kLqiFedFar, float>::Dense     law{kLqiFedFar.as<float>()};
+            Law<kLqiFedFarHand, float>::Dense hand{kLqiFedFarHand.as<float>()};
+            check_far_fed<false>(law, hand);
+        }
+        {
+            Law<kLqgiFedFar, float>     law;
+            Law<kLqgiFedFarHand, float> hand;
+            check_far_fed<true>(law, hand);
+        }
+        {
+            Law<kLqgiFedFar, float>::Dense     law{kLqgiFedFar.as<float>()};
+            Law<kLqgiFedFarHand, float>::Dense hand{kLqgiFedFarHand.as<float>()};
+            check_far_fed<true>(law, hand);
+        }
     }
 
     TEST_CASE("detail::formed keeps a difference from the point before the small term, under fast-math: (y − y_op) − c, never y − (y_op + c)") {
