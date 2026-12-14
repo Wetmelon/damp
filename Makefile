@@ -72,8 +72,9 @@ define run_tests
 endef
 
 # A check whose tool is missing writes a "skipped" stamp and passes (no clang++ 19+, no
-# arm-none-eabi-g++). Name each one last, where it is seen, so a pass says what it covered.
+# arm-none-eabi-g++, no g++ 13.3). Name each one last, where it is seen, so a pass says what it covered.
 SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok tests/build/clang_budget/*.ok" \
+            "the g++ floor:tests/build/gcc_floor/*.ok" \
             "the ARM asm dumps:checks/build/*.asm" \
             "the pay-for-use check:checks/build/pay_for_use.ok" \
             "the codegen budget on GCC:checks/codegen/build/gcc-*/*.asm" \

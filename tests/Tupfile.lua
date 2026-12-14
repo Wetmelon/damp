@@ -53,6 +53,17 @@ if not clang then
     tup.foreach_rule(DEFAULT_BUDGET_TESTS, 'sh ../tools/clang_budget_check.sh '..CXX..' %o %f '..INCLUDES, 'build/clang_budget/%B.ok')
 end
 
+-- The g++ floor (AGENTS.md: 13.3) compiles, syntax only, the tests of what older g++ rejects: a
+-- law deduced through LQR, LQI, LQG and LQGI (g++ 11 and 12 do not deduce it) and float designs
+-- that bit-cast a float under constant evaluation (g++ 11 and 13.2). With g++'s flags whatever
+-- CXX is. Skipped (and passing) without g++ 13.3 at CONFIG_GCC_FLOOR: tools/gcc_floor_check.sh.
+local GCC_FLOOR_TESTS = {'test_constant_law.cpp', 'test_lqr.cpp', 'test_lqi.cpp', 'test_lqg.cpp', 'test_lqgi.cpp', 'test_relay_autotune.cpp', 'test_eskf.cpp'}
+local gcc_floor = tup.getconfig('GCC_FLOOR')
+if gcc_floor == '' then
+    gcc_floor = 'g++-13'
+end
+tup.foreach_rule(GCC_FLOOR_TESTS, 'sh ../tools/gcc_floor_check.sh "'..gcc_floor..'" %o %f '..CXXFLAGS_COMMON..CXXFLAGS_GCC..'-ffast-math '..INCLUDES..' '..WARNINGS_COMMON..' '..WARNINGS_GCC, 'build/gcc_floor/%B.ok')
+
 -- Compile all fmt source files (third-party: do not apply the Damp warning set)
 fmt_sources = {'../libs/fmt/src/format.cc', '../libs/fmt/src/os.cc'}
 objs += tup.foreach_rule(fmt_sources, '^j^'..CXX..' -c %f '..TEST_CXXFLAGS..' '..INCLUDES..' -Wno-error -o %o', 'build/objs/fmt/%B.o')

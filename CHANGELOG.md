@@ -16,6 +16,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Changed
 
 - Breaking: `design::linearize` without an `OperatingPoint` gives a result about no point, so a design on it is the plain design and its `::Tunable` and `::Dense` hold no zero point; a model whose output at the origin isn't 0 is refused with the new `DesignStatus::output_offset` and takes `OperatingPoint{}` ([#396](https://github.com/Wetmelon/damp/issues/396)).
+- Breaking: the supported g++ floor is 13.3: g++ 11 and 12 don't deduce a law through `LQR`, `LQI`, `LQG` or `LQGI`, and `make` checks the floor with the g++ that `CONFIG_GCC_FLOOR` names ([#415](https://github.com/Wetmelon/damp/issues/415)).
 
 ### Fixed
 

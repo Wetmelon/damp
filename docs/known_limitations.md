@@ -129,7 +129,9 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
   - The Van Loan exponentials that discretize a continuous cost or noise work on a matrix twice that size. The DARE iterates on matrices of the model's size, one LU factorization a step.
   - In the MPC with a disturbance model and 2 readings, the filter's design is done by about 11 M operations, on the model the MPC samples once for it and the QP; the MPC's period cost and terminal DARE take most of the rest.
   - An `InvariantSet` dominates its design: it solves a QP per candidate row.
-- GCC 11: `Mat2 A = {{…}}` does not deduce its scalar type; write `Mat2<double>`. GCC 11.2 and older cannot assign a `std::optional` at compile time, which some designs do.
+- GCC older than 13.3, below the floor:
+  - GCC 11 and 12 do not deduce a law through `LQR`, `LQI`, `LQG` or `LQGI` (`LQG law{res}`). `Law<kRes, T>` and `StateFeedback law{res}` deduce.
+  - GCC 11 and 13.2 cannot constant-evaluate `std::bit_cast` of some float constants, which a float design does to test them (`damp::isfinite`): "cannot be encoded". GCC 13.3 can.
 - Clang 18 to 23, inside a template: a function template, a member of a class template, or a generic lambda.
   - There, a type deduced from its fields without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)).
   - `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile.

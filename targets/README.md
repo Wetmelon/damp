@@ -35,10 +35,10 @@ Host SILs under `examples/` keep stdlib + `std::` math (their own `damp_profile.
 |-----|--------|--------|--------|
 | `teensy41` | Teensy 4.1 | Green | Default. GCC 15 (Teensy package) |
 | `teensy40` | Teensy 4.0 | Green | Same family as 4.1 |
-| `nucleo_g474re` | Nucleo G474RE | Green | STM32G4, GCC 12.3 (`ststm32`) |
-| `blackpill_f411ce` | Black Pill F411 | Green | Cheap STM32F4 lab board |
+| `nucleo_g474re` | Nucleo G474RE | Green | STM32G4. `ststm32` defaults to GCC 12.3, below the g++ floor: pinned to GCC 14.2 (`toolchain-gccarmnoneeabi@~1.140201.0`) |
+| `blackpill_f411ce` | Black Pill F411 | Green | Cheap STM32F4 lab board, the same GCC 14.2 pin |
 | `pico` | Raspberry Pi Pico | Green | earlephilhower core via [maxgerhardt/platform-raspberrypi](https://github.com/maxgerhardt/platform-raspberrypi) (stock PIO RP2040 is GCC 9 → no `gnu++20`) |
-| `esp32s3` | ESP32-S3-DevKitC-1 | Green | [pioarduino](https://github.com/pioarduino/platform-espressif32) 53.03.13 + GCC 13 Xtensa (stock `espressif32` is GCC 8) |
+| `esp32s3` | ESP32-S3-DevKitC-1 | Green | [pioarduino](https://github.com/pioarduino/platform-espressif32) 55.03.313 (Arduino 3.3.13, ESP-IDF 5.5.6) + GCC 14.4 Xtensa (stock `espressif32` is GCC 8) |
 | Uno R4 Minima | — | Blocked | PIO `renesas-ra` still GCC 7.2 |
 
 Primary pair for CI-ish smoke: `teensy41` + `nucleo_g474re`.

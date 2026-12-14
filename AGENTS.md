@@ -54,7 +54,7 @@ substitute. `make` builds with g++ (and checks that the product sketches fit
 clang's constexpr budget); a change to deduction, templates or NaN handling
 also wants `make clang-tests`, which builds the runners with clang
 (`clang-tests/`, skipped without clang++ 19+ on PATH). A check whose tool is
-missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA) passes
+missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA, g++ 13.3) passes
 without running, and `make` names it on its last lines: a pass covers only
 what ran.
 
@@ -68,10 +68,12 @@ the main tree. **Tup paths** are relative to the Tupfile's directory (e.g. `test
 
 **Python tools:** the Makefile picks `python3` on Unix and `py -3` on Windows (`PYTHON` overrides it: `make refs PYTHON=python3`); by hand on Windows, `py -3 tools/…`. Prefer the shebang `#!/usr/bin/env python3` in scripts.
 
-**Toolchains:** g++ 11.3+ (tested with 14) and clang++ 19+ (C++20); MSVC is not
-supported. Clang 19 is the first with class template argument deduction for alias
-templates (P1814), which the named runtimes rely on: `LQR law{res}` deduces through
-the `LQR` alias of `StateFeedback`. Flags live in `Tuprules.lua`. Format runs via
+**Toolchains:** g++ 13.3+ (tested with 14) and clang++ 19+ (C++20); MSVC is not
+supported. The named runtimes rely on class template argument deduction for alias
+templates (P1814): `LQR law{res}` deduces through the `LQR` alias of `StateFeedback`,
+which clang 18 and g++ 11 and 12 refuse. g++ 11 and 13.2 also cannot constant-evaluate
+`bit_cast` of some float constants, which 13.3 can (#415). `make` compiles the tests
+of both with the g++ at `CONFIG_GCC_FLOOR` in `tup.config` (`tools/gcc_floor_check.sh`). Flags live in `Tuprules.lua`. Format runs via
 `make` / `clang-format`.
 
 **Golden data** for the oracle tests: `tools/gen_oracle.py` writes

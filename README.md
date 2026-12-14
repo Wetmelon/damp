@@ -78,7 +78,7 @@ Each layer's internals live in that namespace's `detail`, and a lower layer's `d
 
 ## Building and checking
 
-[tup](https://gittup.org/tup/) under a Makefile. You need GNU make, `sh`, `g++` 11.3+, `clang-format` and Python 3. The first `make` copies `tup.config.default` to `tup.config`: set `CONFIG_COMPILER_PATH` or `CONFIG_CXX` there for another compiler. Clone with `--recurse-submodules` for the host libraries the tests and examples use (fmt, json, plotlypp, etl; their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+[tup](https://gittup.org/tup/) under a Makefile. You need GNU make, `sh`, `g++` 13.3+, `clang-format` and Python 3. The first `make` copies `tup.config.default` to `tup.config`: set `CONFIG_COMPILER_PATH` or `CONFIG_CXX` there for another compiler. Clone with `--recurse-submodules` for the host libraries the tests and examples use (fmt, json, plotlypp, etl; their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ```bash
 make                # format, the test runners, every example built and run, every check below
