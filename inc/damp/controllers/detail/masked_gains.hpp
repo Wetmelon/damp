@@ -556,6 +556,16 @@ template<typename S, size_t R, size_t C>
     }
 }
 
+/** @brief Whether the store @p S holds any entry: a masked store whose mask holds none is a product of no code. */
+template<typename S>
+[[nodiscard]] constexpr bool store_holds_any() {
+    if constexpr (is_masked_matrix<S>) {
+        return S::NV > 0;
+    } else {
+        return S::rows() * S::cols() > 0;
+    }
+}
+
 /** @brief Entry @p I of @p v, less the column store @p p's, where @p p holds one. */
 template<size_t I, typename S, size_t N, typename T>
 constexpr void subtract_column_entry(ColVec<N, T>& v, const S& p) {

@@ -106,6 +106,13 @@ struct LqMatrices {
             return Matrix<0, 0, T>{};
         }
     }(); ///< What back-calculation moves the integrators by
+    static constexpr auto kUnseen = [] {
+        if constexpr (Design::kIntegral) {
+            return design.integral.unseen;
+        } else {
+            return Matrix<0, 0, T>{};
+        }
+    }(); ///< The integrators' directions no input sees, I − (∂u/∂ξ)⁺·∂u/∂ξ: all 0 where ∂u/∂ξ has full column rank
     static constexpr auto kTargetD = [] {
         if constexpr (Design::kTarget) {
             return design.target.target_d;
@@ -207,7 +214,9 @@ struct LqMatrices {
  * K, the integrated outputs and their feedthrough, and the target's maps hold the entries that
  * are not exactly 0 in the design, so a term the design does not have is no code and no storage.
  * set_gains replaces their values within that structure. The back-calculation map is dense: a new
- * K's pseudo-inverse need not keep the design's zeros. The limits the design gives are members, as
+ * K's pseudo-inverse need not keep the design's zeros. The projector on the integrators' directions
+ * no input sees is on the design's structure: none, since every design's ∂u/∂ξ has full column rank,
+ * so a set_gains whose K loses that rank is refused. The limits the design gives are members, as
  * on the dense runtime, and set_limits moves them; one it leaves out (an InputLimits, an
  * IntegralAction's limits, a DisturbanceLimits, a DemandLimit) is no code and no storage, and
  * set_limits refuses to add it.
@@ -229,6 +238,8 @@ struct MaskedGains : LqMatrices<Res, T> {
     using Ci_u = MaskedOf<Matrices::kCiu>; ///< Their feedthrough
     template<size_t R, size_t C, typename U>
     using Unwind = Matrix<R, C, U>; ///< What back-calculation moves the integrators by: dense, set_gains(K) recomputes it
+    template<size_t, size_t, typename>
+    using Unseen = MaskedOf<Matrices::kUnseen>; ///< The integrators' directions no input sees: on the design's structure (none at full column rank), set_gains(K) recomputes it within it
     template<size_t, size_t, typename>
     using TargetD = MaskedOf<Matrices::kTargetD>; ///< The target per unit d̂
     template<size_t, size_t, typename>
@@ -272,6 +283,8 @@ struct ConstantGains : LqMatrices<Res, T> {
     using Ci_u = ConstantMasked<Matrices::kCiu>; ///< Their feedthrough
     template<size_t, size_t, typename>
     using Unwind = ConstantMasked<Matrices::kUnwind>; ///< What back-calculation moves the integrators by
+    template<size_t, size_t, typename>
+    using Unseen = ConstantMasked<Matrices::kUnseen>; ///< The integrators' directions no input sees: no code at full column rank
     template<size_t, size_t, typename>
     using TargetD = ConstantMasked<Matrices::kTargetD>; ///< The target per unit d̂
     template<size_t, size_t, typename>

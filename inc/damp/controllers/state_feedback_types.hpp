@@ -105,21 +105,47 @@ struct held_estimator<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
 template<typename E>
 using held_estimator_t = held_estimator<E>::type;
 
+/** @brief The maps an LQ law's anti-windup moves its integrators through, from ∂u/∂ξ = −K on them (integrator_maps). */
+template<size_t NI, size_t NU, typename T>
+struct IntegratorMaps {
+    Matrix<NI, NU, T> unwind{}; ///< (∂u/∂ξ)⁺: a move of the inputs taken to ξ, its least-squares share
+    Matrix<NI, NI, T> unseen{}; ///< I − (∂u/∂ξ)⁺·∂u/∂ξ, the projector on the directions of ξ no input sees: exactly 0 where ∂u/∂ξ has full column rank
+};
+
 /**
- * @brief (∂u/∂ξ)⁺: the pseudo-inverse of −K on the integrators, the last NI columns of @p K. A
- *        clamp's excess Δu moves ξ by its least-squares share, ∂u/∂ξ·Δξ ≈ Δu; empty when the SVD
- *        fails. design::state_feedback forms it for its result, and an LQ law's set_gains(K) for
- *        the K it takes.
+ * @brief (∂u/∂ξ)⁺ and I − (∂u/∂ξ)⁺·∂u/∂ξ, from one SVD of ∂u/∂ξ = −K on the integrators (the last
+ *        NI columns of @p K); empty when the SVD fails. design::state_feedback forms them for its
+ *        result, and an LQ law's set_gains(K) for the K it takes.
+ *
+ * A clamp's excess Δu moves ξ by its least-squares share through (∂u/∂ξ)⁺, ∂u/∂ξ·Δξ ≈ Δu. The
+ * projector on the directions no input sees is V₂·V₂ᵀ, V₂ the right singular vectors of the
+ * singular values the pseudo-inverse leaves out (the same rank, mat::rank_from_svd): at full column
+ * rank there are none, and it is 0 exactly, not I − (∂u/∂ξ)⁺·∂u/∂ξ rounded, so a `constexpr`
+ * design's Law has no term for it (conditional integration, StateFeedbackCore).
  */
 template<size_t NI, size_t NU, size_t NK, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NI, NU, T>> integrator_unwind(const Matrix<NU, NK, T>& K) {
+[[nodiscard]] constexpr damp::optional<IntegratorMaps<NI, NU, T>> integrator_maps(const Matrix<NU, NK, T>& K) {
     Matrix<NU, NI, T> du_dxi{};
     for (size_t i = 0; i < NU; ++i) {
         for (size_t j = 0; j < NI; ++j) {
             du_dxi(i, j) = -K(i, NK - NI + j);
         }
     }
-    return mat::pseudo_inverse(du_dxi);
+    const auto s = mat::svd(du_dxi);
+    const auto unwind = mat::pseudo_inverse_from_svd(s);
+    const auto null = mat::null_space_from_svd(s);
+    if (!unwind || !null) {
+        return damp::nullopt;
+    }
+    IntegratorMaps<NI, NU, T> maps{.unwind = *unwind};
+    for (size_t k = NI - null->dim; k < NI; ++k) { // the kernel's basis: V's last dim columns
+        for (size_t r = 0; r < NI; ++r) {
+            for (size_t c = 0; c < NI; ++c) {
+                maps.unseen(r, c) += null->vectors(r, k) * null->vectors(c, k);
+            }
+        }
+    }
+    return maps;
 }
 
 /**
@@ -210,7 +236,7 @@ namespace design {
 namespace detail {
 
 using ::damp::detail::estimator_traits;
-using ::damp::detail::integrator_unwind;
+using ::damp::detail::integrator_maps;
 using ::damp::detail::point_reference;
 using ::damp::detail::runtime_estimator_t;
 
@@ -350,12 +376,18 @@ template<typename Terms, typename... Opts>
  * The runtime moves them at run time with set_limits (StateFeedbackLimits::integral), and refuses
  * them as it refuses the InputLimits.
  *
- * tracking_time picks how the integrators meet a clamp, as PIDGains::tracking_time does. At 0, the default, an
- * integrator takes only the part of its step that leaves the command at the clamp (conditional
- * integration): where the last command was past a limit, the excess is taken off the step,
- * through the same (∂u/∂ξ)⁺ as below, and what is left of the step, between none and all of it, is
- * integrated. The integrator never moves against its error and never gives up what it had, and a
- * command the error holds on its limit rests there, flat, while the plant moves. Above 0 it integrates as ever and is pulled toward
+ * tracking_time picks how the integrators meet a clamp, as PIDGains::tracking_time does. At 0, the
+ * default, the integrators take only the part of their step that leaves each command at its clamp
+ * (conditional integration), decided per input: of the step's push on input j, ∂u/∂ξ·h·e, the
+ * input keeps what its own excess leaves, between none and all of it, and what the inputs keep goes
+ * back to the integrators through the same (∂u/∂ξ)⁺ as below (a direction of ξ no input sees keeps
+ * its whole step). An input no clamp cut takes its whole push, so another input's limit does not
+ * hold a channel whose input is free. A command the error holds on its limit rests there, flat,
+ * while the plant moves, and what the integrators hold is never given up: with every input held,
+ * ξ does not move. With one integrator and one input, the integrator never moves against its error; with
+ * several, one may, its share in keeping the free inputs' push whole. An input held on its limit
+ * for good leaves on a free channel the gain's own coupling of the held channel's error (with two,
+ * e₁ = −(J₁₀/J₁₁)·e₀ for J = ∂u/∂ξ), the steady state back-calculation leaves too. Above 0 it integrates as ever and is pulled toward
  * the value that would have asked for the input applied (back-calculation),
  * @f[
  *   \xi \leftarrow \xi + T_s\, e + \min\!\left(\tfrac{T_s}{T_t}, 1\right)
@@ -439,19 +471,20 @@ struct Handover {
     double fade_time{0};                ///< The time constant the mismatch e decays with [s], exp(−Ts/fade_time) per tick: finite and > 0 (required: the default 0 is refused)
 };
 
-/** @brief The integral action of a design: the integrated outputs, their maps of the state and the input, the per-sample step, and what back-calculation moves the integrators by. */
+/** @brief The integral action of a design: the integrated outputs, their maps of the state and the input, the per-sample step, and the maps the anti-windup moves the integrators through. */
 template<size_t NI, size_t NX, size_t NU, size_t NY, typename T = double>
 struct IntegralDesign {
     Matrix<NI, NY, T> Ci{};     ///< The integrated outputs: e = r − Ci·y, y = C·x + D·u
     Matrix<NI, NX, T> Ci_x{};   ///< Ci·C: the integrated outputs as a map of the plant state (what a law that measures its state integrates)
     Matrix<NI, NU, T> Ci_u{};   ///< Ci·D: the integrated outputs' feedthrough of the input applied over the period
     T                 step{1};  ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt)
-    Matrix<NI, NU, T> unwind{}; ///< (∂u/∂ξ)⁺, the pseudo-inverse of −K on the integrators: the move of ξ that back-calculation makes per unit of a clamp's excess
+    Matrix<NI, NU, T> unwind{}; ///< (∂u/∂ξ)⁺, the pseudo-inverse of −K on the integrators: the move of ξ that back-calculation makes per unit of a clamp's excess, and conditional integration per unit of what the inputs keep
+    Matrix<NI, NI, T> unseen{}; ///< I − (∂u/∂ξ)⁺·∂u/∂ξ, the projector on the directions of ξ no input sees, which conditional integration gives their whole step: exactly 0 where ∂u/∂ξ has full column rank
 
     /** @brief The same integral action in the scalar U. */
     template<typename U>
     [[nodiscard]] constexpr IntegralDesign<NI, NX, NU, NY, U> as() const {
-        return {Ci.template as<U>(), Ci_x.template as<U>(), Ci_u.template as<U>(), static_cast<U>(step), unwind.template as<U>()};
+        return {Ci.template as<U>(), Ci_x.template as<U>(), Ci_u.template as<U>(), static_cast<U>(step), unwind.template as<U>(), unseen.template as<U>()};
     }
 };
 
