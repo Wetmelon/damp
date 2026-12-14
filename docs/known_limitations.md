@@ -101,26 +101,26 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
 - Compile-time budget: a `constexpr` design counts against the compiler's constant-evaluation budget.
   - g++ 14's `-fconstexpr-ops-limit` defaults to 2^25 (33,554,432) operations, and clang's `-fconstexpr-steps` to 2^20 (1,048,576) steps.
   - Clang counts about 8 times fewer steps than g++ counts operations for the same design.
-  - Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 5.2 M operations on g++, and `make` checks each sketch against clang's default, and `tests/test_linearize_design.cpp` too, an LQG of that shape on a compile-time `design::linearize`.
+  - Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 4.4 M operations on g++, and `make` checks each sketch against clang's default, and `tests/test_linearize_design.cpp` too, an LQG of that shape on a compile-time `design::linearize`.
   - A design past a default needs the flag raised to the next power of two above its count.
   - Damp's own build sets `-fconstexpr-ops-limit=67108864` (2^26) on g++, and `-fconstexpr-steps=100000000` for its tests on clang.
-  - Measured with g++ 14.2 and clang 23 with `-ffast-math`, the smallest budget that compiles each design (#107):
+  - Measured with g++ 14.2 and clang 23 with `-ffast-math`, the smallest budget that compiles each design (#107, #419):
 
   | Design | g++ operations | clang steps |
   | --- | --- | --- |
   | PID by SIMC on an FOPDT | < 0.26 M | < 0.26 M |
-  | LQR, 2 states | 0.62 M | < 0.26 M |
-  | MHE, 4 states, a window of 10 | 3.0 M | 0.36 M |
-  | LQG, 4 states, 2 readings | 5.2 M | 0.66 M |
-  | LQG with an `InputDisturbance` and `InputDelay<3>`: 8 filter states | 21 M | 2.5 M |
-  | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DareCost`: 9 filter states | 29 M | 3.4 M |
-  | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs and 40 QP iterations | 36 M | 4.2 M |
+  | LQR, 2 states | 0.56 M | < 0.26 M |
+  | MHE, 4 states, a window of 10 | 2.9 M | 0.34 M |
+  | LQG, 4 states, 2 readings | 4.5 M | 0.57 M |
+  | LQG with an `InputDisturbance` and `InputDelay<3>`: 8 filter states | 17 M | 2.1 M |
+  | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DareCost`: 9 filter states | 26 M | 3.1 M |
+  | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs and 40 QP iterations | 33 M | 3.8 M |
   | `mpc<8, 8>` with `InvariantSet<128>`, 2 states | 130 M | 19 M |
 
-  - On g++ every design above fits the default but the last two: the MPC with a disturbance model fits it with 2 readings and needs 2^26 with 4.
+  - On g++ every design above fits the default but the last: the MPC with a disturbance model fits it with 4 readings too, with about 1% to spare.
   - The cost grows with the size of the model a design works on, the plant with its delay and disturbance states.
   - The Van Loan exponentials that discretize a continuous cost or noise work on a matrix twice that size. The DARE iterates on matrices of the model's size, one LU factorization a step.
-  - In the MPC with a disturbance model and 2 readings, the filter's design is done by about 12 M operations; the MPC's period cost and terminal DARE take most of the rest.
+  - In the MPC with a disturbance model and 2 readings, the filter's design is done by about 11 M operations, on the model the MPC samples once for it and the QP; the MPC's period cost and terminal DARE take most of the rest.
   - An `InvariantSet` dominates its design: it solves a QP per candidate row.
 - GCC 11: `Mat2 A = {{…}}` does not deduce its scalar type; write `Mat2<double>`. GCC 11.2 and older cannot assign a `std::optional` at compile time, which some designs do.
 - Clang 18 to 23, inside a template: a function template, a member of a class template, or a generic lambda.

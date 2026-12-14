@@ -235,16 +235,28 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        delays @p delay, from its gain spec `filter`: the Kalman filter of a KalmanNoise
  *        (kalman_design), the filter placed at PlacedPoles (placed_filter_design) or given a
  *        GivenGain (given_filter_design), each the ObserverResult of its kind. design::observer's,
- *        design::state_feedback's and design::mpc's.
+ *        design::state_feedback's and design::mpc's. @p model is the model of @p sys with @p delay
+ *        when the caller has sampled it already (sampled_model(sys, Ts, D, delay), as a law's design
+ *        has for its own), else null: the filter's design samples it. @p channels are the
+ *        disturbance model's channels on it when the caller has worked them out
+ *        (disturbance_channels, as design::mpc has for its QP), else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec, typename Delay>
-[[nodiscard]] constexpr auto filter_design(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Filter& filter, const Spec& spec, const Delay& delay) {
+[[nodiscard]] constexpr auto filter_design(
+    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
+    T                                                                        Ts,
+    const Filter&                                                            filter,
+    const Spec&                                                              spec,
+    const Delay&                                                             delay,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+) {
     if constexpr (OptionOf<Filter, kind::KalmanNoise>) {
-        return kalman_design<D>(sys, Ts, filter, spec, delay);
+        return kalman_design<D>(sys, Ts, filter, spec, delay, model, channels);
     } else if constexpr (requires { filter.poles; }) {
-        return placed_filter_design<D>(sys, Ts, filter, spec, delay);
+        return placed_filter_design<D>(sys, Ts, filter, spec, delay, model, channels);
     } else {
-        return given_filter_design<D>(sys, Ts, filter.M, spec, delay);
+        return given_filter_design<D>(sys, Ts, filter.M, spec, delay, model, channels);
     }
 }
 

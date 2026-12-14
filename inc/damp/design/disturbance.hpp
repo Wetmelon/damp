@@ -745,6 +745,10 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
     }
 }
 
+/** @brief The channels disturbance_channels() gives the disturbance model @p Spec on the model of a plant with the delays @p Delay. */
+template<typename Spec, typename Delay, size_t NX, size_t NU, size_t NY, typename T, size_t NW>
+using channels_t = DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, disturbance_states<Spec, NU, NY, NW>, T>;
+
 /**
  * @brief Whether a disturbance model's d reaches a late reading as it was when the reading was taken, a state of
  *        the plant held over the period (held_channel): with an OutputDelay in @p Delay, every one
@@ -839,23 +843,36 @@ struct AugmentedFilterModel {
  * (disturbance_filter_model), and the placed and given filters place or check a gain on it
  * (placed_filter_model), so the three estimate on one model.
  *
+ * @p model is the model of @p sys with @p delay when the caller has sampled it already
+ * (sampled_model(sys, Ts, D, delay), as a law's design has for its own), else null: it is sampled here.
+ * @p channels are the disturbance's channels on that model when the caller has worked them out
+ * already (disturbance_channels(spec, sys, model->law, Ts), as design::mpc has for its QP), else
+ * null; they are read only once the model is sampled.
+ *
  * @return The model and what it is built from; status sampled_model()'s refusal of the plant, Ts or
  *         the delay, else bad_weights for a channel that is not finite (a CustomDisturbance's B_d
  *         or C_d), before anything reads it
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
-[[nodiscard]] constexpr auto augmented_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay) {
+[[nodiscard]] constexpr auto augmented_filter_model(
+    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
+    T                                                                        Ts,
+    const Spec&                                                              spec,
+    const Delay&                                                             delay,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+) {
     constexpr size_t                                          NXE = NX + delay_states<Delay, NU, NY>;
     constexpr size_t                                          ND = disturbance_states<Spec, NU, NY, NW>;
     constexpr size_t                                          NWK = (D == Domain::plant) ? (NW + ND) : (NXE + ND);
     AugmentedFilterModel<NX, NXE, NU, NY, ND, T, NW, NV, NWK> out{};
-    const auto                                                m = sampled_model(sys, Ts, D, delay);
+    const auto                                                m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
     out.status = m.status;
     if (m.status != DesignStatus::ok) {
         return out;
     }
     out.plant = m.law;
-    out.given = disturbance_channels(spec, sys, m.law, Ts);
+    out.given = (channels != nullptr) ? *channels : disturbance_channels(spec, sys, m.law, Ts);
     out.channels = on_late_readings(spec, out.given, sys, Ts, delay);
     if (!finite_channels(out.given) || !finite_channels(out.channels)) {
         out.status = DesignStatus::bad_weights;
