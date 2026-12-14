@@ -182,6 +182,70 @@ TEST_SUITE("Trim") {
         CHECK_FALSE(at_last.at_rest());
     }
 
+    TEST_CASE_TEMPLATE("a model that rounds its state at a large offset's resolution: not converged, and certified with a RestTolerance whose linearization is at rest (#399)", T, float, double) {
+        //! ẋ = ((c + x) − c) − p, the state carried on an offset c whose resolution is 2⁻¹⁰ in either
+        //! scalar: f is a staircase, and no x brings |ẋ| below 0.2·2⁻¹⁰ = 2e-4 at p = 0.3. The bound,
+        //! from the slope 1, is 128·ε; the volatiles keep the order fast-math would regroup.
+        const T    c = T{1} / (T{1024} * damp::eps<T>());
+        const T    p = static_cast<T>(0.3);
+        const auto f = [c, p](const ColVec<1, T>& x, const ColVec<1, T>& u) {
+            volatile T sum = c + x(0);
+            volatile T net = sum - c;
+            return ColVec{net - p + (T{0} * u(0))};
+        };
+        const design::JacobianStep<T> step{static_cast<T>(1e-2)}; // ten of the staircase's steps, so its slope shows
+        const design::RestTolerance   tolerance{.drift = {static_cast<T>(1e-3)}};
+        const auto                    bare = design::trim(f, design::FixedInputs{0}, step);
+        CHECK(bare.status == DesignStatus::not_converged);
+        const auto held = design::trim(f, design::FixedInputs{0}, step, tolerance);
+        REQUIRE(held.success);
+        CHECK(damp::abs(held.operating_point.x(0) - p) <= static_cast<T>(1e-3)); // the step of the staircase nearest p
+        const ColVec<1, T> r = f(held.operating_point.x, held.operating_point.u);
+        CHECK(damp::abs(r(0)) <= static_cast<T>(2.5e-4)); // as near as the model resolves, not at the tolerance's edge
+        //! The linearization there, given the same tolerance, is at rest, and a design takes it; without it, not
+        const auto lin = design::linearize(f, held.operating_point, step, tolerance);
+        CHECK(lin.at_rest());
+        CHECK_FALSE(design::linearize(f, held.operating_point, step).at_rest());
+    }
+
+    TEST_CASE_TEMPLATE("an output held at a target it reads at a large offset's resolution: certified with the output's RestTolerance (#399)", T, float, double) {
+        //! ẋ = u − x, y = ((c + x) − c): the target 0.3 is met to the staircase's step, 2e-4, not to its rounding
+        const T    c = T{1} / (T{1024} * damp::eps<T>());
+        const auto f = [](const ColVec<1, T>& x, const ColVec<1, T>& u) { return ColVec{u(0) - x(0)}; };
+        const auto h = [c](const ColVec<1, T>& x, const ColVec<1, T>& /*u*/) {
+            volatile T sum = c + x(0);
+            volatile T net = sum - c;
+            return ColVec{T{net}};
+        };
+        const design::OperatingPoint  target{.x = {}, .u = {}, .y = {static_cast<T>(0.3)}};
+        const design::JacobianStep<T> step{static_cast<T>(1e-2)};
+        CHECK(design::trim(f, h, target, step).status == DesignStatus::not_converged);
+        CHECK(design::trim(f, h, target, step, design::RestTolerance{.drift = {static_cast<T>(1e-3)}}).status == DesignStatus::not_converged); // the drift's is not the output's
+        const auto met = design::trim(f, h, target, step, design::RestTolerance{.drift = {}, .output = {static_cast<T>(1e-3)}});
+        REQUIRE(met.success);
+        CHECK(damp::abs(met.operating_point.y(0) - static_cast<T>(0.3)) <= static_cast<T>(2.5e-4));
+        CHECK(design::linearize(f, h, met.operating_point).at_rest()); // ẋ = u − x rests exactly: the tolerance was the output's
+    }
+
+    TEST_CASE_TEMPLATE("an output within its RestTolerance when a step below rounding stalls the search: held, and ẋ finished (#399)", T, float, double) {
+        //! The same model on a staircase of 2⁻¹³ with the target 0.003. In double every step is taken,
+        //! each smaller than the last, until one is below rounding with u − x still at 9e-7: the hold
+        //! starts there, as where no step lowers the merit, and takes ẋ to 0
+        const T    c = T{1} / (T{8192} * damp::eps<T>());
+        const auto f = [](const ColVec<1, T>& x, const ColVec<1, T>& u) { return ColVec{u(0) - x(0)}; };
+        const auto h = [c](const ColVec<1, T>& x, const ColVec<1, T>& /*u*/) {
+            volatile T sum = c + x(0);
+            volatile T net = sum - c;
+            return ColVec{T{net}};
+        };
+        const design::OperatingPoint  target{.x = {}, .u = {}, .y = {static_cast<T>(0.003)}};
+        const design::JacobianStep<T> step{static_cast<T>(3e-2)};
+        const auto                    met = design::trim(f, h, target, step, design::RestTolerance{.drift = {}, .output = {static_cast<T>(1e-3)}});
+        REQUIRE(met.success);
+        CHECK(damp::abs(met.operating_point.y(0) - static_cast<T>(0.003)) <= static_cast<T>(1e-3));
+        CHECK(design::linearize(f, h, met.operating_point).at_rest());
+    }
+
     TEST_CASE("an index past its field or listed twice is refused with bad_weights") {
         CHECK(design::trim(pendulum<double>, design::FixedStates{2}).status == DesignStatus::bad_weights);
         CHECK(design::trim(pendulum<double>, design::FixedInputs{1}).status == DesignStatus::bad_weights);

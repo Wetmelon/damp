@@ -150,8 +150,8 @@ struct [[nodiscard]] TrimResult {
 
 namespace detail {
 
-/** @brief The options design::trim takes: the point (the guess and the known values), what is held, the outputs held at .y, ẋ, and the step. */
-using trim_options = option_set<kind::OperatingPoint, kind::FixedStates, kind::FixedInputs, kind::TrackedOutputs, kind::StateDerivative, kind::JacobianStep>;
+/** @brief The options design::trim takes: the point (the guess and the known values), what is held, the outputs held at .y, ẋ, the step and the tolerance on rest. */
+using trim_options = option_set<kind::OperatingPoint, kind::FixedStates, kind::FixedInputs, kind::TrackedOutputs, kind::StateDerivative, kind::JacobianStep, kind::RestTolerance>;
 
 /** @brief The Levenberg–Marquardt steps a trim takes at most. */
 inline constexpr size_t kTrimIterations = 100;
@@ -193,14 +193,15 @@ template<size_t N, size_t M>
 /** @brief The known values and the structure of a trim: the guess, the targets, what is held and which outputs are tracked. */
 template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T>
 struct TrimProblem {
-    ColVec<NX, T>                          x{};       ///< The state: the fixed entries' values, the free ones' guess
-    ColVec<NU, T>                          u{};       ///< The input: the fixed entries' values, the free ones' guess
-    ColVec<NX, T>                          xdot{};    ///< The ẋ solved for
-    ColVec<NY, T>                          y{};       ///< The outputs' targets
-    damp::array<bool, NX>                  fixed_x{}; ///< The states held
-    damp::array<bool, NU>                  fixed_u{}; ///< The inputs held
-    damp::array<size_t, (NZ > 0 ? NZ : 1)> tracked{}; ///< The outputs held at y, NZ of them
-    T                                      epsilon{}; ///< The central-difference step
+    ColVec<NX, T>                          x{};         ///< The state: the fixed entries' values, the free ones' guess
+    ColVec<NU, T>                          u{};         ///< The input: the fixed entries' values, the free ones' guess
+    ColVec<NX, T>                          xdot{};      ///< The ẋ solved for
+    ColVec<NY, T>                          y{};         ///< The outputs' targets
+    damp::array<bool, NX>                  fixed_x{};   ///< The states held
+    damp::array<bool, NU>                  fixed_u{};   ///< The inputs held
+    damp::array<size_t, (NZ > 0 ? NZ : 1)> tracked{};   ///< The outputs held at y, NZ of them
+    T                                      epsilon{};   ///< The central-difference step
+    ColVec<NX + NZ, T>                     tolerance{}; ///< What each equation's residual may be at a point certified, past its rounding: a RestTolerance's drift, then its output of each output held (0 without one)
 };
 
 /**
@@ -275,12 +276,34 @@ struct TrimSystem {
     }
 };
 
-/** @brief Σ (wᵢ·rᵢ)²: the merit a Levenberg–Marquardt step decreases. */
+/**
+ * @brief Whether an equation is within its tolerance (a RestTolerance's) but not at the rounding of
+ *        its terms: one a trim holds once no step lowers the merit, so the others can finish
+ *        (@p r and @p s finite, @p tol finite and ≥ 0, which the caller ensures)
+ */
 template<size_t NE, typename T>
-[[nodiscard]] constexpr T weighted_merit(const ColVec<NE, T>& r, const ColVec<NE, T>& w) {
+[[nodiscard]] constexpr bool held_back(const ColVec<NE, T>& r, const ColVec<NE, T>& s, const ColVec<NE, T>& tol) {
+    for (size_t i = 0; i < NE; ++i) {
+        if (damp::abs(r[i]) <= tol[i] && damp::abs(r[i]) > eps<T>() * s[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Σ (wᵢ·eᵢ)², eᵢ = max(|rᵢ| − slackᵢ, 0): the merit a Levenberg–Marquardt step decreases
+ *
+ * The slack is 0 but on an equation a trim holds within its tolerance, which then counts only
+ * past it: its residual, which no step lowers, would otherwise absorb the others' progress in the
+ * sum's rounding.
+ */
+template<size_t NE, typename T>
+[[nodiscard]] constexpr T weighted_merit(const ColVec<NE, T>& r, const ColVec<NE, T>& w, const ColVec<NE, T>& slack) {
     T sum{0};
     for (size_t i = 0; i < NE; ++i) {
-        sum += (w[i] * r[i]) * (w[i] * r[i]);
+        const T e = damp::max(damp::abs(r[i]) - slack[i], T{0});
+        sum += (w[i] * e) * (w[i] * e);
     }
     return sum;
 }
@@ -334,12 +357,15 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
     if (!mat::all_of(r, finite) || !mat::all_of(s, finite)) {
         return refused<Result>(DesignStatus::bad_weights); // the model is not finite at the guess
     }
-    ColVec<NE, T> D{};               // Moré's scaling: each column's largest norm so far
-    T             mu = T{1} / T{32}; // √λ, Marquardt's λ₀ ≈ 10⁻³ relative to D
+    constexpr T   kMu0 = T{1} / T{32}; // √λ, Marquardt's λ₀ ≈ 10⁻³ relative to D
+    ColVec<NE, T> D{};                 // Moré's scaling: each column's largest norm so far
+    T             mu = kMu0;
     bool          stalled = false;
+    bool          holding = false; // past the point where no step lowers the merit: each equation within its RestTolerance held, the others on to their rounding
     size_t        k = 0;
     for (;; ++k) {
-        if (k == kTrimIterations || stalled || residual_within(r, s, T{1})) {
+        // Every equation at the rounding of its terms; once holding, one within its tolerance is done too
+        if (k == kTrimIterations || stalled || residual_within(r, s, T{1}, holding ? problem.tolerance : ColVec<NE, T>{})) {
             break;
         }
         ColVec<NE, T> w{}; // the merit's weights at this iterate: each equation in units of its terms
@@ -348,8 +374,11 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
         }
         Matrix<NE, NE, T> WJ{};
         ColVec<NE, T>     Wr{};
+        ColVec<NE, T>     slack{}; // a held equation's tolerance, which its merit counts past
         for (size_t i = 0; i < NE; ++i) {
-            Wr[i] = w[i] * r[i];
+            const bool held = holding && damp::abs(r[i]) <= problem.tolerance[i];
+            slack[i] = held ? problem.tolerance[i] : T{0};
+            Wr[i] = held ? T{0} : w[i] * r[i]; // a held equation's step asks no change of it
             for (size_t j = 0; j < NE; ++j) {
                 WJ(i, j) = w[i] * J(i, sys.free[j]);
             }
@@ -365,7 +394,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
         for (size_t j = 0; j < NE; ++j) {
             Dk[j] = (D[j] > T{0}) ? D[j] : T{1}; // a column no equation reads yet: unit scale
         }
-        const T merit = weighted_merit(r, w);
+        const T merit = weighted_merit(r, w, slack);
         bool    accepted = false;
         while (!accepted && mu * mu * eps<T>() <= T{1}) { // λ = μ² up to 1/ε, past which δ is below rounding
             const auto delta = lm_step(WJ, Wr, Dk, mu);
@@ -384,7 +413,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
                     }
                 }
                 const ColVec<NE, T> rt = sys.residual(xt, ut);
-                if (mat::all_of(rt, finite) && weighted_merit(rt, w) < merit) {
+                if (mat::all_of(rt, finite) && weighted_merit(rt, w, slack) < merit) {
                     x = xt;
                     u = ut;
                     r = rt;
@@ -396,12 +425,21 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
             }
             mu = mu * T{4};
         }
-        if (!accepted) {
-            break; // no step decreases the merit: x and u stay, and so do J and s
+        if (accepted) {
+            J = sys.jacobian(x, u);
+            s = sys.scale(J, x, u);
+            if (!mat::all_of(s, finite)) {
+                break;
+            }
         }
-        J = sys.jacobian(x, u);
-        s = sys.scale(J, x, u);
-        if (!mat::all_of(s, finite)) {
+        // No step decreases the merit, or the one taken is below rounding: an equation within its
+        // tolerance but not its rounding (a staircase's step) can pull every step its way and leave
+        // the others short, so hold it and finish them. Otherwise x and u stay, and so do J and s.
+        if ((!accepted || stalled) && !holding && held_back(r, s, problem.tolerance)) {
+            holding = true;
+            stalled = false;
+            mu = kMu0;
+        } else if (!accepted) {
             break;
         }
     }
@@ -411,7 +449,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
     if constexpr (NY > 0) {
         out.operating_point.y = h(x, u);
     }
-    const bool certified = mat::all_of(x, finite) && mat::all_of(u, finite) && mat::all_of(s, finite) && residual_within(r, s, trim_certificate<NX, NU, T>)
+    const bool certified = mat::all_of(x, finite) && mat::all_of(u, finite) && residual_within(r, s, trim_certificate<NX, NU, T>, problem.tolerance)
                         && mat::all_of(out.operating_point.y, finite);
     return set_status(out, certified ? DesignStatus::ok : DesignStatus::not_converged);
 }
@@ -479,10 +517,12 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
         "(FixedStates), the inputs held (FixedInputs) and the outputs held (a .y, or TrackedOutputs) number the model's inputs between them."
     );
     using Result = TrimResult<NX, NU, NY, T>;
-    if constexpr (kRefusal != 0) {
+    using Tolerance = option_t<kind::RestTolerance, RestTolerance<>, Opts...>;
+    if constexpr (kRefusal != 0 || !tolerance_fits<Tolerance, NX, NY>()) { // the tolerance's sizes refused as linearize refuses them
         return Result{};
     } else {
         const Point                    point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
+        const RestTolerance<NX, NY, T> tolerance = rest_tolerance_of<NX, NY, T>(opts...);
         TrimProblem<NX, NU, NY, NZ, T> problem{
             .x = entries_or_zeros<NX, T>(point.x),
             .u = entries_or_zeros<NU, T>(point.u),
@@ -514,12 +554,20 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
                 problem.tracked[k] = k;
             }
         }
-        if (!damp::finite_positive(problem.epsilon)) {
+        if (!damp::finite_positive(problem.epsilon) || !tolerance_valid(tolerance)) {
             return refused<Result>(DesignStatus::invalid_parameter);
         }
         const auto finite = [](T v) { return damp::isfinite(v); };
         if (!lists) {
             return refused<Result>(DesignStatus::bad_weights); // an index past its field, or listed twice
+        }
+        for (size_t i = 0; i < NX; ++i) {
+            problem.tolerance[i] = tolerance.drift[i];
+        }
+        if constexpr (NZ > 0) {
+            for (size_t k = 0; k < NZ; ++k) {
+                problem.tolerance[NX + k] = tolerance.output[problem.tracked[k]]; // each output held against its own, its index checked above
+            }
         }
         if (!mat::all_of(problem.x, finite) || !mat::all_of(problem.u, finite) || !mat::all_of(problem.y, finite) || !mat::all_of(problem.xdot, finite)) {
             return refused<Result>(DesignStatus::invalid_parameter); // a guess or a target not finite, as every design refuses a point that is not
@@ -584,13 +632,16 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * not hold the step back, and D scales each unknown by its column's largest norm so far (Moré),
  * so the step does not depend on the unknowns' units. It stops when the residual reaches the rounding of
  * its terms, when a step changes nothing at the rounding of the entries, when no step lowers the
- * merit (μ² past 1/ε), or after 100 steps.
+ * merit (μ² past 1/ε), or after 100 steps; with a RestTolerance, an equation within it is held
+ * where no step lowers the merit, and the others go on (Options).
  *
  * Its answer is certified: every equation's |rᵢ| is within 64·(NX + NU)·ε of sᵢ =
- * Σⱼ |∂rᵢ/∂vⱼ|·max(|vⱼ|, 1) + |targetᵢ|, the size of the terms that form it at the point found.
- * Otherwise the result is not_converged, with the last iterate in it: a local minimum of the
- * merit that is no root (a model with no equilibrium where asked, a guess in another basin), or a
- * model that cancels large constants that do not depend on x and u (its rounding is not in s).
+ * Σⱼ |∂rᵢ/∂vⱼ|·max(|vⱼ|, 1) + |targetᵢ|, the size of the terms that form it at the point found,
+ * or within a RestTolerance's entry for it, whichever is larger. Otherwise the result is
+ * not_converged, with the last iterate in it: a local minimum of the merit that is no root (a
+ * model with no equilibrium where asked, a guess in another basin), or a model whose evaluation
+ * rounds past the size of its terms (large constants that cancel, a state carried on a large
+ * offset): that rounding is not in s, and a RestTolerance states how much of it is rest.
  *
  * It finds one point, the one Levenberg–Marquardt reaches from the guess; a model with several
  * (a pendulum hanging or upright) gives the one near the guess. It does not bound the entries.
@@ -599,8 +650,9 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  *
  * The point of a trim that converged with ẋ = 0 is at rest, to the certificate's bound, and
  * design::linearize there gives a model a design takes (LinearizationResult::at_rest allows twice
- * that bound). Two points are not at rest, and a design that builds a law or a filter about one
- * refuses its linearization with DesignStatus::not_at_rest: the last iterate of a trim that is
+ * that bound, and a RestTolerance as given: pass linearize the one the trim took). Two points are
+ * not at rest, and a design that builds a law or a filter about one refuses its linearization
+ * with DesignStatus::not_at_rest: the last iterate of a trim that is
  * not_converged, whose residual is the model's ẋ there, and the point of a trim with a
  * StateDerivative, which moves by it. The linearization reads the model again at the point it is
  * given, so it does not carry the trim's status: test the trim's own `success`, which says why.
@@ -613,16 +665,30 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  *      Schnabel, 1983), §7.2: stopping on the residual and on the step
  * @note Compare with MATLAB®'s findop with an operspec (Simulink Control Design®), and with
  *       python-control's find_operating_point: FixedStates and FixedInputs are an operspec's Known
- *       flags, the point's .y and TrackedOutputs its output specifications.
+ *       flags, the point's .y and TrackedOutputs its output specifications. Both stop on their
+ *       solvers' tolerances (optimset's, scipy.optimize.root's); here the search stops at the
+ *       residual's rounding and the certificate decides, which a RestTolerance widens.
+ *
+ * @par Options
+ * - `RestTolerance`: widens the certificate, each ẋ equation by its .drift and each output held
+ *   by its .output, against yᵢ − targetᵢ. It does not end the search, which goes on to the
+ *   residual's rounding as without one, so the point is as near the root as the model resolves,
+ *   not at the tolerance's edge. Where no step lowers the merit and an equation is within its
+ *   tolerance but not its rounding (a staircase's step, which pulls every step its way), the trim
+ *   holds it there and takes the others on to their rounding: its steps ask no change of the
+ *   equation held, and its merit counts that equation only past its tolerance. Give linearize the
+ *   same tolerance: the point certified is then at rest.
  *
  * @param dynamics Continuous dynamics ẋ = f(x, u) (Dynamics)
  * @param output   Measurement y = h(x, u) (Measurement), whose outputs .y holds
  * @param opts     OperatingPoint (the guess and the values held), FixedStates, FixedInputs,
- *                 TrackedOutputs, StateDerivative and JacobianStep, each at most once
+ *                 TrackedOutputs, StateDerivative, JacobianStep and RestTolerance, each at most
+ *                 once
  * @return The point found, x, u and y = h(x, u) there; refused with invalid_parameter for a
- *         guess, a target or a ẋ that is not finite, or a JacobianStep that is not finite and
- *         positive, bad_weights for a model value at the guess that is not finite or an index past
- *         its field or listed twice, and not_converged when the residual is not certified
+ *         guess, a target or a ẋ that is not finite, a JacobianStep that is not finite and
+ *         positive, or a RestTolerance entry that is negative or not finite, bad_weights for a
+ *         model value at the guess that is not finite or an index past its field or listed twice,
+ *         and not_converged when the residual is not certified
  */
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)

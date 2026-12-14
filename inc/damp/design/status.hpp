@@ -159,7 +159,8 @@ inline void invalid_parameter() noexcept {
  * @brief Refused: the plant is a linearization at a point that is not an equilibrium of its model.
  *
  * ẋ = f(x_op, u_op) is not 0 there (LinearizationResult::drift), and a law or a filter about the
- * point would treat it as a rest point. Find one with design::trim and linearize there, or give
+ * point would treat it as a rest point. Find one with design::trim and linearize there, give
+ * linearize a RestTolerance where terms of f that cancel at the point round past the bound, or give
  * the Jacobians as a StateSpace with an OperatingPoint option, which states that the model is the
  * deviation's about that point.
  */

@@ -29,7 +29,8 @@
  *
  * The Jacobians are valid at any point, and the result keeps what they leave out: its drift,
  * ẋ = f(x_op, u_op), which is 0 at an equilibrium. A design that builds a law or a filter about the
- * point reads it, and refuses a point that is not at rest (DesignStatus::not_at_rest). Without an
+ * point reads it, and refuses a point that is not at rest (DesignStatus::not_at_rest), to the
+ * rounding of ẋ's terms or a RestTolerance the linearization was given. Without an
  * OperatingPoint the result is about no point, and a design on it is the plain design on its
  * Jacobians, whose law holds no point and pays for none.
  *
@@ -66,10 +67,97 @@ struct JacobianStep {
     T epsilon = detail::default_jacobian_step<T>(); ///< ε, the step relative to max(|pᵢ|, 1) (finite, > 0)
 };
 
+/**
+ * @struct RestTolerance
+ * @brief Accepts a drift ẋ within the tolerance given as rest, per state, and an output within its
+ *        tolerance of 0 or of a trim's target, per output.
+ *
+ * Without one, a point is at rest where each |ẋᵢ| is within the rounding of the terms that form
+ * it, a bound relative to their size at the point (LinearizationResult::at_rest), and a trim
+ * certifies its point against half that bound. Terms of f that cancel at the point and depend on
+ * neither x nor u (two large constants, a function saturated there, a table's step) are not in
+ * that bound, and round by more: a true equilibrium of such a model is refused with not_at_rest,
+ * and its trim is not_converged. A RestTolerance states how much drift is rest: the point passes
+ * where |ẋᵢ| ≤ max(the bound, `drift[i]`), and so with each output against `output[i]`. It only
+ * widens the bound: an entry below it, or 0, changes nothing.
+ *
+ * The entries are absolute, in ẋ's units (x's per second) and in y's, written flat with the count
+ * from the braces as an OperatingPoint's fields are: `RestTolerance{.drift = {1e-6, 1e-6}}` for two
+ * states, `RestTolerance{.drift = {}, .output = {1e-3}}` for one output alone, or ColVecs in hand.
+ * A field left out is 0: the bound alone. A .drift of another count than the model's states, or an
+ * .output of another count than its outputs (none on a trim without a measurement), does not
+ * compile. The design refuses an entry that is negative or not finite with invalid_parameter.
+ *
+ * A tolerance is a statement about the model, as an OperatingPoint beside a StateSpace is: a law or
+ * a filter about the point holds what it lets through as rest. Size it to what the model's own
+ * evaluation rounds by, not to what the loop can bear.
+ *
+ * @code
+ * // ẋ = (c + p) − c − x with c = 1e8: x = p rests, but c + p rounds at c's resolution, 1.5e-8 in double
+ * const auto lin = design::linearize(f, design::OperatingPoint{.x = {0.3}, .u = {0.0}}, design::RestTolerance{.drift = {1e-7}});
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s findop and python-control's find_operating_point, which take only
+ *       their solvers' stopping tolerances (optimset's, scipy.optimize.root's), and with Drake's
+ *       Linearize, whose equilibrium_check_tolerance is one absolute bound on every entry of ẋ
+ *       (1e-6 by default) and its only test. Here the bound relative to ẋ's terms stays, and the
+ *       tolerance widens it, per state.
+ *
+ * @tparam NX States given a tolerance (0: none)
+ * @tparam NY Outputs given a tolerance (0: none)
+ * @tparam T  Scalar type (float or double)
+ */
+template<size_t NX = 0, size_t NY = 0, typename T = double>
+    requires damp::is_floating_point_v<T>
+struct RestTolerance {
+    using option_kind = kind::RestTolerance; ///< Its kind of design option
+    using scalar = T;                        ///< The scalar of its entries
+
+    static constexpr size_t states = NX;  ///< States given a tolerance (0: none)
+    static constexpr size_t outputs = NY; ///< Outputs given a tolerance (0: none)
+
+    ColVec<NX, T> drift{};  ///< The largest |ẋᵢ| taken for rest, per state, in x's units per second (finite, ≥ 0); left out, 0: the rounding bound alone
+    ColVec<NY, T> output{}; ///< The largest |yᵢ| taken for 0 at the origin, and |yᵢ − targetᵢ| for a trim's target met, per output, in y's units (finite, ≥ 0); left out, 0: the rounding bound alone
+
+    /** @brief The same tolerances in the scalar @p U. */
+    template<typename U>
+    [[nodiscard]] constexpr RestTolerance<NX, NY, U> as() const {
+        return RestTolerance<NX, NY, U>{drift.template as<U>(), output.template as<U>()};
+    }
+};
+
+// From braces, `RestTolerance{.drift = {…}, .output = {…}}`, and from ColVecs in hand, as an
+// OperatingPoint's guides take its fields: by position, one guide per list of fields in use, a
+// field left out ahead of a given one written `{}`. The first field given gives the scalar.
+
+/** @brief Sizes and scalar from the braces: the drift's. */
+template<size_t NX, typename SX>
+RestTolerance(const SX (&)[NX]) -> RestTolerance<NX, 0, detail::literal_scalar_t<SX>>;
+
+/** @brief Sizes and scalar from the braces: the drift's and the outputs'. */
+template<size_t NX, size_t NY, typename SX, typename SY>
+RestTolerance(const SX (&)[NX], const SY (&)[NY]) -> RestTolerance<NX, NY, detail::literal_scalar_t<SX>>;
+
+/** @brief Sizes and scalar from the braces: the outputs', with `.drift = {}`. */
+template<size_t NY, typename SY>
+RestTolerance(detail::NotGiven, const SY (&)[NY]) -> RestTolerance<0, NY, detail::literal_scalar_t<SY>>;
+
+/** @brief Sizes and scalar from ColVecs: the drift's. */
+template<size_t NX, typename T>
+RestTolerance(Matrix<NX, 1, T>) -> RestTolerance<NX, 0, T>;
+
+/** @brief Sizes and scalar from ColVecs: the drift's and the outputs'. */
+template<size_t NX, size_t NY, typename T>
+RestTolerance(Matrix<NX, 1, T>, Matrix<NY, 1, T>) -> RestTolerance<NX, NY, T>;
+
+/** @brief Sizes and scalar from ColVecs: the outputs', with `.drift = {}`. */
+template<size_t NY, typename T>
+RestTolerance(detail::NotGiven, Matrix<NY, 1, T>) -> RestTolerance<0, NY, T>;
+
 namespace detail {
 
-/** @brief The options design::linearize takes: the point and the central-difference step. */
-using linearize_options = option_set<kind::OperatingPoint, kind::JacobianStep>;
+/** @brief The options design::linearize takes: the point, the central-difference step and the tolerance on rest. */
+using linearize_options = option_set<kind::OperatingPoint, kind::JacobianStep, kind::RestTolerance>;
 
 /** @brief The outputs y = h(x, u) a Measurement returns at x ∈ ℝᴺˣ, u ∈ ℝᴺᵘ in T: the rows of its column, 1 for a scalar. */
 template<typename H, size_t NX, size_t NU, typename T>
@@ -189,11 +277,25 @@ template<size_t NE, size_t NX, size_t NU, typename T>
     return s;
 }
 
-/** @brief Every |rᵢ| within k·ε·sᵢ: the residual at the rounding of the terms that form it (@p r and @p s finite, which the caller tests). */
+/**
+ * @brief Every |rᵢ| within max(k·ε·sᵢ, tolᵢ): the residual at the rounding of the terms that form
+ *        it, or within the tolerance stated on it (RestTolerance), whichever is larger
+ *
+ * The one test of a rest point: LinearizationResult::at_rest (the drift, k twice trim's),
+ * LinearizationResult::reads_zero (y at the origin) and design::trim's certificate and its stop
+ * (k = 1, with the tolerance only once the trim holds an equation within it). A tolerance only
+ * widens the bound, so a point within trim's is within at_rest's with the same tolerance.
+ *
+ * @return true where every entry is; false where one is past it, or where an entry of @p r or
+ *         @p s is not finite or one of @p tol is not finite and ≥ 0
+ */
 template<size_t NE, typename T>
-[[nodiscard]] constexpr bool residual_within(const ColVec<NE, T>& r, const ColVec<NE, T>& s, T k) {
+[[nodiscard]] constexpr bool residual_within(const ColVec<NE, T>& r, const ColVec<NE, T>& s, T k, const ColVec<NE, T>& tol) {
     for (size_t i = 0; i < NE; ++i) {
-        if (!(damp::abs(r[i]) <= k * eps<T>() * s[i])) {
+        if (!damp::isfinite(r[i]) || !damp::isfinite(s[i]) || !damp::finite_non_negative(tol[i])) {
+            return false;
+        }
+        if (!(damp::abs(r[i]) <= damp::max(k * eps<T>() * s[i], tol[i]))) {
             return false;
         }
     }
@@ -203,6 +305,41 @@ template<size_t NE, typename T>
 /** @brief The bound of design::trim's certificate, in ε of each equation's terms (term_sizes): 64·(NX + NU). */
 template<size_t NX, size_t NU, typename T>
 inline constexpr T trim_certificate = static_cast<T>(64 * (NX + NU));
+
+/** @brief Every entry of a tolerance finite and ≥ 0: a design refuses one that is not with invalid_parameter. */
+template<size_t NX, size_t NY, typename T>
+[[nodiscard]] constexpr bool tolerance_valid(const RestTolerance<NX, NY, T>& tol) {
+    const auto valid = [](T v) { return damp::finite_non_negative(v); };
+    return mat::all_of(tol.drift, valid) && mat::all_of(tol.output, valid);
+}
+
+/**
+ * @brief The compile-time check of a RestTolerance @p Tol given to a model of @p NX states and @p NY
+ *        outputs: each field its count, or left out
+ * @return It fits: false refuses
+ */
+template<typename Tol, size_t NX, size_t NY>
+consteval bool tolerance_fits() {
+    constexpr bool kDrift = Tol::states == 0 || Tol::states == NX;
+    static_assert(kDrift, "A RestTolerance's .drift has one entry per state of the model, or is left out: RestTolerance{.drift = {...}}.");
+    if constexpr (kDrift) {
+        constexpr bool kOutput = Tol::outputs == 0 || Tol::outputs == NY;
+        static_assert(
+            kOutput,
+            "A RestTolerance's .output has one entry per output of the measurement h (on linearize without h, whose y is x, one per state; on trim without h, none), "
+            "or is left out: RestTolerance{.drift = {...}, .output = {...}}, or RestTolerance{.drift = {}, .output = {...}}."
+        );
+        return kOutput;
+    }
+    return false;
+}
+
+/** @brief The tolerance among a design's options in its scalar @p T and sizes, each field left out 0 (none beyond the bound). */
+template<size_t NX, size_t NY, typename T, typename... Opts>
+[[nodiscard]] constexpr RestTolerance<NX, NY, T> rest_tolerance_of(const Opts&... opts) {
+    const auto given = option<kind::RestTolerance>(RestTolerance<>{}, opts...);
+    return RestTolerance<NX, NY, T>{entries_or_zeros<NX, T>(given.drift), entries_or_zeros<NY, T>(given.output)};
+}
 
 } // namespace detail
 
@@ -225,6 +362,11 @@ inline constexpr T trim_certificate = static_cast<T>(64 * (NX + NU));
  * that is not at rest, and refuses one whose output there, y = h(0, 0), is not 0 (reads_zero()),
  * an offset it would not subtract, with DesignStatus::output_offset: `OperatingPoint{}` names the
  * origin as the point, and a design about it subtracts y there.
+ *
+ * The result keeps the RestTolerance linearize was given (@ref rest_tolerance), zeros without one,
+ * and at_rest() and reads_zero() read it, so a design on the result makes the decision linearize was
+ * told to. A tolerance of 0 is the rounding bound alone, so a result without one needs no flag and
+ * no type of its own: the result is a design-time object, and no law holds it.
  *
  * So `linearize(f, h)` and `linearize(f, h, OperatingPoint{…})` are of two types, which differ in
  * @p OP: hold a result with `auto` or `constexpr auto`, and a function that takes either names
@@ -251,6 +393,10 @@ struct [[nodiscard]] LinearizationResult {
 
     T epsilon{}; ///< Relative central-difference step (hᵢ = ε·max(|pᵢ|, 1)); unused for Jacobians the model supplies
 
+    using Tolerance = RestTolerance<NX, NY, T>; ///< The RestTolerance kept
+
+    Tolerance rest_tolerance{}; ///< The RestTolerance linearize was given, a field left out 0 (zeros without one: the rounding bound alone), which at_rest() and reads_zero() read
+
     bool         success{false};                      ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the linearization is refused
 
@@ -260,7 +406,8 @@ struct [[nodiscard]] LinearizationResult {
     /** @brief The same linearization in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        return LinearizationResult<NX, NU, NY, U, OP>{
+        using Out = LinearizationResult<NX, NU, NY, U, OP>;
+        return Out{
             A.template as<U>(),
             B.template as<U>(),
             C.template as<U>(),
@@ -268,6 +415,7 @@ struct [[nodiscard]] LinearizationResult {
             operating_point.template as<U>(),
             drift.template as<U>(),
             static_cast<U>(epsilon),
+            rest_tolerance.template as<U>(),
             success,
             status
         };
@@ -275,7 +423,7 @@ struct [[nodiscard]] LinearizationResult {
 
     /**
      * @brief Whether the point is an equilibrium of the model: each |driftᵢ| within the rounding of
-     *        the terms that form ẋᵢ there
+     *        the terms that form ẋᵢ there, or within the RestTolerance linearize was given
      *
      * The test is relative to the data, as design::trim's certificate is: |driftᵢ| ≤ 128·(NX + NU)·ε·sᵢ,
      * with sᵢ = Σⱼ |Aᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Bᵢⱼ|·max(|uⱼ|, 1) the size of the terms of ẋᵢ at the
@@ -288,10 +436,12 @@ struct [[nodiscard]] LinearizationResult {
      * the rounding f made when it was evaluated. The two agree when the terms that cancel at the
      * point depend on x or u, as gravity against a torque or a flow against a level do. Terms that
      * cancel and depend on neither (two constants, or a function saturated there) are not in sᵢ:
-     * their rounding can exceed the bound, and a true equilibrium of such a model is refused. A
-     * design then takes `lin.to_state_space()` with the point as an OperatingPoint option, which
-     * states the rest point instead of testing it. In float the bound is about 1e-4 of the terms'
-     * size, the scalar's own resolution of them.
+     * their rounding can exceed the bound, and a true equilibrium of such a model is refused unless
+     * linearize is told how much drift is rest. With a RestTolerance the test is
+     * |driftᵢ| ≤ max(128·(NX + NU)·ε·sᵢ, `rest_tolerance.drift[i]`): the tolerance is used as given,
+     * as trim's certificate uses it, so a point trim certified with the same tolerance is at rest
+     * here. In float the bound is about 1e-4 of the terms' size, the scalar's own resolution of
+     * them, and a tolerance only widens it.
      *
      * @return true at rest; false for a drift past that bound, one that is not finite, or a
      *         linearization that did not succeed
@@ -300,19 +450,21 @@ struct [[nodiscard]] LinearizationResult {
         if (!success) {
             return false; // a refused linearization, or none: its zeros say nothing about the model
         }
-        const auto          finite = [](T v) { return damp::isfinite(v); };
         const ColVec<NX, T> s = detail::term_sizes<NX, NX, NU, T>(hcat(A, B), operating_point.x, operating_point.u);
-        return mat::all_of(drift, finite) && mat::all_of(s, finite) && detail::residual_within(drift, s, T{2} * detail::trim_certificate<NX, NU, T>);
+        return detail::residual_within(drift, s, T{2} * detail::trim_certificate<NX, NU, T>, rest_tolerance.drift);
     }
 
     /**
-     * @brief Whether y = h(x, u) at the point is 0 to the rounding of the terms that form it: what a
-     *        design on a linearization about no point needs, since its law reads y as it is
+     * @brief Whether y = h(x, u) at the point is 0 to the rounding of the terms that form it, or
+     *        within the RestTolerance linearize was given: what a design on a linearization about
+     *        no point needs, since its law reads y as it is
      *
-     * Each |yᵢ| ≤ 128·(NX + NU)·ε·sᵢ, with sᵢ = Σⱼ |Cᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Dᵢⱼ|·max(|uⱼ|, 1), the
-     * bound at_rest() holds the drift to. At the origin sᵢ is the row sums of |C| and |D|, so a
-     * reading that is 0 there by construction (an encoder, sin θ) passes, and an offset (a bias in
-     * h, an accelerometer's g·cos θ) does not.
+     * Each |yᵢ| ≤ max(128·(NX + NU)·ε·sᵢ, `rest_tolerance.output[i]`), with
+     * sᵢ = Σⱼ |Cᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Dᵢⱼ|·max(|uⱼ|, 1), the bound at_rest() holds the drift to.
+     * At the origin sᵢ is the row sums of |C| and |D|, so a reading that is 0 there by construction
+     * (an encoder, sin θ) passes, and an offset (a bias in h, an accelerometer's g·cos θ) does not.
+     * A tolerance is for a reading that is 0 there but rounds past the bound (terms of h that
+     * cancel); an offset is the point's, `OperatingPoint{}`.
      *
      * @return true where y is 0 there; false where it is not, or not finite, or where the
      *         linearization did not succeed
@@ -321,9 +473,8 @@ struct [[nodiscard]] LinearizationResult {
         if (!success) {
             return false;
         }
-        const auto          finite = [](T v) { return damp::isfinite(v); };
         const ColVec<NY, T> s = detail::term_sizes<NY, NX, NU, T>(hcat(C, D), operating_point.x, operating_point.u);
-        return mat::all_of(operating_point.y, finite) && mat::all_of(s, finite) && detail::residual_within(operating_point.y, s, T{2} * detail::trim_certificate<NX, NU, T>);
+        return detail::residual_within(operating_point.y, s, T{2} * detail::trim_certificate<NX, NU, T>, rest_tolerance.output);
     }
 
     /**
@@ -342,11 +493,15 @@ struct [[nodiscard]] LinearizationResult {
 
 namespace detail {
 
-/** @brief linearize at a point whose sizes are known: the Jacobians, y there, and the checks; about the point where @p OP. */
+/**
+ * @brief linearize at a point whose sizes are known: the Jacobians, y there, and the checks; about
+ *        the point where @p OP, keeping @p tolerance
+ */
 template<size_t NX, size_t NU, size_t NY, typename T, bool OP, typename F, typename H>
-[[nodiscard]] constexpr LinearizationResult<NX, NU, NY, T, OP> linearized(const F& dynamics, const H& output, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T epsilon) {
+[[nodiscard]] constexpr LinearizationResult<NX, NU, NY, T, OP>
+linearized(const F& dynamics, const H& output, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T epsilon, const RestTolerance<NX, NY, T>& tolerance) {
     using Result = LinearizationResult<NX, NU, NY, T, OP>;
-    if (!damp::finite_positive(epsilon)) {
+    if (!damp::finite_positive(epsilon) || !tolerance_valid(tolerance)) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
     const auto finite = [](T v) { return damp::isfinite(v); };
@@ -363,6 +518,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, bool OP, typename F, typen
         .operating_point = {x, u, output(x, u)},
         .drift = dynamics(x, u), // kept, not tested here: the Jacobians hold at any point, and the designs about the point read it (at_rest)
         .epsilon = epsilon,
+        .rest_tolerance = tolerance, // what at_rest() and reads_zero() read, and so every design on the result
     };
     const bool finite_result = mat::all_of(out.A, finite) && mat::all_of(out.B, finite) && mat::all_of(out.C, finite)
                             && mat::all_of(out.D, finite) && mat::all_of(out.operating_point.y, finite) && mat::all_of(out.drift, finite);
@@ -393,6 +549,25 @@ consteval bool point_outputs_fit() {
     return kFits;
 }
 
+/**
+ * @brief linearize once every size is known, NY's included: the point's .y and the RestTolerance
+ *        checked at compile time (each refusal its own error), then the Jacobians at the point
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, bool OP, typename F, typename H, typename... Opts>
+[[nodiscard]] constexpr auto linearize_sized(const F& dynamics, const H& output, const Opts&... opts) {
+    using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
+    using Tolerance = option_t<kind::RestTolerance, RestTolerance<>, Opts...>;
+    using Result = LinearizationResult<NX, NU, NY, T, OP>;
+    if constexpr (!(point_outputs_fit<Point, NY>() && tolerance_fits<Tolerance, NX, NY>())) {
+        return Result{}; // refused at compile time, each misuse with its own error
+    } else {
+        const Point point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
+        return linearized<NX, NU, NY, T, OP>(
+            dynamics, output, entries_or_zeros<NX, T>(point.x), entries_or_zeros<NU, T>(point.u), jacobian_step_of<T>(opts...), rest_tolerance_of<NX, NY, T>(opts...)
+        );
+    }
+}
+
 /** @brief linearize(f, h, opts...) once its options are checked: the sizes, then the Jacobians (or, refused at compile time, nothing more). */
 template<bool kStateOutput, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto linearize_checked(const F& dynamics, const H& output, const Opts&... opts) {
@@ -409,26 +584,13 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
         static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
         constexpr bool kOutput = kStateOutput || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };
         static_assert(kOutput, "The second argument is the measurement y = h(x, u), a function or callable that takes x and u as ColVecs, or the first option.");
-        const Point         point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
-        const ColVec<NX, T> x = entries_or_zeros<NX, T>(point.x);
-        const ColVec<NU, T> u = entries_or_zeros<NU, T>(point.u);
-        const T             epsilon = jacobian_step_of<T>(opts...);
         if constexpr (!kDynamics || !kOutput) {
             return LinearizationResult<NX, NU, 1, T>{}; // refused at compile time above
         } else if constexpr (kStateOutput) {
             static_cast<void>(output);
-            if constexpr (!point_outputs_fit<Point, NX>()) {
-                return LinearizationResult<NX, NU, NX, T, OP>{}; // refused at compile time
-            } else {
-                return linearized<NX, NU, NX, T, OP>(dynamics, StateOutput<NX, NU, T>{}, x, u, epsilon);
-            }
+            return linearize_sized<NX, NU, NX, T, OP>(dynamics, StateOutput<NX, NU, T>{}, opts...);
         } else {
-            constexpr size_t NY = measurement_outputs<H, NX, NU, T>();
-            if constexpr (!point_outputs_fit<Point, NY>()) {
-                return LinearizationResult<NX, NU, NY, T, OP>{}; // refused at compile time
-            } else {
-                return linearized<NX, NU, NY, T, OP>(dynamics, output, x, u, epsilon);
-            }
+            return linearize_sized<NX, NU, measurement_outputs<H, NX, NU, T>(), T, OP>(dynamics, output, opts...);
         }
     }
 }
@@ -473,22 +635,33 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * drift is not 0 to the rounding of its terms (LinearizationResult::at_rest), with
  * DesignStatus::not_at_rest: a pendulum linearized at 0.5 rad with no torque would otherwise get an
  * LQR that commands 0 there, and falls. design::trim finds the point where the model rests, and a
- * trim that did not converge, or one solved for a StateDerivative, gives a point that is not.
+ * trim that did not converge, or one solved for a StateDerivative, gives a point that is not. A
+ * model whose terms cancel at the point and round past that bound takes a RestTolerance, the drift
+ * it calls rest.
+ *
+ * @par Options
+ * - `RestTolerance`: the result keeps it (LinearizationResult::rest_tolerance), and at_rest() and
+ *   reads_zero() read it, so every design on the result makes the same decision. Its .output is
+ *   read by reads_zero(), which only a design on a linearization about no point (no
+ *   OperatingPoint) asks.
  *
  * @param dynamics Continuous dynamics ẋ = f(x, u) (Dynamics)
  * @param output   Measurement y = h(x, u) (Measurement)
  * @param opts     OperatingPoint (where, and the point a design on the result runs about; the
- *                 origin and no point without one) and JacobianStep (ε; ∛eps without one), each
- *                 at most once (another kind does not compile)
+ *                 origin and no point without one), JacobianStep (ε; ∛eps without one) and
+ *                 RestTolerance (the drift and the output taken for rest and 0; the rounding bound
+ *                 alone without one), each at most once (another kind does not compile)
  * @return LinearizationResult with A, B, C, D Jacobians, the point and the drift there; refused with
- *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive or an
- *         operating point with an entry that is not finite, and DesignStatus::bad_weights when the
- *         model's ẋ or its output there, or a Jacobian entry, is not finite
+ *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive, a
+ *         RestTolerance entry that is negative or not finite, or an operating point with an entry
+ *         that is not finite, and DesignStatus::bad_weights when the model's ẋ or its output there,
+ *         or a Jacobian entry, is not finite
  * @note Compare with MATLAB®'s linearize and linmod (matlab::linmod), and with python-control's
  *       linearize, which return the Jacobians at any point and drop f there, and with Drake's
- *       Linearize, which refuses a point that is not an equilibrium unless told otherwise
- *       (equilibrium_check_tolerance, an absolute bound on ẋ). Here the linearization keeps ẋ and
- *       the designs about the point refuse it, against a bound relative to ẋ's terms. MATLAB® returns
+ *       Linearize, which refuses a point where an entry of ẋ passes equilibrium_check_tolerance, one
+ *       absolute bound for every state (1e-6 by default). Here the linearization keeps ẋ and the
+ *       designs about the point refuse it, against a bound relative to ẋ's terms that a
+ *       RestTolerance widens per state. MATLAB® returns
  *       the point's offsets only when asked (linearizeOptions' StoreOffsets), python-control's
  *       StateSpace has none, and Drake's LinearSystem works in u − u0, x − x0 and y − y0. Here
  *       a point given is carried into the law, and none is without one.

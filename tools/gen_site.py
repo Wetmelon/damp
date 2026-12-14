@@ -76,7 +76,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Filter": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
     "Limits": ["InputLimits", "InputRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits"],
     "Terminal cost": ["Terminal"],
-    "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative"],
+    "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
     "More": [],
 }
 BUILDER_ROW = {k: r for r, ks in BUILDER_ROWS.items() for k in ks}
@@ -110,7 +110,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Delays", ["InputDelay", "OutputDelay"]),
         ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "QPIterations"]),
         ("PID and PR", ["DerivativeFilter", "AntiWindup", "Harmonics"]),
-        ("Operating point and trim", ["OperatingPoint", "JacobianStep", "FixedStates", "FixedInputs", "StateDerivative"]),
+        ("Operating point and trim", ["OperatingPoint", "JacobianStep", "RestTolerance", "FixedStates", "FixedInputs", "StateDerivative"]),
         ("Experiments", ["LimitCycle", "Timeout"]),
         ("Encoders", ["InterpolatePosition"]),
     ],
@@ -143,7 +143,7 @@ CATEGORY_NOTES = {
     "Delays": "An input or a reading that arrives late, modelled in the design.",
     "MPC": "The terminal cost and set, and the QP's iteration cap.",
     "PID and PR": "The derivative filter, anti-windup, and a resonant controller's harmonics.",
-    "Operating point and trim": "The point a model is linearized or trimmed about, the Jacobian's step, and what a trim holds.",
+    "Operating point and trim": "The point a model is linearized or trimmed about, the Jacobian's step, the drift taken for rest, and what a trim holds.",
     "Experiments": "The relay test's limit cycle and its timeout.",
     "Encoders": "The encoder tracker's position interpolation.",
     "LQ and MPC specs": "The LQ cost, poles, a gain given, and the MPC's cost.",

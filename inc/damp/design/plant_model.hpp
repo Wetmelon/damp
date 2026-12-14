@@ -139,11 +139,12 @@ using plant_scalar_t = plant_shape<plant_t<P>>::T;
  * @brief Whether a plant's model is refused before any design runs on it: ok for a StateSpace; for
  *        a linearization its own status where it failed, and not_at_rest where its point is not
  *        an equilibrium of its model (at_rest(): the model's ẋ there against the rounding of its
- *        terms)
+ *        terms, or the RestTolerance linearize was given)
  *
  * Every design that takes a PlantModel calls it, so each refuses a point that is not at rest: its
- * law or filter would hold x_op with u_op, where the model moves. A StateSpace has no model to
- * ask, with or without an OperatingPoint option. A linearization about no point (at the origin,
+ * law or filter would hold x_op with u_op, where the model moves. The linearization keeps the
+ * tolerance it was given, so each design makes the decision linearize was told to. A StateSpace
+ * has no model to ask, with or without an OperatingPoint option. A linearization about no point (at the origin,
  * carries_point false) is also refused, with output_offset, where its output there is not 0
  * (reads_zero()): its law reads y as it is, and would take that offset for a deviation.
  */

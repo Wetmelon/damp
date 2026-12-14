@@ -139,7 +139,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - a map that would multiply a value of the point's size runs on the difference: a model inverse's B⁺(A − I) on x* − x_op, its X_h and U_h on y* − y_op.
 - A law or a filter about a point holds it as a rest point, so a design on a linearization refuses a point that is not one (`DesignStatus::not_at_rest`):
   - `design::linearize` succeeds at any point and keeps the model's ẋ there, `LinearizationResult::drift`;
-  - `model_status` (`design/plant_model.hpp`) checks it for every design on a `PlantModel`, against a tolerance relative to ẋ's terms (`LinearizationResult::at_rest`, twice `design::trim`'s certificate);
+  - `model_status` (`design/plant_model.hpp`) checks it for every design on a `PlantModel`, against a tolerance relative to ẋ's terms (`LinearizationResult::at_rest`, twice `design::trim`'s certificate), or the absolute one a `design::RestTolerance` given to `linearize` states where that is larger; trim takes the same option, used as given, so a point it certified is at rest;
   - a `StateSpace` with an `OperatingPoint` option has no model to ask. The caller states that it is the deviation's model about that point.
 - A design without a point pays nothing: the type it had, no storage, the same tick. A point is there only where the user named one: `design::linearize` without an `OperatingPoint` is about none (`LinearizationResult::about_point`).
 - A new law or estimator that takes a point gets a float test at a far point (`kFar`, x_op = 4096) against the hand-offset design, to a few ulps:
