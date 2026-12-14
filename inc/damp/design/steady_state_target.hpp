@@ -337,20 +337,23 @@ template<size_t NXE, size_t NU, size_t NZ, typename T>
  *        with the delay states of @p delay. @p measured, a measured disturbance's channel on
  *        the same model (measured_channel), adds its NM columns after the disturbance model's: target_d is
  *        then [x_t; u_t] per unit [d̂; d], and the measured d reaches no reading directly.
+ *        @p model is that model when the caller has sampled it already (sampled_model(sys, Ts,
+ *        D, delay)), else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay, size_t NM = 0>
 [[nodiscard]] constexpr auto target_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&               sys,
-    T                                                      Ts,
-    const Spec&                                            spec,
-    const Delay&                                           delay = Delay{},
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>& measured = Matrix<NX + delay_states<Delay, NU, NY>, NM, T>{}
+    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
+    T                                                                        Ts,
+    const Spec&                                                              spec,
+    const Delay&                                                             delay = Delay{},
+    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured = Matrix<NX + delay_states<Delay, NU, NY>, NM, T>{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
 ) {
     constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
     constexpr size_t NZ = target_outputs<Spec, NY>;
     using Result = SteadyStateTargetResult<NXE, NU, ND + NM, NZ, T>;
-    const auto m = sampled_model(sys, Ts, D, delay);
+    const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
     }
@@ -387,18 +390,20 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        model of @p sys with @p delay, @p measured the disturbance's channel on it. Only its
  *        map of d is kept (target_r has no columns): an LQ regulator holds every output at 0
  *        (S = I), an LQI its integrated outputs (S = Ci), whose integrators then hold r.
+ *        @p model is that model when the caller has sampled it already, else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NS, typename Delay, size_t NM>
 [[nodiscard]] constexpr SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, NM, 0, T> held_at_zero(
-    const StateSpace<NX, NU, NY, T, NW, NV>&               sys,
-    T                                                      Ts,
-    const Matrix<NS, NY, T>&                               S,
-    const Delay&                                           delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>& measured
+    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
+    T                                                                        Ts,
+    const Matrix<NS, NY, T>&                                                 S,
+    const Delay&                                                             delay,
+    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
 ) {
     constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
     using Result = SteadyStateTargetResult<NXE, NU, NM, 0, T>;
-    const auto m = sampled_model(sys, Ts, D, delay);
+    const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
     }
@@ -474,31 +479,34 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
  *        under d that holds at 0 the outputs @p held selects, an LQI's integrated outputs Ci (NS >
  *        0), else every output (held_at_zero), or none without a measured d, the target x = 0,
  *        u = 0, with no map at all. design::mpc's, design::state_feedback's and
- *        steady_state_target's.
+ *        steady_state_target's. @p model is the model when the caller has sampled it already
+ *        (sampled_model(sys, Ts, D, delay), as design::mpc has for its own), else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Aim, typename Delay, size_t NM, size_t NS = 0>
 [[nodiscard]] constexpr held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T> held_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>&               sys,
-    T                                                      Ts,
-    const Aim&                                             aim,
-    const Delay&                                           delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>& measured,
-    const Matrix<NS, NY, T>&                               held = Matrix<NS, NY, T>{}
+    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
+    T                                                                        Ts,
+    const Aim&                                                               aim,
+    const Delay&                                                             delay,
+    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured,
+    const Matrix<NS, NY, T>&                                                 held = Matrix<NS, NY, T>{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
 ) {
     if constexpr (!damp::is_same_v<Aim, detail::Absent>) {
         static_cast<void>(held);
-        return target_design<D>(sys, Ts, aim, delay, measured);
+        return target_design<D>(sys, Ts, aim, delay, measured, model);
     } else if constexpr (NM > 0 && NS > 0) {
-        return held_at_zero<D>(sys, Ts, held, delay, measured);
+        return held_at_zero<D>(sys, Ts, held, delay, measured, model);
     } else if constexpr (NM > 0) {
         static_cast<void>(held);
-        return held_at_zero<D>(sys, Ts, Matrix<NY, NY, T>::identity(), delay, measured);
+        return held_at_zero<D>(sys, Ts, Matrix<NY, NY, T>::identity(), delay, measured, model);
     } else {
         static_cast<void>(sys);
         static_cast<void>(Ts);
         static_cast<void>(delay);
         static_cast<void>(measured);
         static_cast<void>(held);
+        static_cast<void>(model);
         SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, 0, 0, T> none{};
         return set_status(none, DesignStatus::ok);
     }

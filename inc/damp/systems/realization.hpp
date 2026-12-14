@@ -335,9 +335,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!(residual.norm() <= static_cast<T>(256 * NX) * eps<T>() * scale)) {
         return detail::set_status(out, Status::not_converged);
     }
-    const auto Xinv = mat::lu_solve(X, Matrix<NX, NX, T>::identity()); // the transform is a deliverable
-    const auto Bm = mat::lu_solve(X, sys.B);
-    const auto Gm = mat::lu_solve(X, sys.G);
+    const auto X_lu = mat::lu_decomposition(X); // once, for the three
+    if (!X_lu) {
+        return detail::set_status(out, Status::singular);
+    }
+    const auto Xinv = mat::detail::lu_solved(*X_lu, Matrix<NX, NX, T>::identity()); // the transform is a deliverable
+    const auto Bm = mat::detail::lu_solved(*X_lu, sys.B);
+    const auto Gm = mat::detail::lu_solved(*X_lu, sys.G);
     if (!Xinv || !Bm || !Gm) {
         return detail::set_status(out, Status::singular);
     }
@@ -372,8 +376,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 similarity_transform(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& transform) {
     StateTransformResult<NX, NU, NY, T, NW, NV> out{};
     const Matrix<NX, NX, T>                     Tt = transform.transpose();
-    const auto                                  ATinvT = mat::lu_solve(Tt, Matrix<NX, NX, T>((transform * sys.A).transpose())); // (T·A·T⁻¹)ᵀ
-    const auto                                  CTinvT = mat::lu_solve(Tt, Matrix<NX, NY, T>(sys.C.transpose()));               // (C·T⁻¹)ᵀ
+    const auto                                  Tt_lu = mat::lu_decomposition(Tt); // once, for both
+    if (!Tt_lu) {
+        return detail::set_status(out, design::DesignStatus::singular);
+    }
+    const auto ATinvT = mat::detail::lu_solved(*Tt_lu, Matrix<NX, NX, T>((transform * sys.A).transpose())); // (T·A·T⁻¹)ᵀ
+    const auto CTinvT = mat::detail::lu_solved(*Tt_lu, Matrix<NX, NY, T>(sys.C.transpose()));               // (C·T⁻¹)ᵀ
     if (!ATinvT || !CTinvT) {
         return detail::set_status(out, design::DesignStatus::singular);
     }
@@ -615,9 +623,13 @@ template<size_t NX, typename T, size_t NW, size_t NV>
     StateTransformResult<NX, 1, 1, T, NW, NV> out{};
     ColVec<NX, T>                             Anb{};
     const Matrix<NX, NX, T>                   Wc = detail::krylov(sys.A, ColVec<NX, T>(sys.B.col(0)), Anb);
-    const auto                                alpha = mat::lu_solve(Wc, Matrix<NX, 1, T>(Anb * T{-1}));
-    const auto                                Winv = mat::lu_solve(Wc, Matrix<NX, NX, T>::identity()); // the transform is a deliverable
-    const auto                                Gz = mat::lu_solve(Wc, sys.G);
+    const auto                                Wc_lu = mat::lu_decomposition(Wc); // once, for the three
+    if (!Wc_lu) {
+        return detail::set_status(out, design::DesignStatus::singular); // (A, b) is not controllable
+    }
+    const auto alpha = mat::detail::lu_solved(*Wc_lu, Matrix<NX, 1, T>(Anb * T{-1}));
+    const auto Winv = mat::detail::lu_solved(*Wc_lu, Matrix<NX, NX, T>::identity()); // the transform is a deliverable
+    const auto Gz = mat::detail::lu_solved(*Wc_lu, sys.G);
     if (!alpha || !Winv || !Gz) {
         return detail::set_status(out, design::DesignStatus::singular); // (A, b) is not controllable
     }

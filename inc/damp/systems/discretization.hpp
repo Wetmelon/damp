@@ -264,16 +264,20 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const T      ts_half = ts_eff / T{2};
     const Matrix I = Matrix<NX, NX, T>::identity();
     const Matrix L = I - sys.A * ts_half;
+    const auto   L_lu = mat::lu_decomposition(L); // once, for A_d, B_d and G_d
+    if (!L_lu) {
+        return refused<Result>(design::DesignStatus::singular);
+    }
 
     // A_d: solve L · A_d = (I + A·Ts/2)
-    const auto A_d_opt = mat::lu_solve(L, I + sys.A * ts_half);
+    const auto A_d_opt = mat::detail::lu_solved(*L_lu, I + sys.A * ts_half);
     if (!A_d_opt) {
         return refused<Result>(design::DesignStatus::singular);
     }
     const Matrix A_d = A_d_opt.value();
 
     // B_d: solve L · X = B, then B_d = Ts · X
-    const auto B_d_opt = mat::lu_solve(L, sys.B);
+    const auto B_d_opt = mat::detail::lu_solved(*L_lu, sys.B);
     if (!B_d_opt) {
         return refused<Result>(design::DesignStatus::singular);
     }
@@ -290,7 +294,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const Matrix D_d = sys.D + C_d * sys.B * ts_half;
 
     // G_d: same map as B
-    const auto G_d_opt = mat::lu_solve(L, sys.G);
+    const auto G_d_opt = mat::detail::lu_solved(*L_lu, sys.G);
     if (!G_d_opt) {
         return refused<Result>(design::DesignStatus::singular);
     }
