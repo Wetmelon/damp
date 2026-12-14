@@ -103,7 +103,8 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp"    // IWYU pragma: export
+#include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
