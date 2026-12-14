@@ -15,7 +15,6 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/input_limits.hpp"
