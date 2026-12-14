@@ -7,7 +7,9 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
 and [known limitations](docs/known_limitations.md)).
 
-## [Unreleased]
+## [0.5.1] — 2026-12-13
+
+0.5.0 fixed: an LQI's or LQGI's integrators on a second predict and with several inputs on their limits, a linearization at the origin that carried a zero point, the at-rest test of a linearization and trim, and constexpr designs at about half the evaluation budget. Two changes break: a linearization without an `OperatingPoint` is about no point, and the g++ floor is 13.3.
 
 ### Added
 
@@ -493,6 +495,7 @@ Runtime controllers and estimators default to `float`; design synthesis defaults
 
 See [docs/known_limitations.md](docs/known_limitations.md).
 
+[0.5.1]: https://github.com/Wetmelon/damp/releases/tag/v0.5.1
 [0.5.0]: https://github.com/Wetmelon/damp/releases/tag/v0.5.0
 [0.4.1]: https://github.com/Wetmelon/damp/releases/tag/v0.4.1
 [0.4.0]: https://github.com/Wetmelon/damp/releases/tag/v0.4.0
