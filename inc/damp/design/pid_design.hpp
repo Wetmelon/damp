@@ -22,7 +22,7 @@
  * on design::pid, and each rule's own doc says what it does.
  *
  * The options trail in any order, at most one of each kind (design/options.hpp), and set what the
- * rule does not: InputLimits{.lower, .upper} (the command), InputRateLimits{.lower, .upper} (its
+ * rule does not: ActuatorLimits{.lower, .upper} (the command), ActuatorRateLimits{.lower, .upper} (its
  * rate, per second), DerivativeFilter{.Tf}, SetpointWeights{.b, .c} and AntiWindup{.tracking_time,
  * .limits}. A rule that cannot use a model,
  * an option twice or of another design, and a rule among the options do not compile.
@@ -30,7 +30,7 @@
  * @code
  * constexpr double kTs = 0.5;
  * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
- *                                    design::InputLimits{.lower = {0.0}, .upper = {100.0}});
+ *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
  * static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
  * @endcode
  *
@@ -42,11 +42,11 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/pid.hpp"    // IWYU pragma: export
-#include "damp/design/anti_windup.hpp" // IWYU pragma: export
+#include "damp/controllers/pid.hpp"        // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/anti_windup.hpp"     // IWYU pragma: export
 #include "damp/design/detail/pid_rules.hpp"
-#include "damp/design/detail/siso_input_limits.hpp"
-#include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
@@ -265,12 +265,12 @@ namespace detail {
  *        IntegralAction is an LQ design's: check_pid_options and check_siso_options refuse each with
  *        its own message.
  */
-using pid_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
+using pid_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
 
 /** @brief A PID design's options as it reads them, in its scalar `T`: left out, their defaults. */
 template<typename T>
 struct PIDOptions {
-    PIDLimits<T> limits{};        ///< InputLimits, InputRateLimits and AntiWindup::limits
+    PIDLimits<T> limits{};        ///< ActuatorLimits, ActuatorRateLimits and AntiWindup::limits
     T            Tf{T{0}};        ///< DerivativeFilter::Tf
     bool         filtered{false}; ///< A DerivativeFilter is given
     T            b{T{1}};         ///< SetpointWeights::b
@@ -281,7 +281,7 @@ struct PIDOptions {
     /** @brief Every number in its domain: Tf and the tracking time finite and ≥ 0, the weights finite, the limits boxes. */
     [[nodiscard]] constexpr bool valid() const {
         return damp::finite_non_negative(Tf) && damp::isfinite(b) && damp::isfinite(c) && damp::finite_non_negative(tracking_time)
-            && limits.input.valid() && limits.input_rate.valid() && limits.integral.valid();
+            && limits.actuator.valid() && limits.actuator_rate.valid() && limits.integral.valid();
     }
 };
 
@@ -289,8 +289,8 @@ struct PIDOptions {
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr PIDOptions<T> pid_options_of(const Opts&... opts) {
     PIDOptions<T> o{};
-    o.limits.input = siso_input_limits_of<T>(opts...);           // unbounded without one
-    o.limits.input_rate = siso_input_rate_limits_of<T>(opts...); // unbounded without one
+    o.limits.actuator = siso_actuator_limits_of<T>(opts...);           // unbounded without one
+    o.limits.actuator_rate = siso_actuator_rate_limits_of<T>(opts...); // unbounded without one
     if constexpr (option_count<kind::DerivativeFilter, Opts...> > 0) {
         o.Tf = static_cast<T>(the<kind::DerivativeFilter>(opts...).Tf);
         o.filtered = true;
@@ -628,7 +628,7 @@ template<typename T, typename Model, typename Rule, typename... Opts>
  * @code
  * constexpr double kTs = 0.5;
  * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
- *                                    design::InputLimits{.lower = {0.0}, .upper = {100.0}});
+ *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
  * constexpr auto kAmigo = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::AMIGO{});
  * static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
  * @endcode
@@ -640,9 +640,9 @@ template<typename T, typename Model, typename Rule, typename... Opts>
  * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
  *
  * @par Options
- * - `InputLimits`: the command step returns is clamped into them, and the integral holds against
+ * - `ActuatorLimits`: the command step returns is clamped into them, and the integral holds against
  *   that clamp.
- * - `InputRateLimits`: the integral holds against the clamp.
+ * - `ActuatorRateLimits`: the integral holds against the clamp.
  * - `DerivativeFilter`: the law's filter with SIMC and with gains given (Parallel, Standard).
  *   LoopShape fits the law with it, so the delivered loop meets the crossover and the phase
  *   margin. AMIGO (a PI), PolePlacement (which places its own) and Poles (exact for an unfiltered
@@ -829,7 +829,7 @@ template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kSpeed = design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0, .Kd = 0.02}, kTs,
- *                                     design::DerivativeFilter{.Tf = 1e-3}, design::InputLimits{.lower = {-12.0}, .upper = {12.0}});
+ *                                     design::DerivativeFilter{.Tf = 1e-3}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  * static constinit Law<kSpeed, float> speed;
  * @endcode
  *

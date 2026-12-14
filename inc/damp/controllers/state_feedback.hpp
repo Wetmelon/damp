@@ -41,10 +41,10 @@
 #include "damp/controllers/lqr.hpp"                    // IWYU pragma: export
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/config.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
@@ -114,8 +114,8 @@ using state_feedback_options = option_set<
     one_of<kind::IntegralAction, kind::TrackedOutputs, kind::Disturbance>,
     kind::MeasuredDisturbance,
     one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>,
-    kind::InputLimits,
-    kind::InputRateLimits,
+    kind::ActuatorLimits,
+    kind::ActuatorRateLimits,
     kind::DisturbanceLimits,
     kind::DemandLimit,
     kind::Handover,
@@ -181,11 +181,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const auto                                 handover = option<kind::Handover>(Unset{}, opts...);
     const auto                                 disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
     StateFeedbackLimits<NX, NU, T, NI, 0, NDU> limits{
-        .input = input_limits_of<NU, T>(opts...),
+        .actuator = actuator_limits_of<NU, T>(opts...),
         .demand = demand_terms_of<DemandTerms<NX + NI, T>>(opts...), // its outer terms may be the integrators
     };
     if constexpr (NDU > 0) {
-        limits.input_rate = input_rate_limits_of<NU, T>(opts...);
+        limits.actuator_rate = actuator_rate_limits_of<NU, T>(opts...);
     }
     const auto design = [&](const Integrators<NI, NY, T>& integ) {
         if constexpr (kFilter) {
@@ -377,13 +377,13 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * @return The design, a @ref StateFeedbackResult, with the gain, the closed-loop poles, the status, and the filter, integrators and target its options add.
  *
  * @par Options
- * - `InputLimits`: the command control returns is clamped into them, per input, and the law's
+ * - `ActuatorLimits`: the command control returns is clamped into them, per input, and the law's
  *   memory holds against that clamp. The gain is the same without them.
- * - `InputRateLimits`: u_prev is the law's share of the input applied last tick, back_calculate's
+ * - `ActuatorRateLimits`: u_prev is the law's share of the input applied last tick, back_calculate's
  *   u_sat − u_ff, else the last command.
  * - `DemandLimit`: a limit on what the outer terms, listed by index (the plant states, then the
  *   integrators), ask of one state, its ends values of that state: absolute about an operating
- *   point, as the InputLimits are. The gain is the same without it.
+ *   point, as the ActuatorLimits are. The gain is the same without it.
  * - `IntegralAction`: integrators on the listed outputs y = C·x + D·u, in that order (r follows
  *   it), every output when it lists none, with their cost .Q (NI × NI, a scalar for one), their
  *   limits and tracking time. The law runs as LQI, or LQGI with a filter: ξ += Ts·(r − Ci·y). The

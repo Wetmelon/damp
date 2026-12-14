@@ -32,11 +32,11 @@ constexpr double pi = 3.14159265358979323846;
 } // namespace
 
 TEST_SUITE("harmonic_suppression") {
-    TEST_CASE("InputLimits: the bank holds against the clamp, never more in all than it cut, as against one reported") {
+    TEST_CASE("ActuatorLimits: the bank holds against the clamp, never more in all than it cut, as against one reported") {
         // It had no limits and no back_calculate: a clamp after it wound every resonance up.
         const double w0 = 2.0 * pi * 50.0;
         const double Ts = 1e-4;
-        const auto   d = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 3}}, design::InputLimits{.lower = {-0.1}, .upper = {0.1}});
+        const auto   d = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 3}}, design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}});
         const auto   open = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 3}});
         REQUIRE(d.success);
         REQUIRE(open.success);
@@ -54,7 +54,7 @@ TEST_SUITE("harmonic_suppression") {
         CHECK(std::abs(inside.last_command()) <= 0.1);
         CHECK(peak <= 0.1 * 1.0001); // the resonators' sum stays inside the clamp
 
-        const auto inverted = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 3}}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}});
+        const auto inverted = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 3}}, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}});
         CHECK(inverted.status == design::DesignStatus::invalid_parameter);
         CHECK_FALSE(PRController<double, 2>{inverted}.valid());
     }

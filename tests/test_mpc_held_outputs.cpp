@@ -240,7 +240,7 @@ TEST_SUITE("MPC held outputs") {
         //! target holds fewer outputs than the QP reads (every step's reference is the target's
         //! output), and no F_ut product while Ru follows the target. The preview of NP equal steps
         //! forms both; the commands agree to the rounding of their terms.
-        const auto art = design::mpc<20, 5>(*kLags, both_weighed(0.2), design::InputLimits{.lower = {-0.6}, .upper = {0.6}}, design::TrackedOutputs{{1}});
+        const auto art = design::mpc<20, 5>(*kLags, both_weighed(0.2), design::ActuatorLimits{.lower = {-0.6}, .upper = {0.6}}, design::TrackedOutputs{{1}});
         REQUIRE(art.success);
         for (const bool targeted : {false, true}) {
             MPC       held{art};

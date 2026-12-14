@@ -32,7 +32,7 @@ static constexpr auto kRes = design::state_feedback(
     kTs,
     cost,
     design::IntegralAction{.Q = 80.0},
-    design::InputLimits{.lower = {-1.2}, .upper = {1.2}}
+    design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}
 );
 
 // The design's LQI in single precision, its gains and limits constants of the type; a failed design does not compile.
@@ -43,6 +43,6 @@ int main() {
     const ColVec x{0.0f, 0.0f}; // position, speed from sensors
     const ColVec r{1.0f};       // where the mass should be
 
-    // One tick: the force, clamped into the InputLimits, the integrator held while the clamp is against it
+    // One tick: the force, clamped into the ActuatorLimits, the integrator held while the clamp is against it
     write_force(law.step(r, x));
 }

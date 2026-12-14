@@ -8,7 +8,7 @@
 #include <limits>
 
 #include "damp/backend.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"

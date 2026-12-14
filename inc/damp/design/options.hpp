@@ -12,7 +12,7 @@
  *
  * A design call takes its model features as a trailing pack, `fn(sys, …, opts...)`. Each option
  * type is in damp::design, wherever else it is taken (InputDelay in discretize, DemandLimit in a
- * law's limits), and names its kind, `using option_kind = design::kind::InputLimits;`, a tag of
+ * law's limits), and names its kind, `using option_kind = design::kind::ActuatorLimits;`, a tag of
  * design::kind, and OptionOf<O, Kind> tests it. Each design lists the kinds it takes in one place,
  * `using fn_options = option_set<Kinds...>;` in its header's design::detail, and checks its call
  * against that list: option_set<Kinds...>::check<Opts...>() refuses at compile time an option of
@@ -57,8 +57,8 @@ namespace damp::design {
  */
 namespace kind {
 
-struct InputLimits {};          ///< InputLimits: the command's limits
-struct InputRateLimits {};      ///< InputRateLimits: the move's limits
+struct ActuatorLimits {};       ///< ActuatorLimits: the command's limits
+struct ActuatorRateLimits {};   ///< ActuatorRateLimits: the move's limits
 struct DisturbanceLimits {};    ///< DisturbanceLimits: the disturbance estimate's limits
 struct OperatingPointLimits {}; ///< OperatingPointLimits: an extremum-seeking law's operating point's limits
 struct DemandLimit {};          ///< DemandLimit: what an LQ gain's outer terms ask of a state
@@ -239,10 +239,10 @@ template<typename Kind, typename Default, typename... Opts>
  */
 template<typename Kind, size_t N>
 consteval void at_most_one() {
-    if constexpr (damp::is_same_v<Kind, kind::InputLimits>) {
-        static_assert(N <= 1, "One InputLimits bounds every input: InputLimits{.lower = {...}, .upper = {...}}.");
-    } else if constexpr (damp::is_same_v<Kind, kind::InputRateLimits>) {
-        static_assert(N <= 1, "One InputRateLimits bounds every input's move: InputRateLimits{.lower = {...}, .upper = {...}}.");
+    if constexpr (damp::is_same_v<Kind, kind::ActuatorLimits>) {
+        static_assert(N <= 1, "One ActuatorLimits bounds every input: ActuatorLimits{.lower = {...}, .upper = {...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::ActuatorRateLimits>) {
+        static_assert(N <= 1, "One ActuatorRateLimits bounds every input's move: ActuatorRateLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::DisturbanceLimits>) {
         static_assert(N <= 1, "One DisturbanceLimits bounds every disturbance state: DisturbanceLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OperatingPointLimits>) {
@@ -294,8 +294,8 @@ consteval void at_most_one() {
  * @brief Kinds of option that exclude each other, an entry of a design's option_set: the design
  *        takes each, and a call gives at most one option of them
  *
- * `option_set<kind::InputLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>`
- * takes an InputLimits and one filter spec. Its check refuses two of a group with the message of
+ * `option_set<kind::ActuatorLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>`
+ * takes an ActuatorLimits and one filter spec. Its check refuses two of a group with the message of
  * the first two given, in the group's order (refuse_together), once no kind is given twice. A
  * group is a design's, not a kind's: kind::Disturbance is one way to hold r in
  * design::state_feedback, beside an IntegralAction and a TrackedOutputs, and alone in
@@ -477,10 +477,10 @@ struct option_kind_of<O> {
 template<typename Given, typename... Kinds>
 consteval bool refuse_known_option() {
     using K = option_kind_of<Given>::type;
-    if constexpr (damp::is_same_v<K, kind::InputLimits>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "InputLimits bounds a law's command: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc, adrc, esc, pll and relay_test, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
-    } else if constexpr (damp::is_same_v<K, kind::InputRateLimits>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "InputRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc and adrc, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    if constexpr (damp::is_same_v<K, kind::ActuatorLimits>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc, adrc, esc, pll and relay_test, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc and adrc, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         static_assert(option_of_kinds<Given, Kinds...>, "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback and mpc with a disturbance model, and of design::dob and classical_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OperatingPointLimits>) {
@@ -619,7 +619,7 @@ using unlisted_t = decltype((UnlistedPick<Set, damp::remove_cvref_t<Opts>>{} | .
  * group's kinds as they read a kind listed alone, and apart and excludes read the groups.
  *
  * The refusal of an option of no listed kind names the first such option and the entries listed
- * (refuse_option): `option_of_kinds<DerivativeFilter<double>, kind::InputLimits, kind::Harmonics>`.
+ * (refuse_option): `option_of_kinds<DerivativeFilter<double>, kind::ActuatorLimits, kind::Harmonics>`.
  * A kind the design refuses with a message of its own is not listed, and the design checks its
  * options only without it, so a misuse gives one error.
  */

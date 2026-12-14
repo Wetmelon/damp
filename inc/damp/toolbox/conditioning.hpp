@@ -208,7 +208,7 @@ template<typename T>
  *
  * Caps the per-step change at `rate·dt`, with independent up/down rates so you
  * can, e.g., ramp a command on slowly but allow a fast retreat. Rates are
- * positive magnitudes in units/second, as an InputRateLimits' are, and each
+ * positive magnitudes in units/second, as an ActuatorRateLimits' are, and each
  * step's bound is the same product (detail::move_bound); the default, max(),
  * is pass-through over any dt. The
  * first sample seeds the state to the target (no start-up ramp). A non-positive

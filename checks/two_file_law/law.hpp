@@ -18,7 +18,7 @@ namespace two_file_law {
 inline constexpr double kTs = 0.001; // [s] a 1 kHz ISR
 
 /// A speed PI on a first-order motor, its voltage clamped to the supply
-inline constexpr auto kRes = damp::design::pid(damp::design::FOPDT{.K = 20.0, .L = 0.002, .tau = 0.2}, kTs, damp::design::SIMC{.tau_c = 0.01}, damp::design::InputLimits{.lower = {-12.0}, .upper = {12.0}});
+inline constexpr auto kRes = damp::design::pid(damp::design::FOPDT{.K = 20.0, .L = 0.002, .tau = 0.2}, kTs, damp::design::SIMC{.tau_c = 0.01}, damp::design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
 
 extern constinit damp::Law<kRes, float> law; ///< law.cpp's
 

@@ -118,7 +118,7 @@ int main() {
     // The second step asks for 21 V: the law's own clamp holds it at the supply, and the integral
     // holds against the clamp, so the law leaves it with nothing to unwind.
     check(u_peak >= v_max - 1e-3, "the second step drives the voltage to its limit");
-    check(u_peak <= v_max + 1e-5, "and the law's voltage stays inside its InputLimits");
+    check(u_peak <= v_max + 1e-5, "and the law's voltage stays inside its ActuatorLimits");
     check(overshoot_high < 0.05, "the law recovers from the clamp with under 5 % overshoot");
     // At full voltage the motor slews toward K·v_max with τ. The integral, held at the first step's
     // 2.5 V while clamped, is still short of the 10 V r_high needs when the law leaves the clamp: an

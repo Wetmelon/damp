@@ -19,8 +19,8 @@
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -55,7 +55,7 @@ auto both_weighed() {
 }
 
 /// A move limit, 0.2 a tick (2 a second): the same in the plant's frame and in one shifted by the planned point.
-constexpr design::InputRateLimits kMoveLim{.lower = {-0.2 / kTs}, .upper = {0.2 / kTs}};
+constexpr design::ActuatorRateLimits kMoveLim{.lower = {-0.2 / kTs}, .upper = {0.2 / kTs}};
 
 /// The planned state at tick @p k: a slow swing about (0.4, 0.4), the lags apart.
 ColVec<2> planned(size_t k) {

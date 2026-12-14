@@ -240,7 +240,7 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("an LQ law's integrator step and tracking time are constants of its Law's type, members of its ::Tunable") {
-        static constexpr auto kTracked = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .tracking_time = 0.05}, design::InputLimits{.lower = {-0.2}, .upper = {0.2}});
+        static constexpr auto kTracked = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .tracking_time = 0.05}, design::ActuatorLimits{.lower = {-0.2}, .upper = {0.2}});
         static_assert(kTracked.success);
         //! The Law holds neither: its step is the design's Ts and its tracking time 0.05 s, both in the
         //! type; ::Tunable holds both, for set_gains(res) to replace, and the share min(Ts/T_t, 1) of

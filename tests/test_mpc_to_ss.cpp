@@ -19,8 +19,8 @@
 #include "damp/analysis/norms.hpp"
 #include "damp/backend.hpp"
 #include "damp/controllers/mpc.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/qp.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -49,11 +49,11 @@ constexpr StateSpace<2, 1, 2> kLags{.A = {{-1.0, 0.0}, {1.0, -1.0}}, .B = {{1.0}
 /// A damped mass, the position read, continuous.
 constexpr StateSpace kDampedMass{.A = {{0.0, 1.0}, {-2.0, -0.6}}, .B = {{0.0}, {1.5}}, .C = {{1.0, 0.0}}};
 
-/// Input limits wide enough to stay inactive on these runs: they scale u (S_u = 100) and nothing else.
-constexpr design::InputLimits kLoose{.lower = {-50.0}, .upper = {50.0}};
+/// Actuator limits wide enough to stay inactive on these runs: they scale u (S_u = 100) and nothing else.
+constexpr design::ActuatorLimits kLoose{.lower = {-50.0}, .upper = {50.0}};
 
 /// Move limits as loose: the QP carries their rows, never active.
-constexpr design::InputRateLimits kLooseMoves{.lower = {-20.0 / kTs}, .upper = {20.0 / kTs}}; // 20 a tick
+constexpr design::ActuatorRateLimits kLooseMoves{.lower = {-20.0 / kTs}, .upper = {20.0 / kTs}}; // 20 a tick
 
 /// The weights act on u / S_u (MPCCost): S_u² puts them on u itself.
 constexpr double kOnU = 100.0 * 100.0;

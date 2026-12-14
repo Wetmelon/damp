@@ -133,7 +133,7 @@ P(s)
 
 ## Control design (what the controller header does)
 
-1. `lqr_at(op)`: the plant is the linearization itself, `design::state_feedback(linearized_at(op), kTs, design::LQRCost{.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost on its continuous $`A`$ and $`B`$, then the DARE, and the law carries the point $`(x_{op}, \tau_{op})`$.
+1. `lqr_at(op)`: the plant is the linearization itself, `design::state_feedback(linearized_at(op), kTs, design::LQRCost{.Q = Q, .R = R}, ActuatorLimits{…})`: ZOH dynamics and the Van Loan cost on its continuous $`A`$ and $`B`$, then the DARE, and the law carries the point $`(x_{op}, \tau_{op})`$.
 2. Cost weights, the same at every angle:
 
 | State / input | Weight | Intent |
@@ -144,7 +144,7 @@ P(s)
 
    (`Q = diag(10.0, 10.0)`.) Upright $`K = [19.76,\ 6.84]`$; at 0.5 rad, where gravity's stiffness is 12 % lower, $`K = [17.48,\ 6.52]`$.
 
-3. `InputLimits`: the motor's own, $`\pm\tau_{max}`$. The law's command is the torque itself, holding included, so its limits are absolute at every angle.
+3. `ActuatorLimits`: the motor's own, $`\pm\tau_{max}`$. The law's command is the torque itself, holding included, so its limits are absolute at every angle.
 4. Law: `law.step(x)` $`= \mathrm{clamp}\bigl(\tau_{op} - K(x - x_{op})\bigr)`$, the LQR about the point it was designed at, formed inside the law: it takes the angle and rate as the encoder reads them and returns the torque to write.
 5. Deploy: `static constinit Law<lqr, float>::Dense law{lqr.as<float>()};` — the upright design, made
    by the compiler (`lqr = lqr_at(upright.operating_point)`, `upright = held_at(0.0)`), on dense members. In `setup()` the sketch reads the angle

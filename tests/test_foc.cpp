@@ -265,8 +265,8 @@ TEST_SUITE("FOC Controller") {
         // would silently clamp any PIDController built straight from the result. The limits
         // are the options', unbounded unless given.
         constexpr double inf = std::numeric_limits<double>::max();
-        CHECK(placed.limits.input.lower(0) == -inf);
-        CHECK(placed.limits.input.upper(0) == inf);
+        CHECK(placed.limits.actuator.lower(0) == -inf);
+        CHECK(placed.limits.actuator.upper(0) == inf);
         CHECK(placed.limits.integral.lower(0) == -inf);
         CHECK(placed.limits.integral.upper(0) == inf);
 

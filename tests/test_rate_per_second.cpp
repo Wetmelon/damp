@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// An InputRateLimits is a rate in u's units per second (#198), on the LQ laws, the MPC and the SISO
+// An ActuatorRateLimits is a rate in u's units per second (#198), on the LQ laws, the MPC and the SISO
 // laws alike: each runtime bounds a tick's move by the rate times the tick's period, T_s on a
 // fixed-rate tick and the measured dt on PIDController::step(r, y, dt). detail::move_bound forms
 // each product: an unbounded end stays unbounded over any period, and no product overflows. The
@@ -17,7 +17,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/state_feedback.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
@@ -53,15 +53,15 @@ ColVec<2> integrator_step(const ColVec<2>& x, double u) {
     return ColVec<2>{x(0) + (kMpcTs * x(1)) + (0.5 * kMpcTs * kMpcTs * u), x(1) + (kMpcTs * u)};
 }
 
-/// An InputRateLimits of ±@p rate per second.
+/// An ActuatorRateLimits of ±@p rate per second.
 template<typename T>
-constexpr design::InputRateLimits<1, T> per_second(T rate) {
+constexpr design::ActuatorRateLimits<1, T> per_second(T rate) {
     return {.lower = {-rate}, .upper = {rate}};
 }
 
 } // namespace
 
-TEST_SUITE("InputRateLimits per second") {
+TEST_SUITE("ActuatorRateLimits per second") {
     TEST_CASE_TEMPLATE("move_bound is the rate times the period; an unbounded end stays one, no product overflows, no period allows no move", T, float, double) {
         constexpr T max = damp::numeric_limits<T>::max();
         static_assert(detail::move_bound(T{20}, T{0.5}) == T{10});
@@ -102,7 +102,7 @@ TEST_SUITE("InputRateLimits per second") {
         const auto       free_res = design::state_feedback(kCart, Ts, kWeights);
         REQUIRE(rated_res.success);
         REQUIRE(free_res.success);
-        CHECK(rated_res.limits.input_rate.upper(0) == per_tick / Ts); // per second, as given
+        CHECK(rated_res.limits.actuator_rate.upper(0) == per_tick / Ts); // per second, as given
         LQR          law{rated_res.template as<T>()};
         LQR          free{free_res.template as<T>()};
         const auto   d = discretize(kCart, Ts).value();
@@ -134,16 +134,16 @@ TEST_SUITE("InputRateLimits per second") {
         //! A redesign at 0.02 s: the same rate, twice the move a tick.
         constexpr double slow = 0.02;
         REQUIRE(law.set_gains(design::state_feedback(kCart, slow, kWeights, per_second(per_tick / Ts)).template as<T>()));
-        CHECK(law.limits().input_rate.upper(0) == static_cast<T>(per_tick / Ts));
+        CHECK(law.limits().actuator_rate.upper(0) == static_cast<T>(per_tick / Ts));
         law.reset();
         law.update(ColVec<2, T>{T{-100}, T{0}});
         CHECK(within_ulps(law.control(), static_cast<T>(per_tick / Ts) * static_cast<T>(slow)));
 
         //! A rate set after the redesign moves over its period, and reads back as it was set.
         auto lim = law.limits();
-        lim.input_rate.upper(0) = static_cast<T>(0.7);
+        lim.actuator_rate.upper(0) = static_cast<T>(0.7);
         REQUIRE(law.set_limits(lim));
-        CHECK(law.limits().input_rate.upper(0) == static_cast<T>(0.7));
+        CHECK(law.limits().actuator_rate.upper(0) == static_cast<T>(0.7));
         law.reset();
         law.update(ColVec<2, T>{T{-100}, T{0}});
         CHECK(within_ulps(law.control(), static_cast<T>(0.7) * static_cast<T>(slow)));
@@ -152,18 +152,18 @@ TEST_SUITE("InputRateLimits per second") {
     TEST_CASE_TEMPLATE("a fixed-rate tick reads the move formed once at T_s: step(r, y) is step(r, y, T_s), which forms it each tick, through a set_limits", T, float, double) {
         //! A PI, whose increment Kᵢ·T_s is the same on both ticks, so only where the move is formed differs.
         const T    Ts = static_cast<T>(0.01);
-        const auto res = design::pid(design::Parallel{.Kp = T{2}, .Ki = T{5}}, Ts, design::InputLimits<1, T>{.lower = {T{-3}}, .upper = {T{3}}}, per_second(T{2}));
+        const auto res = design::pid(design::Parallel{.Kp = T{2}, .Ki = T{5}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-3}}, .upper = {T{3}}}, per_second(T{2}));
         auto       fixed = PIController<T>{res};
         auto       measured = PIController<T>{res};
         int        bound = 0;
         for (int k = 0; k < 600; ++k) {
             if (k == 300) {
                 auto lim = fixed.limits();
-                lim.input_rate = {.lower = static_cast<T>(-0.75), .upper = static_cast<T>(5.5)};
+                lim.actuator_rate = {.lower = static_cast<T>(-0.75), .upper = static_cast<T>(5.5)};
                 REQUIRE(fixed.set_limits(lim));
                 REQUIRE(measured.set_limits(lim));
-                CHECK(fixed.limits().input_rate.lower(0) == static_cast<T>(-0.75)); // the rate as set, not a move read back
-                CHECK(fixed.limits().input_rate.upper(0) == static_cast<T>(5.5));
+                CHECK(fixed.limits().actuator_rate.lower(0) == static_cast<T>(-0.75)); // the rate as set, not a move read back
+                CHECK(fixed.limits().actuator_rate.upper(0) == static_cast<T>(5.5));
             }
             const T r = static_cast<T>(2.5 * damp::sin(0.02 * k));
             const T before = fixed.last_command();
@@ -178,22 +178,22 @@ TEST_SUITE("InputRateLimits per second") {
         PIController<T> free{};
         REQUIRE(free.set_gains(design::PIDGains<T>{.Kp = T{2}, .Ki = T{5}}));
         auto lim = free.limits();
-        lim.input_rate = {.lower = T{-5}, .upper = T{5}};
+        lim.actuator_rate = {.lower = T{-5}, .upper = T{5}};
         REQUIRE(free.set_limits(lim));
         CHECK(free.step(T{1}, T{0}) == T{0});
         CHECK(within_ulps(free.step(T{1}, T{0}, static_cast<T>(0.1)), static_cast<T>(0.5)));
-        lim.input_rate = Bounds<1, T>{};
+        lim.actuator_rate = Bounds<1, T>{};
         REQUIRE(free.set_limits(lim));
         CHECK(within_ulps(free.step(T{1}, T{0}), T{2}, T{8}, T{1}));
     }
 
     TEST_CASE_TEMPLATE("an MPC's Δu rows are the rate times T_s; it moves at most that a tick, and set_limits rewrites the rows the same way", T, float, double) {
-        design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 0.05};                                                                                                                       // named: clang deduces nothing here (llvm/llvm-project#114870)
-        const auto                      res = design::mpc<20, 8>(kDoubleIntegrator, w, design::InputLimits{.lower = {-0.5}, .upper = {0.5}}, per_second(2.0), design::TrackedOutputs{}); // 0.2 a tick
+        design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 0.05};                                                                                                                          // named: clang deduces nothing here (llvm/llvm-project#114870)
+        const auto                      res = design::mpc<20, 8>(kDoubleIntegrator, w, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, per_second(2.0), design::TrackedOutputs{}); // 0.2 a tick
         REQUIRE(res.success);
-        CHECK(res.limits.input_rate.upper(0) == 2.0);                  // per second, as given
-        CHECK(res.mpc.constraints.limits.input_rate.lower(0) == -2.0); // the QP's copy too
-        CHECK(res.mpc.scale_u(0) == 1.0);                              // the input's range: the rows in u's units
+        CHECK(res.limits.actuator_rate.upper(0) == 2.0);                  // per second, as given
+        CHECK(res.mpc.constraints.limits.actuator_rate.lower(0) == -2.0); // the QP's copy too
+        CHECK(res.mpc.scale_u(0) == 1.0);                                 // the input's range: the rows in u's units
         for (size_t i = 0; i < 8; ++i) {
             CHECK(within_ulps(res.mpc.b_bound(i), 0.2)); // Δu ≤ 2·0.1, then −Δu ≤ 2·0.1
             CHECK(within_ulps(res.mpc.b_bound(8 + i), 0.2));
@@ -213,9 +213,9 @@ TEST_SUITE("InputRateLimits per second") {
 
         //! At run time, a slower rate: the rows and the clamp take it times T_s.
         auto lim = law.limits();
-        lim.input_rate = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)}; // 0.05 a tick
+        lim.actuator_rate = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)}; // 0.05 a tick
         REQUIRE(law.set_limits(lim));
-        CHECK(law.limits().input_rate.upper(0) == static_cast<T>(0.5));
+        CHECK(law.limits().actuator_rate.upper(0) == static_cast<T>(0.5));
         bound = 0;
         for (int k = 0; k < 60; ++k) {
             const T u = law.step(ColVec<1, T>{T{-1}}, x);
@@ -249,10 +249,10 @@ TEST_SUITE("InputRateLimits per second") {
     TEST_CASE_TEMPLATE("an unbounded rate stays unbounded with a large 1/T_s or a large dt: no Inf, the free law's command", T, float, double) {
         constexpr T max = damp::numeric_limits<T>::max();
         //! T_s = 1 µs: 1/T_s = 10⁶. The default rate, ±max(), and one spelled with no end.
-        auto spelled = PController<T>{design::pid(design::Parallel{.Kp = T{2}}, static_cast<T>(1e-6), design::InputRateLimits<1, T>{})};
+        auto spelled = PController<T>{design::pid(design::Parallel{.Kp = T{2}}, static_cast<T>(1e-6), design::ActuatorRateLimits<1, T>{})};
         auto free = PController<T>{design::pid(design::Parallel{.Kp = T{2}}, static_cast<T>(1e-6))};
         REQUIRE(spelled.valid());
-        CHECK(spelled.limits().input_rate.upper(0) == max);
+        CHECK(spelled.limits().actuator_rate.upper(0) == max);
         CHECK(spelled.step(T{100}, T{0}) == free.step(T{100}, T{0}));
         CHECK(spelled.last_command() == T{200});
         //! A dt of 10³⁰ s: the product with ±max() is never formed.
@@ -275,7 +275,7 @@ TEST_SUITE("InputRateLimits per second") {
         REQUIRE(rated.success);
         LQR a{rated.template as<T>()};
         LQR b{plain.template as<T>()};
-        CHECK(a.limits().input_rate.upper(0) == max / T{8});
+        CHECK(a.limits().actuator_rate.upper(0) == max / T{8});
         for (const T x0 : {T{-3}, T{50}, T{0.25}}) {
             a.update(ColVec<1, T>{x0});
             b.update(ColVec<1, T>{x0});
@@ -290,10 +290,10 @@ TEST_SUITE("InputRateLimits per second") {
         const T    inf = runtime_inf<T>();
         const auto refused = [](const auto& res) { return !res.success && res.status == design::DesignStatus::invalid_parameter; };
         for (const T bad : {nan, inf, -inf}) {
-            CHECK(refused(design::state_feedback(kCart, 0.01, kWeights, design::InputRateLimits<1, T>{.upper = {bad}})));
-            CHECK(refused(design::state_feedback(kCart, 0.01, kWeights, design::InputRateLimits<1, T>{.lower = {bad}})));
-            CHECK(design::mpc<10, 4>(kDoubleIntegrator, design::MPCCost{}, design::InputRateLimits<1, T>{.upper = {bad}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-            CHECK(refused(design::pid(design::Parallel{.Kp = T{1}}, static_cast<T>(0.01), design::InputRateLimits<1, T>{.lower = {bad}})));
+            CHECK(refused(design::state_feedback(kCart, 0.01, kWeights, design::ActuatorRateLimits<1, T>{.upper = {bad}})));
+            CHECK(refused(design::state_feedback(kCart, 0.01, kWeights, design::ActuatorRateLimits<1, T>{.lower = {bad}})));
+            CHECK(design::mpc<10, 4>(kDoubleIntegrator, design::MPCCost{}, design::ActuatorRateLimits<1, T>{.upper = {bad}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
+            CHECK(refused(design::pid(design::Parallel{.Kp = T{1}}, static_cast<T>(0.01), design::ActuatorRateLimits<1, T>{.lower = {bad}})));
         }
 
         LQR  lq{design::state_feedback(kCart, 0.01, kWeights, per_second(2.0)).template as<T>()};
@@ -304,18 +304,18 @@ TEST_SUITE("InputRateLimits per second") {
         REQUIRE(pid.valid());
         for (const T bad : {nan, inf, -inf}) {
             auto l = lq.limits();
-            l.input_rate.upper(0) = bad;
+            l.actuator_rate.upper(0) = bad;
             CHECK_FALSE(lq.set_limits(l));
             auto m = qp.limits();
-            m.input_rate.lower(0) = bad;
+            m.actuator_rate.lower(0) = bad;
             CHECK_FALSE(qp.set_limits(m));
             auto p = pid.limits();
-            p.input_rate.upper(0) = bad;
+            p.actuator_rate.upper(0) = bad;
             CHECK_FALSE(pid.set_limits(p));
         }
-        CHECK(lq.limits().input_rate.upper(0) == T{2}); // nothing changed
-        CHECK(qp.limits().input_rate.lower(0) == T{-2});
-        CHECK(pid.limits().input_rate.upper(0) == T{2});
+        CHECK(lq.limits().actuator_rate.upper(0) == T{2}); // nothing changed
+        CHECK(qp.limits().actuator_rate.lower(0) == T{-2});
+        CHECK(pid.limits().actuator_rate.upper(0) == T{2});
     }
 
     TEST_CASE_TEMPLATE("a SlewLimiter's rate is per second through the same product: its default passes over any dt", T, float, double) {

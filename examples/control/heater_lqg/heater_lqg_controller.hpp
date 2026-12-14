@@ -51,7 +51,7 @@ inline constexpr auto kLaw = design::state_feedback(
     design::KalmanNoise{.Q = 0.01, .R = 0.01},
     design::InputDisturbance{.walk = 0.05},
     design::InputDelay{kDeadTime},
-    design::InputLimits{.lower = {0.0}, .upper = {kPmax}}
+    design::ActuatorLimits{.lower = {0.0}, .upper = {kPmax}}
 );
 
 /// One control period in degrees C: the thermistor reading in, the heater power out [W], within

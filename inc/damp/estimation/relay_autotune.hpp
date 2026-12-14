@@ -86,7 +86,7 @@
 
 
 #include "damp/backend.hpp"
-#include "damp/design/detail/siso_input_limits.hpp"
+#include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -172,12 +172,12 @@ struct Timeout {
 /**
  * @brief The limits a relay test takes at run time: the box its command is clamped into
  *
- * `auto l = tuner.limits(); l.input = …; tuner.set_limits(l);`. A design's result holds the box its
+ * `auto l = tuner.limits(); l.actuator = …; tuner.set_limits(l);`. A design's result holds the box its
  * runtime starts with in the same struct (RelayTestResult::limits).
  */
 template<typename T = double>
 struct RelayLimits {
-    Bounds<1, T> input{}; ///< The command's box (InputLimits; unbounded by default), which holds both relay levels
+    Bounds<1, T> actuator{}; ///< The command's box (ActuatorLimits; unbounded by default), which holds both relay levels
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
@@ -195,7 +195,7 @@ struct [[nodiscard]] RelayTestResult {
     OperatingPoint<0, 1, 1, T> operating_point{};                       ///< The point: the bias u_bias in .u and the setpoint r in .y
     LimitCycle<T>              cycle{};                                 ///< The half-periods discarded and measured, and the spread
     T                          timeout{T{30}};                          ///< The time the experiment may run before it fails [s]
-    RelayLimits<T>             limits{};                                ///< The command's box (InputLimits; unbounded without one)
+    RelayLimits<T>             limits{};                                ///< The command's box (ActuatorLimits; unbounded without one)
     T                          Ts{0};                                   ///< The period the experiment ticks at [s]
     bool                       success{false};                          ///< status == DesignStatus::ok
     DesignStatus               status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -230,7 +230,7 @@ namespace detail {
 using ::damp::detail::relay_levels_fit;
 
 /** @brief The options design::relay_test takes: the command's box, the operating point, the limit cycle it measures and the timeout. */
-using relay_test_options = option_set<kind::InputLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>;
+using relay_test_options = option_set<kind::ActuatorLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>;
 
 /**
  * @brief A relay test's point in its scalar @p T, from its options: the bias in .u and the setpoint in .y, each 0 when left out
@@ -280,7 +280,7 @@ template<typename T, typename... Opts>
  *
  * @code
  * constexpr double kTs = 0.02;
- * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+ * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit RelayAutotuner<float> tuner{kTest.as<float>()};
  * // About a setpoint of 1.0 with the relay's levels about a bias of 0.25:
  * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, design::OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
@@ -293,9 +293,9 @@ template<typename T, typename... Opts>
  *         the timeout, the command's box and Ts.
  *
  * @par Options
- * - `InputLimits`: the relay's command is clamped into them, and both relay levels, u_bias + d⁺
+ * - `ActuatorLimits`: the relay's command is clamped into them, and both relay levels, u_bias + d⁺
  *   and u_bias − d⁻, must lie inside: a clipped level is not the d that Kᵤ = 4d/(πa) uses. The
- *   autotuner's set_limits moves them at run time (RelayLimits::input).
+ *   autotuner's set_limits moves them at run time (RelayLimits::actuator).
  * - `OperatingPoint`: the loop's point, the bias u_bias the two relay levels sit about in .u and
  *   the setpoint r the relay switches about in .y, each 0 when left out, and no state, `.x = {}`.
  *   The relay switches to u_bias + d⁺ below the setpoint and to u_bias − d⁻ above it. A point with
@@ -304,7 +304,7 @@ template<typename T, typename... Opts>
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
  * - `invalid_parameter`: a relay, operating point, limit cycle or timeout out of its domain, or
- *   an InputLimits that is not a box or clips a relay level.
+ *   an ActuatorLimits that is not a box or clips a relay level.
  *
  * @par Algorithm
  * The relay law, with hysteresis ε around the setpoint r, is u = u_bias + d⁺ while y − r < −ε,
@@ -334,7 +334,7 @@ template<typename T, typename... Opts>
     }
     const auto         cycle = detail::option<kind::LimitCycle>(LimitCycle<T>{}, opts...);
     const T            timeout = static_cast<T>(detail::option<kind::Timeout>(Timeout<T>{}, opts...).seconds);
-    const Bounds<1, T> box = detail::siso_input_limits_of<T>(opts...);
+    const Bounds<1, T> box = detail::siso_actuator_limits_of<T>(opts...);
     Result             out{
         .relay = spec,
         .operating_point = detail::relay_point_of<T>(opts...),
@@ -526,7 +526,7 @@ public:
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::RelayLimits<T>& lim) {
-        if (!detail::relay_levels_fit(relay_, bias_, lim.input)) {
+        if (!detail::relay_levels_fit(relay_, bias_, lim.actuator)) {
             return false;
         }
         limits_ = lim;
@@ -539,7 +539,7 @@ public:
     [[nodiscard]] constexpr T                   Ks() const { return Ks_; }
 
 private:
-    constexpr T saturate(T u) const { return limits_.input.saturate(u); }
+    constexpr T saturate(T u) const { return limits_.actuator.saturate(u); }
 
     /** @brief Signed half-amplitude for the current relay_sign_ (+ → d⁺, − → −d⁻). */
     [[nodiscard]] constexpr T relay_half_amplitude() const {

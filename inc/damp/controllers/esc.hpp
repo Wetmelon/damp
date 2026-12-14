@@ -41,8 +41,8 @@
 #include "damp/controllers/detail/esc_gains.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/law.hpp"                 // IWYU pragma: export
-#include "damp/design/detail/siso_input_limits.hpp"
-#include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
+#include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -66,7 +66,7 @@ namespace design {
  * are. The caller names every number:
  * `design::esc({.dither_amplitude = 0.05, .dither_omega = 2π·40, .gain = 60.0, .lp_omega = 2π·8}, Ts)`.
  * The design turns it into an @ref ESCResult, whose @ref ESCGains are the ones the runtime
- * retunes; the two are distinct types. The limits are an InputLimits among the design's options.
+ * retunes; the two are distinct types. The limits are an ActuatorLimits among the design's options.
  *
  * dither_amplitude, dither_omega and gain have no usable default: left at 0 the design is
  * refused.
@@ -90,17 +90,17 @@ struct ESCSpec {
  * @brief The limits of an extremum-seeking law: on the input it applies, û + dither, and on its
  *        operating point û
  *
- * Unbounded by default. design::esc sets `input` from an InputLimits among its options and
+ * Unbounded by default. design::esc sets `input` from an ActuatorLimits among its options and
  * `operating_point` from an OperatingPointLimits, and the law reads and changes both at run time
  * with ExtremumSeekingController::limits and set_limits.
- * û stays inside both, so with `input` alone it stays inside the input's limits, as the applied
+ * û stays inside both, so with `actuator` alone it stays inside the actuator limits, as the applied
  * input does; `operating_point` narrows it further, e.g. by the dither's amplitude on each side
- * so the dither is never clipped. Where the two do not meet, the input's limits win.
+ * so the dither is never clipped. Where the two do not meet, the actuator limits win.
  */
 template<typename T = double>
 struct ESCLimits {
-    Bounds<1, T> input{};           ///< The applied input û + a·sin φ [lower, upper]
-    Bounds<1, T> operating_point{}; ///< The operating point û, inside the input's limits as well
+    Bounds<1, T> actuator{};        ///< The applied input û + a·sin φ [lower, upper]
+    Bounds<1, T> operating_point{}; ///< The operating point û, inside the actuator limits as well
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -109,19 +109,19 @@ struct ESCLimits {
     }
 
     /** @brief Both are boxes: every end finite and no lower end above its upper one. */
-    [[nodiscard]] constexpr bool valid() const { return input.valid() && operating_point.valid(); }
+    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && operating_point.valid(); }
 };
 
 /**
  * @struct OperatingPointLimits
  * @brief Bounds an extremum-seeking law's operating point û.
  *
- * Each tick û is clamped into them, and into the InputLimits, so the search stays in the band
- * they give: the dither's amplitude inside the InputLimits on each side keeps the dither from
+ * Each tick û is clamped into them, and into the ActuatorLimits, so the search stays in the band
+ * they give: the dither's amplitude inside the ActuatorLimits on each side keeps the dither from
  * being clipped, `OperatingPointLimits{.lower = {lo + a}, .upper = {hi − a}}`. Where the two do
- * not meet, the InputLimits win. Not part of the search's gains, so an option, written as an
- * InputLimits on the law's one input is. Left out, a `constexpr` design's Law and its ::Tunable
- * hold no box and no clamp for û beyond the InputLimits', and set_limits refuses to add one; the
+ * not meet, the ActuatorLimits win. Not part of the search's gains, so an option, written as an
+ * ActuatorLimits on the law's one input is. Left out, a `constexpr` design's Law and its ::Tunable
+ * hold no box and no clamp for û beyond the ActuatorLimits', and set_limits refuses to add one; the
  * runtime, `Law<kRes, T>::Dense`, holds one, unbounded, for set_limits to move
  * (ESCLimits::operating_point). The design refuses an end that is NaN or ±Inf, or a lower end
  * above its upper one, with DesignStatus::invalid_parameter.
@@ -194,13 +194,13 @@ struct [[nodiscard]] ESCResult {
 namespace detail {
 
 /**
- * @brief The options design::esc and design::esc_mppt take. An InputRateLimits is refused with its
+ * @brief The options design::esc and design::esc_mppt take. An ActuatorRateLimits is refused with its
  *        own message (check_esc_options): the input is an operating point plus a dither.
  */
-using esc_options = option_set<kind::InputLimits, kind::OperatingPointLimits>;
+using esc_options = option_set<kind::ActuatorLimits, kind::OperatingPointLimits>;
 
 /**
- * @brief The compile-time check of an extremum-seeking design's options: an InputRateLimits refused
+ * @brief The compile-time check of an extremum-seeking design's options: an ActuatorRateLimits refused
  *        with its own message, then the rest against esc_options
  *
  * The input applied is û + a·sin φ, which moves by up to a·ω·T_s a tick for the dither alone. A
@@ -210,11 +210,11 @@ using esc_options = option_set<kind::InputLimits, kind::OperatingPointLimits>;
  */
 template<typename... Opts>
 consteval void check_esc_options() {
-    constexpr bool kRate = option_count<kind::InputRateLimits, Opts...> > 0;
+    constexpr bool kRate = option_count<kind::ActuatorRateLimits, Opts...> > 0;
     static_assert(
         !kRate,
         "An extremum-seeking law's input is its operating point plus a dither, which a move limit would clip, and with it the ripple the "
-        "gradient is read from: it takes no InputRateLimits. Its gain k sets how fast the operating point seeks, and "
+        "gradient is read from: it takes no ActuatorRateLimits. Its gain k sets how fast the operating point seeks, and "
         "an OperatingPointLimits its range."
     );
     if constexpr (!kRate) {
@@ -242,8 +242,8 @@ consteval void check_esc_options() {
  * Below that the gradient estimate degrades and the scale separation (HPF < ω < Nyquist)
  * collapses.
  *
- * An option other than one InputLimits and one OperatingPointLimits, each on one input, does not
- * compile. An InputRateLimits is refused with its own message: the input applied is û + a·sin φ,
+ * An option other than one ActuatorLimits and one OperatingPointLimits, each on one input, does not
+ * compile. An ActuatorRateLimits is refused with its own message: the input applied is û + a·sin φ,
  * which moves by up to a·ω·Ts a tick for the dither alone, so a move limit would clip the dither,
  * and with it the ripple the gradient is demodulated from. The gain k sets the seek's pace, and an
  * OperatingPointLimits its range.
@@ -251,7 +251,7 @@ consteval void check_esc_options() {
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kMppt = design::esc({.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5}, kTs,
- *                                    design::InputLimits{.lower = {0.2}, .upper = {0.8}});
+ *                                    design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
  * static constinit Law<kMppt, float> mppt; // each tick: u = mppt.step(J);
  * @endcode
  *
@@ -262,9 +262,9 @@ consteval void check_esc_options() {
  *         initial operating point, the limits the law starts with and Ts.
  *
  * @par Options
- * - `InputLimits`: the input step returns, û plus the dither, is clamped into them, and the
+ * - `ActuatorLimits`: the input step returns, û plus the dither, is clamped into them, and the
  *   operating point û, the law's memory, holds inside them too. With them alone û stays inside the
- *   input's limits, as the applied input does.
+ *   actuator limits, as the applied input does.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
@@ -292,7 +292,7 @@ consteval void check_esc_options() {
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_esc_options<Opts...>();
-    const ESCLimits<T> limits{.input = detail::siso_input_limits_of<T>(opts...), .operating_point = detail::siso_box_of<kind::OperatingPointLimits, T>(opts...)};
+    const ESCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .operating_point = detail::siso_box_of<kind::OperatingPointLimits, T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_sample_time);
     }
@@ -332,12 +332,12 @@ template<typename T, typename... Opts>
  *
  * @ref esc with two MPPT defaults: it always maximizes (spec.type is ignored), and the gradient
  * low-pass sits at dither_omega/5 unless spec.lp_omega sets one. Set u_init in the spec and the
- * band in an InputLimits — the principled form of perturb-and-observe. The options are
+ * band in an ActuatorLimits — the principled form of perturb-and-observe. The options are
  * design::esc's and mean the same, and it is refused as design::esc is.
  *
  * @param spec The dither, the gain and the initial operating point, as for @ref esc.
  * @param Ts The law's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind: an InputLimits, the band, and
+ * @param opts The options, in any order, at most one of each kind: an ActuatorLimits, the band, and
  *             an OperatingPointLimits.
  * @return The design, an @ref ESCResult.
  */
@@ -410,9 +410,9 @@ class ExtremumSeekingController {
     static constexpr detail::ESCStructure kS = GainSet::structure;                                                            ///< The limits and the low-pass held: all on the runtime, the design's on its Law and ::Tunable
     using Fixed = detail::fixed_limits_t<GainSet>;                                                                            ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                         ///< The limits are members: set_limits changes them
-    static constexpr bool kInputLimit = kS.siso.input;                                                                        ///< The input's limit is held: the runtime's, or a design's InputLimits
+    static constexpr bool kActuatorLimit = kS.siso.actuator;                                                                  ///< The actuator limit is held: the runtime's, or a design's ActuatorLimits
     static constexpr bool kOperatingLimit = kS.operating_point;                                                               ///< û's limit is held: the runtime's, or a design's OperatingPointLimits
-    using InputLimit = detail::maybe<kInputLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::siso_input>;                  ///< The input's limit, where held as a member
+    using ActuatorLimit = detail::maybe<kActuatorLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::siso_actuator>;         ///< The actuator limit, where held as a member
     using OperatingLimit = detail::maybe<kOperatingLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::esc_operating_limit>; ///< û's limit, where held as a member
     using LowPassState = detail::maybe<kS.low_pass, T, detail::OffSlot::esc_low_pass_state>;                                  ///< The gradient low-pass's state, where the structure holds the low-pass
 
@@ -436,7 +436,7 @@ public:
      * (valid() false, û held).
      */
     constexpr ExtremumSeekingController(const design::ESCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : input_lim_(detail::held_or_off<InputLimit>(result.limits.input)),
+        : actuator_lim_(detail::held_or_off<ActuatorLimit>(result.limits.actuator)),
           op_lim_(detail::held_or_off<OperatingLimit>(result.limits.operating_point)),
           uhat_(within(result.u_init)) {
         if (!result.success && damp::is_constant_evaluated()) {
@@ -453,7 +453,7 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit ExtremumSeekingController(const ExtremumSeekingController<U, G>& o)
-        : input_lim_(detail::held_or_off<InputLimit>(o.limits().input.template as<T>())),
+        : actuator_lim_(detail::held_or_off<ActuatorLimit>(o.limits().actuator.template as<T>())),
           op_lim_(detail::held_or_off<OperatingLimit>(o.limits().operating_point.template as<T>())),
           uhat_(static_cast<T>(o.uhat_)),
           u_cmd_(static_cast<T>(o.u_cmd_)),
@@ -470,7 +470,7 @@ public:
     /**
      * @brief Current perturbed input to apply, û + a·sin φ.
      *
-     * The *applied* command is clamped into limits().input: the estimate û is bounded, but
+     * The *applied* command is clamped into limits().actuator: the estimate û is bounded, but
      * û + dither could otherwise ride a full dither amplitude past a hard actuator limit. Near a
      * bound this clips the perturbation asymmetrically (a small, benign gradient bias) in
      * exchange for never commanding past the limit; limits().operating_point can keep û a dither
@@ -608,14 +608,14 @@ public:
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
-    [[nodiscard]] constexpr design::ESCLimits<T> limits() const { return {.input = input_limits(), .operating_point = operating_limits()}; }
+    [[nodiscard]] constexpr design::ESCLimits<T> limits() const { return {.actuator = actuator_limits(), .operating_point = operating_limits()}; }
 
     /**
      * @brief Change the limits at run time; the next tick clamps into them, and û moves inside them at once
      *
      * Refused (false, nothing changed) when an end of either is NaN or ±Inf, a lower end is above
      * its upper one, or, on a `constexpr` design's Law, a limit bounds something where its design
-     * gave none (an InputLimits, an OperatingPointLimits): it holds no clamp for it (`::Dense`
+     * gave none (an ActuatorLimits, an OperatingPointLimits): it holds no clamp for it (`::Dense`
      * takes any). Absent on a `constexpr` design's Law, whose limits are constants of the
      * type, as its gains are.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
@@ -626,8 +626,8 @@ public:
         if (!admits(lim)) {
             return false;
         }
-        if constexpr (kInputLimit) {
-            input_lim_ = Bounds<1, T>(lim.input);
+        if constexpr (kActuatorLimit) {
+            actuator_lim_ = Bounds<1, T>(lim.actuator);
         }
         if constexpr (kOperatingLimit) {
             op_lim_ = Bounds<1, T>(lim.operating_point);
@@ -663,7 +663,7 @@ public:
     }
 
 private:
-    /** @brief @p x inside the operating point's limits and the input's, where held: the input's win where the two do not meet. */
+    /** @brief @p x inside the operating point's limits and the actuator limits, where held: the actuator limits win where the two do not meet. */
     [[nodiscard]] constexpr T within(T x) const {
         if constexpr (kOperatingLimit) {
             return clamp_input(operating_limits().saturate(x));
@@ -672,23 +672,23 @@ private:
         }
     }
 
-    /** @brief @p x clamped into the input's limit, where held. */
+    /** @brief @p x clamped into the actuator limit, where held. */
     [[nodiscard]] constexpr T clamp_input(T x) const {
-        if constexpr (kInputLimit) {
-            return input_limits().saturate(x);
+        if constexpr (kActuatorLimit) {
+            return actuator_limits().saturate(x);
         } else {
             return x;
         }
     }
 
-    /** @brief The input's limits: the member, a `constexpr` design's Law's constant, or unbounded where none is held. */
-    [[nodiscard]] constexpr Bounds<1, T> input_limits() const {
-        if constexpr (!kInputLimit) {
+    /** @brief The actuator limits: the member, a `constexpr` design's Law's constant, or unbounded where none is held. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_limits() const {
+        if constexpr (!kActuatorLimit) {
             return Bounds<1, T>{};
         } else if constexpr (kLimitsHeld) {
-            return input_lim_;
+            return actuator_lim_;
         } else {
-            return Fixed::input;
+            return Fixed::actuator;
         }
     }
 
@@ -723,7 +723,7 @@ private:
 
     /** @brief Whether the limits @p lim fit the law: both boxes, and none bounding something where its structure leaves it out (a `constexpr` design's Law). */
     [[nodiscard]] static constexpr bool admits(const design::ESCLimits<T>& lim) {
-        return lim.valid() && (kInputLimit || !detail::bounds_anything(lim.input)) && (kOperatingLimit || !detail::bounds_anything(lim.operating_point));
+        return lim.valid() && (kActuatorLimit || !detail::bounds_anything(lim.actuator)) && (kOperatingLimit || !detail::bounds_anything(lim.operating_point));
     }
 
     /**
@@ -761,9 +761,9 @@ private:
         dither_c_ = c * k;
     }
 
-    [[no_unique_address]] GainSet        k_{};         ///< The gains, T_s and the rotation, filter coefficients and ±k·T_s at it: members, or no storage on a constexpr design's Law<kRes, T>
-    [[no_unique_address]] InputLimit     input_lim_{}; ///< The input's limits in force: none where a `constexpr` design leaves them out or they are the type's
-    [[no_unique_address]] OperatingLimit op_lim_{};    ///< The operating point's limits in force: none where a `constexpr` design leaves them out or they are the type's
+    [[no_unique_address]] GainSet        k_{};            ///< The gains, T_s and the rotation, filter coefficients and ±k·T_s at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] ActuatorLimit  actuator_lim_{}; ///< The actuator limits in force: none where a `constexpr` design leaves them out or they are the type's
+    [[no_unique_address]] OperatingLimit op_lim_{};       ///< The operating point's limits in force: none where a `constexpr` design leaves them out or they are the type's
 
     T                                                             uhat_{T{0}};     ///< Converged operating point estimate û (the optimizer's answer)
     T                                                             u_cmd_{T{0}};    ///< The input the last step() returned, or the one track() recorded
@@ -815,7 +815,7 @@ struct Law<Res, T> : detail::StartUpLaw<Res, ExtremumSeekingController<T>> {};
  * T_s and the limits are constants of the type (detail::ConstantESCGains,
  * detail::ConstantSisoLimits), in flash and folded into the tick: no set_gains or set_limits. Its
  * structure is the design's (detail::ESCStructure): a gradient low-pass at lp_omega = 0 is no
- * filter and no state, and a limit the design leaves out (an InputLimits, an OperatingPointLimits)
+ * filter and no state, and a limit the design leaves out (an ActuatorLimits, an OperatingPointLimits)
  * no clamp. A failed design, or one whose gains or T_s its runtime refuses, does not compile
  * wherever the Law is declared. Nothing is assigned to it. Beside it:
  * - `Law<kRes, T>::Tunable`: the same structure with its gains and limits members: set_gains

@@ -20,8 +20,8 @@
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -57,9 +57,9 @@ constexpr StateSpace kTwoInput{
     .C = Matrix{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}},
 };
 
-constexpr design::LQRCost<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
-constexpr design::KalmanNoise   kNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
-constexpr design::InputLimits   kLimits{.lower = {-2.0}, .upper = {2.0}};
+constexpr design::LQRCost<2, 1>  kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
+constexpr design::KalmanNoise    kNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
+constexpr design::ActuatorLimits kLimits{.lower = {-2.0}, .upper = {2.0}};
 
 /// A constexpr LQ design and the same law, its gain given.
 constexpr auto kLq = design::state_feedback(kCartD, kWeights);
@@ -173,7 +173,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         const auto given = design::state_feedback(kCart, kTs, design::Gain{.K = lq.K}, kLimits);
         REQUIRE(given.success);
         static_assert(same_type<decltype(given), decltype(lq)>);
-        CHECK(given.limits.input.upper(0) == 2.0);
+        CHECK(given.limits.actuator.upper(0) == 2.0);
         LQR a{lq};
         LQR b{given};
         CHECK(widest_gap(a, b, kCartD, ColVec{1.5, 0.0}, kRegulate, 600) <= 4.0);
@@ -182,11 +182,11 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         CHECK(widest_gap(af, bf, kCartD.as<float>(), ColVec{1.5f, 0.0f}, kRegulate, 600) <= 4.0);
 
         //! Designed in float: the plant, the LQ gain and the given one.
-        const auto                          cart_f = kCart.as<float>();
-        const design::LQRCost<2, 1, float>  w_f{.Q = kWeights.Q.as<float>(), .R = kWeights.R.as<float>()};
-        const design::InputLimits<1, float> limits_f{.lower = {-2.0f}, .upper = {2.0f}};
-        const auto                          lq_f = design::state_feedback(cart_f, 0.01f, w_f, limits_f);
-        const auto                          given_f = design::state_feedback(cart_f, 0.01f, design::Gain{.K = lq_f.K}, limits_f);
+        const auto                             cart_f = kCart.as<float>();
+        const design::LQRCost<2, 1, float>     w_f{.Q = kWeights.Q.as<float>(), .R = kWeights.R.as<float>()};
+        const design::ActuatorLimits<1, float> limits_f{.lower = {-2.0f}, .upper = {2.0f}};
+        const auto                             lq_f = design::state_feedback(cart_f, 0.01f, w_f, limits_f);
+        const auto                             given_f = design::state_feedback(cart_f, 0.01f, design::Gain{.K = lq_f.K}, limits_f);
         REQUIRE(lq_f.success);
         REQUIRE(given_f.success);
         CHECK(same_poles(given_f.e, lq_f.e, 1e-5));

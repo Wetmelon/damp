@@ -302,12 +302,12 @@ TEST_SUITE("PR Controller") {
         CHECK(nctrl.resonant() == 0.0);
     }
 
-    TEST_CASE_TEMPLATE("InputLimits: the resonant section holds against the clamp, as against one reported", T, float, double) {
+    TEST_CASE_TEMPLATE("ActuatorLimits: the resonant section holds against the clamp, as against one reported", T, float, double) {
         const double Ts = 1e-4;
         const double w0 = 2.0 * std::numbers::pi * 50.0;
-        const auto   res = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::InputLimits{.lower = {-0.1}, .upper = {0.1}});
+        const auto   res = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}});
         REQUIRE(res.success);
-        CHECK(res.limits.input.upper(0) == 0.1);
+        CHECK(res.limits.actuator.upper(0) == 0.1);
         PRController<T> inside{res.template as<T>()};
         const auto      open = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts);
         PRController<T> outside{open.template as<T>()};
@@ -346,7 +346,7 @@ TEST_SUITE("PR Controller") {
         const double w0 = 2.0 * std::numbers::pi * 50.0;
         const double tt = 2e-3;
         const auto   spec = design::PRSpec<double>{.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0};
-        const auto   lim = design::InputLimits{.lower = {-3.0}, .upper = {3.0}};
+        const auto   lim = design::ActuatorLimits{.lower = {-3.0}, .upper = {3.0}};
         const auto   one = design::pr(spec, Ts, lim, design::AntiWindup{.tracking_time = tt});
         const auto   bank = design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::AntiWindup{.tracking_time = tt}, lim);
         REQUIRE(one.success);
@@ -457,10 +457,10 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("a limit that is not a box is refused: by the design, and by a runtime built from an edited result") {
-        const auto refused = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001, design::InputLimits{.lower = {1.0}, .upper = {-1.0}});
+        const auto refused = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}});
         CHECK(refused.status == design::DesignStatus::invalid_parameter);
         auto res = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001);
-        res.limits.input = {.lower = 1.0, .upper = -1.0};
+        res.limits.actuator = {.lower = 1.0, .upper = -1.0};
         PRController<double> pr{res};
         CHECK_FALSE(pr.valid());
         CHECK(pr.step(1.0) == 0.0);
@@ -816,11 +816,11 @@ TEST_SUITE("PR Controller: the runtime contract") {
         REQUIRE(pr.valid());
 
         auto lim = pr.limits();
-        lim.input = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
+        lim.actuator = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
         REQUIRE(pr.set_limits(lim));
         CHECK(pr.step(T{10}) == static_cast<T>(0.5));
-        CHECK_FALSE(pr.set_limits({.input = {.lower = T{1}, .upper = T{-1}}}));
-        CHECK(pr.limits().input.upper(0) == static_cast<T>(0.5));
+        CHECK_FALSE(pr.set_limits({.actuator = {.lower = T{1}, .upper = T{-1}}}));
+        CHECK(pr.limits().actuator.upper(0) == static_cast<T>(0.5));
 
         // A retune keeps each resonator's output, so the command does not jump.
         const T held = pr.resonant();
@@ -849,7 +849,7 @@ TEST_SUITE("PR Controller: the runtime contract") {
         const double Ts = 1e-4;
         const double w0 = 2.0 * std::numbers::pi * 50.0;
         const double Kp = 0.5;
-        const auto   res = design::pr({.Kp = Kp, .Ki = 200.0, .w0 = w0, .wc = 0.0}, Ts, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+        const auto   res = design::pr({.Kp = Kp, .Ki = 200.0, .w0 = w0, .wc = 0.0}, Ts, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
         REQUIRE(res.success);
         const T tol = T{64} * eps<T>();
 
@@ -941,11 +941,11 @@ TEST_SUITE("PR Law") {
         //! kGrid gives no limit: its Law holds none, reads them back unbounded and refuses to add one
         //! (#221), nothing changed; the ::Dense takes it.
         auto lim = law.limits();
-        CHECK(lim.input.upper(0) == damp::numeric_limits<float>::max());
+        CHECK(lim.actuator.upper(0) == damp::numeric_limits<float>::max());
         REQUIRE(law.set_limits(lim)); // unbounded again: nothing added
-        lim.input.upper(0) = 0.5f;
+        lim.actuator.upper(0) = 0.5f;
         CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().input.upper(0) == damp::numeric_limits<float>::max());
+        CHECK(law.limits().actuator.upper(0) == damp::numeric_limits<float>::max());
         REQUIRE(full.set_limits(lim));
         CHECK(full.step(10.0f) == 0.5f);
     }
@@ -973,13 +973,13 @@ TEST_SUITE("PR Law") {
         }
         //! Its limits are constants of the type, as its gains are: read, and not set.
         static_assert(ReadsLimits<Law<kGrid, float>> && !HoldsLimits<Law<kGrid, float>>);
-        CHECK(law.limits().input.upper(0) == damp::numeric_limits<float>::max()); // none given: unbounded, and no clamp
+        CHECK(law.limits().actuator.upper(0) == damp::numeric_limits<float>::max()); // none given: unbounded, and no clamp
         // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kGrid, float>::Dense copied{law};
         CHECK(copied.valid());
         CHECK(copied.resonant() == law.resonant());
-        CHECK(copied.limits().input.upper(0) == damp::numeric_limits<float>::max()); // unbounded, as its Law
+        CHECK(copied.limits().actuator.upper(0) == damp::numeric_limits<float>::max()); // unbounded, as its Law
         for (int k = 0; k < 50; ++k) {
             const float e = static_cast<float>(std::sin(0.1 * k));
             const auto  a = copied.step(e);

@@ -230,7 +230,7 @@ template<size_t N, typename T>
  * @code
  * constexpr double kTs = 0.1;
  * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, design::InputDelay<20>{2.0},
- *                                             design::SIMC{.tau_c = 2.0}, design::InputLimits{.lower = {0.0}, .upper = {10.0}});
+ *                                             design::SIMC{.tau_c = 2.0}, design::ActuatorLimits{.lower = {0.0}, .upper = {10.0}});
  * constexpr auto sp_pi = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, kTs, design::InputDelay<10>{1.0},
  *                                                design::Parallel{.Kp = 2.0, .Ki = 0.4});
  * @endcode
@@ -247,9 +247,9 @@ template<size_t N, typename T>
  *         coefficients and the delay's whole samples.
  *
  * @par Options
- * - `InputLimits`: the primary's. The command step returns is the primary's, clamped into them,
+ * - `ActuatorLimits`: the primary's. The command step returns is the primary's, clamped into them,
  *   and the primary's memory holds against that clamp. Both models run on the clamped command.
- * - `InputRateLimits`: the primary's: the primary holds against the clamp, and both models run on
+ * - `ActuatorRateLimits`: the primary's: the primary holds against the clamp, and both models run on
  *   the clamped command.
  * - `DerivativeFilter`, `SetpointWeights`, `AntiWindup`: the primary PID's, as on design::pid with
  *   SIMC or with gains given.
@@ -360,8 +360,8 @@ template<typename T, size_t N, typename S>
  * @c primary.step(r, y_pred); the primary type is a template parameter.
  *
  * The limits are the primary's (limits() and set_limits() forward to it): the predictor's
- * command is the primary's, clamped where the primary clamps (its InputLimits, and its move into
- * an InputRateLimits), and the models run on that clamped command. It has no gains() or
+ * command is the primary's, clamped where the primary clamps (its ActuatorLimits, and its move into
+ * an ActuatorRateLimits), and the models run on that clamped command. It has no gains() or
  * set_gains() of its own: the primary's are retuned through primary().set_gains(g).
  * back_calculate tells the primary too, so its next move is from the input applied. While another
  * source drives the plant, track(u, r, y) takes the place of
@@ -571,17 +571,17 @@ public:
         return primary_.sample_time();
     }
 
-    /** @brief Whether the predictor holds a limit on its command: its primary's (detail::holds_input_limit_v). */
-    static constexpr bool holds_input_limit = detail::holds_input_limit_v<Primary>;
+    /** @brief Whether the predictor holds a limit on its command: its primary's (detail::holds_actuator_limit_v). */
+    static constexpr bool holds_actuator_limit = detail::holds_actuator_limit_v<Primary>;
 
     /** @brief Whether the predictor holds a limit on its command's move: its primary's (detail::holds_move_limit_v). */
     static constexpr bool holds_move_limit = detail::holds_move_limit_v<Primary>;
 
-    /** @brief The primary's limits on one tick's move: limits().input_rate·T_s, formed where the limit was set. */
-    [[nodiscard]] constexpr Bounds<1, T> input_move() const
-        requires requires(const Primary& p) { p.input_move(); }
+    /** @brief The primary's limits on one tick's move: limits().actuator_rate·T_s, formed where the limit was set. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const
+        requires requires(const Primary& p) { p.actuator_move(); }
     {
-        return primary_.input_move();
+        return primary_.actuator_move();
     }
 
     /**

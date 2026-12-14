@@ -164,3 +164,20 @@ The names from before 0.4's runtime contract are gone, with no aliases ([#259](h
 | --- | --- |
 | `#include "damp/matrix/matrix.hpp"` alone, and a call to `mat::solve`, `mat::cholesky`, `mat::compute_eigenvalues`, `mat::svd`, `mat::expm` or another linear-algebra function | `#include "damp/matrix/linalg.hpp"`, or the module the function is in: `mat::solve` in `solve.hpp`, `mat::compute_eigenvalues` in `eigen.hpp`, and so on |
 | `A.inverse()` on a `Matrix` | `mat::inverse(A)`, in `solve.hpp`, returning the same `damp::optional`; `mat::solve(A, B)` where the inverse only multiplies B. `DCM`, `Quaternion` and `Transform4` keep their `inverse()` |
+
+`InputLimits` and `InputRateLimits` are `ActuatorLimits` and `ActuatorRateLimits`, in `design/actuator_limits.hpp`, and the limits structs' fields follow them, so `law.limits().actuator` reads as the option it came from ([#378](https://github.com/Wetmelon/damp/issues/378)). `InputDelay`, `InputDisturbance` and `OutputLimits` keep their names. One line (GNU `sed`) renames the types and the include in the files that name them:
+
+```bash
+grep -rlE 'InputLimits|InputRateLimits|input_limits\.hpp' src | xargs sed -i -E 's/\bInputLimits\b/ActuatorLimits/g; s/\bInputRateLimits\b/ActuatorRateLimits/g; s#design/input_limits\.hpp#design/actuator_limits.hpp#g'
+```
+
+The fields are the compiler's to find: `.input` names other members in most code, so no `sed` renames it safely, and a read of `.input` or `.input_rate` on a limits struct no longer compiles.
+
+| 0.5.1 | 0.5.2 |
+| --- | --- |
+| `design::InputLimits{.lower = {…}, .upper = {…}}` | `design::ActuatorLimits{.lower = {…}, .upper = {…}}` |
+| `design::InputRateLimits{.lower = {…}, .upper = {…}}` | `design::ActuatorRateLimits{.lower = {…}, .upper = {…}}` |
+| `#include "damp/design/input_limits.hpp"` | `#include "damp/design/actuator_limits.hpp"` |
+| `.input` of a limits struct: `law.limits().input`, a result's `limits.input`, `PIDLimits{.input = …}` | `.actuator` |
+| `.input_rate` of a limits struct | `.actuator_rate` |
+| A SISO law's `holds_input_limit` and `input_move()` | `holds_actuator_limit` and `actuator_move()` |

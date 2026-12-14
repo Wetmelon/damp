@@ -33,15 +33,15 @@ template<typename T>
  * @brief What an extremum-seeking law holds: the limits it clamps into and the gradient's low-pass
  *
  * The runtime holds all of them, the default. A `constexpr` design's Law<kRes, T> and its
- * ::Tunable take theirs from the design (esc_structure): a limit it leaves out (an InputLimits or
+ * ::Tunable take theirs from the design (esc_structure): a limit it leaves out (an ActuatorLimits or
  * OperatingPointLimits that bounds nothing, or none) is no clamp and no RAM, and set_limits refuses
  * to add it; a low-pass corner at 0 is no filter (the gradient is the demodulated one), and
  * set_gains refuses one other than 0.
  */
 struct ESCStructure {
-    SisoShape siso{.input = true, .input_rate = false, .checked = false}; ///< The InputLimits' box on the applied input (no move limit), and whether the design was checked
-    bool      operating_point{true};                                      ///< The OperatingPointLimits' box on û
-    bool      low_pass{true};                                             ///< The gradient's low-pass: left out at lp_omega = 0
+    SisoShape siso{.actuator = true, .actuator_rate = false, .checked = false}; ///< The ActuatorLimits' box on the applied input (no move limit), and whether the design was checked
+    bool      operating_point{true};                                            ///< The OperatingPointLimits' box on û
+    bool      low_pass{true};                                                   ///< The gradient's low-pass: left out at lp_omega = 0
 };
 
 /** @brief The structure of the `constexpr` extremum-seeking design `r`: the limits it bounds, its low-pass where its corner is not 0, checked. */
@@ -49,7 +49,7 @@ template<typename Result>
 [[nodiscard]] constexpr ESCStructure esc_structure(const Result& r) {
     using U = damp::remove_cvref_t<decltype(r.gains.lp_omega)>;
     return {
-        .siso = {.input = bounds_anything(r.limits.input), .input_rate = false, .checked = true},
+        .siso = {.actuator = bounds_anything(r.limits.actuator), .actuator_rate = false, .checked = true},
         .operating_point = bounds_anything(r.limits.operating_point),
         .low_pass = r.gains.lp_omega != U{0},
     };
@@ -66,7 +66,7 @@ template<typename T, ESCStructure S = ESCStructure{}>
 struct ESCGainSet {
     static constexpr bool         constant = false; ///< Members of the runtime, settable
     static constexpr ESCStructure structure = S;    ///< The limits and the low-pass held
-    static constexpr SisoShape    siso = S.siso;    ///< The input's limit held (no move limit: input_rate unused), and whether the design was checked
+    static constexpr SisoShape    siso = S.siso;    ///< The actuator limit held (no move limit: actuator_rate unused), and whether the design was checked
 
     /** @brief The gradient low-pass's corner and its coefficient at T_s. */
     struct LowPass {
@@ -154,7 +154,7 @@ template<const auto& Res, typename T>
 struct ConstantESCGains {
     static constexpr bool         constant = true;                ///< The gains are the type's: set_gains is absent
     static constexpr ESCStructure structure = esc_structure(Res); ///< The limits and the low-pass the design holds
-    static constexpr SisoShape    siso = structure.siso;          ///< The input's limit the design gives, checked
+    static constexpr SisoShape    siso = structure.siso;          ///< The actuator limit the design gives, checked
     using Limits = ConstantSisoLimits<Res, T>;                    ///< The limits are the type's too: set_limits is absent
 
     static constexpr auto design = Res.template as<T>();                                                                               ///< The design, in the runtime's scalar

@@ -22,8 +22,8 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/math.hpp"
@@ -250,10 +250,10 @@ TEST_SUITE("Handover") {
         CHECK(idle.step(z) == doctest::Approx(own.step(z)).epsilon(1e-14));
     }
 
-    TEST_CASE("a tracked input outside the input limits is one the law cannot emit: it hands over from u clamped") {
-        constexpr design::InputLimits bound{.lower = {-1.0}, .upper = {1.0}};
-        const auto                    lqi = design::state_feedback(plant(), kTs, kWeights, kIntegral, bound);
-        const auto                    lqr = design::state_feedback(plant(), kTs, kWeights, bound, kHandover);
+    TEST_CASE("a tracked input outside the actuator limits is one the law cannot emit: it hands over from u clamped") {
+        constexpr design::ActuatorLimits bound{.lower = {-1.0}, .upper = {1.0}};
+        const auto                       lqi = design::state_feedback(plant(), kTs, kWeights, kIntegral, bound);
+        const auto                       lqr = design::state_feedback(plant(), kTs, kWeights, bound, kHandover);
         REQUIRE(lqi.success);
         REQUIRE(lqr.success);
         constexpr double u = 1.5; // an operator past the law's limit, the plant at rest under it
@@ -303,12 +303,12 @@ TEST_SUITE("Handover") {
     }
 
     TEST_CASE("an MPC holds the tracked input as u_prev: Rdu and the move box shape its first move away from it") {
-        const design::MPCCost             light{.Rdu = Matrix{{1e-3}}};
-        const design::MPCCost             heavy{.Rdu = Matrix{{1.0}}};
-        constexpr design::InputRateLimits move{.lower = {-0.02 / kTs}, .upper = {0.02 / kTs}}; // 0.02 a tick
-        const auto                        a = design::mpc<10, 3>(plant(), kTs, light, design::TrackedOutputs{});
-        const auto                        b = design::mpc<10, 3>(plant(), kTs, heavy, design::TrackedOutputs{});
-        const auto                        c = design::mpc<10, 3>(plant(), kTs, light, move, design::TrackedOutputs{});
+        const design::MPCCost                light{.Rdu = Matrix{{1e-3}}};
+        const design::MPCCost                heavy{.Rdu = Matrix{{1.0}}};
+        constexpr design::ActuatorRateLimits move{.lower = {-0.02 / kTs}, .upper = {0.02 / kTs}}; // 0.02 a tick
+        const auto                           a = design::mpc<10, 3>(plant(), kTs, light, design::TrackedOutputs{});
+        const auto                           b = design::mpc<10, 3>(plant(), kTs, heavy, design::TrackedOutputs{});
+        const auto                           c = design::mpc<10, 3>(plant(), kTs, light, move, design::TrackedOutputs{});
         REQUIRE(a.success);
         REQUIRE(b.success);
         REQUIRE(c.success);
@@ -333,19 +333,19 @@ TEST_SUITE("Handover") {
         CHECK(damp::abs(untracked.step(ColVec{0.0}, x) - first_fast) > 0.1); // from u_prev = 0 instead
     }
 
-    TEST_CASE("with an InputRateLimits the first command after a track moves at most the rate from the tracked u, on an LQ law as on an MPC") {
+    TEST_CASE("with an ActuatorRateLimits the first command after a track moves at most the rate from the tracked u, on an LQ law as on an MPC") {
         //! The base of the move is the input applied: an LQR holds it alone, an LQG in its record,
         //! an LQI there beside its preload, an MPC as its held input. The operator holds the mass at
         //! rest off r = 0, where each regulator would move far from u on its own.
-        constexpr double                     u = 0.5;
-        constexpr double                     rate = 0.01; // a tick: the InputRateLimits are per second
-        constexpr double                     slow = 1e-4; // the MPC's: its own first move is gentler than the LQR's
-        constexpr design::InputRateLimits<1> moves{.lower = {-rate / kTs}, .upper = {rate / kTs}};
-        constexpr design::InputRateLimits<1> slow_moves{.lower = {-slow / kTs}, .upper = {slow / kTs}};
-        design::MPCCost                      light{.Rdu = Matrix{{1e-3}}};
-        const auto                           lqr = design::state_feedback(plant(), kTs, kWeights, moves);
-        const auto                           lqg = design::state_feedback(plant(), kTs, kWeights, kNoise, moves);
-        const auto                           mpc = design::mpc<10, 3>(plant(), kTs, light, slow_moves, design::TrackedOutputs{});
+        constexpr double                        u = 0.5;
+        constexpr double                        rate = 0.01; // a tick: the ActuatorRateLimits are per second
+        constexpr double                        slow = 1e-4; // the MPC's: its own first move is gentler than the LQR's
+        constexpr design::ActuatorRateLimits<1> moves{.lower = {-rate / kTs}, .upper = {rate / kTs}};
+        constexpr design::ActuatorRateLimits<1> slow_moves{.lower = {-slow / kTs}, .upper = {slow / kTs}};
+        design::MPCCost                         light{.Rdu = Matrix{{1e-3}}};
+        const auto                              lqr = design::state_feedback(plant(), kTs, kWeights, moves);
+        const auto                              lqg = design::state_feedback(plant(), kTs, kWeights, kNoise, moves);
+        const auto                              mpc = design::mpc<10, 3>(plant(), kTs, light, slow_moves, design::TrackedOutputs{});
         REQUIRE(lqr.success);
         REQUIRE(lqg.success);
         REQUIRE(mpc.success);
@@ -370,11 +370,11 @@ TEST_SUITE("Handover") {
 
         //! An LQI with fewer integrators than inputs: the preload leaves the command short of u, and
         //! the move is still from u, not from that command.
-        constexpr design::LQRCost<2, 2>      weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
-        constexpr double                     tight = 1e-3; // a tick
-        constexpr design::InputRateLimits<2> creep{.lower = {-tight / kTs, -tight / kTs}, .upper = {tight / kTs, tight / kTs}};
-        const auto                           lqi = design::state_feedback(two_forces(), kTs, weights, kIntegral, creep);
-        const auto                           free = design::state_feedback(two_forces(), kTs, weights, kIntegral); // the same preload, no clamp on the move
+        constexpr design::LQRCost<2, 2>         weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
+        constexpr double                        tight = 1e-3; // a tick
+        constexpr design::ActuatorRateLimits<2> creep{.lower = {-tight / kTs, -tight / kTs}, .upper = {tight / kTs, tight / kTs}};
+        const auto                              lqi = design::state_feedback(two_forces(), kTs, weights, kIntegral, creep);
+        const auto                              free = design::state_feedback(two_forces(), kTs, weights, kIntegral); // the same preload, no clamp on the move
         REQUIRE(lqi.success);
         REQUIRE(free.success);
         const auto   sampled = discretize(two_forces(), kTs).value();

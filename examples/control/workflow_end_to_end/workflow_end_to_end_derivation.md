@@ -81,7 +81,7 @@ The integrator supplies the difference.
 
 ## Design (what the controller header does)
 
-`kLqgi = design::state_feedback(origin, kTs, design::LQRCost{.Q, .R}, KalmanNoise{…}, IntegralAction{…}, InputLimits{…})`, the linearization itself as the plant (its point, the origin, the law's):
+`kLqgi = design::state_feedback(origin, kTs, design::LQRCost{.Q, .R}, KalmanNoise{…}, IntegralAction{…}, ActuatorLimits{…})`, the linearization itself as the plant (its point, the origin, the law's):
 the continuous plant plus `kTs` discretizes the dynamics (ZOH), the cost and the process noise
 (Van Loan), then solves the regulator's DARE (with the integrator) and the filter's, at compile time.
 
@@ -100,7 +100,7 @@ R = 0.25
   variance as read is $`(1\ \text{mrad})^2 = 10^{-6}`$.
 - `IntegralAction{.Q = 80.0}`: an integrator on $`r - y`$, which holds the angle at $`r`$ on the
   nonlinear plant. (An LQGI holds r through its integrator; `TrackedOutputs` is for a law without one.)
-- `InputLimits`: the command is clamped to $`\pm u_{max}`$; the filter runs on the clamped command
+- `ActuatorLimits`: the command is clamped to $`\pm u_{max}`$; the filter runs on the clamped command
   and the integrator holds while the clamp is against it.
 
 Deploy: `static constinit Law<kLqgi, float> law;` in the sketch and the SIL, the design's gains,

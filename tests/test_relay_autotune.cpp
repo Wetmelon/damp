@@ -72,13 +72,13 @@ TEST_SUITE("Relay Autotune Design") {
         static_assert(design::relay_test({.amplitude = 1.0, .hysteresis = 0.005}, 0.01).success);
     }
 
-    TEST_CASE("an InputLimits that would clip a relay level is refused") {
+    TEST_CASE("an ActuatorLimits that would clip a relay level is refused") {
         // A clipped level makes the applied amplitude smaller than d, and Kᵤ = 4d/(πa) reads high.
-        static_assert(!design::relay_test({.amplitude = 1.0}, 0.01, design::InputLimits{.lower = {-0.5}, .upper = {0.5}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.6}, 0.01, design::OperatingPoint{.x = {}, .u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
-        static_assert(design::relay_test({.amplitude = 0.5}, 0.01, design::OperatingPoint{.x = {}, .u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.4}, 0.01, design::OperatingPoint{.x = {}, .u = {0.5}}, design::InputLimits{.lower = {0.2}, .upper = {1.0}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.3, .amplitude_neg = 0.6}, 0.01, design::OperatingPoint{.x = {}, .u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 1.0}, 0.01, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.6}, 0.01, design::OperatingPoint{.x = {}, .u = {0.5}}, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(design::relay_test({.amplitude = 0.5}, 0.01, design::OperatingPoint{.x = {}, .u = {0.5}}, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.4}, 0.01, design::OperatingPoint{.x = {}, .u = {0.5}}, design::ActuatorLimits{.lower = {0.2}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.3, .amplitude_neg = 0.6}, 0.01, design::OperatingPoint{.x = {}, .u = {0.5}}, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}}).success);
     }
 
     TEST_CASE(".as<float>() round-trips the design") {
@@ -100,15 +100,15 @@ TEST_SUITE("Relay Autotune Design") {
     }
 
     TEST_CASE("limits() and set_limits() move the command's box, refusing one that clips a level") {
-        RelayAutotuner<double> tuner{design::relay_test({.amplitude = 1.0}, 0.01, design::InputLimits{.lower = {-2.0}, .upper = {2.0}})};
-        CHECK(tuner.limits().input.upper(0) == 2.0);
+        RelayAutotuner<double> tuner{design::relay_test({.amplitude = 1.0}, 0.01, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}})};
+        CHECK(tuner.limits().actuator.upper(0) == 2.0);
         auto lim = tuner.limits();
-        lim.input.upper(0) = 1.5;
+        lim.actuator.upper(0) = 1.5;
         REQUIRE(tuner.set_limits(lim));
-        CHECK(tuner.limits().input.upper(0) == 1.5);
-        lim.input.upper(0) = 0.5; // clips +d
+        CHECK(tuner.limits().actuator.upper(0) == 1.5);
+        lim.actuator.upper(0) = 0.5; // clips +d
         CHECK_FALSE(tuner.set_limits(lim));
-        CHECK(tuner.limits().input.upper(0) == 1.5);
+        CHECK(tuner.limits().actuator.upper(0) == 1.5);
     }
 } // TEST_SUITE
 

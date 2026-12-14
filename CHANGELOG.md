@@ -16,6 +16,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Changed
 
 - Breaking: `matrix/matrix.hpp` is the matrix type alone, so a file that includes it and calls a solve, an eigensolver or `expm` also includes `matrix/linalg.hpp` or that function's module (`solve.hpp`, `eigen.hpp`, …); `control.hpp` includes them all. `A.inverse()` is `mat::inverse(A)` ([#443](https://github.com/Wetmelon/damp/issues/443)).
+- Breaking: `design::InputLimits` and `design::InputRateLimits` are `design::ActuatorLimits` and `design::ActuatorRateLimits`, in `design/actuator_limits.hpp`, and the limits structs' `.input` and `.input_rate` are `.actuator` and `.actuator_rate` (a SISO law's `holds_input_limit` and `input_move()` follow), so `law.limits().actuator` reads as the option it came from. The migration notes give one `sed` line for the types and the include ([#378](https://github.com/Wetmelon/damp/issues/378)).
 
 ## [0.5.1] — 2026-12-13
 

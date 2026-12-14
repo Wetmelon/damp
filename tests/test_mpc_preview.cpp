@@ -35,9 +35,9 @@ constexpr std::size_t NP = 20;
 constexpr std::size_t NC = 4;
 
 auto plain_design(double ru = 0.0) {
-    design::MPCCost        w{.Qy = 1.0, .Rdu = 1.0, .Ru = ru};
-    design::InputLimits<1> c{.lower = {0.0}, .upper = {40.0}};
-    const auto             art = design::mpc<NP, NC>(*kModel, w, c, design::TrackedOutputs{});
+    design::MPCCost           w{.Qy = 1.0, .Rdu = 1.0, .Ru = ru};
+    design::ActuatorLimits<1> c{.lower = {0.0}, .upper = {40.0}};
+    const auto                art = design::mpc<NP, NC>(*kModel, w, c, design::TrackedOutputs{});
     REQUIRE(art.success);
     return art;
 }
@@ -119,7 +119,7 @@ TEST_SUITE("MPC reference preview") {
         constexpr int        d = 3;
         const auto           ref = [](int k) { return (k < kStep) ? 100.0 : 110.0; }; // a step the heater can follow unclamped
         design::MPCCost      w{.Qy = 1.0, .Rdu = 1e-3};
-        const auto           art = design::mpc<NP, NC>(heater, Ts, w, design::InputLimits{.lower = {-100.0}, .upper = {200.0}}, design::TrackedOutputs{}, design::InputDelay<3>{d * Ts});
+        const auto           art = design::mpc<NP, NC>(heater, Ts, w, design::ActuatorLimits{.lower = {-100.0}, .upper = {200.0}}, design::TrackedOutputs{}, design::InputDelay<3>{d * Ts});
         REQUIRE(art.success);
         const auto truth = discretize(heater, Ts, design::InputDelay<3>{d * Ts}).value(); // [x; v(k−1); v(k−2); v(k−3)]
         const auto run = [&](int shift) {
@@ -188,7 +188,7 @@ TEST_SUITE("MPC reference preview") {
     TEST_CASE("offset-free: a held preview is the single-reference tick through the estimator") {
         design::MPCCost                   w{.Qy = 1.0, .Rdu = 1.0};
         constexpr double                  u_max = 40.0;
-        design::InputLimits<1>            c{.lower = {0.0}, .upper = {u_max}};
+        design::ActuatorLimits<1>         c{.lower = {0.0}, .upper = {u_max}};
         StateSpace<1, 1, 1, double, 1, 1> plant{.A = kModel->A, .B = kModel->B, .C = kModel->C, .Ts = kModel->Ts}; // process noise on the state
         const auto                        art = design::mpc<NP, NC>(plant, w, c, design::KalmanNoise{.Q = Matrix{{0.01}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 0.05});
         REQUIRE(art.success);

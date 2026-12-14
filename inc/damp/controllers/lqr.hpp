@@ -39,8 +39,8 @@ namespace damp {
  * without an InputDelay, and step hands x straight to the law without keeping it for a later control(). The regulator is x* = 0 and u* = 0. A design with
  * TrackedOutputs holds those outputs at r through its steady-state target: control(r), step(r, x).
  * Feedforward from a planned trajectory (x_ref, u_ref) adds to it: control([r,] x_ref, u_ref),
- * step([r,] x_ref, u_ref, x). The command is clamped into design::state_feedback's InputLimits, and
- * its move into an InputRateLimits (unbounded by default, and for a gain K of its own), and a
+ * step([r,] x_ref, u_ref, x). The command is clamped into design::state_feedback's ActuatorLimits, and
+ * its move into an ActuatorRateLimits (unbounded by default, and for a gain K of its own), and a
  * DemandLimit bounds what the outer terms ask of a state: limits() reads them and set_limits()
  * moves them at run time, as on an MPC. A failed or continuous design does not compile when
  * constant-evaluated.
@@ -64,7 +64,7 @@ namespace damp {
  * While another source drives the plant (an operator, another law), track(u, …) takes the place of
  * each step(…), its arguments step's with the input applied first: track(u, x), track(u, r, x),
  * track(u, x_ref, u_ref, x), track(u, d, x), …. It holds the state, the delay states take u, and an
- * InputRateLimits' first move is from u. The regulator has nothing to preload, so its first step
+ * ActuatorRateLimits' first move is from u. The regulator has nothing to preload, so its first step
  * after a track is its own command, unless the design took a design::Handover: then that command is
  * u, and the mismatch with the law's own decays by exp(−Ts/fade_time) each tick, within its input
  * limits.
@@ -80,7 +80,7 @@ namespace damp {
  * @tparam Store Where the matrices live (detail::HeldGains: members)
  * @tparam NID   Input delay states per input the law holds (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
- * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
+ * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
  * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */

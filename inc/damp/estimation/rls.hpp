@@ -36,7 +36,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/design/input_limits.hpp" // box_of
+#include "damp/design/actuator_limits.hpp" // box_of
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -79,7 +79,7 @@ struct RlsGains {
  * @brief Projects a recursive least-squares estimate θ into a box after each update, per parameter.
  *
  * A bound the physics gives (a mass that is positive, a pole inside the unit circle) that the data
- * may not respect while it is poor. Written as InputLimits are, flat, one entry per parameter:
+ * may not respect while it is poor. Written as ActuatorLimits are, flat, one entry per parameter:
  * `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`; an end left out is unbounded.
  * Left out, θ is unbounded. The estimate it starts from is projected too. The runtime reads and
  * moves the box with limits() and set_limits() (RlsLimits::parameters). A count other than the

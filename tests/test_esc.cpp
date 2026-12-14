@@ -112,7 +112,7 @@ TEST_SUITE("esc") {
 
     TEST_CASE("MPPT wrapper clamps the operating point to its band") {
         // Maximize a "power curve" peaking outside the allowed band -> clamp holds.
-        const auto art = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::InputLimits{.lower = {0.2}, .upper = {0.8}});
+        const auto art = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
         double                            u = esc.input();
@@ -224,18 +224,18 @@ TEST_SUITE("esc") {
         CHECK(fast.Ts == 0.0);
     }
 
-    TEST_CASE("InputLimits is a box or the design is refused; it starts û inside and moves at run time") {
+    TEST_CASE("ActuatorLimits is a box or the design is refused; it starts û inside and moves at run time") {
         //! lower ≥ upper, or a NaN end, switched the clamp off without a word.
         const double nan = runtime_nan();
-        CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0}, 1e-3, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0}, 1e-3, design::InputLimits{.lower = {nan}, .upper = {1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0}, 1e-3, design::ActuatorLimits{.lower = {nan}, .upper = {1.0}}).status == design::DesignStatus::invalid_parameter);
 
-        const auto art = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 2.0}, 1e-4, design::InputLimits{.lower = {0.2}, .upper = {0.8}});
+        const auto art = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 2.0}, 1e-4, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
         CHECK(esc.operating_point() == 0.8); // u_init outside the box starts on it
         auto lim = esc.limits();
-        lim.input.upper(0) = 0.5; // a rail that moves
+        lim.actuator.upper(0) = 0.5; // a rail that moves
         REQUIRE(esc.set_limits(lim));
         CHECK(esc.operating_point() == 0.5); // û moves inside at once
         double u = esc.input();
@@ -250,7 +250,7 @@ TEST_SUITE("esc") {
 
     TEST_CASE("the operating point's own limit keeps the dither unclipped; set_limits refuses a limit that is not a box") {
         const double a = 0.02;
-        const auto   art = design::esc_mppt({.dither_amplitude = a, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::InputLimits{.lower = {0.2}, .upper = {0.8}});
+        const auto   art = design::esc_mppt({.dither_amplitude = a, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
         auto                              lim = esc.limits();
@@ -272,11 +272,11 @@ TEST_SUITE("esc") {
         const double nan = runtime_nan();
         for (int end = 0; end < 4; ++end) {
             auto    bad = esc.limits();
-            double* ends[] = {&bad.input.lower(0), &bad.input.upper(0), &bad.operating_point.lower(0), &bad.operating_point.upper(0)};
+            double* ends[] = {&bad.actuator.lower(0), &bad.actuator.upper(0), &bad.operating_point.lower(0), &bad.operating_point.upper(0)};
             *ends[end] = nan;
             CHECK_FALSE(esc.set_limits(bad));
             CHECK(esc.limits().operating_point.upper(0) == 0.8 - a);
-            CHECK(esc.limits().input.upper(0) == 0.8);
+            CHECK(esc.limits().actuator.upper(0) == 0.8);
         }
         auto inverted = esc.limits();
         inverted.operating_point = {.lower = 0.7, .upper = 0.3};
@@ -356,7 +356,7 @@ TEST_SUITE("esc") {
     }
 
     TEST_CASE("Law of an extremum-seeking design runs the same law") {
-        static constexpr auto             kMppt = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::InputLimits{.lower = {0.2}, .upper = {0.8}});
+        static constexpr auto             kMppt = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
         Law<kMppt, double>::Tunable       law;
         ExtremumSeekingController<double> held{kMppt};
         double                            ul = law.input();
@@ -366,7 +366,7 @@ TEST_SUITE("esc") {
             uh = held.step(-(uh - 0.6) * (uh - 0.6));
         }
         CHECK(ul == doctest::Approx(uh).epsilon(1e-12)); // two inlined copies of the tick: a few ulps
-        CHECK(law.limits().input.upper(0) == 0.8);
+        CHECK(law.limits().actuator.upper(0) == 0.8);
     }
 }
 
@@ -484,7 +484,7 @@ TEST_SUITE("esc: set_gains") {
 
 TEST_SUITE("ESC Law") {
     TEST_CASE("Law<kRes, T>::Tunable of a constexpr extremum-seeking design: its gains members, retuned with set_gains") {
-        //! The Law is the ExtremumSeekingController with its gains members and the input limit its
+        //! The Law is the ExtremumSeekingController with its gains members and the actuator limit its
         //! design gives, and ::Dense is the runtime with every limit held.
         static_assert(std::is_same_v<Law<kSeek, float>::Dense, ExtremumSeekingController<float>>);
         static_assert(sizeof(Law<kSeek, float>::Tunable) <= sizeof(ExtremumSeekingController<float>));
@@ -536,9 +536,9 @@ TEST_SUITE("ESC Law") {
         //! none, so it reads them unbounded and clamps nothing; the runtime with members takes them.
         static_assert(ReadsLimits<Law<kSeek, float>> && !HoldsLimits<Law<kSeek, float>>);
         auto lim = law.limits();
-        CHECK(lim.input.upper(0) == damp::numeric_limits<float>::max());
+        CHECK(lim.actuator.upper(0) == damp::numeric_limits<float>::max());
         CHECK(lim.operating_point.upper(0) == damp::numeric_limits<float>::max());
-        lim.input.upper(0) = 1.5f;
+        lim.actuator.upper(0) = 1.5f;
         lim.operating_point.upper(0) = 1.5f;
         ExtremumSeekingController<float> held{kSeek};
         CHECK(held.set_limits(lim));

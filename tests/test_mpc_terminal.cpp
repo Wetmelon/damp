@@ -56,7 +56,7 @@ auto move_weight(double rdu) {
 }
 
 /// |u| ≤ 1.
-constexpr design::InputLimits<1> kUnitInput{.lower = {-1.0}, .upper = {1.0}};
+constexpr design::ActuatorLimits<1> kUnitInput{.lower = {-1.0}, .upper = {1.0}};
 
 /// The position within ±1 (@p hard: no slack).
 design::OutputLimits<1> position_box(bool hard) {
@@ -127,7 +127,7 @@ TEST_CASE("default mpc: the DARE terminal cost, no terminal rows, NI is the box 
     CHECK(art.status == design::DesignStatus::ok);
     CHECK(art.mpc.n_terminal == 0);
     CHECK(art.mpc.terminal == design::detail::MPCTerminal::dare_cost);
-    CHECK(std::remove_cvref_t<decltype(art.mpc)>::NI == 2 * 4); // u rows; Δu has none without an InputRateLimits, the outputs none without an OutputLimits
+    CHECK(std::remove_cvref_t<decltype(art.mpc)>::NI == 2 * 4); // u rows; Δu has none without an ActuatorRateLimits, the outputs none without an OutputLimits
     CHECK(std::remove_cvref_t<decltype(design::mpc<8, 4>(double_integrator, design::MPCCost{}, position_box(false), design::TrackedOutputs{}).mpc)>::NI == (2 * 4) + (2 * 8));
     CHECK(art.mpc.P(0, 0) > 0.0);
     CHECK(art.mpc.K_terminal(0, 0) > 0.0);
@@ -477,8 +477,8 @@ TEST_CASE("terminal set moves with the target: every admissible target is inside
 TEST_CASE("4-state NP=10 dare_cost design is constexpr under default ops") {
     // The Δu-form terminal cost is a DARE on z = [e; v] (6 states here): cheap enough for constinit.
     constexpr auto art = [] {
-        constexpr auto         weights = two_axes_weights();
-        design::InputLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
+        constexpr auto            weights = two_axes_weights();
+        design::ActuatorLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
         return design::mpc<10, 4>(two_axes, weights, limits, design::DareCost{}, design::TrackedOutputs{});
     }();
     static_assert(art.success);
@@ -490,7 +490,7 @@ TEST_CASE("4-state NP=10 invariant_set design") {
     // facets: it is designed at initialization with the capacity raised accordingly.
     const auto art = [] {
         constexpr auto             weights = two_axes_weights();
-        design::InputLimits<2>     limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
+        design::ActuatorLimits<2>  limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
         const design::OutputLimits positions{.outputs = {0, 1}, .lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
         return design::mpc<10, 10>(two_axes, weights, limits, positions, design::InvariantSet<192>{}, design::TrackedOutputs{});
     }();
@@ -565,9 +565,9 @@ TEST_CASE("with an InvariantSet set_limits refuses a change of the QP's limits: 
     const ColVec r{0.9};
 
     auto lim = law.limits();
-    lim.input = {.lower = -0.8, .upper = 0.8};
+    lim.actuator = {.lower = -0.8, .upper = 0.8};
     CHECK_FALSE(law.set_limits(lim));
-    CHECK(law.limits().input.upper(0) == 1.0);
+    CHECK(law.limits().actuator.upper(0) == 1.0);
     lim = law.limits();
     lim.output = {.lower = -1.0, .upper = 0.9};
     CHECK_FALSE(law.set_limits(lim));

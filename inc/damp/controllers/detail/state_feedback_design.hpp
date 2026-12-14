@@ -16,9 +16,9 @@
 #include "damp/controllers/detail/lq_cost.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/riccati.hpp"
@@ -235,7 +235,7 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
     if (!law.success) {
         return law;
     }
-    bool usable = limits.input.valid() && limits.input_rate.valid() && limits.integral.valid() && limits.demand.template valid<NX>() && damp::finite_non_negative(tracking_time);
+    bool usable = limits.actuator.valid() && limits.actuator_rate.valid() && limits.integral.valid() && limits.demand.template valid<NX>() && damp::finite_non_negative(tracking_time);
     if constexpr (!is_unset<Fade>) {
         law.fade_time = static_cast<T>(handover.fade_time);
         usable = usable && damp::finite_positive(handover.fade_time) && damp::finite_positive(law.fade_time); // and still > 0 in the plant's scalar
@@ -245,8 +245,8 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
     if (!usable) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
-    law.limits.input = limits.input;
-    law.limits.input_rate = limits.input_rate;
+    law.limits.actuator = limits.actuator;
+    law.limits.actuator_rate = limits.actuator_rate;
     law.limits.integral = limits.integral;
     law.limits.demand = limits.demand;
     if constexpr (NI > 0) {

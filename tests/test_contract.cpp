@@ -107,10 +107,10 @@ using ESC = ExtremumSeekingController<float>;
 template<typename C, typename T>
 concept ErrorTracking = requires(C c, T u, T e) { c.track(u, e); };
 
-/** @brief A law whose limits carry a move limit, limits().input_rate, a rate per second (an InputRateLimits among its design's options). */
+/** @brief A law whose limits carry a move limit, limits().actuator_rate, a rate per second (an ActuatorRateLimits among its design's options). */
 template<typename C, typename T>
 concept HoldsMoveLimit = HoldsLimits<C> && requires(const C& c) {
-    { c.limits().input_rate } -> damp::convertible_to<Bounds<1, T>>;
+    { c.limits().actuator_rate } -> damp::convertible_to<Bounds<1, T>>;
 };
 
 } // namespace
@@ -133,7 +133,7 @@ static_assert(SisoLaw<SmithPredictor<16, float>, float>);
 static_assert(SisoLaw<SmithPredictor<16, float, SMCController<float>>, float>);
 static_assert(SisoLaw<SwitchedPI, float>);
 
-// Each holds a move limit beside its input limit (#193), as the LQ laws and MPC do.
+// Each holds a move limit beside its actuator limit (#193), as the LQ laws and MPC do.
 static_assert(HoldsMoveLimit<PIDController<float>, float> && HoldsMoveLimit<PController<float>, float> && HoldsMoveLimit<PRController<double, 3>, double>);
 static_assert(HoldsMoveLimit<LeadLagController<float, 2>, float> && HoldsMoveLimit<SMCController<float>, float> && HoldsMoveLimit<STSMCController<float>, float>);
 static_assert(HoldsMoveLimit<ADRCController<2, float>, float> && HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
@@ -145,7 +145,7 @@ static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && Rep
 // ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is limits(), track(u), last_command() and valid().
 static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC>);
 static_assert(!SisoController<ESC, float>);
-static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, which a move limit would clip: design::esc refuses an InputRateLimits
+static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, which a move limit would clip: design::esc refuses an ActuatorRateLimits
 static_assert(SisoLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
 static_assert(SisoLaw<PRController<double, 3>, double>); // a bank, design::Harmonics
 static_assert(SisoLaw<LeadLagController<float>, float> && ErrorTracking<LeadLagController<float>, float>);
@@ -189,10 +189,10 @@ namespace {
 inline constexpr double kPi = 3.14159265358979323846;
 
 inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02});
-inline constexpr auto kPidRaw = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});                                                                  // T_f = 0, b = c = 1, T_t = 0: no member
+inline constexpr auto kPidRaw = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});                                                               // T_f = 0, b = c = 1, T_t = 0: no member
 inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4}); // b = c = 0: no member
-inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
-inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits{.lower = {-2.0}, .upper = {2.0}}); // 0.02 a tick
+inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}}); // 0.02 a tick
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kRepetitive = design::repetitive_binomial<2>({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4);
@@ -781,8 +781,8 @@ inline constexpr Matrix kQAxes{{100.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.
 inline constexpr Matrix kRAxes{{0.1, 0.0}, {0.0, 0.2}};
 
 inline constexpr auto kLqrAxes = design::state_feedback(two_axes(), 0.001, design::LQRCost{.Q = kQAxes, .R = kRAxes});
-inline constexpr auto kLqrSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::InputLimits{.lower = {-5.0}, .upper = {5.0}});
-inline constexpr auto kLqiSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2}, design::InputLimits{.lower = {-5.0}, .upper = {5.0}});
+inline constexpr auto kLqrSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::ActuatorLimits{.lower = {-5.0}, .upper = {5.0}});
+inline constexpr auto kLqiSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2}, design::ActuatorLimits{.lower = {-5.0}, .upper = {5.0}});
 inline constexpr auto kLqgSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
 inline constexpr auto kLqgiSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::IntegralAction{.Q = 1e2});
 inline constexpr auto kLqgDistSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
@@ -1451,7 +1451,7 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(lqr.set_gains(K));
         CHECK(lqr.valid());
         CHECK(lqr.step(ColVec<4, T>{T{1}, T{0}, T{0}, T{0}}).norm() > T{0});
-        typename Law<kLqrSpring, T>::Dense lqr_limited; // its InputLimits are a design's: unbounded until set_limits
+        typename Law<kLqrSpring, T>::Dense lqr_limited; // its ActuatorLimits are a design's: unbounded until set_limits
         REQUIRE(lqr_limited.set_gains(kLqrSpring.K.template as<T>()));
         CHECK(lqr_limited.valid());
         auto K_nan = K;

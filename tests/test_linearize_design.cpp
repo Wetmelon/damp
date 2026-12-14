@@ -17,7 +17,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/state_feedback.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
@@ -62,7 +62,7 @@ inline constexpr auto kLqg = design::state_feedback(
     design::LQRCost{.Q = diag(10.0, 1.0, 50.0, 1.0), .R = 1.0},
     design::KalmanNoise{.Q = diag(0.0, 1e-3, 0.0, 1e-2), .R = diag(1e-8, 1e-6)},
     design::TrackedOutputs{0},
-    design::InputLimits{.lower = {-5.0}, .upper = {5.0}}
+    design::ActuatorLimits{.lower = {-5.0}, .upper = {5.0}}
 );
 
 // Central differences step each coordinate by h = ∛ε (relative, at least one unit) and err by
@@ -155,6 +155,6 @@ TEST_SUITE("Linearize into a design") {
         static_assert(holds<detail::nonzero_pattern<Filter::kA>>(kAd));
 
         CHECK(law.valid());
-        CHECK(law.limits().input.upper[0] == 5.0f);
+        CHECK(law.limits().actuator.upper[0] == 5.0f);
     }
 }

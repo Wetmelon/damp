@@ -37,7 +37,7 @@ namespace damp::design {
  * design takes.
  *
  * Integral action brings its own cost: IntegralAction{.Q, …} among the options. The limits the law
- * runs within are not the cost's: InputLimits among the options.
+ * runs within are not the cost's: ActuatorLimits among the options.
  *
  * An R that is not positive definite is refused with DesignStatus::bad_weights.
  * design::discretize_lqr_cost returns the discrete cost of a continuous one as an LQRCost.

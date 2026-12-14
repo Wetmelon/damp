@@ -47,7 +47,7 @@ namespace damp {
  * of the last tick that went out uncut: back_calculate of it. Its memory holds as against a clamp
  * of its own (an outer PI's integral gives back what each tick added past it), where it ran on for
  * as long as the inner loop could not follow and overshot when it could. The inner law's output
- * limit is its limits().input, and its move limit its input_move(), limits().input_rate times its
+ * limit is its limits().actuator, and its move limit its actuator_move(), limits().actuator_rate times its
  * sample_time() formed where the limit was set, a move from the input applied last tick (the last
  * command, u_sat − u_ff after a back_calculate, the u of a track) that reaches either end, to a
  * few ulps; an inner law without limits() tells only through back_calculate. A `constexpr`
@@ -107,23 +107,23 @@ public:
         u_cmd_ = inner_.step(r_inner_, y_inner);
         applied_ = u_cmd_;
         cut_ = false;
-        if constexpr (requires { inner_.limits().input.lower(0); }) {
-            if constexpr (detail::holds_input_limit_v<Inner>) { // a `constexpr` design's Law without an InputLimits: nothing to check
-                const auto lim = inner_.limits().input;
+        if constexpr (requires { inner_.limits().actuator.lower(0); }) {
+            if constexpr (detail::holds_actuator_limit_v<Inner>) { // a `constexpr` design's Law without an ActuatorLimits: nothing to check
+                const auto lim = inner_.limits().actuator;
                 if (!(lim.lower(0) < u_cmd_ && u_cmd_ < lim.upper(0))) {
                     hold_outer(); // the inner command is on its limit
                 }
             }
         }
-        if constexpr (requires { inner_.input_move(); }) {
-            if constexpr (detail::holds_move_limit_v<Inner>) { // the move a tick, formed where the limit was set; none without an InputRateLimits
-                if (!cut_ && on_move_limit(inner_.input_move(), from)) {
+        if constexpr (requires { inner_.actuator_move(); }) {
+            if constexpr (detail::holds_move_limit_v<Inner>) { // the move a tick, formed where the limit was set; none without an ActuatorRateLimits
+                if (!cut_ && on_move_limit(inner_.actuator_move(), from)) {
                     hold_outer(); // the inner command's move is on its limit
                 }
             }
-        } else if constexpr (requires { inner_.limits().input_rate.lower(0); }) {
+        } else if constexpr (requires { inner_.limits().actuator_rate.lower(0); }) {
             static_assert(requires(const Inner& in) { in.sample_time(); }, "A move limit is a rate per second: the Cascade reads the inner law's move over its sample_time().");
-            if (!cut_ && on_move_limit(detail::move_box(inner_.limits().input_rate, static_cast<T>(inner_.sample_time())), from)) {
+            if (!cut_ && on_move_limit(detail::move_box(inner_.limits().actuator_rate, static_cast<T>(inner_.sample_time())), from)) {
                 hold_outer(); // the inner command's move is on its limit
             }
         }
@@ -260,8 +260,8 @@ enum class SwitchMode : uint8_t {
  */
 template<typename T = float>
 struct SwitchedLimits {
-    Bounds<1, T> input{};      ///< The command u [lower, upper]
-    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second
+    Bounds<1, T> actuator{};      ///< The command u [lower, upper]
+    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -292,8 +292,8 @@ struct SwitchedLimits {
  * | inject(u), last_command(), valid(), reset() | an external command in Experiment mode; the last command; whether every law runs; reset all three |
  *
  * The three laws drive one actuator, so the switch's limits are the ones on its command and its
- * move: limits() reads the active law's limits().input and limits().input_rate, and
- * set_limits(lim) sets lim.input and lim.input_rate on every law that holds them, each law's other
+ * move: limits() reads the active law's limits().actuator and limits().actuator_rate, and
+ * set_limits(lim) sets lim.actuator and lim.actuator_rate on every law that holds them, each law's other
  * limits (a PID's integral) its own. A law's own limits are still set on it directly,
  * normal().set_limits(…). A law switched in tracks the last applied input, so its first move is
  * from it.
@@ -389,15 +389,15 @@ public:
     /** @brief The command the last step() returned, the one inject() set, or the input track() recorded. */
     [[nodiscard]] constexpr T last_command() const { return last_u_; }
 
-    /** @brief The command's limits and its move's: the active law's limits().input and limits().input_rate (unbounded for a law without them). */
+    /** @brief The command's limits and its move's: the active law's limits().actuator and limits().actuator_rate (unbounded for a law without them). */
     [[nodiscard]] constexpr SwitchedLimits<T> limits() const {
         SwitchedLimits<T> out{};
         on_active([&](const auto& law) {
-            if constexpr (requires { law.limits().input; }) {
-                out.input = law.limits().input;
+            if constexpr (requires { law.limits().actuator; }) {
+                out.actuator = law.limits().actuator;
             }
-            if constexpr (requires { law.limits().input_rate; }) {
-                out.input_rate = law.limits().input_rate;
+            if constexpr (requires { law.limits().actuator_rate; }) {
+                out.actuator_rate = law.limits().actuator_rate;
             }
         });
         return out;
@@ -414,15 +414,15 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const SwitchedLimits<T>& lim) {
-        if (!lim.input.valid() || !lim.input_rate.valid()) {
+        if (!lim.actuator.valid() || !lim.actuator_rate.valid()) {
             return false;
         }
         const auto apply = [&](auto& law) {
-            if constexpr (requires { law.limits().input; law.set_limits(law.limits()); }) {
+            if constexpr (requires { law.limits().actuator; law.set_limits(law.limits()); }) {
                 auto own = law.limits();
-                own.input = lim.input;
-                if constexpr (requires { own.input_rate = lim.input_rate; }) {
-                    own.input_rate = lim.input_rate;
+                own.actuator = lim.actuator;
+                if constexpr (requires { own.actuator_rate = lim.actuator_rate; }) {
+                    own.actuator_rate = lim.actuator_rate;
                 }
                 static_cast<void>(law.set_limits(own)); // its other limits are its own, already boxes
             }

@@ -12,7 +12,7 @@
  *
  * Every "limit" in the library is the same shape: a closed interval
  * @f$[\,\text{lower}_i,\ \text{upper}_i\,]@f$ per channel. A state-limit set is a
- * `Bounds\<Nx\>`; an output/input-limit set is a `Bounds\<Nu\>` — same type, different
+ * `Bounds\<Nx\>`; an output or actuator limit set is a `Bounds\<Nu\>` — same type, different
  * vector. The ends are column vectors, so they enter matrix expressions directly.
  * A scalar saturation pair is a `Bounds<1>`, written `{lo, hi}`: the PID output and
  * integrator limits, the ESC and relay-autotune clamps, the SOGI-FLL frequency range.
@@ -24,7 +24,7 @@
  * weight; it is not a member here.
  *
  * @see controllers/pid.hpp (Bounds<1> on output + integrator),
- *      design/input_limits.hpp (InputLimits), design/state_limits.hpp (StateLimits),
+ *      design/actuator_limits.hpp (ActuatorLimits), design/state_limits.hpp (StateLimits),
  *      estimation/mhe.hpp (MHELimits).
  */
 
@@ -201,7 +201,7 @@ namespace design {
  * z_c = −(Σ K_j·z_j)/K_s. The law clamps z_c into [lower, upper], per input that acts on s (K_s ≠ 0). A
  * balancing robot's position, speed and integral ask for a lean; this bounds the lean they may ask
  * for, not the lean itself, which no law without a prediction can bound. The integrators hold
- * against the clamp as against the InputLimits', or unwind with a tracking_time. At a steady state the outer terms carry the input that holds it (none
+ * against the clamp as against the ActuatorLimits', or unwind with a tracking_time. At a steady state the outer terms carry the input that holds it (none
  * for a robot balanced upright; a spring's force through its position): a limit below that holds the
  * plant short of its reference.
  *
@@ -288,7 +288,7 @@ struct DemandLimit {
 namespace detail {
 
 /**
- * @brief The move a rate allows over @p h seconds, @p rate·h: an end of an InputRateLimits, in u's
+ * @brief The move a rate allows over @p h seconds, @p rate·h: an end of an ActuatorRateLimits, in u's
  *        units per second, as the bound on one tick's move
  *
  * The one conversion of a rate into a move: the LQ laws, the SISO laws and the MPC take it at their
@@ -352,7 +352,7 @@ template<size_t N, typename T>
 }
 
 /**
- * @brief A move limit as a law holds it: the rate box per second, as its InputRateLimits gave it
+ * @brief A move limit as a law holds it: the rate box per second, as its ActuatorRateLimits gave it
  *        and limits() reads it back, and the box of one tick's move at the law's period
  *
  * The move box is move_box(rate, T_s), formed where the rate or the period changes: at design, in

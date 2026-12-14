@@ -52,7 +52,7 @@ inline constexpr std::size_t kHorizon = 12; // [periods] 60 s, two time constant
 /// limit binds, the MPC applies that LQG's law (see the derivation).
 inline constexpr design::MPCCost kCost{.Qy = 1.0, .Rdu = 0.0, .Ru = 0.2 * kPmax * kPmax};
 /// The cartridge: 0 … Pmax.
-inline constexpr design::InputLimits kLimits{.lower = {0.0}, .upper = {kPmax}};
+inline constexpr design::ActuatorLimits kLimits{.lower = {0.0}, .upper = {kPmax}};
 /// The model's error on the block (0.01 °C²/s), a density, and the thermistor's variance per
 /// reading (σ = 0.1 °C).
 inline constexpr design::KalmanNoise kNoise{.Q = 0.01, .R = 0.01};

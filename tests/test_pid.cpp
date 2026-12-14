@@ -48,16 +48,16 @@ constexpr design::PIDResult<T> deployed(const design::PIDGains<T>& g, damp::type
         design::DerivativeFilter<T>{.Tf = g.Tf},
         design::SetpointWeights<T>{.b = g.b, .c = g.c},
         design::AntiWindup<T>{.tracking_time = g.tracking_time, .limits = lim.integral},
-        design::InputLimits<1, T>{.lower = {lim.input.lower(0)}, .upper = {lim.input.upper(0)}}
+        design::ActuatorLimits<1, T>{.lower = {lim.actuator.lower(0)}, .upper = {lim.actuator.upper(0)}}
     );
 }
 
 } // namespace
 
 TEST_SUITE("PID handover") {
-    TEST_CASE("PI: track then step returns u, clamped into the input limits") {
+    TEST_CASE("PI: track then step returns u, clamped into the actuator limits") {
         constexpr float     Ts = 0.01f;
-        PIController<float> pi{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .Kd = 0.0f}, Ts, {.input = {.lower = -5.0f, .upper = 5.0f}})};
+        PIController<float> pi{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .Kd = 0.0f}, Ts, {.actuator = {.lower = -5.0f, .upper = 5.0f}})};
 
         pi.track(2.5f, 1.0f, 0.0f);
         CHECK(pi.last_command() == 2.5f); // recorded as the command applied
@@ -129,7 +129,7 @@ TEST_SUITE("PID handover") {
         //! to u, 1.15 here, so the handover was exact only where b·r = y.
         const T                    Ts = static_cast<T>(0.01);
         const design::PIDGains<T>  g{.Kp = T{2}, .Ki = T{8}, .Kd = static_cast<T>(0.05), .b = static_cast<T>(0.3), .c = T{0}, .Tf = static_cast<T>(0.02)};
-        const design::PIDResult<T> res = deployed(g, Ts, {.input = {.lower = T{-10}, .upper = T{10}}});
+        const design::PIDResult<T> res = deployed(g, Ts, {.actuator = {.lower = T{-10}, .upper = T{10}}});
         PIDController<T>           pid{res};
         PIController<T>            pi{deployed(design::PIDGains<T>{.Kp = T{2}, .Ki = T{8}, .b = static_cast<T>(0.3)}, Ts)};
         const T                    r = T{2};
@@ -190,7 +190,7 @@ TEST_SUITE("PID handover") {
     }
 
     TEST_CASE("P: track has nothing to preload and records u; the next step is the plain law") {
-        PController<float> p{deployed(design::PIDGains{.Kp = 2.0f}, 0.01f, {.input = {.lower = -10.0f, .upper = 10.0f}})};
+        PController<float> p{deployed(design::PIDGains{.Kp = 2.0f}, 0.01f, {.actuator = {.lower = -10.0f, .upper = 10.0f}})};
 
         p.track(4.2f, 0.0f, 0.0f);
         CHECK(p.last_command() == 4.2f);
@@ -200,7 +200,7 @@ TEST_SUITE("PID handover") {
 
     TEST_CASE("reset clears the integral, the derivative and the last command, and keeps gains and limits") {
         constexpr float      Ts = 0.01f;
-        PIDController<float> pid{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .Kd = 0.1f}, Ts, {.input = {.lower = -1.0f, .upper = 1.0f}})};
+        PIDController<float> pid{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .Kd = 0.1f}, Ts, {.actuator = {.lower = -1.0f, .upper = 1.0f}})};
         for (int k = 0; k < 5; ++k) {
             (void)pid.step(1.0f, 0.1f * static_cast<float>(k));
         }
@@ -209,13 +209,13 @@ TEST_SUITE("PID handover") {
         CHECK(pid.d_term() == 0.0f);
         CHECK(pid.last_command() == 0.0f);
         CHECK(pid.gains().Kd == 0.1f);
-        CHECK(pid.limits().input.upper(0) == 1.0f);
+        CHECK(pid.limits().actuator.upper(0) == 1.0f);
         CHECK(pid.step(0.5f, 0.0f) == doctest::Approx(0.5f + (Ts * 0.5f))); // no derivative kick after reset
     }
 
     TEST_CASE("back_calculate and track compose: track, then step, then saturate") {
         constexpr float     Ts = 0.01f;
-        PIController<float> pi{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .tracking_time = 0.5f}, Ts, {.input = {.lower = -1.0f, .upper = 1.0f}})};
+        PIController<float> pi{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .tracking_time = 0.5f}, Ts, {.actuator = {.lower = -1.0f, .upper = 1.0f}})};
 
         pi.track(0.5f, 2.0f, 0.0f);
         CHECK(pi.step(2.0f, 0.0f) == doctest::Approx(0.5f).epsilon(1e-5f));
@@ -252,7 +252,7 @@ TEST_SUITE("PID tick") {
     TEST_CASE("step(r, y, dt): back_calculate after a held tick is a no-op; a NaN dt holds") {
         // Kp = 1, Ki = 10, |u| ≤ 1, T_t = 0.1: a negative measured period used to charge
         // back_calculate with Ki·Ts < 0, winding the integral further into the limit.
-        PIController<double> pid{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0, .tracking_time = 0.1}, 0.01, {.input = {.lower = -1.0, .upper = 1.0}})};
+        PIController<double> pid{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0, .tracking_time = 0.1}, 0.01, {.actuator = {.lower = -1.0, .upper = 1.0}})};
         for (int k = 0; k < 5; ++k) {
             (void)pid.step(0.5, 0.0, 0.01);
         }
@@ -274,7 +274,7 @@ TEST_SUITE("PID tick") {
         //! from 1/(dt + T_f): the same numbers up to the rounding of that reciprocal.
         const T                   Ts = static_cast<T>(0.01);
         const design::PIDGains<T> g{.Kp = T{2}, .Ki = T{5}, .Kd = static_cast<T>(0.1), .tracking_time = static_cast<T>(0.4), .c = T{0}, .Tf = static_cast<T>(0.05)};
-        const auto                res = deployed(g, Ts, {.input = {.lower = T{-10}, .upper = T{10}}, .integral = {.lower = T{-100}, .upper = T{100}}});
+        const auto                res = deployed(g, Ts, {.actuator = {.lower = T{-10}, .upper = T{10}}, .integral = {.lower = T{-100}, .upper = T{100}}});
         PIDController<T>          fixed{res};
         PIDController<T>          measured{res};
         int                       clamped = 0;
@@ -308,7 +308,7 @@ TEST_SUITE("PID tick") {
 
     TEST_CASE("a design carries the gains, the limits and T_s; the runtime scales Ki by T_s") {
         constexpr double Ts = 0.01;
-        const auto       disc = deployed(design::PIDGains{.Kp = 1.0, .Ki = 20.0}, Ts, {.input = {.lower = -1.0, .upper = 1.0}, .integral = {.lower = -0.5, .upper = 0.5}});
+        const auto       disc = deployed(design::PIDGains{.Kp = 1.0, .Ki = 20.0}, Ts, {.actuator = {.lower = -1.0, .upper = 1.0}, .integral = {.lower = -0.5, .upper = 0.5}});
 
         CHECK(disc.success);
         CHECK(disc.gains.Kp == 1.0);
@@ -327,7 +327,7 @@ TEST_SUITE("PID tick") {
         constexpr auto   disc = design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts);
         constexpr double lim = std::numeric_limits<double>::max();
         static_assert(disc.limits.integral.lower(0) == -lim);
-        static_assert(disc.limits.input.upper(0) == lim);
+        static_assert(disc.limits.actuator.upper(0) == lim);
         // Full design→deploy path is a constant expression.
         constexpr auto ctrl = PIController<float>{design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts).as<float>()};
         static_assert(ctrl.gains().Kp == 4.0f);
@@ -337,13 +337,13 @@ TEST_SUITE("PID tick") {
 
     TEST_CASE("PIDGains designated initializers deduce T, and a design deploys as static constinit") {
         constexpr double                     Ts = 0.01;
-        static constinit PIController<float> pi = design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, design::InputLimits{.lower = {-12.0}, .upper = {12.0}}).as<float>();
+        static constinit PIController<float> pi = design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}).as<float>();
         static_assert(std::is_same_v<decltype(design::PIDGains{.Kp = 4.0}), design::PIDGains<double>>);
         constexpr design::PIDGains gains{.Kp = 4.0, .Ki = 8.0};
         static_assert(gains.Kd == 0.0 && gains.b == 1.0 && gains.c == 1.0 && gains.Tf == 0.0 && gains.tracking_time == 0.0);
         static_assert(design::PIDLimits<double>{}.integral.upper(0) == std::numeric_limits<double>::max());
-        CHECK(pi.limits().input.lower(0) == -12.0f);
-        CHECK(pi.limits().input.upper(0) == 12.0f);
+        CHECK(pi.limits().actuator.lower(0) == -12.0f);
+        CHECK(pi.limits().actuator.upper(0) == 12.0f);
         CHECK(pi.step(100.0f, 0.0f) == doctest::Approx(12.0f));
     }
 
@@ -362,7 +362,7 @@ TEST_SUITE("PID tick") {
 
     TEST_CASE("cross-precision converting ctor copies gains, limits and live state") {
         constexpr double      Ts = 0.01;
-        PIDController<double> d{deployed(design::PIDGains{.Kp = 1.5, .Ki = 2.0, .Kd = 0.3}, Ts, {.input = {.lower = -2.0, .upper = 2.0}})};
+        PIDController<double> d{deployed(design::PIDGains{.Kp = 1.5, .Ki = 2.0, .Kd = 0.3}, Ts, {.actuator = {.lower = -2.0, .upper = 2.0}})};
         d.track(0.4, 1.0, 0.2);
         (void)d.step(1.0, 0.25);
 
@@ -371,7 +371,7 @@ TEST_SUITE("PID tick") {
         CHECK(f.gains().Kp == doctest::Approx(static_cast<float>(d.gains().Kp)));
         CHECK(f.gains().Ki == doctest::Approx(static_cast<float>(d.gains().Ki)));
         CHECK(f.gains().Kd == doctest::Approx(static_cast<float>(d.gains().Kd)));
-        CHECK(f.limits().input.upper(0) == 2.0f);
+        CHECK(f.limits().actuator.upper(0) == 2.0f);
         CHECK(f.sample_time() == doctest::Approx(0.01f));
         CHECK(f.i_term() == doctest::Approx(static_cast<float>(d.i_term())));
         CHECK(f.d_term() == doctest::Approx(static_cast<float>(d.d_term())));
@@ -470,12 +470,12 @@ TEST_SUITE("PID gains and limits at run time") {
         }
         REQUIRE(pi.i_term() > 2.0f);
         auto lim = pi.limits();
-        lim.input = {.lower = -1.0f, .upper = 1.0f};
+        lim.actuator = {.lower = -1.0f, .upper = 1.0f};
         lim.integral = {.lower = -0.75f, .upper = 0.75f};
         REQUIRE(pi.set_limits(lim));
         CHECK(pi.i_term() == 0.75f); // at once
         CHECK(pi.step(1.0f, 0.5f) == 1.0f);
-        CHECK(pi.limits().input.lower(0) == -1.0f);
+        CHECK(pi.limits().actuator.lower(0) == -1.0f);
     }
 
     TEST_CASE("set_gains refuses a negative Tf, a negative tracking time and a gain the mode does not compute, and changes nothing") {
@@ -505,16 +505,16 @@ TEST_SUITE("PID gains and limits at run time") {
         CHECK(pd.gains().Ki == 0.0);
 
         auto inverted = pi.limits();
-        inverted.input = {.lower = 1.0, .upper = -1.0};
+        inverted.actuator = {.lower = 1.0, .upper = -1.0};
         CHECK_FALSE(pi.set_limits(inverted));
-        CHECK(pi.limits().input.lower(0) == -std::numeric_limits<double>::max());
+        CHECK(pi.limits().actuator.lower(0) == -std::numeric_limits<double>::max());
     }
 
     TEST_CASE("a default-constructed law ticks at a measured dt with gains and limits set at run time") {
         //! A hand-written C PID's shape: no design, no T_s.
         PIController<float> pi;
         REQUIRE(pi.set_gains({.Kp = 2.0f, .Ki = 10.0f}));
-        REQUIRE(pi.set_limits({.input = {.lower = -1.0f, .upper = 1.0f}}));
+        REQUIRE(pi.set_limits({.actuator = {.lower = -1.0f, .upper = 1.0f}}));
         CHECK(pi.sample_time() == 0.0f);
         CHECK(pi.step(0.25f, 0.0f, 0.01f) == doctest::Approx(0.5f + 0.025f));
         CHECK(pi.step(5.0f, 0.0f, 0.01f) == 1.0f);
@@ -532,7 +532,7 @@ TEST_SUITE("PID limits") {
     TEST_CASE_TEMPLATE("an output limit alone keeps the integral from winding up", T, float, double) {
         //! With Kbc = 0 the integral ran on behind the clamp: Kp 1, Ki 10, ±1, ten seconds on the
         //! rail left I = 500 and the output stayed on the rail for 99.6 s after the error reversed.
-        PIController<T> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0}, kTs, {.input = {.lower = -1.0, .upper = 1.0}}).template as<T>()};
+        PIController<T> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0}, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}).template as<T>()};
         for (int k = 0; k < 1000; ++k) {
             CHECK(pi.step(T{5}, T{0}) == T{1});
         }
@@ -543,7 +543,7 @@ TEST_SUITE("PID limits") {
     }
 
     TEST_CASE_TEMPLATE("the integral stops where the output meets the limit", T, float, double) {
-        PIController<T> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0}, kTs, {.input = {.lower = -1.0, .upper = 1.0}}).template as<T>()};
+        PIController<T> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0}, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}).template as<T>()};
         T               u{0};
         for (int k = 0; k < 200; ++k) {
             u = pi.step(T{0.5}, T{0}); // P = 0.5, I ramps 0.05 a tick towards 0.5
@@ -561,10 +561,10 @@ TEST_SUITE("PID limits") {
         CHECK(pi.i_term() == T{0.25});
     }
 
-    TEST_CASE_TEMPLATE("an input limit alone is the law clamped outside and told with back_calculate", T, float, double) {
+    TEST_CASE_TEMPLATE("an actuator limit alone is the law clamped outside and told with back_calculate", T, float, double) {
         //! The oracle of the LQ limits: one tick, whichever stage clamps.
         const auto       gains = design::PIDGains<double>{.Kp = 2.0, .Ki = 8.0, .Kd = 0.02, .c = 0.0, .Tf = 0.005};
-        const auto       bounded_res = deployed(gains, kTs, {.input = {.lower = -1.0, .upper = 1.0}}).template as<T>();
+        const auto       bounded_res = deployed(gains, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}).template as<T>();
         PIDController<T> bounded{bounded_res};
         PIDController<T> outside{deployed(gains, kTs).template as<T>()};
         PIDController<T> measured{bounded_res};
@@ -592,7 +592,7 @@ TEST_SUITE("PID limits") {
     TEST_CASE("back-calculation takes at most the whole excess: a tracking time under T_s does not diverge") {
         //! ΔI = Ki·Ts·(u − u_unsat)/Kbc with Kbc = Ki·Ts/10 (T_t = Ts/10) overshot the unsaturated
         //! value tenfold: the integral changed sign and grew ninefold each tick, to ±3.4e38.
-        PIController<float> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0, .tracking_time = 0.001}, kTs, {.input = {.lower = -1.0, .upper = 1.0}}).as<float>()};
+        PIController<float> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0, .tracking_time = 0.001}, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}).as<float>()};
         for (int k = 0; k < 200; ++k) {
             CHECK(pi.step(5.0F, 0.0F) == 1.0F);
             CHECK(damp::abs(pi.i_term()) <= 5.0F); // I tracks the limit less P: −4, each tick
@@ -667,7 +667,7 @@ TEST_SUITE("PID limits") {
                 return u;
             }
         } old{Ki * Ts, Kp, Kbc};
-        PIController<T> pi{deployed(design::PIDGains<T>{.Kp = Kp, .Ki = Ki, .tracking_time = Kbc / Ki}, Ts, {.input = {.lower = T{-1}, .upper = T{1}}})};
+        PIController<T> pi{deployed(design::PIDGains<T>{.Kp = Kp, .Ki = Ki, .tracking_time = Kbc / Ki}, Ts, {.actuator = {.lower = T{-1}, .upper = T{1}}})};
         T               y = T{0};
         int             clamped = 0;
         for (int k = 0; k < 400; ++k) {
@@ -685,7 +685,7 @@ TEST_SUITE("PID limits") {
     TEST_CASE("a runtime built at run time from a result it refuses is invalid and sends 0, in every mode") {
         // They trapped (__builtin_trap, a fault on the target) where every other law is invalid.
         const Bounds<1>           inverted{.lower = 1.0, .upper = -1.0};
-        design::PIDResult<double> g{.gains = {.Kp = 1.0}, .limits = {.input = inverted}, .Ts = 0.01};
+        design::PIDResult<double> g{.gains = {.Kp = 1.0}, .limits = {.actuator = inverted}, .Ts = 0.01};
         design::detail::set_status(g, design::DesignStatus::ok); // hand-built: design::pid would refuse it
         PIDController<double> pid{g};
         PIController<double>  pi{g};
@@ -720,10 +720,10 @@ TEST_SUITE("PID limits") {
     TEST_CASE("a limit that is not a box is refused, as the LQ and MPC designs refuse it") {
         const double nan = runtime_nan();
         const auto   g = design::PIDGains<double>{.Kp = 1.0, .Ki = 1.0};
-        CHECK(deployed(g, kTs, {.input = {.lower = 1.0, .upper = -1.0}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(deployed(g, kTs, {.input = {.lower = nan, .upper = 1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(deployed(g, kTs, {.actuator = {.lower = 1.0, .upper = -1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(deployed(g, kTs, {.actuator = {.lower = nan, .upper = 1.0}}).status == design::DesignStatus::invalid_parameter);
         CHECK(deployed(g, kTs, {.integral = {.lower = 0.5, .upper = -0.5}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(deployed(g, kTs, {.input = {.lower = 0.0, .upper = 0.0}}).success); // pinned, not refused
+        CHECK(deployed(g, kTs, {.actuator = {.lower = 0.0, .upper = 0.0}}).success); // pinned, not refused
     }
 
     TEST_CASE("design::pid refuses a negative Tf, a negative tracking time and non-finite gains") {
@@ -757,17 +757,17 @@ TEST_SUITE("PID limits") {
 }
 
 namespace {
-inline constexpr auto kPI = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.0}, 0.01, {.input = {.lower = -1.0, .upper = 1.0}});
+inline constexpr auto kPI = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.0}, 0.01, {.actuator = {.lower = -1.0, .upper = 1.0}});
 inline constexpr auto kPID = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1, .Tf = 0.02}, 0.01);
 inline constexpr auto kPD = deployed(design::PIDGains{.Kp = 2.0, .Ki = 0.0, .Kd = 0.1}, 0.01);
 inline constexpr auto kP = deployed(design::PIDGains{.Kp = 2.0, .Ki = 0.0, .Kd = 0.0}, 0.01);
 inline constexpr auto kFailed = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.0}, -1.0);
 // A PID with an unfiltered derivative, b = c = 1 and T_t = 0, its output limited: the asm prototype's.
-inline constexpr auto kUnfiltered = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kUnfiltered = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 // An I-PD (b = c = 0) with a filter and a tracking time.
-inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4, .limits = {.lower = -2.0, .upper = 2.0}}, design::InputLimits{.lower = {-1.5}, .upper = {1.5}});
+inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4, .limits = {.lower = -2.0, .upper = 2.0}}, design::ActuatorLimits{.lower = {-1.5}, .upper = {1.5}});
 // An I law: K_p = 0.
-inline constexpr auto kIonly = design::pid(design::Parallel{.Kp = 0.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kIonly = design::pid(design::Parallel{.Kp = 0.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 const auto            kAtStart = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.0}, 0.01); // initialized at start-up
 
 /** @brief A law whose gains set_gains changes at run time. */
@@ -799,7 +799,7 @@ TEST_SUITE("PID Law") {
         static_assert(std::is_same_v<Law<kP, float>::Dense, PIDController<float>>);
         static_assert(std::is_same_v<Law<kAtStart, float>::Dense, PIDController<float>>); // not constexpr: the full law
         //! Within its mode the structure is the design's too: kPI's b = 1 and T_t = 0 are no member,
-        //! and of its limits only the InputLimits it gives is held. What it holds past its Law
+        //! and of its limits only the ActuatorLimits it gives is held. What it holds past its Law
         //! is its four gains, K_p, Kᵢ, Kᵢ·T_s and T_s, and that box: Law's are the type's.
         static_assert(sizeof(Law<kPI, float>::Tunable) < sizeof(PIController<float>));
         static_assert(sizeof(Law<kPI, float>::Tunable) == sizeof(Law<kPI, float>) + (6 * sizeof(float)));
@@ -837,16 +837,16 @@ TEST_SUITE("PID Law") {
         CHECK(axis.law.gains().Kd == 0.0f);
         CHECK(axis.law.gains().Kp == 3.0f);
         //! Its limits stay settable at run time.
-        CHECK(axis.law.limits().input.upper(0) == 1.0f);
+        CHECK(axis.law.limits().actuator.upper(0) == 1.0f);
         auto lim = axis.law.limits();
-        lim.input.upper(0) = 0.5f;
+        lim.actuator.upper(0) = 0.5f;
         CHECK(axis.law.set_limits(lim));
         CHECK(axis.law.step(10.0f, 0.0f) == 0.5f);
         //! A retune that adds a term is the ::Dense, the full PID: built from the Law, its state carried over.
         Law<kPI, float>::Dense full{axis.law};
         CHECK(full.valid());
         CHECK(full.i_term() == axis.law.i_term());
-        CHECK(full.limits().input.upper(0) == 0.5f);
+        CHECK(full.limits().actuator.upper(0) == 0.5f);
         CHECK(full.set_gains(with_d));
         CHECK(full.gains().Kd == 0.1f);
         Law<kAtStart, float>::Dense start_up{kAtStart};
@@ -879,8 +879,8 @@ TEST_SUITE("PID Law") {
         static_assert(ReadsLimits<Law<kPI, float>> && !HoldsLimits<Law<kPI, float>>);
         static_assert(HoldsLimits<Law<kPI, float>::Tunable> && HoldsLimits<Law<kPI, float>::Dense>);
         static_assert(SisoLaw<Law<kPI, float>, float>);
-        CHECK(law.limits().input.upper(0) == 1.0f);
-        CHECK(law.limits().input_rate.upper(0) == std::numeric_limits<float>::max()); // none given: unbounded
+        CHECK(law.limits().actuator.upper(0) == 1.0f);
+        CHECK(law.limits().actuator_rate.upper(0) == std::numeric_limits<float>::max()); // none given: unbounded
         CHECK(law.step(10.0f, 0.0f) == 1.0f);
         // law = kPI.as<float>(); // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to ::Tunable's runtime and to the full one.
@@ -892,7 +892,7 @@ TEST_SUITE("PID Law") {
     }
 
     TEST_CASE("Law<kRes, T>::Tunable holds only the terms its design gives: K_p = 0, T_f = 0, T_t = 0 and b, c at 1 or 0 are no member") {
-        //! What the Law holds past its Law is the gains its structure keeps and its InputLimits'
+        //! What the Law holds past its Law is the gains its structure keeps and its ActuatorLimits'
         //! box, in float: kUnfiltered's K_p, T_s, Kᵢ, Kᵢ·T_s, K_d and K_d/T_s; kIonly's T_s, Kᵢ and Kᵢ·T_s. kIpd holds
         //! every gain but b and c, so its Law is smaller than its ::Dense, and every one of them is
         //! smaller than the runtime of its mode: the limits and terms the design leaves out.

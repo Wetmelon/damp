@@ -103,7 +103,7 @@ TEST_SUITE("Cascade and SwitchedController") {
 
     TEST_CASE("Cascade holds the outer integral while the inner command is clamped") {
         const auto                                                 outer_gains = design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, 0.01);
-        const auto                                                 inner_gains = design::pid(design::Parallel{.Kp = 2.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+        const auto                                                 inner_gains = design::pid(design::Parallel{.Kp = 2.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
         Cascade<PIController<double>, PController<double>, double> cas{PIController<double>{outer_gains}, PController<double>{inner_gains}};
         for (int k = 0; k < 100; ++k) {
             CHECK(cas.step(5.0, 0.0, 0.0) == 1.0); // the inner loop sits on its limit
@@ -143,7 +143,7 @@ TEST_SUITE("Cascade and SwitchedController") {
     TEST_CASE("SwitchedController hands over exactly at r ≠ y with a setpoint weight b ≠ 1 (#87)") {
         //! The old track(u, y) preloaded the integral as if r = y: the first command of a PID switched
         //! in was u + Kp·(b·r − y) − Kp·(b − 1)·y, 2.4 off here. track(u, r, y) preloads at this r.
-        const auto gains = design::pid(design::Parallel{.Kp = 2.0, .Ki = 10.0, .Kd = 0.05}, 0.01, design::SetpointWeights{.b = 0.4, .c = 0.0}, design::DerivativeFilter{.Tf = 0.01}, design::InputLimits{.lower = {-20.0}, .upper = {20.0}});
+        const auto gains = design::pid(design::Parallel{.Kp = 2.0, .Ki = 10.0, .Kd = 0.05}, 0.01, design::SetpointWeights{.b = 0.4, .c = 0.0}, design::DerivativeFilter{.Tf = 0.01}, design::ActuatorLimits{.lower = {-20.0}, .upper = {20.0}});
         using Law = PIDController<double>;
         SwitchedController<Law, Law, Law, double> sw{Law{gains}, Law{gains}, Law{gains}};
         double                                    u = 0.0;
@@ -193,22 +193,22 @@ TEST_SUITE("Cascade and SwitchedController") {
         SwitchedController<PI, PI, SMCController<double>, double> sw{PI{gains}, PI{gains}, smc};
         CHECK(sw.valid());
         auto lim = sw.limits();
-        lim.input = {.lower = -2.0, .upper = 2.0};
+        lim.actuator = {.lower = -2.0, .upper = 2.0};
         REQUIRE(sw.set_limits(lim));
-        CHECK(sw.normal().limits().input.upper(0) == 2.0);
-        CHECK(sw.experiment().limits().input.lower(0) == -2.0);
-        CHECK(sw.backup().limits().input.upper(0) == 2.0);
+        CHECK(sw.normal().limits().actuator.upper(0) == 2.0);
+        CHECK(sw.experiment().limits().actuator.lower(0) == -2.0);
+        CHECK(sw.backup().limits().actuator.upper(0) == 2.0);
         CHECK(sw.normal().limits().integral.upper(0) == 5.0); // each law's other limits are its own
         CHECK(sw.step(10.0, 0.0) == 2.0);
         sw.set_mode(SwitchMode::Backup);
         CHECK(sw.step(10.0, 0.0) == 2.0); // the relay's 50, clamped
-        CHECK(sw.limits().input.upper(0) == 2.0);
+        CHECK(sw.limits().actuator.upper(0) == 2.0);
         for (const double bad : {runtime_nan(), 3.0}) {
             auto l = sw.limits();
-            l.input.lower(0) = bad; // NaN, or above the upper end
+            l.actuator.lower(0) = bad; // NaN, or above the upper end
             CHECK_FALSE(sw.set_limits(l));
-            CHECK(sw.normal().limits().input.lower(0) == -2.0);
-            CHECK(sw.backup().limits().input.lower(0) == -2.0);
+            CHECK(sw.normal().limits().actuator.lower(0) == -2.0);
+            CHECK(sw.backup().limits().actuator.lower(0) == -2.0);
         }
         SwitchedController<PI, PI, PI, double> broken{PI{gains}, PI{design::PIDResult<double>{}}, PI{gains}};
         CHECK_FALSE(broken.valid()); // a law it refuses in any slot
@@ -218,7 +218,7 @@ TEST_SUITE("Cascade and SwitchedController") {
         //! Cascade had no handover: an outer PI and an inner PI switched in from manual started
         //! from their last integrals.
         const auto outer_gains = design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01);
-        const auto inner_gains = design::pid(design::Parallel{.Kp = 3.0, .Ki = 20.0}, 0.01, design::InputLimits{.lower = {-4.0}, .upper = {4.0}});
+        const auto inner_gains = design::pid(design::Parallel{.Kp = 3.0, .Ki = 20.0}, 0.01, design::ActuatorLimits{.lower = {-4.0}, .upper = {4.0}});
         using PI = PIController<double>;
         Cascade<PI, PI, double> cas{PI{outer_gains}, PI{inner_gains}};
         for (int k = 0; k < 30; ++k) {
@@ -235,22 +235,22 @@ TEST_SUITE("Cascade and SwitchedController") {
     }
 
     TEST_CASE("Cascade limits are the inner law's; valid() asks both laws") {
-        const auto outer_gains = design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01, design::InputLimits{.lower = {-8.0}, .upper = {8.0}});
-        const auto inner_gains = design::pid(design::Parallel{.Kp = 3.0}, 0.01, design::InputLimits{.lower = {-4.0}, .upper = {4.0}});
+        const auto outer_gains = design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 0.01, design::ActuatorLimits{.lower = {-8.0}, .upper = {8.0}});
+        const auto inner_gains = design::pid(design::Parallel{.Kp = 3.0}, 0.01, design::ActuatorLimits{.lower = {-4.0}, .upper = {4.0}});
         using PI = PIController<double>;
         using P = PController<double>;
         Cascade<PI, P, double> cas{PI{outer_gains}, P{inner_gains}};
         CHECK(cas.valid());
-        CHECK(cas.limits().input.upper(0) == 4.0);
+        CHECK(cas.limits().actuator.upper(0) == 4.0);
         auto lim = cas.limits();
-        lim.input = {.lower = -1.0, .upper = 1.0};
+        lim.actuator = {.lower = -1.0, .upper = 1.0};
         REQUIRE(cas.set_limits(lim));
-        CHECK(cas.inner().limits().input.upper(0) == 1.0);
-        CHECK(cas.outer().limits().input.upper(0) == 8.0); // the outer law's are its own
+        CHECK(cas.inner().limits().actuator.upper(0) == 1.0);
+        CHECK(cas.outer().limits().actuator.upper(0) == 8.0); // the outer law's are its own
         CHECK(cas.step(5.0, 0.0, 0.0) == 1.0);
-        lim.input.upper(0) = runtime_nan();
+        lim.actuator.upper(0) = runtime_nan();
         CHECK_FALSE(cas.set_limits(lim));
-        CHECK(cas.limits().input.upper(0) == 1.0);
+        CHECK(cas.limits().actuator.upper(0) == 1.0);
         Cascade<PI, P, double> broken{PI{outer_gains}, P{design::PIDResult<double>{}}};
         CHECK_FALSE(broken.valid());
     }
