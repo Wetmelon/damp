@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Added
+
+- `PatternMatrix` builds from a dense matrix on its pattern, `PatternMatrix<kP, float> H{m}`, and `fits(m)` says whether one is; it is no longer an aggregate ([#269](https://github.com/Wetmelon/damp/issues/269)).
+
 ### Changed
 
 - Breaking: `matrix/matrix.hpp` is the matrix type alone, so a file that includes it and calls a solve, an eigensolver or `expm` also includes `matrix/linalg.hpp` or that function's module (`solve.hpp`, `eigen.hpp`, …); `control.hpp` includes them all. `A.inverse()` is `mat::inverse(A)` ([#443](https://github.com/Wetmelon/damp/issues/443)).

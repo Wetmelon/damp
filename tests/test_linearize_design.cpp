@@ -15,7 +15,6 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/input_limits.hpp"
@@ -88,12 +87,12 @@ constexpr bool has_pattern(const Matrix<R, C, double>& J, const bool (&held)[R][
     return true;
 }
 
-// The same, for a Law's mask of a matrix the design derived from the Jacobian
-template<const auto& Mask, size_t R, size_t C>
+// The same, for a Law's pattern of a matrix the design derived from the Jacobian
+template<const auto& Pattern, size_t R, size_t C>
 constexpr bool holds(const bool (&held)[R][C]) {
     for (size_t i = 0; i < R; ++i) {
         for (size_t j = 0; j < C; ++j) {
-            if (Mask(i, j) != held[i][j]) {
+            if ((Pattern(i, j) != PatternEntry::zero) != held[i][j]) {
                 return false;
             }
         }
@@ -150,10 +149,10 @@ TEST_SUITE("Linearize into a design") {
         // The filter in the Law reads the encoders through C's two nonzeros, and its model keeps the
         // stage's chain of integrators: the position is read by no row but its own, the speed's
         // row is its own step
-        static_assert(holds<detail::nonzero_mask<Filter::kC>>(kCy));
-        static_assert(detail::mask_count<detail::nonzero_mask<Filter::kD>> == 0);
+        static_assert(holds<detail::nonzero_pattern<Filter::kC>>(kCy));
+        static_assert(detail::nonzero_pattern<Filter::kD>.value_count() == 0);
         constexpr bool kAd[4][4] = {{true, true, false, false}, {false, true, false, false}, {false, false, true, true}, {false, false, true, true}};
-        static_assert(holds<detail::nonzero_mask<Filter::kA>>(kAd));
+        static_assert(holds<detail::nonzero_pattern<Filter::kA>>(kAd));
 
         CHECK(law.valid());
         CHECK(law.limits().input.upper[0] == 5.0f);

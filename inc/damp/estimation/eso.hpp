@@ -445,7 +445,7 @@ public:
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
-        if constexpr (detail::is_masked_matrix<typename Store::Phi> && !Store::constant) {
+        if constexpr (detail::is_pattern_matrix<typename Store::Phi> && !Store::constant) {
             if (valid_ && !admits(result)) {
                 valid_ = false;
                 if (damp::is_constant_evaluated()) {
