@@ -15,7 +15,7 @@ end
 -- damp/config.hpp selects ETL. The ETL headers live under libs/etl/include.
 INCLUDES = '-I. -I.. -I../../inc -isystem../../libs/etl/include'
 
-TEST_CXXFLAGS = CXXFLAGS..' -ffast-math'
+TEST_CXXFLAGS = CXXFLAGS_TEST..' -ffast-math'
 
 obj = tup.foreach_rule('*.cpp', '^j^'..CXX..' '..TEST_CXXFLAGS..' '..INCLUDES..' '..WARNINGS..' -c %f -o %o', 'build/objs/%B.o')
 tup.rule(obj, CXX..' '..TEST_CXXFLAGS..' '..LDFLAGS..' -static %f -o %o', 'build/test_etl_backend.exe')

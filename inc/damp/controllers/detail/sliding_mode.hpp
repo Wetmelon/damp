@@ -34,7 +34,13 @@ struct SMCBoundaryLayer {
 template<typename T>
 [[nodiscard]] constexpr damp::optional<SMCBoundaryLayer<T>> boundary_layer_of(T phi) {
     SMCBoundaryLayer<T> layer{.phi = phi};
-    if (phi > T{0}) {
+    // Test zero on the bits, through opaque_bits: under -ffast-math with DAZ/FTZ (e.g. MinGW
+    // crtfastmath.o), a subnormal phi compares equal to 0 in `phi > 0` (and LLVM folds an unfenced
+    // bit_cast mask back into `ucomisd`), slipping past invertible() as if it were the hard relay.
+    using Bits = damp::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
+    constexpr Bits mag_mask = (Bits{1} << ((sizeof(T) * 8) - 1)) - Bits{1};
+    const bool     nonzero = opaque_bits(damp::bit_cast<Bits>(phi) & mag_mask) != Bits{0};
+    if (nonzero) {
         if (!invertible(phi)) {
             return damp::nullopt;
         }

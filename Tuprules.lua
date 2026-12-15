@@ -65,6 +65,11 @@ end
 -- process dies (0xC0000005) whenever ASLR leaves the slot misaligned: the adaptive ODE
 -- tests hit it. Clang is clean either way; -mtune keeps the host scheduling without that instruction selection.
 CXXFLAGS_COMMON = "-O3 -std=c++20 -mtune=native -ffunction-sections -fdata-sections "
+-- Test runners build at -O1 (with -ffast-math in the test Tupfiles): keeps GCC's dataflow
+-- warnings (-Wuninitialized, -Wnull-dereference) and cuts test compile time in half (#166).
+-- -O3 codegen stays covered by test_v3.exe (-O3 -ffast-math -march=x86-64-v3), examples/,
+-- checks/two_file_law and checks/codegen/ (-O2, -O3, -Os).
+TEST_CXXFLAGS_COMMON = "-O1 -std=c++20 -mtune=native -ffunction-sections -fdata-sections "
 -- clang: raise fold-expression nesting (default 2048). Matrix copy historically
 -- used an index_sequence fold over Rows*Cols; large fixed-N LU copies exceed that.
 CXXFLAGS_CLANG = "-fbracket-depth=16384 "
@@ -72,13 +77,16 @@ CXXFLAGS_CLANG = "-fbracket-depth=16384 "
 CXXFLAGS_GCC = "-fconstexpr-ops-limit=67108864 "
 if string.find(CXX, "clang", 1, true) then
     CXXFLAGS = CXXFLAGS_COMMON .. CXXFLAGS_CLANG
+    CXXFLAGS_TEST = TEST_CXXFLAGS_COMMON .. CXXFLAGS_CLANG
 else
     CXXFLAGS = CXXFLAGS_COMMON .. CXXFLAGS_GCC
+    CXXFLAGS_TEST = TEST_CXXFLAGS_COMMON .. CXXFLAGS_GCC
 end
 
 -- clang's flags whatever CXX is: clang-tests/Tupfile.lua builds the test suites with clang too
 -- (make clang-tests), with the flags a CONFIG_CXX=clang++ build gives them.
 CLANG_CXXFLAGS = CXXFLAGS_COMMON .. CXXFLAGS_CLANG
+CLANG_CXXFLAGS_TEST = TEST_CXXFLAGS_COMMON .. CXXFLAGS_CLANG
 CLANG_WARNINGS = WARNINGS_COMMON .. " " .. WARNINGS_CLANG
 -- The main suite's on clang (tests/Tupfile.lua, clang-tests/Tupfile.lua). Its consteval designs
 -- exceed clang's default budget (.clangd matches). Product sketches must not: examples build at

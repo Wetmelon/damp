@@ -21,7 +21,7 @@ CLANG = 'sh ../tools/clang_cxx.sh '..CXX..' %o'
 -- The main suite (tests/Tupfile.lua).
 local main_includes = '-I../tests -I../inc -I.. -isystem../libs -isystem../libs/fmt/include ' ..
     '-isystem../libs/plotlypp/include -isystem../libs/json/single_include'
-local backend_flags = CLANG_CXXFLAGS..' -ffast-math'
+local backend_flags = CLANG_CXXFLAGS_TEST..' -ffast-math'
 local main_flags = backend_flags..' '..CLANG_TEST_CXXFLAGS
 -- The DEFAULT_BUDGET_TESTS (Tuprules.lua) at clang's default constexpr budget, as tests/Tupfile.lua
 -- builds them on clang.

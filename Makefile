@@ -13,7 +13,7 @@
 #
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
-.PHONY: all format compiledb build tests clang-tests examples examples-force sils \
+.PHONY: all format format-all compiledb build tests clang-tests examples examples-force sils \
         refs docs site site-publish doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
@@ -120,7 +120,18 @@ clang-tests:
 		./$$t || failed=1; \
 	done; exit $$failed
 
+# Format modified and untracked sources (fast everyday path); use `make format-all` for the whole tree.
 format:
+	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+		files=$$({ git diff --name-only --diff-filter=ACMR HEAD -- inc tests examples $(wildcard sil); \
+			git ls-files --others --exclude-standard -- inc tests examples $(wildcard sil); } \
+			| grep -E '\.(cpp|hpp)$$' | grep -v '/build/' | sort -u || true); \
+		if [ -n "$$files" ]; then clang-format -i $$files; fi; \
+	else \
+		$(MAKE) --no-print-directory format-all; \
+	fi
+
+format-all:
 	@clang-format -i $$(find inc $(wildcard sil) -name '*.hpp') \
 		$$(find tests examples -name '*.cpp' -o -name '*.hpp')
 
