@@ -227,13 +227,11 @@ template<typename T, typename... Opts>
  * | Member | What it is |
  * | --- | --- |
  * | predict(dt) | advance by dt without a reading (every control tick) |
- * | update(counts, dt) | one reading: false, nothing changed, on a failed design, a reading that is not finite or a dt that is not finite and positive (last_status() says so) |
+ * | update(counts, dt) | one reading: refused, nothing changed, on a failed design, a reading that is not finite or a dt that is not finite and positive (last_status() says so) |
  * | gains(), set_gains(spec) | the bandwidth in force (design::EncoderTrackerSpec), kₚ and kᵢ recomputed |
  *
  * A failed design does not compile when constant-evaluated, the error naming its status; at run
  * time valid() is false and every update is refused.
- *
- * @see MechanicalEstimator — the torque-driven variant that also estimates load.
  *
  * @tparam T Scalar type.
  */

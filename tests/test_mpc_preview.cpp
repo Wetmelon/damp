@@ -158,15 +158,15 @@ TEST_SUITE("MPC reference preview") {
         MPC<1, 1, 1, NP, NC, 0, double> one{art};
         MPC<1, 1, 1, NP, NC, 0, double> same{art};
         MPC<1, 1, 1, NP, NC, 0, double> ramp{art};
-        one.set_input_target(ColVec{10.0});
+        CHECK(one.set_input_target(ColVec{10.0}));
         MPC<1, 1, 1, NP, NC, 0, double>::InputPreview flat{};
         MPC<1, 1, 1, NP, NC, 0, double>::InputPreview rising{};
         for (std::size_t j = 0; j < NC; ++j) {
             flat[j] = ColVec{10.0};
             rising[j] = ColVec<1>{10.0 + (5.0 * static_cast<double>(j))};
         }
-        same.set_input_target(flat);
-        ramp.set_input_target(rising);
+        CHECK(same.set_input_target(flat));
+        CHECK(ramp.set_input_target(rising));
         CHECK(same.input_target() == 10.0);
         const ColVec x{50.0};
         one.update(x);

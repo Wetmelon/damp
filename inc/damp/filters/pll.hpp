@@ -374,10 +374,10 @@ protected:
  * math backend.
  *
  * @note A phase-locked loop is a tracker, not a reference-following controller,
- *       and does not satisfy SISOController -- its entry points are
+ *       and does not satisfy SisoController -- its entry points are
  *       `step(T input)` and `step(T input, T Ts)` returning the phase estimate θ̂, with the rest read
  *       out via member accessors. Use it as a frequency / phase estimator that feeds *into* a
- *       SISOController (e.g. a current-loop PR controller riding the PLL's
+ *       SisoController (e.g. a current-loop PR controller riding the PLL's
  *       phase estimate), not as a block inside `Cascade<Outer, Inner>`.
  */
 template<typename T>
@@ -490,7 +490,7 @@ private:
  * distorted grids use @ref DsogiPll, which adds SOGI-based sequence separation
  * ahead of the same loop filter.
  *
- * @note Like @ref SinglePhasePLL this is a tracker, not a SISOController:
+ * @note Like @ref SinglePhasePLL this is a tracker, not a SisoController:
  *       its entry points are `step(abc)` and `step(abc, Ts)` returning the phase estimate θ̂, with the
  *       rest read out via accessors.
  */
@@ -654,7 +654,7 @@ template<typename T = float>
  * for clean inputs; substitute MSTOGI when the αβ signals carry DC offset (its
  * extra TOGI state rejects DC in the quadrature channel).
  *
- * @note Like SinglePhasePLL this is a tracker, not a SISOController: its entry
+ * @note Like SinglePhasePLL this is a tracker, not a SisoController: its entry
  *       points are `step(const AlphaBeta&)` and `step(const AlphaBeta&, T Ts)` returning the phase estimate θ̂,
  *       with the rest read via accessors. The negative-sequence component is also exposed for
  *       unbalance monitoring / sequence-domain control.

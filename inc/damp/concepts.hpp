@@ -49,7 +49,7 @@
  *
  * Deliberately outside the taxonomy (documented, pinned by the conformance
  * tests in tests/test_concepts.cpp):
- * - Experiments (RelayAutotuner, PhaseParameterCalibrator): controllers
+ * - Experiments (RelayAutotuner): controllers
  *   with a lifecycle and a product; they get a concept when a generic
  *   controller-switch consumer exists.
  * - EKF/UKF/ESKF: predict(u) and one update per reading (update(h, y, R),

@@ -603,13 +603,13 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         };
         const auto steered = [&](auto& l, const auto& m, int k) {
             if (k == 0) {
-                l.set_input_target(handed_over(u_op + static_cast<T>(0.3)));
+                CHECK(l.set_input_target(handed_over(u_op + static_cast<T>(0.3))));
             }
             return l.step(r, m);
         };
         const auto steered_hand = [&](auto& l, const auto& m, int k) {
             if (k == 0) {
-                l.set_input_target(handed_over(handed_over(u_op + static_cast<T>(0.3)) - u_op));
+                CHECK(l.set_input_target(handed_over(handed_over(u_op + static_cast<T>(0.3)) - u_op)));
             }
             return l.step(r_hand, m);
         };

@@ -579,13 +579,19 @@ public:
     /**
      * @brief Replace the coefficients in place, keeping the delay line — for adaptive
      * filters that retune (e.g. grid-frequency tracking) without losing state.
+     *
+     * Refused (false, nothing changed) for a failed design and a coefficient that is not finite.
      */
-    constexpr void set_coefficients(const design::SecondOrderCoeffs<T>& c) {
+    [[nodiscard]] constexpr bool set_coefficients(const design::SecondOrderCoeffs<T>& c) {
+        if (!c.success || !damp::isfinite(c.b0) || !damp::isfinite(c.b1) || !damp::isfinite(c.b2) || !damp::isfinite(c.a1) || !damp::isfinite(c.a2)) {
+            return false;
+        }
         b0_ = c.b0;
         b1_ = c.b1;
         b2_ = c.b2;
         a1_ = c.a1;
         a2_ = c.a2;
+        return true;
     }
 
     /** @brief Most recent output y[n-1]; read/adjust to seed anti-windup unwinding. */
@@ -666,11 +672,9 @@ public:
         return x;
     }
 
-    /** @brief Replace coefficients of section @p i (keeps that section's delay line). */
-    constexpr void set_section(size_t i, const design::SecondOrderCoeffs<T>& c) {
-        if (i < NSections) {
-            sections_[i].set_coefficients(c);
-        }
+    /** @brief Replace coefficients of section @p i (keeps that section's delay line). Refused (false, nothing changed) past the last section, and as Biquad::set_coefficients refuses. */
+    [[nodiscard]] constexpr bool set_section(size_t i, const design::SecondOrderCoeffs<T>& c) {
+        return i < NSections && sections_[i].set_coefficients(c);
     }
 
     /** @brief Access one section (e.g. reset a single biquad after retune). */

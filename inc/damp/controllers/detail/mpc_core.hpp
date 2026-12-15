@@ -554,10 +554,18 @@ public:
      * An operating point of the application's (a preferred valve opening, the cheaper of two
      * actuators): Ru then trades it against the outputs, and an input target off the steady
      * input that holds r leaves an offset.
+     *
+     * Refused (false, the target in force kept) for an entry that is not finite.
      */
-    constexpr void set_input_target(const InputTarget& u_target) {
+    [[nodiscard]] constexpr bool set_input_target(const InputTarget& u_target) {
+        for (const auto& u : u_target.u) {
+            if (!mat::all_of(u, [](T v) { return damp::isfinite(v); })) {
+                return false;
+            }
+        }
         u_target_ = u_target.u;
         follow_target_ = false;
+        return true;
     }
 
     /** @brief Undo set_input_target: from the next control Ru pulls toward the target's input again, the default. */

@@ -12,11 +12,13 @@ and [known limitations](docs/known_limitations.md)).
 ### Added
 
 - `PatternMatrix` builds from a dense matrix on its pattern, `PatternMatrix<kP, float> H{m}`, and `fits(m)` says whether one is; it is no longer an aggregate ([#269](https://github.com/Wetmelon/damp/issues/269)).
+- The LQ laws and the model inverses have `operating_point()`, the point they run about, and `StateFeedforward` and `OutputInverse` have `valid()`: one built from a design it refuses returns 0 until `set_gains` installs another.
 
 ### Changed
 
 - Breaking: `matrix/matrix.hpp` is the matrix type alone, so a file that includes it and calls a solve, an eigensolver or `expm` also includes `matrix/linalg.hpp` or that function's module (`solve.hpp`, `eigen.hpp`, …); `control.hpp` includes them all. `A.inverse()` is `mat::inverse(A)` ([#443](https://github.com/Wetmelon/damp/issues/443)).
 - Breaking: `design::InputLimits` and `design::InputRateLimits` are `design::ActuatorLimits` and `design::ActuatorRateLimits`, in `design/actuator_limits.hpp`, and the limits structs' `.input` and `.input_rate` are `.actuator` and `.actuator_rate` (a SISO law's `holds_input_limit` and `input_move()` follow), so `law.limits().actuator` reads as the option it came from. The migration notes give one `sed` line for the types and the include ([#378](https://github.com/Wetmelon/damp/issues/378)).
+- Breaking: `MPC::set_input_target`, `Biquad::set_coefficients` and `BiquadCascade::set_section` return whether they took the value, and refuse one that is not finite or a failed design with nothing changed.
 
 ## [0.5.1] — 2026-12-13
 
