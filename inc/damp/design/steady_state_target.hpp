@@ -32,6 +32,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"

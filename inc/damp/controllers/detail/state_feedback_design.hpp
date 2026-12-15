@@ -17,6 +17,7 @@
 #include "damp/controllers/detail/lq_cost.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"

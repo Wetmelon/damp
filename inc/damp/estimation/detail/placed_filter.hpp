@@ -16,6 +16,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp" // Domain, SampledModel, sampled_model and the delays
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
