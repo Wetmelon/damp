@@ -326,7 +326,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`InteriorPointSolver`](inc/damp/design/qp.hpp#L2114) | Interior-point QP solver policy for damp::MPC |
 | [`InvariantSetResult`](inc/damp/design/invariant_set.hpp#L40) | Maximal positively invariant polytope G e ≤ h of x⁺ = A x |
 | [`JacobianStep`](inc/damp/design/linearization.hpp#L66) | Sets the relative step of the central-difference Jacobians of a linearization or a trim, hᵢ = ε·max(\|pᵢ\|, 1) |
-| [`Law`](inc/damp/design/model_inverse.hpp#L1627) | Law<kRes, T> of a `constexpr` model inverse: the runtime on the nonzeros of the design's maps, as constants of the type (+1 more overload) |
+| [`Law`](inc/damp/design/model_inverse.hpp#L1684) | Law<kRes, T> of a `constexpr` model inverse: the runtime on the nonzeros of the design's maps, as constants of the type (+1 more overload) |
 | [`LeadLagResult`](inc/damp/controllers/lead_lag.hpp#L165) | A lead-lag design deployed at a sample period: its sections in series, the limits the law starts with, and T_s |
 | [`LinearizationResult`](inc/damp/design/linearization.hpp#L384) | Result of nonlinear operating-point linearization |
 | [`LinearizedModel`](inc/damp/design/plant_model.hpp#L51) | A model linearized about a point: its StateSpace from to_state_space(), the point as operating_point (an OperatingPoint{.x, .u, .y}), whether the model rests there as at_rest(), and success and status, as design::linearize's LinearizationResult has them |
@@ -340,7 +340,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`MPCResult`](inc/damp/controllers/mpc_types.hpp#L638) | An MPC design: the condensed QP, the estimator when there is one, the steady-state target the runtime poses the QP about, and the limits the law starts with; consumed by damp::MPC |
 | [`OptionOf`](inc/damp/design/options.hpp#L130) | An option of the kind `Kind`: a type that names it, `using option_kind = Kind;` |
 | [`OutputDisturbance`](inc/damp/design/disturbance.hpp#L170) | Models an unmeasured offset on each reading, a random-walk state that adds to y (B_d = 0, C_d = I) (+5 more overloads) |
-| [`OutputInverse`](inc/damp/design/model_inverse.hpp#L1430) | The stable inverse at run time: the reference point (x , u ) from the output reference over the preview, seven matrix–vector products and the zero dynamics' state (+1 more overload) |
+| [`OutputInverse`](inc/damp/design/model_inverse.hpp#L1458) | The stable inverse at run time: the reference point (x , u ) from the output reference over the preview, seven matrix–vector products and the zero dynamics' state (+1 more overload) |
 | [`OutputInverseResult`](inc/damp/design/model_inverse.hpp#L361) | The stable inverse of a discrete model over a preview of NP output samples |
 | [`Parallel`](inc/damp/design/pid_design.hpp#L115) | Gains you already have, in the parallel form Kp + Kᵢ/s + K_d s: design::pid's model and rule in one |
 | [`PIDResult`](inc/damp/controllers/pid.hpp#L491) | A PID design deployed at a sample period: the continuous gains, the limits the law starts with, and T_s |
@@ -493,7 +493,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`stability_margin`](inc/damp/design/stability.hpp#L561) | Distance from the poles of sys to its domain's stability boundary |
 | [`state_feedback`](inc/damp/controllers/state_feedback.hpp#L486) | Designs the state-feedback law in the plant's own time domain, its gain from a cost (the DARE gain on a discrete plant, the CARE gain on a continuous one, for analysis), placed at poles, or given (+1 more overload) |
 | [`state_feedforward`](inc/damp/design/model_inverse.hpp#L300) | Designs the plant-inversion feedforward of a discrete model, the input that moves x⁺ = A·x + B·u along a state reference (+1 more overload) |
-| [`StateFeedback`](inc/damp/controllers/state_feedback_runtime.hpp#L242) | StateFeedback law{res}: the sizes, scalar, filter and target of design::state_feedback's result (+5 more overloads) |
+| [`StateFeedback`](inc/damp/controllers/state_feedback_runtime.hpp#L243) | StateFeedback law{res}: the sizes, scalar, filter and target of design::state_feedback's result (+5 more overloads) |
 | [`stsmc`](inc/damp/controllers/stsmc.hpp#L211) | Designs a super-twisting law from a bound on the matched disturbance's rate, deployed at Ts (+1 more overload) |
 | [`stsmc_gain_set`](inc/damp/controllers/detail/sliding_mode.hpp#L155) | The gain set of k₁, k₂, λ, k_lin, φ at the period Ts, or nullopt when a gain is outside its domain (k₁, k₂ finite and positive; λ, k_lin, φ finite and ≥ 0), a k_lin or a φ ≠ 0 where Linear or Smoothed leaves it out, Ts is not finite and positive, 1/T_s overflows, or a φ > 0 is too small to invert (boundary_layer_of) |
 | [`STSMCController`](inc/damp/controllers/stsmc.hpp#L590) | Deduce the runtime from its design, keeping the result's scalar |
@@ -829,7 +829,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | Name | Description |
 | ---- | ----------- |
 | [`Biquad`](inc/damp/filters/biquad.hpp#L534) | Second-order IIR (biquad) section runtime (+1 more overload) |
-| [`BiquadCascade`](inc/damp/filters/biquad.hpp#L625) | Cascade of second-order sections (SOS) for higher-order IIR filters (+1 more overload) |
+| [`BiquadCascade`](inc/damp/filters/biquad.hpp#L631) | Cascade of second-order sections (SOS) for higher-order IIR filters (+1 more overload) |
 | [`Delay`](inc/damp/filters/delay.hpp#L28) | Discrete-time delay buffer |
 | [`DsogiPll`](inc/damp/filters/pll.hpp#L669) | Dual-SOGI three-phase positive-sequence PLL (DSOGI-PLL) |
 | [`FirDesignResult`](inc/damp/filters/fir.hpp#L67) | Window-method FIR design result |
@@ -996,7 +996,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`DrivePair`](inc/damp/toolbox/io.hpp#L235) | Left/right actuator pair (differential/arcade drive output) |
 | [`EncoderGate`](inc/damp/encoder/gate.hpp#L113) | Validates encoder readings before they reach the tracker |
 | [`EncoderGateConfig`](inc/damp/encoder/gate.hpp#L43) | Configuration for EncoderGate. Positions in counts, as the tracker's |
-| [`EncoderTracker`](inc/damp/encoder/tracker.hpp#L241) | Encoder position (exact) and speed (smoothed) from absolute counts, from design::encoder_tracker (+1 more overload) |
+| [`EncoderTracker`](inc/damp/encoder/tracker.hpp#L239) | Encoder position (exact) and speed (smoothed) from absolute counts, from design::encoder_tracker (+1 more overload) |
 | [`EncoderTrackerResult`](inc/damp/encoder/tracker.hpp#L71) | An encoder tracker's design: its loop, the gains it runs, its starting state and whether it interpolates position, and whether and why it failed |
 | [`EncoderTrackerSpec`](inc/damp/encoder/tracker.hpp#L43) | Sets an encoder tracker's loop; design::encoder_tracker takes it, and EncoderTracker::gains and set_gains read and write it |
 | [`EncoderVerdict`](inc/damp/encoder/gate.hpp#L31) | What EncoderGate made of a reading |
