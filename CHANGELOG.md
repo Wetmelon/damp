@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-14
+
+API names and headers, with the designs' math unchanged. Three changes break: `matrix.hpp` is the matrix type without the linear algebra, `InputLimits` is `ActuatorLimits`, and three setters return whether they took the value.
+
 ### Added
 
 - `PatternMatrix` builds from a dense matrix on its pattern, `PatternMatrix<kP, float> H{m}`, and `fits(m)` says whether one is; it is no longer an aggregate ([#269](https://github.com/Wetmelon/damp/issues/269)).
@@ -508,6 +512,7 @@ Runtime controllers and estimators default to `float`; design synthesis defaults
 
 See [docs/known_limitations.md](docs/known_limitations.md).
 
+[0.5.2]: https://github.com/Wetmelon/damp/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Wetmelon/damp/releases/tag/v0.5.1
 [0.5.0]: https://github.com/Wetmelon/damp/releases/tag/v0.5.0
 [0.4.1]: https://github.com/Wetmelon/damp/releases/tag/v0.4.1
