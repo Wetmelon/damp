@@ -7,26 +7,21 @@
 
 /**
  * @file matrix.hpp
- * @brief Umbrella header for the fixed-size linear-algebra library. Pulls in the
- *        Matrix class (core.hpp) plus every extension that provides out-of-line
- *        members and free functions (block views, vectors, factorizations,
- *        solvers, eigen, matrix functions). Include this to get the full API.
- *        The leaves each include core.hpp directly, so include order here is
- *        irrelevant and the formatter may sort these freely.
+ * @brief The fixed-size matrix type: Matrix, ColVec and RowVec, blocks, views and concatenation,
+ *        ConstMatrix, SparsityPattern and PatternMatrix, and the traits they share. Linear algebra
+ *        (factorizations, solves, eigenvalues, the SVD, matrix functions) is in linalg.hpp and
+ *        its modules.
+ *
+ * Each part includes core.hpp itself, so the order here does not matter and the formatter may
+ * sort these freely.
  */
 
-#include "damp/matrix/block.hpp"             // IWYU pragma: export
-#include "damp/matrix/colvec.hpp"            // IWYU pragma: export
-#include "damp/matrix/concat.hpp"            // IWYU pragma: export
-#include "damp/matrix/const_matrix.hpp"      // IWYU pragma: export
-#include "damp/matrix/core.hpp"              // IWYU pragma: export
-#include "damp/matrix/decomposition.hpp"     // IWYU pragma: export
-#include "damp/matrix/eigen.hpp"             // IWYU pragma: export
-#include "damp/matrix/functions.hpp"         // IWYU pragma: export
-#include "damp/matrix/generalized_eigen.hpp" // IWYU pragma: export
-#include "damp/matrix/matrix_traits.hpp"     // IWYU pragma: export
-#include "damp/matrix/pattern_matrix.hpp"    // IWYU pragma: export
-#include "damp/matrix/rowvec.hpp"            // IWYU pragma: export
-#include "damp/matrix/solve.hpp"             // IWYU pragma: export
-#include "damp/matrix/svd.hpp"               // IWYU pragma: export
-#include "damp/matrix/views.hpp"             // IWYU pragma: export
+#include "damp/matrix/block.hpp"          // IWYU pragma: export
+#include "damp/matrix/colvec.hpp"         // IWYU pragma: export
+#include "damp/matrix/concat.hpp"         // IWYU pragma: export
+#include "damp/matrix/const_matrix.hpp"   // IWYU pragma: export
+#include "damp/matrix/core.hpp"           // IWYU pragma: export
+#include "damp/matrix/matrix_traits.hpp"  // IWYU pragma: export
+#include "damp/matrix/pattern_matrix.hpp" // IWYU pragma: export
+#include "damp/matrix/rowvec.hpp"         // IWYU pragma: export
+#include "damp/matrix/views.hpp"          // IWYU pragma: export

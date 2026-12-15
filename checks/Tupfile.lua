@@ -80,6 +80,16 @@ tup.rule(
     }
 )
 
+-- runtime-includes: a runtime header reaches no eigensolver, SVD, matrix function or discretization
+tup.rule(
+    headers,
+    'sh ../tools/contract_check.sh runtime-includes "' .. CXX .. '" %o',
+    {
+        'build/runtime_includes.ok',
+        '^build/probe.*',
+    }
+)
+
 -- ---------------------------------------------------------------------------
 -- Asm dumps (arm-none-eabi, Cortex-M7) — cycle inspection via cycle_guesser.py
 -- Skipped (and passing) without arm-none-eabi-g++ on PATH: tools/arm_asm_dump.sh.

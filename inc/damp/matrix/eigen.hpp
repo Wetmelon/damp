@@ -4,11 +4,11 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #pragma once
-// IWYU pragma: private, include "damp/matrix/matrix.hpp"
 
 /**
  * @file eigen.hpp
- * @brief Eigenvalue algorithms
+ * @brief Eigenvalues of a real square matrix and its real Schur form: compute_eigenvalues(), by
+ *        balancing, Hessenberg reduction and the Francis double-shift QR iteration.
  */
 
 

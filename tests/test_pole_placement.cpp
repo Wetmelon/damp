@@ -18,6 +18,7 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matlab.hpp"
+#include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"

@@ -25,7 +25,10 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
+#include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp {

@@ -10,6 +10,8 @@
 #include "damp/backend.hpp"
 #include "damp/design/lyapunov.hpp"
 #include "damp/matlab.hpp"
+#include "damp/matrix/decomposition.hpp"
+#include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

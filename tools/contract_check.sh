@@ -6,6 +6,7 @@
 #   sh tools/contract_check.sh embedded     <g++> <stamp>
 #   sh tools/contract_check.sh workbench    <g++> <stamp>
 #   sh tools/contract_check.sh nostd        <g++> <stamp>
+#   sh tools/contract_check.sh runtime-includes <g++> <stamp>
 #
 # <g++> is one argument and may carry flags: "clang++ --target=x86_64-w64-mingw32".
 #
@@ -16,6 +17,8 @@
 # nostd:        checks/nostd/nostd_check.cpp must build and run with no C++ standard
 #               headers at all (-nostdinc++, ETL_NO_STL): a constexpr design and its tick. An
 #               unguarded hosted #include anywhere in the core fails it.
+# runtime-includes: each runtime header below, preprocessed alone, reaches none of the design-time
+#               headers below (the eigensolvers, the SVD, the matrix functions, discretization).
 set -e
 
 mode=$1
@@ -23,7 +26,7 @@ GXX=$2
 OUT=$3
 
 if [ -z "$mode" ] || [ -z "$GXX" ] || [ -z "$OUT" ]; then
-    echo "usage: contract_check.sh <freestanding|embedded|workbench|nostd> <g++> <stamp>" >&2
+    echo "usage: contract_check.sh <freestanding|embedded|workbench|nostd|runtime-includes> <g++> <stamp>" >&2
     exit 2
 fi
 
@@ -128,6 +131,50 @@ nostd)
 
     rm -f "$exe" "${probe}.log"
     echo "nostd-check OK: a constexpr design and its tick run with no C++ standard headers"
+    echo ok >"$OUT"
+    ;;
+
+runtime-includes)
+    # The runtime headers, and the design-time headers none of them may reach (#443).
+    runtime='damp/controllers/law.hpp'
+    design_only='damp/matrix/eigen.hpp damp/matrix/svd.hpp damp/matrix/functions.hpp damp/matrix/generalized_eigen.hpp damp/systems/discretization.hpp'
+
+    failed=0
+    for h in $runtime; do
+        printf '#include "%s"\n' "$h" >"$probe"
+        # -H lists each header as it is opened, one dot per level: the first path to each one.
+        if ! $GXX -std=c++20 -Iinc -E -H "$probe" -o "${probe}.i" 2>"${probe}.log"; then
+            cat "${probe}.log" >&2
+            echo "runtime-includes-check FAILED: $h does not preprocess alone" >&2
+            failed=1
+            continue
+        fi
+        for d in $design_only; do
+            path=$(tr '\\' '/' <"${probe}.log" | awk -v want="inc/$d" '
+                /^\.+ / {
+                    n = index($0, " ") - 1
+                    stack[n] = substr($0, n + 2)
+                    p = stack[n]
+                    if (length(p) >= length(want) && substr(p, length(p) - length(want) + 1) == want) {
+                        s = stack[1]
+                        for (i = 2; i <= n; i++) s = s " -> " stack[i]
+                        print s
+                        exit
+                    }
+                }')
+            if [ -n "$path" ]; then
+                echo "runtime-includes-check FAILED: $h reaches $d, a design-time header, through" >&2
+                echo "    $path" >&2
+                failed=1
+            fi
+        done
+    done
+
+    rm -f "$probe" "${probe}.i" "${probe}.log"
+    if [ "$failed" -ne 0 ]; then
+        exit 1
+    fi
+    echo "runtime-includes-check OK: $runtime: no eigensolver, SVD, matrix function or discretization"
     echo ok >"$OUT"
     ;;
 

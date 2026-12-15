@@ -15,7 +15,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp" // Domain, SampledModel, sampled_model and the delays
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -28,6 +27,7 @@
 #include "damp/matrix/functions.hpp" // mat::one_norm (κ₁(A))
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/matrix/svd.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp {

@@ -13,8 +13,11 @@
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/matrix/eigen.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
+#include "damp/matrix/solve.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -644,7 +647,7 @@ TEST_SUITE("Matrix Functions") {
                 D(2, 3) = 0.7; // a complex pair
                 D(3, 2) = -0.7;
             }
-            const Matrix<4, 4>    X = S * D * S.inverse().value();
+            const Matrix<4, 4>    X = S * D * mat::inverse(S).value();
             const Matrix<4, 4, T> A(Matrix<4, 4>(X * X));
             const auto            R = mat::sqrt(A);
             REQUIRE(R.has_value());

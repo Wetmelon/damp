@@ -11,6 +11,7 @@
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

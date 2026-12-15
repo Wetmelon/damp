@@ -10,7 +10,9 @@
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -37,7 +39,7 @@ concept Subtractable = requires(const A& a, const B& b) { a - b; };
 // Largest |A·A⁻¹ − I| element, for verifying inverses on conditioned matrices.
 template<size_t N, typename T>
 T inverse_residual(const Matrix<N, N, T>& A) {
-    auto inv = A.inverse();
+    auto inv = mat::inverse(A);
     REQUIRE(inv.has_value());
     Matrix<N, N, T> prod = A * inv.value();
     Matrix<N, N, T> I = Matrix<N, N, T>::identity();
@@ -57,11 +59,11 @@ TEST_SUITE("robustness") {
     TEST_CASE("inverse of structurally singular matrices returns nullopt") {
         SUBCASE("zero matrix 3x3") {
             Matrix<3, 3, double> Z{};
-            CHECK_FALSE(Z.inverse().has_value());
+            CHECK_FALSE(mat::inverse(Z).has_value());
         }
         SUBCASE("zero matrix 5x5") {
             Matrix<5, 5, double> Z{};
-            CHECK_FALSE(Z.inverse().has_value());
+            CHECK_FALSE(mat::inverse(Z).has_value());
         }
         SUBCASE("duplicate rows") {
             Matrix A = {
@@ -69,7 +71,7 @@ TEST_SUITE("robustness") {
                 {1.0, 2.0, 3.0}, // identical to row 0
                 {4.0, 5.0, 7.0},
             };
-            CHECK_FALSE(A.inverse().has_value());
+            CHECK_FALSE(mat::inverse(A).has_value());
         }
         SUBCASE("duplicate columns") {
             Matrix A = {
@@ -77,7 +79,7 @@ TEST_SUITE("robustness") {
                 {4.0, 4.0, 6.0},
                 {7.0, 7.0, 9.0},
             };
-            CHECK_FALSE(A.inverse().has_value());
+            CHECK_FALSE(mat::inverse(A).has_value());
         }
         SUBCASE("linearly dependent row (r2 = r0 + r1)") {
             Matrix A = {
@@ -85,12 +87,12 @@ TEST_SUITE("robustness") {
                 {4.0, 5.0, 6.0},
                 {5.0, 7.0, 9.0}, // = row0 + row1
             };
-            CHECK_FALSE(A.inverse().has_value());
+            CHECK_FALSE(mat::inverse(A).has_value());
         }
         SUBCASE("zero row inside larger system") {
             Matrix<4, 4, double> A = Matrix<4, 4, double>::identity();
             A(2, 2) = 0.0; // diagonal zero -> singular
-            CHECK_FALSE(A.inverse().has_value());
+            CHECK_FALSE(mat::inverse(A).has_value());
         }
     }
 
@@ -102,7 +104,7 @@ TEST_SUITE("robustness") {
         };
         CHECK(mat::det(singular) == doctest::Approx(0.0).epsilon(1e-10));
         CHECK(mat::rank(singular) == 2);
-        CHECK_FALSE(singular.inverse().has_value());
+        CHECK_FALSE(mat::inverse(singular).has_value());
 
         Matrix full = {
             {2.0, 0.0, 1.0, 0.0},
@@ -112,7 +114,7 @@ TEST_SUITE("robustness") {
         };
         CHECK(mat::rank(full) == 4);
         CHECK(std::abs(mat::det(full)) > 1.0);
-        CHECK(full.inverse().has_value());
+        CHECK(mat::inverse(full).has_value());
     }
 
     TEST_CASE("ill-conditioned but invertible matrices still round-trip") {
@@ -174,7 +176,7 @@ TEST_SUITE("robustness") {
         };
         auto X = mat::solve(A, B);
         REQUIRE(X.has_value());
-        Matrix<3, 2, double> viaInv = A.inverse().value() * B;
+        Matrix<3, 2, double> viaInv = mat::inverse(A).value() * B;
         // And the residual A*X - B should vanish.
         Matrix<3, 2, double> resid = (A * X.value()) - B;
         for (size_t i = 0; i < 3; ++i) {

@@ -46,8 +46,9 @@ tup --quiet compiledb  # refresh compile_commands.json, no full rebuild
 `make` and confirm it exits 0. It is the only command that covers everything:
 formatting, the test runner, both backend runners, examples (built *and* run),
 the embedded/freestanding/workbench/no-C++-headers contract checks, the
-option matrices of `docs/design_calls.md` against the headers and the codegen
-budget. It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
+runtime-includes check (`law.hpp` reaches no eigensolver, SVD, matrix function or
+discretization), the option matrices of `docs/design_calls.md` against the
+headers and the codegen budget. It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
 don't conflict on them, and `make refs` regenerates them on `main` after merges.
 `tup tests`, `test_runner`, or a hand-built subset are for iterating, not a
 substitute. `make` builds with g++ (and checks that the product sketches fit
@@ -185,6 +186,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - A public header exports (`// IWYU pragma: export`) what its users name to call and deploy it: `Law` (`controllers/law.hpp`, through the header that specializes it), its configs and results, and the option types only its designs take (`KalmanNoise`, the disturbance models).
   - Vocabulary types (`Matrix`, `StateSpace`, `Bounds`, `InputDelay`) are the user's own includes, or come with `control.hpp`, which exports every public header, `backend.hpp` and `math/math.hpp`.
   - A part of an umbrella (`matrix/core.hpp`, …) says `// IWYU pragma: private, include "damp/matrix/matrix.hpp"`, and every `detail/` header says `// IWYU pragma: private`.
+  - `matrix/matrix.hpp` is the matrix type: its nine parts (`core`, `colvec`, `rowvec`, `block`, `views`, `concat`, `const_matrix`, `pattern_matrix`, `matrix_traits`) are private to it. The linear algebra is six public modules (`decomposition`, `solve`, `eigen`, `svd`, `functions`, `generalized_eigen`), which `matrix/linalg.hpp` exports with `matrix.hpp`. A library header that calls linear algebra includes the module it calls, not `linalg.hpp`, which only `control.hpp` exports: a runtime header that needs a solve then reaches no eigensolver.
   - A private header's exports stop at it, so a public header exports the public ones its users name itself (`lqr.hpp` exports `law.hpp`).
   - The examples include `control.hpp` (`workbench.hpp` in a SIL that simulates), and by name only the headers outside it (`motor/`, `kinematics/`, `plot_plotly.hpp`). A `detail/` include that `make iwyu` asks for in an example is a missing export.
 

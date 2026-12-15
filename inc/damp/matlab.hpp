@@ -73,6 +73,7 @@
 #include "damp/filters/fir.hpp"
 #include "damp/filters/pade.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/svd.hpp"
 #include "damp/systems/discretization.hpp"

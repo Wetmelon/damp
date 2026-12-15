@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #pragma once
-// IWYU pragma: private, include "damp/matrix/matrix.hpp"
 
 /**
  * @file functions.hpp
@@ -908,8 +907,8 @@ template<typename T, size_t N>
 
     for (int iter = 0; iter < 50; ++iter) {
         // Inverse is the deliverable of each Denman–Beavers half-step.
-        auto Y_inv = Y.inverse();
-        auto Z_inv = Z.inverse();
+        auto Y_inv = mat::inverse(Y);
+        auto Z_inv = mat::inverse(Z);
 
         if (!Y_inv || !Z_inv) {
             return damp::nullopt;
@@ -1143,7 +1142,7 @@ template<typename T, size_t N, typename I>
 
     Matrix<N, N, T> base = A;
     if (negate) {
-        const auto inv = A.inverse();
+        const auto inv = mat::inverse(A);
         if (!inv) {
             return damp::nullopt;
         }

@@ -13,7 +13,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/lq_cost.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
 #include "damp/controllers/state_feedback_types.hpp"

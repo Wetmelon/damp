@@ -22,6 +22,7 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -1595,7 +1596,7 @@ TEST_CASE("suggest_mpc_horizon does not read a defective integrator as a slow po
     // the computed eigenvalues sit O(√eps) off 1.
     const Matrix J{{1.0, 100.0}, {0.0, 1.0}};
     const Matrix Tm{{1.0, 0.3}, {0.7, 1.9}};
-    const auto   Ti = Tm.inverse();
+    const auto   Ti = mat::inverse(Tm);
     REQUIRE(Ti.has_value());
     const StateSpace<2, 1, 1> sys{.A = Tm * J * *Ti, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
     CHECK_FALSE(design::suggest_mpc_horizon(sys).success);
@@ -1604,7 +1605,7 @@ TEST_CASE("suggest_mpc_horizon does not read a defective integrator as a slow po
     // suggested NP = 8686359.
     const Matrix J3{{1.0, 0.1, 0.005}, {0.0, 1.0, 0.1}, {0.0, 0.0, 1.0}};
     const Matrix T3{{1.0, 0.3, -0.2}, {0.7, 1.9, 0.4}, {0.1, -0.5, 1.3}};
-    const auto   T3i = T3.inverse();
+    const auto   T3i = mat::inverse(T3);
     REQUIRE(T3i.has_value());
     const StateSpace<3, 1, 1> triple{.A = T3 * J3 * *T3i, .B = {{0.0}, {0.0}, {1.0}}, .C = {{1.0, 0.0, 0.0}}, .Ts = 0.1};
     CHECK_FALSE(design::suggest_mpc_horizon(triple).success);

@@ -23,10 +23,12 @@
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/matrix/matrix.hpp"
 
 namespace damp {
 

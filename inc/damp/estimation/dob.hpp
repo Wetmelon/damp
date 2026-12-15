@@ -24,7 +24,6 @@
  */
 
 #include "damp/backend.hpp" // damp::array
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"

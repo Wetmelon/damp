@@ -117,6 +117,7 @@
 #include "damp/estimation/sqrt_covariance.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/matrix/solve.hpp"

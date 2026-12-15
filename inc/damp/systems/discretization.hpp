@@ -14,7 +14,10 @@
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/delay_split.hpp" // DelaySplit, split_delay
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"

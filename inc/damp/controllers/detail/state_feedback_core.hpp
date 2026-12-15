@@ -27,6 +27,7 @@
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {

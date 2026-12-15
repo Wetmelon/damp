@@ -854,7 +854,7 @@ struct Transform4 : public Mat4<T> {
      * @brief Rigid inverse [R t; 0 1]⁻¹ = [Rᵀ, −Rᵀt; 0 1]
      *
      * Analytic for a rigid transform (no 4×4 LU). Wrapped in @c optional so the
-     * signature matches @c Mat4::inverse(); always succeeds for finite input.
+     * signature matches mat::inverse(); always succeeds for finite input.
      */
     [[nodiscard]] constexpr damp::optional<Transform4> inverse() const {
         const DCM<T> Rt = rotation().transpose();

@@ -14,7 +14,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format compiledb build tests clang-tests examples examples-force sils \
-        refs docs site site-publish doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check ci \
+        refs docs site site-publish doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-budget clangdb tidy iwyu fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -216,9 +216,15 @@ workbench-check:
 nostd-check:
 	@$(TUP) checks/build/nostd.ok
 
+# law.hpp, preprocessed alone, reaches no eigensolver, SVD, matrix function or discretization
+# (tools/contract_check.sh runtime-includes, which lists the headers).
+runtime-includes-check:
+	@$(TUP) checks/build/runtime_includes.ok
+
 # Lean gate: no formatting, no examples, no boards. Needs `tup init` on a fresh clone.
 ci: doxygen-style-check option-table-check detail-namespace-check
-	@$(TUP) tests checks/build/embedded.ok checks/build/freestanding.ok checks/build/workbench.ok checks/build/nostd.ok
+	@$(TUP) tests checks/build/embedded.ok checks/build/freestanding.ok checks/build/workbench.ok checks/build/nostd.ok \
+		checks/build/runtime_includes.ok
 	$(run_tests)
 	@$(MAKE) --no-print-directory target-smoke
 
