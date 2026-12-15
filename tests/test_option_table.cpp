@@ -54,6 +54,8 @@
 #include "damp/estimation/relay_autotune.hpp"
 #include "damp/estimation/rls.hpp"
 #include "damp/filters/pll.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "ulps.hpp"
 

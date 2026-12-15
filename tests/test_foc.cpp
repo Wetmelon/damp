@@ -14,6 +14,7 @@
 #include "damp/motor/foc.hpp"
 #include "damp/motor/spm.hpp"
 #include "damp/systems/transfer_function.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"

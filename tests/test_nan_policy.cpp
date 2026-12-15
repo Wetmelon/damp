@@ -28,6 +28,7 @@
 #include "damp/design/qp.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/ukf.hpp"
 #include "damp/filters/moving_average.hpp"
 #include "damp/math/math.hpp"

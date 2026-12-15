@@ -79,6 +79,8 @@
 #include "damp/filters/sogi.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/geometry.hpp"
+#include "damp/math/split_real.hpp"
+#include "damp/math/transforms.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/discretization.hpp"

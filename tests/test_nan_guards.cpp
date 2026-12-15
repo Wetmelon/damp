@@ -55,6 +55,7 @@
 #include "damp/estimation/relay_autotune.hpp"
 #include "damp/estimation/rls.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/state_variable_filter.hpp"
 #include "damp/estimation/ukf.hpp"
 #include "damp/filters/differentiator.hpp"
