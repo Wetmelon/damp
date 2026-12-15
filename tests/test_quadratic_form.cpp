@@ -115,3 +115,24 @@ TEST_SUITE("quadratic_form") {
         static_assert(S(0, 1) == S(1, 0));
     }
 }
+
+TEST_SUITE("symmetric_product") {
+    // A·B for factors whose product is symmetric: the lower triangle of the general product, mirrored.
+    TEST_CASE_TEMPLATE("matches A*B on the lower triangle, at run time and compile time", T, float, double) {
+        // B = X Mᵀ, so M·B is symmetric: M 3×2 with a zero, X symmetric, small integers throughout.
+        constexpr auto M = Matrix{{1.0, 2.0}, {3.0, 0.0}, {5.0, 6.0}}.as<T>();
+        constexpr auto B = Matrix{{4.0, 6.0, 16.0}, {7.0, 3.0, 23.0}}.as<T>();
+        constexpr auto at_compile_time = mat::detail::symmetric_product(M, B);
+        const auto     at_run_time = mat::detail::symmetric_product(M, B);
+        const auto     full = M * B;
+        static_assert(at_compile_time(0, 1) == at_compile_time(1, 0) && at_compile_time(0, 2) == at_compile_time(2, 0) && at_compile_time(1, 2) == at_compile_time(2, 1));
+        CHECK(at_compile_time == full);
+        CHECK(at_run_time == full);
+    }
+
+    TEST_CASE("a product that is not symmetric gives its lower triangle mirrored, and an empty sum zero") {
+        const auto S = mat::detail::symmetric_product(Matrix{{1.0, 0.0}, {0.0, 1.0}}, Matrix{{1.0, 9.0}, {2.0, 3.0}});
+        CHECK(S == Matrix{{1.0, 2.0}, {2.0, 3.0}});
+        CHECK(mat::detail::symmetric_product(Matrix<2, 0>{}, Matrix<0, 2>{}) == Matrix<2, 2>{});
+    }
+}

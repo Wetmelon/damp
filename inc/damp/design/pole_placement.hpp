@@ -874,9 +874,11 @@ template<size_t N, typename T>
  * exponent leaves room for the ε^{1/m} spread of a Jordan chain of order m and for an
  * ill-conditioned eigenvector basis; a gain that misses the spectrum, an eigensolver that does
  * not converge, or a non-finite gain fails.
+ *
+ * @return the eigenvalues, which are the placed loop's poles, or damp::nullopt when they miss
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr bool placement_matches(
+[[nodiscard]] constexpr damp::optional<damp::array<damp::complex<T>, NX>> matched_poles(
     const Matrix<NX, NX, T>&                 A,
     const Matrix<NX, NU, T>&                 B,
     const Matrix<NU, NX, T>&                 K,
@@ -884,11 +886,11 @@ template<size_t NX, size_t NU, typename T>
 ) {
     const auto ev = mat::compute_eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
     if (!ev.success) {
-        return false;
+        return damp::nullopt;
     }
     const T size = A.norm() + (B.norm() * K.norm());
     if (!damp::isfinite(size)) {
-        return false;
+        return damp::nullopt;
     }
     damp::array<bool, NX> claimed{};
     for (size_t i = 0; i < NX; ++i) {
@@ -909,11 +911,11 @@ template<size_t NX, size_t NU, typename T>
             }
         }
         if (best == NX || !(best_d <= tol)) {
-            return false;
+            return damp::nullopt;
         }
         claimed[best] = true;
     }
-    return true;
+    return ev.values;
 }
 
 /**
@@ -925,7 +927,7 @@ template<size_t NX, size_t NU, typename T>
  * depend on the time unit. nullopt if 𝒞′ is numerically rank-deficient (mat::rank): a mode
  * that B reaches only below roundoff would need a gain of order 1/ε. The imaginary parts of φ's
  * coefficients are dropped, so a set that is not conjugate-closed gives a gain that misses it
- * (and fails placement_matches).
+ * (and fails matched_poles).
  *
  * @see "Der Entwurf linearer Regelungssysteme im Zustandsraum" (Ackermann, 1972)
  */
@@ -976,16 +978,17 @@ template<size_t NX, typename T>
  * pole in a spectrum with complex pairs, goes through the Klein–Moore construction instead.
  * With one input the gain is unique, so a cluster (same_cluster), whose KNV eigenvectors are
  * nearly parallel, takes the Ackermann gain, and so does a request the other paths miss. The
- * result is certified against the request (placement_matches). Writes K and returns the
- * status: invalid_parameter for a non-finite pole, singular for a rank-deficient B,
- * not_placeable otherwise.
+ * result is certified against the request (matched_poles). Writes K and the poles
+ * e = eig(A − B·K) the certificate computed, and returns the status: invalid_parameter for a
+ * non-finite pole, singular for a rank-deficient B, not_placeable otherwise.
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr DesignStatus place_gain(
     const Matrix<NX, NX, T>&                 A,
     const Matrix<NX, NU, T>&                 B,
     const damp::array<damp::complex<T>, NX>& poles,
-    Matrix<NU, NX, T>&                       K
+    Matrix<NU, NX, T>&                       K,
+    damp::array<damp::complex<T>, NX>&       e
 ) {
     static_assert(NU <= NX, "place requires NU <= NX (no more inputs than states)");
     if (!finite_poles(poles)) {
@@ -1003,16 +1006,24 @@ template<size_t NX, size_t NU, typename T>
     } else if ((NU > 1) || !has_clustered_poles(poles)) {
         gain = knv_place(A, B, poles);
     }
+    damp::optional<damp::array<damp::complex<T>, NX>> placed{};
+    if (gain) {
+        placed = matched_poles(A, B, *gain, poles);
+    }
     if constexpr (NU == 1) {
         // One input: the gain is unique, from the requested polynomial.
-        if (!gain || !placement_matches(A, B, *gain, poles)) {
+        if (!placed) {
             gain = ackermann_gain(A, B, poles);
+            if (gain) {
+                placed = matched_poles(A, B, *gain, poles);
+            }
         }
     }
-    if (!gain || !placement_matches(A, B, *gain, poles)) {
+    if (!placed) {
         return DesignStatus::not_placeable;
     }
     K = *gain;
+    e = *placed;
     return DesignStatus::ok;
 }
 
@@ -1117,19 +1128,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return set_status(out, DesignStatus::invalid_sample_time); // no time domain
     }
-    const DesignStatus status = place_gain(sys.A, sys.B, poles, out.K);
-    if (status == DesignStatus::ok) {
-        out.e = stability::closed_loop_poles(sys.A, sys.B, out.K);
-    }
-    set_status(out, status);
-    return out;
+    return set_status(out, place_gain(sys.A, sys.B, poles, out.K, out.e));
 }
 
 /**
  * @brief A gain given rather than placed, checked as a design checks its own: K with its poles
  *        eig(A − B·K), refused unless the loop it closes is stable
  *
- * The check a given gain takes in place of a placement's certificate (placement_matches): every
+ * The check a given gain takes in place of a placement's certificate (matched_poles): every
  * entry of A, B and K finite, then the eigenvalues of A − B·K inside the stability region of
  * the domain, |λ| < 1 at @p Ts > 0 (Schur), Re λ < 0 at @p Ts = 0 (Hurwitz), each farther inside
  * than the roundoff of computing it (on_boundary_band, the band an LQ design's certificate
@@ -1655,12 +1661,16 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
         return refused<Result>(DesignStatus::singular);
     }
     const auto placed = jordan_place(sys.A, sys.B, blocks, opts);
-    if (!placed || !placement_matches(sys.A, sys.B, placed->K, block_spectrum<NX>(blocks))) {
+    if (!placed) {
+        return refused<Result>(DesignStatus::not_placeable);
+    }
+    const auto e = matched_poles(sys.A, sys.B, placed->K, block_spectrum<NX>(blocks));
+    if (!e) {
         return refused<Result>(DesignStatus::not_placeable);
     }
     Result out = *placed;
     out.Ts = sys.Ts;
-    out.e = stability::closed_loop_poles(sys.A, sys.B, out.K);
+    out.e = *e;
     set_status(out, DesignStatus::ok);
     return out;
 }

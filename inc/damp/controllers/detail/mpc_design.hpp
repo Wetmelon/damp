@@ -34,7 +34,6 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/decomposition.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/delay_split.hpp"
 #include "damp/systems/discretization.hpp"
@@ -467,8 +466,8 @@ struct MpcContinuousCost {
  *
  * Over the period the input is held, u = S_u·u′; d and r′ are constant, y′ = S_y⁻¹·(C·x + D·u).
  * The reference and the disturbance are carried as constant states of the plant, so one Van Loan
- * exponential gives every cross term exactly: the state's
- * motion within the period under the held input, the disturbance, and the reference.
+ * integral gives every cross term exactly: the state's motion within the period under the held
+ * input, the disturbance, and the reference.
  *
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
  */
@@ -525,8 +524,7 @@ template<size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
     for (size_t j = 0; j < NU; ++j) {
         P(NPS + j, NXP + j) = scale_u(j);
     }
-    const Matrix<NS, NS, T> W = P.transpose() * (Wp * P);
-    return (W + W.transpose()) * static_cast<T>(0.5);
+    return mat::detail::symmetric_product(Matrix<NS, NW, T>(P.transpose()), Matrix<NW, NS, T>(Wp * P));
 }
 
 /**
@@ -566,13 +564,16 @@ template<size_t NX, size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
             Ds(i, j) = plant.D(i, j) / scale_y(i);
         }
     }
-    const Matrix<NPS, NY, T>  EtQ = E.transpose() * Qy;
-    const Matrix<NPS, NPS, T> Qp = EtQ * E;
-    const Matrix<NU, NU, T>   Rp = Ds.transpose() * (Qy * Ds);
-    const Matrix<NPS, NU, T>  Np = EtQ * Ds;
-    Matrix<NW, NW, T>         flow{}; // d/dt [p; v] = [Ap·p + Bp·v; 0]
+    const Matrix<NPS, NY, T> EtQ = E.transpose() * Qy;
+    const Matrix<NPS, NU, T> Np = EtQ * Ds;
+    Matrix<NW, NW, T>        flow{}; // d/dt [p; v] = [Ap·p + Bp·v; 0]
     flow.template block<NPS, NPS>(0, 0) = Ap;
     flow.template block<NPS, NU>(0, NPS) = Bp;
+    Matrix<NW, NW, T> weight{}; // eᵀ·Qy·e on [p; v]
+    weight.template block<NPS, NPS>(0, 0) = EtQ * E;
+    weight.template block<NPS, NU>(0, NPS) = Np;
+    weight.template block<NU, NPS>(NPS, 0) = Np.transpose();
+    weight.template block<NU, NU>(NPS, NPS) = Ds.transpose() * (Qy * Ds);
 
     //! The stretches: 0, each switch once in time order, then Ts.
     damp::array<T, NU + 2> edge{};
@@ -619,20 +620,14 @@ template<size_t NX, size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
                 M(NPS + j, NXP + ((age - 1) * NU) + j) = T{1}; // a delay state, in physical units
             }
         }
-        const auto c_opt = discretize_lqr_cost(Ap, Bp, Qp, Rp, h, Np);
-        const auto F = mat::expm(Matrix<NW, NW, T>(flow * h));
-        if (!c_opt || !F) {
+        const auto over = van_loan(flow, weight, h); // the stretch's motion and its cost
+        if (!over) {
             return damp::nullopt;
         }
-        Matrix<NW, NW, T> Wp{};
-        Wp.template block<NPS, NPS>(0, 0) = c_opt->Q;
-        Wp.template block<NPS, NU>(0, NPS) = c_opt->N;
-        Wp.template block<NU, NPS>(NPS, 0) = c_opt->N.transpose();
-        Wp.template block<NU, NU>(NPS, NPS) = c_opt->R;
-        total = total + (M.transpose() * (Wp * M));
-        start = Matrix<NPS, NW, T>(F->template block<NPS, NW>(0, 0)) * M; // p at the next stretch's start
+        total = total + mat::detail::symmetric_product(Matrix<NS, NW, T>(M.transpose()), Matrix<NW, NS, T>(over->W * M));
+        start = over->Phi.template block<NPS, NW>(0, 0) * M; // p at the next stretch's start
     }
-    return (total + total.transpose()) * static_cast<T>(0.5);
+    return total;
 }
 
 /** @brief The output cost of one period on the law's model of @p NX states: the plant's own (mpc_period_cost), or the delayed one when the model carries delay states. */

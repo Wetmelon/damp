@@ -126,11 +126,12 @@ template<size_t NX, size_t NY, typename T>
     }
     if (M) {
         out.M = *M;
+        out.e = stability::closed_loop_poles(At, CAt, Matrix<NY, NX, T>(M->transpose())); // the runtime's error poles
     } else {
         //! A numerically singular: place M directly, never dividing by A. A's (near) null space
         //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
         Matrix<NY, NX, T> Mt{};
-        DesignStatus      status = place_gain(At, CAt, poles, Mt);
+        DesignStatus      status = place_gain(At, CAt, poles, Mt, out.e);
         if (status != DesignStatus::ok) {
             //! That pair is rank-deficient by construction, and a repeated pole at 0 (two or more
             //! delay states) reaches a rank test that reads roundoff. L places the poles, and an
@@ -141,9 +142,12 @@ template<size_t NX, size_t NY, typename T>
                 const T                 tol = T{64} * static_cast<T>(NX) * eps<T>() * ((A.norm() * M_L.norm()) + out.L.norm());
                 const bool              solves = Matrix<NX, NY, T>((A * M_L) - out.L).norm() <= tol;
                 const Matrix<NY, NX, T> from_L = M_L.transpose();
-                if (solves && placement_matches(At, CAt, from_L, poles)) {
-                    Mt = from_L;
-                    status = DesignStatus::ok;
+                if (solves) {
+                    if (const auto e = matched_poles(At, CAt, from_L, poles)) {
+                        Mt = from_L;
+                        out.e = *e;
+                        status = DesignStatus::ok;
+                    }
                 }
             }
         }
@@ -153,7 +157,6 @@ template<size_t NX, size_t NY, typename T>
         out.M = Mt.transpose();
         out.L = A * out.M;
     }
-    out.e = stability::closed_loop_poles(At, CAt, Matrix<NY, NX, T>(out.M.transpose())); // the runtime's error poles
     return set_status(out, DesignStatus::ok);
 }
 
@@ -207,14 +210,14 @@ template<size_t NX, size_t NY, typename T>
     if (!mat::all_of(A, finite) || !mat::all_of(C, finite)) {
         return refused<PlacedFilterGain<NX, NY, T>>(DesignStatus::bad_weights);
     }
-    Matrix<NY, NX, T>  Lt{};
-    const DesignStatus status = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), poles, Lt);
+    PlacedFilterGain<NX, NY, T> out{};
+    Matrix<NY, NX, T>           Lt{};
+    const DesignStatus          status = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), poles, Lt, out.e);
     if (status != DesignStatus::ok) {
         return refused<PlacedFilterGain<NX, NY, T>>(status);
     }
-    PlacedFilterGain<NX, NY, T> out{};
     out.L = Lt.transpose();
-    return with_innovation_gain(out, A, C, poles);
+    return with_innovation_gain(out, A, C, poles); // e again, from M
 }
 
 /** @brief The noise inputs of the filter's model as kalman_design gives them: the plant's or its states, then d's or none. */

@@ -493,6 +493,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     }
     result.M = M_opt.value().transpose();
     result.L = sys.A * result.M; // the predictor gain: x̂[k+1|k] = A x̂[k|k]
+    // Not sol.e, eig(A − L C): the same poles, but a late reading's delay states put several at 0, which
+    // eig((I − M C) A) gives to roundoff and that form only to its square root (5·10⁻⁴ in float).
     result.e = filter_error_poles(sys, result.M);
     return set_status(result, DesignStatus::ok);
 }
@@ -516,9 +518,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @f]
  * For a short period @f$ Q_d \approx G Q_c G^\top T_s @f$; the exact form keeps the
  * correlation the dynamics build between states within a sample (a double integrator's
- * position picks up @f$ T_s^3/3 @f$ of the velocity noise). The exponential is taken over a
- * fraction of the period short enough that the product does not cancel on a fast stable
- * mode, then doubled up to @f$ T_s @f$ (detail::van_loan_integral()).
+ * position picks up @f$ T_s^3/3 @f$ of the velocity noise). It is computed without that
+ * exponential, whose product cancels on a fast stable mode: by the integral's own series over a
+ * fraction of the period, then doubled up to @f$ T_s @f$ (detail::van_loan()).
  *
  * @note This is the process-noise step of MATLAB®'s kalmd(sys, Qn, Rn, Ts).
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978),
