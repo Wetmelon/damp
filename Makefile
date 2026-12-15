@@ -9,13 +9,13 @@
 #   make refs            regenerate REFERENCE*.md: on main after merges, not in a PR
 #   make option-table    rewrite docs/design_calls.md's option matrices from the headers
 #   make codegen-budget  rewrite checks/codegen/budget.txt from the reference ticks' build
-#   make tidy | iwyu | fix_includes    clang-based hygiene (see "Code hygiene")
+#   make tidy | fix_includes    clang-based hygiene (see "Code hygiene")
 #
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format compiledb build tests clang-tests examples examples-force sils \
         refs docs site site-publish doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
-        codegen-check codegen-budget clangdb tidy iwyu fix_includes target-smoke targets
+        codegen-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -278,16 +278,11 @@ INCLUDE_CLEANER_FILES = $(filter-out inc/damp/math/damp_backend.hpp inc/damp/mat
                         $(wildcard tests/*.cpp) \
                         $(filter-out %/build/%,$(call rwildcard,examples,*.cpp *.hpp))
 
-# Print suggested include changes, one file per call (--print takes a single input).
-iwyu: clangdb
-	@for f in $(INCLUDE_CLEANER_FILES); do \
-		$(INCLUDE_CLEANER) --print=changes "$$f" | sed "s|^|$$f: |"; \
-	done
-
-# Apply them, then re-sort with clang-format. One clang-include-cleaner per file, JOBS at a time:
-# each edits only its own file, through a temporary file and a rename, so a parse running
-# alongside sees a header either before or after its edit. The sub-make gets the clang target
-# and sysroot already worked out, or it would run g++ twice per file to find them.
+# Apply its changes (git diff shows them), then re-sort with clang-format. One
+# clang-include-cleaner per file, JOBS at a time: each edits only its own file, through
+# a temporary file and a rename, so a parse running alongside sees a header either before
+# or after its edit. The sub-make gets the clang target and sysroot already worked out,
+# or it would run g++ twice per file to find them.
 JOBS ?= $(or $(NUMBER_OF_PROCESSORS),$(shell nproc))
 fix_includes: clangdb
 	@$(MAKE) --no-print-directory -j$(JOBS) -k -O CLANG_TARGET=$(CLANG_TARGET) \

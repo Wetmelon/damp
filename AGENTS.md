@@ -188,7 +188,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - A part of an umbrella (`matrix/core.hpp`, …) says `// IWYU pragma: private, include "damp/matrix/matrix.hpp"`, and every `detail/` header says `// IWYU pragma: private`.
   - `matrix/matrix.hpp` is the matrix type: its nine parts (`core`, `colvec`, `rowvec`, `block`, `views`, `concat`, `const_matrix`, `pattern_matrix`, `matrix_traits`) are private to it. The linear algebra is six public modules (`decomposition`, `solve`, `eigen`, `svd`, `functions`, `generalized_eigen`), which `matrix/linalg.hpp` exports with `matrix.hpp`. A library header that calls linear algebra includes the module it calls, not `linalg.hpp`, which only `control.hpp` exports: a runtime header that needs a solve then reaches no eigensolver.
   - A private header's exports stop at it, so a public header exports the public ones its users name itself (`lqr.hpp` exports `law.hpp`).
-  - The examples include `control.hpp` (`workbench.hpp` in a SIL that simulates), and by name only the headers outside it (`motor/`, `kinematics/`, `plot_plotly.hpp`). A `detail/` include that `make iwyu` asks for in an example is a missing export.
+  - The examples include `control.hpp` (`workbench.hpp` in a SIL that simulates), and by name only the headers outside it (`motor/`, `kinematics/`, `plot_plotly.hpp`). A `detail/` include that `make fix_includes` adds to an example is a missing export.
 
 ### Docs (Doxygen)
 
