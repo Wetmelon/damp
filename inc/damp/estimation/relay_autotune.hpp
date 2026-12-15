@@ -78,7 +78,7 @@
  *
  * @note The relay autotuner is a closed-loop *experiment driver*, not a
  *       tracking controller, and intentionally does not satisfy
- *       SISOController. Its `step(T y)` returns a struct
+ *       SisoController. Its `step(T y)` returns a struct
  *       `{u, status, Ku, Tu}` and runs a lifecycle state machine, so it
  *       cannot drop into `Cascade<Outer, Inner>` -- it temporarily
  *       *replaces* the controller for the duration of the experiment.

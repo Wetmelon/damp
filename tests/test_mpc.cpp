@@ -868,7 +868,7 @@ TEST_CASE("input target pulls the input when tracking is indifferent") {
     ColVec<1>       x{};
     const ColVec<1> r{};
     CHECK(controller.input_target() == 0.0); // the operating point is the runtime's, zero until set
-    controller.set_input_target(0.3);
+    CHECK(controller.set_input_target(0.3));
 
     ColVec<1> u{};
     for (size_t k = 0; k < 100; ++k) {
@@ -878,7 +878,7 @@ TEST_CASE("input target pulls the input when tracking is indifferent") {
     CHECK(u(0) == doctest::Approx(0.3).epsilon(1e-6));
 
     // A new target takes effect without re-synthesis.
-    controller.set_input_target(ColVec{-0.2});
+    CHECK(controller.set_input_target(ColVec{-0.2}));
     for (size_t k = 0; k < 100; ++k) {
         u = controller.step(r, x);
         x = (lag.A * x) + (lag.B * u);
@@ -1783,7 +1783,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
         const auto       res = design::mpc<1, 1>(two, w, design::TrackedOutputs{}, design::TerminalCost{});
         REQUIRE(res.success);
         MPC steered{res};
-        steered.set_input_target({0.0, 5.0});
+        CHECK(steered.set_input_target({0.0, 5.0}));
         CHECK(steered.step(ColVec{1.0}, ColVec<2>{})(1) > 0.0);
 
         const design::MPCCost only_ru{.Rdu = 0.05, .Ru = 1.0}; // no input reaches the output: refused, Ru or not
@@ -2063,9 +2063,9 @@ TEST_CASE("an MPC takes its reference and input target braced, one value per cha
     MPC by_vector{art};
     MPC by_braces{art};
     MPC by_scalar{art};
-    by_vector.set_input_target(ColVec{-0.2});
-    by_braces.set_input_target({-0.2});
-    by_scalar.set_input_target(-0.2);
+    CHECK(by_vector.set_input_target(ColVec{-0.2}));
+    CHECK(by_braces.set_input_target({-0.2}));
+    CHECK(by_scalar.set_input_target(-0.2));
     for (size_t k = 0; k < 4; ++k) {
         CHECK(by_braces.input_target_preview()[k] == ColVec{-0.2});
         CHECK(by_scalar.input_target_preview()[k] == ColVec{-0.2});
@@ -2084,7 +2084,7 @@ TEST_CASE("an MPC takes its reference and input target braced, one value per cha
     MPC two_braced{art2};
     MPC two_mixed{art2};
     MPC two_converted{art2};
-    two_inputs.set_input_target({0.1, 0.2});
+    CHECK(two_inputs.set_input_target({0.1, 0.2}));
     CHECK(two_inputs.input_target_preview()[0] == ColVec{0.1, 0.2});
     const ColVec x2{0.4, -0.1};
     const double u_two = two_braced.step(ColVec{0.3, 0.0}, x2)(0);

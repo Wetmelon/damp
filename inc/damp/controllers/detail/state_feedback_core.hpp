@@ -158,7 +158,7 @@ struct LawPoint {
  * | steady-state target for r, under the disturbance model if there is one (SteadyStateTarget) | NZ | 0 |
  * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NMD | 0 |
- * | limits on the command and on the integrators | @ref limits and `set_limits`: input, integral | unbounded |
+ * | limits on the command and on the integrators | @ref limits and `set_limits`: actuator, integral | unbounded |
  * | a limit on the command's rate, per second (ActuatorRateLimits) | NDU, then @ref limits and `set_limits`: actuator_rate | 0: none |
  * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
  * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and `set_limits`: disturbance | unbounded |
@@ -813,6 +813,21 @@ public:
         }
         valid_ = true;
         return true;
+    }
+
+    /**
+     * @brief The operating point the law runs about, the plant's: .x, .u and .y through a filter,
+     *        which reads the point's y, and .x and .u alone on a measured state, where the law
+     *        holds no y_op (a design that took a point)
+     */
+    [[nodiscard]] constexpr auto operating_point() const
+        requires kPoint
+    {
+        if constexpr (kEstimated) {
+            return estimator.operating_point();
+        } else {
+            return design::OperatingPoint<NX, NU, 0, T>{detail::dense_of(point_.x), detail::dense_of(point_.u), {}};
+        }
     }
 
     /**

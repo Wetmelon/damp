@@ -58,6 +58,7 @@
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/state_variable_filter.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/filters/biquad.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/fir.hpp"
 #include "damp/filters/iir_design.hpp"
@@ -1196,6 +1197,33 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(matlab::gram(sys).has_value());
             CHECK_FALSE(sim::simulate_discrete(sys, [](const ColVec<1, T>& /*y*/) { return ColVec<1, T>{}; }, ColVec<1, T>{}, 4).success);
         }
+    }
+
+    TEST_CASE_TEMPLATE("An MPC's set_input_target and a biquad's set_coefficients refuse a non-finite value and change nothing", T, float, double) {
+        constexpr StateSpace plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+        const auto           res = design::mpc<10, 4>(plant, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.05}, design::TrackedOutputs{});
+        REQUIRE(res.success);
+        MPC law{res.template as<T>()};
+        CHECK(law.set_input_target(static_cast<T>(0.25)));
+        const auto                   coeffs = design::notch(T{50}, T{5}, static_cast<T>(1e-3));
+        Biquad<T>                    section{coeffs};
+        Biquad<T>                    kept{coeffs};
+        BiquadCascade<2, T>          cascade{};
+        design::SecondOrderCoeffs<T> failed{};
+        failed.success = false;
+        CHECK_FALSE(section.set_coefficients(failed));
+        CHECK(cascade.set_section(1, coeffs));
+        CHECK_FALSE(cascade.set_section(2, coeffs)); // past the last section
+        for (const T bad : non_finite<T>()) {
+            CHECK_FALSE(law.set_input_target(bad));
+            CHECK(law.input_target_preview()[0](0) == static_cast<T>(0.25));
+            auto c = coeffs;
+            c.a2 = bad;
+            CHECK_FALSE(section.set_coefficients(c));
+            CHECK_FALSE(cascade.set_section(0, c));
+        }
+        CHECK(section(T{1}) == kept(T{1}));
+        CHECK(section.set_coefficients(coeffs));
     }
 
     TEST_CASE_TEMPLATE("set_limits on the LQ laws and the MPC refuses a non-finite limit and changes nothing", T, float, double) {

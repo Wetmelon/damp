@@ -530,6 +530,9 @@ TEST_SUITE("Operating point designs") {
         const auto                 limits = moved.limits();
         CHECK(moved.set_operating_point(kOther));
         CHECK(tunable.set_operating_point(kOther));
+        CHECK(moved.operating_point().x(0) == kOther.x(0)); // the plant's point, read back
+        CHECK(tunable.operating_point().u(0) == kOther.u(0));
+        CHECK(Law<kThere, double>{}.operating_point().x(0) == kOther.x(0)); // a constant of the type
         CHECK(moved.limits().actuator.lower(0) == limits.actuator.lower(0));
         CHECK(moved.limits().actuator.upper(0) == limits.actuator.upper(0));
         for (int k = 0; k < 50; ++k) {
@@ -544,6 +547,8 @@ TEST_SUITE("Operating point designs") {
         const auto estimate = filtered.state_estimate();
         CHECK(filtered.set_operating_point(kOther.as<float>()));
         CHECK(within_ulps(filtered.state_estimate(), estimate, 8.0f, 1.0f)); // the estimate stays where it is
+        CHECK(filtered.operating_point().x(0) == kOther.as<float>().x(0));
+        CHECK(filtered.operating_point().y(0) == kOther.as<float>().y(0)); // a filter holds the point's y too
 
         Law<kLqr, float>::Dense held{kLqr.as<float>()};
         CHECK(held.set_operating_point(design::OperatingPoint{.x = {0.5f, 0.0f}, .u = {2.0f}})); // no y: an LQR on its state reads none

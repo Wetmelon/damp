@@ -246,6 +246,40 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         CHECK(design::state_feedforward(continuous).status == design::DesignStatus::invalid_sample_time);
     }
 
+    TEST_CASE_TEMPLATE("A model inverse is valid() with a design it runs, and returns 0 without one", T, float, double) {
+        const auto forward = design::state_feedforward(mimo_minimum_phase()).template as<T>();
+        const auto inverse = design::output_inverse<3>(mimo_minimum_phase()).template as<T>();
+        REQUIRE(forward.success);
+        REQUIRE(inverse.success);
+        CHECK(StateFeedforward{forward}.valid());
+        CHECK(OutputInverse{inverse}.valid());
+
+        auto failed_forward = forward; // a refused design that kept what it computed
+        failed_forward.success = false;
+        auto nan_forward = forward;
+        nan_forward.B_pinv(0, 0) = runtime_nan<T>();
+        for (const auto& bad : {failed_forward, nan_forward}) {
+            StateFeedforward ff{bad};
+            CHECK_FALSE(ff.valid());
+            auto x = ColVec<decltype(forward.drift)::cols(), T>{};
+            x(0) = T{1};
+            CHECK(ff.control(x, x * T{2}).norm() == T{0});
+            CHECK_FALSE(ff.set_gains(bad));
+            CHECK_FALSE(ff.valid());
+            CHECK(ff.set_gains(forward));
+            CHECK(ff.valid());
+        }
+        auto failed_inverse = inverse;
+        failed_inverse.success = false;
+        OutputInverse refused{failed_inverse};
+        CHECK_FALSE(refused.valid());
+        typename decltype(refused)::Preview y{};
+        y[0](0) = T{1};
+        CHECK(refused.step(y).u.norm() == T{0});
+        CHECK(refused.set_gains(inverse));
+        CHECK(refused.valid());
+    }
+
     TEST_CASE_TEMPLATE("state_feedforward and output_inverse refuse a B whose dependency hides in the column order", T, float, double) {
         // B = [b₀, b₀ + τ·b₂, b₂] has rank 2. The unpivoted QR kept every |R(j, j)| above its
         // column's floor, and state_feedforward returned success with |B⁺| up to 2·10¹⁶; the

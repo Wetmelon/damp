@@ -181,3 +181,4 @@ The fields are the compiler's to find: `.input` names other members in most code
 | `.input` of a limits struct: `law.limits().input`, a result's `limits.input`, `PIDLimits{.input = …}` | `.actuator` |
 | `.input_rate` of a limits struct | `.actuator_rate` |
 | A SISO law's `holds_input_limit` and `input_move()` | `holds_actuator_limit` and `actuator_move()` |
+| `mpc.set_input_target(u);`, `biquad.set_coefficients(c);`, `cascade.set_section(i, c);`, returning nothing | the same calls, `[[nodiscard]]`: false, with nothing changed, for a value that is not finite or a failed design |

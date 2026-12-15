@@ -350,7 +350,7 @@ A design about an operating point takes a linearization as the plant, or a `desi
 - A law takes x or y, r and a planned trajectory in absolute units and returns u, within the limits its design was given.
 - An estimator takes the absolute reading and input, and `state()`, `step()` and every estimate are the estimate itself: at rest at x_op, `state()` is x_op.
 - A limit is absolute in the design's options, in `limits()` and in `set_limits(lim)`.
-- `set_operating_point(op)` takes the plant's point on every runtime, the type the design took, and `operating_point()` returns it.
+- `set_operating_point(op)` takes the plant's point on every runtime, the type the design took, and `operating_point()` returns it. A runtime that holds no y_op returns .x and .u alone: an LQ law on a measured state, and the model inverses.
 - A design without a point is the type it was, with no storage and no work for one.
 - The point is a rest point of the model. A design on a linearization refuses one that is not ([A point that is not at rest](#a-point-that-is-not-at-rest)).
 
@@ -428,7 +428,7 @@ Every law and estimator about a point is checked against the hand-offset design:
 - A point with an entry that is not finite is refused: false, nothing changed.
 - A `constexpr` design's `Law` has no `set_operating_point`: its point is a constant of the type.
 - A filter's sizes are its model's, which holds more than the plant with a delay or a measured disturbance. So its type names the plant its point is of: the last parameter of `design::ObserverResult`, and of the dense stores `detail::HeldObserver` and `detail::HeldKalman`, is a `detail::PointPlant` for a design about a point and `false` for one about none.
-- `FixedGainObserver::operating_point()` and `KalmanFilter::operating_point()` return the plant's point, as an LQ law's, an MPC's and an MHE's do. A point whose `.x` or `.u` is another size than the plant's does not compile.
+- `FixedGainObserver::operating_point()` and `KalmanFilter::operating_point()` return the plant's point, as an MPC's, an MHE's and an LQ law's through a filter do. A point whose `.x` or `.u` is another size than the plant's does not compile.
 - A law that holds a filter passes it the plant's point as it took it.
 - The model inverses' `set_operating_point` places the plant's point on their model as their design does: the type names the plant (`detail::InversePlant`, the last parameter of `design::StateFeedforwardResult` and `design::OutputInverseResult`), and an `OutputInverse` keeps the controlled outputs' indices to read y_op. They hold no memory about the point; `set_gains(res)` also installs a redesign's.
 

@@ -194,6 +194,7 @@ struct StateFeedback
     using Core::disturbance_estimate;
     using Core::gains;
     using Core::limits;
+    using Core::operating_point;
     using Core::predict;
     using Core::reset;
     using Core::set_gains;

@@ -140,7 +140,7 @@ TEST_SUITE("MPC held outputs") {
                 state = (lag->A(0, 0) * state) + (lag->B(0, 0) * m.step(1.0, ColVec<1>{state}));
             }
         };
-        by_hand.set_input_target(u_t); // the target's input written out: the same law
+        CHECK(by_hand.set_input_target(u_t)); // the target's input written out: the same law
         for (size_t k = 0; k < 400; ++k) {
             const double u = law.step(1.0, ColVec<1>{x});
             CHECK(u == doctest::Approx(by_hand.step(1.0, ColVec<1>{x_hand})).epsilon(1e-12));
@@ -150,7 +150,7 @@ TEST_SUITE("MPC held outputs") {
         CHECK(x == doctest::Approx(1.0).epsilon(1e-9)); // no offset
         CHECK(law.input_target() == doctest::Approx(u_t).epsilon(1e-12));
 
-        law.set_input_target(0.0); // an operating point the application prefers: Ru trades it against r
+        CHECK(law.set_input_target(0.0)); // an operating point the application prefers: Ru trades it against r
         settle(law, x);
         CHECK(x < 0.95);
         CHECK(law.input_target() == 0.0);
@@ -248,8 +248,8 @@ TEST_SUITE("MPC held outputs") {
             ColVec<2> xa{};
             ColVec<2> xb{};
             if (targeted) {
-                held.set_input_target(0.1);
-                preview.set_input_target(0.1);
+                CHECK(held.set_input_target(0.1));
+                CHECK(preview.set_input_target(0.1));
             }
             for (int k = 0; k < 80; ++k) {
                 const double               r = (k < 30) ? 0.5 : -0.2;

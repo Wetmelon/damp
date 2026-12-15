@@ -1304,9 +1304,19 @@ struct StateFeedforward {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if constexpr (!Store::constant && detail::same_inverse_about<OP, Store::about>()) {
-            install(result);
+            if (damp::is_constant_evaluated() || admits(result)) { // a map the store has no place for does not compile when constant-evaluated
+                install(result);
+                valid_ = admits(result);
+            }
         }
     }
+
+    /**
+     * @brief False when default-constructed, until a design is assigned or a set_gains installs one,
+     *        and when built from a design it refuses (failed, an entry that is not finite, or a map
+     *        the store has no place for): its maps are zero, and so is what it returns
+     */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
      * @brief Install a redesign of the same shape: B⁺ and B⁺(A − I) of @p result (any scalar), for a
@@ -1320,16 +1330,22 @@ struct StateFeedforward {
     template<typename U>
         requires(!Store::constant)
     [[nodiscard]] constexpr bool set_gains(const design::StateFeedforwardResult<NX, NU, U, Store::about>& result) {
-        if (!result.success || !detail::store_admits<typename Store::B_pinv>(result.B_pinv.template as<T>()) || !detail::store_admits<typename Store::drift>(result.drift.template as<T>())) {
+        if (!admits(result)) {
             return false;
         }
-        if constexpr (Store::point) {
-            if (!detail::point_finite(result.operating_point.template as<T>())) {
-                return false;
-            }
-        }
         install(result);
+        valid_ = true;
         return true;
+    }
+
+    /**
+     * @brief The operating point the maps run about, the plant's .x and .u (a design that took one; its y is not read)
+     */
+    [[nodiscard]] constexpr auto operating_point() const
+        requires(Store::point)
+    {
+        constexpr detail::InversePlant plant = Store::about;
+        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point.x))), detail::dense_of(point.u), {}};
     }
 
     /**
@@ -1338,7 +1354,7 @@ struct StateFeedforward {
      *        stay
      *
      * A field left out is 0, and @p op's y is not read. Refused (false, nothing changed) for an
-     * entry that is not finite. Absent on a `constexpr` design's Law<kRes, T>, whose point is a
+     * entry that is not finite, and while not valid(). Absent on a `constexpr` design's Law<kRes, T>, whose point is a
      * constant of the type, and on a feedforward whose design took no point.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
@@ -1348,7 +1364,7 @@ struct StateFeedforward {
         constexpr detail::InversePlant plant = Store::about;
         static_assert((GX == 0 || GX == plant.states) && (GU == 0 || GU == NU) && (GY == 0 || GY == plant.outputs), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
         const auto on_model = detail::filter_point<NX, NU>(op.template as<T>(), detail::PointPlant{.states = plant.states, .inputs = plant.inputs, .input_delays = plant.input_delays});
-        if (!detail::point_finite(design::OperatingPoint<NX, NU, 0, T>{on_model.x, on_model.u, {}})) { // y is not read
+        if (!valid_ || !detail::point_finite(design::OperatingPoint<NX, NU, 0, T>{on_model.x, on_model.u, {}})) { // y is not read
             return false;
         }
         point.x = on_model.x;
@@ -1375,6 +1391,18 @@ struct StateFeedforward {
     }
 
 private:
+    [[no_unique_address]] detail::Validity<Store::constant> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law
+
+    /** @brief Whether @p result is a design the stores can hold: it succeeded, every entry is finite, and each map fits its store. */
+    template<typename U, auto OP>
+    [[nodiscard]] static constexpr bool admits(const design::StateFeedforwardResult<NX, NU, U, OP>& result) {
+        bool fits = detail::store_admits<typename Store::B_pinv>(result.B_pinv.template as<T>()) && detail::store_admits<typename Store::drift>(result.drift.template as<T>());
+        if constexpr (Store::point) {
+            fits = fits && detail::point_finite(result.operating_point.template as<T>());
+        }
+        return result.success && fits;
+    }
+
     /** @brief @p x_ref about the operating point: less x_op, formed before B⁺(A − I) multiplies it (detail::formed); @p x_ref itself (no copy) without a point. */
     [[nodiscard]] constexpr decltype(auto) about_point(const ColVec<NX, T>& x_ref) const {
         if constexpr (Store::point) {
@@ -1467,9 +1495,19 @@ struct OutputInverse {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if constexpr (!Store::constant && detail::same_inverse_about<OP, Store::about>()) {
-            install(result);
+            if (damp::is_constant_evaluated() || admits(result)) { // a map the store has no place for does not compile when constant-evaluated
+                install(result);
+                valid_ = admits(result);
+            }
         }
     }
+
+    /**
+     * @brief False when default-constructed, until a design is assigned or a set_gains installs one,
+     *        and when built from a design it refuses (failed, an entry that is not finite, or a map
+     *        the store has no place for): its maps are zero, and so is what it returns
+     */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
      * @brief Install a redesign of the same shape: every map of @p result (any scalar), for a plant
@@ -1483,18 +1521,22 @@ struct OutputInverse {
     template<typename U>
         requires(!Store::constant)
     [[nodiscard]] constexpr bool set_gains(const design::OutputInverseResult<NX, NU, NP, U, Store::about>& result) {
-        bool fits = detail::store_admits<typename Store::x_hold>(result.x_hold.template as<T>()) && detail::store_admits<typename Store::u_hold>(result.u_hold.template as<T>())
-                 && detail::store_admits<typename Store::x_preview>(result.x_preview.template as<T>()) && detail::store_admits<typename Store::u_preview>(result.u_preview.template as<T>())
-                 && detail::store_admits<typename Store::zero_dynamics>(result.zero_dynamics.template as<T>())
-                 && detail::store_admits<typename Store::zero_preview>(result.zero_preview.template as<T>()) && detail::store_admits<typename Store::u_zero>(result.u_zero.template as<T>());
-        if constexpr (Store::point) {
-            fits = fits && detail::point_finite(result.operating_point.template as<T>());
-        }
-        if (!result.success || !fits) {
+        if (!admits(result)) {
             return false;
         }
         install(result);
+        valid_ = true;
         return true;
+    }
+
+    /**
+     * @brief The operating point the maps run about, the plant's .x and .u (a design that took one; the controlled outputs' y_op are point.y)
+     */
+    [[nodiscard]] constexpr auto operating_point() const
+        requires(Store::point)
+    {
+        constexpr detail::InversePlant plant = Store::about;
+        return design::OperatingPoint<plant.states, NU, 0, T>{detail::leading<plant.states>(ColVec<NX, T>(detail::dense_of(point.x))), detail::dense_of(point.u), {}};
     }
 
     /**
@@ -1503,8 +1545,8 @@ struct OutputInverse {
      *        design::output_inverse places a point; the maps and the zero dynamics' state stay
      *
      * .x and .u left out are 0; the inverse reads the point's y, so a point without .y does not
-     * compile. Refused (false, nothing changed) for an entry that is not finite. Absent on a
-     * `constexpr` design's Law<kRes, T>, whose point is a constant of the type, and on an inverse
+     * compile. Refused (false, nothing changed) for an entry that is not finite, and while not
+     * valid(). Absent on a `constexpr` design's Law<kRes, T>, whose point is a constant of the type, and on an inverse
      * whose design took no point.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
@@ -1515,7 +1557,7 @@ struct OutputInverse {
         static_assert((GX == 0 || GX == plant.states) && (GU == 0 || GU == NU) && (GY == 0 || GY == plant.outputs), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
         static_assert(GY == plant.outputs, "An output inverse reads the point's y, its reference's offset: give .y, as linearize's point holds it.");
         const auto on_model = detail::filter_point<NX, NU>(op.template as<T>(), detail::PointPlant{.states = plant.states, .inputs = plant.inputs, .input_delays = plant.input_delays});
-        if (!detail::point_finite(on_model)) {
+        if (!valid_ || !detail::point_finite(on_model)) {
             return false;
         }
         point.x = on_model.x;
@@ -1557,6 +1599,21 @@ struct OutputInverse {
     constexpr void reset() { zero_dynamics_state = ColVec<NX, T>{}; }
 
 private:
+    [[no_unique_address]] detail::Validity<Store::constant> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law
+
+    /** @brief Whether @p result is a design the stores can hold: it succeeded, every entry is finite, and each map fits its store. */
+    template<typename U, auto OP>
+    [[nodiscard]] static constexpr bool admits(const design::OutputInverseResult<NX, NU, NP, U, OP>& result) {
+        bool fits = detail::store_admits<typename Store::x_hold>(result.x_hold.template as<T>()) && detail::store_admits<typename Store::u_hold>(result.u_hold.template as<T>())
+                 && detail::store_admits<typename Store::x_preview>(result.x_preview.template as<T>()) && detail::store_admits<typename Store::u_preview>(result.u_preview.template as<T>())
+                 && detail::store_admits<typename Store::zero_dynamics>(result.zero_dynamics.template as<T>())
+                 && detail::store_admits<typename Store::zero_preview>(result.zero_preview.template as<T>()) && detail::store_admits<typename Store::u_zero>(result.u_zero.template as<T>());
+        if constexpr (Store::point) {
+            fits = fits && detail::point_finite(result.operating_point.template as<T>());
+        }
+        return result.success && fits;
+    }
+
     /** @brief @p result's maps into the stores. */
     template<typename U, auto OP>
     constexpr void install(const design::OutputInverseResult<NX, NU, NP, U, OP>& result)
