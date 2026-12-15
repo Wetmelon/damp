@@ -22,8 +22,8 @@
 #include "damp/controllers/detail/adrc_gains.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/law.hpp"                 // IWYU pragma: export
-#include "damp/design/detail/siso_input_limits.hpp"
-#include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
+#include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -67,14 +67,14 @@ struct ADRCGains {
  * @struct ADRCLimits
  * @brief The limits of an ADRC law: on its command and on the command's move
  *
- * Unbounded by default. design::adrc sets them from an InputLimits and an InputRateLimits among
+ * Unbounded by default. design::adrc sets them from an ActuatorLimits and an ActuatorRateLimits among
  * its options, and the law reads and changes them at run time with ADRCController::limits and
  * set_limits.
  */
 template<typename T = double>
 struct ADRCLimits {
-    Bounds<1, T> input{};      ///< The command u [lower, upper]: the ESO runs on the clamped command
-    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second: the ESO runs on that clamp too
+    Bounds<1, T> actuator{};      ///< The command u [lower, upper]: the ESO runs on the clamped command
+    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second: the ESO runs on that clamp too
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -212,7 +212,7 @@ struct [[nodiscard]] ADRCResult {
 namespace detail {
 
 /** @brief The options design::adrc takes. */
-using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
+using adrc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
 
 } // namespace detail
 
@@ -230,12 +230,12 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
  * Only plant orders NX = 1 and NX = 2 are supported (same surface as typical
  * linear ADRC toolboxes / MATLAB® discrete ADRC). Higher-order ADRC is out of
  * scope. The scalar follows Ts, so braced gains need no template argument. An option other than
- * an InputLimits and an InputRateLimits, each once on one input, does not compile.
+ * an ActuatorLimits and an ActuatorRateLimits, each once on one input, does not compile.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, kTs,
- *                                       design::InputLimits{.lower = {-2.5}, .upper = {2.5}});
+ *                                       design::ActuatorLimits{.lower = {-2.5}, .upper = {2.5}});
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
  *
@@ -250,14 +250,14 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
  *         limits the law starts with and Ts.
  *
  * @par Options
- * - `InputLimits`: the command step returns is clamped into them, and the ESO runs on the clamped
+ * - `ActuatorLimits`: the command step returns is clamped into them, and the ESO runs on the clamped
  *   command.
- * - `InputRateLimits`: the ESO runs on the clamped command too.
+ * - `ActuatorRateLimits`: the ESO runs on the clamped command too.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
  * - `invalid_parameter`: a bandwidth ωc or ωo not finite and positive, a b₀ that is 0 or not
- *   finite, or an InputLimits or InputRateLimits that is not a box. Also as design::eso refuses
+ *   finite, or an ActuatorLimits or ActuatorRateLimits that is not a box. Also as design::eso refuses
  *   its observer: an ωo·Ts below eps of T, where the observer would never correct, or gains that
  *   do not fit in T. A refused design has zero gains, so the runtime cannot divide by an invalid
  *   b₀.
@@ -282,13 +282,13 @@ template<size_t NX, typename T, typename... Opts>
 [[nodiscard]] constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
     detail::check_siso_options<detail::adrc_options, Opts...>();
-    const ADRCLimits<T> limits{.input = detail::siso_input_limits_of<T>(opts...), .input_rate = detail::siso_input_rate_limits_of<T>(opts...)};
+    const ADRCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_sample_time);
     }
     const T    wc = gains.wc;
-    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && detail::adrc_inverse_gain(gains.b0).has_value() && limits.input.valid()
-                 && limits.input_rate.valid(); // b₀ either sign, not 0, and 1/b₀ finite
+    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && detail::adrc_inverse_gain(gains.b0).has_value() && limits.actuator.valid()
+                 && limits.actuator_rate.valid(); // b₀ either sign, not 0, and 1/b₀ finite
     if (!ok) {
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_parameter);
     }
@@ -417,9 +417,9 @@ public:
      */
     constexpr ADRCController(const design::ADRCResult<NX, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : k_(gains_of(result)),
-          cmd_(result.limits.input, result.limits.input_rate, result.Ts),
+          cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts),
           eso_(observer_of(result)),
-          valid_(result.success && damp::finite_positive(result.Ts) && detail::adrc_inverse_gain(result.gains.b0).has_value() && Command::admits(result.limits.input, result.limits.input_rate)) {
+          valid_(result.success && damp::finite_positive(result.Ts) && detail::adrc_inverse_gain(result.gains.b0).has_value() && Command::admits(result.limits.actuator, result.limits.actuator_rate)) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -435,7 +435,7 @@ public:
         : k_(gains_from(other.k_)),
           cmd_(other.cmd_, static_cast<T>(other.k_.Ts)),
           eso_(other.eso_),
-          valid_(other.valid_ && Command::admits(other.limits().input.template as<T>(), other.limits().input_rate.template as<T>())) {}
+          valid_(other.valid_ && Command::admits(other.limits().actuator.template as<T>(), other.limits().actuator_rate.template as<T>())) {}
 
     /**
      * @brief Reference-tracking control step (Gao's linear ADRC).
@@ -451,8 +451,8 @@ public:
      * bandwidths `wc`/`wo` (see @ref design::adrc); there is no separate
      * integrator gain.
      *
-     * The command's move from the last one is clamped into limits().input_rate·T_s, then the command
-     * into limits().input, and the ESO takes that clamped command as the input applied, so its
+     * The command's move from the last one is clamped into limits().actuator_rate·T_s, then the command
+     * into limits().actuator, and the ESO takes that clamped command as the input applied, so its
      * disturbance estimate does not absorb what the limits cut off. If a stage after this law
      * clamps further, follow up with `back_calculate(u_sat)` so the next ESO tick uses what was
      * actually applied, and the next move is from it.
@@ -567,7 +567,7 @@ public:
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
-    [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
+    [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
      * @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
@@ -576,17 +576,17 @@ public:
     [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim)
         requires kLimitsHeld
     {
-        return cmd_.set(lim.input, lim.input_rate, k_.Ts);
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_.Ts);
     }
 
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
-    static constexpr bool holds_input_limit = Command::holds_input;
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
+    static constexpr bool holds_actuator_limit = Command::holds_actuator;
 
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_input_rate;
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
 
-    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
-    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
+    /** @brief The limits on one tick's move at sample_time(): limits().actuator_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -666,7 +666,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::adrc_runtime<Res,
     using Dense = detail::adrc_runtime<Res, T>::type;                                        ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
-    static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "The design's limits are not boxes: an end is not finite, or a lower one is above its upper one.");
+    static_assert(Res.limits.actuator.valid() && Res.limits.actuator_rate.valid(), "The design's limits are not boxes: an end is not finite, or a lower one is above its upper one.");
     static_assert(detail::ConstantADRCGains<Res, T>::ok, "Law<kRes, T>: the ADRC design's b0 is zero or not finite, or a PD gain is not finite, in the runtime's scalar");
 
     using detail::ConstantLaw<Res, typename detail::adrc_runtime<Res, T>::on_constants>::operator=;

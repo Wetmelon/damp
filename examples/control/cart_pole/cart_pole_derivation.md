@@ -201,7 +201,7 @@ slices of a single output.
 ## Control design (what `cart_pole_controller.hpp` does)
 
 1. The continuous plant $`(A,B,C)`$ above, from `design::linearize` of `cart_pole` and `encoders` (`upright`).
-2. A discrete LQG via `design::state_feedback(upright, Ts, design::LQRCost{.Q = …, .R = …}, KalmanNoise{…}, TrackedOutputs{…}, InputLimits{…})`, the linearization itself as the plant (its point, the origin, the law's): a continuous plant plus `Ts` discretizes the dynamics (ZOH), the cost and the process noise (Van Loan), then solves the two DAREs, the regulator's and the filter's, at compile time.
+2. A discrete LQG via `design::state_feedback(upright, Ts, design::LQRCost{.Q = …, .R = …}, KalmanNoise{…}, TrackedOutputs{…}, ActuatorLimits{…})`, the linearization itself as the plant (its point, the origin, the law's): a continuous plant plus `Ts` discretizes the dynamics (ZOH), the cost and the process noise (Van Loan), then solves the two DAREs, the regulator's and the filter's, at compile time.
 3. Cost weights (diagonal $`Q`$, $`R = 1`$):
 
 | State | $`Q_{ii}`$ | Intent |
@@ -214,7 +214,7 @@ slices of a single output.
 
 4. Noise (`KalmanNoise`): each encoder's variance is its count's quantization, $`q^2/12`$; the process noise is the model's error on the two accelerations, a density of $`10^{-3}`$ (m/s²)²·s on $`\ddot p`$ and $`10^{-2}`$ (rad/s²)²·s on $`\ddot\theta`$, none on the positions. Raising it makes the filter trust the encoders more: faster, with more force chatter from their counts.
 5. `TrackedOutputs{.outputs = {0}}`: the law holds the cart's position, output 0, at the reference $`r`$ through the model's steady-state target, with the pole upright. Without it the law is a regulator about the origin and takes no $`r`$.
-6. `InputLimits`: the force is clamped to $`\pm F_{max}`$, and the filter runs on the clamped force.
+6. `ActuatorLimits`: the force is clamped to $`\pm F_{max}`$, and the filter runs on the clamped force.
 7. Law: `law.step(r, y)` with $`y = [p, \theta]`$ from the encoders: the filter's prediction on the last (clamped) force, its update on $`y`$, then $`F = F^* - K(\hat x - x^*)`$ with $`x^*, F^*`$ the target for $`r`$, clamped. The sketch and the SIL both run `Law<lqg, float>`, the design's LQG with its gains, filter and limits folded into the tick as constants (`Law<lqg, float>::Tunable` holds them as members, which `set_gains` and `set_limits` retune).
 
 The SIL sends the cart 0.5 m from a 0.1 rad tilt: the force saturates at its 10 N for the first ticks, the cart reaches 1 cm of the target in about 2.6 s, and then the encoders' counts leave a small limit cycle around it, a few counts of the cart's and about one of the pole's. That is the sensors' resolution, not an error of the law; the SIL's bands (1 cm, 2 mrad over the last 2 s) allow for it.

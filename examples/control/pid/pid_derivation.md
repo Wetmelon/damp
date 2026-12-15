@@ -34,7 +34,7 @@ P(s) = \frac{K\,e^{-Ls}}{\tau s + 1}
 
 ## SIMC
 
-`design::pid(motor, Ts, design::SIMC{.tau_c = tau_c}, design::InputLimits{.lower = {-v_max}, .upper = {v_max}})`:
+`design::pid(motor, Ts, design::SIMC{.tau_c = tau_c}, design::ActuatorLimits{.lower = {-v_max}, .upper = {v_max}})`:
 
 ```math
 K_p = \frac{\tau}{K(\tau_c + L)}, \qquad
@@ -52,7 +52,7 @@ $`\tau_c`$ is the one number: the closed loop's time constant. With $`T_i = \tau
 
 so a step reaches 63 % at $`L + \tau_c = 70`$ ms, with no overshoot to speak of (the loop's phase margin is about 70°). $`\tau_c = L`$ is SIMC's own choice, tight control; $`\tau_c = 2.5 L`$ here is more robust to the half period the sample and hold add to the dead time, and still four times faster than the motor on its own.
 
-The law clamps the voltage into the `InputLimits` and holds its integral while the clamp is against it (conditional integration), so there is no clamp after it and no `back_calculate`.
+The law clamps the voltage into the `ActuatorLimits` and holds its integral while the clamp is against it (conditional integration), so there is no clamp after it and no `back_calculate`.
 
 ---
 

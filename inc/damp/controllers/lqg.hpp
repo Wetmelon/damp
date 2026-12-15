@@ -46,7 +46,7 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * TrackedOutputs holds those outputs at r through its steady-state target: control(r),
  * step(r, y). Feedforward from a planned trajectory (x_ref, u_ref) adds to it:
  * control([r,] x_ref, u_ref), step([r,] x_ref, u_ref, y). The command is clamped into the
- * design's InputLimits, and its move into an InputRateLimits (unbounded by default; limits() reads
+ * design's ActuatorLimits, and its move into an ActuatorRateLimits (unbounded by default; limits() reads
  * them and set_limits() moves them at run time), and predict() moves the observer with it,
  * or with the input back_calculate(u_sat) recorded for a stage that clamps after the law.
  *
@@ -82,7 +82,7 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * other source holds against: at a steady state the target's input is then u and the first step
  * returns it. Otherwise the law has nothing to preload, so its first step is its own command,
  * unless the design took a design::Handover: then that command is u, and the mismatch with the
- * law's own decays by exp(−Ts/fade_time) each tick, within its input limits.
+ * law's own decays by exp(−Ts/fade_time) each tick, within its actuator limits.
  *
  * The alias takes a filter (Est a FixedGainObserver) and no integrators, so `LQG law{res}` refuses
  * an LQR's, an LQI's or an LQGI's design. StateFeedback lists the members and the tick.
@@ -96,7 +96,7 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * @tparam Store Where the matrices live (detail::HeldGains: members)
  * @tparam NID   Input delay states per input of the filter's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
- * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
+ * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
  * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */

@@ -150,7 +150,7 @@ struct LqMatrices {
             return kDemand.lim;
         }
     }(); ///< The demand limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
-    static constexpr bool kInputLimited = bounds_anything(design.limits.input); ///< The design bounds u: an InputLimits that bounds something
+    static constexpr bool kActuatorLimited = bounds_anything(design.limits.actuator); ///< The design bounds u: an ActuatorLimits that bounds something
     static constexpr bool kIntegralLimited = [] {
         if constexpr (Design::kIntegral) {
             return bounds_anything(design.limits.integral);
@@ -174,7 +174,7 @@ struct LqMatrices {
         }
     }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
     static constexpr T    kTrackingShare = tracking_share(kIntegratorStep, kTrackingTime); ///< The share of a clamp's excess back-calculation takes back per tick, min(Ts/T_t, 1) (0: conditional integration)
-    static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts);           ///< The box on one tick's move at T_s (empty without an InputRateLimits)
+    static constexpr auto kMove = move_box(design.limits.actuator_rate, design.Ts);        ///< The box on one tick's move at T_s (empty without an ActuatorRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
             return damp::exp(-design.Ts / design.fade_time);
@@ -217,7 +217,7 @@ struct LqMatrices {
  * K's pseudo-inverse need not keep the design's zeros. The projector on the integrators' directions
  * no input sees is on the design's structure: none, since every design's ∂u/∂ξ has full column rank,
  * so a set_gains whose K loses that rank is refused. The limits the design gives are members, as
- * on the dense runtime, and set_limits moves them; one it leaves out (an InputLimits, an
+ * on the dense runtime, and set_limits moves them; one it leaves out (an ActuatorLimits, an
  * IntegralAction's limits, a DisturbanceLimits, a DemandLimit) is no code and no storage, and
  * set_limits refuses to add it.
  */
@@ -226,7 +226,7 @@ struct MaskedGains : LqMatrices<Res, T> {
     using Matrices = LqMatrices<Res, T>;                                       ///< The design's matrices
     static constexpr bool constant = false;                                    ///< The values are members
     static constexpr bool checked = true;                                      ///< The design was checked where the Law is declared: valid() is true
-    static constexpr bool input_limited = Matrices::kInputLimited;             ///< The box on u is held
+    static constexpr bool actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
     static constexpr bool integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
     static constexpr bool disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
 
@@ -271,7 +271,7 @@ struct ConstantGains : LqMatrices<Res, T> {
     using Matrices = LqMatrices<Res, T>;                                       ///< The design's matrices
     static constexpr bool constant = true;                                     ///< The matrices are constants of the type
     static constexpr bool checked = true;                                      ///< The design was checked where the Law is declared: valid() is true
-    static constexpr bool input_limited = Matrices::kInputLimited;             ///< The box on u is held
+    static constexpr bool actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
     static constexpr bool integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
     static constexpr bool disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
 

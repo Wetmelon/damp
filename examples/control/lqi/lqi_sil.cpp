@@ -10,7 +10,7 @@
  * The mass-spring-damper is integrated with RK4 at 1 kHz; every 10 ms a law reads the state and its
  * force is held until the next tick. A step r = 1 m asks for more force than the actuator's 1.2 N.
  * The sketch's law, Law<lqi, float>, clamps its force and holds its integrator against the clamp.
- * The same LQI designed without InputLimits, its force clamped after it, charges its integrator on
+ * The same LQI designed without ActuatorLimits, its force clamped after it, charges its integrator on
  * the force it asked for and overshoots (windup). Host only. Flashable path: lqi_sketch.cpp +
  * lqi_controller.hpp.
  */
@@ -29,7 +29,7 @@ using namespace damp::sim;
 // The same law as the sketch: the design's LQI in float, its force clamped inside it
 static constinit Law<lqi, float> law;
 
-// The counterexample: the same plant, cost and integrator, no InputLimits. Its force is clamped
+// The counterexample: the same plant, cost and integrator, no ActuatorLimits. Its force is clamped
 // after the law, which never hears of it, so its integrator charges on the force it asked for.
 static constexpr auto                  unlimited = design::state_feedback(plant, Ts, cost, design::IntegralAction{.Q = 80.0});
 static constinit Law<unlimited, float> windup;
@@ -94,7 +94,7 @@ int main() {
         return ColVec{static_cast<double>(damp::clamp(u, static_cast<float>(-u_max), static_cast<float>(u_max)))};
     });
 
-    fmt::print("InputLimits in the design: overshoot {:.3f} m, 2 % settling {:.2f} s, |e| at {:.0f} s {:.1e} m, max |u| {:.3f} N, onto it {}x\n", aware.overshoot, aware.settle_time, t_end, aware.final_error, aware.force_peak, aware.landings);
+    fmt::print("ActuatorLimits in the design: overshoot {:.3f} m, 2 % settling {:.2f} s, |e| at {:.0f} s {:.1e} m, max |u| {:.3f} N, onto it {}x\n", aware.overshoot, aware.settle_time, t_end, aware.final_error, aware.force_peak, aware.landings);
     fmt::print("Clamped outside the law:   overshoot {:.3f} m, 2 % settling {:.2f} s, |e| at {:.0f} s {:.1e} m, max |u| {:.3f} N\n", naive.overshoot, naive.settle_time, t_end, naive.final_error, naive.force_peak);
 
     bool       ok = true;
@@ -108,7 +108,7 @@ int main() {
     // its 1.2 N for most of the rise; on a step it does not saturate it overshoots about 1 % and
     // settles within 2 % in 1.6 s, and the full 1.2 N alone needs 1.6 s to cover the metre.
     check(aware.success && naive.success, "both simulations reach the end");
-    check(aware.force_peak <= u_max + 1e-6, "the law's force stays inside its InputLimits (u_max in float)");
+    check(aware.force_peak <= u_max + 1e-6, "the law's force stays inside its ActuatorLimits (u_max in float)");
     // The integrator takes only the part of each step that keeps the force on its limit, so the
     // force lands on 1.2 N once and leaves it once, flat in between: one that held its whole step
     // and took the next whole dipped under the limit and came back every few ticks (#362).

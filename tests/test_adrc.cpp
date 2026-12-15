@@ -749,12 +749,12 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         CHECK(warm.step(1.0, 1.0) == doctest::Approx(0.0).scale(1.0));
     }
 
-    TEST_CASE_TEMPLATE("InputLimits alone is the law clamped outside and told with back_calculate", T, float, double) {
+    TEST_CASE_TEMPLATE("ActuatorLimits alone is the law clamped outside and told with back_calculate", T, float, double) {
         //! The law had no limit of its own: without a back_calculate each tick its ESO took the
         //! unclamped command as applied and put the difference in the disturbance estimate.
         constexpr double     Ts = 5e-4;
         constexpr double     umax = 0.25;
-        const auto           res = design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts, design::InputLimits{.lower = {-umax}, .upper = {umax}});
+        const auto           res = design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts, design::ActuatorLimits{.lower = {-umax}, .upper = {umax}});
         const auto           open = design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts);
         ADRCController<1, T> bounded{res.template as<T>()};
         ADRCController<1, T> outside{open.template as<T>()};
@@ -781,24 +781,24 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
     }
 
     TEST_CASE("limits that are not a box are refused; a constexpr design's Law carries the box, set_limits moves it") {
-        CHECK(design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, 5e-4, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, 5e-4, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
         auto res = design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, 5e-4);
-        res.limits.input = {.lower = 1.0, .upper = -1.0};
+        res.limits.actuator = {.lower = 1.0, .upper = -1.0};
         ADRCController<1, double> inert{res};
         CHECK_FALSE(inert.valid());
         CHECK(inert.step(1.0, 0.0) == 0.0);
 
-        static constexpr auto     kRes = design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, 5e-4, design::InputLimits{.lower = {-0.25}, .upper = {0.25}});
+        static constexpr auto     kRes = design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, 5e-4, design::ActuatorLimits{.lower = {-0.25}, .upper = {0.25}});
         Law<kRes, float>::Tunable law;
-        CHECK(law.limits().input.upper(0) == 0.25F);
+        CHECK(law.limits().actuator.upper(0) == 0.25F);
         CHECK(law.step(1.0F, 0.0F) == 0.25F);
         auto lim = law.limits();
-        lim.input.upper(0) = 0.125F; // a rail that moves
+        lim.actuator.upper(0) = 0.125F; // a rail that moves
         REQUIRE(law.set_limits(lim));
         CHECK(law.step(1.0F, 0.0F) == 0.125F);
-        lim.input.lower(0) = 1.0F; // lower above upper
+        lim.actuator.lower(0) = 1.0F; // lower above upper
         CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().input.lower(0) == -0.25F);
+        CHECK(law.limits().actuator.lower(0) == -0.25F);
         CHECK(law.gains().wo == 80.0F);
     }
 
@@ -849,7 +849,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
 }
 
 namespace {
-inline constexpr auto kAxis = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kAxis = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 
 /** @brief A law whose gains set_gains changes at run time. */
 template<typename L>
@@ -947,7 +947,7 @@ TEST_SUITE("ADRC Law") {
 
         //! Its limits are constants of the type, as its gains are: read, and not set.
         static_assert(ReadsLimits<Law<kAxis, float>> && !HoldsLimits<Law<kAxis, float>>);
-        const float rail = law_f.limits().input.upper(0);
+        const float rail = law_f.limits().actuator.upper(0);
         CHECK(law_f.step(10.0f, 0.0f) == rail);
         // law_f = ADRCController<2, float>{kAxis}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
@@ -955,7 +955,7 @@ TEST_SUITE("ADRC Law") {
         CHECK(copied.valid());
         CHECK(copied.applied() == law_f.applied());
         CHECK(copied.observer()[2] == law_f.observer()[2]);
-        CHECK(copied.limits().input.upper(0) == rail);
+        CHECK(copied.limits().actuator.upper(0) == rail);
         for (int k = 0; k < 50; ++k) {
             CHECK(copied.step(0.1f, 0.05f) == doctest::Approx(law_f.step(0.1f, 0.05f)).epsilon(1e-5));
         }

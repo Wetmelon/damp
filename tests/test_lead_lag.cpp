@@ -407,11 +407,11 @@ TEST_SUITE("Lead-Lag Compensator") {
         CHECK(design::lead_lag_direct({.K = 1.0, .z = nan, .p = 5.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
     }
 
-    TEST_CASE_TEMPLATE("InputLimits: a lag section holds against the clamp, its own or one reported", T, float, double) {
+    TEST_CASE_TEMPLATE("ActuatorLimits: a lag section holds against the clamp, its own or one reported", T, float, double) {
         //! The recursion ran on its own unclamped output: behind a clamp the slow pole kept charging
         //! towards the DC gain, and the output stayed on the rail long after the error reversed.
         constexpr double Ts = 1e-3;
-        const auto       res = design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, Ts, design::InputLimits{.lower = {-1.0}, .upper = {1.0}}); // zero at 2 rad/s, pole at 0.2: ten times the gain at DC
+        const auto       res = design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, Ts, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}); // zero at 2 rad/s, pole at 0.2: ten times the gain at DC
         const auto       open = design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, Ts);
         REQUIRE(res.success);
         LeadLagController<T> bounded{res.template as<T>()};
@@ -442,9 +442,9 @@ TEST_SUITE("Lead-Lag Compensator") {
     }
 
     TEST_CASE("a limit that is not a box is refused: by the design, and by a runtime built from an edited result") {
-        CHECK(design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, 1e-3, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
         auto res = design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, 1e-3);
-        res.limits.input = {.lower = 1.0, .upper = -1.0};
+        res.limits.actuator = {.lower = 1.0, .upper = -1.0};
         LeadLagController<double> inert{res};
         CHECK_FALSE(inert.valid());
         CHECK(inert.step(1.0) == 0.0);
@@ -452,7 +452,7 @@ TEST_SUITE("Lead-Lag Compensator") {
 }
 
 namespace {
-constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
 
 /** @brief A law whose sections set_gains changes at run time. */
 template<typename L>
@@ -479,8 +479,8 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
     }
 
     TEST_CASE_TEMPLATE("track then step returns u, clamped into the limits, for a lead, a lag and the series", T, float, double) {
-        const auto lead = design::lead({.phase_max = 0.6, .wc = 20.0}, 1e-3, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
-        const auto lag = design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, 1e-3, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+        const auto lead = design::lead({.phase_max = 0.6, .wc = 20.0}, 1e-3, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
+        const auto lag = design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, 1e-3, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
         const T    tol = T{64} * eps<T>();
 
         const auto lands = [&](auto ctrl) {
@@ -533,12 +533,12 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
         REQUIRE(ll.valid());
 
         auto lim = ll.limits();
-        CHECK(lim.input.upper(0) == T{2});
-        lim.input = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
+        CHECK(lim.actuator.upper(0) == T{2});
+        lim.actuator = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
         REQUIRE(ll.set_limits(lim));
         CHECK(ll.step(T{10}) == static_cast<T>(0.5));
-        CHECK_FALSE(ll.set_limits({.input = {.lower = T{1}, .upper = T{-1}}}));
-        CHECK(ll.limits().input.lower(0) == static_cast<T>(-0.5));
+        CHECK_FALSE(ll.set_limits({.actuator = {.lower = T{1}, .upper = T{-1}}}));
+        CHECK(ll.limits().actuator.lower(0) == static_cast<T>(-0.5));
 
         auto g = ll.gains();
         g[1].z = T{4};
@@ -580,7 +580,7 @@ TEST_SUITE("Lead-Lag Law") {
         bad[0].p = 0.0f;
         CHECK_FALSE(law.set_gains(bad));
         CHECK(law.gains()[0].p == static_cast<float>(kLeadLag.gains[0].p));
-        CHECK(law.limits().input.upper(0) == 2.0f);
+        CHECK(law.limits().actuator.upper(0) == 2.0f);
     }
 
     TEST_CASE("Law<kRes, T> of a constexpr lead-lag design: each section's Tustin coefficients constants of the type") {
@@ -595,7 +595,7 @@ TEST_SUITE("Lead-Lag Law") {
         CHECK(law.valid());
         CHECK(law.gains()[1].z == static_cast<float>(kLeadLag.gains[1].z));
         CHECK(law.sample_time() == 1e-3f);
-        CHECK(law.limits().input.upper(0) == 2.0f);
+        CHECK(law.limits().actuator.upper(0) == 2.0f);
         for (int k = 0; k < 2000; ++k) {
             const float e = static_cast<float>(std::sin(0.01 * k));
             const auto  a = law.step(e);

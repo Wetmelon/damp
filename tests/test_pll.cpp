@@ -9,7 +9,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/status.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/math/math.hpp"
@@ -57,8 +57,8 @@ TEST_SUITE("Single-Phase PLL") {
         constexpr SinglePhasePLL<float> pll{loop_at(Fnom)};
 
         // Loop-filter output (frequency offset about nominal) is clamped to ±50%.
-        static_assert(pll.loop_filter.limits().input.upper(0) == Fnom * 0.5f);
-        static_assert(pll.loop_filter.limits().input.lower(0) == -Fnom * 0.5f);
+        static_assert(pll.loop_filter.limits().actuator.upper(0) == Fnom * 0.5f);
+        static_assert(pll.loop_filter.limits().actuator.lower(0) == -Fnom * 0.5f);
         static_assert(pll.frequency() == Fnom);
         static_assert(pll.phase() == 0.0f);
 
@@ -340,8 +340,8 @@ TEST_SUITE("design::pll") {
         CHECK(damp::test::within_ulps(res.loop_filter.gains.Kp, T{2} * static_cast<T>(0.707) * T{100} / two_pi));
         CHECK(damp::test::within_ulps(res.loop_filter.gains.Ki, T{100} * T{100} / two_pi));
         CHECK(damp::test::within_ulps(res.loop_filter.gains.tracking_time, res.loop_filter.gains.Kp / res.loop_filter.gains.Ki));
-        CHECK(res.loop_filter.limits.input.upper(0) == T{30});
-        CHECK(res.loop_filter.limits.input.lower(0) == T{-30});
+        CHECK(res.loop_filter.limits.actuator.upper(0) == T{30});
+        CHECK(res.loop_filter.limits.actuator.lower(0) == T{-30});
         CHECK(res.nominal_frequency == f_nom);
 
         // Three kinds, one call: each runs the same result.
@@ -354,11 +354,11 @@ TEST_SUITE("design::pll") {
         CHECK(dsogi.loop_filter.gains().Kp == res.loop_filter.gains.Kp);
     }
 
-    TEST_CASE("an InputLimits among the options bounds the frequency offset in Hz") {
-        const auto res = design::pll(50.0, 1e-4, kLoop<double>, design::InputLimits{.lower = {-2.0}, .upper = {3.0}});
+    TEST_CASE("an ActuatorLimits among the options bounds the frequency offset in Hz") {
+        const auto res = design::pll(50.0, 1e-4, kLoop<double>, design::ActuatorLimits{.lower = {-2.0}, .upper = {3.0}});
         REQUIRE(res.success);
-        CHECK(res.loop_filter.limits.input.lower(0) == -2.0);
-        CHECK(res.loop_filter.limits.input.upper(0) == 3.0);
+        CHECK(res.loop_filter.limits.actuator.lower(0) == -2.0);
+        CHECK(res.loop_filter.limits.actuator.upper(0) == 3.0);
         // A 52 Hz input locks inside the box; a 60 Hz one never takes the offset past it.
         for (const double f_in : {52.0, 60.0}) {
             ThreePhasePLL<double> pll{res};
@@ -384,7 +384,7 @@ TEST_SUITE("design::pll") {
         CHECK(design::pll(0.0, 1e-4, kLoop<double>).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pll(50.0, 1e-4, design::PLLSpec{.bandwidth = -1.0}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pll(50.0, 1e-4, design::PLLSpec{.bandwidth = 25.0, .damping = 0.0}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pll(50.0, 1e-4, kLoop<double>, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll(50.0, 1e-4, kLoop<double>, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
         ThreePhasePLL<double> bad{design::pll(50.0, 1e-4, design::PLLSpec{.bandwidth = -1.0})};
         CHECK_FALSE(bad.valid());
         bad.step({1.0, -0.5, -0.5}, 1e-4);
@@ -393,12 +393,12 @@ TEST_SUITE("design::pll") {
     }
 
     TEST_CASE_TEMPLATE("a loop filter design::pid refuses is design::pll's refusal, an empty result as every refusal", T, float, double) {
-        constexpr auto res = design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::InputLimits{.lower = {T{1}}, .upper = {T{-1}}});
+        constexpr auto res = design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::ActuatorLimits{.lower = {T{1}}, .upper = {T{-1}}});
         static_assert(res.status == design::DesignStatus::invalid_parameter);
         static_assert(!res.success);
         static_assert(res.nominal_frequency == T{0} && res.Ts == T{0} && res.gains.bandwidth == T{0});
         static_assert(res.loop_filter.gains.Kp == T{0} && res.loop_filter.gains.Ki == T{0});
-        ThreePhasePLL<T> pll{design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::InputLimits{.lower = {T{1}}, .upper = {T{-1}}})};
+        ThreePhasePLL<T> pll{design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::ActuatorLimits{.lower = {T{1}}, .upper = {T{-1}}})};
         CHECK_FALSE(pll.valid());
         CHECK(pll.nominal_frequency() == T{0});
     }

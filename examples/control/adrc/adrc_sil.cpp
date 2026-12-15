@@ -215,7 +215,7 @@ int main() {
             ok = false;
         }
     };
-    check(u_peak <= u_max + 1e-6, "both laws' torque stays inside their InputLimits");
+    check(u_peak <= u_max + 1e-6, "both laws' torque stays inside their ActuatorLimits");
     check(rms_a < rms_p, "ADRC rejects the load and the inertia change with less RMS error than the PI-D");
     check(damp::abs(plant_adrc.theta) < 0.05, "ADRC returns to r = 0");
     check(damp::abs(plant_pid.theta) < 0.15, "the PI-D heads back to r = 0");

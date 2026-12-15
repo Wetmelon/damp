@@ -17,7 +17,7 @@
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/state_feedback.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/minreal.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
@@ -917,15 +917,15 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
             .H = Matrix<1, 1>::identity(),
             .Ts = 0.1,
         };
-        constexpr design::KalmanNoise   noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
-        constexpr design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
-        constexpr design::InputLimits   bound{.lower = {-2.0}, .upper = {2.0}};
+        constexpr design::KalmanNoise    noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
+        constexpr design::LQRCost<2, 1>  w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+        constexpr design::ActuatorLimits bound{.lower = {-2.0}, .upper = {2.0}};
 
         constexpr auto one = design::state_feedback(sys, w, bound, noise);
         constexpr auto halves = matlab::lqgreg(design::kalman(sys, noise), design::state_feedback(sys, w, bound));
         static_assert(std::is_same_v<decltype(one), decltype(halves)>);
         static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.observer.M == one.observer.M);
-        static_assert(halves.limits.input.upper(0) == 2.0); // the regulator's limits
+        static_assert(halves.limits.actuator.upper(0) == 2.0); // the regulator's limits
         LQG    a{one};
         LQG    b{halves};
         double y = 1.0;
@@ -937,10 +937,10 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
 
         //! The first failure is kept: a box edited by hand, then the filter's.
         auto edited = design::state_feedback(sys, w, bound);
-        edited.limits.input = Bounds<1>{.lower = 1.0, .upper = -1.0};
+        edited.limits.actuator = Bounds<1>{.lower = 1.0, .upper = -1.0};
         const auto refused = matlab::lqgreg(design::kalman(sys, noise), edited);
         CHECK(refused.status == design::DesignStatus::invalid_parameter);
-        CHECK(refused.limits.input.upper(0) == damp::numeric_limits<double>::max());
+        CHECK(refused.limits.actuator.upper(0) == damp::numeric_limits<double>::max());
         auto blind = sys;
         blind.C = Matrix{{0.0, 1.0}}; // the position unobserved
         CHECK(matlab::lqgreg(design::kalman(blind, noise), design::state_feedback(blind, w)).status == design::DesignStatus::not_detectable);

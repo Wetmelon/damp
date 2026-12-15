@@ -248,8 +248,8 @@ using steady_state_target_kinds = option_set<
     one_of<kind::IntegralAction, kind::TrackedOutputs, kind::Disturbance>,
     kind::MeasuredDisturbance,
     one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>,
-    kind::InputLimits,
-    kind::InputRateLimits,
+    kind::ActuatorLimits,
+    kind::ActuatorRateLimits,
     kind::DisturbanceLimits,
     kind::DemandLimit,
     kind::Handover,
@@ -664,7 +664,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  *   `InvariantSet`, `TerminalCost`, `QPIterations`: accepted and ignored, as it does not move
  *   the target.
  * - `OperatingPoint`: r is in y's units and the target absolute.
- * - `InputLimits`, `InputRateLimits`, `OutputLimits`, `StateLimits`, `DisturbanceLimits`,
+ * - `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `DisturbanceLimits`,
  *   `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its
  *   command, or its QP its plan, about the target.
  *

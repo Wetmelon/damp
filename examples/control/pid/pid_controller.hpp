@@ -42,9 +42,9 @@ inline constexpr auto motor = design::FOPDT{.K = K, .L = L, .tau = tau};
  * @brief Skogestad's SIMC PI on the motor, the voltage clamped to the supply
  *
  * Kp = τ/(K(τ_c + L)), Tᵢ = min(τ, 4(τ_c + L)), discretized at Ts. The law clamps its voltage
- * into the InputLimits and holds its integral while the clamp is against it, so the tick is
+ * into the ActuatorLimits and holds its integral while the clamp is against it, so the tick is
  * law.step(r, y) with no clamp after it.
  */
-inline constexpr auto speed_pi = design::pid(motor, Ts, design::SIMC{.tau_c = tau_c}, design::InputLimits{.lower = {-v_max}, .upper = {v_max}});
+inline constexpr auto speed_pi = design::pid(motor, Ts, design::SIMC{.tau_c = tau_c}, design::ActuatorLimits{.lower = {-v_max}, .upper = {v_max}});
 
 } // namespace damp::examples_pid

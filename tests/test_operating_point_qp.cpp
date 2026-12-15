@@ -13,8 +13,8 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/state_limits.hpp"
@@ -51,13 +51,13 @@ constexpr double                 kHigh = 3.5;
 constexpr design::MPCCost        kCost{.Qy = 10.0, .Rdu = 0.5, .Ru = 0.05};
 
 // The limits about the point, and by hand on the deviations: u, its rate, the output and the position.
-constexpr design::InputLimits     kInput{.lower = {kLow}, .upper = {kHigh}};
-constexpr design::InputLimits     kInputHand{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}};
-constexpr design::InputRateLimits kRate{.lower = {-20.0}, .upper = {20.0}};
-constexpr design::OutputLimits    kOutput{.outputs = {0}, .lower = {0.2}, .upper = {1.6}};
-constexpr design::OutputLimits    kOutputHand{.outputs = {0}, .lower = {0.2 - 0.7}, .upper = {1.6 - 0.7}};
-constexpr design::StateLimits     kState{.states = {0}, .lower = {0.1}, .upper = {1.5}};
-constexpr design::StateLimits     kStateHand{.states = {0}, .lower = {0.1 - 0.5}, .upper = {1.5 - 0.5}};
+constexpr design::ActuatorLimits     kInput{.lower = {kLow}, .upper = {kHigh}};
+constexpr design::ActuatorLimits     kInputHand{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}};
+constexpr design::ActuatorRateLimits kRate{.lower = {-20.0}, .upper = {20.0}};
+constexpr design::OutputLimits       kOutput{.outputs = {0}, .lower = {0.2}, .upper = {1.6}};
+constexpr design::OutputLimits       kOutputHand{.outputs = {0}, .lower = {0.2 - 0.7}, .upper = {1.6 - 0.7}};
+constexpr design::StateLimits        kState{.states = {0}, .lower = {0.1}, .upper = {1.5}};
+constexpr design::StateLimits        kStateHand{.states = {0}, .lower = {0.1 - 0.5}, .upper = {1.5 - 0.5}};
 
 constexpr auto kMpc = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, kRate, kOutput, kState, kPoint);
 constexpr auto kMpcHand = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInputHand, kRate, kOutputHand, kStateHand);
@@ -321,10 +321,10 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kMpc, double>::Dense     law{kMpc.as<double>()};
             Law<kMpcHand, double>::Dense hand{kMpcHand.as<double>()};
             check_measured<double>(law, hand);
-            CHECK(law.limits().input.lower(0) == kLow); // absolute, as the design gave them
+            CHECK(law.limits().actuator.lower(0) == kLow); // absolute, as the design gave them
             CHECK(law.limits().output.upper(0) == 1.6);
             CHECK(law.limits().state.lower(0) == 0.1);
-            CHECK(kMpc.limits.input.upper(0) == kHigh);
+            CHECK(kMpc.limits.actuator.upper(0) == kHigh);
             CHECK(within_ulps(kMpc.mpc.b_bound, kMpcHand.mpc.b_bound, 4.0, 1.0)); // the QP's rows: the limits less the point
             CHECK(within_ulps(law.operating_point().y, kPoint.y, 1.0));
         }
@@ -337,8 +337,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         auto                        lim_hand = hand.limits();
         lim.output.upper(0) = 1.2f;
         lim_hand.output.upper(0) = 1.2f - 0.7f;
-        lim.input.upper(0) = 3.0f;
-        lim_hand.input.upper(0) = 1.0f;
+        lim.actuator.upper(0) = 3.0f;
+        lim_hand.actuator.upper(0) = 1.0f;
         REQUIRE(law.set_limits(lim));
         REQUIRE(hand.set_limits(lim_hand));
         CHECK(law.limits().output.upper(0) == 1.2f);
@@ -442,7 +442,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kMpcMoved, double>::Dense there{kMpcMoved.as<double>()};
             there.back_calculate(kPoint.u(0)); // the law designed there starts from its own u_op: both from the same input applied
             check_alike<double>(moved, there, p, state);
-            CHECK(moved.limits().input.lower(0) == kLow);
+            CHECK(moved.limits().actuator.lower(0) == kLow);
         }
         {
             Law<kOffsetFree, double>::Tunable moved;

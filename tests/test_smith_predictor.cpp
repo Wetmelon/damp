@@ -85,7 +85,7 @@ struct FopdtPlant {
 struct ProportionalPrimary {
     /// Its limits: the command's
     struct Limits {
-        Bounds<1, double> input{};
+        Bounds<1, double> actuator{};
     };
 
     double            k{1.0};
@@ -104,10 +104,10 @@ struct ProportionalPrimary {
     [[nodiscard]] constexpr Limits limits() const { return {lim}; }
 
     [[nodiscard]] constexpr bool set_limits(const Limits& l) {
-        if (!l.input.valid()) {
+        if (!l.actuator.valid()) {
             return false;
         }
-        lim = l.input;
+        lim = l.actuator;
         return true;
     }
 
@@ -234,15 +234,15 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("gains you have as the primary: Parallel, with the PID's options") {
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, design::InputDelay<10>{1.0}, design::Parallel{.Kp = 2.0, .Ki = 0.4}, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, design::InputDelay<10>{1.0}, design::Parallel{.Kp = 2.0, .Ki = 0.4}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
         static_assert(sp.success);
         CHECK(sp.pid.gains.Kp == doctest::Approx(2.0));
         CHECK(sp.pid.gains.Ki == doctest::Approx(0.4)); // continuous, at sp.pid.Ts = 0.1
         CHECK(sp.pid.Ts == doctest::Approx(0.1));
-        CHECK(sp.pid.limits.input.upper(0) == 1.0);
+        CHECK(sp.pid.limits.actuator.upper(0) == 1.0);
         CHECK(sp.delay_samples == 10);
         SmithPredictor smith{sp};
-        CHECK(smith.limits().input.upper(0) == 1.0); // the primary's limits are the predictor's
+        CHECK(smith.limits().actuator.upper(0) == 1.0); // the primary's limits are the predictor's
         CHECK(smith.step(10.0, 0.0) == 1.0);
     }
 
@@ -622,7 +622,7 @@ template<typename L>
 concept Retunable = requires(L& l) { l.set_gains(l.gains()); };
 
 // K/(τs + 1) with 1.05 s of delay at 0.1 s: 10 whole samples and half of one, so the delayed model has a stale gain.
-inline constexpr auto kLate = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0}, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+inline constexpr auto kLate = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0}, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
 } // namespace
 
 TEST_SUITE("Smith Law") {
@@ -691,7 +691,7 @@ TEST_SUITE("Smith Law") {
         CHECK((delayed->C * xa)(0, 0) == doctest::Approx(0.3).epsilon(0.02)); // the loop holds the reference
         //! Its limits, the primary's, are constants of the type, as its gains are: read, and not set.
         static_assert(ReadsLimits<Law<kLate, float>> && !HoldsLimits<Law<kLate, float>>);
-        CHECK(law.limits().input.upper(0) == 2.0f);
+        CHECK(law.limits().actuator.upper(0) == 2.0f);
         CHECK(law.step(10.0f, 0.0f) == 2.0f);
         // law = Law<kLate, float>::Dense{kLate}; // ill-formed: nothing replaces the type's model and gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense: the commands in flight, both models and the PI's integral.

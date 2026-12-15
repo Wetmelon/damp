@@ -3,7 +3,7 @@
 
 Each design lists the kinds of option it takes in one place, in its header's design::detail:
 
-    using pid_options = option_set<kind::InputLimits, kind::DerivativeFilter, ...>;
+    using pid_options = option_set<kind::ActuatorLimits, kind::DerivativeFilter, ...>;
     using kalman_options = observer_options;   // another design's list
 
 Its call checks against that list, its refusal names it, and tests/test_option_table.cpp pins

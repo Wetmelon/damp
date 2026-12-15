@@ -39,8 +39,8 @@ namespace damp::motor {
  * model is design::pid(plant, Ts, Poles{−ω_c, −R/L}).
  *
  * @p opts are design::pid's options: a SetpointWeights{.b = 0} (I-P) keeps the gains and moves the
- * zero, so the reference sees the plant's pole too, ω_c·(R/L)/((s + R/L)(s + ω_c)); InputLimits,
- * InputRateLimits, DerivativeFilter and AntiWindup as for any PID. With none, the integral holds
+ * zero, so the reference sees the plant's pole too, ω_c·(R/L)/((s + R/L)(s + ω_c)); ActuatorLimits,
+ * ActuatorRateLimits, DerivativeFilter and AntiWindup as for any PID. With none, the integral holds
  * against a clamp (tracking time 0). R = 0, a pure inductance, gives Kᵢ = 0 and the loop ω_c/s.
  *
  * @code

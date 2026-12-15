@@ -18,7 +18,7 @@
 
 
 #include "damp/backend.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/lqr_cost.hpp" // IWYU pragma: export
 #include "damp/design/lyapunov.hpp"
 #include "damp/design/stability.hpp"

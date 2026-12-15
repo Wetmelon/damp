@@ -44,8 +44,8 @@ namespace damp {
  * | a filter and a disturbance model | LQG | y | the controlled outputs, held without offset through the target under d̂ |
  * | a filter and an IntegralAction | LQGI | y | the integrated outputs |
  *
- * A MeasuredDisturbance, an InputDelay, an OutputDelay (with a filter), InputLimits,
- * InputRateLimits, a DemandLimit or a Handover adds to any kind and leaves it that kind. What the
+ * A MeasuredDisturbance, an InputDelay, an OutputDelay (with a filter), ActuatorLimits,
+ * ActuatorRateLimits, a DemandLimit or a Handover adds to any kind and leaves it that kind. What the
  * law has follows from its design:
  *
  * | Member | What it is | Present |
@@ -94,7 +94,7 @@ namespace damp {
  * On a measured state without delay states predict is empty, and step(x) hands x straight to
  * the law without keeping it: a control() after a step() reads the state the last update() gave. The regulator is x* = 0 and u* = 0.
  *
- * The command is clamped into the design's InputLimits, and its move into an InputRateLimits
+ * The command is clamped into the design's ActuatorLimits, and its move into an ActuatorRateLimits
  * (unbounded by default, and for a gain K of its own); a DemandLimit bounds what the outer terms
  * ask of a state; the integrators are clamped into IntegralAction::limits, and d̂ into
  * StateFeedbackLimits::disturbance (a DisturbanceLimits among the design's options). limits() reads them and set_limits()
@@ -150,7 +150,7 @@ namespace damp {
  * @tparam Store Where the matrices live: detail::HeldGains (dense members), or a `constexpr` design's nonzeros, as members (Law<kRes, T>::Tunable) or constants of the type (Law<kRes, T>)
  * @tparam NID   Input delay states per input of the law's model, NID·NU after the plant's (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
- * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
+ * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
  * @tparam NYP   The operating point's outputs, the plant's NY, for a design about one (0: none)
  */

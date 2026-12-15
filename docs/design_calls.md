@@ -47,7 +47,7 @@ u = law.step(r, y);                                            // the tick
 
 - Everything else is a trailing option.
 - Each option type names its kind, `using option_kind = design::kind::…;`, and the tags are in [design/options.hpp](../inc/damp/design/options.hpp).
-- Every option is in `damp::design`, as the spec and the result are: `design::InputLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}` ([architecture.md](architecture.md#how-an-option-is-spelled)).
+- Every option is in `damp::design`, as the spec and the result are: `design::ActuatorLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}` ([architecture.md](architecture.md#how-an-option-is-spelled)).
 - Options are recognized by type, at most one of each kind, in any order.
 - An option of a kind the call does not list does not compile. Its first error names the option given and the designs that take it, and the error's requirement, `option_of_kinds<the option given, kind::…>`, names the kinds the call takes.
 - A kind given twice does not compile either, with its own message.
@@ -90,15 +90,15 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - Each row names its option types bare: every one is `design::`, and the tool fails on one declared outside `damp::design`.
 - Rows with the same superscript exclude each other: a call gives at most one of them, and the line under the matrix names the group. The list spells it `one_of<kind::…>`.
 - A column is the design whose list it is: `lead_lag` is `lead`, `lag`, `lead_lag` and `lead_lag_direct`, `repetitive` also `repetitive_binomial`, and `esc` also `esc_mppt`.
-- An option that crosses families (`InputLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appears in each family it applies to.
+- An option that crosses families (`ActuatorLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appears in each family it applies to.
 
 ### SISO laws
 
 <!-- option-matrix: pid pr lead_lag repetitive smc stsmc adrc esc smith_predictor -->
 | Option | `pid` | `pr` | `lead_lag` | `repetitive` | `smc` | `stsmc` | `adrc` | `esc` | `smith_predictor` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `InputLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `InputRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
+| `ActuatorLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
 | `OperatingPointLimits` |  |  |  |  |  |  |  | ✓ |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
@@ -113,8 +113,8 @@ One matrix per family, printed from each design's option list by [tools/option_t
 <!-- option-matrix: state_feedback mpc -->
 | Option | `state_feedback` | `mpc` |
 | --- | --- | --- |
-| `InputLimits` | ✓ | ✓ |
-| `InputRateLimits` | ✓ | ✓ |
+| `ActuatorLimits` | ✓ | ✓ |
+| `ActuatorRateLimits` | ✓ | ✓ |
 | `DisturbanceLimits` | ✓ | ✓ |
 | `DemandLimit` | ✓ |  |
 | `IntegralAction` ¹ | ✓ |  |
@@ -157,7 +157,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 <!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob classical_dob pll encoder_tracker relay_test -->
 | Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `classical_dob` | `pll` | `encoder_tracker` | `relay_test` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `InputLimits` |  |  |  |  |  |  |  |  |  | ✓ |  | ✓ |
+| `ActuatorLimits` |  |  |  |  |  |  |  |  |  | ✓ |  | ✓ |
 | `DisturbanceLimits` |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |
 | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |

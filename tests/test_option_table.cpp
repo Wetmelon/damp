@@ -14,7 +14,7 @@
  * which tools/option_table.py prints from the same lists (make checks they agree).
  *
  * A kind a design refuses with a message of its own (pid's rule, pid's and pr's IntegralAction, the LQ
- * weights, an MPC's Handover, an ESC's InputRateLimits, a filter's gain spec among the options) is
+ * weights, an MPC's Handover, an ESC's ActuatorRateLimits, a filter's gain spec among the options) is
  * not on its list.
  *
  * Kinds that exclude each other are a group on the list, `one_of<kind::A, kind::B>`: the design
@@ -38,7 +38,7 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/options.hpp"
@@ -54,6 +54,8 @@
 #include "damp/estimation/relay_autotune.hpp"
 #include "damp/estimation/rls.hpp"
 #include "damp/filters/pll.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "ulps.hpp"
 
@@ -123,15 +125,15 @@ inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::Obser
 // SISO laws
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::pid_options, kind::InputLimits, kind::InputRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>);
-static_assert(takes_exactly<detail::pr_options, kind::InputLimits, kind::InputRateLimits, kind::AntiWindup, kind::Harmonics>);
-static_assert(takes_exactly<detail::lead_lag_options, kind::InputLimits, kind::InputRateLimits>); // lead, lag, lead_lag, lead_lag_direct
-static_assert(takes_exactly<detail::repetitive_options>);                                         // repetitive, repetitive_binomial: an add-on, clamped with its law
-static_assert(takes_exactly<detail::smc_options, kind::InputLimits, kind::InputRateLimits>);
-static_assert(takes_exactly<detail::stsmc_options, kind::InputLimits, kind::InputRateLimits>);
-static_assert(takes_exactly<detail::adrc_options, kind::InputLimits, kind::InputRateLimits>);
-static_assert(takes_exactly<detail::esc_options, kind::InputLimits, kind::OperatingPointLimits>); // esc, esc_mppt: an InputRateLimits is refused with its own message (the dither)
-static_assert(std::is_same_v<detail::smith_predictor_options, detail::pid_options>);              // forwarded to its primary's design::pid
+static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>);
+static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics>);
+static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits>); // lead, lag, lead_lag, lead_lag_direct
+static_assert(takes_exactly<detail::repetitive_options>);                                               // repetitive, repetitive_binomial: an add-on, clamped with its law
+static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>); // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
+static_assert(std::is_same_v<detail::smith_predictor_options, detail::pid_options>);                 // forwarded to its primary's design::pid
 
 // ---------------------------------------------------------------------------------------------
 // LQ and MPC
@@ -148,8 +150,8 @@ static_assert(takes_exactly<
               kind::KalmanNoise,
               kind::ObserverPoles,
               kind::ObserverGain,
-              kind::InputLimits,
-              kind::InputRateLimits,
+              kind::ActuatorLimits,
+              kind::ActuatorRateLimits,
               kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,
@@ -167,8 +169,8 @@ static_assert(takes_exactly<
               kind::KalmanNoise, // from here on, ignored: the law's pack fits its target
               kind::ObserverPoles,
               kind::ObserverGain,
-              kind::InputLimits,
-              kind::InputRateLimits,
+              kind::ActuatorLimits,
+              kind::ActuatorRateLimits,
               kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,
@@ -184,12 +186,12 @@ static_assert(groups_within<detail::mpc_options, detail::steady_state_target_kin
 static_assert(holds_r_one_way<detail::state_feedback_options> && one_filter<detail::state_feedback_options>);
 static_assert(holds_r_one_way<detail::steady_state_target_kinds> && one_filter<detail::steady_state_target_kinds>);
 static_assert(one_group<detail::mpc_options, kind::TrackedOutputs, kind::Disturbance> && one_filter<detail::mpc_options>); // no IntegralAction: an MPC holds r with a target or a disturbance model
-static_assert(!detail::state_feedback_options::excludes<kind::IntegralAction, kind::KalmanNoise> && !detail::state_feedback_options::excludes<kind::InputLimits, kind::InputRateLimits>);
+static_assert(!detail::state_feedback_options::excludes<kind::IntegralAction, kind::KalmanNoise> && !detail::state_feedback_options::excludes<kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(!detail::state_feedback_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a measured d beside an estimated one
 static_assert(takes_exactly<
               detail::mpc_options,
-              kind::InputLimits,
-              kind::InputRateLimits,
+              kind::ActuatorLimits,
+              kind::ActuatorRateLimits,
               kind::KalmanNoise,
               kind::ObserverPoles,
               kind::ObserverGain,
@@ -233,8 +235,8 @@ static_assert(takes_exactly<detail::eso_options>);
 static_assert(takes_exactly<detail::dob_options, kind::DisturbanceLimits, kind::InnovationDeadband>);
 static_assert(takes_exactly<detail::classical_dob_options, kind::DisturbanceLimits>);
 static_assert(takes_exactly<detail::encoder_tracker_options, kind::InitialEstimate, kind::InterpolatePosition>);
-static_assert(takes_exactly<detail::relay_test_options, kind::InputLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>);
-static_assert(takes_exactly<detail::pll_options, kind::InputLimits>); // SinglePhasePLL, ThreePhasePLL, DsogiPll: the bound on the frequency offset
+static_assert(takes_exactly<detail::relay_test_options, kind::ActuatorLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>);
+static_assert(takes_exactly<detail::pll_options, kind::ActuatorLimits>); // SinglePhasePLL, ThreePhasePLL, DsogiPll: the bound on the frequency offset
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
@@ -258,12 +260,12 @@ static_assert(takes_exactly<
 // The refusal names the first option of no listed kind, and the kinds listed
 // ---------------------------------------------------------------------------------------------
 
-static_assert(detail::option_of_kinds<InputLimits<1>, kind::InputLimits, kind::Harmonics>);
-static_assert(!detail::option_of_kinds<DerivativeFilter<double>, kind::InputLimits, kind::Harmonics>);
-static_assert(!detail::option_of_kinds<InputLimits<1>>);                                                                              // a design that takes none
-static_assert(detail::option_of_kinds<KalmanNoise<2, 1>, kind::InputLimits, detail::one_of<kind::KalmanNoise, kind::ObserverPoles>>); // a group's kinds are listed
-static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, AntiWindup<double>, DerivativeFilter<double>>, DerivativeFilter<double>>);
-static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, Harmonics<2>>, void>);
+static_assert(detail::option_of_kinds<ActuatorLimits<1>, kind::ActuatorLimits, kind::Harmonics>);
+static_assert(!detail::option_of_kinds<DerivativeFilter<double>, kind::ActuatorLimits, kind::Harmonics>);
+static_assert(!detail::option_of_kinds<ActuatorLimits<1>>);                                                                              // a design that takes none
+static_assert(detail::option_of_kinds<KalmanNoise<2, 1>, kind::ActuatorLimits, detail::one_of<kind::KalmanNoise, kind::ObserverPoles>>); // a group's kinds are listed
+static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, ActuatorLimits<1>, AntiWindup<double>, DerivativeFilter<double>>, DerivativeFilter<double>>);
+static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, ActuatorLimits<1>, Harmonics<2>>, void>);
 
 // ---------------------------------------------------------------------------------------------
 // The spec's slot, after the plant (and Ts): its kinds, spec_set<kind::...>, whose refusal names
@@ -283,7 +285,7 @@ static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec:
 static_assert(!detail::state_feedback_spec::takes<detail::Unspelled> && !detail::observer_spec::takes<detail::Unspelled> && !detail::kalman_spec::takes<detail::Unspelled>);
 static_assert(!detail::mpc_spec::takes<detail::Unspelled> && !detail::classical_dob_spec::takes<detail::Unspelled> && !detail::pll_spec::takes<detail::Unspelled>);
 static_assert(!detail::state_feedback_spec::takes<KalmanNoise<2, 1>> && !detail::state_feedback_spec::takes<MPCCost<>> && !detail::observer_spec::takes<LQRCost<2, 1>>);
-static_assert(!detail::kalman_spec::takes<ObserverPoles<2>> && !detail::mpc_spec::takes<LQRCost<2, 1>> && !detail::pll_spec::takes<InputLimits<1>>);
+static_assert(!detail::kalman_spec::takes<ObserverPoles<2>> && !detail::mpc_spec::takes<LQRCost<2, 1>> && !detail::pll_spec::takes<ActuatorLimits<1>>);
 static_assert(!detail::state_feedback_options::takes<kind::GainSpec> && !detail::mpc_options::takes<kind::MPCCost>);
 static_assert(!detail::classical_dob_options::takes<kind::ClassicalDobSpec> && !detail::pll_options::takes<kind::PLLSpec>);
 
@@ -331,7 +333,7 @@ TEST_SUITE("Design options") {
         using damp::Matrix;
         using damp::test::within_ulps;
         //! Each spec in float, its values exact in float, designs as the same spec in double: the
-        //! design converts it, as it converts an InputLimits, an IntegralAction or an MPCCost's weight.
+        //! design converts it, as it converts an ActuatorLimits, an IntegralAction or an MPCCost's weight.
         const auto lq = state_feedback(kPlantC, kTs, LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.5});
         const auto lq_f = state_feedback(kPlantC, kTs, LQRCost{.Q = Matrix<2, 2, float>::identity(), .R = 0.5f});
         static_assert(std::is_same_v<decltype(lq), decltype(lq_f)>); // the plant's scalar

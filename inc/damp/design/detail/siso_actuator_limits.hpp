@@ -7,19 +7,19 @@
 // IWYU pragma: private
 
 /**
- * @file siso_input_limits.hpp
- * @brief The limit options a one-input law's design reads, an InputLimits on its one command and
- *        an InputRateLimits on its move: the check that refuses anything else at compile time,
+ * @file siso_actuator_limits.hpp
+ * @brief The limit options a one-input law's design reads, an ActuatorLimits on its one command and
+ *        an ActuatorRateLimits on its move: the check that refuses anything else at compile time,
  *        and each box in the design's scalar
  *
  * Every SISO law's design (design::pid, pr, the lead-lag designs, smc, stsmc, adrc and esc) takes
- * `InputLimits{.lower = {lo}, .upper = {hi}}` among its trailing options, and all but esc
- * `InputRateLimits{.lower = {lo}, .upper = {hi}}`, with the options of its own its option_set
+ * `ActuatorLimits{.lower = {lo}, .upper = {hi}}` among its trailing options, and all but esc
+ * `ActuatorRateLimits{.lower = {lo}, .upper = {hi}}`, with the options of its own its option_set
  * lists (pid_options, pr_options, …), and check_siso_options checks a call against that list:
  * the same message for a limit on more than one input in each.
  */
 
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -27,7 +27,7 @@ namespace damp::design::detail {
 
 /**
  * @brief The compile-time check of a one-input law's options against the ones its design takes,
- *        `Options`: of its kinds, one of each, and an InputLimits or an InputRateLimits with one
+ *        `Options`: of its kinds, one of each, and an ActuatorLimits or an ActuatorRateLimits with one
  *        entry at each end
  *
  * An option of another kind, a second one of a kind or a limit on two inputs does not compile,
@@ -44,11 +44,11 @@ consteval void check_siso_options() {
     if constexpr (!kIntegral) { // the rest, once that is refused with its own message
         Options::template check<Opts...>();
     }
-    if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
-        static_assert(option_t<kind::InputLimits, void, Opts...>::inputs == 1, "This law has one input: InputLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
+    if constexpr (option_count<kind::ActuatorLimits, Opts...> > 0) {
+        static_assert(option_t<kind::ActuatorLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
     }
-    if constexpr (Options::template takes<kind::InputRateLimits> && option_count<kind::InputRateLimits, Opts...> > 0) {
-        static_assert(option_t<kind::InputRateLimits, void, Opts...>::inputs == 1, "This law has one input: InputRateLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
+    if constexpr (Options::template takes<kind::ActuatorRateLimits> && option_count<kind::ActuatorRateLimits, Opts...> > 0) {
+        static_assert(option_t<kind::ActuatorRateLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorRateLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
     }
 }
 
@@ -65,16 +65,16 @@ template<typename Kind, typename T, typename... Opts>
     return Bounds<1, T>{};
 }
 
-/** @brief The InputLimits among @p opts on the law's one command, in its scalar @p T (none: unbounded). */
+/** @brief The ActuatorLimits among @p opts on the law's one command, in its scalar @p T (none: unbounded). */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr Bounds<1, T> siso_input_limits_of(const Opts&... opts) {
-    return siso_box_of<kind::InputLimits, T>(opts...);
+[[nodiscard]] constexpr Bounds<1, T> siso_actuator_limits_of(const Opts&... opts) {
+    return siso_box_of<kind::ActuatorLimits, T>(opts...);
 }
 
-/** @brief The InputRateLimits among @p opts on the law's one command's move per period, in its scalar @p T (none: unbounded). */
+/** @brief The ActuatorRateLimits among @p opts on the law's one command's move per period, in its scalar @p T (none: unbounded). */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr Bounds<1, T> siso_input_rate_limits_of(const Opts&... opts) {
-    return siso_box_of<kind::InputRateLimits, T>(opts...);
+[[nodiscard]] constexpr Bounds<1, T> siso_actuator_rate_limits_of(const Opts&... opts) {
+    return siso_box_of<kind::ActuatorRateLimits, T>(opts...);
 }
 
 } // namespace damp::design::detail

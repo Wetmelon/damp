@@ -15,7 +15,7 @@
 // builds alone.
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/systems/discretization.hpp"
@@ -43,7 +43,7 @@ inline constexpr damp::StateSpace kBalancerPosition{.A = kBalancer.A, .B = kBala
 inline constexpr damp::design::LQRCost kCost{.Q = damp::Matrix{{4.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 50.0, 0.0}, {0.0, 0.0, 0.0, 1.0}}, .R = 1.0};
 
 /// The wheel torque's limits.
-inline constexpr damp::design::InputLimits kTorque{.lower = {-6.0}, .upper = {6.0}};
+inline constexpr damp::design::ActuatorLimits kTorque{.lower = {-6.0}, .upper = {6.0}};
 
 /// The filter's noise: on the two disturbance channels, and on the four readings.
 inline constexpr damp::design::KalmanNoise kNoise{

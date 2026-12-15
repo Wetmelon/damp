@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Pay only for what you use (#221, #228): on a `constexpr` design's Law<kRes, T> and its Law,
-// an option the design leaves out is structure. A limit it leaves out (InputLimits, InputRateLimits,
+// an option the design leaves out is structure. A limit it leaves out (ActuatorLimits, ActuatorRateLimits,
 // a PID's or PR's AntiWindup::limits, an LQ law's IntegralAction::limits, DemandLimit and
 // DisturbanceLimits, an ESC's OperatingPointLimits) holds no RAM and no code; limits() reads it
 // back unbounded, and a Law's set_limits refuses to add it, false and nothing changed. Law's
@@ -33,7 +33,7 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
-#include "damp/design/input_limits.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -50,8 +50,8 @@ namespace {
 
 constexpr double kPi = std::numbers::pi;
 
-constexpr design::InputLimits<1>     kBox{.lower = {-1.0}, .upper = {1.0}};
-constexpr design::InputRateLimits<1> kRate{.lower = {-50.0}, .upper = {50.0}};
+constexpr design::ActuatorLimits<1>     kBox{.lower = {-1.0}, .upper = {1.0}};
+constexpr design::ActuatorRateLimits<1> kRate{.lower = {-50.0}, .upper = {50.0}};
 
 inline constexpr auto kPidBare = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001);
 inline constexpr auto kPidBox = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, kBox);
@@ -86,30 +86,30 @@ inline constexpr auto                  kSmithSplit = design::smith_predictor(des
 template<typename L>
 void refuses_left_out(L& law) {
     auto lim = law.limits();
-    using T = std::remove_cvref_t<decltype(lim.input.upper(0))>;
+    using T = std::remove_cvref_t<decltype(lim.actuator.upper(0))>;
     constexpr T max = damp::numeric_limits<T>::max();
-    CHECK(lim.input.upper(0) == max);
-    CHECK(lim.input.lower(0) == -max);
+    CHECK(lim.actuator.upper(0) == max);
+    CHECK(lim.actuator.lower(0) == -max);
     CHECK(law.set_limits(lim)); // unbounded again: nothing added
     auto boxed = lim;
-    boxed.input = {.lower = T{-1}, .upper = T{1}};
+    boxed.actuator = {.lower = T{-1}, .upper = T{1}};
     CHECK_FALSE(law.set_limits(boxed));
-    if constexpr (requires { lim.input_rate; }) {
+    if constexpr (requires { lim.actuator_rate; }) {
         auto moved = lim;
-        moved.input_rate = {.lower = T{-5}, .upper = T{5}};
+        moved.actuator_rate = {.lower = T{-5}, .upper = T{5}};
         CHECK_FALSE(law.set_limits(moved));
     }
-    CHECK(law.limits().input.upper(0) == max);
+    CHECK(law.limits().actuator.upper(0) == max);
 }
 
 /** @brief The ::Dense of the same design takes the limit its Law refuses. */
 template<typename D>
 void dense_takes(D dense) {
     auto lim = dense.limits();
-    using T = std::remove_cvref_t<decltype(lim.input.upper(0))>;
-    lim.input = {.lower = T{-1}, .upper = T{1}};
+    using T = std::remove_cvref_t<decltype(lim.actuator.upper(0))>;
+    lim.actuator = {.lower = T{-1}, .upper = T{1}};
     REQUIRE(dense.set_limits(lim));
-    CHECK(dense.limits().input.upper(0) == T{1});
+    CHECK(dense.limits().actuator.upper(0) == T{1});
 }
 
 } // namespace
@@ -125,9 +125,9 @@ TEST_SUITE("Pay for what you use") {
         static_assert(sizeof(Law<kLqrBare, float>) == sizeof(Law<kLqrBox, float>));
         //! The flag valid() reads takes no room on a checked design's law.
         static_assert(std::is_empty_v<detail::Validity<true>> && !std::is_empty_v<detail::Validity<false>>);
-        static_assert(!Law<kPidBare, float>::holds_input_limit && !Law<kPidBare, float>::holds_move_limit);
-        static_assert(Law<kPidAll, float>::holds_input_limit && Law<kPidAll, float>::holds_move_limit);
-        static_assert(Law<kPidBare, float>::Dense::holds_input_limit && Law<kPidBare, float>::Dense::holds_move_limit);
+        static_assert(!Law<kPidBare, float>::holds_actuator_limit && !Law<kPidBare, float>::holds_move_limit);
+        static_assert(Law<kPidAll, float>::holds_actuator_limit && Law<kPidAll, float>::holds_move_limit);
+        static_assert(Law<kPidBare, float>::Dense::holds_actuator_limit && Law<kPidBare, float>::Dense::holds_move_limit);
     }
 
     TEST_CASE_TEMPLATE("every SISO law's Law refuses a limit its design left out, its Law sets none; ::Dense takes it", T, float, double) {
@@ -138,7 +138,7 @@ TEST_SUITE("Pay for what you use") {
             typename Law<kPidBare, T>::Tunable law;
             Law<kPidBare, T>                   constant;
             refuses_left_out(law);
-            CHECK(constant.limits().input.upper(0) == damp::numeric_limits<T>::max());
+            CHECK(constant.limits().actuator.upper(0) == damp::numeric_limits<T>::max());
             auto integral = law.limits();
             integral.integral = {.lower = T{-1}, .upper = T{1}};
             CHECK_FALSE(law.set_limits(integral));
@@ -186,18 +186,18 @@ TEST_SUITE("Pay for what you use") {
         typename Law<kPidAll, T>::Tunable law;
         Law<kPidAll, T>                   constant;
         auto                              lim = law.limits();
-        CHECK(lim.input.upper(0) == T{1});
+        CHECK(lim.actuator.upper(0) == T{1});
         CHECK(lim.integral.upper(0) == static_cast<T>(0.5));
-        CHECK(lim.input_rate.upper(0) == T{50});
-        CHECK(constant.limits().input.upper(0) == T{1});
+        CHECK(lim.actuator_rate.upper(0) == T{50});
+        CHECK(constant.limits().actuator.upper(0) == T{1});
         CHECK(constant.limits().integral.upper(0) == static_cast<T>(0.5));
-        CHECK(constant.limits().input_rate.upper(0) == T{50});
-        CHECK(within_ulps(constant.input_move().upper(0), law.input_move().upper(0), T{4}));
-        lim.input = {.lower = static_cast<T>(-0.25), .upper = static_cast<T>(0.25)};
-        lim.input_rate = {.lower = T{-1000}, .upper = T{1000}};
+        CHECK(constant.limits().actuator_rate.upper(0) == T{50});
+        CHECK(within_ulps(constant.actuator_move().upper(0), law.actuator_move().upper(0), T{4}));
+        lim.actuator = {.lower = static_cast<T>(-0.25), .upper = static_cast<T>(0.25)};
+        lim.actuator_rate = {.lower = T{-1000}, .upper = T{1000}};
         REQUIRE(law.set_limits(lim));
         CHECK(law.step(T{10}, T{0}) == static_cast<T>(0.25));
-        CHECK(within_ulps(constant.step(T{10}, T{0}), constant.input_move().upper(0), T{4})); // the design's move from 0: 50·T_s
+        CHECK(within_ulps(constant.step(T{10}, T{0}), constant.actuator_move().upper(0), T{4})); // the design's move from 0: 50·T_s
     }
 
     TEST_CASE_TEMPLATE("a law with a limit left out runs the commands of its ::Dense", T, float, double) {
@@ -222,15 +222,15 @@ TEST_SUITE("Pay for what you use") {
         typename Law<kLqiBare, T>::Tunable lqi;
         constexpr T                        max = damp::numeric_limits<T>::max();
         static_assert(ReadsLimits<Law<kLqrBare, T>> && !HoldsLimits<Law<kLqrBare, T>>);
-        CHECK(lqr.limits().input.upper(0) == max);
-        CHECK(constant.limits().input.upper(0) == max);
+        CHECK(lqr.limits().actuator.upper(0) == max);
+        CHECK(constant.limits().actuator.upper(0) == max);
         CHECK(lqr.valid());
         CHECK(constant.valid());
         auto lim = lqr.limits();
         REQUIRE(lqr.set_limits(lim)); // unbounded again: nothing added
-        lim.input = {.lower = T{-1}, .upper = T{1}};
+        lim.actuator = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(lqr.set_limits(lim));
-        CHECK(lqr.limits().input.upper(0) == max);
+        CHECK(lqr.limits().actuator.upper(0) == max);
         typename Law<kLqrBare, T>::Dense dense{kLqrBare.template as<T>()};
         CHECK(dense.set_limits(lim));
         auto integral = lqi.limits();
@@ -241,12 +241,12 @@ TEST_SUITE("Pay for what you use") {
         demand.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)};
         CHECK_FALSE(lqr.set_limits(demand));
         CHECK(dense.set_limits(demand));
-        //! The Law with an InputLimits moves it.
+        //! The Law with an ActuatorLimits moves it.
         typename Law<kLqrBox, T>::Tunable boxed;
         auto                              moved = boxed.limits();
-        moved.input = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
+        moved.actuator = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
         REQUIRE(boxed.set_limits(moved));
-        CHECK(boxed.limits().input.upper(0) == static_cast<T>(0.5));
+        CHECK(boxed.limits().actuator.upper(0) == static_cast<T>(0.5));
     }
 
     TEST_CASE_TEMPLATE("a DisturbanceLimits is structure: d̂'s box held and clamped only where the design gives one", T, float, double) {
@@ -352,12 +352,12 @@ TEST_SUITE("Pay for what you use") {
 
     TEST_CASE("a Cascade reads its inner law's move a tick, and over an inner law without limits checks none") {
         using PI = PIController<double>;
-        static_assert(!detail::holds_move_limit_v<Law<kPidBare, double>::Tunable> && !detail::holds_input_limit_v<Law<kPidBare, double>::Tunable>);
-        static_assert(detail::holds_move_limit_v<PI> && detail::holds_input_limit_v<PI>);
+        static_assert(!detail::holds_move_limit_v<Law<kPidBare, double>::Tunable> && !detail::holds_actuator_limit_v<Law<kPidBare, double>::Tunable>);
+        static_assert(detail::holds_move_limit_v<PI> && detail::holds_actuator_limit_v<PI>);
         //! The inner law's move a tick is the one formed where its limit was set.
-        const PI slewed{design::pid(design::Parallel{.Kp = 10.0}, 0.01, design::InputRateLimits{.lower = {-1.0}, .upper = {1.0}})};
-        CHECK(within_ulps(slewed.input_move().upper(0), 0.01));
-        CHECK(slewed.input_move().lower(0) == -slewed.input_move().upper(0));
+        const PI slewed{design::pid(design::Parallel{.Kp = 10.0}, 0.01, design::ActuatorRateLimits{.lower = {-1.0}, .upper = {1.0}})};
+        CHECK(within_ulps(slewed.actuator_move().upper(0), 0.01));
+        CHECK(slewed.actuator_move().lower(0) == -slewed.actuator_move().upper(0));
         //! An outer PI over an inner Law with no limit: the cascade checks none, and nothing holds the outer law.
         const PI                                            outer{design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, 0.01)};
         Cascade<PI, Law<kPidBare, double>::Tunable, double> free{outer, Law<kPidBare, double>::Tunable{}};

@@ -80,7 +80,7 @@ fair part.
 
 ### ADRC (what you would flash)
 
-`design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::InputLimits{.lower = {-u_max}, .upper = {u_max}})`
+`design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}})`
 (the ESO discretized by ZOH at the loop period, its observer poles at $`e^{-\omega_o T_s}`$):
 
 - $`K_p = \omega_c^2`$, $`K_d = 2\omega_c`$ — a PD on the *estimated*
@@ -93,7 +93,7 @@ u = \bigl(K_p(r - \hat\theta) - K_d\hat\omega - \hat f\bigr)/b_0
 ```
 
 $`\hat\theta`$, $`\hat\omega`$, $`\hat f`$ come from the observer, not
-from extra sensors. The design's `InputLimits` clamps the torque, and
+from extra sensors. The design's `ActuatorLimits` clamps the torque, and
 the observer runs on the clamped torque, the one that actually
 happened, not the one the law wanted. A clamp after the law (a
 driver's own) is reported with `law.back_calculate(u_sat)`.
@@ -120,7 +120,7 @@ filter pole at $`-10\omega_c`$.
 - $`T_f`$ — the filter on the D term, set by the $`-10\omega_c`$ pole
 
 The same call takes the torque limit and the integral clamp as options
-(`InputLimits`, `AntiWindup{.limits}`): the law clamps its own torque and
+(`ActuatorLimits`, `AntiWindup{.limits}`): the law clamps its own torque and
 holds its integral against the clamp, and the tick is `law.step(r, y)`,
 on `Law<position_pid, float>` in the SIL.
 

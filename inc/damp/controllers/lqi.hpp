@@ -46,7 +46,7 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, 0, NID>;
  * step(r, x), or update(x), control(r), back_calculate, predict() (predict advances xi), with
  * x* = 0 and u* = 0; feedforward from a planned
  * trajectory (x_ref, u_ref) is control(r, x_ref, u_ref), or step(r, x_ref, u_ref, x). The
- * command is clamped into the design's InputLimits, its move into an InputRateLimits, and xi into
+ * command is clamped into the design's ActuatorLimits, its move into an ActuatorRateLimits, and xi into
  * IntegralAction::limits (unbounded by default; limits() reads them and set_limits() moves them at
  * run time), and predict() holds the integrators against those clamps; back_calculate(u_sat) before it reports a stage that clamps after
  * the law.
@@ -66,9 +66,9 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, 0, NID>;
  * each step(…), its arguments step's with the input applied first: track(u, r, x),
  * track(u, r, x_ref, u_ref, x), track(u, r, d, x), track(u, r, x_ref, u_ref, d, x). It holds the
  * state, the delay states take u, and ξ is preloaded through (∂u/∂ξ)⁺ so that control here would
- * return u (u clamped into its input limits): exactly with NI ≥ NU, the least-squares ξ with fewer,
+ * return u (u clamped into its actuator limits): exactly with NI ≥ NU, the least-squares ξ with fewer,
  * then clamped into the integrators' limits. The first step after it moves from u by what the
- * period changed, at most an InputRateLimits' rate times T_s. A design::Handover fades what the preload
+ * period changed, at most an ActuatorRateLimits' rate times T_s. A design::Handover fades what the preload
  * leaves.
  *
  * The alias takes integrators (NI > 0) on the measured state, so `LQI law{res}` refuses a design
@@ -82,7 +82,7 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, 0, NID>;
  * @tparam Store Where the matrices live (detail::HeldGains: members)
  * @tparam NID   Input delay states per input the law holds (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
- * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
+ * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false: none)
  * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */

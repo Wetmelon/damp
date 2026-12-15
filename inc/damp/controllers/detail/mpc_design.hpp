@@ -17,10 +17,10 @@
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/detail/config.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/invariant_set.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
@@ -94,7 +94,7 @@ inline constexpr size_t terminal_rows = [] {
 
 /**
  * @brief The limits among @p opts that the QP reads, as the design's set on the plant's NU inputs
- *        in its scalar `T`: the InputLimits (none: unbounded), the InputRateLimits (none: no move
+ *        in its scalar `T`: the ActuatorLimits (none: unbounded), the ActuatorRateLimits (none: no move
  *        rows), the OutputLimits (none: no bounded output) and the StateLimits (none: no bounded
  *        state).
  */
@@ -104,9 +104,9 @@ template<size_t NU, typename T, typename... Opts>
     constexpr size_t                       NYC = listed_by<kind::OutputLimits, Opts...>;
     constexpr size_t                       NDU = rate_limited_inputs<NU, Opts...>;
     MPCConstraintSet<NU, NXC, NYC, T, NDU> out{};
-    out.limits.input = input_limits_of<NU, T>(opts...);
+    out.limits.actuator = actuator_limits_of<NU, T>(opts...);
     if constexpr (NDU > 0) {
-        out.limits.input_rate = input_rate_limits_of<NU, T>(opts...);
+        out.limits.actuator_rate = actuator_rate_limits_of<NU, T>(opts...);
     }
     if constexpr (NYC > 0) {
         const auto limits = the<kind::OutputLimits>(opts...);
@@ -366,7 +366,7 @@ constexpr void mpc_push_box_row(
 
 /**
  * @brief Rows of the target-augmented terminal set on w = [z; q], z = [e; v], q = [y_t; u_t]:
- * y = y_t + C·e, u = u_t + S_u·(v − K·z), Δu = −S_u·K·z (with an InputRateLimits, its rate times
+ * y = y_t + C·e, u = u_t + S_u·(v − K·z), Δu = −S_u·K·z (with an ActuatorRateLimits, its rate times
  * @p Ts) inside their boxes, and the target q inside the boxes tightened by @p margin of each half-range (the
  * Gilbert–Tan condition that makes the set finitely determined with the constant target's unit
  * eigenvalue). The output rows are those of the bounded outputs (OutputLimits), in the order it
@@ -415,14 +415,14 @@ constexpr void mpc_terminal_rows(
         }
         a(NX + i) += scale_u(i);
         a(NZD + NY + i) = T{1};
-        push_pair(a, lim.input.upper(i), lim.input.lower(i));
+        push_pair(a, lim.actuator.upper(i), lim.actuator.lower(i));
         if constexpr (NDU > 0) {
-            push_pair(da, move_bound(lim.input_rate.upper(i), Ts), move_bound(lim.input_rate.lower(i), Ts));
+            push_pair(da, move_bound(lim.actuator_rate.upper(i), Ts), move_bound(lim.actuator_rate.lower(i), Ts));
         }
         ColVec<NA, T> t{};
         t(NZD + NY + i) = T{1};
         const T m = half * scale_u(i);
-        push_pair(t, lim.input.upper(i) - m, lim.input.lower(i) + m);
+        push_pair(t, lim.actuator.upper(i) - m, lim.actuator.lower(i) + m);
     }
 }
 
@@ -908,7 +908,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
         return set_status(art, DesignStatus::bad_weights); // as design::state_feedback: indefinite, asymmetric or non-finite
     }
     const auto& lim = constraints.limits;
-    if (!lim.input.valid() || !lim.input_rate.valid()) {
+    if (!lim.actuator.valid() || !lim.actuator_rate.valid()) {
         return set_status(art, DesignStatus::invalid_parameter); // as set_limits: a NaN, infinite or inverted limit
     }
     if (!mpc_signal_bounds_valid<NX, NY>(constraints)) {
@@ -919,7 +919,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
     }
 
     for (size_t j = 0; j < NU; ++j) {
-        art.scale_u(j) = detail::scale_from_range(lim.input.lower(j), lim.input.upper(j));
+        art.scale_u(j) = detail::scale_from_range(lim.actuator.lower(j), lim.actuator.upper(j));
     }
     for (size_t i = 0; i < NY; ++i) {
         art.scale_y(i) = T{1}; // an output no OutputLimits lists has no range
@@ -1149,7 +1149,7 @@ template<typename Result, size_t ND, typename T>
             return refused<Result>(DesignStatus::invalid_parameter); // an end NaN or ±Inf, or a lower end above its upper one
         }
         const auto& c = out.mpc.constraints.limits;
-        out.limits = typename Result::Limits{c.input, c.input_rate, c.output, c.state, disturbance};
+        out.limits = typename Result::Limits{c.actuator, c.actuator_rate, c.output, c.state, disturbance};
     }
     return out;
 }
@@ -1160,7 +1160,7 @@ template<typename Result, size_t ND, typename T>
  *        Handover is an LQ law's: check_mpc_options refuses it with its own message.
  */
 using mpc_options = option_set<
-    kind::InputLimits, kind::InputRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, one_of<kind::TrackedOutputs, kind::Disturbance>, kind::MeasuredDisturbance,
+    kind::ActuatorLimits, kind::ActuatorRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, one_of<kind::TrackedOutputs, kind::Disturbance>, kind::MeasuredDisturbance,
     kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::OperatingPoint>;
 
 /**

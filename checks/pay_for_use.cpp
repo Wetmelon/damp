@@ -27,8 +27,8 @@ constexpr auto pid_of(const auto&... opts) {
     return pid(Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, opts...);
 }
 constexpr auto kPidBare = pid_of();
-constexpr auto kPidInput = pid_of(InputLimits{.lower = {-1.0}, .upper = {1.0}});
-constexpr auto kPidRate = pid_of(InputRateLimits{.lower = {-50.0}, .upper = {50.0}});
+constexpr auto kPidInput = pid_of(ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+constexpr auto kPidRate = pid_of(ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
 constexpr auto kPidIntegral = pid_of(AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
 constexpr auto kPidFilter = pid_of(DerivativeFilter{.Tf = 0.002});
 constexpr auto kPidWeights = pid_of(SetpointWeights{.b = 0.5, .c = 0.0});
@@ -37,43 +37,43 @@ constexpr auto pr_of(const auto&... opts) {
     return pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, opts...);
 }
 constexpr auto kPrBare = pr_of();
-constexpr auto kPrInput = pr_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
-constexpr auto kPrRate = pr_of(InputRateLimits{.lower = {-2e4}, .upper = {2e4}});
+constexpr auto kPrInput = pr_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kPrRate = pr_of(ActuatorRateLimits{.lower = {-2e4}, .upper = {2e4}});
 constexpr auto kPrResonant = pr_of(AntiWindup{.limits = {.lower = -1.0, .upper = 1.0}});
 
 constexpr auto lead_lag_of(const auto&... opts) {
     return lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
 }
 constexpr auto kLeadLagBare = lead_lag_of();
-constexpr auto kLeadLagInput = lead_lag_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
-constexpr auto kLeadLagRate = lead_lag_of(InputRateLimits{.lower = {-10.0}, .upper = {10.0}});
+constexpr auto kLeadLagInput = lead_lag_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kLeadLagRate = lead_lag_of(ActuatorRateLimits{.lower = {-10.0}, .upper = {10.0}});
 
 constexpr auto smc_of(const auto&... opts) {
     return smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, opts...);
 }
 constexpr auto kSmcBare = smc_of();
-constexpr auto kSmcInput = smc_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
-constexpr auto kSmcRate = smc_of(InputRateLimits{.lower = {-5.0}, .upper = {5.0}});
+constexpr auto kSmcInput = smc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kSmcRate = smc_of(ActuatorRateLimits{.lower = {-5.0}, .upper = {5.0}});
 
 constexpr auto stsmc_of(const auto&... opts) {
     return stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3, opts...);
 }
 constexpr auto kStsmcBare = stsmc_of();
-constexpr auto kStsmcInput = stsmc_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
-constexpr auto kStsmcRate = stsmc_of(InputRateLimits{.lower = {-10.0}, .upper = {10.0}});
+constexpr auto kStsmcInput = stsmc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kStsmcRate = stsmc_of(ActuatorRateLimits{.lower = {-10.0}, .upper = {10.0}});
 
 constexpr auto adrc_of(const auto&... opts) {
     return adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, opts...);
 }
 constexpr auto kAdrcBare = adrc_of();
-constexpr auto kAdrcInput = adrc_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
-constexpr auto kAdrcRate = adrc_of(InputRateLimits{.lower = {-50.0}, .upper = {50.0}});
+constexpr auto kAdrcInput = adrc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kAdrcRate = adrc_of(ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
 
 constexpr auto esc_of(double lp_omega, const auto&... opts) {
     return esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = lp_omega}, 1e-3, opts...);
 }
 constexpr auto kEscBare = esc_of(0.0); // no gradient low-pass
-constexpr auto kEscInput = esc_of(0.0, InputLimits{.lower = {0.0}, .upper = {1.0}});
+constexpr auto kEscInput = esc_of(0.0, ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
 constexpr auto kEscOperating = esc_of(0.0, OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
 constexpr auto kEscLowPass = esc_of(2.0 * kPi * 8.0);
 
@@ -90,8 +90,8 @@ constexpr auto lqr_of(const auto&... opts) {
     return state_feedback(kCart, 0.01, kCost, opts...);
 }
 constexpr auto kLqrBare = lqr_of();
-constexpr auto kLqrInput = lqr_of(InputLimits{.lower = {-1.0}, .upper = {1.0}});
-constexpr auto kLqrRate = lqr_of(InputRateLimits{.lower = {-2.0}, .upper = {2.0}});
+constexpr auto kLqrInput = lqr_of(ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+constexpr auto kLqrRate = lqr_of(ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});
 constexpr auto kLqrDemand = lqr_of(DemandLimit{.state = 1, .outer = {0}, .lower = -0.3, .upper = 0.3});
 constexpr auto kLqrHandover = lqr_of(Handover{.fade_time = 0.1});
 constexpr auto kLqrPoint = lqr_of(OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // a point: x − x_op and u_op + δu
@@ -102,7 +102,7 @@ constexpr auto kLqiPoint = lqr_of(IntegralAction{.Q = 80.0}, OperatingPoint{.x =
 
 constexpr KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr auto              kLqgBare = lqr_of(kNoise);
-constexpr auto              kLqgInput = lqr_of(kNoise, InputLimits{.lower = {-1.0}, .upper = {1.0}});
+constexpr auto              kLqgInput = lqr_of(kNoise, ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto              kLqgPoint = lqr_of(kNoise, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // the filter's y − y_op and u − u_op
 
 constexpr auto                         kLqgDistBare = lqr_of(kNoise, InputDisturbance{.walk = 1.0});

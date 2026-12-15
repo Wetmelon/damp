@@ -82,7 +82,7 @@ using ::damp::detail::MPCTerminal;
  * call does not compile, with a message: name the types there, `MPCCost<double, double>{…}`.
  *
  * The weights act on the internally scaled signals: each channel divided by the range of its
- * limits (InputLimits, OutputLimits), or by 1 without one. Adding a limit, even one that never
+ * limits (ActuatorLimits, OutputLimits), or by 1 without one. Adding a limit, even one that never
  * binds, retunes the loop (#255).
  *
  * Their time base is the plant's. On a discrete plant they are per prediction step: Qy on each
@@ -249,7 +249,7 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  *
  * DareCost's cost, and the set of its terminal law Δu′ = −K·z, augmented with the constant target
  * (MPC for tracking), as hard rows on the last state's z: one set valid for every target that
- * keeps target_margin of each half-range clear of its bounds (the InputLimits and the
+ * keeps target_margin of each half-range clear of its bounds (the ActuatorLimits and the
  * OutputLimits), the target moving each row's offset at run time.
  * `InvariantSet<64>{.target_margin = 0.05}`. It is one of the terminal options, of which a design
  * takes at most one.
@@ -304,15 +304,15 @@ struct InvariantSet {
  * @tparam NXC States with bounds (the design's StateLimits; 0: none, state empty)
  * @tparam NYC Outputs with bounds (the design's OutputLimits; 0: none, output empty)
  * @tparam ND  Disturbance states of the filter (0: none, disturbance empty; > 0 with a disturbance model)
- * @tparam NDU Inputs with a move limit: NU with an InputRateLimits among the design's options (0: none, input_rate empty)
+ * @tparam NDU Inputs with a move limit: NU with an ActuatorRateLimits among the design's options (0: none, actuator_rate empty)
  */
 template<size_t NU, size_t NXC = 0, size_t NYC = 0, typename T = double, size_t ND = 0, size_t NDU = 0>
 struct MPCLimits {
-    Bounds<NU, T>  input{};       ///< Input bounds (InputLimits)
-    Bounds<NDU, T> input_rate{};  ///< Bounds on u's rate, per second: Δu within them times Ts (InputRateLimits; NDU > 0)
-    Bounds<NYC, T> output{};      ///< Bounds on the outputs the design's OutputLimits lists
-    Bounds<NXC, T> state{};       ///< Bounds on the states the design's StateLimits lists
-    Bounds<ND, T>  disturbance{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0)
+    Bounds<NU, T>  actuator{};      ///< Bounds on the command (ActuatorLimits)
+    Bounds<NDU, T> actuator_rate{}; ///< Bounds on u's rate, per second: Δu within them times Ts (ActuatorRateLimits; NDU > 0)
+    Bounds<NYC, T> output{};        ///< Bounds on the outputs the design's OutputLimits lists
+    Bounds<NXC, T> state{};         ///< Bounds on the states the design's StateLimits lists
+    Bounds<ND, T>  disturbance{};   ///< Limits on the disturbance estimate d̂, in d's units (ND > 0)
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
@@ -366,7 +366,7 @@ struct MPCConstraintSet {
  * @tparam ND       Disturbance channels: the estimated disturbances, then the measured ones
  * @tparam NXC      States with bounds (the design's StateLimits; 0: none)
  * @tparam NYC      Outputs with bounds (the design's OutputLimits; 0: none)
- * @tparam NDU      Inputs with move bounds (the design's InputRateLimits: NU; 0: none, no Δu rows)
+ * @tparam NDU      Inputs with move bounds (the design's ActuatorRateLimits: NU; 0: none, no Δu rows)
  */
 template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND = 0, typename T = double, size_t NT_max = 0, size_t NXC = 0, size_t NYC = 0, size_t NDU = 0>
 struct [[nodiscard]] MPCArtifacts {
@@ -374,7 +374,7 @@ struct [[nodiscard]] MPCArtifacts {
     template<typename U>
     using as_t = MPCArtifacts<NX, NU, NY, NP, NC, ND, U, NT_max, NXC, NYC, NDU>;
 
-    static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an InputRateLimits on the plant's NU.");
+    static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an ActuatorRateLimits on the plant's NU.");
     using scalar = T;                                                               ///< The scalar of its matrices
     static constexpr size_t nx = NX;                                                ///< States of the prediction model
     static constexpr size_t nu = NU;                                                ///< Inputs
@@ -391,9 +391,9 @@ struct [[nodiscard]] MPCArtifacts {
     static constexpr size_t NYCS = NP * NYC;                                        ///< Stacked bounded outputs over the prediction horizon
     static constexpr size_t NXS = NP * NXC;                                         ///< Stacked bounded states over the prediction horizon
     static constexpr size_t NZ = NC * NU;                                           ///< Move-increment decision variables
-    static constexpr size_t NZR = NC * NDU;                                         ///< Bounded moves over the control horizon (0 without an InputRateLimits)
+    static constexpr size_t NZR = NC * NDU;                                         ///< Bounded moves over the control horizon (0 without an ActuatorRateLimits)
     static constexpr size_t NZ1 = NZ + 1;                                           ///< QP decision size (moves + slack ε)
-    static constexpr size_t NI_box = (2 * NZR) + (2 * NZ) + (2 * NYCS) + (2 * NXS); ///< Rows before the terminal block: Δu (with an InputRateLimits), u, the bounded y, x
+    static constexpr size_t NI_box = (2 * NZR) + (2 * NZ) + (2 * NYCS) + (2 * NXS); ///< Rows before the terminal block: Δu (with an ActuatorRateLimits), u, the bounded y, x
     static constexpr size_t NI = NI_box + NT_max;                                   ///< Box-constraint rows (+ terminal capacity)
     static constexpr size_t NI1 = NI + 1;                                           ///< QP constraint rows (+ ε ≥ 0)
 
@@ -470,14 +470,14 @@ struct [[nodiscard]] MPCArtifacts {
 namespace detail {
 
 /**
- * @brief The first row of each block of the QP's box rows: Δu (with an InputRateLimits, NDU > 0;
+ * @brief The first row of each block of the QP's box rows: Δu (with an ActuatorRateLimits, NDU > 0;
  *        none without), then u over the control horizon, the bounded outputs and states over the
  *        prediction horizon, each block its upper rows then its lower ones.
  */
 template<size_t NU, size_t NP, size_t NC, size_t NYC, size_t NXC, size_t NDU>
 struct MpcRows {
     static constexpr size_t NZ = NC * NU;                 ///< Moves
-    static constexpr size_t NZR = NC * NDU;               ///< Bounded moves (0 without an InputRateLimits)
+    static constexpr size_t NZR = NC * NDU;               ///< Bounded moves (0 without an ActuatorRateLimits)
     static constexpr size_t du_hi = 0;                    ///< Δu ≤ upper
     static constexpr size_t du_lo = NZR;                  ///< −Δu ≤ −lower
     static constexpr size_t u_hi = 2 * NZR;               ///< u ≤ upper
@@ -491,7 +491,7 @@ struct MpcRows {
 
 /**
  * @brief Write the box rows of the QP's bound vector from @p lim with the design's scales: Δu (with
- *        an InputRateLimits, its rate per second times the design's Ts, move_bound)
+ *        an ActuatorRateLimits, its rate per second times the design's Ts, move_bound)
  *        and u over the control horizon, the bounded outputs and states over the prediction horizon.
  *
  * Each distinct bound is scaled once, one division, and written to every row it bounds: a limit
@@ -503,15 +503,15 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT
     for (size_t j = 0; j < NU; ++j) {
         const T su = art.scale_u(j);
         if constexpr (NDU > 0) {
-            const T du_hi = scaled_bound(move_bound(lim.input_rate.upper(j), art.Ts), su);
-            const T du_lo = scaled_bound(-move_bound(lim.input_rate.lower(j), art.Ts), su);
+            const T du_hi = scaled_bound(move_bound(lim.actuator_rate.upper(j), art.Ts), su);
+            const T du_lo = scaled_bound(-move_bound(lim.actuator_rate.lower(j), art.Ts), su);
             for (size_t i = 0; i < NC; ++i) {
                 art.b_bound(R::du_hi + (i * NU) + j) = du_hi;
                 art.b_bound(R::du_lo + (i * NU) + j) = du_lo;
             }
         }
-        const T u_hi = scaled_bound(lim.input.upper(j), su);
-        const T u_lo = scaled_bound(-lim.input.lower(j), su);
+        const T u_hi = scaled_bound(lim.actuator.upper(j), su);
+        const T u_lo = scaled_bound(-lim.actuator.lower(j), su);
         for (size_t i = 0; i < NC; ++i) {
             art.b_bound(R::u_hi + (i * NU) + j) = u_hi;
             art.b_bound(R::u_lo + (i * NU) + j) = u_lo;
@@ -561,7 +561,7 @@ template<size_t NU, size_t NXC, size_t NYC, typename T, size_t ND, size_t NDU, s
     for (size_t k = 0; k < NXC; ++k) {
         x_listed(k) = (states[k] < NXL) ? x_op(states[k]) : T{0};
     }
-    return {bounds_less(lim.input, u_op), lim.input_rate, bounds_less(lim.output, y_listed), bounds_less(lim.state, x_listed), lim.disturbance};
+    return {bounds_less(lim.actuator, u_op), lim.actuator_rate, bounds_less(lim.output, y_listed), bounds_less(lim.state, x_listed), lim.disturbance};
 }
 
 } // namespace detail
@@ -647,7 +647,7 @@ struct [[nodiscard]] MPCResult {
     Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits (less the operating point about one)
     [[no_unique_address]] Estimator observer{};                          ///< The filter, design::observer's result of the spec's kind (nothing on the measured state)
     Target                          target{};                            ///< The steady-state target's maps from the reference r and the disturbance d to (x_t, u_t), absolute about an operating point (its offset; the runtime takes the target's move from the point, and reads the maps alone)
-    Limits                          limits{};                            ///< The limits the law starts with, its limits(): input, input_rate, output, state and disturbance, in physical units (unbounded on a refused design)
+    Limits                          limits{};                            ///< The limits the law starts with, its limits(): input, actuator_rate, output, state and disturbance, in physical units (unbounded on a refused design)
     bool                            success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
     DesignStatus                    status{DesignStatus::not_converged}; ///< ok, or why the design failed
     [[no_unique_address]] Point     operating_point{};                   ///< The point the model was linearized about (NYP > 0): the law works in absolute units about it

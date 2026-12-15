@@ -13,7 +13,7 @@ constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{
 inline constexpr auto kLaw = design::state_feedback(kPlant, kTs, design::LQRCost{.Q = 1.0, .R = 0.2},
                                                     design::KalmanNoise{.Q = 0.01, .R = 0.01},
                                                     design::InputDisturbance{.walk = 0.05}, design::InputDelay{kDeadTime},
-                                                    design::InputLimits{.lower = {0.0}, .upper = {kPmax}});
+                                                    design::ActuatorLimits{.lower = {0.0}, .upper = {kPmax}});
 static constinit Law<kLaw, float> law;  // the design's LQG: gains, filter, delay state and limit constants of the type
 ```
 
@@ -23,7 +23,7 @@ Everything is per second, as the plant is, and the design integrates it exactly 
 
 **Choosing R.** On this model the LQ law feeds back the temperature the power already sent will produce, one period ahead, and its loop has two poles: the delay state's at 0 and $`a - \Gamma_1 k`$, with $`a = e^{-T_s/\tau}`$, $`\Gamma_1 = K(1 - a)`$ and $`k`$ the gain on that prediction. R sets that second pole. At R = 0.2 it sits at +0.03, so after the dead time the temperature reaches the setpoint in about one period and stays: the fastest response that does not ring. Below about 0.17 the law asks for more than one period can give and the pole goes negative: at R = 0.02 it is at −0.22, the error changes sign every period, and the heat-up overshoots by 0.34 °C. The cost integrates the temperature over each period, the error between the samples included, while the power already sent is acting on it; a cost on the samples alone needs about a tenth of the weight for the same loop: R = 0.2 per second is the loop a per-period design had at R = 0.02.
 
-**The limit.** `InputLimits` is an option of the design, so the law clamps its power to $`0 \le P \le P_{\max}`$ and its filter runs on the clamped power; without that the filter would believe in heat that never went in and the estimate of $`w`$ would wind up during the heat-up. There is no clamp or `back_calculate` around the tick.
+**The limit.** `ActuatorLimits` is an option of the design, so the law clamps its power to $`0 \le P \le P_{\max}`$ and its filter runs on the clamped power; without that the filter would believe in heat that never went in and the estimate of $`w`$ would wind up during the heat-up. There is no clamp or `back_calculate` around the tick.
 
 Tick in code: `heater_period(law, setpoint, temperature)`, the same function in the sketch and the SIL. It is the °C boundary: the law works in degrees above the assumed ambient, so it returns `law.step(setpoint - kAmbient, temperature - kAmbient)`.
 

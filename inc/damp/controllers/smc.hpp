@@ -13,9 +13,9 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/detail/sliding_mode.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
-#include "damp/design/detail/siso_input_limits.hpp"
-#include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/controllers/law.hpp"        // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -28,7 +28,7 @@ namespace damp {
 namespace design::detail {
 
 /** @brief The options design::smc takes. */
-using smc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
+using smc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
 } // namespace design::detail
 
 namespace design {
@@ -62,14 +62,14 @@ struct SMCGains {
  * @struct SMCLimits
  * @brief The limits of an SMC law: on its command and on the command's move
  *
- * Unbounded by default. design::smc sets them from an InputLimits and an InputRateLimits among its
+ * Unbounded by default. design::smc sets them from an ActuatorLimits and an ActuatorRateLimits among its
  * options, and the law reads and changes them at run time with SMCController::limits and
  * set_limits.
  */
 template<typename T = double>
 struct SMCLimits {
-    Bounds<1, T> input{};      ///< The command u [lower, upper]
-    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second
+    Bounds<1, T> actuator{};      ///< The command u [lower, upper]
+    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -134,12 +134,12 @@ struct [[nodiscard]] SMCResult {
  * There is no synthesis: SMC is tuned by choosing λ and k (SMCController says how). The design
  * checks them and deploys them at the loop's period, with the limits among the options. The
  * scalar follows Ts, so braced gains need no template argument. An option other than an
- * InputLimits and an InputRateLimits, each once on one input, does not compile.
+ * ActuatorLimits and an ActuatorRateLimits, each once on one input, does not compile.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, kTs,
- *                                   design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+ *                                   design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit Law<kSmc, float> smc; // each tick: u = smc.step(r, y);
  * @endcode
  *
@@ -152,14 +152,14 @@ struct [[nodiscard]] SMCResult {
  * @return The design, an @ref SMCResult with the gains, the limits the law starts with and Ts.
  *
  * @par Options
- * - `InputLimits`: the command step returns is clamped into them. The law keeps only the last
+ * - `ActuatorLimits`: the command step returns is clamped into them. The law keeps only the last
  *   error, for the backward difference ė, so the clamp winds nothing up.
- * - `InputRateLimits`: a move limit turns the relay's jumps between ±k/b₀ into ramps.
+ * - `ActuatorRateLimits`: a move limit turns the relay's jumps between ±k/b₀ into ramps.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
  * - `invalid_parameter`: λ or k not finite and positive, b₀ zero or not finite, φ below 0 or not
- *   finite, a coefficient (k/b₀, 1/T_s, 1/φ) that overflows, or an InputLimits or InputRateLimits
+ *   finite, a coefficient (k/b₀, 1/T_s, 1/φ) that overflows, or an ActuatorLimits or ActuatorRateLimits
  *   that is not a box.
  *
  * @par Algorithm
@@ -179,11 +179,11 @@ struct [[nodiscard]] SMCResult {
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::smc_options, Opts...>();
-    const SMCLimits<T> limits{.input = detail::siso_input_limits_of<T>(opts...), .input_rate = detail::siso_input_rate_limits_of<T>(opts...)};
+    const SMCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<SMCResult<T>>(DesignStatus::invalid_sample_time);
     }
-    if (!limits.input.valid() || !limits.input_rate.valid() || !detail::smc_gain_set(gains.lambda, gains.k, gains.b0, gains.phi, Ts)) {
+    if (!limits.actuator.valid() || !limits.actuator_rate.valid() || !detail::smc_gain_set(gains.lambda, gains.k, gains.b0, gains.phi, Ts)) {
         return detail::refused<SMCResult<T>>(DesignStatus::invalid_parameter);
     }
     SMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
@@ -250,8 +250,8 @@ template<typename T, typename... Opts>
  * | limits(), set_limits(lim) | the command's and its move's limits (design::SMCLimits); change them at run time |
  * | last_command(), sample_time(), valid(), reset() | the last command; T_s; whether the design ran; clear the rate's memory |
  *
- * The command's move from the last one is clamped into limits().input_rate·T_s, then the command
- * into limits().input. The law keeps only the last error, for the backward difference ė, so a clamp
+ * The command's move from the last one is clamped into limits().actuator_rate·T_s, then the command
+ * into limits().actuator. The law keeps only the last error, for the backward difference ė, so a clamp
  * winds nothing up: back_calculate records only the input applied, u_sat − u_ff, the base of the
  * next move. There is nothing to preload: track(u, r, y) keeps the last error current, so the step
  * after it at this r and y has ė = 0, no derivative kick, and records u as the command applied,
@@ -311,14 +311,14 @@ public:
      * controller invalid (valid() false, output 0).
      */
     constexpr SMCController(const design::SMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(result.limits.input, result.limits.input_rate, result.Ts) {
+        : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && Command::admits(result.limits.input, result.limits.input_rate) && take(result.gains, result.Ts);
+        valid_ = result.success && Command::admits(result.limits.actuator, result.limits.actuator_rate) && take(result.gains, result.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain outside its domain, or a limit that is not a box
         }
@@ -331,12 +331,12 @@ public:
         : cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           e_prev_(static_cast<T>(other.e_prev_)),
           first_(other.first_) {
-        valid_ = other.valid_ && Command::admits(other.limits().input.template as<T>(), other.limits().input_rate.template as<T>())
+        valid_ = other.valid_ && Command::admits(other.limits().actuator.template as<T>(), other.limits().actuator_rate.template as<T>())
               && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
     }
 
     /**
-     * @brief One tick: u = (k/b₀)·sign(λe + ė), e = r − y, its move clamped into limits().input_rate·T_s, then into limits().input
+     * @brief One tick: u = (k/b₀)·sign(λe + ė), e = r − y, its move clamped into limits().actuator_rate·T_s, then into limits().actuator
      *
      * The rate is the backward difference `ė = (e − e_prev)/Ts` over the design's Ts, zero on the
      * first tick (no derivative kick); the boundary layer φ > 0 softens the relay to sat(s/φ)
@@ -417,7 +417,7 @@ public:
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
-    [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
+    [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
      * @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
@@ -426,17 +426,17 @@ public:
     [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim)
         requires kLimitsHeld
     {
-        return cmd_.set(lim.input, lim.input_rate, k_.Ts);
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_.Ts);
     }
 
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
-    static constexpr bool holds_input_limit = Command::holds_input;
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
+    static constexpr bool holds_actuator_limit = Command::holds_actuator;
 
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_input_rate;
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
 
-    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
-    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
+    /** @brief The limits on one tick's move at sample_time(): limits().actuator_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -527,7 +527,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, SMCController<T, detail::ConstantS
 
     static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::ConstantSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the SMC design is outside its domain, or a coefficient overflows at its Ts");
-    static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the SMC design is not a box (an end NaN or Inf, or a lower end above its upper one)");
+    static_assert(Res.limits.actuator.valid() && Res.limits.actuator_rate.valid(), "Law<kRes, T>: a limit of the SMC design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
     using detail::ConstantLaw<Res, SMCController<T, detail::ConstantSMCGains<Res, T>>>::operator=;
 };

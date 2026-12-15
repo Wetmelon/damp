@@ -75,7 +75,7 @@ struct HandoverFade {
 };
 
 /**
- * @brief A move limit as an LQ law holds it: the InputRateLimits' box, per second, its move over
+ * @brief A move limit as an LQ law holds it: the ActuatorRateLimits' box, per second, its move over
  *        the period each tick moves over (MoveLimit), and that period. The tick bounds the move by
  *        the move box, formed where the rate or the period is set.
  */
@@ -99,7 +99,7 @@ struct RateLimit {
 struct HeldGains {
     static constexpr bool constant = false;           ///< The matrices are members
     static constexpr bool checked = false;            ///< The design is checked at run time: valid() reports it
-    static constexpr bool input_limited = true;       ///< The box on u is held, unbounded by default
+    static constexpr bool actuator_limited = true;    ///< The box on u is held, unbounded by default
     static constexpr bool integral_limited = true;    ///< The box on the integrators is held, unbounded by default
     static constexpr bool disturbance_limited = true; ///< The box on d̂ is held, unbounded by default
 
@@ -159,7 +159,7 @@ struct LawPoint {
  * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NMD | 0 |
  * | limits on the command and on the integrators | @ref limits and `set_limits`: input, integral | unbounded |
- * | a limit on the command's rate, per second (InputRateLimits) | NDU, then @ref limits and `set_limits`: input_rate | 0: none |
+ * | a limit on the command's rate, per second (ActuatorRateLimits) | NDU, then @ref limits and `set_limits`: actuator_rate | 0: none |
  * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
  * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and `set_limits`: disturbance | unbounded |
  * | a limit on what the outer terms ask of one state (DemandLimit) | @ref limits and `set_limits`: demand | off |
@@ -205,7 +205,7 @@ struct LawPoint {
  * u. u is the applied input the next predict takes (as back_calculate(u) records it): the filter
  * predicts with it, and with the measured d, so d̂ keeps learning the load, the input's delay
  * states hold it, and a move limit (NDU > 0) is about it, so the first command after a track moves
- * at most input_rate from u. The integrators are preloaded through (∂u/∂ξ)⁺, the map
+ * at most actuator_rate from u. The integrators are preloaded through (∂u/∂ξ)⁺, the map
  * back-calculation moves them by, so that the command before the clamps is u: exactly with at
  * least as many integrators as inputs, the least-squares ξ (the command nearest u, Euclidean in
  * u's units) with fewer, then clamped into the integrators' limits, which leaves the command short
@@ -223,7 +223,7 @@ struct LawPoint {
  * A law with nothing to preload (LQR, LQG, one with a disturbance model away from a steady state)
  * hands over with the bump of its own command, within a move limit's box about u, unless its
  * design took a design::Handover (HO): then its first command after a track stores
- * e = u_tracked − u_law, u_tracked clamped into the input limits, and adds it, e decaying by
+ * e = u_tracked − u_law, u_tracked clamped into the actuator limits, and adds it, e decaying by
  * exp(−Ts/fade_time) each tick; the sum is clamped into the limits, and the integrators take e as a
  * feedforward, not as saturation (an LQI's, for what its preload leaves). Without HO there is no
  * storage and no per-tick work for it.
@@ -262,11 +262,11 @@ struct LawPoint {
  * - within limits (design::StateFeedbackLimits): @ref control returns the command clamped into
  *   input, and that is the input the next @ref predict takes as applied unless @ref back_calculate
  *   recorded another. With a move limit (NDU > 0) the command is first clamped into
- *   u_prev + input_rate·Ts, input_rate in u's units per second (move_bound, formed where the
+ *   u_prev + actuator_rate·Ts, actuator_rate in u's units per second (move_bound, formed where the
  *   limit or Ts is set, not on each tick: MoveLimit), u_prev the law's
  *   share of the input applied last tick (back_calculate's, else the last command; 0 after
  *   construction and @ref reset, u_op about a point, as an MPC's held input), and where the two boxes do not meet the
- *   input box wins. The integrators compare the applied input with
+ *   actuator box wins. The integrators compare the applied input with
  *   the command before either clamp, so they hold against the law's own limits as against a clamp
  *   downstream, and a filter and the delay states move on the clamped command. @ref limits
  *   reads the limits and @ref set_limits moves them at run time, for a rail that moves, and
@@ -300,7 +300,7 @@ struct LawPoint {
  * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>::Tunable: detail::MaskedGains) or as constants of the type (Law<kRes, T>: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
  * @tparam NID Input delay states the law holds, NID·NU states after the plant's (0: none)
  * @tparam NMD  Measured-disturbance inputs (0: none): a filter takes them after u
- * @tparam NDU  Inputs with a move limit (an InputRateLimits: NU; 0: none)
+ * @tparam NDU  Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
  * @tparam HO   Whether the command fades the mismatch after a track (design::Handover; false: none)
  * @tparam NYP  The operating point's outputs, the plant's NY, for a design about one (0: none)
  */
@@ -319,7 +319,7 @@ struct StateFeedbackCore {
     static_assert(NI == 0 || NZ == 0, "Integral action and a disturbance model are two offset-free choices: one or the other, not both.");
     static_assert(ND == 0 || NZ > 0, "A disturbance model tracks through its steady-state target.");
     static_assert(!kEstimated || Traits::NUK == NU + NMD, "The filter takes the inputs, then the measured disturbance: design::state_feedback's with a MeasuredDisturbance.");
-    static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an InputRateLimits on the plant's NU.");
+    static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an ActuatorRateLimits on the plant's NU.");
     static constexpr bool kTarget = (NZ > 0) || (NMD > 0);                                                         ///< A steady-state target: for r, or under a measured d
     static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0);                                           ///< The law keeps the applied input
     static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !HO;                   ///< K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s) or handover fade
@@ -348,11 +348,11 @@ struct StateFeedbackCore {
     static constexpr bool kLimitsHeld = !Store::constant;                                                                                         ///< The limits are members, which set_limits moves; a `constexpr` design's Law's are constants of the type
     using DisturbanceLim = detail::maybe<(ND > 0 && Store::disturbance_limited && kLimitsHeld), Bounds<ND, T>, detail::OffSlot::disturbance_lim>; ///< The box on d̂, where held as a member
     using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited && kLimitsHeld), Bounds<NI, T>, detail::OffSlot::integral_lim>;          ///< The box on the integrators, where held as a member
-    using InputLim = detail::maybe<Store::input_limited && kLimitsHeld, Bounds<NU, T>, detail::OffSlot::input_limit>;                             ///< The box on u, where held as a member
+    using ActuatorLim = detail::maybe<Store::actuator_limited && kLimitsHeld, Bounds<NU, T>, detail::OffSlot::actuator_limit>;                    ///< The box on u, where held as a member
     using TrackingTime = detail::maybe<(NI > 0 && !Store::constant), T, detail::OffSlot::tracking_time>;                                          ///< The tracking time, where held: a constant of the type on a `constexpr` design's Law
     using TrackingShare = detail::maybe<(NI > 0 && !Store::constant), T, detail::OffSlot::tracking_share>;                                        ///< The back-calculation share min(Ts/T_t, 1), held beside the tracking time
     using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::OffSlot::held_measured>;
-    using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::OffSlot::input_rate>;     ///< The move limit, where held as a member
+    using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::OffSlot::actuator_rate>;  ///< The move limit, where held as a member
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::OffSlot::held_command>;              ///< The base of the move limit where no record keeps it
     using Demand = Store::template Demand<NX + NI, T>;                                                                   ///< The demand limit as the store holds it: a member, or constants of the type
     using HeldDemandGains = detail::maybe<!Demand::constant, detail::DemandGains<NU, T>, detail::OffSlot::demand_gains>; ///< What a demand limit held as a member takes of K (detail::DemandGains), formed where K or the limit is set
@@ -434,10 +434,10 @@ public:
                 integral_lim_ = result.limits.integral.template as<T>();
             }
             if constexpr (NDU > 0 && kLimitsHeld) {
-                rate_lim_.set(result.limits.input_rate.template as<T>(), static_cast<T>(result.Ts));
+                rate_lim_.set(result.limits.actuator_rate.template as<T>(), static_cast<T>(result.Ts));
             }
-            if constexpr (Store::input_limited && kLimitsHeld) {
-                u_lim_ = result.limits.input.template as<T>();
+            if constexpr (Store::actuator_limited && kLimitsHeld) {
+                u_lim_ = result.limits.actuator.template as<T>();
             }
             if constexpr (ND > 0 && Store::disturbance_limited && kLimitsHeld) {
                 disturbance_lim_ = result.limits.disturbance.template as<T>();
@@ -449,7 +449,7 @@ public:
             if constexpr (kPoint) {
                 start_memory(); // the input applied so far is the point's, as the deviation law's 0
             }
-            const bool boxes = result.limits.input.valid() && held_rate().valid() && result.limits.integral.valid() && result.limits.disturbance.valid() && held_demand().template valid<NX>()
+            const bool boxes = result.limits.actuator.valid() && held_rate().valid() && result.limits.integral.valid() && result.limits.disturbance.valid() && held_demand().template valid<NX>()
                             && tracking_time_usable();
             if (!boxes && damp::is_constant_evaluated()) {
                 detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a result whose limits or tracking time were edited by hand
@@ -629,12 +629,12 @@ public:
      *        (design::StateFeedbackLimits)
      *
      * The gain, the filter and the target keep their design; the next control clamps into the new
-     * input, input_rate and demand, the next predict ξ into integral and the next update d̂ into
+     * input, actuator_rate and demand, the next predict ξ into integral and the next update d̂ into
      * disturbance. Refused (false, limits unchanged) when an end is NaN or ±Inf, a lower end
      * is above its upper one, or the demand limit is not one this law can hold (a state that is not
      * the plant's or that is among its own outer terms, an index past the terms, one listed twice),
      * and on a `constexpr` design's ::Tunable for a limit its design left out that bounds something (an
-     * InputLimits, an IntegralAction's limits, a DisturbanceLimits; a DemandLimit other than the
+     * ActuatorLimits, an IntegralAction's limits, a DisturbanceLimits; a DemandLimit other than the
      * design's where the design gives none): it holds no code for it. The dense runtime,
      * `Law<kRes, T>::Dense`, takes any. Absent on a `constexpr` design's Law, whose limits
      * are constants of the type, as its gains are.
@@ -643,10 +643,10 @@ public:
     [[nodiscard]] constexpr bool set_limits(const Limits& lim)
         requires kLimitsHeld
     {
-        if (!lim.input.valid() || !lim.input_rate.valid() || !lim.integral.valid() || !lim.disturbance.valid() || !lim.demand.template valid<NX>()) {
+        if (!lim.actuator.valid() || !lim.actuator_rate.valid() || !lim.integral.valid() || !lim.disturbance.valid() || !lim.demand.template valid<NX>()) {
             return false;
         }
-        const bool left_out = (!Store::input_limited && bounds_anything(lim.input)) || (NI > 0 && !Store::integral_limited && bounds_anything(lim.integral))
+        const bool left_out = (!Store::actuator_limited && bounds_anything(lim.actuator)) || (NI > 0 && !Store::integral_limited && bounds_anything(lim.integral))
                            || (ND > 0 && !Store::disturbance_limited && bounds_anything(lim.disturbance));
         if (left_out) {
             return false; // a limit the design left out: no code for it
@@ -662,11 +662,11 @@ public:
         // Each limit is copied, then moved in: a copy assignment's self-test compares addresses,
         // which g++ cannot evaluate on a `constinit` Law under construction (its constructor sets
         // the design's limits here).
-        if constexpr (Store::input_limited) {
-            u_lim_ = Bounds<NU, T>(lim.input);
+        if constexpr (Store::actuator_limited) {
+            u_lim_ = Bounds<NU, T>(lim.actuator);
         }
         if constexpr (NDU > 0) {
-            rate_lim_.set(lim.input_rate, rate_lim_.period);
+            rate_lim_.set(lim.actuator_rate, rate_lim_.period);
         }
         if constexpr (NI > 0 && Store::integral_limited) {
             integral_lim_ = Bounds<NI, T>(lim.integral);
@@ -679,7 +679,7 @@ public:
 
     /** @brief The limits in force (the design's, or the last set_limits). */
     [[nodiscard]] constexpr Limits limits() const {
-        return Limits{held_input(), held_rate(), held_integral(), held_demand(), held_disturbance()};
+        return Limits{held_actuator(), held_rate(), held_integral(), held_demand(), held_disturbance()};
     }
 
     // ---- state ---------------------------------------------------------------------------
@@ -913,7 +913,7 @@ public:
     }
 
 private:
-    [[no_unique_address]] InputLim                 u_lim_{};           ///< Limits on the command control returns (default unbounded): none where a `constexpr` design leaves them out
+    [[no_unique_address]] ActuatorLim              u_lim_{};           ///< Limits on the command control returns (default unbounded): none where a `constexpr` design leaves them out
     [[no_unique_address]] RateLim                  rate_lim_{};        ///< Limits on the command's rate per second, and the period it moves over (NDU > 0; default unbounded)
     [[no_unique_address]] HeldCommand              last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
     [[no_unique_address]] IntegralLim              integral_lim_{};    ///< Limits on the integrators ξ (NI > 0; default unbounded)
@@ -1064,7 +1064,7 @@ private:
 
     /** @brief Whether every limit the law holds is a box and its tracking time one it runs with: what a design it was built from checked. */
     [[nodiscard]] constexpr bool limits_usable() const {
-        return held_input().valid() && held_rate().valid() && held_integral().valid() && held_disturbance().valid() && held_demand().template valid<NX>() && tracking_time_usable();
+        return held_actuator().valid() && held_rate().valid() && held_integral().valid() && held_disturbance().valid() && held_demand().template valid<NX>() && tracking_time_usable();
     }
 
     /** @brief Whether the tracking time is one the integrators run with: finite and ≥ 0 (none without integrators). */
@@ -1088,13 +1088,13 @@ private:
     }
 
     /** @brief The box on u as limits() reports it: the member, a `constexpr` design's Law's constant, or unbounded where none is held. */
-    [[nodiscard]] constexpr Bounds<NU, T> held_input() const {
-        if constexpr (!Store::input_limited) {
+    [[nodiscard]] constexpr Bounds<NU, T> held_actuator() const {
+        if constexpr (!Store::actuator_limited) {
             return Bounds<NU, T>{};
         } else if constexpr (kLimitsHeld) {
             return u_lim_;
         } else {
-            return Store::design.limits.input;
+            return Store::design.limits.actuator;
         }
     }
 
@@ -1122,8 +1122,8 @@ private:
 
     /** @brief @p u clamped into the box on u, where held. */
     [[nodiscard]] constexpr ColVec<NU, T> clamp_input(const ColVec<NU, T>& u) const {
-        if constexpr (Store::input_limited) {
-            return held_input().saturate(u);
+        if constexpr (Store::actuator_limited) {
+            return held_actuator().saturate(u);
         } else {
             return u;
         }
@@ -1145,7 +1145,7 @@ private:
         } else if constexpr (kLimitsHeld) {
             return rate_lim_.limit.rate;
         } else {
-            return Store::design.limits.input_rate;
+            return Store::design.limits.actuator_rate;
         }
     }
 
@@ -1648,7 +1648,7 @@ private:
 
     /**
      * @brief The memory a track leaves: the law's command at this state (@p law runs control), the
-     *        integrators preloaded toward @p u clamped into the input limits and the command again
+     *        integrators preloaded toward @p u clamped into the actuator limits and the command again
      *        at them, and @p u recorded as the input applied: the base of the next move, and the
      *        command the integrators compare it with. With HO the next command takes the mismatch
      *        with that clamped u.
@@ -1687,7 +1687,7 @@ private:
 
     /**
      * @brief The command: @p u clamped into its move's box about u_prev (NDU > 0), then into the
-     *        input box, which wins where the two do not meet. The law keeps it, and @p asked (u
+     *        actuator box, which wins where the two do not meet. The law keeps it, and @p asked (u
      *        before any clamp) for the integrators.
      */
     [[nodiscard]] constexpr ColVec<NU, T> emit(const ColVec<NU, T>& asked, const ColVec<NU, T>& u) {

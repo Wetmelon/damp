@@ -22,15 +22,15 @@ using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
 TEST_SUITE("Sliding Mode Control (SMC)") {
-    TEST_CASE("SMC InputLimits clamps the relay; limits that are not a box are refused") {
-        const auto res = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0}, 1e-3, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+    TEST_CASE("SMC ActuatorLimits clamps the relay; limits that are not a box are refused") {
+        const auto res = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
         REQUIRE(res.success);
         SMCController<double> law{res};
         CHECK(law.step(1.0, 0.0) == 1.0); // k/b₀ = 5 past the limit
         CHECK(law.step(-1.0, 0.0) == -1.0);
-        CHECK(design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0}, 1e-3, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
         auto by_hand = res;
-        by_hand.limits.input = {.lower = 1.0, .upper = -1.0};
+        by_hand.limits.actuator = {.lower = 1.0, .upper = -1.0};
         SMCController<double> bad{by_hand};
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 0.0) == 0.0);
@@ -208,7 +208,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         REQUIRE(law.set_gains(g));
         CHECK(law.step(1.0, 0.0) == doctest::Approx(0.5)); // k/b₀
         auto lim = law.limits();
-        lim.input = {.lower = -0.25, .upper = 0.25};
+        lim.actuator = {.lower = -0.25, .upper = 0.25};
         REQUIRE(law.set_limits(lim));
         CHECK(law.step(1.0, 0.0) == 0.25);
         auto neg = g;
@@ -222,7 +222,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
     }
 
     TEST_CASE("a constexpr SMC design's Law: its gains members, retuned with set_gains; Law holds them as constants of the type") {
-        static constexpr auto     kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+        static constexpr auto     kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
         Law<kSmc, float>::Tunable law;
         SMCController<float>      held{kSmc};
         static_assert(std::is_same_v<Law<kSmc, float>::Dense, SMCController<float>>);

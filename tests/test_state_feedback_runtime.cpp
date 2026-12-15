@@ -23,8 +23,8 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -51,12 +51,12 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> plant() {
     };
 }
 
-constexpr design::LQRCost<2, 1>     kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
-constexpr design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
-constexpr design::IntegralAction    kInt{.Q = 80.0};
-constexpr design::InputRateLimits   kRate{.lower = {-0.002 / kTs}, .upper = {0.002 / kTs}}; // 0.002 a tick
-constexpr design::Handover          kFade{.fade_time = 0.1};
-constexpr Matrix                    kLoad{{0.0}, {1.0}};
+constexpr design::LQRCost<2, 1>      kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+constexpr design::KalmanNoise<2, 1>  kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
+constexpr design::IntegralAction     kInt{.Q = 80.0};
+constexpr design::ActuatorRateLimits kRate{.lower = {-0.002 / kTs}, .upper = {0.002 / kTs}}; // 0.002 a tick
+constexpr design::Handover           kFade{.fade_time = 0.1};
+constexpr Matrix                     kLoad{{0.0}, {1.0}};
 
 // One design of each kind, with each option that changes the law's type: tracked outputs, a
 // delayed input, a late reading, a measured disturbance, a move limit, a handover's fade, a gain

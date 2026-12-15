@@ -83,7 +83,7 @@ struct NoMeasuredState {};
  *
  * Each tick solves the condensed QP from design::mpc() at the state the command will meet and
  * applies the first move: u = u_prev + Δu₀. The applied command is always clamped to the u box,
- * and with an InputRateLimits to the Δu box, its rate times T_s, whenever the held input lies inside the u box, so even
+ * and with an ActuatorRateLimits to the Δu box, its rate times T_s, whenever the held input lies inside the u box, so even
  * a budget-exhausted or failed solve never emits an out-of-range actuator command (the QP's
  * intermediate iterates are dual, not primal, feasible). The held input is 0 after construction and
  * reset(), so the first move is from 0 unless back_calculate recorded another.
@@ -148,7 +148,7 @@ struct NoMeasuredState {};
  *                   model; NY: every output, r the QP's reference on each; 0: a regulator, no r,
  *                   the QP about the steady state under d (x = 0, u = 0 without one), with no
  *                   map of r stored
- * @tparam NDU       Inputs with move limits (the design's InputRateLimits: NU; 0: none, no Δu rows)
+ * @tparam NDU       Inputs with move limits (the design's ActuatorRateLimits: NU; 0: none, no Δu rows)
  * @tparam OP        Whether the design runs about an operating point (false: none, and no storage)
  *
  * About an operating point the QP works in deviations from it, as design::mpc built it, and every
@@ -489,7 +489,7 @@ public:
      *
      * The filter is anchored on the target for @p r and takes @p d at its next predict, as control
      * would, so d̂ keeps learning the load; the delay states hold u. The first step after a track
-     * plans from u_prev = u: Rdu and, with an InputRateLimits, the Δu box shape the moves away from
+     * plans from u_prev = u: Rdu and, with an ActuatorRateLimits, the Δu box shape the moves away from
      * it, and the first command is u when the plan at this state holds it. A u outside the u box is
      * held as the plant received it, for the filter: the QP's u rows pull the plan back inside, and
      * the safety clamp returns a command in the box whatever the solve. No QP is solved while
@@ -646,9 +646,9 @@ public:
     [[nodiscard]] constexpr Limits limits() const {
         const auto& c = art.constraints.limits;
         if constexpr (kDisturbanceLimit) {
-            return {c.input, c.input_rate, c.output, c.state, disturbance_lim_};
+            return {c.actuator, c.actuator_rate, c.output, c.state, disturbance_lim_};
         } else {
-            return {c.input, c.input_rate, c.output, c.state, Bounds<NDE, T>{}};
+            return {c.actuator, c.actuator_rate, c.output, c.state, Bounds<NDE, T>{}};
         }
     }
 
@@ -774,7 +774,7 @@ private:
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NX, T>>;
     using HeldMap = detail::maybe<(NH > 0 && NH < NY), Matrix<NY, NREF, T>, detail::OffSlot::held_outputs>;
     using HeldMeasured = detail::maybe<(estimated && ND > 0), ColVec<ND, T>, detail::OffSlot::held_measured>;
-    using InputMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::input_rate>;                         ///< The fallback clamp's box on Δu (none without an InputRateLimits)
+    using ActuatorMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::actuator_rate>;                   ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
     using InvScaleY = detail::maybe<(NH > 0), ColVec<NY, T>, detail::OffSlot::mpc_output_scales>;                    ///< 1/s_y, where a reference is scaled (NH > 0)
     using HeldGradient = detail::maybe<(NH > 0 && NH == NY), Matrix<NZ, NY, T>, detail::OffSlot::mpc_held_gradient>; ///< F_r,held, where every output is held
 
@@ -823,13 +823,13 @@ private:
         }
     }
 
-    /** @brief The fallback clamp's box on Δu for the QP `a`: its limits' rate per second times its T_s, formed with the limits (none without an InputRateLimits). */
-    [[nodiscard]] static constexpr InputMove move_of(const Artifacts& a) {
+    /** @brief The fallback clamp's box on Δu for the QP `a`: its limits' rate per second times its T_s, formed with the limits (none without an ActuatorRateLimits). */
+    [[nodiscard]] static constexpr ActuatorMove move_of(const Artifacts& a) {
         if constexpr (NDU > 0) {
-            return detail::move_box(a.constraints.limits.input_rate, a.Ts);
+            return detail::move_box(a.constraints.limits.actuator_rate, a.Ts);
         } else {
             static_cast<void>(a);
-            return InputMove{};
+            return ActuatorMove{};
         }
     }
 
@@ -954,12 +954,12 @@ private:
      */
     template<size_t ND_>
     [[nodiscard]] static constexpr bool take_limits(Artifacts& a, const design::MPCLimits<NU, NXC, NYC, T, ND_, NDU>& lim, const Point& p) {
-        if (!lim.input.valid() || !lim.input_rate.valid() || !lim.output.valid() || !lim.state.valid()) {
+        if (!lim.actuator.valid() || !lim.actuator_rate.valid() || !lim.output.valid() || !lim.state.valid()) {
             return false;
         }
         auto&      c = a.constraints.limits;
         const auto same = [](const auto& x, const auto& y) { return x.lower == y.lower && x.upper == y.upper; }; // both boxes: their ends are numbers
-        const bool unchanged = same(lim.input, c.input) && same(lim.input_rate, c.input_rate) && same(lim.output, c.output) && same(lim.state, c.state);
+        const bool unchanged = same(lim.actuator, c.actuator) && same(lim.actuator_rate, c.actuator_rate) && same(lim.output, c.output) && same(lim.state, c.state);
         if (unchanged) {
             return true;
         }
@@ -967,8 +967,8 @@ private:
             return false; // the set's
         }
         detail::mpc_box_bounds(a, about_point(lim, a, p));
-        c.input = lim.input;
-        c.input_rate = lim.input_rate;
+        c.actuator = lim.actuator;
+        c.actuator_rate = lim.actuator_rate;
         c.output = lim.output;
         c.state = lim.state;
         return true;
@@ -1230,7 +1230,7 @@ private:
         if constexpr (NDU > 0) {
             du = move_.saturate(du); // the rate over the design's Ts, formed with the limits
         }
-        return ColVec<NU, T>(art.constraints.limits.input.saturate(applied_.applied + du) - applied_.feedforward);
+        return ColVec<NU, T>(art.constraints.limits.actuator.saturate(applied_.applied + du) - applied_.feedforward);
     }
 
     /**
@@ -1468,7 +1468,7 @@ private:
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units: update clamps it, as an LQG's (NDE > 0; default unbounded)
     [[no_unique_address]] Point          point_{};           ///< The operating point the QP's deviations are about (a design that took one): members, as the QP's data are
     Artifacts                            art{};
-    [[no_unique_address]] InputMove      move_{}; ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
+    [[no_unique_address]] ActuatorMove   move_{}; ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
     Solver                               qp_solver_{};
     [[no_unique_address]] MeasuredState  x_{};                 ///< The last measured state (no storage with an estimator)
     [[no_unique_address]] Target         target_{};            ///< The maps to the steady-state target (none for a regulator without a disturbance)

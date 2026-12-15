@@ -39,7 +39,7 @@ inline constexpr auto kLaw = design::mpc<12, 4>(kPlant, kTs, kCost, kLimits, kNo
 static constinit Law<kLaw, float> law;  // the design's MPC: sizes, estimator and delay state from the design, the filter on its nonzeros; a failed design does not compile
 ```
 
-The design takes the continuous plant and the period, then the cost, then the options, in any order: the limits (`InputLimits`), the estimator's noise (`KalmanNoise`, so the controller runs from the thermistor reading through a Kalman filter), the disturbance model (`InputDisturbance`, which removes the offset a load leaves, with its random walk) and the dead time (`InputDelay`): `design::mpc<NP, NC>(plant, Ts, cost, limits, noise, disturbance, delay)`, run as `MPC`, whose tick is `step(r, y)`. The weights and the noise are per second, as the plant is, and the design integrates them exactly over the period.
+The design takes the continuous plant and the period, then the cost, then the options, in any order: the limits (`ActuatorLimits`), the estimator's noise (`KalmanNoise`, so the controller runs from the thermistor reading through a Kalman filter), the disturbance model (`InputDisturbance`, which removes the offset a load leaves, with its random walk) and the dead time (`InputDelay`): `design::mpc<NP, NC>(plant, Ts, cost, limits, noise, disturbance, delay)`, run as `MPC`, whose tick is `step(r, y)`. The weights and the noise are per second, as the plant is, and the design integrates them exactly over the period.
 
 The dead time is one control period, $`\theta = T_s`$, so the power decided now reaches the block only over the next period. The design's model carries the previous command as one delay state, with no approximation: with $`a = e^{-T_s/\tau}`$,
 

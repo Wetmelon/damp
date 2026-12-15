@@ -74,7 +74,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
     "Disturbance model": ["Disturbance"],
     "Filter": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
-    "Limits": ["InputLimits", "InputRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits"],
+    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits"],
     "Terminal cost": ["Terminal"],
     "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
     "More": [],
@@ -103,7 +103,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Signals and sensors", ["pll", "encoder_tracker"]),
     ],
     "option": [
-        ("Limits", ["InputLimits", "InputRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit"]),
+        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
         ("Filters", ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "RecursiveArrival"]),
@@ -136,7 +136,7 @@ CATEGORY_NOTES = {
     "Identification and tuning": "Online least squares, a first-order plant's gain and time constant, a drift monitor on a model's residual, and the relay test.",
     "Linearization and trim": "A nonlinear model's Jacobians at a point, and the point where it rests.",
     "Signals and sensors": "A phase-locked loop and an encoder's position and velocity.",
-    "Limits": "Bounds on inputs and their rates, outputs, states, disturbances, an operating point and parameters, and a demand limit.",
+    "Limits": "Bounds on the actuators and their rates, outputs, states, disturbances, an operating point and parameters, and a demand limit.",
     "Reference and handover": "How a law holds r (integral action, tracked outputs, setpoint weights), and its handover after track(): a bumpless transfer.",
     "Disturbances": "The disturbance a law's filter estimates, or one it is given measured.",
     "Filters": "How an estimator's gain is set, where it starts, and what it does with its innovation and its arrival cost.",
@@ -944,14 +944,14 @@ def type_cell(t: str, c: Corpus) -> str:
 
 
 def option_spelling(rec: ET.Element, c: Corpus) -> str:
-    """An option type as the examples write it, inside namespace damp: design::InputLimits, design::InputDelay."""
+    """An option type as the examples write it, inside namespace damp: design::ActuatorLimits, design::InputDelay."""
     ns = c.by_id.get(rec.findtext("parent") or "", ET.Element("x")).findtext("name")
     name = rec.findtext("name") or ""
     return f"{ns}::{name}" if ns and ns != "damp" else name
 
 
 def option_call(rec: ET.Element, c: Corpus) -> str:
-    """An option with a placeholder per field, its real names in declaration order: design::InputLimits{.lower = {…}, .upper = {…}}."""
+    """An option with a placeholder per field, its real names in declaration order: design::ActuatorLimits{.lower = {…}, .upper = {…}}."""
     fields = c.members(rec, "variables")
     if len(fields) == 1 and fields[0].find("type/array") is not None:  # a list, its size deduced: ObserverPoles{…}
         return option_spelling(rec, c) + "{…}"

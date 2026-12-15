@@ -17,8 +17,8 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/anti_windup.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
@@ -131,8 +131,8 @@ namespace detail {
 
 using ::damp::detail::pll_loop_gains;
 
-/** @brief The options design::pll takes: an InputLimits on the loop filter's output, the frequency offset Δf [Hz] about nominal. */
-using pll_options = option_set<kind::InputLimits>;
+/** @brief The options design::pll takes: an ActuatorLimits on the loop filter's output, the frequency offset Δf [Hz] about nominal. */
+using pll_options = option_set<kind::ActuatorLimits>;
 
 /** @brief The kinds design::pll's spec takes: a PLLSpec, by its type. */
 using pll_spec = spec_set<kind::PLLSpec>;
@@ -149,7 +149,7 @@ using pll_spec = spec_set<kind::PLLSpec>;
  * frequency and damping. SinglePhasePLL, ThreePhasePLL and DsogiPll each run the result: step(…)
  * at the design's Ts, on the loop filter's fixed-rate coefficients, or step(…, Ts) at a period
  * measured each tick. The SOGI and MSTOGI front ends keep their own α. An option other than an
- * InputLimits does not compile.
+ * ActuatorLimits does not compile.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -166,14 +166,14 @@ using pll_spec = spec_set<kind::PLLSpec>;
  *         loop filter's PI design.
  *
  * @par Options
- * - `InputLimits`: the loop filter's output, the frequency offset Δf about nominal [Hz], is
+ * - `ActuatorLimits`: the loop filter's output, the frequency offset Δf about nominal [Hz], is
  *   clamped into them, and its integral holds against that clamp, back-calculated with the loop
  *   filter's tracking time Tᵢ = Kp/Kᵢ. Left out, the box is ±f_nom/2. The PLL's
- *   loop_filter.limits().input moves it at run time.
+ *   loop_filter.limits().actuator moves it at run time.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: an f_nom, ωn or ζ that is not finite and positive, or an InputLimits
+ * - `invalid_parameter`: an f_nom, ωn or ζ that is not finite and positive, or an ActuatorLimits
  *   that is not a box.
  *
  * @par Algorithm
@@ -212,15 +212,15 @@ template<typename T, typename Spec = detail::Unspelled, typename... Opts>
         const Parallel<T>   pi{.Kp = gains->Kp, .Ki = gains->Ki};
         const AntiWindup<T> aw{.tracking_time = gains->tracking_time};
         const auto          loop = [&] {
-            if constexpr (detail::option_count<kind::InputLimits, Opts...> > 0) {
+            if constexpr (detail::option_count<kind::ActuatorLimits, Opts...> > 0) {
                 return design::pid(pi, Ts, aw, opts...);
             } else {
                 const T deviation = f_nom / T{2}; // ±50 % of nominal
-                return design::pid(pi, Ts, aw, InputLimits<1, T>{.lower = {-deviation}, .upper = {deviation}});
+                return design::pid(pi, Ts, aw, ActuatorLimits<1, T>{.lower = {-deviation}, .upper = {deviation}});
             }
         }();
         if (!loop.success) {
-            return detail::refused<Result>(loop.status); // the loop filter's (an InputLimits that is not a box): empty, as every refusal
+            return detail::refused<Result>(loop.status); // the loop filter's (an ActuatorLimits that is not a box): empty, as every refusal
         }
         Result out{.gains = spec, .nominal_frequency = f_nom, .Ts = Ts, .loop_filter = loop};
         return detail::set_status(out, DesignStatus::ok);
@@ -258,7 +258,7 @@ struct PllLoop {
     /**
      * @brief PI loop filter, ticked at its fixed rate (the design's Ts) by `step(…)` and over the
      *        measured period by `step(…, Ts)`. Its output is the frequency offset [Hz] about
-     *        nominal; its limits().input bound that offset and its tracking time back-calculates
+     *        nominal; its limits().actuator bound that offset and its tracking time back-calculates
      *        the integrator out of saturation.
      */
     PIController<T> loop_filter{};

@@ -8,7 +8,7 @@
  * @brief Position LQI with a force limit — the plant, the cost and the design the firmware deploys
  *
  * Canonical path: the continuous StateSpace in the coordinates you measure (x = position, speed),
- * then design::state_feedback(plant, Ts, cost, IntegralAction, InputLimits): the design
+ * then design::state_feedback(plant, Ts, cost, IntegralAction, ActuatorLimits): the design
  * discretizes the plant and the cost, and the law clamps its force and holds its integrator
  * against the clamp. The sketch and the SIL tick the same Law with law.step(r, x).
  *
@@ -47,7 +47,7 @@ inline constexpr auto cost = design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1};
  * @brief The LQI: K on the measured state and an integrator on the position error, the force clamped to ±u_max
  *
  * Continuous plant + Ts: ZOH dynamics and the Van Loan cost, then the DARE at compile time. The
- * law clamps its command into the InputLimits and holds the integrator while the clamp is against
+ * law clamps its command into the ActuatorLimits and holds the integrator while the clamp is against
  * it, so the tick is law.step(r, x) with no clamp or back_calculate around it.
  */
 inline constexpr auto lqi = design::state_feedback(
@@ -55,7 +55,7 @@ inline constexpr auto lqi = design::state_feedback(
     Ts,
     cost,
     design::IntegralAction{.Q = 80.0}, // on the position
-    design::InputLimits{.lower = {-u_max}, .upper = {u_max}}
+    design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}}
 );
 
 } // namespace damp::examples_lqi

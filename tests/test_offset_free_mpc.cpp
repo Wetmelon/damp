@@ -62,7 +62,7 @@ constexpr ColVec<2> plant_step(const ColVec<2>& x, double u_effective) {
 
 /// An offset-free design on the double integrator: an input disturbance of unit walk, the position held, and any further options @p opts.
 template<size_t NP, size_t NC, typename Cost, typename... Opts>
-constexpr auto offset_free(const Cost& w, const design::InputLimits<1>& c = {}, const design::KalmanNoise<2, 1>& noise = kUnitNoise, const Opts&... opts) {
+constexpr auto offset_free(const Cost& w, const design::ActuatorLimits<1>& c = {}, const design::KalmanNoise<2, 1>& noise = kUnitNoise, const Opts&... opts) {
     return design::mpc<NP, NC>(double_integrator, w, c, noise, design::InputDisturbance{.walk = 1.0}, opts...);
 }
 
@@ -146,12 +146,12 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
         .C = {{1.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}},
         .Ts = Ts,
     };
-    const design::MPCCost        w{.Qy = diag(1.0, 0.0, 1.0), .Rdu = Matrix<2, 2>::identity() * 0.1}; // the speed unweighted, as when the weights were on the listed outputs alone
-    const design::InputLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
-    const design::KalmanNoise    noise{.Q = Matrix<4, 4>::identity() * 0.01, .R = Matrix<3, 3>::identity() * 0.001};
-    const Matrix<2, 2>           walk = Matrix<2, 2>::identity() * 0.01;
-    const design::OutputLimits   second{.outputs = {2}, .upper = {0.4}};
-    const design::OutputLimits   both{.outputs = {0, 2}, .lower = {-big, -big}, .upper = {big, 0.4}};
+    const design::MPCCost           w{.Qy = diag(1.0, 0.0, 1.0), .Rdu = Matrix<2, 2>::identity() * 0.1}; // the speed unweighted, as when the weights were on the listed outputs alone
+    const design::ActuatorLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
+    const design::KalmanNoise       noise{.Q = Matrix<4, 4>::identity() * 0.01, .R = Matrix<3, 3>::identity() * 0.001};
+    const Matrix<2, 2>              walk = Matrix<2, 2>::identity() * 0.01;
+    const design::OutputLimits      second{.outputs = {2}, .upper = {0.4}};
+    const design::OutputLimits      both{.outputs = {0, 2}, .lower = {-big, -big}, .upper = {big, 0.4}};
 
     const auto a = design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, second, design::TerminalCost{}); // the plain cost y_lim's commands were recorded on
     const auto b = design::mpc<12, 4>(two_axes, w, limits, both, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::TerminalCost{});
@@ -190,9 +190,9 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
 
 TEST_CASE("StateLimits bound an estimated state of an offset-free MPC: on the estimate's prediction") {
     // Only the position is measured; the speed is the filter's, bounded at 0.3 (2 without the bound).
-    const design::InputLimits<1> limits{.lower = {-2.0}, .upper = {2.0}};
-    const design::StateLimits    speed{.states = {1}, .lower = {-0.3}, .upper = {0.3}};
-    const auto                   art = design::mpc<15, 5>(double_integrator, move_weight(0.01), limits, speed, design::KalmanNoise{Matrix<2, 2>::identity(), Matrix{{0.01}}}, design::InputDisturbance{.walk = 1.0});
+    const design::ActuatorLimits<1> limits{.lower = {-2.0}, .upper = {2.0}};
+    const design::StateLimits       speed{.states = {1}, .lower = {-0.3}, .upper = {0.3}};
+    const auto                      art = design::mpc<15, 5>(double_integrator, move_weight(0.01), limits, speed, design::KalmanNoise{Matrix<2, 2>::identity(), Matrix{{0.01}}}, design::InputDisturbance{.walk = 1.0});
     REQUIRE(art.success);
     const auto run = [&](double load) {
         MPC       controller{art};
@@ -271,8 +271,8 @@ TEST_CASE("offset-free MPC removes a sensor bias (OutputDisturbance, C_d = I)") 
     CHECK(settle(-1.0, 3.0) == doctest::Approx(2.0).epsilon(1e-3));
 }
 
-TEST_CASE("offset-free MPC respects input limits while rejecting a load") {
-    design::InputLimits<1> limits{.lower = {-0.6}, .upper = {0.6}};
+TEST_CASE("offset-free MPC respects actuator limits while rejecting a load") {
+    design::ActuatorLimits<1> limits{.lower = {-0.6}, .upper = {0.6}};
 
     const auto art = offset_free<15, 5>(move_weight(0.05), limits);
     REQUIRE(art.success);
@@ -383,9 +383,9 @@ TEST_CASE_TEMPLATE("offset-free MPC with soft output bounds, started outside the
     //! From the position reading alone, under an unknown load at the input. The float active set
     //! ended Degenerate on 18 of the 600 ticks from 1.5 and on 22 from 5: a row met through the
     //! slack alone lies at a sine of 2·10⁻⁴ from the active normals (qp.hpp).
-    design::InputLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
-    design::InputRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
-    const auto                 art = offset_free<30, 10>(move_weight(0.01), limits, kUnitNoise, moves, design::OutputLimits{.outputs = {0}, .lower = {-0.5}, .upper = {0.5}});
+    design::ActuatorLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
+    design::ActuatorRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
+    const auto                    art = offset_free<30, 10>(move_weight(0.01), limits, kUnitNoise, moves, design::OutputLimits{.outputs = {0}, .lower = {-0.5}, .upper = {0.5}});
     REQUIRE(art.success);
     constexpr double load = 0.3; // unknown to the controller
     for (const double x0 : {1.5, 5.0}) {
@@ -534,10 +534,10 @@ TEST_CASE("offset-free MPC: a load force sensed by an accelerometer, the load he
 }
 
 TEST_CASE("offset-free MPC with a general disturbance model honours the input and rate limits") {
-    const CompliantDrive       plant;
-    design::InputLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
-    design::InputRateLimits<1> moves{.lower = {-0.05 / CompliantDrive::Ts}, .upper = {0.05 / CompliantDrive::Ts}}; // 0.05 a tick
-    const auto                 art = design::mpc<40, 8>(plant.sys, load_weights(), limits, moves, drive_noise(), load_force_model(plant));
+    const CompliantDrive          plant;
+    design::ActuatorLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
+    design::ActuatorRateLimits<1> moves{.lower = {-0.05 / CompliantDrive::Ts}, .upper = {0.05 / CompliantDrive::Ts}}; // 0.05 a tick
+    const auto                    art = design::mpc<40, 8>(plant.sys, load_weights(), limits, moves, drive_noise(), load_force_model(plant));
     REQUIRE(art.success);
 
     MPC          ctrl{art};
@@ -562,9 +562,9 @@ TEST_CASE("offset-free MPC with a general disturbance model honours the input an
 
 TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like the active-set default") {
     // A held input of 2.0 outside |u| <= 0.5, which |Δu| <= 0.1 cannot reach in one move.
-    design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    design::InputRateLimits<1> moves{.lower = {-0.1 / Ts}, .upper = {0.1 / Ts}}; // 0.1 a tick
-    const auto                 art = offset_free<15, 5>(move_weight(0.05), limits, kUnitNoise, moves, design::QPIterations{20000});
+    design::ActuatorLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
+    design::ActuatorRateLimits<1> moves{.lower = {-0.1 / Ts}, .upper = {0.1 / Ts}}; // 0.1 a tick
+    const auto                    art = offset_free<15, 5>(move_weight(0.05), limits, kUnitNoise, moves, design::QPIterations{20000});
     REQUIRE(art.success);
 
     using Ctl = decltype(MPC{art});
@@ -649,8 +649,8 @@ auto heater_design(double u_max, bool terminal_weight = true) {
     design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 10.0}; // named: clang deduces nothing here (llvm/llvm-project#114870)
     if (terminal_weight) {
     }
-    design::InputLimits<1> c{.lower = {0.0}, .upper = {u_max}};
-    const auto             art = design::mpc<30, NC>(kHeater, w, c, design::KalmanNoise{.Q = Matrix{{0.01}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 0.05});
+    design::ActuatorLimits<1> c{.lower = {0.0}, .upper = {u_max}};
+    const auto                art = design::mpc<30, NC>(kHeater, w, c, design::KalmanNoise{.Q = Matrix{{0.01}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 0.05});
     REQUIRE(art.success);
     return art;
 }
@@ -718,7 +718,7 @@ TEST_SUITE("offset-free MPC error-state estimator") {
         static constexpr auto law_design(double u_max) {
             const StateSpace                plant{.A = kHeater.A, .B = kHeater.B, .C = kHeater.C, .Ts = kHeater.Ts};
             design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 10.0}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-            design::InputLimits<1>          c{.lower = {0.0}, .upper = {u_max}};
+            design::ActuatorLimits<1>       c{.lower = {0.0}, .upper = {u_max}};
             return design::mpc<30, 4>(plant, w, c, design::MeasuredDisturbance{kHeater.B}, design::TrackedOutputs{});
         }
         using Law = decltype(MPC{law_design(1.0).template as<T>()});
@@ -813,7 +813,7 @@ TEST_SUITE("offset-free MPC terminal") {
     }
 
     TEST_CASE("an InvariantSet: the set moves with the estimated disturbance's target") {
-        design::InputLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
+        design::ActuatorLimits<1>  limits{.lower = {-1.0}, .upper = {1.0}};
         const design::OutputLimits position{.outputs = {0}, .lower = {-1.0}, .upper = {1.0}};
 
         const auto art = offset_free<4, 4>(move_weight(0.01), limits, kUnitNoise, position, design::InvariantSet<64>{});
@@ -845,10 +845,10 @@ TEST_SUITE("offset-free MPC terminal") {
         REQUIRE(law.set_limits(lim));
         CHECK(law.limits().disturbance.upper(0) == 0.1);
         lim.disturbance = {.lower = -0.05, .upper = 0.05};
-        lim.input = {.lower = -0.8, .upper = 0.8};
+        lim.actuator = {.lower = -0.8, .upper = 0.8};
         CHECK_FALSE(law.set_limits(lim));
         CHECK(law.limits().disturbance.upper(0) == 0.1);
-        CHECK(law.limits().input.upper(0) == 1.0);
+        CHECK(law.limits().actuator.upper(0) == 1.0);
         for (size_t k = 0; k < 50; ++k) {
             static_cast<void>(law.step(r, ColVec<1>{x(0)}));
             x = plant_step(x, law.applied() + 0.2);
@@ -895,8 +895,8 @@ TEST_CASE("more outputs than inputs: the listed one held, an equilibrium, so d̂
 }
 
 TEST_CASE("back_calculate: a clamp is the applied input, the next move starts from it") {
-    design::InputLimits<1> limits{.lower = {-0.3}, .upper = {0.3}};
-    const auto             art = offset_free<10, 4>(move_weight(0.05), limits);
+    design::ActuatorLimits<1> limits{.lower = {-0.3}, .upper = {0.3}};
+    const auto                art = offset_free<10, 4>(move_weight(0.05), limits);
     REQUIRE(art.success);
     MPC       ctrl{art};
     ColVec<2> x{};

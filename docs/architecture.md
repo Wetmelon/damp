@@ -76,7 +76,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 ### The trailing pack
 
 - The rest is a trailing pack, recognized by type.
-- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
+- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `ActuatorLimits`, `ActuatorRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
 - A call takes at most one option of each kind, in any order, and refuses anything else at compile time.
 - A design lists the kinds it takes once in its header, `using fn_options = option_set<kind::…>;`.
   - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (an `IntegralAction` beside a `TrackedOutputs`, two filter specs).
@@ -88,9 +88,9 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 What the gain does not depend on is an option, not part of the cost.
 
-- The limits on u and on its rate (per second) are `InputLimits{.lower, .upper}` and `InputRateLimits{.lower, .upper}` in both families.
+- The limits on u and on its rate (per second) are `ActuatorLimits{.lower, .upper}` and `ActuatorRateLimits{.lower, .upper}` in both families.
   - An LQ law clamps its command and its move.
-  - An MPC's QP carries rows for each, and the Δu rows only with an `InputRateLimits`.
+  - An MPC's QP carries rows for each, and the Δu rows only with an `ActuatorRateLimits`.
 - An LQ design bounds what its outer terms ask of a state with a `DemandLimit{.state, .outer, .lower, .upper}`.
 - An MPC's output and state limits are `OutputLimits{.outputs, .lower, .upper}` and `StateLimits{.states, .lower, .upper}`.
 - An MPC's terminal ingredient is an `InvariantSet` or a `TerminalCost{.Qy}`.
@@ -140,12 +140,12 @@ What the gain does not depend on is an option, not part of the cost.
 - The rule sits in the spec's slot: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`.
 - A rule on a model it cannot use is refused at compile time.
 - Gains you have, `Parallel` or `Standard`, take the place of both the model and the rule.
-- Its options are `InputLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}` and `AntiWindup{.tracking_time, .limits}`.
+- Its options are `ActuatorLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}` and `AntiWindup{.tracking_time, .limits}`.
 - `AntiWindup`'s `.limits` is the integral term's clamp, in u's units.
 
 ### How an option is spelled
 
-- Every option is `design::`, as the spec before it and the result after it: `design::InputLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}`, `design::DemandLimit{…}`.
+- Every option is `design::`, as the spec before it and the result after it: `design::ActuatorLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}`, `design::DemandLimit{…}`.
   - A type is `design::` when it exists for a design call: its spec, its options, its result and the limits structs a result hands its law. The plant (`StateSpace`, `TransferFunction`), the math it is written in (`Matrix`, `Bounds`) and the runtimes are `damp::`.
   - A type keeps its one name where something else takes it too: `discretize(sys, kTs, design::InputDelay{θ})`, `law.set_operating_point(design::OperatingPoint{…})`, `l.demand = design::DemandLimit{…}`.
   - [tools/option_table.py](../tools/option_table.py) fails on an option type declared outside `damp::design`.
@@ -158,7 +158,7 @@ What the gain does not depend on is an option, not part of the cost.
 - A list of indices is a C array: `DemandLimit::outer`, `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, and the disturbance models' `outputs`.
   - Its length is deduced from bare braces, which no class member's is.
   - The type with none listed (NZ = 0) is a specialization without the array.
-- `InputLimits`' and `InputRateLimits`' ends are C arrays too, one entry per input.
+- `ActuatorLimits`' and `ActuatorRateLimits`' ends are C arrays too, one entry per input.
   - An end left out starts at the other end's unbounded value (`detail::end_left_out`).
 - A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the spec.
 
@@ -279,9 +279,9 @@ No design can check the kind of a number given to it.
 ## Limits
 
 - A law's output limit is a `Bounds`, unbounded by default.
-- It is given as an `InputLimits` among its design's options, and refused when it is not a box.
+- It is given as an `ActuatorLimits` among its design's options, and refused when it is not a box.
 - Every limit a law clamps into is a design option, so its `Law` holds only the ones given:
-  - `InputLimits` and `InputRateLimits`.
+  - `ActuatorLimits` and `ActuatorRateLimits`.
   - An `IntegralAction`'s and an `AntiWindup`'s `.limits`.
   - A `DemandLimit`.
   - `DisturbanceLimits` on the d̂ of an LQG or MPC with a disturbance model, or a DOB's.
@@ -302,15 +302,15 @@ No design can check the kind of a number given to it.
 
 ### The limits structs
 
-A law's limits struct starts with `input`, and a design result holds the same struct as `limits`:
+A law's limits struct starts with `actuator`, and a design result holds the same struct as `limits`:
 
 | Struct | Fields |
 | --- | --- |
-| `StateFeedbackLimits`, `MPCLimits` | `input`, then `input_rate`, …, `disturbance` (from `DisturbanceLimits`) |
-| `design::PIDLimits` | `input`, `input_rate`, and `integral`, on the I term in u's units, from `AntiWindup` |
-| One per SISO family | `input`, `input_rate` |
+| `StateFeedbackLimits`, `MPCLimits` | `actuator`, then `actuator_rate`, …, `disturbance` (from `DisturbanceLimits`) |
+| `design::PIDLimits` | `actuator`, `actuator_rate`, and `integral`, on the I term in u's units, from `AntiWindup` |
+| One per SISO family | `actuator`, `actuator_rate` |
 | PR's | Also `resonant`, its resonant sum in u's units, from `AntiWindup` |
-| ESC's | `input`, `operating_point` (from `OperatingPointLimits`) |
+| ESC's | `actuator`, `operating_point` (from `OperatingPointLimits`) |
 | `MHELimits` | `state`, the bounds of the states its `StateLimits` lists, and `disturbance`, those of d̂ with a disturbance model, hard rows of the window |
 | `RlsLimits` | `parameters`, the box its `ParameterLimits` gives |
 
@@ -326,7 +326,7 @@ A law's limits struct starts with `input`, and a design result holds the same st
 
 ### Move limits
 
-- A move limit is an `InputRateLimits`, a rate in u's units per second.
+- A move limit is an `ActuatorRateLimits`, a rate in u's units per second.
 - Each runtime multiplies it by its period: T_s, or a measured dt.
   - `detail::move_bound` does it, never overflowing, and keeps an unbounded end unbounded.
   - At T_s it is done once, where the limit or the period is set (`detail::MoveLimit`), never on a fixed-rate tick.
@@ -364,7 +364,7 @@ A design about an operating point takes a linearization as the plant, or a `desi
 | A reference r | in y's units | r − r_op, formed once, where a target or the integrators read an offset |
 | A planned trajectory (x*, u*) | absolute | less the point, where the state is a filter's deviation |
 | The command, `applied()` | absolute | absolute: u_op + δu is formed once, as the command |
-| `InputLimits`, an MPC's `OutputLimits` and `StateLimits`, an MHE's `StateLimits`, a `DemandLimit` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
+| `ActuatorLimits`, an MPC's `OutputLimits` and `StateLimits`, an MHE's `StateLimits`, a `DemandLimit` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
 | A disturbance estimate d̂, a move limit, x_ref and u_ref beside r | a difference, with no point in it | the same |
 | A target's steady state | `equilibrium(r, d)`: absolute, the offset added | nothing absolute: the tick takes its move from the point, `shift(r − r_op, d)` |
 | A disturbance model's anchor | `anchor_state()`, `anchor_input()`: absolute, the point added on the call | its move from the point, as `SteadyStateTarget::anchor` hands it over |

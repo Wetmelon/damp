@@ -74,13 +74,13 @@ One contract ([guide](guide.md#limits-and-anti-windup)), with these gaps:
 
 - `SwitchedController` starts a law without `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
 - Of the disturbance estimates, an LQG's or an MPC's with a disturbance model and the DOBs' have a limit (`disturbance`, through `set_limits()`; a DOB's also a `DisturbanceLimits` among its design's options). `ESO`'s and `ADRCController`'s do not.
-- `STSMCController`'s integral state holds against its `InputLimits` and `InputRateLimits`, but has no limit of its own.
+- `STSMCController`'s integral state holds against its `ActuatorLimits` and `ActuatorRateLimits`, but has no limit of its own.
 - A `DemandLimit` is a heuristic on the gain, with no stability certificate while it binds.
 
 Units:
 
 - An integrator limit is the I term in output units on a PID (`PIDLimits::integral`), and ξ ≈ ∫e·dt on the LQ laws (`IntegralAction::limits`).
-- An `InputRateLimits` is a rate per second, as `SlewLimiter`'s rates are, on an MPC, an LQ law and every SISO law but the ESC (a move limit would clip its dither).
+- An `ActuatorRateLimits` is a rate per second, as `SlewLimiter`'s rates are, on an MPC, an LQ law and every SISO law but the ESC (a move limit would clip its dither).
 - It is applied times T_s a tick, or times the measured dt on `PIDController::step(r, y, dt)`.
 
 ## NaN and ±Inf
@@ -142,7 +142,7 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
   - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `ClassicalDobSpec`, `PLLSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, the disturbance models with their `.walk` (`CustomDisturbance` too), and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two.
   - A `CustomDisturbance`'s guides read its fields in order, B_d, C_d, the outputs, the walk, not by name. With two or more disturbances, a square ND × ND matrix right after B_d is the walk and any other shape is C_d, so `{.Bd = Bd, .walk = q}` deduces. With one, a 1 × 1 matrix there is C_d (a SISO plant's D), and the walk is a scalar. A square C_d of two or more rows with neither a walk nor outputs (only a design without a Kalman filter takes one) names the type. A scalar walk deduces in every form.
   - An `LQRCost`'s guides read Q, R and N in order too, and tell them apart by their shapes. A lone `.Q` or `.R` is square either way, so it sizes both, NX = NU: on a plant with as many states as inputs, `LQRCost{.R = R}` is that cost, Q zero; on any other, give both or name the type, `LQRCost<3, 2>{.R = R}`.
-  - `InputLimits` and `InputRateLimits` deduce everywhere, on both compilers: their ends are C arrays, so the braces give the count and the scalar, `InputLimits{.upper = {kUpper, kUpper}}` included.
+  - `ActuatorLimits` and `ActuatorRateLimits` deduce everywhere, on both compilers: their ends are C arrays, so the braces give the count and the scalar, `ActuatorLimits{.upper = {kUpper, kUpper}}` included.
   - In a template, name the type of the others: `IntegralAction<double>{.Q = 80.0}`, with a list its length too, `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`, and `DemandLimit<2, float>{…}`.
   - GCC deduces all of them.
 - Placed designs (`state_feedback` with `Poles` or `ObserverPoles`, `design::observer` with poles, `mpc` with `ObserverPoles`):

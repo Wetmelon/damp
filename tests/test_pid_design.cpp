@@ -747,11 +747,11 @@ TEST_SUITE("PID Design - No seeded tracking time") {
     }
 
     TEST_CASE("a Kp < 0 placement with a tracking time does not wind up under a clamp") {
-        const auto                gains = design::pid(kPlant, kPlaceTs, design::Poles{s_pole(0.95, kPlaceTs), s_pole(0.96, kPlaceTs)}).gains;
-        const double              tt = damp::max(damp::abs(gains.Kp / gains.Ki), kPlaceTs); // T_t = |T_i|, at least a sample
-        const design::InputLimits lim{.lower = {-1.0}, .upper = {1.0}};
-        PIController<double>      law{design::pid(kPlant, kPlaceTs, design::Poles{s_pole(0.95, kPlaceTs), s_pole(0.96, kPlaceTs)}, lim, design::AntiWindup{.tracking_time = tt})};
-        PIController<double>      holding{design::pid(kPlant, kPlaceTs, design::Poles{s_pole(0.95, kPlaceTs), s_pole(0.96, kPlaceTs)}, lim)}; // the integral holds against the clamp
+        const auto                   gains = design::pid(kPlant, kPlaceTs, design::Poles{s_pole(0.95, kPlaceTs), s_pole(0.96, kPlaceTs)}).gains;
+        const double                 tt = damp::max(damp::abs(gains.Kp / gains.Ki), kPlaceTs); // T_t = |T_i|, at least a sample
+        const design::ActuatorLimits lim{.lower = {-1.0}, .upper = {1.0}};
+        PIController<double>         law{design::pid(kPlant, kPlaceTs, design::Poles{s_pole(0.95, kPlaceTs), s_pole(0.96, kPlaceTs)}, lim, design::AntiWindup{.tracking_time = tt})};
+        PIController<double>         holding{design::pid(kPlant, kPlaceTs, design::Poles{s_pole(0.95, kPlaceTs), s_pole(0.96, kPlaceTs)}, lim)}; // the integral holds against the clamp
         REQUIRE(law.valid());
         REQUIRE(holding.valid());
         CHECK(law.gains().tracking_time == tt);
@@ -1082,7 +1082,7 @@ TEST_SUITE("PID Design - Gains you have") {
 namespace {
 
 /// A design deployed as a Law, and one refused at compile time.
-inline constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, 0.5, design::SIMC{.tau_c = 4.0}, design::InputLimits{.lower = {0.0}, .upper = {100.0}});
+inline constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, 0.5, design::SIMC{.tau_c = 4.0}, design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
 inline constexpr auto kRefused = design::pid(design::FOPDT{.K = 0.0, .L = 4.0, .tau = 30.0}, 0.5, design::SIMC{.tau_c = 4.0});
 inline constexpr auto kNoTs = design::pid(design::Parallel{.Kp = 1.0}, 0.0);
 
@@ -1095,7 +1095,7 @@ TEST_SUITE("PID Design - Options and deploy") {
             0.01,
             design::AntiWindup{.tracking_time = 0.2, .limits = {.lower = -3.0, .upper = 4.0}},
             design::SetpointWeights{.b = 0.4, .c = 0.0},
-            design::InputLimits{.lower = {-12.0}, .upper = {12.0}},
+            design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}},
             design::DerivativeFilter{.Tf = 0.02}
         );
         static_assert(res.success);
@@ -1103,23 +1103,23 @@ TEST_SUITE("PID Design - Options and deploy") {
         CHECK(res.gains.b == 0.4);
         CHECK(res.gains.c == 0.0);
         CHECK(res.gains.tracking_time == 0.2);
-        CHECK(res.limits.input.lower(0) == -12.0);
-        CHECK(res.limits.input.upper(0) == 12.0);
+        CHECK(res.limits.actuator.lower(0) == -12.0);
+        CHECK(res.limits.actuator.upper(0) == 12.0);
         CHECK(res.limits.integral.lower(0) == -3.0);
         CHECK(res.limits.integral.upper(0) == 4.0);
         // An end left out is unbounded, and no option leaves everything unbounded.
-        constexpr auto upper_only = design::pid(design::Parallel{.Kp = 1.0}, 0.01, design::InputLimits{.upper = {5.0}});
-        CHECK(upper_only.limits.input.lower(0) == -std::numeric_limits<double>::max());
-        CHECK(upper_only.limits.input.upper(0) == 5.0);
+        constexpr auto upper_only = design::pid(design::Parallel{.Kp = 1.0}, 0.01, design::ActuatorLimits{.upper = {5.0}});
+        CHECK(upper_only.limits.actuator.lower(0) == -std::numeric_limits<double>::max());
+        CHECK(upper_only.limits.actuator.upper(0) == 5.0);
         constexpr auto plain = design::pid(design::Parallel{.Kp = 1.0}, 0.01);
-        CHECK(plain.limits.input.upper(0) == std::numeric_limits<double>::max());
+        CHECK(plain.limits.actuator.upper(0) == std::numeric_limits<double>::max());
         CHECK(plain.limits.integral.upper(0) == std::numeric_limits<double>::max());
         // The rules take them too.
-        const auto simc = design::pid(design::FOPDT{.K = 1.0, .L = 0.5, .tau = 2.0}, kTs, design::SIMC{.tau_c = 1.0, .mode = PIDMode::PID}, design::DerivativeFilter{.Tf = 0.05}, design::AntiWindup{.tracking_time = 0.5}, design::InputLimits{.lower = {0.0}, .upper = {1.0}});
+        const auto simc = design::pid(design::FOPDT{.K = 1.0, .L = 0.5, .tau = 2.0}, kTs, design::SIMC{.tau_c = 1.0, .mode = PIDMode::PID}, design::DerivativeFilter{.Tf = 0.05}, design::AntiWindup{.tracking_time = 0.5}, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
         REQUIRE(simc.success);
         CHECK(simc.gains.Tf == 0.05);
         CHECK(simc.gains.tracking_time == 0.5);
-        CHECK(simc.limits.input.lower(0) == 0.0);
+        CHECK(simc.limits.actuator.lower(0) == 0.0);
     }
 
     TEST_CASE("an option's number outside its domain is refused") {
@@ -1132,9 +1132,9 @@ TEST_SUITE("PID Design - Options and deploy") {
         CHECK(refused(design::AntiWindup{.tracking_time = -1.0}) == DesignStatus::invalid_parameter);
         CHECK(refused(design::AntiWindup{.tracking_time = nan}) == DesignStatus::invalid_parameter);
         CHECK(refused(design::AntiWindup{.limits = {.lower = 0.5, .upper = -0.5}}) == DesignStatus::invalid_parameter);
-        CHECK(refused(design::InputLimits{.lower = {1.0}, .upper = {-1.0}}) == DesignStatus::invalid_parameter);
-        CHECK(refused(design::InputLimits{.lower = {nan}, .upper = {1.0}}) == DesignStatus::invalid_parameter);
-        CHECK(refused(design::InputLimits{.lower = {0.0}, .upper = {0.0}}) == DesignStatus::ok); // pinned, not refused
+        CHECK(refused(design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}) == DesignStatus::invalid_parameter);
+        CHECK(refused(design::ActuatorLimits{.lower = {nan}, .upper = {1.0}}) == DesignStatus::invalid_parameter);
+        CHECK(refused(design::ActuatorLimits{.lower = {0.0}, .upper = {0.0}}) == DesignStatus::ok); // pinned, not refused
         CHECK(refused(design::AntiWindup{.tracking_time = 0.5}) == DesignStatus::ok);
     }
 
@@ -1144,7 +1144,7 @@ TEST_SUITE("PID Design - Options and deploy") {
         static_assert(Law<kTemp, float>::kMode == PIDMode::PI);                        // SIMC's PI: the narrowest mode
         static_assert(std::is_same_v<Law<kTemp, float>::Dense, PIDController<float>>); // the full PID beside it
         static constinit PIController<float> same = kTemp.as<float>();
-        CHECK(heater.limits().input.upper(0) == 100.0f);
+        CHECK(heater.limits().actuator.upper(0) == 100.0f);
         CHECK(heater.sample_time() == 0.5f);
         for (int k = 0; k < 5; ++k) {
             const float u = heater.step(50.0f, 20.0f);

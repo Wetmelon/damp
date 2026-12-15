@@ -8,10 +8,10 @@
 /**
  * @file state_feedback_types.hpp
  * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction;
- *        InputLimits and InputRateLimits in design/input_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
+ *        ActuatorLimits and ActuatorRateLimits in design/actuator_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
  *        and what it hands its runtime
  *        (StateFeedbackResult, NoEstimator; the limits it takes at run time, StateFeedbackLimits, in
- *        design/input_limits.hpp)
+ *        design/actuator_limits.hpp)
  *
  * The design is design::state_feedback (state_feedback.hpp); the runtime is StateFeedback
  * (state_feedback_runtime.hpp), which LQR, LQI, LQG and LQGI (lqr.hpp, lqi.hpp, lqg.hpp,
@@ -20,9 +20,9 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/law.hpp"
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/config.hpp"
-#include "damp/design/input_limits.hpp" // IWYU pragma: export
-#include "damp/design/lqr_cost.hpp"     // IWYU pragma: export
+#include "damp/design/lqr_cost.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
@@ -372,12 +372,12 @@ template<typename Terms, typename... Opts>
  * speeds the integral and moves the regulator poles too. A Q that is not positive definite is
  * refused with DesignStatus::bad_weights, and so are outputs out of range or listed twice.
  *
- * The law holds its integrators against the clamp of the InputLimits (and of an InputRateLimits),
+ * The law holds its integrators against the clamp of the ActuatorLimits (and of an ActuatorRateLimits),
  * with no back_calculate. limits is on ξ itself, in the units of ∫e dt (the error's times seconds):
  * through the gain, ξ moves input j by K(j, NX + i)·ξᵢ. The design refuses limits that are not a
  * box (an end NaN or ±Inf, or a lower end above its upper one) with DesignStatus::invalid_parameter.
  * The runtime moves them at run time with set_limits (StateFeedbackLimits::integral), and refuses
- * them as it refuses the InputLimits.
+ * them as it refuses the ActuatorLimits.
  *
  * tracking_time picks how the integrators meet a clamp, as PIDGains::tracking_time does. At 0, the
  * default, the integrators take only the part of their step that leaves each command at its clamp
@@ -459,7 +459,7 @@ struct IntegralAction<TQ, T, 0> {
  * into d̂; an LQR or LQG has nothing to preload, and one with a disturbance model not at a steady
  * state has a transient. With this
  * option the first step after a track stores the mismatch e = u − u_law and adds it to the command,
- * e decaying by exp(−Ts/fade_time) each tick. The sum is clamped into the input limits, and the
+ * e decaying by exp(−Ts/fade_time) each tick. The sum is clamped into the actuator limits, and the
  * integrators take e as a feedforward, not as saturation. An LQI or LQGI takes it too, for what the
  * preload leaves: the least-squares remainder with fewer integrators than inputs, or a ξ held at
  * its limit. Without it the first step is the law's own command, and the law pays nothing for it:
@@ -519,7 +519,7 @@ struct IntegralDesign {
  * @tparam NZ     Controlled outputs of the target (0: none)
  * @tparam NID    Delay states per input, the commands still on their way: NID·NU states after the plant's (0: none)
  * @tparam NM     Measured-disturbance inputs (MeasuredDisturbance; 0: none)
- * @tparam NDU    Inputs with a move limit: NU with an InputRateLimits (0: none)
+ * @tparam NDU    Inputs with a move limit: NU with an ActuatorRateLimits (0: none)
  * @tparam HO     Whether the law fades the mismatch after a track (a Handover among the options; false: none)
  * @tparam NYP    The operating point's outputs, the plant's NY, for a design about one (0: none)
  *
@@ -558,7 +558,7 @@ struct [[nodiscard]] StateFeedbackResult {
     [[no_unique_address]] Observer              observer{};                          ///< The filter, design::observer's result, with a KalmanNoise, ObserverPoles or an ObserverGain among the options (LQG, LQGI)
     [[no_unique_address]] Integral              integral{};                          ///< The integral action: the integrated outputs Ci, Ci·C, Ci·D and the step (NI > 0)
     [[no_unique_address]] Target                target{};                            ///< The steady-state target, the maps of r and d to [x_t; u_t] (NZ > 0, or NM > 0: under the measured disturbance); absolute about an operating point
-    StateFeedbackLimits<NX, NU, T, NI, ND, NDU> limits{};                            ///< The limits the law starts with, its limits(): input, input_rate, integral, demand, disturbance (default unbounded, the demand limit off)
+    StateFeedbackLimits<NX, NU, T, NI, ND, NDU> limits{};                            ///< The limits the law starts with, its limits(): input, actuator_rate, integral, demand, disturbance (default unbounded, the demand limit off)
     [[no_unique_address]] TrackingTime          tracking_time{};                     ///< The integrators' back-calculation tracking time [s], IntegralAction::tracking_time (NI > 0; default 0)
     [[no_unique_address]] FadeTime              fade_time{};                         ///< The handover's fade time [s], Handover::fade_time (with a Handover among the options)
     [[no_unique_address]] Point                 operating_point{};                   ///< The point the model was linearized about, x, u and y, y the model's C·x + D·u where the point gave none (NYP > 0: a linearization as the plant, or an OperatingPoint option): the law works in absolute units about it

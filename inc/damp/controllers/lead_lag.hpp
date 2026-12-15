@@ -18,7 +18,7 @@
  * constexpr auto tf = kLead.to_tf();                                             // C(s) = K (s + z)/(s + p)
  * static constinit LeadLagController<float> c{kLead};
  * constexpr auto kBoth = design::lead_lag({.phase_max = 0.5, .wc = 100.0, .dc_gain_boost = 10.0}, kTs,
- *                                         design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+ *                                         design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
  * static constinit LeadLagController<float, 2> both{kBoth};                     // the lead, then the lag
  * @endcode
  *
@@ -53,9 +53,9 @@
 #include "damp/controllers/detail/lead_lag_stage.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/law.hpp"                 // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
 #include "damp/design/detail/lead_lag_rules.hpp"
-#include "damp/design/detail/siso_input_limits.hpp"
-#include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -134,14 +134,14 @@ struct LeadLagSpec {
  * @struct LeadLagLimits
  * @brief The limits of a lead-lag law: on its output and on the output's move
  *
- * Unbounded by default. The design sets the ones a law starts with from its options (InputLimits,
- * InputRateLimits), and the law reads and changes them at run time with LeadLagController::limits
+ * Unbounded by default. The design sets the ones a law starts with from its options (ActuatorLimits,
+ * ActuatorRateLimits), and the law reads and changes them at run time with LeadLagController::limits
  * and LeadLagController::set_limits.
  */
 template<typename T = double>
 struct LeadLagLimits {
-    Bounds<1, T> input{};      ///< The output u [lower, upper]
-    Bounds<1, T> input_rate{}; ///< The output's rate [lower, upper], in its units per second
+    Bounds<1, T> actuator{};      ///< The output u [lower, upper]
+    Bounds<1, T> actuator_rate{}; ///< The output's rate [lower, upper], in its units per second
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -225,7 +225,7 @@ private:
 namespace detail {
 
 /** @brief The options a lead-lag design takes. */
-using lead_lag_options = option_set<kind::InputLimits, kind::InputRateLimits>;
+using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
 
 /**
  * @brief A lead-lag design once its sections are placed: the options checked, then @p sections
@@ -239,8 +239,8 @@ template<typename T, size_t NS, typename... Opts>
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
     Result out{.Ts = Ts};
-    out.limits.input = siso_input_limits_of<T>(opts...);           // unbounded without one
-    out.limits.input_rate = siso_input_rate_limits_of<T>(opts...); // unbounded without one
+    out.limits.actuator = siso_actuator_limits_of<T>(opts...);           // unbounded without one
+    out.limits.actuator_rate = siso_actuator_rate_limits_of<T>(opts...); // unbounded without one
     for (size_t i = 0; i < NS; ++i) {
         out.gains[i] = LeadLagGains<T>{.K = sections[i].K, .z = sections[i].z, .p = sections[i].p};
         const bool in_domain = sections[i].ok && lead_lag_section_ok(sections[i].K, sections[i].z, sections[i].p);
@@ -248,7 +248,7 @@ template<typename T, size_t NS, typename... Opts>
             return refused<Result>(DesignStatus::invalid_parameter);
         }
     }
-    if (!out.limits.input.valid() || !out.limits.input_rate.valid()) {
+    if (!out.limits.actuator.valid() || !out.limits.actuator_rate.valid()) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
     set_status(out, DesignStatus::ok);
@@ -363,11 +363,11 @@ template<typename T = double, typename... Opts>
  *         limits the law starts with and Ts.
  *
  * @par Options
- * - `InputLimits`: the output step returns is clamped into them, and the last section's recursion
+ * - `ActuatorLimits`: the output step returns is clamped into them, and the last section's recursion
  *   runs on that clamped output, so its memory holds against the clamp: a lag's slow pole holds
  *   where it kept charging towards its DC gain behind it. The sections before the last run on
  *   their own outputs.
- * - `InputRateLimits`: the clamp is on the law's output, and the last section holds against it.
+ * - `ActuatorRateLimits`: the clamp is on the law's output, and the last section holds against it.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
@@ -439,8 +439,8 @@ template<typename T = double, typename... Opts>
  * box is refused at construction: ill-formed under constant evaluation; at run time it constructs
  * an invalid controller that emits zero and holds state (fail-closed).
  *
- * The output's move from the last one is clamped into limits().input_rate·T_s, then the output into
- * limits().input, and the last section's recursion runs on that clamped output: a lag section's
+ * The output's move from the last one is clamped into limits().actuator_rate·T_s, then the output into
+ * limits().actuator, and the last section's recursion runs on that clamped output: a lag section's
  * slow pole then holds against the clamp where it kept charging towards its DC gain behind it. For
  * a stage that clamps after this one, back_calculate(u_sat) puts the recursion on the output that
  * went out, and the next move is from it. The sections before the last run on their own outputs.
@@ -486,14 +486,14 @@ public:
 
     /** @brief From a design result. Non-explicit for assign-from-design: `LeadLagController<float> c = design::lead(spec, Ts).as<float>();` */
     constexpr LeadLagController(const design::LeadLagResult<T, NS>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(result.limits.input, result.limits.input_rate, result.Ts) {
+        : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && damp::finite_positive(result.Ts) && Command::admits(result.limits.input, result.limits.input_rate) && take(result.gains, result.Ts);
+        valid_ = result.success && damp::finite_positive(result.Ts) && Command::admits(result.limits.actuator, result.limits.actuator_rate) && take(result.gains, result.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a section out of its domain, or a limit that is not a box
         }
@@ -508,7 +508,7 @@ public:
             stages_[i] = detail::LeadLagStage<T>(o.stages_[i]);
             g[i] = o.gains()[i].template as<T>();
         }
-        valid_ = o.valid_ && Command::admits(o.limits().input.template as<T>(), o.limits().input_rate.template as<T>()) && take(g, static_cast<T>(o.sample_time()));
+        valid_ = o.valid_ && Command::admits(o.limits().actuator.template as<T>(), o.limits().actuator_rate.template as<T>()) && take(g, static_cast<T>(o.sample_time()));
     }
 
     /** @brief False when default-constructed (no design: its T_s is a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
@@ -516,7 +516,7 @@ public:
 
     /**
      * @brief One tick on the compensator's input @p e (typically the tracking error)
-     * @return The output, its move clamped into limits().input_rate·T_s, then into limits().input (zero if the design was invalid)
+     * @return The output, its move clamped into limits().actuator_rate·T_s, then into limits().actuator (zero if the design was invalid)
      */
     [[nodiscard]] constexpr T step(T e) {
         if (!valid_) {
@@ -537,7 +537,7 @@ public:
      * @brief In place of step(@p e) while another source drives the plant: the memory that starts the next output from @p u, the output applied
      *
      * The sections before the last run on e, so their memory is current; the last one's memory is
-     * preloaded so that step(@p e) at this same e returns @p u clamped into limits().input: its
+     * preloaded so that step(@p e) at this same e returns @p u clamped into limits().actuator: its
      * previous input is this tick's, and its previous output the value that, fed back, makes the
      * next output u. A last section with its pole at z = 0 (p = 2/T_s) has no memory of its output
      * to preload: the next step is the law's own output. @p u is recorded as the output applied, so
@@ -617,7 +617,7 @@ public:
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
-    [[nodiscard]] constexpr design::LeadLagLimits<T> limits() const { return design::LeadLagLimits<T>{.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
+    [[nodiscard]] constexpr design::LeadLagLimits<T> limits() const { return design::LeadLagLimits<T>{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
      * @brief Change the limits at run time; the next tick clamps into them
@@ -630,17 +630,17 @@ public:
     [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim)
         requires kLimitsHeld
     {
-        return cmd_.set(lim.input, lim.input_rate, k_.Ts);
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_.Ts);
     }
 
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
-    static constexpr bool holds_input_limit = Command::holds_input;
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
+    static constexpr bool holds_actuator_limit = Command::holds_actuator;
 
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_input_rate;
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
 
-    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
-    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
+    /** @brief The limits on one tick's move at sample_time(): limits().actuator_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -735,7 +735,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, LeadLagController<T, detail::desig
 
     static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::ConstantLeadLagGains<Res, T>::ok, "Law<kRes, T>: a section of the lead-lag design is outside its domain, or a coefficient overflows at its Ts");
-    static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the lead-lag design is not a box (an end NaN or Inf, or a lower end above its upper one)");
+    static_assert(Res.limits.actuator.valid() && Res.limits.actuator_rate.valid(), "Law<kRes, T>: a limit of the lead-lag design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
     using detail::ConstantLaw<Res, LeadLagController<T, detail::design_t<Res>::sections, detail::ConstantLeadLagGains<Res, T>>>::operator=;
 };

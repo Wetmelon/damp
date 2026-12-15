@@ -62,8 +62,8 @@
 #include "damp/systems/zpk.hpp"               // IWYU pragma: export
 
 // --- Design / CST synthesis (init / offline) --------------------------------
+#include "damp/design/actuator_limits.hpp"     // IWYU pragma: export
 #include "damp/design/anti_windup.hpp"         // IWYU pragma: export
-#include "damp/design/input_limits.hpp"        // IWYU pragma: export
 #include "damp/design/invariant_set.hpp"       // IWYU pragma: export
 #include "damp/design/linearization.hpp"       // IWYU pragma: export
 #include "damp/design/lqr_cost.hpp"            // IWYU pragma: export

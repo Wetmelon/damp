@@ -38,7 +38,7 @@ FetchContent_MakeAvailable(damp)
 target_link_libraries(your_fw PRIVATE wetmelon::damp)
 ```
 
-**PlatformIO,** from the registry: `lib_deps = wetmelon/damp@^0.5.1` puts `inc/` on the include path. The package holds the headers, the docs and the license, no submodules. C++20 has to be on for C++ only, since `-std=gnu++20` in `build_flags` also reaches every C file of the framework: append it to `CXXFLAGS` from a `pre:` script, as [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py) does, and `build_unflags` the platform's older `-std`. On a platform whose toolchain predates GCC 13.3, swap one in with `platform_packages`, for ARM `toolchain-gccarmnoneeabi@~1.140201.0` (GCC 14.2).
+**PlatformIO,** from the registry: `lib_deps = wetmelon/damp@0.5.1` puts `inc/` on the include path. Pin the exact version, as with CMake: in 0.x a patch release may break the API, and a range such as `@^0.5.1` takes it. The package holds the headers, the docs and the license, no submodules. C++20 has to be on for C++ only, since `-std=gnu++20` in `build_flags` also reaches every C file of the framework: append it to `CXXFLAGS` from a `pre:` script, as [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py) does, and `build_unflags` the platform's older `-std`. On a platform whose toolchain predates GCC 13.3, swap one in with `platform_packages`, for ARM `toolchain-gccarmnoneeabi@~1.140201.0` (GCC 14.2).
 
 **Compilers:** GCC 13.3+ (tested with 14) and Clang 19+. MSVC is not supported. On Windows, Clang needs `--target=x86_64-w64-mingw32` and a MinGW GCC installed for its libstdc++. [Known issues](known_issues.md) lists the compiler bugs that change results, among them GCC 15's `pow(0, y)` under `-ffast-math`.
 
@@ -76,7 +76,7 @@ Use the profile rather than `-DDAMP_BACKEND_ETL`: every file in the program must
 
 [`examples/control/lqi/`](../examples/control/lqi/) is the one to copy first:
 the continuous `StateSpace` in the coordinates you measure and the sample time → `design::state_feedback` with an
-`IntegralAction{.Q}` and `InputLimits` → `Law<kRes, float>` → `law.step(r, x)` → SIL on the same law.
+`IntegralAction{.Q}` and `ActuatorLimits` → `Law<kRes, float>` → `law.step(r, x)` → SIL on the same law.
 
 ```cpp
 #include "damp/control.hpp"
@@ -109,7 +109,7 @@ static constexpr auto kRes = design::state_feedback(
     kTs,
     cost,
     design::IntegralAction{.Q = 80.0},
-    design::InputLimits{.lower = {-1.2}, .upper = {1.2}}
+    design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}
 );
 
 // The design's LQI in single precision, its gains and limits constants of the type; a failed design does not compile.
@@ -120,12 +120,12 @@ int main() {
     const ColVec x{0.0f, 0.0f}; // position, speed from sensors
     const ColVec r{1.0f};       // where the mass should be
 
-    // One tick: the force, clamped into the InputLimits, the integrator held while the clamp is against it
+    // One tick: the force, clamped into the ActuatorLimits, the integrator held while the clamp is against it
     write_force(law.step(r, x));
 }
 ```
 
-The SIL in that folder runs this law next to the same LQI designed without `InputLimits` and
+The SIL in that folder runs this law next to the same LQI designed without `ActuatorLimits` and
 clamped after it. That one's integrator charges on the force it asked for, and a 1 m step
 overshoots 24 %; with the limit in the design the integrator holds while the clamp is against it,
 and the step overshoots under 1 %. A clamp that has to sit after the law (a driver's own) is
@@ -220,15 +220,15 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 | `reg`, `lqgreg` with a K you hold     | `design::state_feedback(sys, [Ts,] design::Gain{.K}, …)`: the law of a gain from MATLAB®, a tuning tool or another design, with every option of the LQ design. K is sized from the plant, the delay states' and integrators' columns too, and checked stable on the law's model. `matlab::lqgreg(kest, K)` takes a bare K the same way |
 | `estim`, `reg` with placed gains      | `design::observer(sys, [Ts,] design::ObserverPoles{p, …}, …)` → `FixedGainObserver`: the filter placed on the model the options build (a disturbance model, a measured d, delays). Its error poles are eig((I − MC)A), of the current form it runs. A gain you hold is `design::observer(sys, [Ts,] design::ObserverGain{.M}, …)`, checked stable on that model. `design::ObserverPoles{…}` or `design::ObserverGain{.M}` in place of a `KalmanNoise` among `state_feedback`'s or `mpc`'s options gives a law's filter that gain, with `Poles` too for the regulator. `matlab::estim` / `reg` build the block from gains you hold |
 | `pidtune`, `pid`, `pidstd`, `c2d` of a pid | `design::pid(plant, Ts, design::LoopShape{.wc, .phase_margin})` → `PIDController`, the loop certified; gains you have: `design::pid(design::Parallel{…}, Ts)` or `design::Standard{…}`; `matlab::pidtune` / `pid` / `pidstd` return continuous `PIDGains`, `matlab::c2d(gains, Ts)` deploys them |
-| SIMC, AMIGO, IMC, relay autotune, pole placement for a PI | One call, the rule positional after `Ts`: `design::pid(design::FOPDT{.K, .L, .tau}, Ts, design::SIMC{.tau_c})` or `design::AMIGO{}`; a relay test's `design::Ultimate{.Ku, .Tu}` with `design::LoopShape{.phase_margin}` (or `AMIGO` with `.K`); a first- or second-order plant with `design::PolePlacement{.omega, .zeta, .omega_i}`, or `design::Poles{…}` exact at Ts on a first-order one. The options set the rest: `InputLimits`, `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}`, `AntiWindup{.tracking_time, .limits}` |
+| SIMC, AMIGO, IMC, relay autotune, pole placement for a PI | One call, the rule positional after `Ts`: `design::pid(design::FOPDT{.K, .L, .tau}, Ts, design::SIMC{.tau_c})` or `design::AMIGO{}`; a relay test's `design::Ultimate{.Ku, .Tu}` with `design::LoopShape{.phase_margin}` (or `AMIGO` with `.K`); a first- or second-order plant with `design::PolePlacement{.omega, .zeta, .omega_i}`, or `design::Poles{…}` exact at Ts on a first-order one. The options set the rest: `ActuatorLimits`, `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}`, `AntiWindup{.tracking_time, .limits}` |
 | `kalman`, `lqe`, `dlqe`, `kalmd`      | `design::kalman`, `design::observer` with a noise under its searchable name → `FixedGainObserver` (fixed gain on the law) or `KalmanFilter` (P each tick). The noise is `design::KalmanNoise{.Q, .R}`, both required, and on a continuous plant the two are different kinds of number, a density and a variance (the continuous-discrete filter: [why](architecture.md#noise)): `.Q` is a density that the design integrates over the period (Van Loan; `design::discretize_process_noise` is that step on its own), and `.R` is each reading's variance, not a density and never scaled by Ts (`damp::reading_variance(asd, B)` from a datasheet's noise density and the sensor filter's noise bandwidth). `matlab::kalmd` keeps MATLAB®'s Rn/Ts |
 | `estim` with an offset model, `setEstimator` | A disturbance model among `design::kalman`'s, `state_feedback`'s or `mpc`'s options (`InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`): an unmeasured input or offset, estimated as a random-walk state. Its `.walk` is the walk's covariance, which a Kalman filter reads: on a continuous plant a density in (units of d)²/s, so d drifts σ = √(q·τ) in τ seconds |
 | observer, FixedGainObserver                  | `FixedGainObserver{design::observer(plant, Ts, spec, …)}`, one call whatever the gain, its spec spelled: a noise `design::KalmanNoise{.Q, .R}` (the Kalman gain), error poles `design::ObserverPoles{p, …}` (placed) or `design::ObserverGain{.M}` (given). An encoder read slower than the tick: [An encoder at a fraction of the tick rate](#an-encoder-at-a-fraction-of-the-tick-rate) |
 | ESO, ADRC                             | `design::eso` → `ESO` (observer only); `design::adrc` → `ADRCController` (ESO + PD)                              |
-| anti-windup, sat, `umax`              | An `InputLimits` among the design's options, on every law: the law clamps to it and holds its memory against that clamp, with nothing else to set. `back_calculate(u_sat)` after a clamp downstream of the law. See [Limits and anti-windup](#limits-and-anti-windup) |
+| anti-windup, sat, `umax`              | An `ActuatorLimits` among the design's options, on every law: the law clamps to it and holds its memory against that clamp, with nothing else to set. `back_calculate(u_sat)` after a clamp downstream of the law. See [Limits and anti-windup](#limits-and-anti-windup) |
 | bumpless transfer, manual mode, takeover | `law.track(u, …)` in place of `law.step(…)` on every LQ law and MPC while another source drives the plant, then `step` hands over from u; `design::Handover{.fade_time}` among `state_feedback`'s options for a law with nothing to preload. See [Bumpless handover](#bumpless-transfer) |
 | `mpcmove`, constraints                | `design::mpc` → `MPC`, on the state or through a filter with a `KalmanNoise` (or `ObserverPoles`, the filter placed, or `ObserverGain`, its gain given); with a disturbance model too it holds r without offset. `MPC.step(r, m)` with a `TrackedOutputs{}` (every output) or a list; with neither a regulator, as `lqr` and `lqg`: `MPC.step(m)`, no r |
-| `ManipulatedVariables` Min/Max, RateMin/RateMax | Min/Max → `design::InputLimits{.lower = {…}, .upper = {…}}`; RateMin/RateMax → `design::InputRateLimits{.lower = {…}, .upper = {…}}`, per second: MATLAB®'s per-sample RateMax divided by Ts. Among `mpc`'s options, hard rows on u and on Δu (the rate times Ts), the Δu rows only with an `InputRateLimits`; among `state_feedback`'s, a clamp on the command and on its move about the input applied last tick. Left out, unbounded |
+| `ManipulatedVariables` Min/Max, RateMin/RateMax | Min/Max → `design::ActuatorLimits{.lower = {…}, .upper = {…}}`; RateMin/RateMax → `design::ActuatorRateLimits{.lower = {…}, .upper = {…}}`, per second: MATLAB®'s per-sample RateMax divided by Ts. Among `mpc`'s options, hard rows on u and on Δu (the rate times Ts), the Δu rows only with an `ActuatorRateLimits`; among `state_feedback`'s, a clamp on the command and on its move about the input applied last tick. Left out, unbounded |
 | `OutputVariables` Min/Max, MinECR/MaxECR | `design::OutputLimits{.outputs = {i, …}, .lower = {…}, .upper = {…}}` among `mpc`'s options, the plant's outputs: rows for the ones it lists alone, soft by default (`.lower_ecr`, `.upper_ecr`; 0 is hard) |
 | `Weights.OV`, a reference on some outputs | `MPCCost::Qy` on every output of the plant. r is on the outputs the target holds: a `TrackedOutputs{i, …}` among `mpc`'s options, or with a disturbance model its `.outputs`. The others are weighed toward that steady state's values. `TrackedOutputs{}` holds every output, and with neither the MPC is a regulator with no r. At most one output per input: with more references than inputs, MATLAB® settles at a weighted least-squares compromise that holds none of them. Damp asks which outputs r holds, so a plant with more outputs than inputs lists them; a longer list, or `TrackedOutputs{}`, does not compile |
 | `setterminal`, `Optimizer.MaxIterations` | The terminal cost is the default: the DARE of the MPC's own stage cost, `design::DareCost{}` spelled. `design::InvariantSet<NT_max>{.target_margin}` adds its terminal set, room for NT_max rows; `design::TerminalCost{.Qy = …}` opts out to MATLAB®'s default before `setterminal`, the last step weighed (`TerminalCost{}`: by `Qy`) and nothing past it. Every design certifies its unconstrained loop (`not_stabilizable` otherwise). `design::QPIterations{n}` |
@@ -249,7 +249,7 @@ Keep the plant as `StateSpace` (or `matlab::ss` / `tf`). Discretize with `discre
 `[K,S,e] = lqr(sys,Q,R)` is `design::state_feedback(sys, design::LQRCost{.Q, .R})` (DARE if discrete; CARE if continuous, with no option, a gain for analysis that no runtime runs). Sampled-data (`lqrd`), the law for a continuous plant, is `design::state_feedback(sys, Ts, design::LQRCost{.Q, .R})`.
 
 - Integral action is `design::state_feedback` with an `IntegralAction{.Q}`, its own cost on the integrators; it builds the augmented plant.
-- Actuator saturation on that law is an `InputLimits{.lower, .upper}` among its options, and a slew limit is an `InputRateLimits{.lower, .upper}`.
+- Actuator saturation on that law is an `ActuatorLimits{.lower, .upper}` among its options, and a slew limit is an `ActuatorRateLimits{.lower, .upper}`.
 - The law clamps to them and holds its integrators against them; a `tracking_time` in the `IntegralAction` unwinds them instead.
 - A clamp downstream of the law is reported with `back_calculate`.
 - The same options bound an MPC's u and Δu, there over a horizon, with its output and state limits.
@@ -268,7 +268,7 @@ auto u = law.step(r, x);           // or update / control / back_calculate / pre
 write_pwm(u[0]);
 ```
 
-PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `FOPDT`, a relay test's `Ultimate` or a continuous plant, the rule `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles{…}`; gains you have are `design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`. The limits are an option of the call, `design::InputLimits{.lower = {-12.0}, .upper = {12.0}}`, not extra ISR code, unless a downstream stage clamps — then `back_calculate`. The output limit is all the anti-windup a PID needs: the integral holds against it, or unwinds over an `AntiWindup{.tracking_time}`. On a `::Tunable` or `::Dense` law, gains and limits change at run time, get-modify-set, between ticks ([Who owns a law](#who-owns-a-law)): `auto g = pid.gains(); g.Kp = 2.5f; if (!pid.set_gains(g)) { … }`.
+PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `FOPDT`, a relay test's `Ultimate` or a continuous plant, the rule `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles{…}`; gains you have are `design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`. The limits are an option of the call, `design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}`, not extra ISR code, unless a downstream stage clamps — then `back_calculate`. The output limit is all the anti-windup a PID needs: the integral holds against it, or unwinds over an `AntiWindup{.tracking_time}`. On a `::Tunable` or `::Dense` law, gains and limits change at run time, get-modify-set, between ticks ([Who owns a law](#who-owns-a-law)): `auto g = pid.gains(); g.Kp = 2.5f; if (!pid.set_gains(g)) { … }`.
 
 ## Coming from Python Control / SciPy
 
@@ -295,7 +295,7 @@ PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `
 | Fuse one reading with its rate               | `design::complementary({.tau})` → `ComplementaryFilter<T, T>`, `step(measurement, rate, dt)` | [`tests/test_simple_filters.cpp`](../tests/test_simple_filters.cpp)                                  |
 | Identify parameters online                   | `design::rls<NP>({.memory = τ, .p0}, Ts, …)` → `RLS`, the memory in seconds, a `ParameterLimits` box and an `InitialEstimate` among its options; `design::state_variable_filter(ω, Ts)` → `StateVariableFilter`; a first-order plant's K and τ with `design::first_order_plant_estimator` → `FirstOrderPlantEstimator`; drift of its residual with `design::parameter_drift_monitor({.fast_time, .slow_time}, Ts)` → `ParameterDriftMonitor`; a test signal with `design::prbs({.amplitude, .lfsr_order, .clock_period_s}, Ts)` → `PRBS` | [`examples/estimation/fo_plant_inertia/`](../examples/estimation/fo_plant_inertia/) |
 | A SISO loop with ADRC (ESO + PD)             | `design::adrc` → `ADRCController`                                 | [`examples/control/adrc/`](../examples/control/adrc/)                                                 |
-| Enforce input or output limits               | `InputLimits` among any law's design options (it clamps, and its memory holds against the clamp); `design::mpc` with `OutputLimits` / `StateLimits` for outputs and states; `back_calculate` after a clamp outside the law | [`examples/control/heater_mpc/`](../examples/control/heater_mpc/), [`heater_lqg/`](../examples/control/heater_lqg/) |
+| Enforce input or output limits               | `ActuatorLimits` among any law's design options (it clamps, and its memory holds against the clamp); `design::mpc` with `OutputLimits` / `StateLimits` for outputs and states; `back_calculate` after a clamp outside the law | [`examples/control/heater_mpc/`](../examples/control/heater_mpc/), [`heater_lqg/`](../examples/control/heater_lqg/) |
 | A SISO loop with a PID                       | `design::pid(model, Ts, rule)` → `PIDController`                  | [`examples/control/pid/`](../examples/control/pid/)                                                   |
 | A nonlinear plant                            | `Dynamics` / `Measurement`, `design::linearize` (at the origin, or at an `OperatingPoint{.x, .u}`), `design::trim` for the point where it rests, EKF/UKF. The linearization is the design's plant, and a point that is not at rest is refused (`not_at_rest`, `LinearizationResult::drift`) | [`examples/control/cart_pole/`](../examples/control/cart_pole/) SIL; [`pendulum/`](../examples/control/pendulum/) trims and linearizes again at start-up |
 | Frequency response, Bode, margins            | `workbench.hpp`: `analysis::loop_response`, `analysis::disk_margin` on the loop closed from a design's `to_ss()` | [`examples/control/workflow_end_to_end/`](../examples/control/workflow_end_to_end/)                   |
@@ -373,39 +373,39 @@ What each runtime measures, the references and limits it takes, and what it does
 
 | Runtime | Measures | References | Limits | Clamp after the law |
 |---|---|---|---|---|
-| `LQR` | state x: `update(x)` | none (regulator); `x_ref`/`u_ref`; `r` on tracked outputs (`TrackedOutputs`); measured disturbance `d` | `input`, `input_rate`, `demand` | `back_calculate`; `predict` shifts the `InputDelay`'s delay states |
-| `LQG` | y, through a filter: `update(y)` | none (regulator); `x_ref`/`u_ref`; `r` on tracked outputs (`TrackedOutputs`); measured disturbance `d` | `input`, `input_rate`, `demand` | `back_calculate`; the filter runs on the applied input |
-| `LQI` | state x: `update(x)` | `r` on the integrated outputs, plus optional `x_ref`/`u_ref`; measured disturbance `d` | `input`, `input_rate`, `integral`, `demand` | ξ holds against the input and move clamps by itself, or unwinds over `tracking_time`; `back_calculate` |
-| `LQGI` | y, through a filter: `update(y)` | `r` on the integrated outputs, plus optional `x_ref`/`u_ref`; measured disturbance `d` | `input`, `input_rate`, `integral`, `demand` | ξ holds against the input and move clamps by itself, or unwinds over `tracking_time`; `back_calculate`; the filter runs on the applied input |
-| `LQG` with a disturbance model | y, through a filter on [x; d]: `update(y)` | `r` on the controlled outputs, plus optional `x_ref`/`u_ref`; measured disturbance `d` | `input`, `input_rate`, `demand`, `disturbance` | `back_calculate`; the filter runs on the applied input |
-| `MPC` | state x: `update(x)`; or y, through a filter, Kalman with a `KalmanNoise`, placed at `ObserverPoles` or given an `ObserverGain`: `update(y)` | `r` held or previewed, on the outputs the target holds (`TrackedOutputs`, else every output), plus optional `x_ref`/`u_ref`; measured disturbance `d`; input target | `input`, `input_rate`, `output`, `state` | `back_calculate`; `last_status()`; a filter runs on the applied input |
-| `MPC` with a disturbance model | y, through a filter on [x; d]: `update(y)` | `r` held or previewed, on the outputs the disturbance model lists (else every output), plus optional `x_ref`/`u_ref`; measured disturbance `d`; input target | `input`, `input_rate`, `output`, `state`, `disturbance` | `back_calculate`; `last_status()`; the filter runs on the applied input |
+| `LQR` | state x: `update(x)` | none (regulator); `x_ref`/`u_ref`; `r` on tracked outputs (`TrackedOutputs`); measured disturbance `d` | `actuator`, `actuator_rate`, `demand` | `back_calculate`; `predict` shifts the `InputDelay`'s delay states |
+| `LQG` | y, through a filter: `update(y)` | none (regulator); `x_ref`/`u_ref`; `r` on tracked outputs (`TrackedOutputs`); measured disturbance `d` | `actuator`, `actuator_rate`, `demand` | `back_calculate`; the filter runs on the applied input |
+| `LQI` | state x: `update(x)` | `r` on the integrated outputs, plus optional `x_ref`/`u_ref`; measured disturbance `d` | `actuator`, `actuator_rate`, `integral`, `demand` | ξ holds against the input and move clamps by itself, or unwinds over `tracking_time`; `back_calculate` |
+| `LQGI` | y, through a filter: `update(y)` | `r` on the integrated outputs, plus optional `x_ref`/`u_ref`; measured disturbance `d` | `actuator`, `actuator_rate`, `integral`, `demand` | ξ holds against the input and move clamps by itself, or unwinds over `tracking_time`; `back_calculate`; the filter runs on the applied input |
+| `LQG` with a disturbance model | y, through a filter on [x; d]: `update(y)` | `r` on the controlled outputs, plus optional `x_ref`/`u_ref`; measured disturbance `d` | `actuator`, `actuator_rate`, `demand`, `disturbance` | `back_calculate`; the filter runs on the applied input |
+| `MPC` | state x: `update(x)`; or y, through a filter, Kalman with a `KalmanNoise`, placed at `ObserverPoles` or given an `ObserverGain`: `update(y)` | `r` held or previewed, on the outputs the target holds (`TrackedOutputs`, else every output), plus optional `x_ref`/`u_ref`; measured disturbance `d`; input target | `actuator`, `actuator_rate`, `output`, `state` | `back_calculate`; `last_status()`; a filter runs on the applied input |
+| `MPC` with a disturbance model | y, through a filter on [x; d]: `update(y)` | `r` held or previewed, on the outputs the disturbance model lists (else every output), plus optional `x_ref`/`u_ref`; measured disturbance `d`; input target | `actuator`, `actuator_rate`, `output`, `state`, `disturbance` | `back_calculate`; `last_status()`; the filter runs on the applied input |
 
 - Every law in this table reads its run-time limits with `limits()` and sets them with `set_limits()`, the fields its Limits column lists.
-- An LQ law's are a `StateFeedbackLimits` (`input`, `input_rate`, `integral`, `demand`, `disturbance`), and an MPC's an `MPCLimits` (`input`, `input_rate`, `output`, `state`, `disturbance`).
-- A field the law does not have is empty: `input_rate` without an `InputRateLimits`, `integral` without integrators, `disturbance` without a disturbance model.
+- An LQ law's are a `StateFeedbackLimits` (`actuator`, `actuator_rate`, `integral`, `demand`, `disturbance`), and an MPC's an `MPCLimits` (`actuator`, `actuator_rate`, `output`, `state`, `disturbance`).
+- A field the law does not have is empty: `actuator_rate` without an `ActuatorRateLimits`, `integral` without integrators, `disturbance` without a disturbance model.
 - A design's result holds the limits its law starts with in the same struct, `res.limits`.
 - At run time: `auto lim = mpc.limits(); lim.output.upper(0) = v_max; mpc.set_limits(lim);`.
 - On `MPC`, the QP weighs every output of the plant.
 - `output` and `state` bound the outputs an `OutputLimits` option lists and the states a `StateLimits` lists, soft by default.
 - The terminal ingredient (the DARE cost by default, an `InvariantSet` or a `TerminalCost`) is part of the design.
-- With an `InvariantSet`, `set_limits()` refuses a change of `input`, `input_rate` or `output`, which the set was built for.
+- With an `InvariantSet`, `set_limits()` refuses a change of `actuator`, `actuator_rate` or `output`, which the set was built for.
 
 ### SISO laws
 
 | Runtime | Tick | Reference | Limits | Clamp after the law |
 |---|---|---|---|---|
-| `PIDController` (PID), `PIController` | `step(r, y)` at the design's Ts, or `step(r, y, dt)` at a measured period | `r`, with setpoint weights `b`, `c` | `input`, `input_rate`, `integral` | I holds (`tracking_time` = 0) or unwinds over `tracking_time`; `back_calculate`; `track(u, r, y)` |
-| `PDController` | `step(r, y)` or `step(r, y, dt)` | `r`, with setpoint weights `b`, `c` | `input`, `input_rate` | `back_calculate` (the next move's base alone); `track(u, r, y)` |
-| `PController` | `step(r, y)` or `step(r, y, dt)` | `r`, with setpoint weight `b` | `input`, `input_rate` | `back_calculate` (the next move's base alone); `track(u, r, y)` |
-| `LeadLagController` (a lead or a lag), `LeadLagController<T, 2>` (`lead_lag`'s lead, then lag) | `step(e)` or `step(r, y)` | error | `input`, `input_rate` | the last section's recursion runs on the clamped output; `back_calculate`; `track(u, r, y)`, `track(u, e)` |
-| `PRController` (one resonance), `PRController<T, NH>` (a bank: `Harmonics{1, 5, 7}`) | `step(e)` or `step(r, y)` | error | `input`, `input_rate`, `resonant` | resonant terms hold (`tracking_time` = 0), in the order listed, or unwind over `AntiWindup{.tracking_time}`, their sum within `AntiWindup{.limits}`; `back_calculate`; `track(u, r, y)`, `track(u, e)`; `set_frequency` |
+| `PIDController` (PID), `PIController` | `step(r, y)` at the design's Ts, or `step(r, y, dt)` at a measured period | `r`, with setpoint weights `b`, `c` | `actuator`, `actuator_rate`, `integral` | I holds (`tracking_time` = 0) or unwinds over `tracking_time`; `back_calculate`; `track(u, r, y)` |
+| `PDController` | `step(r, y)` or `step(r, y, dt)` | `r`, with setpoint weights `b`, `c` | `actuator`, `actuator_rate` | `back_calculate` (the next move's base alone); `track(u, r, y)` |
+| `PController` | `step(r, y)` or `step(r, y, dt)` | `r`, with setpoint weight `b` | `actuator`, `actuator_rate` | `back_calculate` (the next move's base alone); `track(u, r, y)` |
+| `LeadLagController` (a lead or a lag), `LeadLagController<T, 2>` (`lead_lag`'s lead, then lag) | `step(e)` or `step(r, y)` | error | `actuator`, `actuator_rate` | the last section's recursion runs on the clamped output; `back_calculate`; `track(u, r, y)`, `track(u, e)` |
+| `PRController` (one resonance), `PRController<T, NH>` (a bank: `Harmonics{1, 5, 7}`) | `step(e)` or `step(r, y)` | error | `actuator`, `actuator_rate`, `resonant` | resonant terms hold (`tracking_time` = 0), in the order listed, or unwind over `AntiWindup{.tracking_time}`, their sum within `AntiWindup{.limits}`; `back_calculate`; `track(u, r, y)`, `track(u, e)`; `set_frequency` |
 | `RepetitiveController` | `step(e)` | error | none (an add-on: the clamp is on the sum) | `back_calculate`; `track(u, e)` |
 | `SmithPredictor` | `step(r, y)` | `r` | the primary law's: `limits()` and `set_limits()` forward to it | `back_calculate` (the models and the primary law); `track(u, r, y)` |
-| `ADRCController` | `step(r, y)` | `r` | `input`, `input_rate` | the observer runs on the clamped command; `back_calculate`; `track(u, r, y)` runs the observer on u |
-| `SMCController` | `step(r, y)` | `r` | `input`, `input_rate` (output also within ±k/b₀) | `back_calculate` (the next move's base alone); `track(u, r, y)` |
-| `STSMCController` | `step(r, y)` or `step_sliding(s)` | `r`, or the sliding variable s | `input`, `input_rate` | v holds against the clamp; `back_calculate`; `track(u, r, y)`, `track_sliding(u, s)` |
-| `ExtremumSeekingController` | `step(J, valid)` | none | `input` (û + dither), `operating_point` (û) | `back_calculate`; `track(u)` starts û from u |
+| `ADRCController` | `step(r, y)` | `r` | `actuator`, `actuator_rate` | the observer runs on the clamped command; `back_calculate`; `track(u, r, y)` runs the observer on u |
+| `SMCController` | `step(r, y)` | `r` | `actuator`, `actuator_rate` (output also within ±k/b₀) | `back_calculate` (the next move's base alone); `track(u, r, y)` |
+| `STSMCController` | `step(r, y)` or `step_sliding(s)` | `r`, or the sliding variable s | `actuator`, `actuator_rate` | v holds against the clamp; `back_calculate`; `track(u, r, y)`, `track_sliding(u, s)` |
+| `ExtremumSeekingController` | `step(J, valid)` | none | `actuator` (û + dither), `operating_point` (û) | `back_calculate`; `track(u)` starts û from u |
 
 The PID laws:
 
@@ -416,19 +416,19 @@ The PID laws:
 - `::Tunable` holds them as members, and its `set_gains` refuses a gain that needs a term the design left out.
 - `::Dense` is the full PID.
 - A PID law reads its run-time limits with `limits()` and sets them with `set_limits()`, as the LQ laws and the MPCs do.
-- Its limits are a `design::PIDLimits` (`input`, `input_rate`, `integral`), which `design::pid`'s `InputLimits`, `InputRateLimits` and `AntiWindup{.limits}` give the law to start with.
+- Its limits are a `design::PIDLimits` (`actuator`, `actuator_rate`, `integral`), which `design::pid`'s `ActuatorLimits`, `ActuatorRateLimits` and `AntiWindup{.limits}` give the law to start with.
 - It reads its gains with `gains()` and sets them with `set_gains()`: the continuous `design::PIDGains` (`Kp`, `Ki`, `Kd`, `Tf`, `b`, `c`, `tracking_time`).
 - Both setters refuse a value that is not finite or not in range, and change nothing.
 - The integral is the I term, in u's units, so a new `Ki` does not bump the command.
 
 The other SISO laws:
 
-- `PRController` and `LeadLagController` read and set their limits the same way: a `design::PRLimits` or a `design::LeadLagLimits` (`input`, `input_rate`, and a PR's `resonant`, its resonant terms' sum, from `AntiWindup{.limits}`).
-- An `InputLimits` and an `InputRateLimits` among their designs' options give them their limits to start with.
+- `PRController` and `LeadLagController` read and set their limits the same way: a `design::PRLimits` or a `design::LeadLagLimits` (`actuator`, `actuator_rate`, and a PR's `resonant`, its resonant terms' sum, from `AntiWindup{.limits}`).
+- An `ActuatorLimits` and an `ActuatorRateLimits` among their designs' options give them their limits to start with.
 - They read and set their gains with `gains()` and `set_gains()`: a `design::PRGains`, or each section's `design::LeadLagGains`.
 - A `PRGains` carries the `tracking_time` of `design::pr`'s `AntiWindup`, as a `PIDGains` carries `design::pid`'s.
 - A PR law sets its ω₀ alone with `set_frequency()`.
-- SMC, STSMC, ADRC and ESC read and set their limits the same way: SMC's, STSMC's and ADRC's `input` and `input_rate`, and ESC's `input` and `operating_point`, û's.
+- SMC, STSMC, ADRC and ESC read and set their limits the same way: SMC's, STSMC's and ADRC's `actuator` and `actuator_rate`, and ESC's `actuator` and `operating_point`, û's.
 - ESC takes no move limit, which would clip its dither.
 - SMC, STSMC and ADRC read and set their gains too.
 - A Smith predictor's limits are its primary's, and a `Cascade`'s are its inner law's.
@@ -437,8 +437,8 @@ The other SISO laws:
 
 | Runtime | Tick | Limits | Clamp after the law |
 |---|---|---|---|
-| `Cascade` | `step(r, y_outer, y_inner)` | the inner law's (`limits()`, `set_limits()`); the outer law's are its own | `back_calculate`; the outer law holds while the inner command is clamped (its `limits().input`); `track(u, r, y_outer, y_inner)` |
-| `SwitchedController` | `set_mode`, `step(r, y)`, `inject(u)` | `input`: the active law's, and `set_limits()` sets it on every law | `back_calculate` goes to the active law; a law switched in tracks the last applied command, and its first step returns it where the law has the memory to (a PID's integral, a super-twisting law's v); `track(u, r, y)` |
+| `Cascade` | `step(r, y_outer, y_inner)` | the inner law's (`limits()`, `set_limits()`); the outer law's are its own | `back_calculate`; the outer law holds while the inner command is clamped (its `limits().actuator`); `track(u, r, y_outer, y_inner)` |
+| `SwitchedController` | `set_mode`, `step(r, y)`, `inject(u)` | `actuator`: the active law's, and `set_limits()` sets it on every law | `back_calculate` goes to the active law; a law switched in tracks the last applied command, and its first step returns it where the law has the memory to (a PID's integral, a super-twisting law's v); `track(u, r, y)` |
 | `ActionGovernor` | `filter(u_des)` | A·u ≤ b (box, affine or CBF rows); `set_limits(b)` each tick | if the projection fails it sends the last safe u |
 
 ## Limits and anti-windup
@@ -446,21 +446,21 @@ The other SISO laws:
 One contract for every law:
 
 - **The output limit** is a `Bounds` (`{.lower = -12.0, .upper = 12.0}`), unbounded by default.
-  - It is an `InputLimits{.lower = {-12.0}, .upper = {12.0}}` among the design's options, on every law.
+  - It is an `ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}` among the design's options, on every law.
   - A limit that is not a box (an end not finite, or lower above upper) is refused.
-  - A rail that moves is set per tick: every law reads its run-time limits with `limits()` and sets them with `set_limits(lim)` (`auto l = law.limits(); l.input = {…}; law.set_limits(l);`).
+  - A rail that moves is set per tick: every law reads its run-time limits with `limits()` and sets them with `set_limits(lim)` (`auto l = law.limits(); l.actuator = {…}; law.set_limits(l);`).
   - `set_limits` refuses a limit that is not a box, and changes nothing.
-  - An experiment takes it the same way: `design::relay_test`'s `InputLimits`, which `RelayAutotuner::limits()`/`set_limits()` read and move.
-  - So does a PLL's loop filter: `design::pll`'s `InputLimits` bounds the frequency offset (±f_nom/2 without one), which `pll.loop_filter.limits()`/`set_limits()` read and move.
+  - An experiment takes it the same way: `design::relay_test`'s `ActuatorLimits`, which `RelayAutotuner::limits()`/`set_limits()` read and move.
+  - So does a PLL's loop filter: `design::pll`'s `ActuatorLimits` bounds the frequency offset (±f_nom/2 without one), which `pll.loop_filter.limits()`/`set_limits()` read and move.
 - **The tick returns a command inside its limits**, and the law's memory holds against that clamp with nothing else to set.
   - An integral does not run on behind it.
   - An observer or internal model takes the clamped command as the input applied.
 - **`back_calculate(u_sat, u_ff = {})`** reports a clamp after the law: `u_sat` is what the plant received, `u_ff` what was added to the law's command before the clamp. The law's memory holds against it the same way.
-- **The move limit** is an `InputRateLimits{.lower = {-20.0}, .upper = {20.0}}`, a rate in u's units per second, on an LQ law, an MPC and every SISO law but the ESC.
+- **The move limit** is an `ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}`, a rate in u's units per second, on an LQ law, an MPC and every SISO law but the ESC.
   - The move from the input applied last tick is clamped to the rate times the tick's period: 0.2 a tick at Ts = 0.01.
   - The input applied last tick is the last command, `u_sat − u_ff` after a `back_calculate`, or the `u` of a `track`, and 0 after construction and `reset()`.
   - The command is then clamped into the output limit, which wins where the two do not meet.
-  - It is `limits().input_rate`, read and set per second.
+  - It is `limits().actuator_rate`, read and set per second.
   - The memory holds against it as against the output limit.
   - A PID's measured `step(r, y, dt)` takes it times that dt.
 - **A limit the design leaves out costs nothing** on a `constexpr` design's `Law<kRes, T>` and its `::Tunable`: no clamp in the tick and no RAM.
@@ -473,21 +473,21 @@ One contract for every law:
 
 | Law | Output limit | What holds against the clamp |
 | --- | --- | --- |
-| `PIDController`, `PIController` | An `InputLimits` and an `InputRateLimits` among `design::pid`'s options; at run time `set_limits()` | The integral: it gives back what the tick added, up to what the clamp cut off. With an `AntiWindup{.tracking_time}` it unwinds by back-calculation instead |
-| `LQR`, `LQI`, `LQG`, `LQGI` | An `InputLimits` and an `InputRateLimits`, `limits` in the `IntegralAction` and a `DemandLimit`; at run time `set_limits()` | The integrators: they take only the part of their step that leaves the command on the clamp (conditional integration), or with a `tracking_time` in the `IntegralAction` unwind by back-calculation; the filter and the delay states move on the clamped command; with a disturbance model, d̂ stays in `limits().disturbance` |
-| `MPC` | An `InputLimits`, an `InputRateLimits`, an `OutputLimits` and a `StateLimits`; at run time `set_limits()` | By construction: the limits are constraints of the QP; with a disturbance model, d̂ stays in `limits().disturbance` |
-| `ADRCController` | An `InputLimits` and an `InputRateLimits` among `design::adrc`'s options; at run time `set_limits()` | The ESO runs on the clamped command |
-| `STSMCController` | An `InputLimits` and an `InputRateLimits` among `design::stsmc`'s options; at run time `set_limits()` | The integral state |
-| `LeadLagController` | An `InputLimits` and an `InputRateLimits` among the design's options; at run time `set_limits()` | The last section's recursion runs on the clamped output |
-| `PRController` | An `InputLimits` and an `InputRateLimits` among `design::pr`'s options; at run time `set_limits()` | The resonant terms give back what the tick added (`tracking_time` = 0), in the order listed and never more in all than the clamp cut, or unwind over an `AntiWindup{.tracking_time}` |
-| `SMCController` | An `InputLimits` and an `InputRateLimits` among `design::smc`'s options; at run time `set_limits()` | Nothing to hold: it keeps only the last error |
-| `ExtremumSeekingController` | An `InputLimits` among `design::esc`'s options, on û + dither and on û, and an `OperatingPointLimits` on û alone; at run time `set_limits()`. No `InputRateLimits`: it would clip the dither | The operating point stays inside, and follows a clamp reported to it |
+| `PIDController`, `PIController` | An `ActuatorLimits` and an `ActuatorRateLimits` among `design::pid`'s options; at run time `set_limits()` | The integral: it gives back what the tick added, up to what the clamp cut off. With an `AntiWindup{.tracking_time}` it unwinds by back-calculation instead |
+| `LQR`, `LQI`, `LQG`, `LQGI` | An `ActuatorLimits` and an `ActuatorRateLimits`, `limits` in the `IntegralAction` and a `DemandLimit`; at run time `set_limits()` | The integrators: they take only the part of their step that leaves the command on the clamp (conditional integration), or with a `tracking_time` in the `IntegralAction` unwind by back-calculation; the filter and the delay states move on the clamped command; with a disturbance model, d̂ stays in `limits().disturbance` |
+| `MPC` | An `ActuatorLimits`, an `ActuatorRateLimits`, an `OutputLimits` and a `StateLimits`; at run time `set_limits()` | By construction: the limits are constraints of the QP; with a disturbance model, d̂ stays in `limits().disturbance` |
+| `ADRCController` | An `ActuatorLimits` and an `ActuatorRateLimits` among `design::adrc`'s options; at run time `set_limits()` | The ESO runs on the clamped command |
+| `STSMCController` | An `ActuatorLimits` and an `ActuatorRateLimits` among `design::stsmc`'s options; at run time `set_limits()` | The integral state |
+| `LeadLagController` | An `ActuatorLimits` and an `ActuatorRateLimits` among the design's options; at run time `set_limits()` | The last section's recursion runs on the clamped output |
+| `PRController` | An `ActuatorLimits` and an `ActuatorRateLimits` among `design::pr`'s options; at run time `set_limits()` | The resonant terms give back what the tick added (`tracking_time` = 0), in the order listed and never more in all than the clamp cut, or unwind over an `AntiWindup{.tracking_time}` |
+| `SMCController` | An `ActuatorLimits` and an `ActuatorRateLimits` among `design::smc`'s options; at run time `set_limits()` | Nothing to hold: it keeps only the last error |
+| `ExtremumSeekingController` | An `ActuatorLimits` among `design::esc`'s options, on û + dither and on û, and an `OperatingPointLimits` on û alone; at run time `set_limits()`. No `ActuatorRateLimits`: it would clip the dither | The operating point stays inside, and follows a clamp reported to it |
 | `SmithPredictor` | its primary's: `limits()` and `set_limits()` forward to it | The primary's memory; the internal models run on the input reported |
 | `RepetitiveController` | none: it returns a correction | A sample the clamp cut off is not learned |
 | `ClassicalDOB` | none: it returns the corrected command | The estimate takes the input reported |
 | `Cascade` | the inner law's (`limits()`, `set_limits()`); the outer law's are its own | The outer law holds at the last command the inner loop could follow, while the inner command is on its output limit or its move limit |
 
-The integrators' limit bounds the integral a law stores, so its unit is that law's: the I term in output units on a PID (`PIDLimits::integral`), ξ ≈ ∫e·dt on the LQ laws (`IntegralAction::limits`, at run time `integral`). `disturbance` does the same for the d̂ of an LQG or an MPC with a disturbance model, in d's units, from a `DisturbanceLimits` among the design's options (a `constexpr` design's `Law` holds no box without one). A move limit, an `InputRateLimits`, is a rate per second on every law that takes one, as a `SlewLimiter`'s rates are: each runtime multiplies it by its period.
+The integrators' limit bounds the integral a law stores, so its unit is that law's: the I term in output units on a PID (`PIDLimits::integral`), ξ ≈ ∫e·dt on the LQ laws (`IntegralAction::limits`, at run time `integral`). `disturbance` does the same for the d̂ of an LQG or an MPC with a disturbance model, in d's units, from a `DisturbanceLimits` among the design's options (a `constexpr` design's `Law` holds no box without one). A move limit, an `ActuatorRateLimits`, is a rate per second on every law that takes one, as a `SlewLimiter`'s rates are: each runtime multiplies it by its period.
 
 A limit on a state or an output needs a prediction:
 
@@ -498,7 +498,7 @@ A limit on a state or an output needs a prediction:
 A `DemandLimit` among an LQ design's options is not one:
 
 - It bounds what the gain's outer terms ask of a state, read as a cascade inside one gain (the lean a balancing robot's position and integral ask for).
-- The integrators hold against it as against the input limits, or unwind with a `tracking_time`.
+- The integrators hold against it as against the actuator limits, or unwind with a `tracking_time`.
 - It is a heuristic on the gain: nothing certifies the loop while the clamp binds.
 - [demand_lim.md](demand_lim.md) derives it from first principles, with its limits and the published work nearest to it.
 
@@ -567,16 +567,16 @@ u = law.step(r, y);         // handover: the first command starts from u_applied
 | `LQI`, `LQGI` | ξ preloaded through (∂u/∂ξ)⁺, back-calculation's map: exact with as many integrators as inputs, the least-squares ξ with fewer, then clamped into the integrators' limits (`IntegralAction::limits`) |
 | `LQG`, `LQGI`, an `MPC` through a filter | the filter predicts with u, and the measured d: with a disturbance model the filter learns the load, so at a steady state the first command is u |
 | any law with an `InputDelay` | the delay states hold u |
-| any law with an `InputRateLimits` | the move's base is u: the first command moves at most the rate from u, on an LQ law, an MPC and a SISO law alike |
-| `MPC` | u_prev = u: `Rdu` and, with an `InputRateLimits`, the Δu box shape the first moves. No QP is solved while tracking, and the solver's warm start stays as the last solve left it |
-| `LQR`, `LQG` (with a disturbance model, away from a steady state) | nothing to preload: the first step is the law's own command. With `design::Handover{.fade_time}` among the design's options it is u, and the mismatch e = u − u_law decays by exp(−Ts/fade_time) each tick, within the input limits; the integrators take e as a feedforward |
-| `PIDController`, `PIController` | `track(u, r, y)` (or `track(u, r, y, dt)`): the integral preloaded so that `step(r, y)` at this r and y returns u clamped into the input limits, the setpoint weight b included, then clamped into the integral limits; the derivative memory follows the measurement |
+| any law with an `ActuatorRateLimits` | the move's base is u: the first command moves at most the rate from u, on an LQ law, an MPC and a SISO law alike |
+| `MPC` | u_prev = u: `Rdu` and, with an `ActuatorRateLimits`, the Δu box shape the first moves. No QP is solved while tracking, and the solver's warm start stays as the last solve left it |
+| `LQR`, `LQG` (with a disturbance model, away from a steady state) | nothing to preload: the first step is the law's own command. With `design::Handover{.fade_time}` among the design's options it is u, and the mismatch e = u − u_law decays by exp(−Ts/fade_time) each tick, within the actuator limits; the integrators take e as a feedforward |
+| `PIDController`, `PIController` | `track(u, r, y)` (or `track(u, r, y, dt)`): the integral preloaded so that `step(r, y)` at this r and y returns u clamped into the actuator limits, the setpoint weight b included, then clamped into the integral limits; the derivative memory follows the measurement |
 | `PDController`, `PController` | nothing to preload: the derivative memory follows the measurement, so the first step is the law's own command without a kick |
-| `LeadLagController` | `track(u, r, y)` or `track(u, e)`: the last section's memory preloaded so that `step` at this error returns u clamped into the input limits; the sections before it run on the error |
-| `PRController` | `track(u, r, y)` or `track(u, e)`: the resonators run on the error, then the first one's output is shifted so that the tracked tick's command is u clamped into the input limits, so the resonant memory is the applied input's history. A resonator holds no constant: a u at the resonance continues on the first step, a constant u comes back short by κ·u, κ ≈ (ω₀Ts)² |
+| `LeadLagController` | `track(u, r, y)` or `track(u, e)`: the last section's memory preloaded so that `step` at this error returns u clamped into the actuator limits; the sections before it run on the error |
+| `PRController` | `track(u, r, y)` or `track(u, e)`: the resonators run on the error, then the first one's output is shifted so that the tracked tick's command is u clamped into the actuator limits, so the resonant memory is the applied input's history. A resonator holds no constant: a u at the resonance continues on the first step, a constant u comes back short by κ·u, κ ≈ (ω₀Ts)² |
 | `RepetitiveController` | `track(u, e)`: the internal model held and kept in phase with the period, the error not learned |
 
-A u outside the input limits is one the law cannot emit: an LQ law hands over from u clamped into them, while the filter and the delay states take the u the plant received. `track` adds nothing to `step`, and a law without a `Handover` is the type and size it was. A law on the low-latency tick calls `predict()` once after the last `track`, as `step` does at its start.
+A u outside the actuator limits is one the law cannot emit: an LQ law hands over from u clamped into them, while the filter and the delay states take the u the plant received. `track` adds nothing to `step`, and a law without a `Handover` is the type and size it was. A law on the low-latency tick calls `predict()` once after the last `track`, as `step` does at its start.
 
 ## Tick
 

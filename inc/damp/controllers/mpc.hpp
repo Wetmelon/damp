@@ -48,8 +48,8 @@
  * active and refuses one that is not Schur stable (DesignStatus::not_stabilizable): the DARE
  * cost's own argument needs a free move at every step, NC = NP. Subject to box constraints on
  * @f$ u @f$ (hard, an
- * @ref damp::design::InputLimits "InputLimits"), on @f$ \Delta u @f$ (hard, an
- * @ref damp::design::InputRateLimits "InputRateLimits", a rate per second times T_s: the QP carries
+ * @ref damp::design::ActuatorLimits "ActuatorLimits"), on @f$ \Delta u @f$ (hard, an
+ * @ref damp::design::ActuatorRateLimits "ActuatorRateLimits", a rate per second times T_s: the QP carries
  * those rows only with one),
  * and on the outputs an @ref damp::design::OutputLimits "OutputLimits" lists (soft by default)
  * over the horizon.
@@ -89,7 +89,7 @@
  * Scaling. Per-channel scale factors are derived automatically from the
  * constraint ranges (max − min where both are finite, else 1) and applied
  * internally, so the QP conditioning does not depend on physical units. The
- * weights act on the scaled signals: Ru and RΔu on u divided by its InputLimits'
+ * weights act on the scaled signals: Ru and RΔu on u divided by its ActuatorLimits'
  * range, Qy on an output divided by its OutputLimits' range. Adding a limit, even
  * one that never binds, retunes the loop (#255). MATLAB®'s ScaleFactor defaults
  * to 1 and is never derived from the limits. Disturbances are not rescaled (unit scale).
@@ -157,8 +157,8 @@
  *     .C = {{1.0, 0.0}}, // the output the QP weights and r holds: the position
  *     .Ts = 0.1,
  * };
- * constexpr design::InputLimits     limits{.lower = {-0.5}, .upper = {0.5}};
- * constexpr design::InputRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
+ * constexpr design::ActuatorLimits     limits{.lower = {-0.5}, .upper = {0.5}};
+ * constexpr design::ActuatorRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
  * constexpr auto art = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}); // r on every output; left out, a regulator: step(x)
  * // The position kept under 1.02, hard (the DARE terminal cost is the default, as above):
  * constexpr auto capped = design::mpc<15, 15>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}});
@@ -170,7 +170,7 @@
  *
  * // From the position reading alone, offset-free under an unmeasured load at the input:
  * constexpr StateSpace<2, 1, 1, double, 2, 1> plant{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = 0.1};
- * constexpr auto of = design::mpc<15, 5>(plant, design::MPCCost{}, design::InputLimits{.lower = {-0.5}, .upper = {0.5}},
+ * constexpr auto of = design::mpc<15, 5>(plant, design::MPCCost{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}},
  *                                          design::KalmanNoise{.Q = Qn, .R = Rn}, design::InputDisturbance{.walk = Qd});
  * static constinit MPC offset_free{of.as<float>()};
  * // each tick: u = offset_free.step(ColVec<1, float>{r}, ColVec<1, float>{y});
@@ -184,9 +184,9 @@
 #include "damp/controllers/law.hpp"                  // IWYU pragma: export
 #include "damp/controllers/mpc_types.hpp"            // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp"           // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
-#include "damp/design/disturbance.hpp"  // IWYU pragma: export
-#include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/qp.hpp"                  // IWYU pragma: export
@@ -261,7 +261,7 @@ namespace design {
  * the deviation from it and the QP works in those deviations: its rows are the limits less the
  * point, and x − x_op, u_prev − u_op and r − y_op are formed inside the runtime. Everything the
  * law takes or reports is absolute, as on the LQ laws: the state or the readings, r and a Preview,
- * the command, the limits (InputLimits, OutputLimits and StateLimits, and limits() and
+ * the command, the limits (ActuatorLimits, OutputLimits and StateLimits, and limits() and
  * set_limits() at run time), the target, the input target and back_calculate. A planned
  * trajectory is a difference from the target with r, and absolute on a regulator. A regulator holds
  * the point itself, and a disturbance model estimates what the model about the point leaves. A
@@ -277,8 +277,8 @@ namespace design {
  * suggests.
  *
  * @code
- * constexpr design::InputLimits     limits{.lower = {-0.5}, .upper = {0.5}};
- * constexpr design::InputRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
+ * constexpr design::ActuatorLimits     limits{.lower = {-0.5}, .upper = {0.5}};
+ * constexpr design::ActuatorRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
  * constexpr auto art = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}); // sys discrete, Ts = 0.1
  * static constinit MPC controller{art.as<float>()}; // a failed design does not compile
  * // each tick: u = controller.step(ColVec<1, float>{r}, x); controller.back_calculate(u_applied);
@@ -292,11 +292,11 @@ namespace design {
  * @return The design, an @ref MPCResult, with the condensed QP, the filter, the target and the limits the law starts with; deploy it with `MPC law{res}`.
  *
  * @par Options
- * - `InputLimits`: hard rows on u over the control horizon, as MATLAB®'s are by default; left out,
+ * - `ActuatorLimits`: hard rows on u over the control horizon, as MATLAB®'s are by default; left out,
  *   u is unbounded.
- * - `InputRateLimits`: hard rows Δu ∈ [lower, upper]·Ts over the control horizon, so the plan is
+ * - `ActuatorRateLimits`: hard rows Δu ∈ [lower, upper]·Ts over the control horizon, so the plan is
  *   one a slew-limited actuator can make, and a clamp on the applied move; set_limits rewrites the
- *   rows the same way (MPCLimits::input_rate). u_prev is the held input.
+ *   rows the same way (MPCLimits::actuator_rate). u_prev is the held input.
  * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state from the
  *   measured outputs C and D (design::kalman's with the same options) and takes the outputs,
  *   update(y); with a disturbance model the filter estimates d too.
@@ -384,7 +384,7 @@ namespace design {
  *   no weight sees; a negative or non-finite ECR; a TrackedOutputs or disturbance-model index past
  *   the plant's outputs or listed twice, or a list of every output in another order than the
  *   plant's; and a noise or a .walk the filter's design refuses (design::kalman's).
- * - `invalid_parameter`: an InputLimits, InputRateLimits, OutputLimits, StateLimits or
+ * - `invalid_parameter`: an ActuatorLimits, ActuatorRateLimits, OutputLimits, StateLimits or
  *   DisturbanceLimits that is not a box (an end NaN or ±Inf, or a lower end above its upper one);
  *   an OutputLimits or StateLimits index past the plant's outputs or the model's states, or listed
  *   twice; QPIterations{0}; an InvariantSet margin outside (0, 1); with a TerminalCost, an input
@@ -748,7 +748,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * another source drives the plant, track(u, r, m) takes the place of step(r, m), and so in each of
  * its forms, the regulator's track(u, m) too, u the input applied first: a filter predicts with u,
  * so d̂ learns the load the other source holds against, and the next move plans from u_prev = u,
- * so Rdu and, with an InputRateLimits, the Δu box shape the moves away from it. No QP is solved
+ * so Rdu and, with an ActuatorRateLimits, the Δu box shape the moves away from it. No QP is solved
  * while tracking, and the solver's warm start is left as the last solve left it.
  *
  * @code
@@ -758,7 +758,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @endcode
  *
  * Spelled out, its default Solver is sized for a QP with the u rows alone (NC·NU + 1 decision
- * variables, 2·NC·NU + 1 rows): a design with an InputRateLimits, an OutputLimits, a StateLimits
+ * variables, 2·NC·NU + 1 rows): a design with an ActuatorRateLimits, an OutputLimits, a StateLimits
  * or an InvariantSet has more rows and needs its own, which `MPC law{res}` (and `Law<kRes, T>`)
  * deduces from the design (detail::mpc_default_solver).
  *

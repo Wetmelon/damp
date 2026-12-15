@@ -55,6 +55,7 @@
 #include "damp/estimation/relay_autotune.hpp"
 #include "damp/estimation/rls.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/state_variable_filter.hpp"
 #include "damp/estimation/ukf.hpp"
 #include "damp/filters/differentiator.hpp"
@@ -267,18 +268,18 @@ TEST_SUITE("NaN guards") {
         LeadLagController<T, 2>   ll{design::lead_lag<T>({.phase_max = static_cast<T>(0.5), .wc = T{10}, .dc_gain_boost = T{5}}, Ts)};
         const design::PRGains<T>  pr_gains = pr.gains();
         const auto                ll_gains = ll.gains();
-        const design::PRLimits<T> held{.input = {.lower = T{-1}, .upper = T{1}}};
+        const design::PRLimits<T> held{.actuator = {.lower = T{-1}, .upper = T{1}}};
         REQUIRE(pr.valid());
         REQUIRE(ll.valid());
         REQUIRE(pr.set_limits(held));
-        REQUIRE(ll.set_limits({.input = held.input}));
+        REQUIRE(ll.set_limits({.actuator = held.actuator}));
         for (const T bad : non_finite<T>()) {
-            CHECK_FALSE(pr.set_limits({.input = {.lower = bad, .upper = T{1}}}));
-            CHECK_FALSE(pr.set_limits({.input = {.lower = T{-1}, .upper = bad}}));
-            CHECK_FALSE(pr.set_limits({.input = held.input, .resonant = {.lower = bad, .upper = T{1}}}));
-            CHECK_FALSE(pr.set_limits({.input = held.input, .resonant = {.lower = T{-1}, .upper = bad}}));
-            CHECK_FALSE(ll.set_limits({.input = {.lower = bad, .upper = T{1}}}));
-            CHECK_FALSE(ll.set_limits({.input = {.lower = T{-1}, .upper = bad}}));
+            CHECK_FALSE(pr.set_limits({.actuator = {.lower = bad, .upper = T{1}}}));
+            CHECK_FALSE(pr.set_limits({.actuator = {.lower = T{-1}, .upper = bad}}));
+            CHECK_FALSE(pr.set_limits({.actuator = held.actuator, .resonant = {.lower = bad, .upper = T{1}}}));
+            CHECK_FALSE(pr.set_limits({.actuator = held.actuator, .resonant = {.lower = T{-1}, .upper = bad}}));
+            CHECK_FALSE(ll.set_limits({.actuator = {.lower = bad, .upper = T{1}}}));
+            CHECK_FALSE(ll.set_limits({.actuator = {.lower = T{-1}, .upper = bad}}));
             for (int field = 0; field < 5; ++field) { // Kp, Ki, w0, wc, tracking_time
                 auto g = pr_gains;
                 (field == 0 ? g.Kp : field == 1 ? g.Ki
@@ -296,8 +297,8 @@ TEST_SUITE("NaN guards") {
                 CHECK_FALSE(ll.set_gains(g));
             }
         }
-        CHECK(bits_of(pr.limits().input.lower(0)) == bits_of(T{-1}));
-        CHECK(bits_of(ll.limits().input.upper(0)) == bits_of(T{1}));
+        CHECK(bits_of(pr.limits().actuator.lower(0)) == bits_of(T{-1}));
+        CHECK(bits_of(ll.limits().actuator.upper(0)) == bits_of(T{1}));
         CHECK(bits_of(pr.gains().w0) == bits_of(pr_gains.w0));
         CHECK(bits_of(pr.gains().Ki) == bits_of(pr_gains.Ki));
         CHECK(bits_of(ll.gains()[1].p) == bits_of(ll_gains[1].p));
@@ -366,10 +367,10 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("SMC, STSMC, ADRC and ESC set_gains and set_limits refuse a bad value at run time and change nothing", T, float, double) {
         //! A gain or a limit that arrives at run time, from a tuning link or a config file.
         const T                      Ts = static_cast<T>(1e-3);
-        SMCController<T>             smc{design::smc({.lambda = T{10}, .k = T{5}, .b0 = T{1}, .phi = static_cast<T>(0.5)}, Ts, design::InputLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
-        STSMCController<T>           st{design::stsmc({.k1 = T{2}, .k2 = T{2}, .lambda = T{5}}, Ts, design::InputLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
-        ADRCController<2, T>         adrc{design::adrc<2>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, design::InputLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
-        ExtremumSeekingController<T> esc{design::esc({.dither_amplitude = static_cast<T>(0.05), .dither_omega = T{250}, .gain = T{60}}, Ts, design::InputLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
+        SMCController<T>             smc{design::smc({.lambda = T{10}, .k = T{5}, .b0 = T{1}, .phi = static_cast<T>(0.5)}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
+        STSMCController<T>           st{design::stsmc({.k1 = T{2}, .k2 = T{2}, .lambda = T{5}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
+        ADRCController<2, T>         adrc{design::adrc<2>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
+        ExtremumSeekingController<T> esc{design::esc({.dither_amplitude = static_cast<T>(0.05), .dither_omega = T{250}, .gain = T{60}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
         REQUIRE((smc.valid() && st.valid() && adrc.valid() && esc.valid()));
         for (int k = 0; k < 20; ++k) {
             const T y = static_cast<T>(0.01) * static_cast<T>(k);
@@ -395,8 +396,8 @@ TEST_SUITE("NaN guards") {
                 && bits_of(c.wc) == bits_of(adrc_g.wc) && bits_of(c.wo) == bits_of(adrc_g.wo) && bits_of(c.b0) == bits_of(adrc_g.b0)
                 && bits_of(st.integral_state()) == bits_of(v) && bits_of(adrc.observer()[2]) == bits_of(z[2])
                 && bits_of(esc.operating_point()) == bits_of(uhat)
-                && bits_of(smc.limits().input.upper(0)) == bits_of(lim.input.upper(0)) && bits_of(st.limits().input.lower(0)) == bits_of(lim.input.lower(0))
-                && bits_of(adrc.limits().input.upper(0)) == bits_of(lim.input.upper(0)) && bits_of(esc.limits().input.lower(0)) == bits_of(lim.input.lower(0));
+                && bits_of(smc.limits().actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(st.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0))
+                && bits_of(adrc.limits().actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(esc.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0));
         };
         for (const T bad : non_finite<T>()) {
             for (int field = 0; field < 4; ++field) {
@@ -422,12 +423,12 @@ TEST_SUITE("NaN guards") {
             }
             for (int end = 0; end < 2; ++end) {
                 auto l = lim;
-                (end == 0 ? l.input.lower(0) : l.input.upper(0)) = bad;
+                (end == 0 ? l.actuator.lower(0) : l.actuator.upper(0)) = bad;
                 CHECK_FALSE(smc.set_limits(l));
-                CHECK_FALSE(st.set_limits({l.input}));
-                CHECK_FALSE(adrc.set_limits({l.input}));
+                CHECK_FALSE(st.set_limits({l.actuator}));
+                CHECK_FALSE(adrc.set_limits({l.actuator}));
                 auto e = esc.limits();
-                (end == 0 ? e.input.lower(0) : e.input.upper(0)) = bad;
+                (end == 0 ? e.actuator.lower(0) : e.actuator.upper(0)) = bad;
                 CHECK_FALSE(esc.set_limits(e));
                 auto o = esc.limits();
                 (end == 0 ? o.operating_point.lower(0) : o.operating_point.upper(0)) = bad;
@@ -442,7 +443,7 @@ TEST_SUITE("NaN guards") {
         zero_b0.b0 = T{0};
         CHECK_FALSE(adrc.set_gains(zero_b0));
         auto inverted = lim;
-        inverted.input = {.lower = T{1}, .upper = T{-1}};
+        inverted.actuator = {.lower = T{1}, .upper = T{-1}};
         CHECK_FALSE(smc.set_limits(inverted));
         CHECK(unchanged());
         //! And the laws run on as they did.
@@ -522,7 +523,7 @@ TEST_SUITE("NaN guards") {
             const design::PRSpec<T> resonant{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}};
             CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.tracking_time = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.limits = {.lower = T{-1}, .upper = bad}}).status == DesignStatus::invalid_parameter);
-            CHECK(opt(design::InputLimits<1, T>{.lower = {T{-1}}, .upper = {bad}}) == DesignStatus::invalid_parameter);
+            CHECK(opt(design::ActuatorLimits<1, T>{.lower = {T{-1}}, .upper = {bad}}) == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> lag{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}};
             CHECK(design::pid(lag, ts, design::LoopShape<T>{.wc = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::pid(lag, ts, design::PolePlacement<T>{.omega = bad}).status == DesignStatus::invalid_parameter);
@@ -685,7 +686,7 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::OperatingPoint{.x = {}, .u = {bad}}).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::LimitCycle<T>{.period_tolerance = bad}).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::Timeout<T>{.seconds = bad}).success);
-            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::InputLimits<1, T>{.upper = {runtime_nan<T>()}}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::ActuatorLimits<1, T>{.upper = {runtime_nan<T>()}}).success);
 
             auto relay = design::relay_test<T>({.amplitude = T{1}}, relay_ts);
             REQUIRE(relay.success);
@@ -770,7 +771,7 @@ TEST_SUITE("NaN guards") {
         CHECK(design::esc_mppt(spec, static_cast<T>(1e-3)).status == DesignStatus::invalid_parameter);
         spec.lp_omega = T{0};
         CHECK(design::esc(spec, runtime_nan<T>()).status == DesignStatus::invalid_sample_time);
-        CHECK(design::esc(spec, static_cast<T>(1e-3), design::InputLimits<1, T>{.lower = {runtime_nan<T>()}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
+        CHECK(design::esc(spec, static_cast<T>(1e-3), design::ActuatorLimits<1, T>{.lower = {runtime_nan<T>()}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
     }
 
     TEST_CASE_TEMPLATE("toolbox blocks hold or fall back on a non-finite parameter", T, float, double) {
@@ -977,7 +978,7 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("PID set_gains and set_limits refuse a bad value at run time and change nothing", T, float, double) {
         //! A gain or a limit that arrives at run time, from a tuning link or a config file.
         const T          Ts = static_cast<T>(0.01);
-        PIDController<T> pid{design::pid(design::Parallel<T>{.Kp = T{2}, .Ki = T{4}, .Kd = static_cast<T>(0.1)}, Ts, design::AntiWindup<T>{.tracking_time = static_cast<T>(0.5)}, design::DerivativeFilter<T>{.Tf = static_cast<T>(0.02)}, design::InputLimits<1, T>{.lower = {T{-1}}, .upper = {T{1}}})};
+        PIDController<T> pid{design::pid(design::Parallel<T>{.Kp = T{2}, .Ki = T{4}, .Kd = static_cast<T>(0.1)}, Ts, design::AntiWindup<T>{.tracking_time = static_cast<T>(0.5)}, design::DerivativeFilter<T>{.Tf = static_cast<T>(0.02)}, design::ActuatorLimits<1, T>{.lower = {T{-1}}, .upper = {T{1}}})};
         PIController<T>  pi{design::pid(design::Parallel<T>{.Kp = T{2}, .Ki = T{4}}, Ts)};
         const auto       settle = [&] {
             for (int k = 0; k < 20; ++k) {
@@ -995,7 +996,7 @@ TEST_SUITE("NaN guards") {
             return bits_of(g.Kp) == bits_of(gains.Kp) && bits_of(g.Ki) == bits_of(gains.Ki) && bits_of(g.Kd) == bits_of(gains.Kd)
                 && bits_of(g.Tf) == bits_of(gains.Tf) && bits_of(g.tracking_time) == bits_of(gains.tracking_time)
                 && bits_of(g.b) == bits_of(gains.b) && bits_of(g.c) == bits_of(gains.c)
-                && bits_of(l.input.lower(0)) == bits_of(limits.input.lower(0)) && bits_of(l.input.upper(0)) == bits_of(limits.input.upper(0))
+                && bits_of(l.actuator.lower(0)) == bits_of(limits.actuator.lower(0)) && bits_of(l.actuator.upper(0)) == bits_of(limits.actuator.upper(0))
                 && bits_of(l.integral.lower(0)) == bits_of(limits.integral.lower(0)) && bits_of(l.integral.upper(0)) == bits_of(limits.integral.upper(0))
                 && bits_of(pid.i_term()) == bits_of(I);
         };
@@ -1009,7 +1010,7 @@ TEST_SUITE("NaN guards") {
             }
             for (int end = 0; end < 4; ++end) {
                 auto     l = limits;
-                T* const ends[] = {&l.input.lower(0), &l.input.upper(0), &l.integral.lower(0), &l.integral.upper(0)};
+                T* const ends[] = {&l.actuator.lower(0), &l.actuator.upper(0), &l.integral.lower(0), &l.integral.upper(0)};
                 *ends[end] = bad;
                 CHECK_FALSE(pid.set_limits(l));
                 CHECK(unchanged());
@@ -1022,7 +1023,7 @@ TEST_SUITE("NaN guards") {
         neg_tt.tracking_time = static_cast<T>(-0.1);
         CHECK_FALSE(pid.set_gains(neg_tt));
         auto inverted = limits;
-        inverted.input = {.lower = T{1}, .upper = T{-1}};
+        inverted.actuator = {.lower = T{1}, .upper = T{-1}};
         CHECK_FALSE(pid.set_limits(inverted));
         CHECK(unchanged());
         auto with_d = pi.gains();
@@ -1201,10 +1202,10 @@ TEST_SUITE("NaN guards") {
         constexpr StateSpace            plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
         const auto                      weights = design::LQRCost<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
         const auto                      noise = design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity() * 1e-3, .R = Matrix{{1e-4}}};
-        const auto                      lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
+        const auto                      lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::ActuatorRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
         const auto                      lqg_dist = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{.walk = 1.0});
         design::MPCCost<double, double> mpc_weights{.Qy = 1.0, .Rdu = 0.05}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-        const auto                      mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
+        const auto                      mpc = design::mpc<10, 4>(plant, mpc_weights, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
         const auto                      mpc_dist = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(lqi.success);
         REQUIRE(lqg_dist.success);
@@ -1221,13 +1222,13 @@ TEST_SUITE("NaN guards") {
         for (const T bad : non_finite<T>()) {
             for (const T end : {bad, -bad}) {
                 auto l = lq_before;
-                l.input.upper(0) = end;
+                l.actuator.upper(0) = end;
                 CHECK_FALSE(lq.set_limits(l));
                 l = lq_before;
-                l.input.lower(0) = end;
+                l.actuator.lower(0) = end;
                 CHECK_FALSE(lq.set_limits(l));
                 l = lq_before;
-                l.input_rate.lower(0) = end;
+                l.actuator_rate.lower(0) = end;
                 CHECK_FALSE(lq.set_limits(l));
                 l = lq_before;
                 l.integral.upper(0) = end;
@@ -1243,10 +1244,10 @@ TEST_SUITE("NaN guards") {
                 o.disturbance.lower(0) = end;
                 CHECK_FALSE(of.set_limits(o));
                 auto m = mpc_before;
-                m.input.upper(0) = end;
+                m.actuator.upper(0) = end;
                 CHECK_FALSE(law.set_limits(m));
                 m = mpc_before;
-                m.input_rate.lower(0) = end;
+                m.actuator_rate.lower(0) = end;
                 CHECK_FALSE(law.set_limits(m));
                 m = mpc_before;
                 m.output.upper(0) = end;
@@ -1256,13 +1257,13 @@ TEST_SUITE("NaN guards") {
                 CHECK_FALSE(of_law.set_limits(om));
             }
         }
-        CHECK(lq.limits().input.upper(0) == lq_before.input.upper(0));
-        CHECK(lq.limits().input_rate.lower(0) == T{-5});
+        CHECK(lq.limits().actuator.upper(0) == lq_before.actuator.upper(0));
+        CHECK(lq.limits().actuator_rate.lower(0) == T{-5});
         CHECK(lq.limits().integral.upper(0) == lq_before.integral.upper(0));
         CHECK(lq.limits().demand.state == lq_before.demand.state);
         CHECK(of.limits().disturbance.lower(0) == of_before.disturbance.lower(0));
-        CHECK(law.limits().input.upper(0) == T{1});
-        CHECK(law.limits().input_rate.lower(0) == T{-5});
+        CHECK(law.limits().actuator.upper(0) == T{1});
+        CHECK(law.limits().actuator_rate.lower(0) == T{-5});
         CHECK(law.limits().output.upper(0) == T{2});
         CHECK(of_law.limits().disturbance.upper(0) == mpc_dist_before.disturbance.upper(0));
         static_cast<void>(law.step(ColVec<1, T>{T{1}}, ColVec<2, T>{}));
