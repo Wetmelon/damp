@@ -50,6 +50,7 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp" // IWYU pragma: export
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
@@ -149,11 +150,7 @@ struct [[nodiscard]] StateFeedforwardResult {
     /** @brief The same feedforward in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr StateFeedforwardResult<NX, NU, U, OP> as() const {
-        StateFeedforwardResult<NX, NU, U, OP> out{B_pinv.template as<U>(), drift.template as<U>(), success, status};
-        if constexpr (kPoint) {
-            out.operating_point = operating_point.template as<U>();
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -390,25 +387,7 @@ struct [[nodiscard]] OutputInverseResult {
     /** @brief The same inverse in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr OutputInverseResult<NX, NU, NP, U, OP> as() const {
-        OutputInverseResult<NX, NU, NP, U, OP> out{
-            x_hold.template as<U>(),
-            u_hold.template as<U>(),
-            x_preview.template as<U>(),
-            u_preview.template as<U>(),
-            zero_dynamics.template as<U>(),
-            zero_preview.template as<U>(),
-            u_zero.template as<U>(),
-            relative_degree,
-            unstable_zeros,
-            static_cast<U>(truncation),
-            success,
-            status,
-        };
-        if constexpr (kPoint) {
-            out.operating_point = operating_point.template as<U>();
-            out.tracked_outputs = tracked_outputs;
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

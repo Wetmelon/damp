@@ -32,6 +32,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_mechanization.hpp"
@@ -94,7 +95,7 @@ struct [[nodiscard]] ComplementaryResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ComplementaryResult<U> as() const {
-        return {static_cast<U>(tau), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -145,7 +146,7 @@ struct MadgwickGains {
     /** @brief The same gains in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr MadgwickGains<U> as() const {
-        return {static_cast<U>(beta)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -168,7 +169,7 @@ struct [[nodiscard]] MadgwickResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr MadgwickResult<U> as() const {
-        return {gains.template as<U>(), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -222,7 +223,7 @@ struct MahonyGains {
     /** @brief The same gains in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr MahonyGains<U> as() const {
-        return {static_cast<U>(Kp), static_cast<U>(Ki)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -245,7 +246,7 @@ struct [[nodiscard]] MahonyResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr MahonyResult<U> as() const {
-        return {gains.template as<U>(), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

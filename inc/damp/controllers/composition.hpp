@@ -26,6 +26,7 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/toolbox/bounds.hpp"
@@ -265,7 +266,7 @@ struct SwitchedLimits {
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SwitchedLimits<U> as() const {
-        return SwitchedLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 

@@ -28,6 +28,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export
 #include "damp/systems/state_space.hpp"
@@ -69,6 +70,7 @@ struct NoPoint {
     /** @brief The same in any scalar: still none. */
     template<typename U>
     [[nodiscard]] constexpr NoPoint as() const {
+        static_assert(detail::member_count<NoPoint> == 0, "NoPoint: a member added here needs a line in as<U>()");
         return {};
     }
 };

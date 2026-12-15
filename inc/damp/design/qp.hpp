@@ -40,6 +40,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -126,14 +127,7 @@ struct [[nodiscard]] QPResult {
 
     template<typename U>
     [[nodiscard]] constexpr QPResult<NV, NI, U> as() const {
-        return QPResult<NV, NI, U>{
-            x.template as<U>(),
-            lambda.template as<U>(),
-            static_cast<U>(objective),
-            iterations,
-            status,
-            success,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

@@ -22,6 +22,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
@@ -165,7 +166,7 @@ struct StateFeedbackLimits {
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr StateFeedbackLimits<NX, NU, U, NI, ND, NDU> as() const {
-        return {input.template as<U>(), input_rate.template as<U>(), integral.template as<U>(), demand.template as<U>(), disturbance.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 

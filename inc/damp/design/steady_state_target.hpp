@@ -37,6 +37,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -135,14 +136,7 @@ struct [[nodiscard]] SteadyStateTargetResult {
     /** @brief The maps in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SteadyStateTargetResult<NX, NU, ND, NZ, U, OP> as() const {
-        SteadyStateTargetResult<NX, NU, ND, NZ, U, OP> out{target_d.template as<U>(), target_r.template as<U>(), success, status};
-        if constexpr (OP) {
-            out.offset = offset.template as<U>();
-        }
-        if constexpr (kReference) {
-            out.reference = reference.template as<U>();
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

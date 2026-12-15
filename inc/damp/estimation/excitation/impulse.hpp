@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/detail/delay_split.hpp" // nearest_samples
 
@@ -35,6 +36,12 @@ struct ImpulseConfig {
 
     /** @brief True when the amplitude is finite and the width finite and non-negative. */
     [[nodiscard]] constexpr bool valid() const { return damp::isfinite(amplitude) && damp::finite_non_negative(width_s); }
+
+    /** @brief The same configuration in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr ImpulseConfig<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -56,13 +63,7 @@ struct [[nodiscard]] ImpulseResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ImpulseResult<U> as() const {
-        return ImpulseResult<U>{
-            ImpulseConfig<U>{static_cast<U>(config.amplitude), static_cast<U>(config.width_s)},
-            width_samples,
-            static_cast<U>(Ts),
-            success,
-            status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

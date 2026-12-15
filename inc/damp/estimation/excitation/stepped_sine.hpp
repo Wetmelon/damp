@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -60,6 +61,12 @@ struct SteppedSineConfig {
         }
         return true;
     }
+
+    /** @brief The same configuration in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr SteppedSineConfig<NFreq, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -85,14 +92,7 @@ struct [[nodiscard]] SteppedSineResult {
      */
     template<typename U>
     [[nodiscard]] constexpr SteppedSineResult<NFreq, U> as() const {
-        SteppedSineConfig<NFreq, U> cfg_u{};
-        for (size_t i = 0; i < NFreq; ++i) {
-            cfg_u.frequencies_hz[i] = static_cast<U>(config.frequencies_hz[i]);
-        }
-        cfg_u.amplitude = static_cast<U>(config.amplitude);
-        cfg_u.cycles_per_freq = config.cycles_per_freq;
-        cfg_u.phase_rad = static_cast<U>(config.phase_rad);
-        return SteppedSineResult<NFreq, U>{cfg_u, success, static_cast<U>(Ts), status};
+        return detail::convert<T, U>(*this);
     }
 };
 

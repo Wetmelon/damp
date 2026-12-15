@@ -54,6 +54,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -82,7 +83,7 @@ struct [[nodiscard]] StateVariableFilterResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr StateVariableFilterResult<U> as() const {
-        return {Ad.template as<U>(), Bd.template as<U>(), static_cast<U>(omega), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

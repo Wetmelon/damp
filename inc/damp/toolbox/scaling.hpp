@@ -18,6 +18,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/matrix/matrix.hpp" // RowVec
 
 namespace damp {
@@ -91,7 +92,7 @@ struct AffineCal {
     /** @brief Re-cast the coefficients to a different scalar type. */
     template<typename U>
     [[nodiscard]] constexpr AffineCal<U> as() const {
-        return AffineCal<U>{static_cast<U>(gain), static_cast<U>(offset)};
+        return detail::convert<T, U>(*this);
     }
 };
 

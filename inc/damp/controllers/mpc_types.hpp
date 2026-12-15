@@ -23,6 +23,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/qp.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -316,7 +317,7 @@ struct MPCLimits {
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr MPCLimits<NU, NXC, NYC, U, ND, NDU> as() const {
-        return {input.template as<U>(), input_rate.template as<U>(), output.template as<U>(), state.template as<U>(), disturbance.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -341,15 +342,7 @@ struct MPCConstraintSet {
     /** @brief The constraints in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr MPCConstraintSet<NU, NXC, NYC, U, NDU> as() const {
-        return {
-            limits.template as<U>(),
-            y_outputs,
-            ColVec<NYC, U>{y_lower_ecr.template as<U>()},
-            ColVec<NYC, U>{y_upper_ecr.template as<U>()},
-            x_states,
-            ColVec<NXC, U>{x_lower_ecr.template as<U>()},
-            ColVec<NXC, U>{x_upper_ecr.template as<U>()},
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -435,6 +428,7 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief The artifacts in another scalar; refused (singular) when H does not factor in it. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
+        static_assert(detail::member_count<MPCArtifacts> == 24, "MPCArtifacts: a member added here needs a line in as<U>()");
         as_t<U> out{
             .H = H.template as<U>(),
             .F_x = F_x.template as<U>(),
@@ -665,6 +659,7 @@ struct [[nodiscard]] MPCResult {
     /** @brief The design in another scalar; refused when the QP's Hessian does not factor in it. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
+        static_assert(detail::member_count<MPCResult> == 8, "MPCResult: a member added here needs a line in as<U>()");
         const auto                                                                                                                       law = mpc.template as<U>();
         const DesignStatus                                                                                                               st = (status == DesignStatus::ok) ? law.status : status;
         MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>, NID, NH, NYP> out{

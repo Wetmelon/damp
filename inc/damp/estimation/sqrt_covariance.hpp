@@ -40,6 +40,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
@@ -626,6 +627,7 @@ struct [[nodiscard]] ReadingNoiseFactor {
     /** @brief The same factor in another scalar, its reciprocals taken in that scalar. */
     template<typename U>
     [[nodiscard]] constexpr ReadingNoiseFactor<NY, U> as() const {
+        static_assert(detail::member_count<ReadingNoiseFactor> == 3, "ReadingNoiseFactor: a member added here needs a line in as<U>()");
         const Matrix<NY, NY, U> Lu = L.template as<U>();
         return {Lu, reading_noise_scale(Lu), valid};
     }

@@ -17,6 +17,7 @@
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/law.hpp"                 // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/state_space.hpp"
@@ -312,7 +313,7 @@ struct PIDLimits {
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PIDLimits<U> as() const {
-        return PIDLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>(), .integral = integral.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -352,16 +353,8 @@ struct [[nodiscard]] PIDGains {
 
     /** @brief The same gains in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr auto as() const {
-        return PIDGains<U>{
-            static_cast<U>(Kp),
-            static_cast<U>(Ki),
-            static_cast<U>(Kd),
-            static_cast<U>(tracking_time),
-            static_cast<U>(b),
-            static_cast<U>(c),
-            static_cast<U>(Tf),
-        };
+    [[nodiscard]] constexpr PIDGains<U> as() const {
+        return detail::convert<T, U>(*this);
     }
 
     /**
@@ -508,7 +501,7 @@ struct [[nodiscard]] PIDResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PIDResult<U> as() const {
-        return PIDResult<U>{gains.template as<U>(), limits.template as<U>(), static_cast<U>(Ts), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

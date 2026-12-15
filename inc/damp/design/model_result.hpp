@@ -16,6 +16,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 
@@ -41,7 +42,7 @@ struct [[nodiscard]] TransferFunctionResult {
 
     template<typename U>
     [[nodiscard]] constexpr TransferFunctionResult<Nnum, Nden, U> as() const {
-        return TransferFunctionResult<Nnum, Nden, U>{tf.template as<U>(), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -65,7 +66,7 @@ struct [[nodiscard]] StateSpaceResult {
 
     template<typename U>
     [[nodiscard]] constexpr StateSpaceResult<NX, NU, NY, U> as() const {
-        return StateSpaceResult<NX, NU, NY, U>{sys.template as<U>(), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

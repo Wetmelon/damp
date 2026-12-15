@@ -43,6 +43,7 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/complex.hpp"
@@ -256,7 +257,7 @@ struct KalmanNoise {
     /** @brief The noise in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr KalmanNoise<NW, NV, U> as() const {
-        return KalmanNoise<NW, NV, U>{.Q = Q.template as<U>(), .R = R.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -412,23 +413,7 @@ struct [[nodiscard]] ObserverResult {
     /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        as_t<U> out{
-            .sys = sys.template as<U>(),
-            .L = L.template as<U>(),
-            .M = M.template as<U>(),
-            .e = array_as<damp::complex<U>>(e),
-            .success = success,
-            .status = status,
-        };
-        if constexpr (kKalman) {
-            out.Q = Q.template as<U>();
-            out.R = R.template as<U>();
-            out.P = P.template as<U>();
-        }
-        if constexpr (kPoint) {
-            out.operating_point = operating_point.template as<U>();
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

@@ -17,6 +17,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 
@@ -94,7 +95,7 @@ struct OperatingPoint {
     /** @brief The same point in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr OperatingPoint<NX, NU, NY, U> as() const {
-        return OperatingPoint<NX, NU, NY, U>{x.template as<U>(), u.template as<U>(), y.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 };
 

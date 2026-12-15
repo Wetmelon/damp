@@ -24,6 +24,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/filters/detail/ring.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
@@ -78,15 +79,7 @@ struct [[nodiscard]] FirDesignResult {
      */
     template<typename U>
     [[nodiscard]] constexpr FirDesignResult<MaxTaps, damp::remove_const_t<U>> as() const {
-        FirDesignResult<MaxTaps, damp::remove_const_t<U>> out{};
-        using O = damp::remove_const_t<U>;
-        for (size_t i = 0; i < MaxTaps; ++i) {
-            out.b[i] = static_cast<O>(b[i]);
-        }
-        out.n_taps = n_taps;
-        out.success = success;
-        out.status = status;
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

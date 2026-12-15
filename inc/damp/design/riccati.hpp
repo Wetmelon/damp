@@ -23,6 +23,7 @@
 #include "damp/design/lyapunov.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -1534,7 +1535,7 @@ struct [[nodiscard]] LQRResult {
     /** @brief The result in scalar U. */
     template<typename U>
     [[nodiscard]] constexpr LQRResult<NX, NU, U> as() const {
-        return {K.template as<U>(), S.template as<U>(), array_as<damp::complex<U>>(e), success, status, static_cast<U>(Ts), discrete, limits.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 
     /**

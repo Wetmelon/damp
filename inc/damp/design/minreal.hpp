@@ -64,6 +64,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
@@ -98,13 +99,7 @@ struct [[nodiscard]] MinimalRealizationResult {
     /** @brief The same reduced model in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr MinimalRealizationResult<NX, NU, NY, U, NW, NV> as() const {
-        return MinimalRealizationResult<NX, NU, NY, U, NW, NV>{
-            system.template as<U>(),
-            order,
-            eliminated,
-            success,
-            status
-        };
+        return detail::convert<T, U>(*this);
     }
 
     /**

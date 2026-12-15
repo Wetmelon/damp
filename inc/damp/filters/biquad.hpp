@@ -14,6 +14,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/filters/iir_design.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
@@ -48,13 +49,7 @@ struct [[nodiscard]] SecondOrderSectionsResult {
     /** @brief The same sections in scalar U. */
     template<typename U>
     [[nodiscard]] constexpr SecondOrderSectionsResult<NS, U> as() const {
-        SecondOrderSectionsResult<NS, U> out{};
-        for (size_t i = 0; i < NS; ++i) {
-            out.sections[i] = sections[i].template as<U>();
-        }
-        out.success = success;
-        out.status = status;
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

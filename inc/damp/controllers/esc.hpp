@@ -45,6 +45,7 @@
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"      // damp::sin/cos, damp::clamp, numbers
 #include "damp/toolbox/bounds.hpp" // Bounds
 
@@ -104,7 +105,7 @@ struct ESCLimits {
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ESCLimits<U> as() const {
-        return ESCLimits<U>{input.template as<U>(), operating_point.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 
     /** @brief Both are boxes: every end finite and no lower end above its upper one. */
@@ -156,7 +157,7 @@ struct ESCGains {
     /** @brief The same gains in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ESCGains<U> as() const {
-        return ESCGains<U>{static_cast<U>(dither_amplitude), static_cast<U>(dither_omega), static_cast<U>(gain), static_cast<U>(hp_omega), static_cast<U>(lp_omega)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -186,17 +187,7 @@ struct [[nodiscard]] ESCResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ESCResult<damp::remove_const_t<U>> as() const {
-        using out_t = damp::remove_const_t<U>;
-        return ESCResult<out_t>{
-            .gains = gains.template as<out_t>(),
-            .demod_phase = static_cast<out_t>(demod_phase),
-            .direction = static_cast<out_t>(direction),
-            .u_init = static_cast<out_t>(u_init),
-            .limits = limits.template as<out_t>(),
-            .Ts = static_cast<out_t>(Ts),
-            .success = success,
-            .status = status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

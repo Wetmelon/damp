@@ -58,6 +58,7 @@
 #include "damp/design/detail/repetitive_rules.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/filters/detail/ring.hpp"
 #include "damp/math/math.hpp"                  // damp::finite_positive
 #include "damp/matrix/matrix_traits.hpp"       // scalar_type_t
@@ -139,17 +140,7 @@ struct RepetitiveConfig {
     /** @brief Convert the configuration to a different scalar precision. */
     template<typename U>
     [[nodiscard]] constexpr RepetitiveConfig<damp::remove_const_t<U>, MaxQHalf> as() const {
-        using out_scalar = scalar_type_t<damp::remove_const_t<U>>;
-        RepetitiveConfig<damp::remove_const_t<U>, MaxQHalf> out{};
-        out.period = period;
-        out.gain = static_cast<out_scalar>(gain);
-        out.q_filter = static_cast<out_scalar>(q_filter);
-        out.lead_samples = lead_samples;
-        out.q_half = q_half;
-        for (size_t i = 0; i < MaxQHalf; ++i) {
-            out.q_side[i] = static_cast<out_scalar>(q_side[i]);
-        }
-        return out;
+        return detail::convert<scalar, scalar_type_t<damp::remove_const_t<U>>>(*this);
     }
 };
 
@@ -177,7 +168,7 @@ struct [[nodiscard]] RepetitiveResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr RepetitiveResult<damp::remove_const_t<U>, MaxQHalf, MaxPeriod> as() const {
-        return RepetitiveResult<damp::remove_const_t<U>, MaxQHalf, MaxPeriod>{config.template as<U>(), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

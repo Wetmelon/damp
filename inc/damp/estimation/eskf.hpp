@@ -28,6 +28,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/joseph.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
@@ -135,8 +136,8 @@ struct [[nodiscard]] ESKFResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr auto as() const {
-        return ESKFResult<NDX, NY, U>{Qc.template as<U>(), R.template as<U>(), P0.template as<U>(), success, status};
+    [[nodiscard]] constexpr ESKFResult<NDX, NY, U> as() const {
+        return detail::convert<T, U>(*this);
     }
 };
 

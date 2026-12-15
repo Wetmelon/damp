@@ -13,6 +13,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/functions.hpp"
@@ -61,7 +62,7 @@ struct [[nodiscard]] DiscretizationResult {
 
     template<typename U>
     [[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, U, NW, NV> as() const {
-        return DiscretizationResult<NX, NU, NY, U, NW, NV>{sys.template as<U>(), success, status};
+        return detail::convert<T, U>(*this);
     }
 
     /** @brief True when the model was produced (success). */

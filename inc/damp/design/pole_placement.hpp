@@ -55,6 +55,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -1099,7 +1100,7 @@ struct [[nodiscard]] PlaceResult {
 
     template<typename U>
     [[nodiscard]] constexpr PlaceResult<NX, NU, U> as() const {
-        return PlaceResult<NX, NU, U>{K.template as<U>(), array_as<damp::complex<U>>(e), success, status, static_cast<U>(Ts)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -1271,6 +1272,7 @@ struct [[nodiscard]] JordanPlaceResult : PlaceResult<NX, NU, T> {
 
     template<typename U>
     [[nodiscard]] constexpr JordanPlaceResult<NX, NU, U> as() const {
+        static_assert(detail::member_count<JordanPlaceResult> == 6, "JordanPlaceResult: a member added here needs a line in as<U>()");
         return JordanPlaceResult<NX, NU, U>{
             PlaceResult<NX, NU, T>::template as<U>(),
             static_cast<U>(cond_fro),

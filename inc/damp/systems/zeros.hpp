@@ -34,6 +34,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/core.hpp"
@@ -65,14 +66,7 @@ struct [[nodiscard]] TransmissionZerosResult {
     /** @brief The same zeros in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr TransmissionZerosResult<NX, U> as() const {
-        TransmissionZerosResult<NX, U> out{};
-        for (size_t i = 0; i < NX; ++i) {
-            out.zeros[i] = damp::complex<U>{static_cast<U>(zeros[i].real()), static_cast<U>(zeros[i].imag())};
-        }
-        out.n_zeros = n_zeros;
-        out.success = success;
-        out.status = status;
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 

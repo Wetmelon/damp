@@ -70,6 +70,7 @@
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -125,7 +126,7 @@ struct PRGains {
     /** @brief The same gains in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PRGains<U> as() const {
-        return PRGains<U>{static_cast<U>(Kp), static_cast<U>(Ki), static_cast<U>(w0), static_cast<U>(wc), static_cast<U>(tracking_time)};
+        return detail::convert<T, U>(*this);
     }
 
     /** @brief The resonant term at the harmonic @p h of ω₀: Kᵢ/h at h·ω₀, no proportional term (the zero law for h = 0). */
@@ -229,7 +230,7 @@ struct PRLimits {
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PRLimits<U> as() const {
-        return PRLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>(), .resonant = resonant.template as<U>()};
+        return detail::convert<T, U>(*this);
     }
 
     /** @brief Each is a box (every end finite, no lower end above its upper one), and the resonant one holds 0. */
@@ -265,7 +266,7 @@ struct [[nodiscard]] PRResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PRResult<U, NH> as() const {
-        return PRResult<U, NH>{gains.template as<U>(), harmonics, limits.template as<U>(), static_cast<U>(Ts), success, status};
+        return detail::convert<T, U>(*this);
     }
 
     /** @brief The continuous law of resonator `i`: its harmonic's resonant term, and Kp on the first. */

@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 
@@ -67,6 +68,12 @@ struct ChirpConfig {
         }
         return true;
     }
+
+    /** @brief The same configuration in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr ChirpConfig<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -95,18 +102,7 @@ struct [[nodiscard]] ChirpResult {
      */
     template<typename U>
     [[nodiscard]] constexpr ChirpResult<U> as() const {
-        return ChirpResult<U>{
-            ChirpConfig<U>{
-                static_cast<U>(config.amplitude),
-                static_cast<U>(config.f_start_hz),
-                static_cast<U>(config.f_end_hz),
-                static_cast<U>(config.duration_s),
-                config.mode,
-            },
-            success,
-            static_cast<U>(Ts),
-            status,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

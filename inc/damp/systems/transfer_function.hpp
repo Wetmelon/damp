@@ -23,6 +23,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/state_space.hpp"
@@ -134,14 +135,7 @@ struct TransferFunction {
 
     template<typename U>
     [[nodiscard]] constexpr TransferFunction<Nnum, Nden, U> as() const {
-        TransferFunction<Nnum, Nden, U> result{};
-        for (size_t i = 0; i < Nnum; ++i) {
-            result.num[i] = static_cast<U>(num[i]);
-        }
-        for (size_t i = 0; i < Nden; ++i) {
-            result.den[i] = static_cast<U>(den[i]);
-        }
-        return result;
+        return detail::convert<T, U>(*this);
     }
 
     /**

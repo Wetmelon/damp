@@ -70,6 +70,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/rls.hpp"             // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
@@ -112,6 +113,7 @@ struct [[nodiscard]] FirstOrderPlantEstimatorResult {
     /** @brief The same design in another scalar; refused as its RLS's is (RlsResult::as). */
     template<typename U>
     [[nodiscard]] constexpr FirstOrderPlantEstimatorResult<damp::remove_const_t<U>> as() const {
+        static_assert(detail::member_count<FirstOrderPlantEstimatorResult> == 4, "FirstOrderPlantEstimatorResult: a member added here needs a line in as<U>()");
         using out_t = damp::remove_const_t<U>;
         FirstOrderPlantEstimatorResult<out_t> out{.rls = rls.template as<out_t>(), .confidence_scale = static_cast<out_t>(confidence_scale)};
         return detail::set_status(out, (status == DesignStatus::ok) ? out.rls.status : status);
@@ -401,7 +403,7 @@ struct ParameterDriftMonitorSpec {
     /** @brief The same tuning in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ParameterDriftMonitorSpec<U> as() const {
-        return {static_cast<U>(fast_time), static_cast<U>(slow_time), static_cast<U>(threshold)};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -425,7 +427,7 @@ struct [[nodiscard]] ParameterDriftMonitorResult {
     /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ParameterDriftMonitorResult<U> as() const {
-        return {gains.template as<U>(), static_cast<U>(fast_weight), static_cast<U>(slow_weight), warmup, static_cast<U>(Ts), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

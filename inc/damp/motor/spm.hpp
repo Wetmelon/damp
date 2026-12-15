@@ -15,6 +15,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
 
@@ -156,15 +157,7 @@ struct TorqueSpeedPoint {
 
     template<typename U>
     [[nodiscard]] constexpr TorqueSpeedPoint<U> as() const {
-        return TorqueSpeedPoint<U>{
-            static_cast<U>(omega_mech),
-            static_cast<U>(omega_elec),
-            static_cast<U>(iq),
-            static_cast<U>(Te),
-            static_cast<U>(Vmag),
-            voltage_limited,
-            current_limited,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 

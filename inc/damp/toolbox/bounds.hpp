@@ -31,6 +31,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp" // clamp, numeric_limits
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
@@ -154,6 +155,7 @@ struct Bounds {
      */
     template<typename U>
     [[nodiscard]] constexpr Bounds<N, U> as() const {
+        static_assert(detail::member_count<Bounds> == 2, "Bounds: a member added here needs a line in as<U>()");
         Bounds<N, U> out{};
         for (size_t i = 0; i < N; ++i) {
             out.lower(i) = detail::bound_as<U>(lower(i));

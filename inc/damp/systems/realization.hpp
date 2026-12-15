@@ -24,6 +24,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/eigen.hpp"
@@ -54,7 +55,7 @@ struct [[nodiscard]] StateScaling {
 
     template<typename U>
     [[nodiscard]] constexpr StateScaling<NX, NU, NY, U, NW, NV> as() const {
-        return StateScaling<NX, NU, NY, U, NW, NV>{sys.template as<U>(), exponent};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -136,7 +137,7 @@ struct [[nodiscard]] StateTransformResult {
 
     template<typename U>
     [[nodiscard]] constexpr StateTransformResult<NX, NU, NY, U, NW, NV> as() const {
-        return StateTransformResult<NX, NU, NY, U, NW, NV>{sys.template as<U>(), transform.template as<U>(), success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -667,7 +668,7 @@ struct [[nodiscard]] StaircaseFormResult {
 
     template<typename U>
     [[nodiscard]] constexpr StaircaseFormResult<NX, NU, NY, U, NW, NV> as() const {
-        return StaircaseFormResult<NX, NU, NY, U, NW, NV>{sys.template as<U>(), transform.template as<U>(), rank, success, status};
+        return detail::convert<T, U>(*this);
     }
 };
 

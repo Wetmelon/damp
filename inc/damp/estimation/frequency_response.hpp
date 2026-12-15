@@ -40,6 +40,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -65,13 +66,7 @@ struct FrfPoint {
      */
     template<typename U>
     [[nodiscard]] constexpr FrfPoint<U> as() const {
-        return FrfPoint<U>{
-            static_cast<U>(freq_hz),
-            static_cast<U>(magnitude),
-            static_cast<U>(phase_rad),
-            static_cast<U>(coherence),
-            valid,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -453,14 +448,7 @@ struct ResonantMode {
 
     template<typename U>
     [[nodiscard]] constexpr ResonantMode<U> as() const {
-        return ResonantMode<U>{
-            kind,
-            static_cast<U>(omega_n),
-            static_cast<U>(frequency_hz),
-            static_cast<U>(zeta),
-            static_cast<U>(peak_gain),
-            valid,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -497,13 +485,7 @@ struct [[nodiscard]] ModeExtractorResult {
 
     template<typename U>
     [[nodiscard]] constexpr ModeExtractorResult<MaxModes, U> as() const {
-        ModeExtractorResult<MaxModes, U> out{};
-        out.count = count;
-        out.success = success;
-        for (size_t i = 0; i < MaxModes; ++i) {
-            out.modes[i] = modes[i].template as<U>();
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -527,17 +509,7 @@ struct [[nodiscard]] FrfFeatureResult {
 
     template<typename U>
     [[nodiscard]] constexpr FrfFeatureResult<MaxPeaks, MaxValleys, U> as() const {
-        FrfFeatureResult<MaxPeaks, MaxValleys, U> out{};
-        out.peak_count = peak_count;
-        out.valley_count = valley_count;
-        out.success = success;
-        for (size_t i = 0; i < MaxPeaks; ++i) {
-            out.peaks[i] = peaks[i].template as<U>();
-        }
-        for (size_t i = 0; i < MaxValleys; ++i) {
-            out.valleys[i] = valleys[i].template as<U>();
-        }
-        return out;
+        return detail::convert<T, U>(*this);
     }
 };
 
@@ -561,15 +533,7 @@ struct FrfMargins {
 
     template<typename U>
     [[nodiscard]] constexpr FrfMargins<U> as() const {
-        return FrfMargins<U>{
-            static_cast<U>(phase_margin_deg),
-            static_cast<U>(gain_crossover_hz),
-            static_cast<U>(gain_margin_db),
-            static_cast<U>(phase_crossover_hz),
-            has_phase_margin,
-            has_gain_margin,
-            success,
-        };
+        return detail::convert<T, U>(*this);
     }
 };
 
