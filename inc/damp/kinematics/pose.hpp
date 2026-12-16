@@ -25,9 +25,12 @@
  * @see damp/math/geometry.hpp for Quaternion / DCM / Euler / Transform4.
  */
 
+#include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/geometry.hpp" // Quaternion, Vec3, Transform4
-#include "damp/matrix/colvec.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
 
 namespace damp {
 
@@ -108,12 +111,7 @@ struct Pose {
     [[nodiscard]] constexpr Pose<U> as() const {
         static_assert(detail::member_count<Pose> == 2, "Pose: a member added here needs a line in as<U>()");
         return {
-            .orientation = Quaternion<U>{
-                static_cast<U>(orientation.w()),
-                static_cast<U>(orientation.x()),
-                static_cast<U>(orientation.y()),
-                static_cast<U>(orientation.z()),
-            },
+            .orientation = orientation.template as<U>(),
             .translation = Translation3<U>{
                 static_cast<U>(translation[0]),
                 static_cast<U>(translation[1]),
@@ -124,3 +122,20 @@ struct Pose {
 };
 
 } // namespace damp
+
+namespace damp::kinematics::detail {
+
+// The core's internals that more than one kinematics header calls, named once for all of them.
+using ::damp::detail::all_finite;
+using ::damp::detail::convert;
+using ::damp::detail::design_runs;
+using ::damp::detail::invertible;
+using ::damp::detail::member_as;
+
+/** @brief True when the pose's translation and orientation are finite. */
+template<typename T>
+[[nodiscard]] constexpr bool pose_finite(const Pose<T>& p) {
+    return detail::all_finite(p.translation) && detail::all_finite(p.orientation);
+}
+
+} // namespace damp::kinematics::detail
