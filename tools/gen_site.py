@@ -317,6 +317,7 @@ class Corpus:
             i = e.find("id")
             if i is not None and e.find("name") is not None and e.tag not in ("param", "identifier", "reference"):
                 self.by_id.setdefault(i.text, e)
+        self.names = {e.findtext("name") for e in self.by_id.values()}
         self.options: dict[str, list[ET.Element]] = {}
         for rec in self.root.iter("record"):
             k = self.option_kind(rec)
@@ -532,8 +533,34 @@ def brief(e: ET.Element, c: Corpus) -> str:
     return inlines(e.find("doc/brief"), c)
 
 
-def sees(e: ET.Element, c: Corpus) -> list[str]:
-    return [inlines(s, c) for s in e.findall("doc/sees/see")]
+def sees(es: list[ET.Element], c: Corpus) -> tuple[list[str], list[str]]:
+    """The @see entries of @p es, each once: the published sources, and Damp's own names, linked to their pages.
+
+    An entry is Damp's own when it opens with a name of Damp's and quotes no title."""
+    papers, own = [], []
+    for s in dict.fromkeys(inlines(s, c) for e in es for s in e.findall("doc/sees/see")):
+        first = re.match(r"(?:<a [^>]*>)?(?:<code>)?((?:\w+::)*)(\w+)", s)
+        if "&quot;" in s or not first or not (first.group(1) or first.group(2) in c.names):
+            papers.append(s)
+            continue
+        parts = re.split(r"(<a .*?</a>|<code>.*?</code>|\\\(.*?\\\))", s)
+        parts[::2] = [re.sub(r"((?:\w+::)*)(\w+)(\([^()]*\))?", lambda m: see_name(m, c, not i and not m.start()), t) for i, t in enumerate(parts[::2])]
+        own.append("".join(parts))
+    return papers, own
+
+
+def see_name(m: re.Match[str], c: Corpus, opens: bool) -> str:
+    """A name in a See also entry, linked to its page or as code; a word of its prose as it is."""
+    spelled, name = bool(m.group(1) or m.group(3)), m.group(2)
+    page = c.type_pages.get(name) or (page_file("design", name) if spelled or opens else "")
+    if page in c.pages.values():
+        return f'<a href="{page}"><code>{m.group(0)}</code></a>'
+    return f"<code>{m.group(0)}</code>" if m.group(1) or opens else m.group(0)
+
+
+def see_sections(es: list[ET.Element], c: Corpus, toc: list[tuple[str, str]], body: list[str]) -> None:
+    for (id_, title), entries in zip((("see", "References"), ("also", "See also")), sees(es, c)):
+        section(id_, title, '<ul class="plain">' + "".join(f"<li>{r}</li>" for r in entries) + "</ul>" if entries else "", toc, body)
 
 
 # --- The conventions (AGENTS.md, "Reference pages") ---------------------------------------------
@@ -636,19 +663,22 @@ def warn(message: str) -> None:
 
 @functools.lru_cache(maxsize=None)
 def readme() -> dict[str, str]:
-    """README.md's own words for the front page: its tagline, its first paragraph, its version and its first sample."""
+    """README.md's own words for the front page: its tagline, its first paragraph, its version and its first sample,
+    and the trademark paragraph of every page's foot."""
     text = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     top = text.split("\n## ", 1)[0]
     paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", top) if p.strip() and not p.lstrip().startswith("#")]
     version = re.search(r"^v(\d+\.\d+\.\d+)", top, re.M)
     words = [p for p in paras if not re.match(r"v\d", p)]
     sample = re.search(r"^## (Plant[^\n]*)\n.*?^```cpp\n(.*?)^```\n\n([^\n]*)", text, re.M | re.S)
-    if len(words) < 2 or not version or not sample:
-        sys.exit("gen_site: README.md has lost what the front page shows: a tagline and a paragraph before the first ##, "
-                 "a line starting v<version>, and a ```cpp sample under ## Plant …")
+    marks = re.search(r"^## Trademarks\n\n(.*?)(?:\n\n|\Z)", text, re.M | re.S)
+    if len(words) < 2 or not version or not sample or not marks:
+        sys.exit("gen_site: README.md has lost what the site shows: a tagline and a paragraph before the first ##, "
+                 "a line starting v<version>, a ```cpp sample under ## Plant …, and a paragraph under ## Trademarks")
     after = re.match(r"[^.]*\.", sample.group(3))
     return {"tagline": words[0], "intro": words[1], "version": version.group(1), "title": sample.group(1).strip(),
-            "sample": sample.group(2).rstrip(), "after": after.group(0) if after else ""}
+            "sample": sample.group(2).rstrip(), "after": after.group(0) if after else "",
+            "trademarks": " ".join(marks.group(1).split())}
 
 
 def md_inline(s: str) -> str:
@@ -783,7 +813,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <main>
 <div class="crumb">{crumb}</div>
 {body}
-<footer class="foot">MATLAB® and Simulink® are registered trademarks of The MathWorks, Inc. Damp is not affiliated with or endorsed by MathWorks; its pages name MATLAB® functions only to compare with them.</footer>
+<footer class="foot">{esc(readme()["trademarks"])}</footer>
 </main>
 <nav class="toc" aria-label="On this page">{"<b>On this page</b>" + toc_html if toc else ""}</nav>
 </div>
@@ -1203,8 +1233,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     mat = list(dict.fromkeys(blocks(a.find("blocks"), c) for _, secs in d.parts for a in secs.get("MATLAB", [])))
     section("matlab", "Compare with MATLAB®", "".join(mat), toc, body)
 
-    refs = list(dict.fromkeys(s for f in fs for s in sees(f, c)))
-    section("see", "References", '<ul class="plain">' + "".join(f"<li>{r}</li>" for r in refs) + "</ul>" if refs else "", toc, body)
+    see_sections(fs, c, toc, body)
 
     ex = example_uses(name)
     section("examples", "Examples", '<div class="ex">' + "".join(
@@ -1265,8 +1294,7 @@ def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: di
         notes = designs[d].option_notes.get(name, []) if d in designs else []
         on += f'<li><p class="who"><a href="design.{d}.html"><code>design::{esc(d)}</code></a>{how}</p>' + "".join(notes) + "</li>"
     section("designs", "Designs", f'<ul class="plain takers">{on}</ul>' if on else "", toc, body)
-    refs = sees(rec, c)
-    section("see", "References", '<ul class="plain">' + "".join(f"<li>{r}</li>" for r in refs) + "</ul>" if refs else "", toc, body)
+    see_sections([rec], c, toc, body)
     return "\n".join(body), toc
 
 

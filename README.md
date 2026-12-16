@@ -112,10 +112,8 @@ What `make release-check` adds, each also a target of its own and each skip a fa
 
 ## Trademarks
 
-MATLAB®, Simulink®, and related MathWorks product names are trademarks of The
-MathWorks, Inc. Arduino® is a trademark of Arduino SA. PlatformIO® is a trademark
-of PlatformIO Labs UG. Other names may be trademarks of their owners. Use here
-does not imply endorsement. The C++ names `matlab::` / `matlab.hpp` are library
-API identifiers, not MathWorks products.
+MATLAB® and Simulink® are registered trademarks of The MathWorks, Inc. Arm® and Cortex® are registered trademarks of Arm Limited (or its subsidiaries) in the US and/or elsewhere. Arduino® is a trademark of Arduino S.r.l. PlatformIO is a trademark of PlatformIO Labs. Other names may be trademarks of their owners. Damp is not affiliated with or endorsed by any of them, and names their products only to say what it works with or compares to.
+
+The C++ names `matlab::` and `matlab.hpp` are Damp's own identifiers, not MathWorks products.
 
 [docs]: https://wetmelon.github.io/damp/
