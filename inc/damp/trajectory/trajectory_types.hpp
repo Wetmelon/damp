@@ -10,33 +10,41 @@
  * @brief Shared value types and low-level helpers for the trajectory generators.
  *
  * Defines the data structures that appear across multiple profile families:
- * - TrajectoryLimits — kinematic bounds (Vmax, Amax, Dmax, Jmax)
- * - TrajectoryState — time-domain command (position…jerk) for servo / PTP / S-curve
+ * - TrajectoryLimits — one axis's or joint's velocity, acceleration, deceleration and jerk limits
+ * - TrajectoryState — time-domain command (position…jerk) for servo / PTP / S-curve, in damp::
  * - Jet — order-N derivative chain (scales past jerk for high-order polys / cams)
  * - TrajectoryBoundary — fixed-size endpoint BCs (p…jerk) for common poly orders
- * - design::detail::factorial / design::detail::falling_factorial — shared
- *   polynomial-coefficient helpers for the motion pack's polynomial and spline
- *   profiles (not yet public)
- * - detail::segment_at — the bounded binary search the piecewise evaluators use
- *   to find the segment that holds a time
  *
- * The profile families themselves (S-curve, polynomial, spline) are in the motion
- * pack, not yet public; each of its profile headers pulls this one in. In this tree,
- * include it for the shared types, e.g. a TrajectoryState for toolbox/actuator.hpp.
+ * Include this header only when you need the shared types without pulling in a full
+ * profile family. Normally just include the profile header you need (e.g.
+ * `damp/trajectory/scurve.hpp`) — each one already pulls this in.
  */
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 
-namespace damp {
+namespace damp::trajectory {
+
+namespace detail {
+using ::damp::detail::convert;     ///< The core's as<U>() conversion, named once in the trajectory pack
+using ::damp::detail::design_runs; ///< The core's check of a design a runtime is built from, named once in the trajectory pack
+} // namespace detail
 
 /**
- * @brief Asymmetric kinematic limits for a trapezoidal or S-curve motion profile.
+ * @brief The limits of one axis or joint, or of a tool along its path, for every generator in damp/trajectory/.
  *
- * @p max_acceleration bounds the approach-to-cruise ramp and @p max_deceleration
- * the approach-to-target ramp (they may differ). All three must be > 0.
+ * max_acceleration holds where the axis speeds up and max_deceleration where it slows down,
+ * whichever way it moves. A limit that a generator uses has no default: one left out is 0 and
+ * refused. The generators use them as follows.
+ * - design::trapezoidal and design::scurve: max_acceleration on the ramp to the cruise speed,
+ *   max_deceleration on the ramp to the target. A move that starts away from its target brakes and
+ *   turns back on the first ramp, so under max_acceleration.
+ * - JerkLimitedAxis: each as the axis speeds up or slows down.
+ * - design::cartesian_move and design::topp, for a joint: the lower of the two both ways, as a
+ *   joint may speed up or slow down anywhere on the path.
  *
  * Units are consistent with the caller's length unit LU: velocity LU/s,
  * acceleration LU/s², jerk LU/s³. Profile times (`Ta`, `duration`, and
@@ -47,33 +55,43 @@ namespace damp {
 template<typename T = double>
 struct TrajectoryLimits {
 
-    T max_velocity{T{0}};     ///< |v| ≤ max_velocity [LU/s] (> 0)
-    T max_acceleration{T{0}}; ///< accel-region bound Amax [LU/s²] (> 0)
-    T max_deceleration{T{0}}; ///< decel-region bound Dmax [LU/s²] (> 0)
-    T max_jerk{T{0}};         ///< |j| ≤ max_jerk [LU/s³] (> 0; S-curve only, ignored by trapezoidal)
+    T max_velocity{T{0}};     ///< |v| ≤ max_velocity [LU/s], > 0
+    T max_acceleration{T{0}}; ///< |a| where the speed grows [LU/s²], > 0
+    T max_deceleration{T{0}}; ///< |a| where the speed falls [LU/s²], > 0
+    T max_jerk{T{0}};         ///< |j| ≤ max_jerk [LU/s³], > 0; not used by design::trapezoidal, nor by the path planners for a joint
 
-    /** @brief Trapezoidal validity: positive v/a/d limits (jerk is not required). */
+    /** @brief Whether the velocity, acceleration and deceleration limits are positive and finite (the jerk is not read). */
     [[nodiscard]] constexpr bool valid() const {
         return damp::finite_positive(max_velocity) && damp::finite_positive(max_acceleration) && damp::finite_positive(max_deceleration);
     }
 
-    /** @brief S-curve validity: additionally requires a positive jerk limit. */
+    /** @brief Whether all four limits are positive and finite. */
     [[nodiscard]] constexpr bool valid_jerk_limited() const { return valid() && damp::finite_positive(max_jerk); }
+
+    /** @brief Rebind the limits to another scalar type. */
+    template<typename U>
+    [[nodiscard]] constexpr TrajectoryLimits<damp::remove_const_t<U>> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
+
+} // namespace damp::trajectory
+
+namespace damp {
 
 /**
  * @brief A point on a motion profile: commanded position, velocity, acceleration.
  *
- * Time-domain servo command (feedforward slot). Caps at jerk — enough for
- * trapezoid / S-curve / cascade FF. Higher-order polys (nonic, …) use Jet
+ * Time-domain servo command (feedforward slot), in damp:: as the drives of toolbox/actuator.hpp take it. Caps at jerk — enough for
+ * trapezoid / S-curve / cascade FF. Higher-order polys (nonic, …) use trajectory::Jet
  * so the type does not grow a snap/crackle field list.
  *
- * Units match TrajectoryLimits: position [LU], velocity [LU/s], acceleration
+ * Units match trajectory::TrajectoryLimits: position [LU], velocity [LU/s], acceleration
  * [LU/s²], jerk [LU/s³]. Time arguments that produce a TrajectoryState are
  * in seconds.
  *
  * @tparam T Scalar type
- * @see Jet for order-N derivative chains (design / high-order eval)
+ * @see trajectory::Jet for order-N derivative chains (design / high-order eval)
  */
 template<typename T = double>
 struct TrajectoryState {
@@ -83,6 +101,10 @@ struct TrajectoryState {
     T acceleration{T{0}}; ///< Commanded acceleration [LU/s²]
     T jerk{T{0}};         ///< Commanded jerk [LU/s³] (meaningful for poly / S-curve)
 };
+
+} // namespace damp
+
+namespace damp::trajectory {
 
 /**
  * @brief Truncated jet of a scalar motion sample: d[k] = s⁽ᵏ⁾.
@@ -156,6 +178,7 @@ struct Jet {
         }
     }
 
+    /** @brief Rebind the jet to another scalar type. */
     template<typename U>
     [[nodiscard]] constexpr Jet<N, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
@@ -174,10 +197,10 @@ struct Jet {
  */
 template<typename T = double>
 struct TrajectoryBoundary {
-    T position{T{0}};
-    T velocity{T{0}};
-    T acceleration{T{0}};
-    T jerk{T{0}};
+    T position{T{0}};     ///< Position [LU]
+    T velocity{T{0}};     ///< Velocity [LU/s]
+    T acceleration{T{0}}; ///< Acceleration [LU/s²]
+    T jerk{T{0}};         ///< Jerk [LU/s³]
 
     /** @brief Pack into a jet of length @p N (extra slots stay zero; N > 4 ignores snap+). */
     template<size_t N>
@@ -197,79 +220,4 @@ struct TrajectoryBoundary {
     }
 };
 
-namespace design::detail {
-
-/** @brief k! (exact for modest k in float/double; used up through nonic BVP / jets). */
-template<typename T>
-constexpr T factorial(size_t k) {
-    T f{1};
-    for (size_t i = 2; i <= k; ++i) {
-        f *= static_cast<T>(i);
-    }
-    return f;
-}
-
-/**
- * @brief Falling factorial i·(i−1)···(i−k+1) = i! / (i−k)! — the k-th derivative
- * coefficient of tⁱ. Zero when i < k.
- */
-template<typename T>
-constexpr T falling_factorial(size_t i, size_t k) {
-    if (i < k) {
-        return T{0};
-    }
-    T f{1};
-    for (size_t m = 0; m < k; ++m) {
-        f *= static_cast<T>(i - m);
-    }
-    return f;
-}
-
-} // namespace design::detail
-
-namespace detail {
-
-/** @brief ⌈log₂ n⌉, 0 for n ≤ 1: the halvings a binary search over n candidates needs. */
-[[nodiscard]] consteval size_t ceil_log2(size_t n) {
-    size_t bits = 0;
-    while (bits < damp::numeric_limits<size_t>::digits && (size_t{1} << bits) < n) {
-        ++bits;
-    }
-    return bits;
-}
-
-/**
- * @brief Index of the segment that holds `t`: the largest k < @p count with start(k) ≤ t,
- *        or 0 when there is none.
- *
- * For non-decreasing segment starts this is the index the scan "advance k from 0 while
- * start(k + 1) ≤ t" stops at, found by binary search in at most ⌈log₂ NMax⌉ halvings (a
- * fixed bound: NMax is a template size). start(0) is never read, so segment 0 also holds
- * every t before the first start. A NaN @p t compares false and returns 0.
- *
- * @tparam NMax  Most segments the caller can hold (≥ 1); @p count is clamped to it
- * @param count  Segments in use
- * @param t      Query time
- * @param start  Callable `size_t k → T`, the start time of segment k (called for 1 ≤ k < count)
- */
-template<size_t NMax, typename T, typename Start>
-[[nodiscard]] constexpr size_t segment_at(size_t count, T t, Start start) {
-    static_assert(NMax >= 1, "a piecewise evaluator holds at least one segment");
-    constexpr size_t kHalvings = ceil_log2(NMax);
-    const size_t     n = (count < NMax) ? count : NMax;
-    size_t           lo = 0;
-    size_t           hi = (n > 0) ? (n - 1) : 0;
-    for (size_t step = 0; step < kHalvings && lo < hi; ++step) {
-        const size_t mid = lo + ((hi - lo + 1) / 2); // upper middle: lo < mid ≤ hi
-        if (start(mid) <= t) {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    return lo;
-}
-
-} // namespace detail
-
-} // namespace damp
+} // namespace damp::trajectory

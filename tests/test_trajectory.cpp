@@ -1,0 +1,1236 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <initializer_list>
+#include <vector>
+
+#include "damp/backend.hpp"
+#include "damp/design/status.hpp"
+#include "damp/detail/segment.hpp"
+#include "damp/trajectory/polynomial.hpp"
+#include "damp/trajectory/profile_trajectory.hpp"
+#include "damp/trajectory/scurve.hpp"
+#include "damp/trajectory/spline.hpp"
+#include "damp/trajectory/trajectory_types.hpp"
+#include "damp/trajectory/trapezoidal.hpp"
+
+#define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
+#include "doctest.h"
+#include "nonfinite.hpp"
+#include "segment_probe.hpp"
+
+using namespace damp;
+using namespace damp::trajectory;
+
+namespace {
+
+// Numerically verify a planned profile: sample eval(t) finely and check
+// boundary conditions, position/velocity continuity, that the endpoint is
+// reached, and that the kinematic limits are respected.
+struct Report {
+    double pos_err_start{0}, vel_err_start{0};
+    double pos_err_end{0}, vel_err_end{0};
+    double max_pos_jump{0}, max_vel_jump{0};
+    double max_speed{0}, max_accel_phase{0}, max_decel_phase{0};
+    bool   monotonic_through{true};
+};
+
+template<typename Profile>
+Report verify(const Profile& p) {
+    using S = decltype(p.Xi); // scalar type of the profile (float/double), no value_type alias needed
+    Report       r{};
+    const double Tf = p.duration;
+    const int    N = 4000;
+    const double dt = (Tf > 0.0) ? Tf / N : 0.0;
+
+    auto s0 = p.eval(static_cast<S>(0));
+    r.pos_err_start = std::abs(s0.position - p.Xi);
+    r.vel_err_start = std::abs(s0.velocity - p.Vi);
+
+    auto sf = p.eval(static_cast<S>(Tf));
+    r.pos_err_end = std::abs(sf.position - p.Xf);
+    r.vel_err_end = std::abs(sf.velocity - p.Vf);
+
+    // Classify |a| by phase (time window), not by sign: with asymmetric limits
+    // the first (Amax-bounded) ramp may itself be a deceleration, so accel sign
+    // does not identify the phase.
+    const double Ta = p.Ta;
+    const double Tav = p.Ta + p.Tv;
+
+    double prev_p = s0.position;
+    double prev_v = s0.velocity;
+    for (int k = 1; k <= N; ++k) {
+        const double t = k * dt;
+        const auto   st = p.eval(static_cast<S>(t));
+        const double pp = st.position;
+        const double vv = st.velocity;
+        const double aa = std::abs(st.acceleration);
+        r.max_pos_jump = std::max(r.max_pos_jump, std::abs(pp - prev_p));
+        r.max_vel_jump = std::max(r.max_vel_jump, std::abs(vv - prev_v));
+        r.max_speed = std::max(r.max_speed, std::abs(vv));
+        if (t < Ta) {
+            r.max_accel_phase = std::max(r.max_accel_phase, aa);
+        } else if (t >= Tav) {
+            r.max_decel_phase = std::max(r.max_decel_phase, aa);
+        }
+        prev_p = pp;
+        prev_v = vv;
+    }
+    return r;
+}
+
+// ScurveResult::eval as it was before the binary search: advance i from 0 while the next
+// segment starts at or before t. The oracle the lookup must reproduce bit for bit.
+template<typename T>
+TrajectoryState<T> scurve_eval_by_linear_scan(const design::ScurveResult<T>& p, T t) {
+    TrajectoryState<T> s{};
+    if (t <= T{0} || p.count == 0) {
+        s.position = p.Xi;
+        s.velocity = p.Vi;
+        return s;
+    }
+    if (t >= p.duration) {
+        s.position = p.Xf;
+        s.velocity = p.Vf;
+        return s;
+    }
+    size_t i = 0;
+    while (i + 1 < p.count && t >= p.segments[i + 1].t0) {
+        ++i;
+    }
+    const design::ScurveSegment<T>& seg = p.segments[i];
+    const T                         tau = t - seg.t0;
+    s.position = seg.p0 + (seg.v0 * tau) + (static_cast<T>(0.5) * seg.a0 * tau * tau) + (seg.jerk * tau * tau * tau / T{6});
+    s.velocity = seg.v0 + (seg.a0 * tau) + (static_cast<T>(0.5) * seg.jerk * tau * tau);
+    s.acceleration = seg.a0 + (seg.jerk * tau);
+    s.jerk = seg.jerk;
+    return s;
+}
+
+template<typename T>
+void check_scurve_matches_linear_scan(const design::ScurveResult<T>& p) {
+    REQUIRE(p.success);
+    REQUIRE(p.count > 0);
+    std::vector<T> starts{};
+    for (size_t i = 0; i < p.count; ++i) {
+        starts.push_back(p.segments[i].t0);
+    }
+    for (const T t : damp::test::segment_probe_times(starts, p.duration)) {
+        CAPTURE(t);
+        const TrajectoryState<T> got = p.eval(t);
+        const TrajectoryState<T> want = scurve_eval_by_linear_scan(p, t);
+        CHECK(got.position == want.position);
+        CHECK(got.velocity == want.velocity);
+        CHECK(got.acceleration == want.acceleration);
+        CHECK(got.jerk == want.jerk);
+    }
+}
+
+/// Time of an S-shaped change of speed by dv under an acceleration and a jerk limit.
+double speed_change_time(double dv, double accel, double jerk) {
+    const double m = std::abs(dv);
+    return (m * jerk <= accel * accel) ? 2.0 * std::sqrt(m / jerk) : (m / accel) + (accel / jerk);
+}
+
+/// The fastest of a dense scan of double-S moves: ramp to a peak speed, hold it as long as the distance asks, ramp to
+/// the end speed. `forward` says whether one of them that covers the distance never moves backward.
+struct ScannedMove {
+    double duration{1e300};
+    bool   forward{false};
+};
+
+ScannedMove scan_double_s(double h, double v0, double v1, const TrajectoryLimits<double>& lim) {
+    const auto ramps = [&](double peak) {
+        return speed_change_time(peak - v0, lim.max_acceleration, lim.max_jerk) + speed_change_time(v1 - peak, lim.max_deceleration, lim.max_jerk);
+    };
+    const auto left = [&](double peak) { // the distance the two ramps leave
+        return h - (0.5 * (v0 + peak) * speed_change_time(peak - v0, lim.max_acceleration, lim.max_jerk))
+             - (0.5 * (peak + v1) * speed_change_time(v1 - peak, lim.max_deceleration, lim.max_jerk));
+    };
+    const double        vmax = lim.max_velocity;
+    std::vector<double> peaks{};
+    for (int i = 0; i <= 400; ++i) {
+        peaks.push_back(vmax * ((i / 200.0) - 1.0));
+    }
+    for (const double center : {v0, v1, 0.0}) { // the distance turns at the end speeds
+        for (int e = 0; e < 36; ++e) {
+            for (const double side : {-1.0, 1.0}) {
+                peaks.push_back(center + (side * vmax * std::pow(10.0, -e / 4.0)));
+            }
+        }
+        peaks.push_back(center);
+    }
+    std::erase_if(peaks, [vmax](double v) { return std::abs(v) > vmax; });
+    std::sort(peaks.begin(), peaks.end());
+
+    ScannedMove best{};
+    const auto  take = [&](double peak, double duration) {
+        best.duration = std::min(best.duration, duration);
+        best.forward = best.forward || std::min({peak, v0, v1}) >= 0.0;
+    };
+    for (size_t i = 0; i < peaks.size(); ++i) {
+        const double peak = peaks[i];
+        if (std::abs(peak) > 1e-9 * vmax && left(peak) / peak >= 0.0) {
+            take(peak, ramps(peak) + (left(peak) / peak));
+        }
+        if (i > 0 && (left(peaks[i - 1]) > 0.0) != (left(peak) > 0.0)) {
+            double     a = peaks[i - 1];
+            double     b = peak;
+            const bool sign = left(a) > 0.0;
+            for (int it = 0; it < 60; ++it) {
+                const double mid = 0.5 * (a + b);
+                ((left(mid) > 0.0) == sign ? a : b) = mid;
+            }
+            take(a, ramps(a));
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+TEST_SUITE("trajectory") {
+    using Limits = TrajectoryLimits<double>;
+
+    TEST_CASE("rest-to-rest symmetric long move: trapezoid reaches cruise") {
+        const Limits lim{2.0, 5.0, 5.0};
+        const auto   p = design::trapezoidal(0.0, 10.0, lim);
+        REQUIRE(p.success);
+        CHECK(p.Tv > 0.0);                   // long move has a cruise phase
+        CHECK(p.Vr == doctest::Approx(2.0)); // reaches Vmax
+        const auto r = verify(p);
+        CHECK(r.pos_err_start < 1e-9);
+        CHECK(r.pos_err_end < 1e-6);
+        CHECK(r.vel_err_end < 1e-6);
+        CHECK(r.max_speed <= 2.0 + 1e-6);
+        CHECK(r.max_accel_phase <= 5.0 + 1e-6);
+    }
+
+    TEST_CASE("rest-to-rest short move: triangle never reaches Vmax") {
+        const Limits lim{100.0, 5.0, 5.0}; // Vmax huge -> no cruise
+        const auto   p = design::trapezoidal(0.0, 1.0, lim);
+        REQUIRE(p.success);
+        CHECK(p.Tv == doctest::Approx(0.0));
+        CHECK(std::abs(p.Vr) < 100.0);
+        const auto r = verify(p);
+        CHECK(r.pos_err_end < 1e-6);
+        CHECK(r.vel_err_end < 1e-6);
+        // symmetric: Ta == Td
+        CHECK(p.Ta == doctest::Approx(p.Td));
+    }
+
+    TEST_CASE("asymmetric limits: gentle accel, hard decel") {
+        const Limits lim{2.0, 1.0, 8.0}; // Amax=1, Dmax=8
+        const auto   p = design::trapezoidal(0.0, 10.0, lim);
+        REQUIRE(p.success);
+        CHECK(p.Ta > p.Td); // slow accel takes longer than fast decel
+        CHECK(p.Ar == doctest::Approx(1.0));
+        CHECK(p.Dr == doctest::Approx(-8.0));
+        const auto r = verify(p);
+        CHECK(r.pos_err_end < 1e-6);
+        CHECK(r.vel_err_end < 1e-6);
+        CHECK(r.max_accel_phase <= 1.0 + 1e-6);
+        CHECK(r.max_decel_phase <= 8.0 + 1e-6);
+        CHECK(r.max_speed <= 2.0 + 1e-6);
+    }
+
+    TEST_CASE("negative direction move") {
+        const Limits lim{2.0, 5.0, 5.0};
+        const auto   p = design::trapezoidal(5.0, -5.0, lim);
+        REQUIRE(p.success);
+        CHECK(p.Vr < 0.0);
+        const auto r = verify(p);
+        CHECK(r.pos_err_end < 1e-6);
+        CHECK(r.vel_err_end < 1e-6);
+        CHECK(r.max_speed <= 2.0 + 1e-6);
+    }
+
+    TEST_CASE("arbitrary nonzero final velocity") {
+        const Limits lim{5.0, 4.0, 4.0};
+        const auto   p = design::trapezoidal({0.0, 0.0}, {8.0, 3.0}, lim);
+        REQUIRE(p.success);
+        const auto r = verify(p);
+        CHECK(r.pos_err_start < 1e-9);
+        CHECK(r.vel_err_start < 1e-9);
+        CHECK(r.pos_err_end < 1e-6);
+        CHECK(r.vel_err_end < 1e-6); // ends at Vf = 3, not 0
+        CHECK(r.max_speed <= 5.0 + 1e-6);
+    }
+
+    TEST_CASE("nonzero initial velocity, both ends moving") {
+        const Limits lim{6.0, 3.0, 5.0};
+        const auto   p = design::trapezoidal({-2.0, 1.5}, {9.0, -1.0}, lim);
+        REQUIRE(p.success);
+        const auto r = verify(p);
+        CHECK(r.pos_err_start < 1e-9);
+        CHECK(r.vel_err_start < 1e-9);
+        CHECK(r.pos_err_end < 1e-6);
+        CHECK(r.vel_err_end < 1e-6);
+        CHECK(r.max_speed <= 6.0 + 1e-6);
+    }
+
+    TEST_CASE("handbrake: initial speed exceeds Vmax toward target") {
+        const Limits lim{2.0, 5.0, 5.0};
+        const auto   p = design::trapezoidal({0.0, 4.0}, {10.0, 0.0}, lim); // Vi=4 > Vmax=2
+        REQUIRE(p.success);
+        const auto r = verify(p);
+        CHECK(r.pos_err_end < 1e-6);
+        CHECK(r.vel_err_end < 1e-6);
+        // it must brake from 4 down to the cruise speed: first phase decelerates
+        CHECK(p.Ar < 0.0);
+    }
+
+    TEST_CASE("invalid limits and out-of-range Vf report failure") {
+        CHECK_FALSE(design::trapezoidal(0.0, 10.0, Limits{0.0, 5.0, 5.0}).success);
+        CHECK_FALSE(design::trapezoidal(0.0, 10.0, Limits{2.0, -1.0, 5.0}).success);
+        CHECK_FALSE(design::trapezoidal({0.0, 0.0}, {1.0, 99.0}, Limits{2.0, 5.0, 5.0}).success);
+    }
+
+    TEST_CASE("non-finite inputs are refused under -ffast-math") {
+        const double nan = damp::test::runtime_nan<double>();
+        const double inf = damp::test::runtime_inf<double>();
+        const Limits lim{2.0, 5.0, 5.0, 30.0};
+
+        // Trapezoidal
+        CHECK_FALSE(design::trapezoidal({nan, 0.0}, {1.0, 0.0}, lim).success);
+        CHECK_FALSE(design::trapezoidal({0.0, nan}, {1.0, 0.0}, lim).success);
+        CHECK_FALSE(design::trapezoidal({0.0, 0.0}, {inf, 0.0}, lim).success);
+        CHECK_FALSE(design::trapezoidal({0.0, 0.0}, {1.0, nan}, lim).success);
+        CHECK_FALSE(design::trapezoidal(0.0, 1.0, Limits{nan, 5.0, 5.0}).success);
+        CHECK_FALSE(design::trapezoidal(0.0, 1.0, Limits{2.0, inf, 5.0}).success);
+
+        // S-curve
+        CHECK_FALSE(design::scurve({nan, 0.0}, {1.0, 0.0}, lim).success);
+        CHECK_FALSE(design::scurve({0.0, inf}, {1.0, 0.0}, lim).success);
+        CHECK_FALSE(design::scurve({0.0, 0.0}, {1.0, nan}, lim).success);
+        CHECK_FALSE(design::scurve(0.0, 1.0, Limits{2.0, 5.0, 5.0, nan}).success);
+        CHECK_FALSE(design::scurve(0.0, 1.0, Limits{2.0, 5.0, 5.0, inf}).success);
+
+        // Polynomial
+        CHECK_FALSE(design::min_jerk(0.0, 1.0, nan).success);
+        CHECK_FALSE(design::min_jerk(0.0, 1.0, inf).success);
+        CHECK_FALSE(design::min_jerk(nan, 1.0, 1.0).success);
+        CHECK_FALSE(design::min_jerk(0.0, inf, 1.0).success);
+
+        // Runtime clock ignores NaN and ±Inf dt
+        Trajectory traj{design::trapezoidal(0.0, 10.0, lim)};
+        (void)traj.step(nan);
+        (void)traj.step(inf);
+        (void)traj.step(-inf);
+        CHECK(traj.time() == 0.0);
+
+        damp::array<Trajectory<design::TrapezoidalResult<double>>, 2> axes{
+            Trajectory{design::trapezoidal(0.0, 2.0, lim)},
+            Trajectory{design::trapezoidal(0.0, 6.0, lim)},
+        };
+        TrajectoryBank<2, Trajectory<design::TrapezoidalResult<double>>> bank{axes};
+        (void)bank.step(nan);
+        (void)bank.step(inf);
+        (void)bank.step(-inf);
+        CHECK(bank.time() == 0.0);
+    }
+
+    // Random moves over many decades of length unit: each plan succeeds, starts and ends where asked, and
+    // moves continuously, whatever the unit (an absolute tolerance turned a float move of 1e-6 into a step).
+    template<typename T>
+    void check_random_moves(auto plan) {
+        uint32_t   rng = 12345u;
+        const auto uniform = [&rng] {
+            rng = (rng * 1664525u) + 1013904223u;
+            return static_cast<T>(rng >> 8) / static_cast<T>(1u << 24);
+        };
+        for (int trial = 0; trial < 4000; ++trial) {
+            const T                   unit = damp::pow(T{10}, (T{12} * uniform()) - T{8}); // 1e-8 … 1e4
+            const TrajectoryLimits<T> lim{unit * (T{0.5} + uniform()), unit * (T{1} + (T{5} * uniform())), unit * (T{1} + (T{5} * uniform())), unit * (T{10} + (T{50} * uniform()))};
+            const bool                at_rest = (trial % 3) == 0;
+            const bool                at_vmax = (trial % 7) == 0;
+            const T                   x0 = unit * (uniform() - T{0.5});
+            const T                   v0 = at_rest ? T{0} : (at_vmax ? lim.max_velocity : (unit * ((T{4} * uniform()) - T{2})));
+            const T                   v1 = at_rest ? T{0} : (at_vmax ? lim.max_velocity : (lim.max_velocity * ((T{2} * uniform()) - T{1})));
+            const T                   braking = ((v1 * v1) - (v0 * v0)) / (T{-2} * lim.max_deceleration); // one ramp alone covers it
+            const T                   x1 = x0 + (((trial % 5) == 0) ? braking : (unit * T{3} * (uniform() - T{0.5}) * damp::pow(T{10}, T{-3} * uniform())));
+            CAPTURE(trial);
+            CAPTURE(unit);
+            const auto p = plan(TrajectoryBoundary<T>{x0, v0}, TrajectoryBoundary<T>{x1, v1}, lim);
+            REQUIRE(p.success);
+            CHECK(p.eval(p.duration).position == x1);
+            const T   speed = damp::abs(v0) + lim.max_velocity;
+            const int steps = 200;
+            const T   dt = p.duration / static_cast<T>(steps);
+            T         gap{0};
+            T         prev = p.eval(T{0}).position;
+            for (int i = 1; i <= steps; ++i) {
+                const T x = p.eval(dt * static_cast<T>(i)).position;
+                gap = damp::max(gap, damp::abs(x - prev) - (speed * dt));
+                prev = x;
+            }
+            CHECK(gap <= static_cast<T>(damp::is_same_v<T, float> ? 1e-3 : 1e-7) * (damp::abs(x0) + damp::abs(x1) + (speed * p.duration) + (speed * speed / lim.max_deceleration)));
+        }
+    }
+
+    TEST_CASE("random trapezoidal and S-curve moves in any unit, float and double") {
+        const auto trap = [](const auto& start, const auto& end, const auto& lim) { return design::trapezoidal(start, end, lim); };
+        const auto curve = [](const auto& start, const auto& end, const auto& lim) { return design::scurve(start, end, lim); };
+        check_random_moves<double>(trap);
+        check_random_moves<float>(trap);
+        check_random_moves<double>(curve);
+        check_random_moves<float>(curve);
+    }
+
+    TEST_CASE("a float move far below 1 length unit is planned, not stepped") {
+        const TrajectoryLimits<float> lim{1e-6f, 1e-5f, 1e-5f, 1e-4f};
+        const auto                    trap = design::trapezoidal(0.0f, 1e-6f, lim);
+        const auto                    curve = design::scurve(0.0f, 1e-6f, lim);
+        REQUIRE(trap.success);
+        REQUIRE(curve.success);
+        CHECK(trap.duration == doctest::Approx(1.1f));
+        CHECK(curve.duration > trap.duration);
+        CHECK(curve.eval(0.5f * curve.duration).position == doctest::Approx(0.5e-6).epsilon(1e-3));
+    }
+
+    TEST_CASE("a failed design holds the start state and is refused mid-move") {
+        const Limits lim{2.0, 5.0, 5.0, 30.0};
+        const auto   bad = design::trapezoidal(1.0, 4.0, Limits{0.0, 5.0, 5.0});
+        REQUIRE_FALSE(bad.success);
+        CHECK(bad.eval(1.0).position == 1.0); // not the target
+        CHECK(design::scurve(1.0, 4.0, Limits{0.0, 5.0, 5.0}).eval(1.0).position == 1.0);
+
+        Trajectory traj{design::trapezoidal(0.0, 10.0, lim)};
+        (void)traj.step(0.5);
+        CHECK_FALSE(traj.set_profile(bad));
+        CHECK(traj.valid());
+        CHECK(traj.time() == 0.5);
+
+        TrajectoryBank bank{damp::array{traj, Trajectory{design::trapezoidal(0.0, 2.0, lim)}}};
+        (void)bank.step(0.5);
+        CHECK_FALSE(bank.set_axis(0, Trajectory{bad}));
+        CHECK_FALSE(bank.set_axis(2, traj));
+        CHECK_FALSE(bank.set_axes(damp::array{traj, Trajectory{bad}}));
+        CHECK(bank.valid());
+        CHECK(bank.time() == 0.5);
+    }
+
+    TEST_CASE("every axis of a bank is at rest at its end, whatever its scale rounds to") {
+        // t·k at the end may round below the axis's own duration, where it still decelerates.
+        const TrajectoryLimits<float> lim{2.0f, 5.0f, 5.0f};
+        for (int i = 1; i < 200; ++i) {
+            TrajectoryBank bank{damp::array{Trajectory{design::trapezoidal(0.0f, 0.037f * static_cast<float>(i), lim)}, Trajectory{design::trapezoidal(0.0f, 8.3f, lim)}}};
+            while (!bank.done()) {
+                (void)bank.step(0.1f);
+            }
+            const auto s = bank.step(0.1f);
+            CAPTURE(i);
+            CHECK(s[0].acceleration == 0.0f);
+            CHECK(s[1].acceleration == 0.0f);
+        }
+    }
+
+    TEST_CASE("a trapezoid's acceleration at its start is its first phase's, and 0 before it") {
+        const Limits lim{2.0, 5.0, 4.0};
+        const auto   up = design::trapezoidal(0.0, 10.0, lim);
+        REQUIRE(up.success);
+        CHECK(up.eval(0.0).acceleration == up.Ar);
+        CHECK(up.eval(-0.1).acceleration == 0.0);
+        CHECK(up.eval(-0.1).position == 0.0);
+        const auto brake = design::trapezoidal({0.0, 2.0}, {0.5, 0.0}, lim); // 2²/(2·4) = 0.5: one braking ramp
+        REQUIRE(brake.success);
+        REQUIRE(brake.Ta == 0.0);
+        REQUIRE(brake.Tv == 0.0);
+        CHECK(brake.eval(0.0).acceleration == brake.Dr);
+        CHECK(brake.eval(-0.1).acceleration == 0.0);
+    }
+
+    TEST_CASE("an S-curve in units where the squared acceleration overflows float keeps its limits") {
+        const TrajectoryLimits<float> lim{.max_velocity = 1e16f, .max_acceleration = 1e20f, .max_deceleration = 1e20f, .max_jerk = 1e25f};
+        const auto                    p = design::scurve(0.0f, 1e13f, lim);
+        REQUIRE(p.success);
+        float worst = 0.0f;
+        for (int i = 0; i <= 200; ++i) {
+            worst = damp::max(worst, damp::abs(p.eval(p.duration * static_cast<float>(i) / 200.0f).acceleration));
+        }
+        CHECK(worst <= 1.0001e20f);
+    }
+
+    TEST_CASE("an end with a derivative the profile has no condition for is refused, not dropped") {
+        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        using enum design::DesignStatus;
+        CHECK(design::trapezoidal({.position = 0.0, .velocity = 1.0}, {.position = 1.0}, lim).status == ok);
+        CHECK(design::trapezoidal({.position = 0.0, .acceleration = 1.0}, {.position = 1.0}, lim).status == invalid_parameter);
+        CHECK(design::scurve({.position = 0.0}, {.position = 1.0, .acceleration = 1.0}, lim).status == invalid_parameter);
+        CHECK(design::scurve({.position = 0.0, .jerk = 1.0}, {.position = 1.0}, lim).status == invalid_parameter);
+        const auto cubic = design::poly_trajectory<3>(TrajectoryBoundary<double>{.position = 2.0, .acceleration = 1.0}, TrajectoryBoundary<double>{.position = 1.0}, 1.0);
+        CHECK(cubic.status == invalid_parameter);
+        CHECK(cubic.eval(0.5).position == 2.0);
+        const damp::array<double, 3> t{0.0, 1.0, 2.0};
+        const damp::array<double, 3> p{0.0, 1.0, 3.0};
+        CHECK(design::cubic_spline(t, p, {.velocity = 1.0}, {.velocity = 2.0}).status == ok);
+        CHECK(design::cubic_spline(t, p, {.acceleration = 1.0}).status == invalid_parameter);
+        CHECK(design::quintic_spline(t, p, {.acceleration = 1.0}).status == ok);
+        CHECK(design::quintic_spline(t, p, {}, {.position = 3.0}).status == invalid_parameter); // the waypoint's
+    }
+
+    TEST_CASE("trivial move: already at target") {
+        const Limits lim{2.0, 5.0, 5.0};
+        const auto   p = design::trapezoidal(3.0, 3.0, lim);
+        REQUIRE(p.success);
+        CHECK(p.duration == doctest::Approx(0.0));
+        CHECK(p.eval(0.0).position == doctest::Approx(3.0));
+    }
+
+    TEST_CASE("runtime step() walks the profile and reports done") {
+        const Limits lim{2.0, 5.0, 5.0};
+        const auto   p = design::trapezoidal(0.0, 10.0, lim).as<float>();
+        Trajectory   traj(p);
+        static_assert(damp::is_same_v<decltype(traj), Trajectory<design::TrapezoidalResult<float>>>);
+        REQUIRE(traj.valid());
+        CHECK(traj.profile().peak_velocity() == doctest::Approx(2.0f)); // long move cruises at Vmax
+        CHECK_FALSE(traj.done());
+        const float dt = 1.0e-3f;
+        for (int k = 0; k < 10000 && !traj.done(); ++k) {
+            traj.step(dt);
+        }
+        CHECK(traj.done());
+        CHECK(traj.eval(traj.duration()).position == doctest::Approx(10.0f).epsilon(0.001));
+    }
+
+    TEST_CASE("fuzz: random plans satisfy BCs, continuity, and limits") {
+        // Simple LCG for reproducibility (no <random> dependence on platform).
+        uint64_t seed = 0x1234567ull;
+        auto     rnd = [&seed](double lo, double hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            const double u = static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53);
+            return lo + ((hi - lo) * u);
+        };
+        for (int i = 0; i < 500; ++i) {
+            const double Vmax = rnd(0.5, 10.0);
+            const double Amax = rnd(0.5, 10.0);
+            const double Dmax = rnd(0.5, 10.0);
+            const Limits lim{Vmax, Amax, Dmax};
+            const double Xi = rnd(-20.0, 20.0);
+            const double Xf = rnd(-20.0, 20.0);
+            const double Vi = rnd(-2.0 * Vmax, 2.0 * Vmax); // over-speed starts too
+            const double Vf = rnd(-Vmax, Vmax);
+            const auto   p = design::trapezoidal({Xi, Vi}, {Xf, Vf}, lim);
+            REQUIRE_MESSAGE(p.success, "i=" << i);
+            const auto   r = verify(p);
+            const double pos_tol = 1e-4 * (1.0 + std::abs(Xf - Xi));
+            const double vel_tol = 1e-4 * (1.0 + Vmax);
+            CHECK_MESSAGE(r.pos_err_start < 1e-7, "i=" << i);
+            CHECK_MESSAGE(r.vel_err_start < 1e-7, "i=" << i);
+            CHECK_MESSAGE(r.pos_err_end < pos_tol, "i=" << i);
+            CHECK_MESSAGE(r.vel_err_end < vel_tol, "i=" << i);
+            // continuity: per-step jumps stay small relative to the profile scale
+            CHECK_MESSAGE(r.max_vel_jump < ((Amax + Dmax) * (p.duration / 4000.0)) + 1e-6, "i=" << i);
+            CHECK_MESSAGE(r.max_pos_jump < (std::max(Vmax, std::abs(Vi)) * (p.duration / 4000.0)) + 1e-6, "i=" << i);
+            CHECK_MESSAGE(r.max_speed <= std::max(Vmax, std::abs(Vi)) + 1e-4, "i=" << i);
+            CHECK_MESSAGE(r.max_accel_phase <= Amax + 1e-4, "i=" << i);
+            CHECK_MESSAGE(r.max_decel_phase <= Dmax + 1e-4, "i=" << i);
+        }
+    }
+
+    TEST_CASE("short move between moving ends covers exactly Xf - Xi") {
+        // The peak lies between Vi and Vf: one ramp pair that the old planner never tried.
+        const Limits lim{1.0, 1.0, 1.0};
+        for (const auto& c : {damp::array<double, 4>{0.0, 0.5, 0.1, 0.0}, damp::array<double, 4>{0.0, -0.8, -0.2, 0.0}}) {
+            const auto p = design::trapezoidal({c[0], c[1]}, {c[2], c[3]}, lim);
+            REQUIRE(p.success);
+            // Closed-form distance of the three phases.
+            const double dist = (p.Vi * p.Ta) + (0.5 * p.Ar * p.Ta * p.Ta) + (p.Vr * p.Tv) + (p.Vr * p.Td) + (0.5 * p.Dr * p.Td * p.Td);
+            CHECK(dist == doctest::Approx(c[2] - c[0]).epsilon(1e-9));
+            const auto r = verify(p);
+            CHECK(r.max_pos_jump < 1e-3);
+        }
+        CHECK(design::trapezoidal({0.0, 0.0}, {1.0, 2.0}, lim).status == design::DesignStatus::invalid_parameter); // |Vf| > Vmax
+    }
+
+    // ---- Polynomial families (fixed-time, derivative-optimal) ----------------
+
+    TEST_CASE("min-jerk quintic matches the Flash-Hogan closed form") {
+        const double p0 = 2.0, pf = 9.0, T = 3.0;
+        const auto   p = design::min_jerk(p0, pf, T);
+        REQUIRE(p.success);
+        // Boundary conditions: rest-to-rest.
+        CHECK(p.eval(0.0).position == doctest::Approx(p0));
+        CHECK(p.eval(0.0).velocity == doctest::Approx(0.0));
+        CHECK(p.eval(0.0).acceleration == doctest::Approx(0.0));
+        CHECK(p.eval(T).position == doctest::Approx(pf));
+        CHECK(p.eval(T).velocity == doctest::Approx(0.0));
+        CHECK(p.eval(T).acceleration == doctest::Approx(0.0));
+        // Closed form: p0 + (pf-p0)(10τ³ - 15τ⁴ + 6τ⁵), τ = t/T.
+        for (int k = 0; k <= 20; ++k) {
+            const double t = T * k / 20.0;
+            const double tau = t / T;
+            const double ref = p0 + ((pf - p0) * ((10 * tau * tau * tau) - (15 * tau * tau * tau * tau) + (6 * tau * tau * tau * tau * tau)));
+            CHECK(p.eval(t).position == doctest::Approx(ref).epsilon(1e-9));
+        }
+    }
+
+    TEST_CASE("min-accel cubic matches the closed form and has zero end velocities") {
+        const double p0 = -1.0, pf = 4.0, T = 2.0;
+        const auto   p = design::min_accel(p0, pf, T);
+        REQUIRE(p.success);
+        CHECK(p.eval(0.0).velocity == doctest::Approx(0.0));
+        CHECK(p.eval(T).velocity == doctest::Approx(0.0));
+        CHECK(p.eval(T).position == doctest::Approx(pf));
+        for (int k = 0; k <= 20; ++k) {
+            const double t = T * k / 20.0;
+            const double tau = t / T;
+            const double ref = p0 + ((pf - p0) * ((3 * tau * tau) - (2 * tau * tau * tau)));
+            CHECK(p.eval(t).position == doctest::Approx(ref).epsilon(1e-9));
+        }
+    }
+
+    TEST_CASE("min-snap septic zeroes velocity, acceleration and jerk at both ends") {
+        const double p0 = 0.0, pf = 5.0, T = 4.0;
+        const auto   p = design::min_snap(p0, pf, T);
+        REQUIRE(p.success);
+        for (double t : {0.0, T}) {
+            CHECK(p.eval(t).velocity == doctest::Approx(0.0).epsilon(1e-9));
+            CHECK(p.eval(t).acceleration == doctest::Approx(0.0).epsilon(1e-9));
+            CHECK(p.eval(t).jerk == doctest::Approx(0.0).epsilon(1e-9));
+        }
+        CHECK(p.eval(0.0).position == doctest::Approx(p0));
+        CHECK(p.eval(T).position == doctest::Approx(pf));
+    }
+
+    TEST_CASE("eval_jet agrees with eval on p…j and extends to snap") {
+        const auto p = design::min_jerk(0.0, 1.0, 1.0);
+        REQUIRE(p.success);
+        const auto s = p.eval(0.3);
+        const auto j = p.eval_jet<4>(0.3);
+        CHECK(j.position() == doctest::Approx(s.position).epsilon(1e-12));
+        CHECK(j.velocity() == doctest::Approx(s.velocity).epsilon(1e-12));
+        CHECK(j.acceleration() == doctest::Approx(s.acceleration).epsilon(1e-12));
+        CHECK(j.jerk() == doctest::Approx(s.jerk).epsilon(1e-12));
+        CHECK(j.as_trajectory_state().position == doctest::Approx(s.position));
+    }
+
+    TEST_CASE("general BVP honors arbitrary nonzero boundary derivatives") {
+        using B = TrajectoryBoundary<double>;
+        const B      start{1.0, 2.0, -0.5, 0.0}; // p, v, a, (j unused for quintic)
+        const B      end{6.0, -1.0, 0.25, 0.0};
+        const double T = 2.5;
+        const auto   p = design::poly_trajectory<5>(start, end, T);
+        REQUIRE(p.success);
+        const auto s0 = p.eval(0.0);
+        const auto sf = p.eval(T);
+        CHECK(s0.position == doctest::Approx(start.position));
+        CHECK(s0.velocity == doctest::Approx(start.velocity));
+        CHECK(s0.acceleration == doctest::Approx(start.acceleration));
+        CHECK(sf.position == doctest::Approx(end.position));
+        CHECK(sf.velocity == doctest::Approx(end.velocity));
+        CHECK(p.eval(T - 1e-9).acceleration == doctest::Approx(end.acceleration)); // left limit: held at 0 from T on
+    }
+
+    TEST_CASE("velocity is the analytic derivative of position (finite difference)") {
+        const auto p = design::min_jerk(0.0, 1.0, 1.5);
+        REQUIRE(p.success);
+        const double h = 1e-6;
+        for (int k = 1; k < 20; ++k) {
+            const double t = 1.5 * k / 20.0;
+            const double fd = (p.eval(t + h).position - p.eval(t - h).position) / (2 * h);
+            CHECK(p.eval(t).velocity == doctest::Approx(fd).epsilon(1e-5));
+            const double fda = (p.eval(t + h).velocity - p.eval(t - h).velocity) / (2 * h);
+            CHECK(p.eval(t).acceleration == doctest::Approx(fda).epsilon(1e-5));
+        }
+    }
+
+    TEST_CASE("polynomial runtime walks the profile and clamps outside [0,T]") {
+        const auto p = design::min_jerk(0.0, 10.0, 2.0).as<float>();
+        Trajectory traj(p);
+        REQUIRE(traj.valid());
+        CHECK(traj.eval(-1.0f).position == doctest::Approx(0.0f));  // clamped to start
+        CHECK(traj.eval(99.0f).position == doctest::Approx(10.0f)); // clamped to end
+        const float dt = 1.0e-3f;
+        for (int k = 0; k < 4000 && !traj.done(); ++k) {
+            traj.step(dt);
+        }
+        CHECK(traj.done());
+        CHECK(traj.eval(traj.duration()).position == doctest::Approx(10.0f).epsilon(0.001));
+    }
+
+    TEST_CASE("polynomial holds its end state past the move: zero acceleration and jerk") {
+        const auto p = design::min_jerk(0.0, 1.0, 1.0);
+        CHECK(p.eval(5.0).position == doctest::Approx(1.0));
+        CHECK(p.eval(5.0).jerk == 0.0);
+        CHECK(p.eval(1.0).acceleration == 0.0);
+        CHECK(p.eval(-1.0).jerk == 0.0);
+        CHECK(p.eval(0.0).jerk == doctest::Approx(60.0)); // the right limit at the start
+    }
+
+    TEST_CASE("a failed polynomial holds its start position") {
+        const auto p = design::min_jerk(5.0, 6.0, 0.0);
+        CHECK(p.status == design::DesignStatus::invalid_parameter);
+        Trajectory traj{p};
+        CHECK(traj.step(1e-3).position == doctest::Approx(5.0));
+    }
+
+    // The move over T and its derivatives are the move over 1 s at t/T, scaled by 1/Tᵏ. Ends with a value for every
+    // derivative, scaled alike, so each power of T is there.
+    template<size_t Order, typename T>
+    void check_poly_duration(double duration) {
+        constexpr size_t D = (Order + 1) / 2;
+        Jet<D, T>        start{};
+        Jet<D, T>        end{};
+        Jet<D, double>   unit_start{};
+        Jet<D, double>   unit_end{};
+        for (size_t k = 0; k < D; ++k) {
+            const double per = std::pow(duration, -static_cast<double>(k));
+            unit_start.d[k] = 0.5 - (0.2 * static_cast<double>(k));
+            unit_end.d[k] = 1.25 + (0.3 * static_cast<double>(k));
+            start.d[k] = static_cast<T>(unit_start.d[k] * per);
+            end.d[k] = static_cast<T>(unit_end.d[k] * per);
+        }
+        CAPTURE(Order);
+        CAPTURE(duration);
+        const auto p = design::poly_trajectory<Order, T>(start, end, static_cast<T>(duration));
+        const auto unit = design::poly_trajectory<Order, double>(unit_start, unit_end, 1.0);
+        REQUIRE(p.success);
+        REQUIRE(unit.success);
+        // At t = T the terms of the polynomial, up to its largest, cancel: that is the rounding left.
+        double largest = 0.0;
+        for (const double c : unit.coeffs) {
+            largest = std::max(largest, std::abs(c));
+        }
+        const double tol = 8.0 * static_cast<double>(damp::eps<T>()) * largest * static_cast<double>(Order);
+        for (int i = 0; i < 20; ++i) {
+            const double u = static_cast<double>(i) / 20.0;
+            const auto   got = p.template eval_jet<3>(static_cast<T>(u * duration));
+            const auto   want = unit.template eval_jet<3>(u);
+            for (size_t k = 0; k < 3; ++k) {
+                CAPTURE(u);
+                CAPTURE(k);
+                const double scale = std::pow(duration, static_cast<double>(k));
+                CHECK(std::abs((static_cast<double>(got.d[k]) * scale) - want.d[k]) <= tol * std::pow(static_cast<double>(Order), static_cast<double>(k)));
+            }
+        }
+        const double at_end = static_cast<double>(p.eval(static_cast<T>(duration)).position);
+        CHECK(std::abs(at_end - unit_end.d[0]) <= tol);
+    }
+
+    TEST_CASE_TEMPLATE("a polynomial of any order is as accurate over 1 ms as over 1000 s", T, float, double) {
+        for (const double duration : {1e-3, 1e-2, 1.0, 1e3}) {
+            check_poly_duration<3, T>(duration);
+            check_poly_duration<5, T>(duration);
+            check_poly_duration<7, T>(duration);
+            check_poly_duration<9, T>(duration);
+        }
+    }
+
+    TEST_CASE("a rest-to-rest nonic in float ends on its target at any duration") {
+        for (const float duration : {1e-4f, 1e-3f, 1e-2f, 1.0f, 1e3f, 1e4f}) {
+            CAPTURE(duration);
+            const auto p = design::poly_trajectory<9, float>(Jet<5, float>{}, Jet<5, float>{.d = {1.0f}}, duration);
+            REQUIRE(p.success);
+            CHECK(damp::abs(p.eval(duration).position - 1.0f) <= 600.0f * damp::eps<float>()); // its terms reach 540
+        }
+    }
+
+    TEST_CASE("a duration whose power the scalar cannot hold is refused") {
+        const auto p = design::poly_trajectory<9, float>(Jet<5, float>{}, Jet<5, float>{.d = {1.0f}}, 1e-6f); // T⁻⁹ = 1e54
+        CHECK(p.status == design::DesignStatus::not_converged);
+        CHECK(p.duration == 0.0f);
+        CHECK(design::poly_trajectory<9>(Jet<5, double>{}, Jet<5, double>{.d = {1.0}}, 1e-6).success);
+    }
+
+    TEST_CASE("degenerate duration reports failure") {
+        CHECK_FALSE(design::min_jerk(0.0, 1.0, 0.0).success);
+        CHECK_FALSE(design::poly_trajectory<3>(TrajectoryBoundary<double>{}, TrajectoryBoundary<double>{1.0}, -1.0).success);
+    }
+
+    // ---- Jerk-limited double-S (S-curve) -------------------------------------
+
+    // Verify an S-curve profile by fine sampling: boundary conditions, that the
+    // endpoint is reached, C² continuity (continuous acceleration, so the per-step
+    // accel jump is bounded by Jmax·dt), and the v/a/jerk limits.
+    struct ScReport {
+        double pos_err_start{0}, vel_err_start{0}, pos_err_end{0}, vel_err_end{0};
+        double accel_start{0}, accel_end{0};
+        double max_speed{0}, max_accel{0}, max_jerk{0}, max_accel_jump{0};
+    };
+    auto verify_scurve = [](const auto& p) {
+        ScReport     r{};
+        const double Tf = p.duration;
+        const int    N = 6000;
+        const double dt = (Tf > 0.0) ? Tf / N : 0.0;
+        const auto   s0 = p.eval(0.0);
+        const auto   sf = p.eval(p.duration);
+        r.pos_err_start = std::abs(s0.position - p.Xi);
+        r.vel_err_start = std::abs(s0.velocity - p.Vi);
+        r.pos_err_end = std::abs(sf.position - p.Xf);
+        r.vel_err_end = std::abs(sf.velocity - p.Vf);
+        double prev_a = p.eval(0.0).acceleration;
+        for (int k = 1; k <= N; ++k) {
+            const auto   st = p.eval(k * dt);
+            const double aa = st.acceleration;
+            r.max_speed = std::max(r.max_speed, std::abs(st.velocity));
+            r.max_accel = std::max(r.max_accel, std::abs(aa));
+            r.max_jerk = std::max(r.max_jerk, std::abs(st.jerk));
+            r.max_accel_jump = std::max(r.max_accel_jump, std::abs(aa - prev_a));
+            prev_a = aa;
+        }
+        r.accel_start = std::abs(s0.acceleration);
+        r.accel_end = std::abs(static_cast<double>(p.eval(p.duration - 1e-9).acceleration));
+        return r;
+    };
+
+    TEST_CASE("S-curve long move: reaches Vmax and Amax, C²") {
+        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        const auto                     p = design::scurve(0.0, 10.0, lim);
+        REQUIRE(p.success);
+        const auto r = verify_scurve(p);
+        CHECK(r.pos_err_end < 1e-5);
+        CHECK(r.vel_err_end < 1e-5);
+        CHECK(r.accel_start < 1e-6);
+        CHECK(r.accel_end < 1e-4);
+        CHECK(r.max_speed <= 2.0 + 1e-4);
+        CHECK(r.max_accel <= 5.0 + 1e-4);
+        CHECK(r.max_jerk <= 30.0 + 1e-4);
+        CHECK(r.max_accel_jump < (30.0 * (p.duration / 6000.0)) + 1e-6);
+    }
+
+    TEST_CASE("S-curve converges to the trapezoidal as Jmax grows") {
+        const TrajectoryLimits<double> lim_s{2.0, 5.0, 5.0, 5.0e5};
+        const TrajectoryLimits<double> lim_t{2.0, 5.0, 5.0};
+        const auto                     ps = design::scurve(0.0, 10.0, lim_s);
+        const auto                     pt = design::trapezoidal(0.0, 10.0, lim_t);
+        REQUIRE(ps.success);
+        REQUIRE(pt.success);
+        CHECK(ps.duration == doctest::Approx(pt.duration).epsilon(0.005));
+    }
+
+    TEST_CASE("S-curve respects asymmetric accel vs decel limits") {
+        const TrajectoryLimits<double> lim{3.0, 2.0, 8.0, 40.0}; // Amax=2, Dmax=8
+        const auto                     p = design::scurve(0.0, 20.0, lim);
+        REQUIRE(p.success);
+        double max_a_accel = 0.0, max_a_decel = 0.0;
+        bool   peaked = false;
+        double prev_v = 0.0;
+        for (int k = 0; k <= 4000; ++k) {
+            const auto   st = p.eval(p.duration * k / 4000.0);
+            const double v = st.velocity;
+            if (v + 1e-9 < prev_v) {
+                peaked = true;
+            }
+            if (!peaked) {
+                max_a_accel = std::max(max_a_accel, std::abs(st.acceleration));
+            } else {
+                max_a_decel = std::max(max_a_decel, std::abs(st.acceleration));
+            }
+            prev_v = v;
+        }
+        CHECK(max_a_accel <= 2.0 + 1e-3);
+        CHECK(max_a_decel <= 8.0 + 1e-3);
+        CHECK(max_a_decel > 2.0 + 1e-3); // decel really exceeds the accel cap
+    }
+
+    TEST_CASE("S-curve very short move never reaches Amax (triangular accel)") {
+        const TrajectoryLimits<double> lim{10.0, 5.0, 5.0, 20.0};
+        const auto                     p = design::scurve(0.0, 0.05, lim);
+        REQUIRE(p.success);
+        const auto r = verify_scurve(p);
+        CHECK(r.pos_err_end < 1e-5);
+        CHECK(r.vel_err_end < 1e-5);
+        CHECK(r.max_accel < 5.0); // plateau never reached
+        CHECK(r.max_jerk <= 20.0 + 1e-4);
+    }
+
+    TEST_CASE("S-curve runtime walks the profile") {
+        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        const auto                     p = design::scurve(0.0, 10.0, lim).as<float>();
+        Trajectory                     traj(p);
+        REQUIRE(traj.valid());
+        CHECK_FALSE(traj.done());
+        for (int k = 0; k < 20000 && !traj.done(); ++k) {
+            traj.step(1.0e-3f);
+        }
+        CHECK(traj.done());
+        CHECK(traj.eval(traj.duration()).position == doctest::Approx(10.0f).epsilon(0.001));
+    }
+
+    TEST_CASE("S-curve invalid limits report failure") {
+        CHECK_FALSE(design::scurve(0.0, 10.0, TrajectoryLimits<double>{2.0, 5.0, 5.0, 0.0}).success);
+        CHECK_FALSE(
+            design::scurve({0.0, 0.0}, {1.0, 99.0}, TrajectoryLimits<double>{2.0, 5.0, 5.0, 30.0}).success
+        );
+    }
+
+    TEST_CASE("S-curve handbrake: |Vi| > Vmax still reaches endpoint") {
+        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        const auto                     p = design::scurve({0.0, 4.0}, {10.0, 0.0}, lim); // Vi=4 > Vmax=2
+        REQUIRE(p.success);
+        const auto r = verify_scurve(p);
+        CHECK(r.pos_err_end < 1e-4);
+        CHECK(r.vel_err_end < 1e-4);
+        CHECK(r.max_jerk <= 30.0 + 1e-4);
+        // Peak speed may temporarily exceed Vmax (handbrake from Vi) but ends at rest.
+        CHECK(p.eval(p.duration).velocity == doctest::Approx(0.0));
+    }
+
+    TEST_CASE("S-curve eval's binary-search segment lookup reproduces the linear scan bit for bit") {
+        // Seven phases (cruise reached), five (no acceleration plateau), a handbrake, and float.
+        const TrajectoryLimits<double> lim{2.0, 5.0, 4.0, 30.0};
+        check_scurve_matches_linear_scan(design::scurve(0.0, 10.0, lim));
+        check_scurve_matches_linear_scan(design::scurve(0.0, 0.3, lim));
+        check_scurve_matches_linear_scan(design::scurve({0.0, 4.0}, {10.0, -1.0}, lim));
+        check_scurve_matches_linear_scan(design::scurve({-1.0, 0.5}, {6.0, 0.0}, lim).as<float>());
+    }
+
+    TEST_CASE_TEMPLATE("segment_at finds the linear scan's segment within ⌈log₂ N⌉ halvings", T, float, double) {
+        // Non-decreasing starts with repeated values, every count up to the capacity, probes at,
+        // beside and between the starts and outside them. Each call of `start` is one halving.
+        const auto check_capacity = [&]<size_t N>() {
+            constexpr size_t  bound = damp::detail::ceil_log2(N);
+            damp::array<T, N> starts{};
+            for (size_t j = 0; j < N; ++j) {
+                starts[j] = static_cast<T>((j / 2) * (j / 2)) * static_cast<T>(0.5); // 0, 0, 0.5, 0.5, 2, 2, …
+            }
+            for (size_t count = 0; count <= N; ++count) {
+                const std::vector<T> used(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>((count > 0) ? count : 1));
+                for (const T t : damp::test::segment_probe_times(used, used.back() + T{1})) {
+                    size_t     calls = 0;
+                    const auto start = [&](size_t j) {
+                        ++calls;
+                        return starts[j];
+                    };
+                    size_t scan = 0;
+                    while (scan + 1 < count && starts[scan + 1] <= t) {
+                        ++scan;
+                    }
+                    CAPTURE(N);
+                    CAPTURE(count);
+                    CAPTURE(t);
+                    CHECK(damp::detail::segment_at<N>(count, t, start) == scan);
+                    CHECK(calls <= bound);
+                }
+            }
+        };
+        check_capacity.template operator()<1>();
+        check_capacity.template operator()<2>();
+        check_capacity.template operator()<3>();
+        check_capacity.template operator()<4>();
+        check_capacity.template operator()<5>();
+        check_capacity.template operator()<7>();
+        check_capacity.template operator()<8>();
+        check_capacity.template operator()<9>();
+        check_capacity.template operator()<16>();
+        check_capacity.template operator()<17>();
+        check_capacity.template operator()<100>();
+        static_assert(damp::detail::ceil_log2(1) == 0);
+        static_assert(damp::detail::ceil_log2(2) == 1);
+        static_assert(damp::detail::ceil_log2(7) == 3);
+        static_assert(damp::detail::ceil_log2(8) == 3);
+        static_assert(damp::detail::ceil_log2(9) == 4);
+        static_assert(damp::detail::ceil_log2(100) == 7);
+    }
+
+    TEST_CASE("runtime step(dt<=0) is a no-op (units: dt in seconds)") {
+        const Limits lim{2.0, 5.0, 5.0};
+        const auto   p = design::trapezoidal(0.0, 10.0, lim);
+        Trajectory   traj(p);
+        const auto   s0 = traj.step(0.0);
+        CHECK(traj.time() == doctest::Approx(0.0));
+        CHECK(s0.position == doctest::Approx(0.0));
+        traj.step(-1.0);
+        CHECK(traj.time() == doctest::Approx(0.0));
+        traj.step(1.0e-3); // 1 ms sample period
+        CHECK(traj.time() == doctest::Approx(1.0e-3));
+
+        const TrajectoryLimits<double> slim{2.0, 5.0, 5.0, 30.0};
+        Trajectory                     straj(design::scurve(0.0, 5.0, slim));
+        straj.step(0.0);
+        CHECK(straj.time() == doctest::Approx(0.0));
+        straj.step(2.0e-3);
+        CHECK(straj.time() == doctest::Approx(2.0e-3));
+    }
+
+    TEST_CASE_TEMPLATE("runtime clock stops at the profile's duration", T, float, double) {
+        const TrajectoryLimits<double> lim{2.0, 5.0, 5.0, 30.0};
+        Trajectory                     traj(design::scurve(0.0, 10.0, lim).as<T>());
+        REQUIRE(traj.valid());
+        const T dt = static_cast<T>(1.0e-3);
+        for (int k = 0; k < 20000; ++k) { // ~3.5x the duration
+            traj.step(dt);
+        }
+        CHECK(traj.time() == traj.duration());
+        CHECK(traj.done());
+        const auto end = traj.eval(traj.duration());
+        for (int k = 0; k < 3; ++k) {
+            const auto s = traj.step(dt);
+            CHECK(s.position == end.position);
+            CHECK(s.velocity == end.velocity);
+            CHECK(s.acceleration == end.acceleration);
+        }
+        traj.step(static_cast<T>(1.0e30)); // a huge dt still lands on the end
+        CHECK(traj.time() == traj.duration());
+        traj.reset();
+        CHECK(traj.time() == T{0});
+        CHECK_FALSE(traj.done());
+    }
+
+    TEST_CASE("runtime clock does not drift on a long float run") {
+        const Limits lim{2.0, 5.0, 5.0};
+        Trajectory   traj(design::trapezoidal(0.0, 10.0, lim).as<float>());
+        REQUIRE(traj.valid());
+        for (int k = 0; k < 10000000; ++k) { // 1e7 steps of 1 ms = 10⁴ s
+            traj.step(1.0e-3f);
+        }
+        CHECK(traj.time() == traj.duration());
+        CHECK(traj.done());
+        CHECK(traj.step(1.0e-3f).position == traj.eval(traj.duration()).position);
+    }
+
+    TEST_CASE("S-curve fuzz: arbitrary Vi/Vf, asymmetric limits, C² and bounded") {
+        uint64_t seed = 0xC0FFEEull;
+        auto     rnd = [&seed](double lo, double hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            const double u = static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53);
+            return lo + ((hi - lo) * u);
+        };
+        for (int i = 0; i < 400; ++i) {
+            const double                   Vmax = rnd(0.5, 10.0);
+            const double                   Amax = rnd(0.5, 10.0);
+            const double                   Dmax = rnd(0.5, 10.0);
+            const double                   Jmax = rnd(1.0, 50.0);
+            const TrajectoryLimits<double> lim{Vmax, Amax, Dmax, Jmax};
+            const double                   Xi = rnd(-20.0, 20.0);
+            const double                   Xf = rnd(-20.0, 20.0);
+            const double                   Vi = rnd(-Vmax, Vmax);
+            const double                   Vf = rnd(-Vmax, Vmax);
+            const auto                     p = design::scurve({Xi, Vi}, {Xf, Vf}, lim);
+            REQUIRE_MESSAGE(p.success, "i=" << i);
+            const auto   r = verify_scurve(p);
+            const double pos_tol = 1e-3 * (1.0 + std::abs(Xf - Xi));
+            CHECK_MESSAGE(r.pos_err_start < 1e-7, "i=" << i);
+            CHECK_MESSAGE(r.vel_err_start < 1e-7, "i=" << i);
+            CHECK_MESSAGE(r.pos_err_end < pos_tol, "i=" << i);
+            CHECK_MESSAGE(r.vel_err_end < 1e-3 * (1.0 + Vmax), "i=" << i);
+            CHECK_MESSAGE(r.max_speed <= Vmax + 1e-3, "i=" << i);
+            CHECK_MESSAGE(r.max_accel <= std::max(Amax, Dmax) + 1e-3, "i=" << i);
+            CHECK_MESSAGE(r.max_jerk <= Jmax + 1e-3, "i=" << i);
+            CHECK_MESSAGE(r.max_accel_jump < (Jmax * (p.duration / 6000.0)) + 1e-4, "i=" << i);
+        }
+    }
+
+    TEST_CASE_TEMPLATE("S-curve between equal forward speeds goes forward, at the trapezoid's time plus its jerk phases at most", T, float, double) {
+        const TrajectoryLimits<T> lim{T(2), T(2), T(2), T(10)};
+        for (const double h : {1e-4, 1e-3, 0.01, 0.1, 0.5, 2.0, 20.0}) {
+            for (const double v : {0.0, 0.1, 1.0, 2.0}) {
+                CAPTURE(h);
+                CAPTURE(v);
+                const auto p = design::scurve({T(0), T(v)}, {T(h), T(v)}, lim);
+                const auto trap = design::trapezoidal({T(0), T(v)}, {T(h), T(v)}, lim);
+                REQUIRE(p.success);
+                REQUIRE(trap.success);
+                CHECK(p.duration <= trap.duration + T(0.4) + (T(1e-4) * p.duration)); // Amax/Jmax + Dmax/Jmax
+                for (int k = 0; k <= 200; ++k) {
+                    REQUIRE(p.eval(p.duration * T(k) / T(200)).velocity >= T(-1e-5));
+                }
+            }
+        }
+        // It took 1.863 s and backed up to -0.463 before it arrived.
+        CHECK(design::scurve({T(0), T(1)}, {T(0.5), T(1)}, lim).duration < T(0.5));
+    }
+
+    TEST_CASE_TEMPLATE("S-curve is never slower than a double-S a scan finds, and backs up only where each of those does", T, float, double) {
+        uint64_t   seed = 0x5EEDull;
+        const auto rnd = [&seed](double lo, double hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            return lo + ((hi - lo) * (static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53)));
+        };
+        int forward = 0;
+        for (int i = 0; i < 3000; ++i) {
+            const double                   vmax = std::pow(10.0, rnd(-1.0, 1.0));
+            const double                   amax = std::pow(10.0, rnd(-1.0, 1.5));
+            const TrajectoryLimits<double> lim{vmax, amax, amax * std::pow(10.0, rnd(-1.0, 1.0)), std::pow(10.0, rnd(-1.0, 3.0))};
+            const double                   v0 = (i % 10 == 0) ? 0.0 : (vmax * rnd(-1.0, 1.0) * ((i % 4 == 1) ? 3.0 : 1.0)); // some start past Vmax
+            const double                   v1 = (i % 10 == 5) ? 0.0 : (vmax * rnd(-1.0, 1.0));
+            const double                   direct = 0.5 * (v0 + v1) * speed_change_time(v1 - v0, (i % 2 == 0) ? lim.max_acceleration : lim.max_deceleration, lim.max_jerk);
+            const double                   h = (i % 3 == 0) ? (rnd(-3.0, 3.0) * vmax * vmax / amax) : (direct * rnd(0.5, 1.6)); // half of them about the shortest direct ramp
+            CAPTURE(i);
+            const auto p = design::scurve({T(0), T(v0)}, {T(h), T(v1)}, lim.as<T>());
+            REQUIRE(p.success);
+            const ScannedMove best = scan_double_s(h, v0, v1, lim);
+            CHECK(static_cast<double>(p.duration) <= best.duration * (damp::is_same_v<T, float> ? 1.01 : 1.0 + 1e-6));
+            if (v0 >= 0.0 && v1 >= 0.0 && best.forward) {
+                ++forward;
+                for (int k = 0; k <= 100; ++k) {
+                    REQUIRE(static_cast<double>(p.eval(p.duration * T(k) / T(100)).velocity) >= -1e-3 * vmax);
+                }
+            }
+        }
+        CHECK(forward > 400);
+    }
+
+    // ---- Multi-axis coordination bank ----------------------------------------
+
+    TEST_CASE("bank: axes with different move lengths arrive synchronized") {
+        const Limits lim{2.0, 5.0, 5.0};
+        // Three rest-to-rest moves of increasing distance -> increasing min-time.
+        damp::array<Trajectory<design::TrapezoidalResult<double>>, 3> axes{
+            Trajectory(design::trapezoidal(0.0, 2.0, lim)),
+            Trajectory(design::trapezoidal(0.0, 6.0, lim)),
+            Trajectory(design::trapezoidal(0.0, 12.0, lim)),
+        };
+        TrajectoryBank<3, Trajectory<design::TrapezoidalResult<double>>> bank(axes);
+        REQUIRE(bank.valid());
+
+        // T_sync is the slowest axis's native duration; that axis runs unscaled.
+        const double slowest = axes[2].duration();
+        CHECK(bank.duration() == doctest::Approx(slowest));
+        CHECK(bank.scale(2) == doctest::Approx(1.0));
+        CHECK(bank.scale(0) < bank.scale(1));
+        CHECK(bank.scale(1) < bank.scale(2));
+
+        // All axes reach their endpoints exactly at T_sync, and none before.
+        const auto   mid = bank.eval(bank.duration() * 0.5);
+        const auto   end = bank.eval(bank.duration());
+        const double targets[3] = {2.0, 6.0, 12.0};
+        for (size_t i = 0; i < 3; ++i) {
+            CHECK(end[i].position == doctest::Approx(targets[i]));
+            CHECK(end[i].velocity == doctest::Approx(0.0));
+            CHECK(std::abs(mid[i].position - targets[i]) > 1e-3); // still moving at the midpoint
+        }
+    }
+
+    TEST_CASE("bank: time-scaling keeps every axis within its own limits") {
+        const Limits                                                  lim{2.0, 5.0, 5.0};
+        damp::array<Trajectory<design::TrapezoidalResult<double>>, 2> axes{
+            Trajectory(design::trapezoidal(0.0, 1.0, lim)),  // fast (short)
+            Trajectory(design::trapezoidal(0.0, 20.0, lim)), // slow (long)
+        };
+        TrajectoryBank<2, Trajectory<design::TrapezoidalResult<double>>> bank(axes);
+        REQUIRE(bank.valid());
+
+        double    max_v0 = 0.0, max_a0 = 0.0;
+        const int N = 2000;
+        for (int k = 0; k <= N; ++k) {
+            const auto st = bank.eval(bank.duration() * k / N);
+            max_v0 = std::max(max_v0, std::abs(st[0].velocity));
+            max_a0 = std::max(max_a0, std::abs(st[0].acceleration));
+        }
+        // The short axis is heavily slowed -> peak v/a well under the limits.
+        CHECK(max_v0 <= 2.0 + 1e-9);
+        CHECK(max_a0 <= 5.0 + 1e-9);
+        CHECK(max_v0 < 2.0); // genuinely throttled, not just at the cap
+    }
+
+    TEST_CASE("bank: scaled velocity is the analytic derivative of scaled position") {
+        const Limits                                                  lim{3.0, 4.0, 4.0};
+        damp::array<Trajectory<design::TrapezoidalResult<double>>, 2> axes{
+            Trajectory(design::trapezoidal(0.0, 5.0, lim)),
+            Trajectory(design::trapezoidal(0.0, 15.0, lim)),
+        };
+        TrajectoryBank<2, Trajectory<design::TrapezoidalResult<double>>> bank(axes);
+        const double                                                     h = 1e-6;
+        for (int k = 1; k < 40; ++k) {
+            const double t = bank.duration() * k / 40.0;
+            const auto   sp = bank.eval(t + h);
+            const auto   sm = bank.eval(t - h);
+            const auto   s = bank.eval(t);
+            for (size_t i = 0; i < 2; ++i) {
+                const double fd = (sp[i].position - sm[i].position) / (2 * h);
+                CHECK(s[i].velocity == doctest::Approx(fd).epsilon(1e-4));
+            }
+        }
+    }
+
+    TEST_CASE("bank: a stationary axis holds while the others move") {
+        const Limits                                                  lim{2.0, 5.0, 5.0};
+        damp::array<Trajectory<design::TrapezoidalResult<double>>, 2> axes{
+            Trajectory(design::trapezoidal(3.0, 3.0, lim)), // no move
+            Trajectory(design::trapezoidal(0.0, 8.0, lim)), // moves
+        };
+        TrajectoryBank<2, Trajectory<design::TrapezoidalResult<double>>> bank(axes);
+        REQUIRE(bank.valid());
+        CHECK(bank.scale(0) == doctest::Approx(0.0)); // zero-duration axis
+        for (int k = 0; k <= 10; ++k) {
+            const auto st = bank.eval(bank.duration() * k / 10.0);
+            CHECK(st[0].position == doctest::Approx(3.0)); // held
+            CHECK(st[0].velocity == doctest::Approx(0.0));
+        }
+        CHECK(bank.eval(bank.duration())[1].position == doctest::Approx(8.0));
+    }
+
+    TEST_CASE("bank: S-curve axes synchronize and step() walks to done") {
+        const TrajectoryLimits<double>                           lim{2.0, 5.0, 5.0, 30.0};
+        damp::array<Trajectory<design::ScurveResult<double>>, 2> axes{
+            Trajectory(design::scurve(0.0, 4.0, lim)),
+            Trajectory(design::scurve(0.0, 13.0, lim)),
+        };
+        TrajectoryBank<2, Trajectory<design::ScurveResult<double>>> bank(axes);
+        REQUIRE(bank.valid());
+        CHECK(bank.duration() == doctest::Approx(axes[1].duration())); // slowest
+
+        int guard = 0;
+        while (!bank.done() && guard++ < 100000) {
+            bank.step(1.0e-3);
+        }
+        CHECK(bank.done());
+        const auto end = bank.eval(bank.duration());
+        CHECK(end[0].position == doctest::Approx(4.0).epsilon(1e-4));
+        CHECK(end[1].position == doctest::Approx(13.0).epsilon(1e-4));
+    }
+
+    TEST_CASE_TEMPLATE("bank: clock stops at the synchronized duration", T, float, double) {
+        const TrajectoryLimits<double>                      lim{2.0, 5.0, 5.0, 30.0};
+        damp::array<Trajectory<design::ScurveResult<T>>, 2> axes{
+            Trajectory(design::scurve(0.0, 4.0, lim).as<T>()),
+            Trajectory(design::scurve(0.0, 13.0, lim).as<T>()),
+        };
+        TrajectoryBank<2, Trajectory<design::ScurveResult<T>>> bank(axes);
+        REQUIRE(bank.valid());
+        const T dt = static_cast<T>(1.0e-3);
+        bank.step(T{0});
+        bank.step(T{-1});
+        CHECK(bank.time() == T{0});       // non-positive dt leaves the clock alone
+        for (int k = 0; k < 30000; ++k) { // ~3x the synchronized duration
+            bank.step(dt);
+        }
+        CHECK(bank.time() == bank.duration());
+        CHECK(bank.done());
+        const auto end = bank.eval(bank.duration());
+        for (int k = 0; k < 3; ++k) {
+            const auto s = bank.step(dt);
+            for (size_t i = 0; i < 2; ++i) {
+                CHECK(s[i].position == end[i].position);
+                CHECK(s[i].velocity == end[i].velocity);
+                CHECK(s[i].acceleration == end[i].acceleration);
+            }
+        }
+        bank.step(static_cast<T>(1.0e30)); // a huge dt still lands on the end
+        CHECK(bank.time() == bank.duration());
+    }
+
+    TEST_CASE("bank: clock does not drift on a long float run") {
+        const Limits                                                 lim{2.0, 5.0, 5.0};
+        damp::array<Trajectory<design::TrapezoidalResult<float>>, 2> axes{
+            Trajectory(design::trapezoidal(0.0, 2.0, lim).as<float>()),
+            Trajectory(design::trapezoidal(0.0, 10.0, lim).as<float>()),
+        };
+        TrajectoryBank<2, Trajectory<design::TrapezoidalResult<float>>> bank(axes);
+        REQUIRE(bank.valid());
+        for (int k = 0; k < 10000000; ++k) { // 1e7 steps of 1 ms = 10⁴ s
+            bank.step(1.0e-3f);
+        }
+        CHECK(bank.time() == bank.duration());
+        CHECK(bank.done());
+        CHECK(bank.step(1.0e-3f)[1].position == bank.eval(bank.duration())[1].position);
+    }
+
+    TEST_CASE("bank: invalid if any axis failed to plan") {
+        const Limits                                                  lim{2.0, 5.0, 5.0};
+        damp::array<Trajectory<design::TrapezoidalResult<double>>, 2> axes{
+            Trajectory(design::trapezoidal(0.0, 5.0, lim)),
+            Trajectory(design::trapezoidal(0.0, 5.0, Limits{0.0, 5.0, 5.0})), // bad Vmax
+        };
+        TrajectoryBank<2, Trajectory<design::TrapezoidalResult<double>>> bank(axes);
+        CHECK_FALSE(bank.valid());
+    }
+}

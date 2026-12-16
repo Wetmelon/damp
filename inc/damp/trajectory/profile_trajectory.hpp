@@ -1,0 +1,298 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file profile_trajectory.hpp
+ * @brief The runtime clock shared by every offline motion profile.
+ *
+ * Each offline profile family plans to a fixed endpoint and returns a value
+ * type with `eval(t)`, a `duration` and a `success` flag:
+ * design::TrapezoidalResult, design::ScurveResult, design::PolyTrajectoryResult and
+ * design::SplineResult, and design::CartesianMoveResult and design::ToppResult for every joint of a path move. Trajectory adds the one thing a runtime needs on
+ * top: an internal clock for `step(dt)`. TrajectoryBank plays several axes on one clock, each slowed
+ * to finish with the slowest ("coordinated joint move"). Family-specific readouts (peak
+ * velocity, segment times, coefficients) stay on the profile, via `profile()`.
+ *
+ * @code
+ * #include "damp/trajectory/scurve.hpp"
+ * using namespace damp;
+ * using namespace damp::trajectory;
+ *
+ * constexpr TrajectoryLimits<double> lim{
+ *     .max_velocity = 1.0, .max_acceleration = 2.0,
+ *     .max_deceleration = 2.0, .max_jerk = 10.0
+ * };
+ * constexpr auto prof = design::scurve(0.0, 1.0, lim);
+ * static_assert(prof.success);
+ *
+ * Trajectory traj{prof}; // Trajectory<design::ScurveResult<double>>
+ * while (!traj.done()) {
+ *     auto [pos, vel, acc, jerk] = traj.step(dt);
+ * }
+ * @endcode
+ */
+
+#include "damp/backend.hpp"
+#include "damp/design/status.hpp"
+#include "damp/math/math.hpp"
+#include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export
+
+namespace damp::trajectory {
+
+namespace detail {
+
+/**
+ * @brief The clock of a planned move, the base of every runtime that plays one: it runs from 0 to the
+ *        move's duration and stops there
+ * @tparam T Scalar type
+ */
+template<typename T>
+class MoveClock {
+public:
+    /** @brief Rewind the clock to the start of the move. */
+    constexpr void reset() { t_ = T{0}; }
+
+    [[nodiscard]] constexpr T    time() const { return t_; }              ///< Clock [s], 0 at the start of the move; it stops at duration
+    [[nodiscard]] constexpr T    duration() const { return duration_; }   ///< Length of the move [s]
+    [[nodiscard]] constexpr bool done() const { return t_ >= duration_; } ///< Clock reached the end
+
+protected:
+    constexpr MoveClock() = default;
+
+    /** @brief The clock at 0, of a move @p duration long. */
+    constexpr explicit MoveClock(T duration) : duration_(duration) {}
+
+    /** @brief Rewind the clock, for a new move @p duration long. */
+    constexpr void restart(T duration) {
+        duration_ = duration;
+        t_ = T{0};
+    }
+
+    /** @brief Advance by @p dt, no further than the duration, and return the time. One that is not positive and finite leaves it. */
+    constexpr T advance(T dt) {
+        if (damp::finite_positive(dt)) {
+            const T next = t_ + dt;
+            t_ = (damp::isfinite(next) && (next < duration_)) ? next : duration_;
+        }
+        return t_;
+    }
+
+private:
+    T duration_{T{0}};
+    T t_{T{0}};
+};
+
+} // namespace detail
+
+namespace detail {
+
+/** @brief What a profile's eval(t) may return: one axis's state, or one for each joint. */
+template<typename S, typename T>
+inline constexpr bool is_motion_state = damp::is_same_v<S, TrajectoryState<T>>;
+template<size_t N, typename T>
+inline constexpr bool is_motion_state<damp::array<TrajectoryState<T>, N>, T> = true;
+
+} // namespace detail
+
+/**
+ * @brief A planned, time-parameterized motion profile: `eval(t)` → TrajectoryState, or one for each
+ *        joint of a path move, over t ∈ [0, duration], plus `success` and its `status`. One whose own clock does
+ *        not start at 0 (a spline's, on its knots) says where, `start_time()`, and its `eval` is from there.
+ */
+template<typename P>
+concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(damp::declval<const P&>().duration)>>
+                     && requires(const P& p) {
+                            { p.success } -> damp::convertible_to<bool>;
+                            { p.status } -> damp::convertible_to<design::DesignStatus>;
+                            requires detail::is_motion_state<decltype(p.eval(p.duration)), damp::remove_cvref_t<decltype(p.duration)>>;
+                        };
+
+/**
+ * @ingroup trajectory
+ * @brief Runtime player for any planned motion profile: the profile plus a clock.
+ *
+ * Call `step(dt)` each control period to advance the clock and get the next
+ * commanded {position, velocity, acceleration, jerk}, one for each joint where the profile is a
+ * path move (design::cartesian_move, design::topp), or `eval(t)` for a stateless lookup. Re-target with `set_profile`. Allocation-free and
+ * constexpr-constructible; drops into a TrajectoryBank for coordinated
+ * multi-axis moves.
+ *
+ * @tparam Profile Planned profile type (see MotionProfile), e.g.
+ *                 design::ScurveResult\<float\>
+ */
+template<MotionProfile Profile>
+class Trajectory : public detail::MoveClock<damp::remove_cvref_t<decltype(damp::declval<const Profile&>().duration)>> {
+    using Clock = detail::MoveClock<damp::remove_cvref_t<decltype(damp::declval<const Profile&>().duration)>>;
+
+public:
+    using profile_type = Profile;                                                                ///< Planned profile type
+    using value_type = damp::remove_cvref_t<decltype(damp::declval<const Profile&>().duration)>; ///< Scalar type
+    using State = decltype(damp::declval<const Profile&>().eval(value_type{}));                  ///< What step and eval return: a TrajectoryState, or an array of one for each joint
+
+    constexpr Trajectory() = default;
+
+    /** @brief Construct from a planned profile (typically `design::scurve(...).as<T>()`). */
+    constexpr explicit Trajectory(const Profile& profile) : Clock(profile.duration), profile_(profile) {
+        (void)detail::design_runs(profile.success, profile.status);
+    }
+
+    /**
+     * @brief Replace the profile and rewind the clock (re-targeting).
+     *
+     * Refused (false, nothing changed) for a failed design: the profile that was playing plays on.
+     */
+    [[nodiscard]] constexpr bool set_profile(const Profile& profile) {
+        if (!profile.success) {
+            return false;
+        }
+        profile_ = profile;
+        this->restart(profile.duration);
+        return true;
+    }
+
+    /**
+     * @brief Advance the clock by @p dt and return the commanded state at the new time.
+     *
+     * The clock stops at duration: past the end, `step` keeps returning the final
+     * state and `time()` stays exactly `duration()` (no drift on long runs).
+     * @param dt Sample period [s]. Non-positive or non-finite values leave the clock unchanged.
+     */
+    constexpr State step(value_type dt) { return eval(this->advance(dt)); }
+
+    /** @brief Stateless evaluation at time @p t from the start of the move (does not move the clock). */
+    [[nodiscard]] constexpr State eval(value_type t) const {
+        if constexpr (requires { profile_.start_time(); }) {
+            return profile_.eval(profile_.start_time() + t);
+        } else {
+            return profile_.eval(t);
+        }
+    }
+
+    [[nodiscard]] constexpr bool           valid() const { return profile_.success; } ///< Profile planned OK
+    [[nodiscard]] constexpr const Profile& profile() const { return profile_; }       ///< The planned profile
+
+private:
+    Profile profile_{};
+};
+
+/** @brief `Trajectory traj{profile}` deduces the profile type. */
+template<typename Profile>
+Trajectory(const Profile&) -> Trajectory<Profile>;
+
+/**
+ * @ingroup trajectory
+ * @brief Multi-axis coordination: time-scale each axis's profile to the slowest
+ *        so a multi-DOF move starts and finishes synchronized ("linear" /
+ *        coordinated joint moves — the feedforward reference for a manipulator).
+ *
+ * Each axis is planned independently (its own minimum-time profile). The bank
+ * takes the synchronized duration `T_sync = max_i duration_i` and time-scales
+ * every axis to it: axis `i` is evaluated at internal time `t·kᵢ` with
+ * `kᵢ = duration_i / T_sync ≤ 1`, and its derivatives are scaled accordingly
+ * (velocity ·kᵢ, acceleration ·kᵢ², jerk ·kᵢ³). Time-scaling preserves each path's
+ * shape and can only *shrink* velocity/acceleration/jerk, so per-axis limits stay
+ * satisfied; the slowest axis runs at its native min-time (kᵢ = 1) and the rest are
+ * slowed to land together at `t = T_sync`.
+ *
+ * Works with any per-axis runtime that exposes `eval(t)`, `duration()` and
+ * `valid()` — a @ref Trajectory over any profile family (homogeneous
+ * across the bank).
+ *
+ * @note Time-scaling scales the *boundary* velocities too, so an axis's nonzero
+ *       final velocity becomes `Vf·kᵢ`. Coordinated moves are normally
+ *       rest-to-rest (Vi = Vf = 0), where this is exact; only the slowest axis
+ *       retains a nonzero Vf unchanged.
+ *
+ * @tparam NAxes          Number of axes
+ * @tparam AxisTrajectory Per-axis runtime type (e.g. Trajectory<Profile>)
+ */
+template<size_t NAxes, typename AxisTrajectory>
+class TrajectoryBank : public detail::MoveClock<decltype(AxisTrajectory{}.duration())> {
+public:
+    using value_type = decltype(AxisTrajectory{}.duration());
+    using State = TrajectoryState<value_type>;
+    using StateArray = damp::array<State, NAxes>;
+
+    constexpr TrajectoryBank() = default;
+
+    /** @brief Construct from the per-axis trajectories (each already planned, min-time). */
+    constexpr explicit TrajectoryBank(const damp::array<AxisTrajectory, NAxes>& axes) : axes_(axes) { sync(); }
+
+    /** @brief Replace all axes and rewind the clock. Refused (false, nothing changed) where an axis is not valid(). */
+    [[nodiscard]] constexpr bool set_axes(const damp::array<AxisTrajectory, NAxes>& axes) {
+        for (size_t i = 0; i < NAxes; ++i) {
+            if (!axes[i].valid()) {
+                return false;
+            }
+        }
+        axes_ = axes;
+        sync();
+        return true;
+    }
+
+    /**
+     * @brief Replace one axis and rewind the clock (re-synchronizes the bank). Refused (false,
+     *        nothing changed) where @p traj is not valid() or there is no axis @p i.
+     */
+    [[nodiscard]] constexpr bool set_axis(size_t i, const AxisTrajectory& traj) {
+        if (i >= NAxes || !traj.valid()) {
+            return false;
+        }
+        axes_[i] = traj;
+        sync();
+        return true;
+    }
+
+    /** @brief Evaluate all axes at the common (synchronized) time @p t ∈ [0, T_sync]. */
+    [[nodiscard]] constexpr StateArray eval(value_type t) const {
+        StateArray out{};
+        for (size_t i = 0; i < NAxes; ++i) {
+            const value_type k = scale_[i];
+            // At the end, the axis's own end: t·k may round to just short of it, where the axis still decelerates.
+            State s = axes_[i].eval((t >= this->duration()) ? axes_[i].duration() : (t * k));
+            s.velocity *= k;
+            s.acceleration *= k * k;
+            s.jerk *= k * k * k;
+            out[i] = s;
+        }
+        return out;
+    }
+
+    /**
+     * @brief Advance the common clock by @p dt and return the per-axis states.
+     *
+     * The clock stops at duration (T_sync): past the end, `step` keeps returning the
+     * final states and `time()` stays exactly `duration()` (no drift on long runs).
+     * @param dt Sample period [s]. Non-positive or non-finite values leave the clock unchanged.
+     */
+    constexpr StateArray step(value_type dt) { return eval(this->advance(dt)); }
+
+    [[nodiscard]] constexpr bool                  valid() const { return valid_; }            ///< Whether every axis is valid()
+    [[nodiscard]] constexpr value_type            scale(size_t i) const { return scale_[i]; } ///< How much slower than its own plan the axis @p i runs, ≤ 1
+    [[nodiscard]] constexpr const AxisTrajectory& axis(size_t i) const { return axes_[i]; }   ///< The trajectory of the axis @p i
+
+private:
+    /** @brief Scale the axes to the slowest, and rewind the clock. */
+    constexpr void sync() {
+        valid_ = (NAxes > 0);
+        value_type longest{0};
+        for (size_t i = 0; i < NAxes; ++i) {
+            valid_ = valid_ && axes_[i].valid();
+            longest = damp::max(longest, axes_[i].duration());
+        }
+        for (size_t i = 0; i < NAxes; ++i) {
+            scale_[i] = (longest > value_type{0}) ? (axes_[i].duration() / longest) : value_type{1};
+        }
+        this->restart(longest);
+    }
+
+    damp::array<AxisTrajectory, NAxes> axes_{};
+    damp::array<value_type, NAxes>     scale_{};
+    bool                               valid_{false};
+};
+
+} // namespace damp::trajectory
