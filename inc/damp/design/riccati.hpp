@@ -26,10 +26,13 @@
 #include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/concat.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/eigen.hpp"
+#include "damp/matrix/generalized_eigen.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/matrix/svd.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
@@ -37,7 +40,9 @@ namespace damp {
 namespace detail {
 
 using mat::detail::gebal_log2_scale;
+using mat::detail::reorder_schur;
 using mat::detail::scale_by_pow2;
+using mat::detail::schur_subdiagonal;
 
 /** @brief A Riccati solution and why it failed: X is meaningful only when status is ok. */
 template<size_t NX, typename T>
@@ -73,7 +78,9 @@ struct RiccatiResidual {
  * Lyapunov (Stein) operator, at most ε·‖|A_cl|ᵀ|X| + |X||A_cl|‖ (‖|A_cl|ᵀ|X||A_cl| + |X|‖),
  * so ρ, that over Σ‖terms‖, is how many n·ε of residual even the correctly rounded solution
  * may carry. It is about 1 unless ‖A_cl‖ dwarfs the terms, as with cheap control, whose fast
- * closed-loop poles sit near −1/√R.
+ * closed-loop poles sit near −1/√R. The gain solve's own rounding, ε|S| on S = R (+ BᵀXB), moves
+ * the quadratic term by up to ε‖|K|ᵀ|S||K|‖, which counts where K's entries cancel in BK: inputs
+ * that push nearly the same way, with nothing in R to share them.
  */
 template<bool Discrete, size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr RiccatiResidual<NX, NU, T> riccati_residual(
@@ -86,10 +93,12 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
 ) {
     RiccatiResidual<NX, NU, T>        out{};
     damp::array<Matrix<NX, NX, T>, 4> terms{};
+    Matrix<NU, NU, T>                 S = R; // what the gain divides by
     if constexpr (Discrete) {
         const Matrix<NX, NX, T> XA = X * A;
         const Matrix<NX, NU, T> XB = X * B;
-        const auto              K = mat::solve(Matrix<NU, NU, T>(R + (B.t() * XB)), Matrix<NU, NX, T>((B.t() * XA) + N.t()));
+        S = Matrix<NU, NU, T>(R + (B.t() * XB));
+        const auto K = mat::solve(S, Matrix<NU, NX, T>((B.t() * XA) + N.t()));
         if (!K) {
             return out;
         }
@@ -97,7 +106,7 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
         terms = {Matrix<NX, NX, T>(A.t() * XA), X * T{-1}, Matrix<NX, NX, T>(((A.t() * XB) + N) * out.K) * T{-1}, Q};
     } else {
         const Matrix<NX, NU, T> L = (X * B) + N;
-        const auto              K = mat::solve(R, Matrix<NU, NX, T>(L.t()));
+        const auto              K = mat::solve(S, Matrix<NU, NX, T>(L.t()));
         if (!K) {
             return out;
         }
@@ -117,7 +126,10 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
                                              : Matrix<NX, NX, T>((absAcl.t() * absX) + (absX * absAcl));
     out.res = (res + res.t()) * static_cast<T>(0.5);
     out.rel = (den > T{0}) ? (res.norm() / den) : res.norm();
-    out.floor = (den > T{0}) ? damp::max(T{1}, reach.norm() / den) : T{1};
+    const Matrix<NU, NX, T> absK = mat::transform(out.K, [](T v) { return damp::abs(v); });
+    const Matrix<NU, NU, T> absS = mat::transform(S, [](T v) { return damp::abs(v); });
+    const T                 gain_reach = Matrix<NX, NX, T>(absK.t() * absS * absK).norm();
+    out.floor = (den > T{0}) ? damp::max(T{1}, damp::max(reach.norm(), gain_reach) / den) : T{1};
     out.valid = damp::isfinite(out.rel) && damp::isfinite(out.floor);
     return out;
 }
@@ -159,12 +171,12 @@ struct PolishedRiccati {
  *
  * One step linearizes the equation at X about the closed loop A_cl = A − BK(X) and solves
  * for the correction, A_clᵀ dX + dX A_cl = −R(X) (lyap) or A_clᵀ dX A_cl − dX = −R(X)
- * (dlyap), so the residual of X + dX is quadratic in dX. From the Schur or SDA answer, which
+ * (dlyap), so the residual of X + dX is quadratic in dX. From a Schur, QZ or SDA answer, which
  * already lies in the region where Newton converges quadratically, it reaches
  * riccati_polish_tol() in one or two steps; there (residual below 10⁻²) a step that does not
  * decrease the residual is discarded and ends the polish.
  *
- * From a start further out whose gain is stabilizing (an RDE iterate stopped at its cap), the
+ * From a start further out whose gain is stabilizing (digits lost to a tiny R), the
  * steps are Hewer's (Kleinman's) iteration: every iterate stays stabilizing and X decreases
  * monotonically to the stabilizing solution, while the residual need not, so those steps are
  * taken whatever the residual does. Any other start (residual above 10⁻², gain not
@@ -326,382 +338,40 @@ template<size_t NX, size_t NU, typename T = double>
 }
 
 /**
- * @brief Solve DARE via Riccati Difference Equation (RDE) iteration
+ * @brief The state exponents sᵢ of a symplectic balance D = diag(2^s, 2^−s) from the magnitudes @p mag
  *
- * Iterates the discrete Riccati recursion to steady state:
+ * Scale-only xGEBAL on @p mag (zero diagonal, overwritten), then the Benner projection
+ * sᵢ = round((e_{n+i} − eᵢ)/2) of the states' and costates' exponents. @p e receives xGEBAL's own,
+ * which a Riccati pencil's inputs, past the first 2n, are scaled by. All zero for a non-finite
+ * entry.
  *
- *     X[k+1] = AᵀX[k]A + Q − AᵀX[k]B(R + BᵀX[k]B)⁻¹BᵀX[k]A
- *
- * Linear convergence, by ρ(A − BK)² per step. Handles R ≥ 0 (only requires R + BᵀXB
- * invertible at each step, not R itself). Useful when R is singular (e.g., cheap-control
- * problems or minimum-energy estimation). With a slow closed loop the 500-step cap comes
- * before the step tolerance; the last iterate is then returned, and dare() finishes it with
- * Hewer's iteration (riccati_newton_polish()) once its gain is stabilizing. Only a singular
- * R + BᵀXB or a non-finite iterate returns damp::nullopt.
- *
- * No precondition checks — use dare() for validated entry point.
- *
- * @see "Optimal Control" (Anderson & Moore, 1990), §4.2
- */
-template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> dare_rde(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NU, T>& B,
-    const Matrix<NX, NX, T>& Q,
-    const Matrix<NU, NU, T>& R,
-    const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
-) {
-    //! Handle cross-term N by reducing to standard form (requires R invertible)
-    Matrix<NX, NX, T> A_eff = A;
-    Matrix<NX, NX, T> Q_eff = Q;
-
-    bool n_is_zero = true;
-    for (size_t i = 0; i < NX && n_is_zero; ++i) {
-        for (size_t j = 0; j < NU; ++j) {
-            if (N(i, j) != T{0}) {
-                n_is_zero = false;
-                break;
-            }
-        }
-    }
-
-    if (!n_is_zero) {
-        const auto R_inv_Nt_opt = mat::lu_solve(R, N.transpose());
-        if (!R_inv_Nt_opt) {
-            return damp::nullopt; // singular R with non-zero N is unsupported
-        }
-        const Matrix R_inv_Nt = R_inv_Nt_opt.value();
-        A_eff = A - B * R_inv_Nt;
-        Q_eff = Q - N * R_inv_Nt;
-        Q_eff = (Q_eff + Q_eff.t()) * T{0.5}; // the product is symmetric only to roundoff
-    }
-
-    //! Riccati Difference Equation iteration
-    Matrix<NX, NX, T> X = Q_eff;
-    const T           tol = default_tol<T>(); // relative to ‖X‖ (see dare_sda)
-    const int         max_iter = 500;
-    // Type-safe ceiling: float cannot represent 1e150 (narrowing under -Wnarrowing).
-    const T guard = damp::numeric_limits<T>::max() / T{100};
-
-    for (int iter = 0; iter < max_iter; ++iter) {
-        const Matrix BtX = B.t() * X;
-        const Matrix BtXA = BtX * A_eff;
-        const Matrix S = R + BtX * B;
-
-        const auto M_opt = mat::lu_solve(S, BtXA);
-        if (!M_opt) {
-            //! First-iteration kick: if S = R + B'QB is singular, try X₀ = Q + αI
-            if (iter == 0) {
-                T trace_q = T{0};
-                for (size_t i = 0; i < NX; ++i) {
-                    trace_q += damp::abs(Q_eff(i, i));
-                }
-                X = Q_eff + Matrix<NX, NX, T>::identity() * (trace_q / T(NX) + T{1});
-                continue;
-            }
-            return damp::nullopt;
-        }
-        const Matrix M = M_opt.value();
-
-        const Matrix X_next = A_eff.t() * X * A_eff + Q_eff
-                            - A_eff.t() * X * B * M;
-
-        //! Divergence guard (matches dlyap pattern)
-        if (mat::any_of(X_next, [guard](T v) { return !damp::isfinite(v) || damp::abs(v) > guard; })) {
-            return damp::nullopt;
-        }
-
-        //! Convergence check (Frobenius norm with guard clamping)
-        T diff_norm_sq = T{0};
-        T x_norm_sq = T{0};
-        for (size_t i = 0; i < NX; ++i) {
-            for (size_t j = 0; j < NX; ++j) {
-                T diff = X_next(i, j) - X(i, j);
-                if (diff > guard) {
-                    diff = guard;
-                } else if (diff < -guard) {
-                    diff = -guard;
-                }
-                diff_norm_sq += diff * diff;
-
-                T xval = X_next(i, j);
-                if (xval > guard) {
-                    xval = guard;
-                } else if (xval < -guard) {
-                    xval = -guard;
-                }
-                x_norm_sq += xval * xval;
-            }
-        }
-
-        X = X_next;
-
-        if (damp::sqrt(diff_norm_sq) <= tol * damp::sqrt(x_norm_sq)) {
-            break;
-        }
-    }
-    return (X + X.t()) * static_cast<T>(0.5); // converged, or the iterate at the cap (dare() certifies it)
-}
-
-/**
- * @brief Swap two adjacent diagonal blocks of a real Schur form.
- *
- * Exchanges the P×P block A immediately above-left of the Q×Q block C at diagonal
- * offset @p j (so C's eigenvalues end up first), via an orthogonal similarity that
- * is accumulated into the Schur vectors @p Z. The C-invariant subspace within the
- * window is @f$ \mathrm{span}\bigl(\bigl[\begin{smallmatrix} X \\ I \end{smallmatrix}\bigr]\bigr) @f$,
- * where X solves the Sylvester equation A·X − X·C = −B (B the P×Q coupling block);
- * orthonormalizing it by QR and using it as the leading columns performs the swap.
- * The Sylvester system is tiny (≤ 4×4 via a Kronecker expansion). P,Q ∈ {1,2}.
- *
- * Two 1×1 blocks swap by the Givens rotation whose first column is [b, c − a], which is
- * unconditionally stable; its norm is damp::hypot, so the swap works at any scale. A swap involving a 2×2 block is computed on a copy of the S×S
- * window and kept only if it passes Bai and Demmel's two stability tests: the block that
- * must vanish, rows Q… by columns …Q of GᵀWG, is at most τ (weak), and so is the window
- * rebuilt from the swapped form with that block zeroed, ‖W − G·W′·Gᵀ‖ (strong), entrywise.
- * τ = max(10·S·ε·max|W|, smallest normal): forming G·W′·Gᵀ to check it costs about
- * 2S·ε·max|W| by itself, so a 10·ε threshold would refuse sound swaps on its own rounding.
- * Nearly equal eigenvalues with a large coupling make X huge and the swap inaccurate; it is
- * then refused and the form is left as it was. An accepted swap stores the vanished block
- * as zero and re-standardizes its 2×2 blocks (mat::detail::standardize_schur_block).
- *
- * @return false if the Sylvester solve is singular (the blocks share an eigenvalue) or the
- *         swap fails a stability test; @p Tm and @p Z are then unchanged.
- * @see Golub & Van Loan §7.6.2
- * @see "On swapping diagonal blocks in real Schur form" (Bai & Demmel, 1993), §3 (stability tests)
- */
-template<size_t P, size_t Q, size_t M, typename T>
-constexpr bool swap_schur_blocks(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, size_t j) {
-    constexpr size_t S = P + Q;
-    constexpr size_t PQ = P * Q;
-    if constexpr (S > M) {
-        return false; //! the pair does not fit in M; reorder_schur's run-time dispatch never asks
-    } else if constexpr (P == 1 && Q == 1) {
-        //! [[a, b], [0, c]] → [[c, b], [0, a]] by the rotation with first column ∝ [b, c − a].
-        const T a = Tm(j, j);
-        const T b = Tm(j, j + 1);
-        const T c = Tm(j + 1, j + 1);
-        if (a == c) {
-            return false; //! equal eigenvalues: nothing to order
-        }
-        const T x0 = b;
-        const T x1 = c - a;
-        const T r = damp::hypot(x0, x1);
-        if (!(r > T{0}) || !damp::isfinite(r)) {
-            return false;
-        }
-        const T cs = x0 / r;
-        const T sn = x1 / r;
-        for (size_t k = j; k < M; ++k) {
-            const T r0 = Tm(j, k);
-            const T r1 = Tm(j + 1, k);
-            Tm(j, k) = (cs * r0) + (sn * r1);
-            Tm(j + 1, k) = (cs * r1) - (sn * r0);
-        }
-        for (size_t k = 0; k <= j + 1; ++k) {
-            const T c0 = Tm(k, j);
-            const T c1 = Tm(k, j + 1);
-            Tm(k, j) = (cs * c0) + (sn * c1);
-            Tm(k, j + 1) = (cs * c1) - (sn * c0);
-        }
-        for (size_t k = 0; k < M; ++k) {
-            const T z0 = Z(k, j);
-            const T z1 = Z(k, j + 1);
-            Z(k, j) = (cs * z0) + (sn * z1);
-            Z(k, j + 1) = (cs * z1) - (sn * z0);
-        }
-        Tm(j, j) = c;
-        Tm(j + 1, j + 1) = a;
-        Tm(j + 1, j) = T{0};
-        return true;
-    } else {
-        const Matrix<P, P, T> A = Tm.template block<P, P>(j, j);
-        const Matrix<Q, Q, T> C = Tm.template block<Q, Q>(j + P, j + P);
-        const Matrix<P, Q, T> B = Tm.template block<P, Q>(j, j + P);
-
-        //! Sylvester A·X − X·C = −B via Kronecker: [(I_Q⊗A) − (Cᵀ⊗I_P)]·vec(X) = −vec(B)
-        //! (column-major vec). PQ ≤ 4 — a tiny dense LU solve.
-        Matrix<PQ, PQ, T> K = Matrix<PQ, PQ, T>::zeros();
-        Matrix<PQ, 1, T>  rhs{};
-        for (size_t cc = 0; cc < Q; ++cc) {
-            for (size_t rr = 0; rr < P; ++rr) {
-                const size_t out = rr + (cc * P);
-                rhs(out, 0) = -B(rr, cc);
-                for (size_t k = 0; k < P; ++k) {
-                    K(out, k + (cc * P)) += A(rr, k);
-                }
-                for (size_t k = 0; k < Q; ++k) {
-                    K(out, rr + (k * P)) -= C(k, cc);
-                }
-            }
-        }
-        const auto x_opt = mat::lu_solve(K, rhs);
-        if (!x_opt || !mat::all_of(*x_opt, [](T v) { return damp::isfinite(v); })) {
-            return false;
-        }
-
-        //! Orthonormal basis of the C-invariant subspace [[X];[I_Q]] (S×Q) via QR.
-        Matrix<S, Q, T> Mq{};
-        for (size_t cc = 0; cc < Q; ++cc) {
-            for (size_t rr = 0; rr < P; ++rr) {
-                Mq(rr, cc) = x_opt.value()(rr + (cc * P), 0);
-            }
-            Mq(P + cc, cc) = T{1};
-        }
-        const Matrix<S, S, T> G = mat::full_qr(Mq).Q;
-
-        //! Bai–Demmel: try the swap on the window before touching Tm and Z.
-        const Matrix<S, S, T> W = Tm.template block<S, S>(j, j).to_matrix();
-        T                     wmax = T{0};
-        for (size_t r = 0; r < S; ++r) {
-            for (size_t c = 0; c < S; ++c) {
-                wmax = damp::max(wmax, damp::abs(W(r, c)));
-            }
-        }
-        const T         tau = damp::max(T{10} * static_cast<T>(S) * eps<T>() * wmax, damp::numeric_limits<T>::min());
-        Matrix<S, S, T> Ws = G.transpose() * W * G;
-        for (size_t r = Q; r < S; ++r) {
-            for (size_t c = 0; c < Q; ++c) {
-                if (!(damp::abs(Ws(r, c)) <= tau)) {
-                    return false; //! weak stability: the swapped form is not block upper triangular
-                }
-                Ws(r, c) = T{0};
-            }
-        }
-        const Matrix<S, S, T> back = G * Ws * G.transpose();
-        for (size_t r = 0; r < S; ++r) {
-            for (size_t c = 0; c < S; ++c) {
-                if (!(damp::abs(back(r, c) - W(r, c)) <= tau)) {
-                    return false; //! strong stability: the zeroed form is not similar to the window
-                }
-            }
-        }
-
-        //! Apply the similarity Gᵀ(·)G to the affected rows/columns, and G to Z.
-        const Matrix<S, M, T> row_blk = Tm.template block<S, M>(j, 0).to_matrix();
-        Tm.template block<S, M>(j, 0) = G.transpose() * row_blk;
-        const Matrix<M, S, T> col_blk = Tm.template block<M, S>(0, j).to_matrix();
-        Tm.template block<M, S>(0, j) = col_blk * G;
-        const Matrix<M, S, T> z_blk = Z.template block<M, S>(0, j).to_matrix();
-        Z.template block<M, S>(0, j) = z_blk * G;
-        for (size_t r = Q; r < S; ++r) {
-            for (size_t c = 0; c < Q; ++c) {
-                Tm(j + r, j + c) = T{0};
-            }
-        }
-        if constexpr (Q == 2) {
-            static_cast<void>(mat::detail::standardize_schur_block(Tm, Z, j));
-        }
-        if constexpr (P == 2) {
-            static_cast<void>(mat::detail::standardize_schur_block(Tm, Z, j + Q));
-        }
-        return true;
-    }
-}
-
-/**
- * @brief True when T(i+1, i) is a genuine Schur subdiagonal, not roundoff.
- *
- * Compares against the block's own entries, so the answer does not depend on the units:
- * the Francis iteration, the 2×2 standardization and the block swap all store a vanished
- * subdiagonal as an exact zero, and what remains is either zero or part of a 2×2 block.
- */
-template<size_t M, typename T>
-constexpr bool schur_subdiagonal(const Matrix<M, M, T>& Tm, size_t i) {
-    if (i + 1 >= M) {
-        return false;
-    }
-    const T sub = damp::abs(Tm(i + 1, i));
-    const T scale = damp::abs(Tm(i, i)) + damp::abs(Tm(i + 1, i + 1)) + damp::abs(Tm(i, i + 1));
-    return sub > eps<T>() * scale || (scale == T{0} && sub > T{0});
-}
-
-/**
- * @brief Reorder a real Schur form so eigenvalues satisfying @p in_front lead.
- *
- * First standardizes the form (mat::detail::standardize_schur_block) so every remaining
- * 2×2 block is a genuine complex pair, then bubbles each block whose eigenvalue satisfies
- * the predicate to the top-left via adjacent-block swaps, keeping the Schur vectors @p Z
- * orthogonal. The predicate takes the block's eigenvalue as a damp::complex (the one with
- * Im λ ≥ 0 for a pair). For the CARE Hamiltonian it selects the stable spectrum (Re λ < 0),
- * collecting the stabilizing invariant subspace into the leading columns; for a discrete
- * split it selects |λ| < 1.
- *
- * @return Number of eigenvalues (counting a complex pair as two) that actually
- *         reached the leading block. A swap that fails, or that would reach back
- *         into the already settled prefix, leaves the block where it is and does
- *         not count it — the caller must not treat a short prefix as the invariant
- *         subspace.
- *
- * @see LAPACK dtrsen / dtrexc
- */
-template<size_t M, typename T, typename Pred>
-constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_front) {
-    //! Pass 1: standardize — real 2×2 blocks become two 1×1 blocks.
-    for (size_t i = 0; i + 1 < M;) {
-        if (schur_subdiagonal(Tm, i)) {
-            static_cast<void>(mat::detail::standardize_schur_block(Tm, Z, i));
-            i += schur_subdiagonal(Tm, i) ? size_t{2} : size_t{1};
-        } else {
-            ++i;
-        }
-    }
-
-    //! Pass 2: bubble selected eigenvalues to the front. Invariant: [0, top) holds
-    //! the selected blocks that reached the front; [top, i) holds blocks already
-    //! passed that were not selected.
-    size_t top = 0;
-    size_t i = 0;
-    while (i < M) {
-        const size_t b = schur_subdiagonal(Tm, i) ? 2 : 1;
-        const T      re = (b == 2) ? (static_cast<T>(0.5) * (Tm(i, i) + Tm(i + 1, i + 1))) : Tm(i, i);
-        const T      im = (b == 2) ? mat::detail::sqrt_abs_product(Tm(i, i + 1), Tm(i + 1, i)) : T{0};
-        if (in_front(damp::complex<T>{re, im})) {
-            size_t cur = i;
-            bool   reached = true;
-            while (cur > top) {
-                const size_t pa = (cur >= 2 && schur_subdiagonal(Tm, cur - 2)) ? 2 : 1;
-                const size_t jj = cur - pa;
-                if (jj < top) {
-                    reached = false;
-                    break;
-                }
-                bool ok = true;
-                if (pa == 1 && b == 1) {
-                    ok = swap_schur_blocks<1, 1>(Tm, Z, jj);
-                } else if (pa == 1 && b == 2) {
-                    ok = swap_schur_blocks<1, 2>(Tm, Z, jj);
-                } else if (pa == 2 && b == 1) {
-                    ok = swap_schur_blocks<2, 1>(Tm, Z, jj);
-                } else {
-                    ok = swap_schur_blocks<2, 2>(Tm, Z, jj);
-                }
-                if (!ok) {
-                    reached = false;
-                    break;
-                }
-                cur = jj;
-            }
-            if (reached) {
-                top += b;
-            }
-        }
-        i += b;
-    }
-    return top;
-}
-
-/**
- * @brief Symplectic diagonal balance of a 2n×2n Hamiltonian.
- *
- * Scale-only xGEBAL on |H| with a zero diagonal, then the Benner projection
- * sᵢ = round((e_{n+i} − eᵢ) / 2) so the similarity is D = diag(2^s, 2^{−s})
- * and stays symplectic. H is replaced by D H D⁻¹. @p s receives the state
- * exponents; the original CARE solution is recovered by Xᵢⱼ *= 2^{sᵢ+sⱼ}.
- * A non-finite scaled entry leaves H untouched and @p s zero.
- *
+ * @return false when every sᵢ is zero
  * @see Benner, "Symplectic Balancing of Hamiltonian Matrices," SIAM J. Sci.
  *      Comput. 22(5), 2001, https://doi.org/10.1137/S1064827500367993
+ */
+template<size_t NX, size_t M, typename T>
+constexpr bool symplectic_exponents(Matrix<M, M, T>& mag, damp::array<int, NX>& s, damp::array<int, M>& e) {
+    static_assert(M >= 2 * NX);
+    if (!gebal_log2_scale(mag, e)) {
+        return false;
+    }
+    const int* const at = e.data(); // g++ -O3 folds the M-sized instances, then warns on an array type of the larger M
+    constexpr int    kCap = 60;
+    bool             any = false;
+    for (size_t i = 0; i < NX; ++i) {
+        const T half = damp::clamp(static_cast<T>(at[NX + i] - at[i]) * static_cast<T>(0.5), static_cast<T>(-kCap), static_cast<T>(kCap));
+        s[i] = static_cast<int>(damp::nearbyint(half)); // |half| ≤ kCap: the cast is in range
+        any = any || s[i] != 0;
+    }
+    return any;
+}
+
+/**
+ * @brief Symplectic diagonal balance of a 2n×2n Hamiltonian (symplectic_exponents()).
+ *
+ * The similarity D = diag(2^s, 2^{−s}) stays symplectic. H is replaced by D H D⁻¹. @p s receives the
+ * state exponents; the original CARE solution is recovered by Xᵢⱼ *= 2^{sᵢ+sⱼ}.
+ * A non-finite scaled entry leaves H untouched and @p s zero.
  */
 template<size_t NX, typename T>
 constexpr void balance_hamiltonian(Matrix<2 * NX, 2 * NX, T>& H, damp::array<int, NX>& s) {
@@ -715,24 +385,7 @@ constexpr void balance_hamiltonian(Matrix<2 * NX, 2 * NX, T>& H, damp::array<int
         }
     }
     damp::array<int, M> e{};
-    if (!gebal_log2_scale(Mag, e)) {
-        return;
-    }
-    constexpr int kCap = 60;
-    bool          any = false;
-    for (size_t i = 0; i < NX; ++i) {
-        T half = static_cast<T>(e[NX + i] - e[i]) * static_cast<T>(0.5);
-        if (half > static_cast<T>(kCap)) {
-            half = static_cast<T>(kCap);
-        } else if (half < -static_cast<T>(kCap)) {
-            half = -static_cast<T>(kCap);
-        }
-        const int si = static_cast<int>(damp::nearbyint(half)); // |half| ≤ kCap: the cast is in range
-        s[i] = si;
-        if (si != 0) {
-            any = true;
-        }
-    }
+    const bool          any = symplectic_exponents(Mag, s, e);
     if (!any) {
         return;
     }
@@ -854,7 +507,130 @@ template<size_t NX, typename T>
     return (X + X.transpose()) * static_cast<T>(0.5);
 }
 
-/** @brief The cost with its cross term folded in: A − B R⁻¹ Nᵀ and Q − N R⁻¹ Nᵀ (A and Q when R is singular, where N = 0). */
+/** @brief The pencil H − λJ of a DARE's stationarity conditions on (x, λ, u), with neither R nor A inverted (dare_qz). */
+template<size_t E, typename T>
+struct SymplecticPencil {
+    Matrix<E, E, T> H{}; ///< The map of this sample's x, λ and u
+    Matrix<E, E, T> J{}; ///< The map of the next one's
+};
+
+/** @copybrief SymplecticPencil */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr SymplecticPencil<(2 * NX) + NU, T> symplectic_pencil(
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NX, NX, T>& Q,
+    const Matrix<NU, NU, T>& R,
+    const Matrix<NX, NU, T>& N
+) {
+    constexpr size_t                   M = 2 * NX;
+    SymplecticPencil<(2 * NX) + NU, T> out{};
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            out.H(i, j) = A(i, j);
+            out.H(NX + i, j) = -Q(i, j);
+            out.J(NX + i, NX + j) = A(j, i);
+        }
+        out.H(NX + i, NX + i) = T{1};
+        out.J(i, i) = T{1};
+        for (size_t j = 0; j < NU; ++j) {
+            out.H(i, M + j) = B(i, j);
+            out.H(NX + i, M + j) = -N(i, j);
+            out.H(M + j, i) = N(i, j);
+            out.J(M + j, NX + i) = -B(i, j);
+        }
+    }
+    for (size_t i = 0; i < NU; ++i) {
+        for (size_t j = 0; j < NU; ++j) {
+            out.H(M + i, M + j) = R(i, j);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief Solve the DARE from the stable deflating subspace of its extended symplectic pencil, by QZ
+ *
+ * With x₊ = Ax + Bu and the costate λ, the optimality conditions are H·z = J·z₊ on z = (x, λ, u):
+ * @f[ H = \begin{bmatrix} A & 0 & B \\ -Q & I & -N \\ N^\top & 0 & R \end{bmatrix},\quad
+ *     J = \begin{bmatrix} I & 0 & 0 \\ 0 & A^\top & 0 \\ 0 & -B^\top & 0 \end{bmatrix} @f]
+ * Neither R nor A is inverted, so a singular R (with a cross term or without), a tiny one and a
+ * singular A (a delay chain, a deadbeat plant) are ordinary data. An orthogonal transform that
+ * triangularizes the input columns (B, −N, R) leaves a 2NX×2NX pencil in (x, λ); its generalized
+ * Schur form is ordered with the NX eigenvalues inside the unit circle first, and the leading
+ * columns [U₁₁; U₂₁] of Z give X = U₂₁ U₁₁⁻¹.
+ *
+ * The pencil is balanced first by a symplectic scaling of the states and costates and a scaling of
+ * the inputs, all exact powers of two.
+ *
+ * No precondition checks — use dare() for the validated entry point.
+ *
+ * @return X, or damp::nullopt when QZ does not converge, the pencil has not NX eigenvalues inside
+ *         the circle that can be ordered first, or their subspace is not a graph over x
+ * @see "A Generalized Eigenvalue Approach for Solving Riccati Equations" (Van Dooren, 1981), SIAM J.
+ *      Sci. Stat. Comput. 2(2)
+ * @see "Generalized Eigenproblem Algorithms and Software for Algebraic Riccati Equations" (Arnold &
+ *      Laub, 1984), Proc. IEEE 72(12)
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> dare_qz(
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NX, NX, T>& Q,
+    const Matrix<NU, NU, T>& R,
+    const Matrix<NX, NU, T>& N
+) {
+    constexpr size_t M = 2 * NX;
+    constexpr size_t E = M + NU;
+    auto [H, J] = symplectic_pencil(A, B, Q, R, N);
+
+    Matrix<E, E, T> mag{};
+    for (size_t i = 0; i < E; ++i) {
+        for (size_t j = 0; j < E; ++j) {
+            mag(i, j) = (i == j) ? T{0} : damp::abs(H(i, j)) + damp::abs(J(i, j));
+        }
+    }
+    damp::array<int, NX> s{};
+    damp::array<int, E>  e{};
+    static_cast<void>(symplectic_exponents(mag, s, e));
+    for (size_t i = 0; i < NX; ++i) { // D⁻¹(H − λJ)D with D = diag(2^e)
+        e[i] = -s[i];
+        e[NX + i] = s[i];
+    }
+    H = mat::detail::balanced(H, e);
+    J = mat::detail::balanced(J, e);
+
+    //! Householder on the input columns: below the first NU rows, no equation sees u.
+    Matrix<E, NU, T> Hu = H.template block<E, NU>(0, M).to_matrix();
+    Matrix<E, M, T>  Hz = H.template block<E, M>(0, 0).to_matrix();
+    Matrix<E, M, T>  Jz = J.template block<E, M>(0, 0).to_matrix();
+    for (size_t k = 0; k < NU; ++k) {
+        damp::array<T, E> v{};
+        const T           beta = mat::detail::householder_vector(Hu, k, v);
+        if (beta != T{0}) {
+            mat::detail::apply_householder_left(Hu, v, beta, k, k);
+            mat::detail::apply_householder_left(Hz, v, beta, k, 0);
+            mat::detail::apply_householder_left(Jz, v, beta, k, 0);
+        }
+    }
+
+    auto f = mat::detail::generalized_schur(Matrix<M, M, T>(Hz.template block<M, M>(NU, 0)), Matrix<M, M, T>(Jz.template block<M, M>(NU, 0)));
+    if (!f.converged || mat::detail::order_inside_unit_circle(f) != NX) {
+        return damp::nullopt;
+    }
+    const Matrix<NX, NX, T> U11 = f.Z.template block<NX, NX>(0, 0);
+    const Matrix<NX, NX, T> U21 = f.Z.template block<NX, NX>(NX, 0);
+    if (!care_basis_symmetric(U11, U21)) {
+        return damp::nullopt;
+    }
+    const auto Xb = care_basis_solve(U11, U21);
+    if (!Xb) {
+        return damp::nullopt;
+    }
+    return care_unscale(*Xb, s);
+}
+
+/** @brief The cost with its cross term folded in: A − B R⁻¹ Nᵀ and Q − N R⁻¹ Nᵀ (R⁺ for a singular R). */
 template<size_t NX, typename T>
 struct CostPair {
     Matrix<NX, NX, T> A{}; ///< A − B R⁻¹ Nᵀ
@@ -880,7 +656,13 @@ template<size_t NX, size_t NU, typename T>
     const Matrix<NX, NU, T>& N
 ) {
     CostPair<NX, T> out{.A = A, .Q = Q};
-    if (const auto Rinv_Nt = mat::cholesky_solve(R, N.transpose())) {
+    auto            Rinv_Nt = mat::cholesky_solve(R, N.transpose());
+    if (!Rinv_Nt && !mat::all_of(N, [](T v) { return v == T{0}; })) {
+        if (const auto R_pinv = mat::pseudo_inverse(R)) {
+            Rinv_Nt = Matrix<NU, NX, T>(*R_pinv * N.transpose());
+        }
+    }
+    if (Rinv_Nt) {
         const Matrix<NX, NX, T> BRN = B * Rinv_Nt.value();
         const Matrix<NX, NX, T> NRN = N * Rinv_Nt.value();
         out.A = A - BRN;
@@ -903,11 +685,93 @@ template<size_t NX, size_t NU, typename T>
     return out;
 }
 
+/** @brief @p M with each row, then each column, divided by its largest entry (a zero one left): the same rank, whatever the units. */
+template<size_t R, size_t C, typename E>
+[[nodiscard]] constexpr Matrix<R, C, E> unit_rows_then_columns(Matrix<R, C, E> M) {
+    using T = scalar_type_t<E>;
+    for (size_t i = 0; i < R; ++i) {
+        T row{0};
+        for (size_t j = 0; j < C; ++j) {
+            row = damp::max(row, damp::abs(M(i, j)));
+        }
+        for (size_t j = 0; j < C && row > T{0}; ++j) {
+            M(i, j) = M(i, j) / row;
+        }
+    }
+    for (size_t j = 0; j < C; ++j) {
+        T col{0};
+        for (size_t i = 0; i < R; ++i) {
+            col = damp::max(col, damp::abs(M(i, j)));
+        }
+        for (size_t i = 0; i < R && col > T{0}; ++i) {
+            M(i, j) = M(i, j) / col;
+        }
+    }
+    return M;
+}
+
+/**
+ * @brief Whether a combination of the inputs is free: R v = 0 and B v = 0, so neither the cost nor the
+ *        plant feels it and R + BᵀXB is singular at every X
+ *
+ * The rank of [B; R], rows then columns brought to unit size, so it does not depend on the units of
+ * the states or the inputs.
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr bool has_free_input(const Matrix<NX, NU, T>& B, const Matrix<NU, NU, T>& R) {
+    return mat::rank(unit_rows_then_columns(vcat(B, R))) < NU;
+}
+
+/**
+ * @brief Whether the cost misses a motion at @p lambda: an x and u, not both zero, with
+ *        (A − λI)x + Bu = 0 on which xᵀQx + 2xᵀNu + uᵀRu is zero
+ *
+ * An invariant zero of the plant seen through the cost. With R > 0 it is a mode of A_eff that Q_eff
+ * does not see (cost_pair()); with a singular R the inputs the cost does not weigh can hide more of
+ * them, such as the sampling zero of a double integrator at z = −1 from a cost on its position alone.
+ * The closed loop has a pole at each stable one, so one on the stability boundary leaves no
+ * stabilizing solution. The rank of [A − λI, B; Q, N; Nᵀ, R], A balanced, rows then columns brought
+ * to unit size, to 64·ε: rounding splits the pencil's double eigenvalue there by O(√ε) along the
+ * radius, so the point of the boundary nearest to a computed pole is the zero itself to O(ε), and a
+ * zero a little inside, which is legal, is told from it.
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr bool cost_misses_motion_at(
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NX, NX, T>& Q,
+    const Matrix<NU, NU, T>& R,
+    const Matrix<NX, NU, T>& N,
+    damp::complex<T>         lambda
+) {
+    using Cplx = damp::complex<T>;
+    const auto                           pair = stability::detail::balanced_pair(A, B);
+    Matrix<(2 * NX) + NU, NX + NU, Cplx> M{};
+    const auto&                          e = pair.e;
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            M(i, j) = Cplx{pair.A(i, j)} - ((i == j) ? lambda : Cplx{});
+            M(NX + i, j) = Cplx{scale_by_pow2(Q(i, j), e[i] + e[j])};
+        }
+        for (size_t j = 0; j < NU; ++j) {
+            M(i, NX + j) = Cplx{pair.B(i, j)};
+            M(NX + i, NX + j) = Cplx{scale_by_pow2(N(i, j), e[i])};
+            M((2 * NX) + j, i) = M(NX + i, NX + j);
+        }
+    }
+    for (size_t i = 0; i < NU; ++i) {
+        for (size_t j = 0; j < NU; ++j) {
+            M((2 * NX) + i, NX + j) = Cplx{R(i, j)};
+        }
+    }
+    return mat::rank(unit_rows_then_columns(M), T{64} * eps<T>()) < NX + NU;
+}
+
 /**
  * @brief True when A − BK is stable with every pole off the stability boundary by more than
  *        roundoff: Schur (@p Discrete) or Hurwitz.
  *
- * The certificate that X is the stabilizing Riccati solution. SDA and RDE can converge to a
+ * The certificate that X is the stabilizing Riccati solution. SDA can converge to a
  * non-stabilizing fixed point (Q = 0 with unstable A gives X = 0), and the anti-stabilizing
  * CARE solution has a tiny residual too; the residual alone cannot tell them apart. Two bands
  * on the distance inside the boundary (1 − |λ| or −Re λ), with the norm of the balanced closed
@@ -929,6 +793,8 @@ template<size_t NX, size_t NU, typename T>
  * - with a pole within 16× that band, a boundary mode of A_eff that Q_eff does not see (the
  *   same test on the open loop's eigenvalues) is refused: no stabilizing solution exists, and
  *   the solve can leave that pole O(√ε) inside, up to 2× outside the band.
+ * - with a singular R, a pole within 16× that band must not be a motion on the boundary the cost misses
+ *   (cost_misses_motion_at()), tested at the boundary's nearest point.
  *
  * compute_eigenvalues balances the closed loop, so the poles are computed to a relative
  * accuracy independent of the states' units; the PBH tests run on pairs scaled by the same D.
@@ -975,6 +841,13 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
     const Matrix<NX, NX, T> cost_At = cost.A.transpose();
     if (stability::detail::uncontrollable_unstable_mode<Discrete>(cost_At, cost.Q, true)) {
         return false;
+    }
+    if (Discrete && !mat::cholesky(R).has_value()) {
+        for (size_t i = 0; i < NX; ++i) {
+            if (margin[i] <= T{16} * band && cost_misses_motion_at(A, B, Q, R, N, ev.values[i] / ev.values[i].abs())) {
+                return false;
+            }
+        }
     }
     if (!in_band) {
         return true;
@@ -1141,13 +1014,48 @@ template<size_t N, typename T>
     return is_psd(M, diag_max(M));
 }
 
+/** @brief [[Q, N], [Nᵀ, R]] is positive semidefinite, tested with its rows and columns scaled to a unit diagonal. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr bool joint_weight_psd(const Matrix<NX, NX, T>& Q, const Matrix<NU, NU, T>& R, const Matrix<NX, NU, T>& N) {
+    damp::array<T, NX> q{};
+    damp::array<T, NU> r{};
+    for (size_t i = 0; i < NX; ++i) {
+        q[i] = damp::sqrt(damp::max(Q(i, i), T{0}));
+    }
+    for (size_t i = 0; i < NU; ++i) {
+        r[i] = damp::sqrt(damp::max(R(i, i), T{0}));
+    }
+    //! m/(a·b), in two divisions so a·b does not underflow; a zero diagonal leaves the entry as it is.
+    const auto over = [](T m, T a, T b) { return (m / ((a > T{0}) ? a : T{1})) / ((b > T{0}) ? b : T{1}); };
+
+    Matrix<NX + NU, NX + NU, T> joint{};
+    bool                        zero_rows = true;
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            joint(i, j) = over(Q(i, j), q[i], q[j]);
+        }
+        for (size_t j = 0; j < NU; ++j) {
+            joint(i, NX + j) = over(N(i, j), q[i], r[j]);
+            joint(NX + j, i) = joint(i, NX + j);
+            zero_rows = zero_rows && (N(i, j) == T{0} || (q[i] > T{0} && r[j] > T{0}));
+        }
+    }
+    for (size_t i = 0; i < NU; ++i) {
+        for (size_t j = 0; j < NU; ++j) {
+            joint(NX + i, NX + j) = over(R(i, j), r[i], r[j]);
+        }
+    }
+    return zero_rows && is_psd(joint, T{1});
+}
+
 /**
  * @brief The weights of a Riccati equation are consistent: Q and R symmetric, Q PSD, and the
  *        joint weight [[Q, N], [Nᵀ, R]] PSD.
  *
- * With R positive definite the joint weight is PSD iff its Schur complement Q − N R⁻¹ Nᵀ is.
- * A singular R (R PSD, only when @p singular_r) is taken with N = 0 alone: the reduction of N
- * needs R⁻¹.
+ * With R positive definite the joint weight is PSD iff its Schur complement Q − N R⁻¹ Nᵀ is. A
+ * singular R (only when @p singular_r) is tested through the joint weight itself, scaled to a unit
+ * diagonal so the verdict does not depend on the units of the states or the inputs. A state or an
+ * input of zero weight must then have a zero row.
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool riccati_weights_valid(
@@ -1160,7 +1068,7 @@ template<size_t NX, size_t NU, typename T>
         return false;
     }
     if (!mat::cholesky(R).has_value()) {
-        return singular_r && is_psd(R) && mat::all_of(N, [](T v) { return v == T{0}; });
+        return singular_r && is_psd(R) && joint_weight_psd(Q, R, N);
     }
     const auto Rinv_Nt = mat::cholesky_solve(R, N.transpose());
     if (!Rinv_Nt.has_value()) {
@@ -1178,9 +1086,9 @@ template<size_t NX, size_t NU, typename T>
  *
  * A stabilizing solution exists iff (A, B) is stabilizable and no mode on the stability
  * boundary is unseen by the cost, i.e. (A − B R⁻¹ Nᵀ, Q − N R⁻¹ Nᵀ) has no unobservable
- * eigenvalue on it (with a singular R, N = 0 and the pair is (A, Q)). So: not_stabilizable
- * when (A, B) is not stabilizable, bad_weights when such a mode is unseen (Q is what to
- * change), else `otherwise`: a solver that did not converge, or a certificate that failed.
+ * eigenvalue on it (R⁺ for a singular R). So: not_stabilizable when (A, B) is not stabilizable, bad_weights when such
+ * a mode is unseen (Q is what to change), else `otherwise`: a solver that did not converge, or a
+ * certificate that failed.
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §3.3 and §4.3
  */
@@ -1207,9 +1115,9 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
 
 /** @brief DARE solver selection for dare(). */
 enum class DareMethod : uint8_t {
-    Auto, ///< SDA when R > 0, else RDE
+    Auto, ///< SDA when R > 0, QZ when R is singular or SDA fails
     SDA,  ///< Structure-preserving doubling: needs R > 0
-    RDE,  ///< Riccati difference iteration: R ≥ 0
+    QZ,   ///< Ordered generalized Schur form of the extended symplectic pencil: R ≥ 0
 };
 
 namespace detail {
@@ -1217,12 +1125,22 @@ namespace detail {
 /**
  * @brief dare() with the reason it failed: bad_weights, not_stabilizable or not_converged.
  *
- * Inconsistent weights (riccati_weights_valid(); R must be positive definite for SDA, and with
- * a singular R, N must be zero) are bad_weights. A solve that fails is classified once, on the
+ * Inconsistent weights (riccati_weights_valid(); R must be positive definite for SDA) are
+ * bad_weights. A solve that fails is classified once, on the
  * failure path, by riccati_failure(): an (A, B) that is not stabilizable is not_stabilizable,
- * a boundary mode the cost does not see is bad_weights, and otherwise a solver that stopped
- * without a certified residual is not_converged and a closed loop that fails its certificate
- * not_stabilizable.
+ * a boundary mode the cost does not see and a failure with a singular R are bad_weights, and
+ * otherwise a solver that stopped without a certified residual is not_converged and a closed loop
+ * that fails its certificate not_stabilizable.
+ *
+ * With a singular R a stabilizable pair has a solution unless the weights leave none: an input
+ * neither R nor the plant feels (has_free_input()), or a motion on the unit circle the cost misses
+ * (cost_misses_motion_at()). Which step of the solve breaks on one is up to rounding, so every such
+ * failure is bad_weights, in float and in double.
+ *
+ * There are two solvers because each does what the other does not. SDA needs R > 0 and reduces no
+ * pencil: on six states and two inputs it took under half the constant evaluation QZ did, and the
+ * compiler's budget is what limits a constexpr design, so it goes first. QZ never divides by R, so
+ * it takes a singular or very small one, and an unstable A with Q = 0, where SDA stops at X = 0.
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr RiccatiSolution<NX, T> solve_dare(
@@ -1241,42 +1159,41 @@ template<size_t NX, size_t NU, typename T>
     }
     const bool r_is_pd = mat::cholesky(R).has_value();
 
-    //! Bit-pattern finiteness: under -ffast-math a NaN iterate can pass every comparison
-    //! downstream (an unstabilizable pair makes SDA blow up), so it is caught here.
-    const auto finite = [](const damp::optional<Matrix<NX, NX, T>>& M) {
-        return M.has_value() && mat::all_of(*M, [](T v) { return damp::isfinite(v); });
+    //! Polish to the rounding floor (SDA stops on the size of its step, which says nothing about
+    //! the residual), then certify the residual and the closed loop: a fixed point whose A − BK is
+    //! not Schur stable is not the stabilizing solution. Finiteness is tested on the bits: under
+    //! -ffast-math a NaN iterate can pass every comparison downstream.
+    const auto certify = [&](const damp::optional<Matrix<NX, NX, T>>& X) {
+        if (!X.has_value() || !mat::all_of(*X, [](T v) { return damp::isfinite(v); })) {
+            return DesignStatus::not_converged;
+        }
+        const auto sol = riccati_newton_polish<true>(A, B, Q, R, N, *X);
+        if (!riccati_residual_certified(sol.r)) {
+            return DesignStatus::not_converged;
+        }
+        const auto poles = mat::compute_eigenvalues(sol.r.Acl);
+        if (!closed_loop_certified<true>(A, B, Q, R, N, sol.r.Acl, poles)) {
+            return DesignStatus::not_stabilizable;
+        }
+        out.X = sol.X;
+        out.e = poles.values;
+        return DesignStatus::ok;
     };
     const bool use_sda = method == DareMethod::SDA || (method == DareMethod::Auto && r_is_pd);
-    auto       X = use_sda ? dare_sda(A, B, Q, R, N) : dare_rde(A, B, Q, R, N);
+    if (r_is_pd || !has_free_input(B, R)) {
+        out.status = certify(use_sda ? dare_sda(A, B, Q, R, N) : dare_qz(A, B, Q, R, N));
+    }
     //! SDA works with G = B R⁻¹ Bᵀ, and I + GₖHₖ has condition about ‖G‖‖X‖: a tiny R (cheap
-    //! control) costs SDA that many digits, all of them in float (R = 10⁻⁸ against
-    //! 1/ε_float ≈ 10⁷). RDE works with R + BᵀXB instead, which stays the size of BᵀXB,
-    //! so Auto falls back to it when SDA fails on a stabilizable pair (on an unstabilizable
-    //! one both diverge). The Newton polish below restores whatever digits either loses.
-    if (!finite(X) && use_sda && method == DareMethod::Auto && !stability::detail::uncontrollable_unstable_mode<true>(A, B, false)) {
-        X = dare_rde(A, B, Q, R, N);
+    //! control) costs it that many digits, all of them in float (R = 10⁻⁸ against
+    //! 1/ε_float ≈ 10⁷). With Q = 0 and an unstable A it stays at the fixed point X = 0. QZ has
+    //! neither trouble, so Auto asks it whenever SDA's answer does not certify on a stabilizable
+    //! pair (an unstabilizable one has no answer).
+    if (out.status != DesignStatus::ok && use_sda && method == DareMethod::Auto && !stability::detail::uncontrollable_unstable_mode<true>(A, B, false)) {
+        out.status = certify(dare_qz(A, B, Q, R, N));
     }
-    const auto failed = [&](DesignStatus otherwise) {
-        out.status = riccati_failure<true>(A, B, Q, R, N, otherwise);
-        return out;
-    };
-    if (!finite(X)) {
-        return failed(DesignStatus::not_converged);
+    if (out.status != DesignStatus::ok) {
+        out.status = riccati_failure<true>(A, B, Q, R, N, r_is_pd ? out.status : DesignStatus::bad_weights);
     }
-    //! Polish to the rounding floor, then certify: the residual (SDA and RDE stop on the size
-    //! of their step, which says nothing about it), and the closed loop A − BK — a fixed point
-    //! whose A − BK is not Schur stable is not the stabilizing solution.
-    const auto sol = riccati_newton_polish<true>(A, B, Q, R, N, X.value());
-    if (!riccati_residual_certified(sol.r)) {
-        return failed(DesignStatus::not_converged);
-    }
-    const auto poles = mat::compute_eigenvalues(sol.r.Acl);
-    if (!closed_loop_certified<true>(A, B, Q, R, N, sol.r.Acl, poles)) {
-        return failed(DesignStatus::not_stabilizable);
-    }
-    out.X = sol.X;
-    out.e = poles.values;
-    out.status = DesignStatus::ok;
     return out;
 }
 
@@ -1303,20 +1220,18 @@ template<size_t NX, size_t NU, typename T>
  *
  * Preconditions (checked internally):
  * - Q symmetric positive semidefinite (Q − N R⁻¹ Nᵀ when R > 0)
- * - R symmetric (positive definite for SDA, positive semidefinite for RDE); a nonzero N
- *   needs R positive definite
+ * - R symmetric positive semidefinite (positive definite for SDA), and the joint weight
+ *   [[Q, N], [Nᵀ, R]] positive semidefinite
  * - (A, B) stabilizable, and no mode on the unit circle unseen by Q
  *
- * SDA and RDE stop on the size of their step, so their answer is Newton-polished
- * (riccati_newton_polish(), Hewer's iteration) to the n·ε rounding floor of the
- * residual; an RDE stopped at its cap with a stabilizing gain is finished the same way.
- * With Auto, an SDA that fails on a stabilizable pair (a tiny R makes I + GₖHₖ singular
- * to working precision) is retried with RDE.
+ * Either method's answer is Newton-polished (riccati_newton_polish(), Hewer's iteration) to the
+ * n·ε rounding floor of the residual. With Auto, an SDA whose answer does not certify on a
+ * stabilizable pair (a tiny R, or Q = 0 with an unstable A) is retried with QZ.
  *
  * The result is certified: the relative residual must be at most 32·n·ε times its
  * rounding floor (riccati_residual_certified()), and A − BK must be Schur stable with no
  * pole on the unit circle to within roundoff (closed_loop_certified()), so a
- * non-stabilizing fixed point (e.g. Q = 0 with unstable A, or the maximal solution when Q
+ * non-stabilizing fixed point (e.g. SDA's X = 0 for Q = 0 with an unstable A, or the maximal solution when Q
  * does not see a marginal mode) returns damp::nullopt. A Schur-stable A − BK is itself the
  * proof that (A, B) is stabilizable; only a closed-loop pole within √eps of the unit circle
  * gets the PBH rank tests, on (A, B) and on the cost's dual, so an uncontrollable marginal
@@ -1326,7 +1241,7 @@ template<size_t NX, size_t NU, typename T>
  * @note Compare with MATLAB®'s idare(A, B, Q, R, N).
  *
  * @see dare_sda() — quadratic convergence, requires R > 0
- * @see dare_rde() — linear convergence, handles R ≥ 0
+ * @see dare_qz() — the extended symplectic pencil's ordered Schur form, handles R ≥ 0 and a singular A
  * @see design::kalman — filter DARE + steady-state gain L (uses this dual)
  * @see design::state_feedback — the LQ law: the control DARE, its gain K and the runtime
  * @see "Optimal Control" (Anderson & Moore, 1990), Chapter 4
@@ -1336,9 +1251,9 @@ template<size_t NX, size_t NU, typename T>
  * @param Q       State cost / process weight (NX × NX, positive semidefinite)
  * @param R       Input cost / measurement weight (NU × NU; for dual, NY × NY)
  * @param N       Cross-term matrix (NX × NU, default: zero)
- * @param method  DareMethod::Auto (default) selects SDA when R > 0, RDE when R ≥ 0.
+ * @param method  DareMethod::Auto (default) selects SDA when R > 0, QZ when R is singular.
  *                DareMethod::SDA forces SDA (requires R positive definite).
- *                DareMethod::RDE forces RDE (handles R positive semidefinite).
+ *                DareMethod::QZ forces QZ (handles R positive semidefinite).
  * @return Solution matrix X (NX × NX, positive semidefinite) or damp::nullopt on failure
  */
 template<size_t NX, size_t NU, typename T = double>
@@ -1443,16 +1358,13 @@ template<size_t NX, size_t NU, typename T = double>
 namespace design {
 
 /**
- * @brief The Riccati solvers, their checks and the ordered Schur form under the designs' own
- *        detail: the LQ, Kalman and MPC designs and the model inverse call them as dare() and
- *        care() do. The Van Loan integral below is the designs' alone.
+ * @brief The Riccati solvers and their checks under the designs' own detail: the LQ, Kalman and
+ *        MPC designs call them as dare() and care() do. The Van Loan integral below is the designs' alone.
  */
 namespace detail {
 
 using ::damp::detail::is_psd;
-using ::damp::detail::reorder_schur;
 using ::damp::detail::riccati_failure;
-using ::damp::detail::schur_subdiagonal;
 using ::damp::detail::solve_care;
 using ::damp::detail::solve_dare;
 
@@ -1675,7 +1587,7 @@ struct [[nodiscard]] LQRResult {
      *
      * @return StateSpace with 0 states, NX inputs (x), NU outputs (u)
      */
-    [[nodiscard]] constexpr StateSpace<0, NX, NU, T> to_ss() const {
+    [[nodiscard]] constexpr StateSpace<0, NX, NU, T> to_state_space() const {
         return StateSpace{
             .A = Matrix<0, 0, T>{},
             .B = Matrix<0, NX, T>{},

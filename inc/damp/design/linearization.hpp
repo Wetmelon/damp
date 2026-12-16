@@ -429,8 +429,15 @@ struct [[nodiscard]] LinearizationResult {
      * linearize is told how much drift is rest. With a RestTolerance the test is
      * |driftᵢ| ≤ max(128·(NX + NU)·ε·sᵢ, `rest_tolerance.drift[i]`): the tolerance is used as given,
      * as trim's certificate uses it, so a point trim certified with the same tolerance is at rest
-     * here. In float the bound is about 1e-4 of the terms' size, the scalar's own resolution of
-     * them, and a tolerance only widens it.
+     * here.
+     *
+     * This is a guard against a wrong point, not a certificate of accuracy. In float the bound is
+     * about 1e-4 of the terms' size, the scalar's own resolution of them, and a tolerance only
+     * widens it: at a point with a large coordinate a drift inside it can matter to the plant, but
+     * a law in float cannot resolve it either, and a tighter bound would refuse true equilibria for
+     * their rounding. To check finer than float does, linearize the model in double, where the
+     * bound is 1e-13 of the terms, and deploy the design in float (`Law<kRes, float>`). An
+     * application with a drift limit of its own reads `drift`.
      *
      * @return true at rest; false for a drift past that bound, one that is not finite, or a
      *         linearization that did not succeed

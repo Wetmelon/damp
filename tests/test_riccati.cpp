@@ -372,13 +372,17 @@ TEST_SUITE("DARE: Cross-Term N Support") {
 }
 
 TEST_SUITE("DARE: stabilizing certificate") {
-    TEST_CASE("Q = 0 with unstable A fails closed instead of returning X = 0") {
-        // SDA and RDE both sit at the non-stabilizing fixed point X = 0 (K = 0,
-        // closed-loop pole 2). The stabilizing solution is X = 3.
+    TEST_CASE("Q = 0 with unstable A gives the minimum-energy solution, not X = 0") {
+        // SDA sits at the non-stabilizing fixed point X = 0 (K = 0, closed-loop pole 2) and is
+        // refused. The stabilizing solution is X = 3, which puts the pole at 1/2.
         const Matrix<1, 1> A{{2.0}}, B{{1.0}}, Q{{0.0}}, R{{1.0}};
-        CHECK_FALSE(dare(A, B, Q, R).has_value());
-        CHECK_FALSE(dare(A, B, Q, R, Matrix<1, 1>{}, DareMethod::RDE).has_value());
-        CHECK_FALSE(design::detail::discrete_lqr(A, B, Q, R).success);
+        CHECK_FALSE(dare(A, B, Q, R, Matrix<1, 1>{}, DareMethod::SDA).has_value());
+        for (const auto method : {DareMethod::Auto, DareMethod::QZ}) {
+            const auto X = dare(A, B, Q, R, Matrix<1, 1>{}, method);
+            REQUIRE(X.has_value());
+            CHECK((*X)(0, 0) == doctest::Approx(3.0).epsilon(1e-14));
+        }
+        CHECK(design::detail::discrete_lqr(A, B, Q, R).K(0, 0) == doctest::Approx(1.5).epsilon(1e-14));
     }
 
     TEST_CASE("a uniformly tiny Q is judged like a unit one") {
@@ -446,31 +450,31 @@ TEST_SUITE("DARE: R=0 (Positive Semidefinite R)") {
         CHECK_FALSE(P.has_value());
     }
 
-    TEST_CASE("DareMethod::RDE succeeds for R=0") {
+    TEST_CASE("DareMethod::QZ succeeds for R=0") {
         Matrix       A{{0.9, 0.1}, {0.0, 0.8}};
         Matrix       B{{0.1}, {0.2}};
         Matrix<2, 2> Q = Matrix<2, 2>::identity();
         Matrix       R{{0.0}};
 
-        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::RDE);
+        auto P = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::QZ);
         REQUIRE(P.has_value());
     }
 
-    TEST_CASE("SDA and RDE agree for R>0") {
+    TEST_CASE("SDA and QZ agree for R>0") {
         Matrix       A{{0.9, 0.1}, {0.0, 0.8}};
         Matrix       B{{0.1}, {0.2}};
         Matrix<2, 2> Q = Matrix<2, 2>::identity();
         Matrix       R{{1.0}};
 
         auto P_sda = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::SDA);
-        auto P_rde = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::RDE);
+        auto P_qz = dare(A, B, Q, R, Matrix<2, 1>{}, DareMethod::QZ);
 
         REQUIRE(P_sda.has_value());
-        REQUIRE(P_rde.has_value());
+        REQUIRE(P_qz.has_value());
 
         for (size_t i = 0; i < 2; ++i) {
             for (size_t j = 0; j < 2; ++j) {
-                CHECK(doctest::Approx(P_sda.value()(i, j)).epsilon(1e-8) == P_rde.value()(i, j));
+                CHECK(doctest::Approx(P_sda.value()(i, j)).epsilon(1e-8) == P_qz.value()(i, j));
             }
         }
     }
@@ -818,7 +822,7 @@ TEST_SUITE("real Schur block swap") {
             const auto   T0 = window<P, Q>(0.3, gap, 0.8, beta, skew, seed);
             auto         Tm = T0;
             auto         Z = Matrix<S, S>::identity();
-            if (!damp::detail::swap_schur_blocks<P, Q>(Tm, Z, 0)) {
+            if (!mat::detail::swap_schur_blocks<P, Q>(Tm, Z, 0)) {
                 for (size_t r = 0; r < S; ++r) {
                     for (size_t c = 0; c < S; ++c) {
                         CHECK(Tm(r, c) == T0(r, c));
@@ -882,7 +886,7 @@ TEST_SUITE("real Schur block swap") {
         T0(2, 0) = 1e-3; // not a Schur form
         auto Tm = T0;
         auto Z = Matrix<4, 4>::identity();
-        CHECK_FALSE(damp::detail::swap_schur_blocks<2, 2>(Tm, Z, 0));
+        CHECK_FALSE(mat::detail::swap_schur_blocks<2, 2>(Tm, Z, 0));
         for (size_t r = 0; r < 4; ++r) {
             for (size_t c = 0; c < 4; ++c) {
                 CHECK(Tm(r, c) == T0(r, c));
@@ -901,8 +905,8 @@ TEST_SUITE("real Schur block swap") {
             T(1, 1) = s * 0.5;
             T(2, 2) = -s;
             T(0, 2) = s;
-            CHECK(damp::detail::schur_subdiagonal(T, 0));
-            CHECK_FALSE(damp::detail::schur_subdiagonal(T, 1));
+            CHECK(mat::detail::schur_subdiagonal(T, 0));
+            CHECK_FALSE(mat::detail::schur_subdiagonal(T, 1));
         }
     }
 }
@@ -1087,7 +1091,7 @@ TEST_SUITE("Riccati refusals") {
         CHECK(disc.status == design::DesignStatus::not_stabilizable);
     }
 
-    TEST_CASE("a singular R with a cross term is refused as bad weights") {
+    TEST_CASE("a singular R with a cross term it does not cover is refused as bad weights") {
         const auto sol = damp::detail::solve_dare(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{0.5}}, DareMethod::Auto);
         CHECK(sol.status == design::DesignStatus::bad_weights);
     }
@@ -1100,20 +1104,85 @@ TEST_SUITE("Riccati refusals") {
     }
 }
 
-TEST_SUITE("DARE: RDE with a slow closed loop") {
-    TEST_CASE_TEMPLATE("RDE past its step cap is finished by Hewer's iteration and matches SDA", T, float, double) {
-        // Double integrator at 100 Hz: ρ(A − BK) ≈ 0.99, so the RDE needs ~1200 steps to its tolerance.
+TEST_SUITE("DARE: singular R and A, by QZ") {
+    // z = Cx + Du with two inputs that act alike on z (D of rank 1): R = DᵀD is singular and
+    // N = CᵀD is not zero. X is the cost, so the joint weight scaled by s gives s·X.
+    TEST_CASE_TEMPLATE("a singular R with the cross term of an output cost, at any scale", T, float, double) {
+        const Matrix<2, 2, T> A{{T(1.25), T(0.5)}, {T(-0.25), T(0.75)}};
+        const Matrix<2, 2, T> B{{T(0.5), T(0)}, {T(1), T(0.25)}};
+        const Matrix<2, 2, T> C{{T(2), T(1)}, {T(0), T(1)}};
+        const Matrix<2, 2, T> D{{T(1), T(2)}, {T(0), T(0)}};
+        const Matrix<2, 2, T> Q = C.t() * C;
+        const Matrix<2, 2, T> R = D.t() * D;
+        const Matrix<2, 2, T> N = C.t() * D;
+        const auto            X = dare(A, B, Q, R, N);
+        REQUIRE(X.has_value());
+        for (const double s : {1e-6, 1e6}) {
+            const T    k = static_cast<T>(s);
+            const auto Xs = dare(A, B, Matrix<2, 2, T>(Q * k), Matrix<2, 2, T>(R * k), Matrix<2, 2, T>(N * k));
+            REQUIRE(Xs.has_value());
+            CHECK(static_cast<double>(Matrix<2, 2, T>(*Xs - (*X * k)).norm()) <= 1e3 * static_cast<double>(eps<T>() * Xs->norm()));
+        }
+        // N past what Q and R cover makes the cost indefinite.
+        CHECK(damp::detail::solve_dare(A, B, Q, R, Matrix<2, 2, T>(N * T(1.5)), DareMethod::Auto).status == design::DesignStatus::bad_weights);
+    }
+
+    TEST_CASE_TEMPLATE("a singular R that leaves no solution is bad weights, and its well-posed neighbours solve (#494)", T, float, double) {
+        const auto status = []<size_t NU>(T Ts, const Matrix<2, NU>& B, const Matrix<2, 2>& Q, const Matrix<NU, NU>& R) {
+            const Matrix<2, 2, T> A{{T{1}, Ts}, {T{0}, T{1}}};
+            const auto            sol = damp::detail::solve_dare(A, B.template as<T>(), Q.template as<T>(), R.template as<T>(), Matrix<2, NU, T>{}, DareMethod::Auto);
+            return sol.status;
+        };
+        using enum design::DesignStatus;
+        const auto I = Matrix<2, 2>::identity();
+        const auto none = Matrix<2, 2>{};
+        const T    h = static_cast<T>(0.1);
+        // An input neither R nor the plant feels: R + BᵀXB is singular at every X.
+        CHECK(status(h, Matrix<2, 2>{{0.0, 0.0}, {0.1, 0.0}}, I, diag(1.0, 0.0)) == bad_weights);
+        CHECK(status(h, Matrix<2, 2>{{0.005, 0.01}, {0.1, 0.2}}, I, none) == bad_weights); // two inputs that push alike
+        CHECK(status(h, Matrix<2, 2>{{0.0, 0.0}, {0.1, 0.0}}, I, diag(0.0, 1.0)) == ok);   // the dead input weighted
+        CHECK(status(h, Matrix<2, 2>{{0.005, 0.01}, {0.1, 0.2}}, I, diag(1.0, 0.0)) == ok);
+        CHECK(status(h, Matrix<2, 2>{{0.005, 0.0}, {0.1, 1e-6}}, I, none) == ok); // a weak input in other units
+        // The double integrator's sampling zero at z = −1, which a cost on the position alone misses: the
+        // float solve returned a closed-loop pole there as a success at 7 ms.
+        for (const double Ts : {1.0, 0.1, 0.02, 0.007, 0.003, 0.0003}) {
+            CAPTURE(Ts);
+            const Matrix B{{0.5 * Ts * Ts}, {Ts}};
+            const Matrix zero{{0.0}};
+            CHECK(status(static_cast<T>(Ts), B, diag(1.0, 0.0), zero) == bad_weights);
+            CHECK(status(static_cast<T>(Ts), B, diag(0.0, 1.0), zero) == bad_weights); // the zero at z = 1: the position unseen
+            CHECK(status(static_cast<T>(Ts), B, diag(1.0, 0.01), zero) == ok);
+            CHECK(status(static_cast<T>(Ts), B, diag(1.0, 0.0), Matrix{{1e-3 * Ts * Ts}}) == ok); // R > 0
+        }
+        // Not stabilizable comes first.
+        CHECK(damp::detail::solve_dare(Matrix<2, 2, T>{{T{2}, T{0}}, {T{0}, T{0.5}}}, Matrix<2, 1, T>{{T{0}}, {T{0}}}, I.as<T>(), Matrix<1, 1, T>{}, Matrix<2, 1, T>{}, DareMethod::Auto).status == not_stabilizable);
+    }
+
+    TEST_CASE("a deadbeat design at compile time: a delay chain with R = 0") {
+        // x₁ = the input two samples late, weighted alone: X counts the samples left to pay for.
+        constexpr Matrix A{{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}};
+        constexpr Matrix B{{0.0}, {0.0}, {1.0}};
+        constexpr Matrix Q{{1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+        constexpr auto   X = dare(A, B, Q, Matrix{{0.0}});
+        static_assert(X.has_value());
+        static_assert((*X - Matrix<3, 3>::identity()).norm() < 1e-13);
+    }
+}
+
+TEST_SUITE("DARE: QZ with a slow closed loop") {
+    TEST_CASE_TEMPLATE("QZ matches SDA with a slow closed loop", T, float, double) {
+        // Double integrator at 100 Hz: ρ(A − BK) ≈ 0.99.
         const Matrix<2, 2, T> A{{T{1}, static_cast<T>(0.01)}, {T{0}, T{1}}};
         const Matrix<2, 1, T> B{{static_cast<T>(5e-5)}, {static_cast<T>(0.01)}};
         const Matrix<2, 2, T> Q = Matrix<2, 2, T>::identity();
         for (const double r : {1.0, 1e-2, 1e-4}) {
             const Matrix<1, 1, T> R{{static_cast<T>(r)}};
-            const auto            rde = dare(A, B, Q, R, Matrix<2, 1, T>{}, DareMethod::RDE);
+            const auto            qz = dare(A, B, Q, R, Matrix<2, 1, T>{}, DareMethod::QZ);
             const auto            sda = dare(A, B, Q, R, Matrix<2, 1, T>{}, DareMethod::SDA);
-            REQUIRE(rde.has_value());
+            REQUIRE(qz.has_value());
             REQUIRE(sda.has_value());
             const T tol = std::is_same_v<T, float> ? static_cast<T>(1e-3) : static_cast<T>(1e-10);
-            CHECK(static_cast<double>((*rde - *sda).norm()) <= static_cast<double>(tol * sda->norm()));
+            CHECK(static_cast<double>((*qz - *sda).norm()) <= static_cast<double>(tol * sda->norm()));
         }
         // A singular R takes the same path.
         CHECK(dare(A, B, Q, Matrix<1, 1, T>{{T{0}}}).has_value());
@@ -1121,7 +1190,7 @@ TEST_SUITE("DARE: RDE with a slow closed loop") {
 
     TEST_CASE("a Kalman filter with one noise-free sensor and a slowly observed state designs") {
         // A = diag(1, 0.5), both states measured, process noise on the random walk only (H = [1; 0]):
-        // R_eff = H R Hᵀ is singular, so the filter DARE takes the RDE path.
+        // R_eff = H R Hᵀ is singular, so the filter DARE takes the QZ path.
         for (const double q : {1e-4, 1e-6}) {
             const StateSpace sys{
                 .A = Matrix{{1.0, 0.0}, {0.0, 0.5}},
@@ -1147,7 +1216,7 @@ TEST_SUITE("reorder_schur at any scale") {
             // vanished below √min, and the swap was refused.
             Matrix<2, 2, T> T2{{s, s}, {T(0), -s}};
             Matrix<2, 2, T> Z2 = Matrix<2, 2, T>::identity();
-            CHECK(damp::detail::reorder_schur(T2, Z2, [](const damp::complex<T>& l) { return l.real() < T{0}; }) == 1);
+            CHECK(mat::detail::reorder_schur(T2, Z2, [](const damp::complex<T>& l) { return l.real() < T{0}; }) == 1);
             CHECK(static_cast<double>(T2(0, 0) / s) == doctest::Approx(-1.0).epsilon(1e-6));
             CHECK(static_cast<double>(T2(1, 1) / s) == doctest::Approx(1.0).epsilon(1e-6));
             CHECK(T2(1, 0) == T{0});
@@ -1155,7 +1224,7 @@ TEST_SUITE("reorder_schur at any scale") {
             // swap run on entries of the matrix's own scale.
             Matrix<3, 3, T> T3{{s, T(2) * s, s}, {T(-3) * s, T(1.5) * s, s}, {T(0), T(0), -s}};
             Matrix<3, 3, T> Z3 = Matrix<3, 3, T>::identity();
-            CHECK(damp::detail::reorder_schur(T3, Z3, [](const damp::complex<T>& l) { return l.real() < T{0}; }) == 1);
+            CHECK(mat::detail::reorder_schur(T3, Z3, [](const damp::complex<T>& l) { return l.real() < T{0}; }) == 1);
             CHECK(static_cast<double>(T3(0, 0) / s) == doctest::Approx(-1.0).epsilon(1e-5));
             CHECK(static_cast<double>((T3(1, 1) + T3(2, 2)) / s) == doctest::Approx(2.5).epsilon(1e-5));
             CHECK(T3(1, 0) == T{0});
@@ -1347,7 +1416,7 @@ TEST_SUITE("the poles a design reports are its closed loop's") {
         REQUIRE(d.success);
         check_poles(d.e, stability::closed_loop_poles(sampled.A, sampled.B, d.K), Matrix<4, 4, T>(sampled.A - (sampled.B * d.K)).norm());
 
-        const auto p = design::detail::place_on(plant, damp::array<damp::complex<T>, 4>{T{-2}, T{-3}, T{-4}, T{-5}});
+        const auto p = design::detail::place(plant, {T{-2}, T{-3}, T{-4}, T{-5}});
         REQUIRE(p.success);
         check_poles(p.e, stability::closed_loop_poles(A, B, p.K), Matrix<4, 4, T>(A - (B * p.K)).norm());
     }

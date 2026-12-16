@@ -22,7 +22,7 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/complex.hpp"
@@ -53,7 +53,7 @@ constexpr StateSpace kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0
 /// The same plant sampled at kTs.
 constexpr auto kCartD = *discretize(kCart, kTs);
 
-/// A three-state, two-input plant: the multi-input (KNV) path.
+/// A three-state, two-input plant: the multi-input path.
 constexpr StateSpace kTwoInput{
     .A = Matrix{{0.0, 1.0, 0.0}, {0.0, -0.5, 1.0}, {0.0, 0.0, -2.0}},
     .B = Matrix{{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}},
@@ -68,11 +68,11 @@ inline constexpr bool same_type = std::is_same_v<std::remove_cvref_t<A>, std::re
 
 /// Two LQ designs that run on the same runtime: the same sizes, a filter of the same shape (of any kind).
 template<typename A, typename B>
-inline constexpr bool same_runtime = std::is_same_v<typename damp::detail::lq_runtime<std::remove_cvref_t<A>, double>::type, typename damp::detail::lq_runtime<std::remove_cvref_t<B>, double>::type>;
+inline constexpr bool same_runtime = std::is_same_v<decltype(StateFeedback{std::declval<const A&>()}), decltype(StateFeedback{std::declval<const B&>()})>;
 
 /// Two MPC designs that run on the same runtime.
 template<typename A, typename B>
-inline constexpr bool same_mpc_runtime = std::is_same_v<typename damp::detail::mpc_runtime<std::remove_cvref_t<A>, double>::type, typename damp::detail::mpc_runtime<std::remove_cvref_t<B>, double>::type>;
+inline constexpr bool same_mpc_runtime = std::is_same_v<decltype(MPC{std::declval<const A&>()}), decltype(MPC{std::declval<const B&>()})>;
 
 /// Every pole of @p want is an eigenvalue of @p A, to @p tol, each claimed once.
 template<size_t N>
@@ -188,7 +188,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(has_spectrum((kCartD.A - (kCartD.B * res.K)), to_z(real, kTs), 1e-12));
         CHECK(has_spectrum((kCartD.A - (kCartD.B * res_pair.K)), to_z(pair, kTs), 1e-12));
 
-        //! Several inputs: KNV, design::place's gain on the same pair.
+        //! Several inputs: design::place's gain on the same pair.
         const auto two = design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0});
         const auto two_gain = design::detail::place(kTwoInput, {-2.0, -3.0, -4.0}, kTs);
         REQUIRE(two.success);
@@ -203,7 +203,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         REQUIRE(placed.success);
         REQUIRE(lq.success);
         static_assert(same_type<decltype(placed), decltype(lq)>);
-        CHECK((placed.target.target_r - lq.target.target_r).norm() <= 1e-12);
+        CHECK((placed.target.target_y_ref - lq.target.target_y_ref).norm() <= 1e-12);
 
         //! The law holds r: at the target the command is the target's input.
         LQR law{placed};
@@ -507,17 +507,17 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         //!   design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0}, design::KalmanNoise{...});  // one filter
     }
 
-    TEST_CASE("refusals: an unreachable mode, a repeat placement does not take, a pole that is not finite") {
+    TEST_CASE("refusals: an unreachable mode, a pole that is not finite") {
         //! A mode the input does not reach, and one the reading does not see: not_placeable.
         constexpr StateSpace split{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0}, {0.0}}, .C = Matrix{{1.0, 0.0}}};
         CHECK(design::state_feedback(split, kTs, design::Poles{-3.0, -4.0}).status == design::DesignStatus::not_placeable);
         CHECK(design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0}).success);
         CHECK(design::state_feedback(split, kTs, design::Poles{-3.0, -2.0}, design::ObserverPoles{-30.0, -35.0}).status == design::DesignStatus::not_placeable);
 
-        //! A pole repeated more often than there are inputs: KNV places independent eigenvectors.
-        CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -2.0, -2.0}).status == design::DesignStatus::not_placeable);
-        //! So is a deadbeat chain of two delay states per input on two inputs.
-        CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0}, design::InputDelay<2>{0.015}).status == design::DesignStatus::not_placeable);
+        //! A pole repeated more often than there are inputs takes a chain, and so do two delay states per input at 0.
+        CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -2.0, -2.0}).success);
+        CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0}, design::InputDelay<2>{0.015}).success);
+        CHECK(design::observer(kTwoInput, kTs, design::ObserverPoles{-20.0, -30.0, -40.0}, design::OutputDelay<2>{0.015}).success);
         CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0}, design::InputDelay{0.004}).success); // one each: NU poles at 0
 
         //! Not finite: NaN, and −∞ in the s-plane, which z = e^{s·Ts} would map to a finite 0.

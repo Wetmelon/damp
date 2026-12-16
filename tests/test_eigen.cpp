@@ -980,3 +980,112 @@ TEST_SUITE("compute_eigenvalues at any scale") {
         CHECK_FALSE(compute_eigenvalues(A).success);
     }
 }
+
+TEST_SUITE("symmetric_eigen") {
+    /** ‖VᴴV − I‖_F and ‖V·diag(λ)·Vᴴ − A‖_F/‖A‖_F, formed in the matrix's own scalar. */
+    template<size_t N, typename T>
+    void check_decomposition(const Matrix<N, N, T>& A, double tol) {
+        const auto r = symmetric_eigen(A);
+        const auto v = symmetric_eigenvalues(A);
+        REQUIRE(r.success);
+        REQUIRE(v.success);
+        Matrix<N, N, T> VL = r.vectors;
+        for (size_t i = 0; i < N; ++i) {
+            CHECK(std::fabs(static_cast<double>(v.values[i] - r.values[i])) <= tol * static_cast<double>(damp::max(damp::abs(r.values[0]), damp::abs(r.values[N - 1]))));
+            if (i > 0) {
+                CHECK(r.values[i - 1] <= r.values[i]);
+            }
+            for (size_t k = 0; k < N; ++k) {
+                VL(k, i) *= T{r.values[i]};
+            }
+        }
+        CHECK(static_cast<double>(Matrix<N, N, T>(r.vectors.conjugate_transpose() * r.vectors - Matrix<N, N, T>::identity()).norm()) <= tol);
+        CHECK(static_cast<double>(Matrix<N, N, T>(VL * r.vectors.conjugate_transpose() - A).norm()) <= tol * static_cast<double>(A.norm()));
+    }
+
+    template<typename T>
+    void check_shapes() {
+        const double tol = 32.0 * static_cast<double>(eps<T>());
+        check_decomposition(Matrix<1, 1, T>{{T(-3)}}, tol);
+        check_decomposition(Matrix<2, 2, T>{{T(2), T(1)}, {T(1), T(2)}}, tol);
+        check_decomposition(Matrix<3, 3, T>{{T(1), T(1), T(1)}, {T(1), T(1), T(1)}, {T(1), T(1), T(1)}}, tol); // 0, 0, 3
+        check_decomposition(Matrix<4, 4, T>{{T(0), T(1), T(0), T(0)}, {T(1), T(0), T(1), T(0)}, {T(0), T(1), T(0), T(1)}, {T(0), T(0), T(1), T(0)}}, tol);
+        check_decomposition(Matrix<3, 3, T>::identity(), tol);
+        const auto zero = symmetric_eigen(Matrix<3, 3, T>{});
+        CHECK(zero.success);
+        CHECK(zero.values[2] == T(0));
+    }
+
+    TEST_CASE("orthonormal vectors, ascending values and reconstruction") {
+        check_shapes<double>();
+        check_shapes<float>();
+        using C = damp::complex<double>;
+        check_decomposition(
+            Matrix<3, 3, C>{
+                {C{2.0, 0.0}, C{1.0, -1.0}, C{0.0, 3.0}},
+                {C{1.0, 1.0}, C{-1.0, 0.0}, C{0.5, 0.25}},
+                {C{0.0, -3.0}, C{0.5, -0.25}, C{0.5, 0.0}},
+            },
+            32.0 * kEps
+        );
+    }
+
+    // Path graph of 4: λ = 2·cos(kπ/5).
+    TEST_CASE("known eigenvalues, and only the lower triangle is read") {
+        const double       x = 1e3; // not read
+        const Matrix<4, 4> P{{0.0, x, x, x}, {1.0, 0.0, x, x}, {0.0, 1.0, 0.0, x}, {0.0, 0.0, 1.0, 0.0}};
+        const auto         r = symmetric_eigenvalues(P);
+        REQUIRE(r.success);
+        for (size_t k = 0; k < 4; ++k) {
+            CHECK(std::fabs(r.values[k] - (2.0 * std::cos(static_cast<double>(4 - k) * std::numbers::pi / 5.0))) <= 8.0 * kEps);
+        }
+    }
+
+    // D·H·D, H well conditioned, D over 12 decades: κ = 10²⁴, far past float's 1/ε. The float
+    // eigenvalues match those of the same matrix in double to float's ε, the smallest included.
+    TEST_CASE("a positive definite matrix in mixed units keeps its small eigenvalues in float") {
+        const Matrix<3, 3, double> H{{1.0, 0.5, -0.25}, {0.5, 1.0, 0.3}, {-0.25, 0.3, 1.0}};
+        const double               d[3] = {1e6, 1e-6, 1.0};
+        Matrix<3, 3, float>        Af{};
+        Matrix<3, 3, double>       Ad{};
+        for (size_t i = 0; i < 3; ++i) {
+            for (size_t j = 0; j < 3; ++j) {
+                Af(i, j) = static_cast<float>(d[i] * H(i, j) * d[j]);
+                Ad(i, j) = static_cast<double>(Af(i, j));
+            }
+        }
+        const auto rf = symmetric_eigen(Af);
+        const auto rd = symmetric_eigen(Ad);
+        REQUIRE(rf.success);
+        REQUIRE(rd.success);
+        // Products of the eigenvalues are the leading minors to O(1e-12): an independent check.
+        const double det2 = (Ad(0, 0) * Ad(2, 2)) - (Ad(0, 2) * Ad(0, 2));
+        CHECK(rd.values[2] == doctest::Approx(Ad(0, 0)).epsilon(1e-9));
+        CHECK(rd.values[2] * rd.values[1] == doctest::Approx(det2).epsilon(1e-9));
+        for (size_t k = 0; k < 3; ++k) {
+            CHECK(std::fabs(static_cast<double>(rf.values[k]) - rd.values[k]) <= 1e-6 * rd.values[k]);
+        }
+    }
+
+    TEST_CASE("any scale in float; a non-finite entry or an overflow is refused") {
+        for (const float s : {1e-37f, 1e-20f, 1e19f, 1e37f}) {
+            CAPTURE(s);
+            const auto r = symmetric_eigen(Matrix<2, 2, float>{{2.0f * s, s}, {s, 2.0f * s}});
+            REQUIRE(r.success);
+            CHECK(static_cast<double>(r.values[0] / s) == doctest::Approx(1.0).epsilon(1e-6));
+            CHECK(static_cast<double>(r.values[1] / s) == doctest::Approx(3.0).epsilon(1e-6));
+        }
+        const float m = std::numeric_limits<float>::max();
+        CHECK_FALSE(symmetric_eigenvalues(Matrix<2, 2, float>{{m, m}, {m, m}}).success);
+        const double bad = runtime_nan();
+        CHECK_FALSE(symmetric_eigen(Matrix<2, 2>{{1.0, bad}, {bad, 1.0}}).success);
+        CHECK_FALSE(symmetric_eigen(Matrix<2, 2>{{runtime_inf(), 0.0}, {0.0, 1.0}}).success);
+    }
+
+    TEST_CASE("constexpr, and as<float>()") {
+        static constexpr auto r = symmetric_eigen(Matrix{{2.0, 1.0, 0.0}, {1.0, 2.0, 0.0}, {0.0, 0.0, 5.0}});
+        static_assert(r.success && damp::abs(r.values[0] - 1.0) < 1e-14 && damp::abs(r.values[1] - 3.0) < 1e-14 && r.values[2] == 5.0);
+        static constexpr auto rf = r.as<float>();
+        static_assert(rf.success && rf.values[2] == 5.0f && rf.vectors(2, 2) == 1.0f);
+    }
+}

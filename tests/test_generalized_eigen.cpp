@@ -7,6 +7,7 @@
 // in test_oracle_spectral.cpp.
 
 #include <cmath>
+#include <random>
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
@@ -236,5 +237,89 @@ TEST_SUITE("Generalized eigenvalues: close pairs and scaling") {
         const Matrix<1, 1, T> b1{std::ldexp(T{1}, -k)};
         CHECK_FALSE(mat::generalized_eigenvalues(a1, b1).success);
         CHECK(mat::generalized_eigenvalues(a1, a1).success);
+    }
+}
+
+TEST_SUITE("Generalized Schur form") {
+    template<size_t N, typename T>
+    Matrix<N, N, T> random_matrix(std::mt19937 & gen) {
+        std::uniform_real_distribution<double> u(-1.0, 1.0);
+        Matrix<N, N, T>                        M{};
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                M(i, j) = static_cast<T>(u(gen));
+            }
+        }
+        return M;
+    }
+
+    /** ‖FᵀG − Zᵀ(AᵀB)Z‖ over the scale: zero for F = QᵀAZ, G = QᵀBZ with any orthogonal Q. */
+    template<size_t N, typename T>
+    double gram_error(const Matrix<N, N, T>& F, const Matrix<N, N, T>& G, const Matrix<N, N, T>& A, const Matrix<N, N, T>& B, const Matrix<N, N, T>& Z) {
+        const Matrix<N, N, T> d = (F.transpose() * G) - (Z.transpose() * A.transpose() * B * Z);
+        return static_cast<double>(d.norm()) / static_cast<double>(A.norm() * B.norm());
+    }
+
+    template<size_t N, typename T>
+    void check_form(const mat::detail::GeneralizedSchur<N, T>& f, const Matrix<N, N, T>& A, const Matrix<N, N, T>& B) {
+        const double tol = 64.0 * static_cast<double>(N) * static_cast<double>(eps<T>());
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < i; ++j) {
+                CHECK(f.P(i, j) == T{0});
+                if (j + 1 < i) {
+                    CHECK(f.S(i, j) == T{0});
+                }
+            }
+            if (i + 2 < N) {
+                CHECK((f.S(i + 1, i) == T{0} || f.S(i + 2, i + 1) == T{0}));
+            }
+        }
+        CHECK(static_cast<double>(Matrix<N, N, T>(f.Z.transpose() * f.Z - Matrix<N, N, T>::identity()).norm()) <= tol);
+        CHECK(gram_error(f.S, f.S, A, A, f.Z) <= tol);
+        CHECK(gram_error(f.S, f.P, A, B, f.Z) <= tol);
+        CHECK(gram_error(f.P, f.P, B, B, f.Z) <= tol);
+    }
+
+    TEST_CASE_TEMPLATE("QZ keeps the form and its right vectors, and the ordering leads with |λ| < 1", T, float, double) {
+        constexpr size_t N = 8;
+        std::mt19937     gen(459);
+        size_t           pairs_moved = 0;
+        for (int trial = 0; trial < 40; ++trial) {
+            CAPTURE(trial);
+            Matrix<N, N, T> A = random_matrix<N, T>(gen);
+            Matrix<N, N, T> B = random_matrix<N, T>(gen);
+            // The largest entry 1, as the form is scaled.
+            A(0, 0) = T(1);
+            B(0, 0) = T(1);
+            if (trial % 4 == 1) { // an infinite and a zero eigenvalue
+                for (size_t j = 0; j < N; ++j) {
+                    B(3, j) = B(5, j);
+                    A(6, j) = A(2, j);
+                }
+            }
+            const Matrix<N, N, T> Bs = B * T(4); // |λ| < 1 is the pencil's own, whatever scale the form is kept in
+            const auto            ev = mat::generalized_eigenvalues(A, Bs);
+            REQUIRE(ev.success);
+            size_t inside = 0;
+            for (size_t i = 0; i < ev.n_finite; ++i) {
+                inside += (ev.values[i].abs() < T(1)) ? 1u : 0u;
+            }
+            auto f = mat::detail::generalized_schur(A, Bs);
+            REQUIRE(f.converged);
+            check_form(f, A, B);
+            CHECK(mat::detail::order_inside_unit_circle(f) == inside);
+            check_form(f, A, B);
+            for (size_t i = 0; i < N; ++i) {
+                if (i + 1 < N && f.S(i + 1, i) != T(0)) {
+                    const T num = (f.S(i, i) * f.S(i + 1, i + 1)) - (f.S(i, i + 1) * f.S(i + 1, i));
+                    CHECK((damp::abs(num) < T(16) * damp::abs(f.P(i, i) * f.P(i + 1, i + 1))) == (i < inside));
+                    ++pairs_moved;
+                    ++i;
+                } else {
+                    CHECK((damp::abs(f.S(i, i)) < T(4) * damp::abs(f.P(i, i))) == (i < inside));
+                }
+            }
+        }
+        CHECK(pairs_moved > 40); // the 2×2 exchanges ran
     }
 }

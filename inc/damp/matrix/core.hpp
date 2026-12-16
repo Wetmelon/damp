@@ -243,9 +243,15 @@ template<typename R>
  */
 template<typename R, typename Mag>
 [[nodiscard]] constexpr R norm2(size_t n, Mag mag) {
-    R ssq{0};
+    // Without -ffast-math g++ refuses a constant expression that overflows: there an entry whose
+    // square could take the sum past the largest value goes to scaled_norm2 before it is squared.
+    constexpr R large = damp::sqrt(damp::numeric_limits<R>::max()) * damp::numeric_limits<R>::epsilon();
+    R           ssq{0};
     for (size_t k = 0; k < n; ++k) {
         const R a = mag(k);
+        if (damp::is_constant_evaluated() && !(a < large)) {
+            return scaled_norm2<R>(n, mag);
+        }
         ssq += a * a;
     }
     if (plain_sum_of_squares(ssq)) {
@@ -308,8 +314,13 @@ struct Unfilled {
 /** @brief The Unfilled tag. */
 inline constexpr Unfilled unfilled{};
 
-/** @brief Largest array any supported ABI may return in registers: four doubles on AArch64. */
-inline constexpr size_t kReturnedInRegistersBytes = 32;
+/**
+ * @brief Whether a supported ABI may return @p N entries of @p T in registers: up to four
+ *        floating-point members (the ARM ABIs' homogeneous aggregates, four doubles included), or 16
+ *        bytes of any kind (x86-64, AArch64)
+ */
+template<typename T, size_t N>
+inline constexpr bool returned_in_registers = (N <= 4) || (sizeof(damp::array<T, N>) <= 16);
 
 /**
  * @brief Largest shape an entry-wise operation writes at constant indices: the trip count GCC
@@ -412,14 +423,41 @@ constexpr void zip_entries(Out& out, const A& a, const B& b, Op op) {
 } // namespace detail
 
 /**
- * @brief The scaled norm, the binary exponent and the Unfilled tag under the matrix functions' own
+ * @brief The scaled norms, the binary exponent and the Unfilled tag under the matrix functions' own
  *        detail: mat's decompositions scale by them, and build their results, as Matrix does.
  */
 namespace mat::detail {
 
 using ::damp::detail::binary_exponent;
+using ::damp::detail::norm2;
 using ::damp::detail::scaled_norm2;
 using ::damp::detail::unfilled;
+
+/**
+ * @brief Multiply @p x by 2^@p exp.
+ *
+ * Balancing and scaling factors are exact powers of two (LAPACK xGEBAL). Repeated
+ * doubling keeps the factor exact inside the exponent range of @c T.
+ */
+template<typename T>
+[[nodiscard]] constexpr T scale_by_pow2(T x, int exp) {
+    if (exp > 0) {
+        for (int k = 0; k < exp; ++k) {
+            x *= T{2};
+        }
+    } else if (exp < 0) {
+        for (int k = 0; k < -exp; ++k) {
+            x *= static_cast<T>(0.5);
+        }
+    }
+    return x;
+}
+
+/** @brief @copybrief scale_by_pow2 */
+template<typename T>
+[[nodiscard]] constexpr damp::complex<T> scale_by_pow2(const damp::complex<T>& x, int exp) {
+    return {scale_by_pow2(x.real(), exp), scale_by_pow2(x.imag(), exp)};
+}
 
 } // namespace mat::detail
 
@@ -513,7 +551,7 @@ protected:
      * of 16 bytes in it).
      */
     [[nodiscard]] static constexpr damp::array<T, Rows * Cols> seed_elements() {
-        if constexpr (sizeof(damp::array<T, Rows * Cols>) <= detail::kReturnedInRegistersBytes) {
+        if constexpr (detail::returned_in_registers<T, Rows * Cols>) {
             return {};
         } else {
             if (damp::is_constant_evaluated()) {

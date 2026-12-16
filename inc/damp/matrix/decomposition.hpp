@@ -15,6 +15,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/core.hpp"
 #include "damp/matrix/matrix_traits.hpp"
@@ -24,6 +25,42 @@ namespace damp {
 namespace mat {
 
 namespace detail {
+
+/** @brief Multiplies the block of @p M on rows and columns [@p first, @p last) by 2^@p exp, clipped to its shape; the whole matrix by default. Exact, short of the ends of the range. */
+template<size_t P, size_t Q, typename T>
+constexpr void scale_entries(Matrix<P, Q, T>& M, int exp, size_t first = 0, size_t last = (P > Q ? P : Q)) {
+    for (size_t i = first; exp != 0 && i < last && i < P; ++i) {
+        for (size_t j = first; j < last && j < Q; ++j) {
+            M(i, j) = scale_by_pow2(M(i, j), exp);
+        }
+    }
+}
+
+/**
+ * @brief The e for which A/2^e is safe to take column norms and rotations of, 0 where A already is.
+ *
+ * Up when every entry is below one, so the largest lies in [1, 2) and none is pushed toward
+ * underflow; down, by the least power of two, when a column norm √P·max|a| could overflow. A
+ * graded A in between keeps its entries.
+ */
+template<size_t P, size_t Q, typename T>
+[[nodiscard]] constexpr int prescale_exponent(const Matrix<P, Q, T>& A) {
+    using real_t = scalar_type_t<T>;
+    constexpr real_t big = damp::numeric_limits<real_t>::max() / (real_t{2} * static_cast<real_t>(P));
+    real_t           amax = real_t{0};
+    for (size_t i = 0; i < P; ++i) {
+        for (size_t j = 0; j < Q; ++j) {
+            amax = damp::max(amax, damp::abs(A(i, j)));
+        }
+    }
+    if (amax > real_t{0} && amax < real_t{1}) {
+        return binary_exponent(amax);
+    }
+    if (amax > big) {
+        return binary_exponent(amax) - binary_exponent(big) + 1;
+    }
+    return 0;
+}
 
 /**
  * @brief True if @p v is finite (both parts of a damp::complex), by the bit-pattern test.
@@ -294,6 +331,13 @@ struct [[nodiscard]] LDLT {
     damp::array<scalar_type_t<T>, N> d{};    ///< Diagonal of D (real)
     damp::array<T, N>                e{};    ///< Subdiagonal of D: e[k] = D(k+1, k), nonzero only on the first row of a 2×2 block
     damp::array<size_t, N>           perm{}; ///< Row i of P·A·Pᵀ is row perm[i] of A
+
+    /** @brief The same factors in the scalar @p U (real matrices). */
+    template<typename U>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] constexpr LDLT<N, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 namespace detail {
@@ -809,6 +853,13 @@ template<typename T, size_t N, size_t M>
 struct [[nodiscard]] QRDecomposition {
     Matrix<N, M, T> Q{}; ///< Orthonormal columns (thin Q)
     Matrix<M, M, T> R{}; ///< Upper-triangular factor
+
+    /** @brief The same factors in the scalar @p U (real matrices). */
+    template<typename U>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] constexpr QRDecomposition<U, N, M> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -920,6 +971,13 @@ template<typename T, size_t N, size_t M>
 struct [[nodiscard]] FullQR {
     Matrix<N, N, T> Q{}; ///< Unitary factor (full N×N).
     Matrix<N, M, T> R{}; ///< Upper-triangular factor (N×M).
+
+    /** @brief The same factors in the scalar @p U (real matrices). */
+    template<typename U>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] constexpr FullQR<U, N, M> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**

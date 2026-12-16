@@ -17,13 +17,15 @@ Riccati residual, symmetry, definiteness and closed-loop stability (G2.4), and f
 the later families the residuals and reconstructions a backward-stable method meets.
 Where a reference must be exact (solutions, determinants, unpivoted LDLᵀ, Leverrier
 coefficients, polynomial expansions, Markov parameters) it is computed in rational
-arithmetic on the stored doubles and rounded once.
+arithmetic on the stored doubles and rounded once. The stable inversion of output_inverse
+is computed to 60 digits with mpmath (py -3 -m pip install mpmath).
 """
 import math
 import pathlib
 import warnings
 from fractions import Fraction
 
+import mpmath as mp
 import numpy as np
 import scipy
 import scipy.linalg as sla
@@ -323,6 +325,19 @@ def dare_cases():
     ok.append(riccati_case("dare_singular_r_2", [[1.0, 0.1], [0.0, 1.0]], [[0.005], [0.1]], np.eye(2), [[0.0]]))
     ok.append(riccati_case("dare_cross_term_3", randn(53, 3, 3) / np.sqrt(3), randn(54, 3, 1), 2.0 * np.eye(3), [[1.0]], 0.5 * randn(55, 3, 1) / np.sqrt(3)))
     ok.append(riccati_case("dare_cross_term_4x2", randn(56, 4, 4) / 2.0, randn(57, 4, 2), 3.0 * np.eye(4), spd(58, 2), 0.4 * randn(59, 4, 2)))
+    # Singular R with a cross term: the cost |Cx + Du|², D of rank 1 with two inputs (R exactly singular).
+    C, D = np.array([[2.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, -1.0, 2.0]]), np.array([[1.0, 2.0], [0.0, 0.0], [1.0, 2.0]])
+    A, B = np.array([[1.25, 0.5, 0.0], [-0.25, 0.75, 0.5], [0.0, 0.25, 0.5]]), np.array([[0.5, 0.0], [1.0, 0.25], [0.0, 1.0]])
+    ok.append(riccati_case("dare_singular_r_cross_3x2", A, B, C.T @ C, D.T @ D, C.T @ D))
+    ok.append(riccati_case("dare_zero_r_4x2", randn(60, 4, 4) / 1.5, randn(61, 4, 2), np.eye(4), np.zeros((2, 2))))
+    # A double integrator behind three samples of input delay: A singular, with a Jordan block at 0.
+    A, B = np.zeros((5, 5)), np.zeros((5, 1))
+    A[:2, :3] = [[1.0, 0.125, 0.0078125], [0.0, 1.0, 0.125]]
+    A[2, 3] = A[3, 4] = B[4, 0] = 1.0
+    ok.append(riccati_case("dare_delay_chain_5", A, B, np.diag([1.0, 0.25, 0.0, 0.0, 0.0]), [[0.0625]]))
+    ok.append(riccati_case("dare_delay_chain_zero_r_5", A, B, np.diag([1.0, 0.25, 0.0, 0.0, 0.0]), [[0.0]]))
+    A, B, Q, N = scaled(graded(4), randn(62, 4, 4) / 1.5, randn(63, 4, 1), np.eye(4), np.zeros((4, 1)))
+    ok.append(riccati_case("dare_graded_zero_r_4", A, B, Q, [[0.0]], N, units=np.diag(graded(4))))
     for c in ok:
         solve_reference(c, "dare")
 
@@ -1429,6 +1444,144 @@ def tzero_cases():
 
 
 # ---------------------------------------------------------------------------
+# Stable inversion (design::output_inverse)
+# ---------------------------------------------------------------------------
+
+def from_roots(zeros, poles):
+    """Companion-form SISO model ∏(z − zᵢ)/∏(z − pᵢ); its coefficients are exact for dyadic roots."""
+    n = len(poles)
+    num, den = ([Fraction(1)], [Fraction(1)])
+    for q, roots in ((num, zeros), (den, poles)):
+        for root in roots:
+            f = Fraction(root)
+            q[:] = [a - f * b for a, b in zip(q + [Fraction(0)], [Fraction(0)] + q)]
+    for q in (num, den):
+        assert all(Fraction(float(v)) == v for v in q), "a coefficient is not a double"
+    A = np.eye(n, k=1)
+    A[-1] = [-float(v) for v in den[:0:-1]]
+    C = np.zeros((1, n))
+    C[0, :len(num)] = [float(v) for v in num[::-1]]
+    return A, np.eye(n)[:, -1:], C
+
+
+def stable_inversion(A, B, C, y):
+    """x*, u* that follow y exactly, bounded over all time, at rest before y moves and after it settles.
+
+    y holds y[0] before its first sample and y[-1] past its last. Returns x and u at every sample
+    of y, the projector P_u onto the zeros outside the unit circle along the others, and the
+    relative degrees. 60 digits, and no Schur form: with A_z = A − B·D*⁻¹·C*, the zeros' dynamics,
+    P_u comes from the matrix sign of its Cayley transform (A_z + I)(A_z − I)⁻¹, which maps the
+    inside of the circle to the left half-plane. Each part then runs the way it is bounded:
+    P_s·x forward from rest, P_u·x backward from rest.
+    """
+    n, m = B.shape
+    A, B, C = mp.matrix(A.tolist()), mp.matrix(B.tolist()), mp.matrix(C.tolist())
+    degree, D, Cs = [], mp.matrix(m, m), mp.matrix(m, n)
+    for i in range(m):
+        row = C[i, :]
+        for r in range(1, n + 1):
+            markov = row * B
+            row = row * A
+            if max(abs(v) for v in markov) > 0:
+                break
+        degree.append(r)
+        D[i, :], Cs[i, :] = markov, row
+    Di = D ** -1
+    I = mp.eye(n)
+    Bz = B * Di
+    Az = A - Bz * Cs
+    S = (Az + I) * (Az - I) ** -1
+    for _ in range(400):
+        Sn = (S + S ** -1) / 2
+        if mp.mnorm(Sn - S, 1) <= mp.mpf(10) ** -50 * mp.mnorm(Sn, 1):
+            break
+        S = Sn
+    Pu = (I + Sn) / 2
+    Ps = I - Pu
+    back = Pu * (Az * Pu + Ps) ** -1  # A_z⁻¹ on the unstable part, zero on the other
+    K = len(y)
+    ahead = lambda k: mp.matrix([mp.mpf(float(y[min(k + degree[i], K - 1)][i])) for i in range(m)])
+    rest = lambda v: (I - Az) ** -1 * Bz * mp.matrix([mp.mpf(float(t)) for t in v])
+    xs, xu = [Ps * rest(y[0])], [None] * (K + 1)
+    for k in range(K):
+        xs.append(Az * xs[-1] + Ps * Bz * ahead(k))
+    xu[K] = Pu * rest(y[-1])
+    for k in reversed(range(K)):
+        xu[k] = back * (xu[k + 1] - Pu * Bz * ahead(k))
+    x = [xs[k] + xu[k] for k in range(K)]
+    u = [Di * (ahead(k) - Cs * x[k]) for k in range(K)]
+    for k in range(K - 1):
+        err = A * x[k] + B * u[k] - x[k + 1]
+        assert mp.norm(err) <= mp.mpf(10) ** -40 * (1 + mp.norm(x[k])), "the reference does not follow the model"
+    num = lambda M: np.array(M.tolist(), dtype=float)
+    return np.array([num(v).ravel() for v in x]), np.array([num(v).ravel() for v in u]), num(Pu), degree
+
+
+def inverse_case(name, model, preview, zeros, lead=True, float_ok=True, units=None, why=""):
+    """A reference that moves for ten samples and the stable inversion of it.
+
+    lead: the reference rests for a whole preview first, so the inverse starts from rest whatever it
+    sees. Without, the motion is all inside the first preview (the zeros outside the circle are then
+    solved exactly, however short it is); the inverse starts with its causal part at rest, which is
+    its own choice, so x* is compared through P_u until those states are flushed (`settled`).
+    """
+    A, B, C = model
+    n, m = B.shape
+    units = np.ones(n) if units is None else units
+    A, B, C = np.diag(units) @ A @ np.diag(1 / units), np.diag(units) @ B, C @ np.diag(1 / units)
+    moves = 10 if lead else preview - 1
+    steps = rng(601).integers(-6, 7, (moves, m)) / 8.0
+    steps[-1] += 0.5
+    y = np.vstack([np.zeros((preview if lead else 1, m)), np.cumsum(steps, axis=0)])
+    y = np.vstack([y, np.repeat(y[-1:], 6, axis=0)])
+    with mp.workdps(60):
+        x, u, Pu, degree = stable_inversion(A, B, C, y)
+        # First-order sensitivity to a relative change of each entry of the model, per state and input.
+        kappa, h = 1.0, 2.0 ** -30
+        for trial in range(6):
+            jitter = [M * (1 + h * rng(610 + trial).choice([-1.0, 1.0], M.shape)) for M in (A, B, C)]
+            xj, uj, _, _ = stable_inversion(*jitter, y)
+            for v, vj in ((x, xj), (u, uj)):
+                kappa = max(kappa, float(np.max(np.max(np.abs(vj - v), axis=0) / np.max(np.abs(v), axis=0))) / h)
+    outside = [abs(z) for z in zeros if abs(z) > 1]
+    case = make_case(name, A=A, B=B, C=C, y=y, x=x, u=u, Pu=Pu, units=units, degree=np.array(degree), kappa=kappa)
+    assert round(np.trace(Pu)) == len(outside), f"{name}: the split does not match the zeros"
+    case.update(preview=preview, samples=len(y), n_unstable=len(outside), settled=0 if lead else n, float_ok=float_ok, why=why,
+                truncation=min(outside) ** -float(preview - max(degree)) if outside and lead else 0.0)
+    return case
+
+
+def inverse_cases():
+    poles = [0.5, 0.75, -0.25, 0.875, 0.25]
+    mixed = [0.5, -0.75, 4.0, -3.0]
+    # Two channels, degrees 1 and 2, the second driven by the first one's state, the inputs mixed.
+    A1, B1, C1 = from_roots([0.5, 4.0], [0.5, 0.75, -0.25])
+    A2, B2, C2 = from_roots([-3.0], [0.875, 0.25, 0.5])
+    A = sla.block_diag(A1, A2)
+    A[5, 0] = 0.125
+    two = (A, sla.block_diag(B1, B2) @ np.array([[1.0, 0.5], [-0.25, 1.0]]), sla.block_diag(C1, C2))
+    near = [3.0, 3.0 + 2.0**-12, 0.5, 0.5 + 2.0**-12]
+    ok = [
+        inverse_case("inverse_mixed_zeros_5", from_roots(mixed, poles), 30, mixed),
+        inverse_case("inverse_two_outputs_6", two, 30, [0.5, 4.0, -3.0]),
+        inverse_case("inverse_near_repeated_zeros_5", from_roots(near, poles), 30, near),
+        inverse_case("inverse_units_5", from_roots(mixed, poles), 30, mixed, units=2.0 ** np.array([-20.0, 12.0, 20.0, -9.0, 3.0])),
+        inverse_case("inverse_least_preview_3", from_roots([2.0], poles[:3]), 3, [2.0], lead=False),
+        inverse_case("inverse_zero_just_outside_3", from_roots([1 + 2.0**-10], poles[:3]), 8, [1 + 2.0**-10], lead=False),
+        inverse_case("inverse_zero_just_outside_at_minus_1_3", from_roots([-1 - 2.0**-10], poles[:3]), 8, [-1 - 2.0**-10], lead=False),
+        inverse_case("inverse_zero_just_inside_3", from_roots([1 - 2.0**-10], poles[:3]), 8, [1 - 2.0**-10]),
+        inverse_case("inverse_zero_within_float_margin_3", from_roots([1 + 2.0**-16], poles[:3]), 8, [1 + 2.0**-16], lead=False,
+                     float_ok=False, why="Double only: the zero is within √ε of the unit circle in float, which refuses it."),
+    ]
+    fail = []
+    for name, zero in (("inverse_fail_on_circle_outside_3", 1 + 2.0**-28), ("inverse_fail_on_circle_inside_3", 1 - 2.0**-28),
+                       ("inverse_fail_at_minus_1_3", -1.0)):
+        A, B, C = from_roots([zero], poles[:3])
+        fail.append(make_case(name, A=A, B=B, C=C))
+    return ok, fail
+
+
+# ---------------------------------------------------------------------------
 # Emit
 # ---------------------------------------------------------------------------
 
@@ -1496,6 +1649,7 @@ def families():
     lyap_ok, lyap_fail = lyap_cases()
     dlyap_ok, dlyap_fail = dlyap_cases()
     tustin_ok, tustin_fail = tustin_cases()
+    inverse_ok, inverse_fail = inverse_cases()
     roots = ["p_re", "p_im", "p_cond", "p_order"]
     return [
         ("lu_cases", lu_cases(), ["A", "b", "x"], sq("A"), ["kappa", "inv_norm", "absdet"]),
@@ -1530,6 +1684,10 @@ def families():
         ("tzero_cases", tzero_cases(), ["A", "B", "C", "D", "z_re", "z_im", "z_scale", "units_x", "units_u", "units_y"],
          lambda c: {"nx": c["B"].shape[0], "nu": c["B"].shape[1], "ny": c["C"].shape[0], "n_zeros": c["n_zeros"]},
          ["alpha", "kappa"]),
+        ("inverse_cases", inverse_ok, ["A", "B", "C", "y", "x", "u", "Pu", "degree", "units"],
+         lambda c: {"nx": c["B"].shape[0], "nu": c["B"].shape[1], "preview": c["preview"], "samples": c["samples"],
+                    "settled": c["settled"], "n_unstable": c["n_unstable"]}, ["truncation", "kappa"]),
+        ("inverse_fail_cases", inverse_fail, ["A", "B", "C"], ss_sizes, []),
     ]
 
 
@@ -1609,6 +1767,11 @@ def main():
         "//         reference zero has σ_min(S − zN) ≤ 1e-11‖S‖. Stored data are α·DₓA₀Dₓ⁻¹,",
         "//         α·DₓB₀Dᵤ, D_yC₀Dₓ⁻¹, D_yD₀Dᵤ for the natural (A₀, B₀, C₀, D₀) (units = diag D,",
         "//         α a time scale): the zeros are α·z₀.",
+        "// inverse: x, u = the exact bounded x*, u* (60 digits) along y, at rest before and after it,",
+        "//         Pu = projector onto the zeros outside the unit circle, kappa = the largest relative",
+        "//         move of a state or input per unit relative change of the model's entries,",
+        "//         truncation = |z|^-(preview − max rᵢ), settled = the first sample whose causal part",
+        "//         no longer depends on how the inverse starts.",
         "#pragma once",
         "",
         "#include <array>",

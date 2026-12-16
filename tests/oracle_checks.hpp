@@ -20,6 +20,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/lyapunov.hpp"
+#include "damp/design/model_inverse.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/math/complex.hpp"
@@ -1339,6 +1340,89 @@ void check_tzero() {
         const double                smin = smallest_singular_value(Matrix<NX + NY, NX + NU>(S0 - (z0.real() * N0)), Matrix<NX + NY, NX + NU>(N0 * -z0.imag()));
         check_within("tzero backward error σ_min(S₀ − z₀N₀) / ‖S₀‖", smin / S0.norm(), ne, C_FACTOR);
     }
+}
+
+// ---- stable inversion ----
+
+/// Runs @p res along the case's reference and returns the largest error of x* (through @p Pu before
+/// the case's `settled` sample) and of u* (from it on), each state and input over its own largest size.
+template<typename C, typename T, typename Res>
+double inverse_error(const Res& res) {
+    constexpr size_t NX = C::nx;
+    constexpr size_t NU = C::nu;
+    constexpr size_t K = C::samples;
+    const auto       x = load<K, NX, double>(C::x);
+    const auto       u = load<K, NU, double>(C::u);
+    const auto       Pu = load<NX, NX, double>(C::Pu);
+    ColVec<NX>       x_size{};
+    ColVec<NU>       u_size{};
+    for (size_t k = 0; k < K; ++k) {
+        for (size_t i = 0; i < NX; ++i) {
+            x_size[i] = damp::max(x_size[i], damp::abs(x(k, i)));
+        }
+        for (size_t i = 0; i < NU; ++i) {
+            u_size[i] = damp::max(u_size[i], damp::abs(u(k, i)));
+        }
+    }
+    OutputInverse<NX, NU, C::preview, T> inv{res};
+    double                               worst = 0.0;
+    for (size_t k = 0; k < K; ++k) {
+        damp::array<ColVec<NU, T>, C::preview> ahead{};
+        for (size_t l = 0; l < C::preview; ++l) {
+            for (size_t i = 0; i < NU; ++i) {
+                ahead[l][i] = static_cast<T>(C::y[(damp::min(k + l, K - 1) * NU) + i]);
+            }
+        }
+        const auto got = inv.step(ahead);
+        ColVec<NX> dx{};
+        for (size_t i = 0; i < NX; ++i) {
+            dx[i] = static_cast<double>(got.x[i]) - x(k, i);
+        }
+        if (k < C::settled) {
+            dx = ColVec<NX>(Pu * dx);
+        }
+        for (size_t i = 0; i < NX; ++i) {
+            worst = damp::max(worst, damp::abs(dx[i]) / x_size[i]);
+        }
+        for (size_t i = 0; i < NU && k >= C::settled; ++i) {
+            worst = damp::max(worst, damp::abs(static_cast<double>(got.u[i]) - u(k, i)) / u_size[i]);
+        }
+    }
+    return worst;
+}
+
+template<typename C, typename T>
+auto inverse_plant() {
+    return StateSpace{
+        .A = load<C::nx, C::nx, T>(C::A),
+        .B = load<C::nx, C::nu, T>(C::B),
+        .C = load<C::nu, C::nx, T>(C::C),
+        .Ts = T(0.1),
+    };
+}
+
+/// design::output_inverse in T, and in double deployed in T, against the exact bounded trajectory.
+template<typename C, typename T>
+void check_inverse() {
+    INFO(doctest::String(C::name), " (", doctest::String(type_name<T>()), ")");
+    const double ne = static_cast<double>(C::nx) * eps_of<T>() * damp::max(1.0, C::kappa);
+    const auto   check = [&](const auto& res) {
+        REQUIRE(res.success);
+        CHECK(res.unstable_zeros == C::n_unstable);
+        for (size_t i = 0; i < C::nu; ++i) {
+            CHECK(res.relative_degree[i] == static_cast<size_t>(C::degree[i]));
+        }
+        check_within("inverse x*, u*", damp::max(0.0, inverse_error<C, T>(res) - (64.0 * C::truncation)), ne, C_GOLD);
+    };
+    check(design::output_inverse<C::preview>(inverse_plant<C, T>()));
+    check(design::output_inverse<C::preview>(inverse_plant<C, double>()).template as<T>());
+}
+
+/// A zero on the unit circle, or within √ε of it, is refused as singular.
+template<typename C, typename T>
+void check_inverse_fails() {
+    INFO(doctest::String(C::name), " (", doctest::String(type_name<T>()), ")");
+    CHECK(design::output_inverse<8>(inverse_plant<C, T>()).status == design::DesignStatus::singular);
 }
 
 /// transmission_zeros on the SISO conversion cases: the zeros of ss2zpk's exact reference.

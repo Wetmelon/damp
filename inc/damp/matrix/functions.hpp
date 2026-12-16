@@ -88,7 +88,7 @@ template<typename T, size_t N>
  * @f]
  * where @f$ A^{\mathrm{H}} @f$ is the conjugate transpose.
  *
- * Computed as the largest singular value from mat::svd. Power iteration from a
+ * Computed as the largest singular value from mat::singular_values. Power iteration from a
  * fixed start vector fails when that vector is orthogonal to the dominant
  * singular vector (e.g. returns 0 for [[1, −1], [0, 0]]). The norm is a real
  * scalar.
@@ -103,7 +103,7 @@ template<typename T, size_t N>
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr damp::optional<scalar_type_t<T>> two_norm(const Matrix<N, N, T>& A) {
-    const auto s = svd(A);
+    const auto s = singular_values(A);
     if (!s.success) {
         return damp::nullopt;
     }
@@ -236,7 +236,8 @@ template<size_t R, size_t C, typename T>
     const Matrix<R, C, T>& M,
     scalar_type_t<T>       rel_tol = detail::svd_default_rel_tol<R, C, T>()
 ) {
-    return rank_from_svd(svd(M), rel_tol);
+    const auto s = singular_values(M);
+    return detail::rank_from_values<R, C, T>(s.singular_values, s.success, rel_tol);
 }
 
 namespace detail {

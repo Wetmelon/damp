@@ -136,7 +136,7 @@ template<size_t NR, size_t NC, typename E>
     if constexpr (NR == 1 && NC == 1) {
         return damp::abs(M(0, 0));
     } else {
-        return mat::svd(M).singular_values[0];
+        return mat::singular_values(M).singular_values[0];
     }
 }
 
