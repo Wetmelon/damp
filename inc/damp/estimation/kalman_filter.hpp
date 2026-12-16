@@ -139,7 +139,7 @@ template<typename M, NoiseField F>
  *   (units of w)²·s, the same as per Hz. The design integrates it over one period through the
  *   dynamics (Van Loan, @ref discretize_process_noise, which is that step on its own), so the same
  *   Q gives the same filter at any rate. Do not multiply it by Ts. From a one-sided amplitude
- *   density N in units/√Hz, as @ref reading_variance takes one, Q = N²/2.
+ *   density N in units/√Hz, as `reading_variance` takes one, Q = N²/2.
  * - `R` is a variance because a reading is one number taken at an instant. White noise sampled at an
  *   instant would have an infinite variance: a reading's noise has passed the sensor's own filter
  *   by the time the firmware gets it, and its scatter is what a log of the

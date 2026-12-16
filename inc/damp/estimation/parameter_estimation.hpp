@@ -84,8 +84,8 @@ namespace design {
 
 /**
  * @struct FirstOrderPlantEstimatorConfig
- * @brief What design::first_order_plant_estimator takes: the RLS's memory and prior, and the
- *        covariance trace its confidence() reads against; Ts is passed beside it
+ * @brief Tunes a first-order plant estimator by its RLS's memory and prior, and the covariance trace
+ *        its confidence() reads against; Ts is passed beside it.
  *
  * `design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, Ts)`.
  *
@@ -94,8 +94,8 @@ namespace design {
 template<typename T = double>
 struct FirstOrderPlantEstimatorConfig {
     T                        memory{damp::numeric_limits<T>::max()}; ///< The RLS's memory τ [s]: each update weighs the past by e^{−Ts/τ} (> 0; left out: never forgets), as RLSGains::memory
-    damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< The RLS's prior covariance P₀ = p₀·I (> 0; large: a weak prior), as RLSGains::p0
-    damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() reads 0.5 (> 0)
+    damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< The RLS's prior covariance P₀ = p₀·I (> 0; large: a weak prior; default 100), as RLSGains::p0
+    damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() reads 0.5 (> 0; default 1e-3)
 };
 
 /**

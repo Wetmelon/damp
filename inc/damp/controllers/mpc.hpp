@@ -300,7 +300,7 @@ namespace design {
  * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state from the
  *   measured outputs C and D (design::kalman's with the same options) and takes the outputs,
  *   update(y); with a disturbance model the filter estimates d too.
- * - `ObserverPoles`: in place of the KalmanNoise, the law's filter gets a placed gain where a
+ * - `ObserverPoles`, `ObserverJordanPoles`: in place of the KalmanNoise, the law's filter gets a placed gain where a
  *   KalmanNoise gives it the steady-state Kalman gain: the same filter on the same model, its
  *   error poles placed there as design::state_feedback places an LQG's, one per plant state and per
  *   disturbance state (a delay state's at 0). With a disturbance model they place d̂'s poles with

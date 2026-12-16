@@ -144,9 +144,10 @@ using exact_differentiator_options = option_set<>;
  * @brief Designs an exact differentiator, which gives a signal's derivative without differencing its
  *        noise.
  *
- * Give it a bound L on the signal's second derivative: too small and the estimate lags a fast
- * signal, too large and it rings at the sample rate. The result runs on RobustExactDifferentiator,
- * `Law<kRes, T>` or `RobustExactDifferentiator red{res.as<float>()}`.
+ * Levant's robust exact differentiator, a sliding-mode observer of a signal and its derivative. Give it
+ * a bound L on the signal's second derivative: too small and the estimate lags a fast signal, too
+ * large and it rings at the sample rate. The result runs on RobustExactDifferentiator, `Law<kRes, T>`
+ * or `RobustExactDifferentiator red{res.as<float>()}`.
  *
  * @code
  * constexpr double kTs = 1e-4;

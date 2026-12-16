@@ -529,7 +529,9 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  * @brief Designs a frequency-locked loop on a quadrature generator, which tracks the dominant tone of
  *        its input from a starting guess.
  *
- * The result runs on SOGIFLL, `Law<kRes, T>` or `SOGIFLL fll{res.as<float>()}`.
+ * A quadrature generator and a frequency loop that tunes it to its input's dominant tone, so it gives
+ * the tone's frequency and the tone filtered, with no nominal frequency as a PLL has. The result
+ * runs on SOGIFLL, `Law<kRes, T>` or `SOGIFLL fll{res.as<float>()}`.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -549,7 +551,10 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  *   negative, a band that is not one or lies past the stability bound, or a starting frequency above it.
  *
  * @par Algorithm
- * The frequency follows @f$\dot\omega = -\Gamma\,\omega\,(\varepsilon\, qv')/(v'^2 + qv'^2)@f$,
+ * The frequency follows
+ * @f[
+ *   \dot\omega = -\Gamma\,\omega\,\frac{\varepsilon\, qv'}{v'^2 + qv'^2},
+ * @f]
  * ε = v − v′ the resonator's error, whose mean vanishes at lock. The resonator is the exact discrete
  * one at the current ω, stable for @f$\omega T_s < 2\arctan(1/k)@f$, and the upper limit is held to
  * 90 % of that.

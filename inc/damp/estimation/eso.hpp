@@ -48,7 +48,7 @@ namespace design {
 
 /**
  * @struct ESOGains
- * @brief The tuning of an extended-state observer: its bandwidth ω_o and the plant's gain b₀
+ * @brief Tunes an extended-state observer by its bandwidth ω_o and the plant's gain b₀.
  *
  * design::eso's input, `design::eso<2>({.wo = 40.0, .b0 = 20.0}, Ts)`, and the observer half of
  * design::adrc's (ADRCGains).
@@ -181,7 +181,7 @@ using eso_options = option_set<>;
 } // namespace detail
 
 /**
- * @brief An extended-state observer of a first- or second-order chain, every pole at −ω_o,
+ * @brief Designs an extended-state observer of a first- or second-order chain, every pole at −ω_o,
  *        deployed at Ts.
  *
  * The Han–Gao extended-state observer for the SISO chain y⁽ⁿ⁾ = f + b₀u: it estimates the output,

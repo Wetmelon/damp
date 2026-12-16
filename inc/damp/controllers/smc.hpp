@@ -35,8 +35,8 @@ namespace design {
 
 /**
  * @struct SMCGains
- * @brief The gains of a first-order sliding-mode law: the surface slope λ, the switching gain k,
- *        the plant's input gain b₀ and the boundary layer φ
+ * @brief Gives a first-order sliding-mode law its surface slope λ, its switching gain k, the plant's
+ *        input gain b₀ and its boundary layer φ.
  *
  * design::smc's input, the result's gains, and what SMCController::gains and set_gains read and
  * take. SMC has no gain formula: you pick λ and k (SMCController says how). The caller names

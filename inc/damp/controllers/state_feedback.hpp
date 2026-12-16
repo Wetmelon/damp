@@ -440,7 +440,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * @endcode
  *
  * @param sys The plant, a StateSpace or a linearization that carries its operating point: discrete, or continuous for the gain alone.
- * @param spec The gain's spec, in the plant's time domain: an LQRCost, a cost per sample on a discrete plant; Poles, in the z-plane on a discrete plant; or a Gain.
+ * @param spec The gain's spec, in the plant's time domain: an LQRCost, a cost per sample on a discrete plant; Poles or JordanPoles, in the z-plane on a discrete plant; or a Gain.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref StateFeedbackResult, with the gain, the closed-loop poles, the status, and the filter, integrators and target its options add.
  *
@@ -469,7 +469,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   (design::kalman's): LQG, or LQGI with an IntegralAction. The noise is sized to the plant: Q is
  *   NX × NX (the columns of G when the plant names them) and R is NY × NY; a noise of another size
  *   does not compile.
- * - `ObserverPoles`: in place of the KalmanNoise, the same filter on the same model with its gain
+ * - `ObserverPoles`, `ObserverJordanPoles`: in place of the KalmanNoise, the same filter on the same model with its gain
  *   placed. The poles are those of its error dynamics, (I − M·C)·A in the current form it runs
  *   (the same as A − L·C's, L = A·M), one per plant state and disturbance state; the delay states
  *   take theirs at 0. It mixes with any spec: an LQRCost with ObserverPoles, or Poles or a Gain
@@ -537,8 +537,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *
  * @par Algorithm
  * The LQ gain solves the algebraic Riccati equation on the law's model: the plant, then an
- * InputDelay's delay states, then the integrators. Poles are placed through their eigenvectors
- * (detail::place_gain): with several inputs they are turned apart, which lowers the condition
+ * InputDelay's delay states, then the integrators. Poles are placed through their eigenvectors:
+ * with several inputs they are turned apart, which lowers the condition
  * number of the eigenvector matrix and so how far the poles move with the plant, and a pole
  * repeated more times than there are inputs takes Jordan chains. Clustered poles on one input
  * take Ackermann's formula. A Gain is checked as design::observer checks an ObserverGain: its entries, then the
@@ -595,7 +595,7 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @param sys The continuous plant, a StateSpace or a linearization that carries its operating point.
  * @param Ts The law's sample period [s], finite and positive.
- * @param spec The gain's spec: a continuous LQRCost, the cost's integrands; Poles in the s-plane [rad/s]; or a Gain, the sampled law's gain at Ts.
+ * @param spec The gain's spec: a continuous LQRCost, the cost's integrands; Poles or JordanPoles in the s-plane [rad/s]; or a Gain, the sampled law's gain at Ts.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref StateFeedbackResult at Ts, with S zero for Poles or a Gain.
  *

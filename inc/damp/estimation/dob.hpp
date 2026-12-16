@@ -278,9 +278,9 @@ template<typename T, typename... Opts>
  * @brief Sets the Q filter of a classical disturbance observer, as in
  *        `ClassicalDOBSpec{.q_bandwidth = 200.0}`.
  *
- * Q is NQ first-order low-pass sections, each with its pole at e^{−ω_q·Ts} and unity DC gain,
- * Q(z) = ((1 − p)/(1 − p z⁻¹))^NQ, p = e^{−ω_q·Ts}; NQ is design::classical_dob's template
- * argument. The scalar is deduced from q_bandwidth, and the design converts it to the plant's.
+ * Q is NQ first-order low-pass sections, each with its pole at @f$p = e^{-\omega_q T_s}@f$ and unity
+ * DC gain, @f$Q(z) = \left(\frac{1 - p}{1 - p z^{-1}}\right)^{NQ}@f$; NQ is design::classical_dob's
+ * template argument. The scalar is deduced from q_bandwidth, and the design converts it to the plant's.
  */
 template<typename T = double>
 struct ClassicalDOBSpec {

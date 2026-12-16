@@ -407,7 +407,8 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * law enters as its unconstrained law, exact while no constraint binds.
  *
  * A single-loop inner law (a PID, a PR, a lead-lag, an ADRC or a Smith predictor) reads one output, so
- * on a plant with several TrackedOutputs names it.
+ * on a plant with several TrackedOutputs names it. An inner design or a linearization that failed is
+ * refused with its own status.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -429,7 +430,6 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * - `OutputDelay`: the delay of the plant's readings, the outer law's among them.
  *
  * @par Errors
- * - the inner design's own status, when it failed, and the linearization's.
  * - `not_stabilizable`: the inner loop is not stable on the modes of this plant that the inner law's
  *   readings show. Any other mode, such as the position outside a speed loop, is left to the outer
  *   design, even one that grows: there design::pid takes one its own reading does not show only where
@@ -447,12 +447,13 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  *
  * @par Algorithm
  * The plant is sampled with a zero-order hold at the inner period, and the loop closed on it exactly.
+ *
  * With an InnerTicks of N the model is @f$ \Phi = A^N @f$ and @f$ \Gamma = \sum_{k<N} A^k B @f$, the
  * outer command held over the N inner ticks, as MATLAB®'s d2d of a zero-order-hold model. The outer
  * command is taken to reach the inner law on the tick that computes it. A cascade whose inner tick
  * reads the outer command a tick later has one inner period of delay more than the model.
  *
- * @note Compare with MATLAB®'s d2d(feedback(G*C, 1), N*Ts).
+ * @note Compare with MATLAB®'s `d2d(feedback(G * C, 1), N * Ts)`.
  */
 template<PlantModel P, typename Inner, typename... Opts>
 [[nodiscard]] constexpr auto close_loop(const P& plant, const Inner& inner, const Opts&... opts) {

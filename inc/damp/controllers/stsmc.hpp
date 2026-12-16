@@ -37,8 +37,8 @@ namespace design {
 
 /**
  * @struct STSMCGains
- * @brief The gains of a super-twisting law: k₁, k₂, the (r, y) form's surface slope λ, the
- *        generalized algorithm's linear gain and the smoothed sign's half-width
+ * @brief Gives a super-twisting law its gains k₁ and k₂, the (r, y) form's surface slope λ, the
+ *        generalized algorithm's linear gain and the smoothed sign's half-width.
  *
  * design::stsmc's input when you tune k₁ and k₂ yourself, the result's gains, and what
  * STSMCController::gains and set_gains read and take:

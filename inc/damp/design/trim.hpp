@@ -763,12 +763,15 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * @param opts     OperatingPoint (the guess and the values held), FixedStates, FixedInputs,
  *                 TrackedOutputs, StateDerivative, JacobianStep and RestTolerance, each at most
  *                 once
- * @return The point found, x, u and y = h(x, u) there; refused with invalid_parameter for a
- *         guess, a target or a ẋ that is not finite, a JacobianStep that is not finite and
- *         positive, or a RestTolerance entry that is negative or not finite, bad_weights for a
- *         model value at the guess that is not finite or a FixedStates or FixedInputs index past its field or listed twice, bad_output_lists for a
- *         TrackedOutputs index so,
- *         and not_converged when the residual is not certified
+ * @return The point found, a @ref TrimResult with x, u and y = h(x, u) there.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a guess, a target or a ẋ that is not finite, a JacobianStep that is not finite
+ *   and positive, or a RestTolerance entry that is negative or not finite.
+ * - `bad_weights`: a model value at the guess that is not finite, or a FixedStates or FixedInputs index
+ *   past its field or listed twice.
+ * - `bad_output_lists`: a TrackedOutputs index past the outputs or listed twice.
+ * - `not_converged`: the residual is not certified.
  */
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)

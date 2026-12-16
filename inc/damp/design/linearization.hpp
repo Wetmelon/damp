@@ -647,11 +647,14 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  *                 origin and no point without one), JacobianStep (ε; ∛eps without one) and
  *                 RestTolerance (the drift and the output taken for rest and 0; the rounding bound
  *                 alone without one), each at most once (another kind does not compile)
- * @return LinearizationResult with A, B, C, D Jacobians, the point and the drift there; refused with
- *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive, a
- *         RestTolerance entry that is negative or not finite, or an operating point with an entry
- *         that is not finite, and DesignStatus::bad_weights when the model's ẋ or its output there,
- *         or a Jacobian entry, is not finite
+ * @return The linearization, a @ref LinearizationResult with the Jacobians A, B, C and D, the point and
+ *         the drift there.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a JacobianStep that is not finite and positive, a RestTolerance entry that is
+ *   negative or not finite, or an operating point with an entry that is not finite.
+ * - `bad_weights`: the model's ẋ or its output at the point, or a Jacobian entry, is not finite.
+ *
  * @note Compare with MATLAB®'s linearize and linmod (matlab::linmod), and with python-control's
  *       linearize, which return the Jacobians at any point and drop f there, and with Drake's
  *       Linearize, which refuses a point where an entry of ẋ passes equilibrium_check_tolerance, one

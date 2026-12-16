@@ -43,8 +43,8 @@ namespace design {
 
 /**
  * @struct ADRCGains
- * @brief The tuning of a linear ADRC law: the controller bandwidth ωc, the observer bandwidth ωo
- *        and the plant's gain b₀
+ * @brief Tunes a linear ADRC law by its controller bandwidth ωc, its observer bandwidth ωo and the
+ *        plant's gain b₀.
  *
  * design::adrc's input, `design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts)`, the result's
  * gains, and what ADRCController::gains and set_gains read and take.

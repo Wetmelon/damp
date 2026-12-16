@@ -325,7 +325,7 @@ struct pll_result<T, Input<U>> {
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kPll = design::pll({.frequency = 50.0, .bandwidth = 2.0 * damp::numbers::pi * 10.0, .damping = 0.707}, kTs);
+ * constexpr auto kPll = design::pll({.frequency = 50.0, .bandwidth = 2.0 * damp::numbers::pi_v<double> * 10.0, .damping = 0.707}, kTs);
  * static constinit Law<kPll, float> pll; // a ThreePhasePLL on the design's constants
  * // each tick: pll.step(v_abc); theta = pll.phase();
  * @endcode

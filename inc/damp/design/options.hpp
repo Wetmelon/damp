@@ -67,12 +67,12 @@ struct TrackedOutputs {};        ///< TrackedOutputs: the outputs the target hol
 struct Disturbance {};           ///< InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance: a disturbance model
 struct MeasuredDisturbance {};   ///< MeasuredDisturbance: a disturbance read each tick
 struct KalmanNoise {};           ///< KalmanNoise: a Kalman filter's noise
-struct ObserverPoles {};         ///< ObserverPoles: a placed filter's poles
+struct ObserverPoles {};         ///< ObserverPoles or ObserverJordanPoles: a placed filter's poles
 struct ObserverGain {};          ///< ObserverGain: a filter's gain, given
 struct InputDelay {};            ///< InputDelay: the input arrives late
 struct OutputDelay {};           ///< OutputDelay: the reading arrives late
 struct Handover {};              ///< Handover: an LQ law's fade after track()
-struct GainSpec {};              ///< LQRCost, Poles or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
+struct GainSpec {};              ///< LQRCost, Poles, JordanPoles or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
 struct ClassicalDOBSpec {};      ///< ClassicalDOBSpec: design::classical_dob's Q filter, the argument after the plant (and Ts), never an option
 struct OutputLimits {};          ///< OutputLimits: an MPC's bounded outputs
@@ -88,7 +88,7 @@ struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight 
 struct ParameterLimits {};       ///< ParameterLimits: the box an RLS projects its estimate into
 struct InitialEstimate {};       ///< InitialEstimate: the estimate an RLS or an EncoderTracker starts from
 struct InnovationDeadband {};    ///< InnovationDeadband: an innovation a DOB takes as 0
-struct ComplementaryEstimate {}; ///< ScalarEstimate: what a complementary filter estimates
+struct ComplementaryEstimate {}; ///< ScalarEstimate or OrientationEstimate: what a complementary filter estimates
 struct FrequencyLimits {};       ///< FrequencyLimits: the band a SOGI-FLL or a PLL tracks in
 struct PLLInput {};              ///< SinglePhase, ThreePhase or PositiveSequence: the signal a PLL locks to
 struct InterpolatePosition {};   ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate

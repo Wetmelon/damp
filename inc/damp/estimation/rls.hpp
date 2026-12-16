@@ -55,7 +55,7 @@ namespace design {
 
 /**
  * @struct RLSGains
- * @brief The tuning of a recursive least-squares estimator: its memory τ and its prior covariance p₀
+ * @brief Tunes a recursive least-squares estimator by its memory τ and its prior covariance p₀.
  *
  * design::rls's input, `design::rls<2>({.memory = 0.5, .p0 = 1e4}, Ts)`, the result's gains, and
  * what RLS::gains and set_gains read and take.
@@ -65,7 +65,7 @@ namespace design {
 template<typename T = double>
 struct RLSGains {
     T                        memory{damp::numeric_limits<T>::max()}; ///< The memory τ [s]: how long the estimate remembers, each update weighing the past by λ = e^{−Ts/τ} (> 0; left out, max(): never forgets, λ = 1)
-    damp::type_identity_t<T> p0{T{1}};                               ///< The prior covariance P₀ = p₀·I (> 0; large: a weak prior), and the cap on tr P/NP
+    damp::type_identity_t<T> p0{T{1}};                               ///< The prior covariance P₀ = p₀·I (> 0; large: a weak prior; default 1), and the cap on tr P/NP
 
     /** @brief The same gains in another scalar: an unbounded memory stays unbounded. */
     template<typename U>

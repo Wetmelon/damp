@@ -156,7 +156,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * The gains are @f$k_p = 2\omega_{bw}@f$ and @f$k_i = \omega_{bw}^2@f$, critically damped: the
  * loop is type 2 (no lag at constant speed) and the speed estimate is the shaft speed through
  * @f$\omega_{bw}^2/(s + \omega_{bw})^2@f$, a delay of about @f$2/\omega_{bw}@f$. Run once per
- * reading at @p Ts, the loop is stable while @f$\omega_{bw} T_s < 2\sqrt{2} - 2 \approx 0.83@f$;
+ * reading at `Ts`, the loop is stable while @f$\omega_{bw} T_s < 2\sqrt{2} - 2 \approx 0.83@f$;
  * at most motor::max_loop_bandwidth(Ts) = 0.5/Ts keeps it well damped.
  *
  * @code

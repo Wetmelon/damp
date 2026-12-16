@@ -122,7 +122,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or `CustomDisturbance` | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ |
 | `KalmanNoise` ¹ | ✓ | ✓ |
-| `ObserverPoles` ¹ | ✓ | ✓ |
+| `ObserverPoles` or `ObserverJordanPoles` ¹ | ✓ | ✓ |
 | `ObserverGain` ¹ | ✓ | ✓ |
 | `InputDelay` | ✓ | ✓ |
 | `OutputDelay` | ✓ | ✓ |
@@ -133,7 +133,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `QPIterations` |  | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
 
-- ¹ At most one of `KalmanNoise`, `ObserverPoles` and `ObserverGain` per call.
+- ¹ At most one of `KalmanNoise`, a placed filter's poles and `ObserverGain` per call.
 <!-- /option-matrix -->
 
 Its groups aside, the matrix shows each option alone. Some other combinations do not compile:
@@ -185,7 +185,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |
 | `InnovationDeadband` |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
-| `ScalarEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |
+| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |
 | `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |
 | `SinglePhase`, `ThreePhase` or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
 | `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |

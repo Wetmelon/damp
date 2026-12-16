@@ -72,7 +72,7 @@ namespace design {
 
 /**
  * @struct ComplementarySpec
- * @brief Sets a complementary filter's crossover: the time constant τ where the rate hands over to the reading
+ * @brief Sets a complementary filter's crossover: the time constant τ where the rate hands over to the reading.
  *
  * The rate is trusted above 1/τ and the reading below it. A blend α per tick of a fixed Ts, as
  * the filter is often written, is τ = α·Ts/(1 − α): α = 0.98 at 100 Hz is τ = 0.49 s.
@@ -149,8 +149,9 @@ struct [[nodiscard]] ComplementaryResult {
 /**
  * @brief Designs a complementary filter from its crossover time constant.
  *
- * Each tick blends the propagated estimate toward the reading by 1 − α, α = τ/(τ + dt), so the
- * crossover is 1/τ whatever the sample rate: `design::complementary({.tau = 0.5})`. The design runs
+ * A complementary filter fuses a rate, trusted above its crossover, with a reading of the same
+ * quantity, trusted below it. Each tick blends the propagated estimate toward the reading by 1 − α,
+ * α = τ/(τ + dt), so the crossover is 1/τ whatever the sample rate: `design::complementary({.tau = 0.5})`. The design runs
  * on ComplementaryFilter, an orientation's filter, or with a ScalarEstimate a scalar's.
  *
  * @param spec The crossover τ.

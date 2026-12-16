@@ -963,12 +963,17 @@ def option_spelling(rec: ET.Element, c: Corpus) -> str:
     return f"{ns}::{name}" if ns and ns != "damp" else name
 
 
+# The template arguments a call has to name, as no field gives them.
+NAMED_TARGS = {"InvariantSet": "<NT_max>"}
+
+
 def option_call(rec: ET.Element, c: Corpus) -> str:
     """An option with a placeholder per field, its real names in declaration order: design::ActuatorLimits{.lower = {…}, .upper = {…}}."""
     fields = c.members(rec, "variables")
+    spelling = option_spelling(rec, c) + NAMED_TARGS.get(rec.findtext("name") or "", "")
     if len(fields) == 1 and fields[0].find("type/array") is not None:  # a list, its size deduced: ObserverPoles{…}
-        return option_spelling(rec, c) + "{…}"
-    return option_spelling(rec, c) + "{" + ", ".join(f".{v.findtext('name')} = {'{…}' if v.find('type/array') is not None else '…'}" for v in fields) + "}"
+        return spelling + "{…}"
+    return spelling + "{" + ", ".join(f".{v.findtext('name')} = {'{…}' if v.find('type/array') is not None else '…'}" for v in fields) + "}"
 
 
 def kind_types(kind: str, c: Corpus, labels: dict[str, str]) -> list[ET.Element]:
@@ -993,13 +998,14 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "row": BUILDER_ROW.get(k, "More"),
         }
     spec = spec_slot(d, labels)
+    own_row = spec["name"] if spec and all(spec["name"] in a for a in d.args) else None  # the spec of every form has a row of its own, and one that tells two forms apart is in their labels
     forms = []
     for i, f in enumerate(d.fs):
         ps = f.findall("params/param")
         # The form without Ts, beside its twin with Ts, takes the plant already sampled: sysd, as MATLAB names one.
         names = ["sysd" if i in d.sampled and j == 0 and a == "sys" else a for j, a in enumerate(d.args[i])]
         forms.append({
-            "label": ", ".join(a for a, p in zip(names, ps) if not is_pack(p) and not (spec and a == spec["name"])),
+            "label": ", ".join(a for a, p in zip(names, ps) if not is_pack(p) and a != own_row),
             "head": d.call(i).split("(")[0],
             "args": ["kTs" if a == "Ts" else a for a, p in zip(names, ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
             "pack": any(is_pack(p) for p in ps),
@@ -1020,7 +1026,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
         "order": list(kinds),
         "kinds": kinds,
         "rows": list(BUILDER_ROWS),
-        "sampledOnly": [k for k in kinds if kinds[k]["label"] in ("InputDelay", "OutputDelay")],
+        "sampledOnly": [k for k in kinds if d.twin and kinds[k]["label"] in ("InputDelay", "OutputDelay")],
     }
 
 
@@ -1051,6 +1057,7 @@ def spelled(rec: ET.Element, c: Corpus) -> dict:
 SPEC_LIST = re.compile(r"^[ \t]*using (\w+)_spec = spec_set<([^;]*)>;", re.M)
 SPECS = {n: re.findall(r"kind::(\w+)", listed) for h in sorted(option_table.HEADERS.rglob("*.hpp"))
          for n, listed in SPEC_LIST.findall(h.read_text(encoding="utf-8"))}
+SPECS.setdefault("mhe", SPECS["kalman"])  # design::mhe checks its noise without a list of its own
 
 
 def builder_html(data: dict) -> str:
@@ -1147,7 +1154,10 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         if not recs:
             continue
         names = [r.findtext("name") or "" for r in recs]
-        notes = list(dict.fromkeys(h for n in names for h in d.option_notes.get(n, []) if h not in shared))
+        notes = []
+        for h in dict.fromkeys(h for n in names for h in d.option_notes.get(n, []) if h not in shared):
+            ns, raw = d.note_names[h]  # a note on some of the kind's types names them
+            notes.append(h if set(names) <= set(ns) else raw.replace("<p>", "<p>" + ", ".join(f"<code>{esc(n)}</code>" for n in ns) + ": ", 1))
         if d.twin and names[0] in ("InputDelay", "OutputDelay"):
             notes.insert(0, "<p>With <code>Ts</code> only: a delay is sampled with the plant.</p>")
         inner = "".join(f'<p><a href="{c.pages.get(r.findtext("id") or "", "#")}"><code>{esc(r.findtext("name"))}</code></a>: {brief(r, c)}</p>' for r in recs) if len(recs) > 1 else ""
@@ -1177,7 +1187,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
 
     errs: dict[str, list[str]] = {}
     for i, (_, secs) in enumerate(d.parts):
-        label = "With <code>Ts</code>: " if i in d.twin else "" if i == 0 else f"<code>{esc(d.call(i, ''))}</code>: "
+        label = "" if i == 0 else "With <code>Ts</code>: " if i in d.twin else "Without <code>Ts</code>: " if i in d.sampled else f"<code>{esc(d.call(i, ''))}</code>: "
         for names, html_ in keyed_items(secs.get("Errors", []), c):
             html_ = html_.replace("<p>", "<p>" + label, 1)
             for n in names:

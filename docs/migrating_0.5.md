@@ -292,7 +292,7 @@ An `IntegralAction` tracks y_ref in feedforward too, through the model's steady 
 | 0.5.2 | Next release |
 | --- | --- |
 | `design::IntegralAction{.Q = q}`, the integrators alone | `design::IntegralAction{.Q = q, .reference_weight = 0.0}` for the same response; without it, the feedforward is added |
-| `matlab::lqi`, `matlab::dlqi`, `matlab::lqgtrack` | the same: they pass a weight of 0 |
+| `matlab::lqi`, `matlab::lqgtrack` | the same: they pass a weight of 0 |
 | `LQI<NX, NU, NI, T, NY>` and `LQGI<…>` spelled out | the same names; as a `StateFeedback<…>`, NZ is NI |
 | A `StateFeedbackResult` with integrators spelled out, NZ = 0 | NZ = NI: let it deduce |
 | More integrators than inputs: a failed design | does not compile |

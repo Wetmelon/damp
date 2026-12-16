@@ -70,7 +70,7 @@ namespace design {
 
 /**
  * @struct FOPDT
- * @brief A first-order-plus-dead-time model K·e^{−Ls}/(τs + 1): what a step test fits, and what SIMC and AMIGO tune
+ * @brief Models a plant as first order plus dead time, K·e^{−Ls}/(τs + 1), which a step test fits and SIMC and AMIGO tune.
  *
  * `FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}`: the scalar is K's (the others convert to it). A plant
  * of higher order reduces to one by Skogestad's half rule, or by a fit to its step response.
@@ -87,7 +87,7 @@ struct FOPDT {
 
 /**
  * @struct Ultimate
- * @brief A relay test's ultimate point: the gain K_u and period T_u at which the loop oscillates, and the static gain K
+ * @brief Gives a relay test's ultimate point, the gain K_u and period T_u at which the loop oscillates, and the static gain K.
  *
  * What design::RelayAutotuner measures, `Ultimate{.Ku = out.Ku, .Tu = out.Tu}`: the plant's
  * response at @f$\omega_u = 2\pi/T_u@f$ is @f$P(j\omega_u) = -1/K_u@f$. LoopShape fits the law
@@ -106,7 +106,7 @@ struct Ultimate {
 
 /**
  * @struct Parallel
- * @brief Gains you already have, in the parallel form Kp + Kᵢ/s + K_d s: design::pid's model and rule in one
+ * @brief Gives a PID the gains you already have, in the parallel form Kp + Kᵢ/s + K_d s, in place of a model and a rule.
  *
  * `design::pid(Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`: the scalar is Kp's. The options add
  * the derivative filter, the setpoint weights, the anti-windup and the limits.
@@ -123,7 +123,7 @@ struct Parallel {
 
 /**
  * @struct Standard
- * @brief Gains you already have, in the standard (ISA) form Kp(1 + 1/(Tᵢ s) + T_d s): Kᵢ = Kp/Tᵢ, K_d = Kp·T_d
+ * @brief Gives a PID the gains you already have, in the standard (ISA) form Kp(1 + 1/(Tᵢ s) + T_d s), so Kᵢ = Kp/Tᵢ and K_d = Kp·T_d.
  *
  * `design::pid(Standard{.Kp = 4.0, .Ti = 0.5, .Td = 0.0025}, Ts, opts...)`: Tᵢ = 0 means no
  * integral, and a Tᵢ or T_d below 0 is refused with DesignStatus::invalid_parameter.
@@ -146,12 +146,12 @@ struct Standard {
 
 /**
  * @struct SIMC
- * @brief Skogestad's SIMC rule on an FOPDT: Kp = τ/(K(τc + L)), Tᵢ = min(τ, 4(τc + L))
+ * @brief Tunes a PID on an FOPDT by Skogestad's SIMC rule, Kp = τ/(K(τc + L)) and Tᵢ = min(τ, 4(τc + L)).
  *
  * One number, @f$\tau_c@f$, the closed-loop time constant: @f$\tau_c = L@f$ is the rule's own
  * choice, tight control with good robustness, and a larger @f$\tau_c@f$ is slower and more robust.
  * The mode picks the law, a PI by default; P drops the integral, and the derivative of a PD or
- * PID, K_d = Kp·L/2, is a dead-time heuristic, not SIMC's (design::detail::simc_gains).
+ * PID, K_d = Kp·L/2, is a dead-time heuristic, not SIMC's.
  *
  * @tparam T The scalar of τc (converted to the model's)
  */
@@ -163,11 +163,10 @@ struct SIMC {
 };
 
 /**
- * @brief Åström and Hägglund's AMIGO PI: the robust PI (M_s ≈ 1.4) on an FOPDT, or on a relay test's ultimate point and static gain
+ * @brief Tunes a robust PI (M_s ≈ 1.4) by Åström and Hägglund's AMIGO rule, on an FOPDT or on a relay test's ultimate point and static gain.
  *
  * On an Ultimate it first recovers the FOPDT with that ultimate point and static gain, so it needs
- * `.K`. A PI only: it takes no DerivativeFilter (design::detail::amigo_pi,
- * design::detail::amigo_from_ultimate).
+ * `.K`. A PI only: it takes no DerivativeFilter.
  */
 struct AMIGO {
     using option_kind = kind::Rule; ///< A rule: the argument after the model and Ts, never an option
@@ -175,7 +174,7 @@ struct AMIGO {
 
 /**
  * @struct LoopShape
- * @brief A crossover ωc and a phase margin: the loop C·P crosses the unit circle at ωc with that margin
+ * @brief Shapes the loop C·P to cross the unit circle at ωc with the phase margin given.
  *
  * On a continuous StateSpace or TransferFunction the law is fitted to the plant's response at
  * .wc, the filter of a DerivativeFilter inside the fit, and the closed loop certified (every pole
@@ -185,8 +184,7 @@ struct AMIGO {
  * Tᵢ = 4T_d. On a relay test's Ultimate the crossover is the ultimate frequency, so .wc stays 0
  * (another is refused with invalid_parameter): the design moves the measured point onto the unit
  * circle, the weights do not move it, and with one point of the plant the loop is not certified.
- * There a PD or a PID; a PI cannot add the lead the point needs, and a P is K_u itself
- * (design::detail::loop_shape, design::detail::loop_shape_ultimate).
+ * There a PD or a PID; a PI cannot add the lead the point needs, and a P is K_u itself.
  *
  * @note Compare with MATLAB®'s pidtune(sys, type, wc, pidtuneOptions('PhaseMargin', pm)).
  * @tparam T The scalar of ωc (converted to the model's)
@@ -201,14 +199,13 @@ struct LoopShape {
 
 /**
  * @struct PolePlacement
- * @brief The closed-loop poles of a first- or second-order plant in closed form: the pair s² + 2ζω s + ω², and the integrator's at −ωᵢ
+ * @brief Places the closed-loop poles of a first- or second-order plant in closed form, the pair s² + 2ζω s + ω² and the integrator's at −ωᵢ.
  *
  * On a first-order plant b₀/(a₁ s + a₀) a PI places the pair (ωᵢ = 0). On a second-order plant
  * b₀/(a₂ s² + a₁ s + a₀) a PD places the pair and its derivative filter's pole at −10ω, and a PID
  * with ωᵢ > 0 the integrator's pole too; the derivative is on the measurement (c = 0), unless a
  * SetpointWeights sets both weights. The rule sets the filter, so it takes no DerivativeFilter.
- * Keep ω about a tenth of the sample rate or below for the continuous placement to hold at Ts
- * (design::detail::pole_pair_pi, design::detail::pole_placement_pid).
+ * Keep ω about a tenth of the sample rate or below for the continuous placement to hold at Ts.
  *
  * @tparam T The scalar of ω (converted to the model's)
  */
@@ -801,8 +798,8 @@ template<typename T, typename Rule, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: a discrete plant.
- * - `not_at_rest` and `output_offset`: a linearization at a point its model does not rest at, or about
- *   no point with an output that is not 0 there.
+ * - `not_at_rest`: a linearization at a point its model does not rest at.
+ * - `output_offset`: a linearization about no point whose output at the origin is not 0.
  * - `invalid_parameter`: under PolePlacement or Poles, a plant with a finite zero, with D ≠ 0 or
  *   with no path from u to y. Also a rule's number outside its domain, such as a LoopShape ωc ≤ 0
  *   or phase margin outside (0°, 180°), a PolePlacement ω or ζ ≤ 0, or a Poles pole with

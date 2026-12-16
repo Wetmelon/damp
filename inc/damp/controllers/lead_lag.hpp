@@ -73,8 +73,10 @@ namespace design {
 
 /**
  * @struct LeadLagGains
- * @brief One section of a lead-lag law, C(s) = K(s + z)/(s + p): what design::lead_lag_direct takes,
- *        a result holds per section and the runtime retunes (LeadLagController::gains, set_gains)
+ * @brief Gives one section of a lead-lag law its gain, zero and pole, C(s) = K(s + z)/(s + p).
+ *
+ * design::lead_lag_direct takes it, a result holds one per section, and the runtime retunes them
+ * (LeadLagController::gains, set_gains).
  */
 template<typename T = double>
 struct LeadLagGains {

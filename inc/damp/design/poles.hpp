@@ -136,7 +136,7 @@ struct JordanPoles {
     using option_kind = kind::GainSpec; ///< Its kind of design option
 
     JordanBlock<T>  blocks[NB]{};                          ///< The blocks, their sizes adding up to the poles placed
-    JordanObjective objective{JordanObjective::Separated}; ///< What the free eigenvectors are spent on
+    JordanObjective objective{JordanObjective::Separated}; ///< What the free eigenvectors are spent on: Separated (the default, as Poles places them), or a search for the lowest ConditionNumber or DepartureFromNormality
     T               objective_weight{1};                   ///< Weight of a searched objective against ‖K‖², which takes the rest, in [0, 1]; 1: the gain's size is free
 };
 

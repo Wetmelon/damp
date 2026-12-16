@@ -160,7 +160,7 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
   - `KalmanFilter::step` returns the state, and a refusal of its update is in `last_status()`.
   - A filter that is not `valid()` (a failed design, a model with no sample time, a noise or P₀ that does not factor) returns the state unchanged.
   - A reading that is not finite is refused, the estimate and the covariance unchanged, as the fixed-gain filters refuse one (#187). A NaN in C or R is refused too.
-  - The recursive filters expose no innovation. A fixed-gain filter keeps its last one for `innovation()`, on every store.
+  - `KalmanFilter` and a fixed-gain filter keep their last innovation for `innovation()`, the fixed-gain one on every store. The EKF, the UKF and the MHE have none.
   - No filter computes its NIS.
 - Arduino: Damp's headers go before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro (name the controller `PIController`), and a sketch's `abs()` is the standard library's, since Damp undefines Arduino's macro.
 - ESKF: thin-H Joseph path. Kalman/ESKF: some large-Δt Φ assumptions (documented in headers).
