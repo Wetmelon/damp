@@ -18,7 +18,7 @@
  * | SisoController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
  * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController (tests/test_contract.cpp) |
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
- * | FeedbackLaw              | FeedbackRuntime + `control(r)`, `step(r, m)`, `track(u, r, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
+ * | FeedbackLaw              | FeedbackRuntime + `control(y_ref)`, `step(y_ref, m)`, `track(u, y_ref, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
  * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter (tests/test_contract.cpp) |
  * | SignalSource             | `u = step()`, `done()`            | Chirp, PRBS, StepTrain, Ramp, MultiSine, SteppedSine, Impulse, Step |
@@ -159,9 +159,8 @@ concept SisoLaw = SisoController<C, T> && ReadsLimits<C> && SisoTracking<C, T> &
 /**
  * @brief An estimator that reports what its last measurement update did: last_status()
  *
- * UpdateStatus on the filters (taken, or refused with the estimate unchanged), the QP's status on
- * MHE. It is the one place an update's outcome is read: every update returns nothing, and a
- * step(y, u) that ran one leaves it there too.
+ * An UpdateStatus: taken, or refused with the estimate unchanged. It is the one place an update's
+ * outcome is read: every update returns nothing, and a step(y, u) that ran one leaves it there too.
  */
 template<typename E>
 concept ReportsUpdateStatus = requires(const E& e) { e.last_status(); };
@@ -200,7 +199,7 @@ concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && Res
  * @brief Shared lifecycle of an LQ or MPC runtime: measurement, time update, applied input.
  *
  * This is the state-management surface, not the full law. control() and step() take different
- * references per design (none for a regulator, r for tracking / integral / MPC), so they are
+ * references per design (none for a regulator, y_ref for tracking / integral / MPC), so they are
  * FeedbackLaw. NM is the measurement: y with a filter, x without one.
  *
  * Discrete-time index: m is the reading at sample k. predict() uses the input the plant
@@ -216,7 +215,7 @@ concept FeedbackRuntime = requires(C c, const ColVec<NM, T>& m, const ColVec<NU,
 };
 
 /**
- * @brief An LQ or MPC law that holds outputs at r: control(r), step(r, m), and track(u, r, m) in
+ * @brief An LQ or MPC law that holds outputs at y_ref: control(y_ref), step(y_ref, m), and track(u, y_ref, m) in
  *        place of step while another source drives the plant (u the input applied).
  *
  * LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, and LQG/MPC with a disturbance model. A regulator
@@ -224,10 +223,10 @@ concept FeedbackRuntime = requires(C c, const ColVec<NM, T>& m, const ColVec<NU,
  * step(m), track(u, m).
  */
 template<typename C, size_t NU, size_t NR, size_t NM, typename T>
-concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVec<NU, T>& u, const ColVec<NR, T>& r, const ColVec<NM, T>& m) {
-    requires damp::is_same_v<decltype(c.control(r)), damp::conditional_t<NU == 1, T, ColVec<NU, T>>>; // the command: a number with one input
-    requires damp::is_same_v<decltype(c.step(r, m)), damp::conditional_t<NU == 1, T, ColVec<NU, T>>>;
-    c.track(u, r, m);
+concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NM, T>& m) {
+    requires damp::is_same_v<decltype(c.control(y_ref)), damp::conditional_t<NU == 1, T, ColVec<NU, T>>>; // the command: a number with one input
+    requires damp::is_same_v<decltype(c.step(y_ref, m)), damp::conditional_t<NU == 1, T, ColVec<NU, T>>>;
+    c.track(u, y_ref, m);
 };
 
 /**

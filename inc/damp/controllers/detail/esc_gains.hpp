@@ -64,9 +64,8 @@ template<typename Result>
  */
 template<typename T, ESCStructure S = ESCStructure{}>
 struct ESCGainSet {
-    static constexpr bool         constant = false; ///< Members of the runtime, settable
-    static constexpr ESCStructure structure = S;    ///< The limits and the low-pass held
-    static constexpr SisoShape    siso = S.siso;    ///< The actuator limit held (no move limit: actuator_rate unused), and whether the design was checked
+    static constexpr ESCStructure structure = S; ///< The limits and the low-pass held
+    static constexpr SisoShape    siso = S.siso; ///< The actuator limit held (no move limit: actuator_rate unused), and whether the design was checked
 
     /** @brief The gradient low-pass's corner and its coefficient at T_s. */
     struct LowPass {
@@ -138,46 +137,6 @@ template<ESCStructure S = ESCStructure{}, typename T, typename Gains>
     }
     return set;
 }
-
-/**
- * @brief A `constexpr` extremum-seeking design's gains as constants of the type: what an
- *        ExtremumSeekingController reads in place of its gain members, in the runtime's scalar
- *
- * Each member is static, so Law<kRes, T> stores none of them: the dither's rotation, the filters'
- * coefficients and ±k·T_s sit in flash and fold into the tick. A result whose gains are refused
- * has no set, which Law<kRes, T>'s static_assert reports.
- *
- * @tparam Res design::esc's or design::esc_mppt's result, `constexpr`
- * @tparam T   The runtime's scalar
- */
-template<const auto& Res, typename T>
-struct ConstantESCGains {
-    static constexpr bool         constant = true;                ///< The gains are the type's: set_gains is absent
-    static constexpr ESCStructure structure = esc_structure(Res); ///< The limits and the low-pass the design holds
-    static constexpr SisoShape    siso = structure.siso;          ///< The actuator limit the design gives, checked
-    using Limits = ConstantSisoLimits<Res, T>;                    ///< The limits are the type's too: set_limits is absent
-
-    static constexpr auto design = Res.template as<T>();                                                                               ///< The design, in the runtime's scalar
-    static constexpr auto opt = esc_gain_set<structure>(design.gains, design.direction, design.demod_phase, design.u_init, design.Ts); ///< The gains at T_s, if they are in their domain
-    static constexpr bool ok = opt.has_value();                                                                                        ///< The gains are in their domain at T_s
-    static constexpr auto set = ok ? *opt : ESCGainSet<T, structure>{};                                                                ///< The gains at T_s
-
-    static constexpr T    dither_amplitude = set.dither_amplitude; ///< a
-    static constexpr T    dither_omega = set.dither_omega;         ///< [rad/s] ω
-    static constexpr T    gain = set.gain;                         ///< k
-    static constexpr T    hp_omega = set.hp_omega;                 ///< [rad/s] The high-pass corner
-    static constexpr T    direction = set.direction;               ///< +1 maximize, −1 minimize
-    static constexpr T    demod_phase = set.demod_phase;           ///< [rad] φ
-    static constexpr T    u_init = set.u_init;                     ///< û₀
-    static constexpr T    Ts = set.Ts;                             ///< [s] The tick's period
-    static constexpr T    hp_alpha = set.hp_alpha;                 ///< The high-pass's coefficient
-    static constexpr auto lp = set.lp;                             ///< The low-pass's corner and coefficient (empty where the design has none)
-    static constexpr T    rot_c = set.rot_c;                       ///< cos(ωT_s)
-    static constexpr T    rot_s = set.rot_s;                       ///< sin(ωT_s)
-    static constexpr T    demod_c = set.demod_c;                   ///< cos φ
-    static constexpr T    demod_s = set.demod_s;                   ///< sin φ
-    static constexpr T    k_ts = set.k_ts;                         ///< ±k·T_s
-};
 
 } // namespace damp::detail
 

@@ -55,9 +55,9 @@ constexpr auto kPr = design::pr({.Kp = 0.0, .Ki = 10.0, .w0 = 2.0 * std::numbers
 constexpr auto kLead = design::lead({.phase_max = 0.6, .wc = 20.0}, kTs);
 constexpr auto kEsc = design::esc({.dither_amplitude = 0.1, .dither_omega = 2.0 * std::numbers::pi * 50.0, .gain = 20.0}, kTs);
 constexpr auto kRep = design::repetitive({.w0 = 2.0 * std::numbers::pi * 50.0}, kTs);
-constexpr auto kLowPass = design::lowpass<2>(50.0, kTs);
-constexpr auto kNotch = design::notch(50.0, 2.0, kTs);
-constexpr auto kHighPass = design::highpass_1st(5.0, kTs);
+constexpr auto kLowPass = design::lowpass<2>({.cutoff = 50.0}, kTs);
+constexpr auto kNotch = design::notch({.center = 50.0, .Q = 2.0}, kTs);
+constexpr auto kHighPass = design::highpass_1st({.cutoff = 5.0}, kTs);
 constexpr auto kChirp = design::chirp(design::ChirpConfig<double>{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration_s = 1.0}, kTs);
 constexpr auto kObserver = design::observer(
     StateSpace{
@@ -91,9 +91,9 @@ TEST_SUITE("assign from design") {
     TEST_CASE("a double design converts into a float runtime under constinit") {
         CHECK(pid.gains().Kp == doctest::Approx(2.0f));
         CHECK(observer.valid());
-        CHECK(static_cast<double>(lowpass(1.0f)) == doctest::Approx(kLowPass.b[0]).epsilon(1e-6));
-        CHECK(static_cast<double>(highpass(1.0f)) == doctest::Approx(kHighPass.b0).epsilon(1e-6));
-        CHECK(static_cast<double>(notch(1.0f)) == doctest::Approx(kNotch.b0).epsilon(1e-6));
+        CHECK(static_cast<double>(lowpass.step(1.0f)) == doctest::Approx(kLowPass.b[0]).epsilon(1e-6));
+        CHECK(static_cast<double>(highpass.step(1.0f)) == doctest::Approx(kHighPass.b0).epsilon(1e-6));
+        CHECK(static_cast<double>(notch.step(1.0f)) == doctest::Approx(kNotch.b0).epsilon(1e-6));
         const Chirp chirp_d{kChirp}; // deduces Chirp<double>
         static_assert(std::is_same_v<std::remove_const_t<decltype(chirp_d)>, Chirp<double>>);
         CHECK(static_cast<double>(chirp.step(0.25f)) == doctest::Approx(chirp_d.step(0.25)).epsilon(1e-5));
@@ -192,9 +192,9 @@ TEST_SUITE("assign from design") {
         // A refused cutoff: the conversion compiles at run time (zero taps) but not under constant
         // evaluation, where the constructor calls refuse_failed_design(). That half cannot be a
         // static_assert (the constructor exists; only its evaluation is ill-formed):
-        // static constinit LowPass<1, float> refused{design::lowpass<1>(0.0, kTs)}; // ill-formed
-        static_assert(!design::lowpass<1>(0.0, kTs).success);
-        LowPass<1, float> lp = design::lowpass<1>(0.0, kTs);
-        CHECK(lp(1.0f) == 0.0f);
+        // static constinit LowPass<1, float> refused{design::lowpass<1>({.cutoff = 0.0}, kTs)}; // ill-formed
+        static_assert(!design::lowpass<1>({.cutoff = 0.0}, kTs).success);
+        LowPass<1, float> lp = design::lowpass<1>({.cutoff = 0.0}, kTs);
+        CHECK(lp.step(1.0f) == 0.0f);
     }
 }

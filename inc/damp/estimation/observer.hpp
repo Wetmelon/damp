@@ -93,6 +93,36 @@ template<typename P, typename... Rest>
 ObserverPoles(P, Rest...) -> ObserverPoles<1 + sizeof...(Rest), typename detail::pole_scalar<P>::type>;
 
 /**
+ * @struct ObserverJordanPoles
+ * @brief Places a filter's error poles with a chosen Jordan structure, and spends the freedom of several readings on a chosen objective.
+ *
+ * The dual of JordanPoles, and taken wherever ObserverPoles is:
+ * `design::observer(plant, kTs, ObserverJordanPoles{.blocks = {JordanBlock{-30.0, 2}, JordanBlock{-40.0}}})`.
+ * The blocks' sizes add up to the poles ObserverPoles would list, the plant's states plus the
+ * disturbance model's, checked where the design runs (`invalid_parameter` otherwise), in the same
+ * time domain. A pole takes at most one block per reading. The delay states take theirs at 0, in
+ * the least defective structure.
+ *
+ * The structure and the objective are those of the predictor error (A − L·C). The error after an
+ * update, (I − M·C)·A, has the same eigenvalues and the same structure.
+ *
+ * @tparam NB The blocks listed
+ * @tparam T  Their scalar (the plant's, or converted to it)
+ */
+template<size_t NB, typename T = double>
+struct ObserverJordanPoles {
+    using option_kind = kind::ObserverPoles; ///< Its kind of design option
+
+    JordanBlock<T>  blocks[NB]{};                          ///< The blocks, their sizes adding up to the error poles placed
+    JordanObjective objective{JordanObjective::Separated}; ///< What the free eigenvectors are spent on
+    T               objective_weight{1};                   ///< Weight of a searched objective against the predictor gain's ‖L‖², which takes the rest, in [0, 1]; 1: the gain's size is free
+};
+
+/** @brief ObserverJordanPoles{.blocks = {…}, …}: the count and the scalar from the blocks. */
+template<size_t NB, typename T, typename... Rest>
+ObserverJordanPoles(const JordanBlock<T> (&)[NB], Rest...) -> ObserverJordanPoles<NB, T>;
+
+/**
  * @struct ObserverGain
  * @brief Gives a filter's innovation gain M directly, in place of a noise or poles.
  *
@@ -166,14 +196,20 @@ struct GivenGain {
     Matrix<NX, NY, T> M{}; ///< The innovation gain
 };
 
-/** @brief ObserverPoles: the filter's gain placed there, in the plant's scalar. */
-template<typename T, size_t N, typename U>
-[[nodiscard]] constexpr PlacedPoles<N, T> observer_spec_of(const ObserverPoles<N, U>& poles) {
+/** @brief ObserverPoles: the filter's gain placed there, in the plant's scalar, @p kPoles the poles it lists. */
+template<typename T, size_t kPoles, typename U>
+[[nodiscard]] constexpr PlacedPoles<kPoles, T> observer_spec_of(const ObserverPoles<kPoles, U>& poles) {
     return {pole_list<T>(poles.poles)};
 }
 
+/** @brief ObserverJordanPoles: the filter's gain placed there in that structure. */
+template<typename T, size_t kPoles, size_t NB, typename U>
+[[nodiscard]] constexpr PlacedPoles<kPoles, T> observer_spec_of(const ObserverJordanPoles<NB, U>& spec) {
+    return placed_blocks<kPoles, T>(spec);
+}
+
 /** @brief ObserverGain: the filter's gain given, in the plant's scalar. */
-template<typename T, size_t NX, size_t NY, typename U>
+template<typename T, size_t kPoles, size_t NX, size_t NY, typename U>
 [[nodiscard]] constexpr GivenGain<NX, NY, T> observer_spec_of(const ObserverGain<NX, NY, U>& gain) {
     return {gain.M.template as<T>()};
 }
@@ -181,6 +217,10 @@ template<typename T, size_t NX, size_t NY, typename U>
 /** @brief The delays among the options @p Opts, as delays_of returns them: NoDelay, the InputDelay, or PlantDelays. */
 template<typename... Opts>
 using delays_t = decltype(delays_of(damp::declval<const Opts&>()...));
+
+/** @brief Whether @p Spec is ObserverPoles, whose count is in its type (ObserverJordanPoles' is the sum of its blocks' sizes). */
+template<typename Spec>
+inline constexpr bool placed_list = OptionOf<Spec, kind::ObserverPoles> && requires { damp::remove_cvref_t<Spec>::listed; };
 
 /**
  * @brief Whether the filter spec @p Spec fits the model of a filter on this plant with the
@@ -192,7 +232,7 @@ using delays_t = decltype(delays_of(damp::declval<const Opts&>()...));
 template<typename Spec, size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
 inline constexpr bool filter_spec_sized = [] {
     constexpr size_t ND = disturbance_states_in<NX, NU, NY, NW, Opts...>;
-    if constexpr (OptionOf<Spec, kind::ObserverPoles>) {
+    if constexpr (placed_list<Spec>) {
         return damp::remove_cvref_t<Spec>::listed == NX + ND;
     } else if constexpr (OptionOf<Spec, kind::ObserverGain>) {
         return damp::remove_cvref_t<Spec>::states == filter_states<NX, NU, NY, ND, delays_t<Opts...>> && damp::remove_cvref_t<Spec>::readings == NY;
@@ -206,7 +246,7 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, size_t NW, typename... 
 consteval bool check_filter_spec_size() {
     constexpr size_t ND = disturbance_states_in<NX, NU, NY, NW, Opts...>;
     using S = damp::remove_cvref_t<Spec>;
-    if constexpr (OptionOf<S, kind::ObserverPoles>) {
+    if constexpr (placed_list<S>) {
         return observer_pole_count<NX + ND, S::listed>();
     } else if constexpr (OptionOf<S, kind::ObserverGain>) {
         return observer_gain_size<filter_states<NX, NU, NY, ND, delays_t<Opts...>>, NY, S::states, S::readings>();
@@ -222,10 +262,11 @@ consteval bool check_filter_spec_size() {
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto filter_spec_of(const Opts&... opts) {
+    constexpr size_t kPoles = NX + disturbance_states_in<NX, NU, NY, NW, Opts...>;
     if constexpr (option_count<kind::ObserverPoles, Opts...> > 0) {
-        return observer_spec_of<T>(the<kind::ObserverPoles>(opts...));
+        return observer_spec_of<T, kPoles>(the<kind::ObserverPoles>(opts...));
     } else if constexpr (option_count<kind::ObserverGain, Opts...> > 0) {
-        return observer_spec_of<T>(the<kind::ObserverGain>(opts...));
+        return observer_spec_of<T, kPoles>(the<kind::ObserverGain>(opts...));
     } else {
         return noise_of<NX, NY, T, NW, NV>(opts...);
     }
@@ -326,7 +367,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         (static_cast<void>(opts), ...);
         return ObserverResult<NX, NU, NY, T, 0, 0, 0, typename Spec::option_kind>{}; // the message says why: nothing further
     } else {
-        return observer_with<D>(sys, Ts, observer_spec_of<T>(spec), opts...);
+        return observer_with<D>(sys, Ts, observer_spec_of<T, NX + disturbance_states_in<NX, NU, NY, NW, Opts...>>(spec), opts...);
     }
 }
 
@@ -386,13 +427,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   disturbance, and the runtime forms u − u_op and y − y_op itself, its estimate absolute.
  *
  * @par Errors
- * - `invalid_parameter`: a pole that is not finite, checked first; an entry of a given gain that is
+ * - `invalid_parameter`: a pole that is not finite, checked first; ObserverJordanPoles whose blocks do
+ *   not add up to the poles the filter places, or whose objective_weight is outside [0, 1], or below 1
+ *   with no objective to weigh (Separated); an entry of a given gain that is
  *   not finite; an operating point with an entry that is not finite.
  * - `invalid_sample_time`: a plant that is not discrete.
  * - `bad_weights`: an entry of the model or of a measured channel that is not finite.
  * - `not_placeable`: poles on a mode the readings do not observe, a disturbance augment among them,
- *   or a spectrum that cannot be placed: a pole repeated more than NY times, complex poles not in
- *   adjacent conjugate pairs.
+ *   or a complex pole without its conjugate; ObserverJordanPoles that ask for more
+ *   blocks at a pole than readings, or a structure the plant does not admit.
  * - `singular`: poles on a plant whose C is rank-deficient.
  * - `not_stabilizable`: a given gain whose error dynamics (I − M·C)·A are not Schur stable on the
  *   whole model.
@@ -407,7 +450,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * @par Algorithm
  * A noise's gain solves the filter DARE (design::kalman). Poles are placed where the Kalman design
- * solves the DARE (detail::place_filter_gain): place on (Aᵀ, Cᵀ) by Kautsky–Nichols–Van Dooren,
+ * solves the DARE (detail::place_filter_gain): place on (Aᵀ, Cᵀ) as design::state_feedback places,
  * then A·M = L, or M placed directly on (A, C·A) on a numerically singular A. A given gain is
  * checked: its entries, then the eigenvalues of its error dynamics on the whole model.
  *
@@ -456,16 +499,13 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  *   rows on them (predict shifts the applied input in, the readings do not correct it), and their
  *   error poles are at 0; with an InputDisturbance they carry d's correction. A given M has a row
  *   for each, read as given.
- * - `OutputDelay`: placed, the delay states' error poles are at 0 with the rest: with several readings
- *   a pole is placed at most NY times, so two or more delay states per reading are refused with
- *   not_placeable.
+ * - `OutputDelay`: placed, the delay states' error poles are at 0 with the rest, as chains where
+ *   there are more of them than readings.
  *
  * @par Errors
  * - `invalid_sample_time`: a discrete @p sys, or a Ts that is not positive and finite.
  * - `invalid_parameter`: a delay discretize refuses: negative, not finite or longer than its delay
  *   states hold.
- * - `not_placeable`: poles with an OutputDelay of two or more delay states per reading, on a plant
- *   with several readings.
  *
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  */

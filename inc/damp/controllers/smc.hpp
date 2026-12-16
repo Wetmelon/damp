@@ -71,6 +71,9 @@ struct SMCLimits {
     Bounds<1, T> actuator{};      ///< The command u [lower, upper]
     Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second
 
+    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid(); }
+
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SMCLimits<U> as() const {
@@ -111,14 +114,13 @@ struct [[nodiscard]] SMCResult {
      * Inside |s| < φ the relay is sat(s/φ), so u = (k/b₀φ)(λe + ė) with e = r − y. Improper
      * (relative degree −1). The zero TF for a failed design or one without a boundary layer.
      */
-    [[nodiscard]] constexpr TransferFunction<2, 1, T> to_tf() const {
-        TransferFunction<2, 1, T> tf{};
+    [[nodiscard]] constexpr TransferFunction<2, 1, T> to_continuous_transfer_function() const {
+        TransferFunction<2, 1, T> tf{.num = {}, .den = {T{1}}};
         if (!success || !damp::finite_positive(gains.phi) || !damp::finite_positive(damp::abs(gains.b0))) {
             return tf;
         }
         const T g = gains.k / (gains.b0 * gains.phi);
         tf.num = {g, g * gains.lambda}; // g s + g λ
-        tf.den = {T{1}};
         return tf;
     }
 };
@@ -274,7 +276,7 @@ template<typename T, typename... Opts>
  *
  * @tparam T     Scalar type (default: float)
  * @tparam Gains Where the gains live: void, the default, for members (settable), or the constants
- *               of a `constexpr` design's Law<kRes, T> (detail::ConstantSMCGains)
+ *               of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
  *
  * @see STSMCController for the chatter-free (second-order) sibling.
  * @see Utkin, "Variable Structure Systems with Sliding Modes," IEEE TAC 22(2),
@@ -284,12 +286,13 @@ template<typename T, typename... Opts>
  */
 template<typename T = float, typename Gains = void>
 class SMCController {
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::SMCGainSet<T>, Gains>; ///< The gains' storage
-    static constexpr bool kHeld = !GainSet::constant;                                                ///< The gains are members: set_gains changes them
-    static constexpr bool kLayer = GainSet::boundary_layer;                                          ///< A boundary layer is held: the runtime's, or a design's with φ > 0
-    using Fixed = detail::fixed_limits_t<GainSet>;                                                   ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                    ///< The command's limits held, and its record
+    using Store = detail::gain_store_t<Gains, detail::SMCGainSet<T>>; ///< The gains' storage
+    using GainSet = Store::Set;                                       ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                   ///< The gains are members: set_gains changes them
+    static constexpr bool kLayer = GainSet::boundary_layer;           ///< A boundary layer is held: the runtime's, or a design's with φ > 0
+    using Fixed = detail::fixed_limits_t<Store>;                      ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>; ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;     ///< The command's limits held, and its record
 
     template<typename, typename>
     friend class SMCController; // cross-precision converting ctor
@@ -351,15 +354,15 @@ public:
             return T{0};
         }
         const T error = r - y;
-        const T s = (k_.lambda * error) + rate(error); // λ weights the error against its rate
+        const T s = (k_->lambda * error) + rate(error); // λ weights the error against its rate
         // φ = 0: the hard relay. φ > 0: the saturation sat(s/φ), a linear ramp through |s| < φ.
         T relay = static_cast<T>(damp::sgn(s));
         if constexpr (kLayer) {
-            if (k_.layer.inv_phi != T{0}) {
-                relay = damp::clamp(s * k_.layer.inv_phi, T{-1}, T{1});
+            if (k_->layer.inv_phi != T{0}) {
+                relay = damp::clamp(s * k_->layer.inv_phi, T{-1}, T{1});
             }
         }
-        return cmd_.emit(k_.relay * relay);
+        return cmd_.emit(k_->relay * relay);
     }
 
     /**
@@ -396,9 +399,9 @@ public:
     /** @brief The gains in force: the design's, or the last set_gains. */
     [[nodiscard]] constexpr design::SMCGains<T> gains() const {
         if constexpr (kLayer) {
-            return {k_.lambda, k_.k, k_.b0, k_.layer.phi};
+            return {k_->lambda, k_->k, k_->b0, k_->layer.phi};
         } else {
-            return {k_.lambda, k_.k, k_.b0, T{0}};
+            return {k_->lambda, k_->k, k_->b0, T{0}};
         }
     }
 
@@ -413,7 +416,7 @@ public:
     [[nodiscard]] constexpr bool set_gains(const design::SMCGains<T>& g)
         requires kHeld
     {
-        return take(g, k_.Ts);
+        return take(g, k_->Ts);
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
@@ -426,7 +429,7 @@ public:
     [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim)
         requires kLimitsHeld
     {
-        return cmd_.set(lim.actuator, lim.actuator_rate, k_.Ts);
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
     }
 
     /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
@@ -439,7 +442,7 @@ public:
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
-    [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
+    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>, whose gains are the type's, only check it. */
@@ -449,7 +452,7 @@ private:
             return false;
         }
         if constexpr (kHeld) {
-            k_ = *set;
+            k_.set = *set;
         }
         return true;
     }
@@ -460,12 +463,12 @@ private:
             e_prev_ = e; // seed: this tick's rate is 0, no derivative kick
             first_ = false;
         }
-        const T de = (e - e_prev_) * k_.inv_ts;
+        const T de = (e - e_prev_) * k_->inv_ts;
         e_prev_ = e;
         return de;
     }
 
-    [[no_unique_address]] GainSet                                 k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                                   k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
     T                                                             e_prev_{};     ///< Previous error, for the backward-difference rate ė
     bool                                                          first_{true};  ///< Seed e_prev_ on the first tick (no derivative kick)
@@ -478,58 +481,23 @@ SMCController(const design::SMCResult<T>&) -> SMCController<T>;
 
 namespace detail {
 
-/** @brief Whether @p R is an SMC design result. */
-template<typename R>
-inline constexpr bool is_smc_result = false;
-
-/** @brief design::smc's result. */
+/**
+ * @brief An SMC design deploys as SMCController. The structure is the design's: one with the hard
+ *        relay, φ = 0, holds no boundary layer, and its branch is no code. ::Tunable's set_gains
+ *        refuses a φ > 0 there; ::Dense takes one.
+ */
 template<typename U>
-inline constexpr bool is_smc_result<design::SMCResult<U>> = true;
-
-/** @brief An SMC design (design::smc). */
-template<const auto& Res>
-concept smc_design = is_smc_result<design_t<Res>>;
+struct law_family<design::SMCResult<U>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = SMCController<T, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        constexpr auto d = Res.template as<T>();
+        return smc_gain_set<(Res.gains.phi != U{0}), siso_shape_of(Res.limits)>(d.gains.lambda, d.gains.k, d.gains.b0, d.gains.phi, d.Ts);
+    }
+};
 
 } // namespace detail
-
-/**
- * @brief Law<kRes, T> of an SMC design made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
- *
- * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires detail::smc_design<Res>
-struct Law<Res, T> : detail::StartUpLaw<Res, SMCController<T>> {};
-
-/**
- * @brief Law<kRes, T> of a `constexpr` SMC design: the SMCController, its gains and limits
- *        constants of the type
- *
- * λ, k, b₀, φ, T_s, k/b₀, 1/T_s, 1/φ and the limits are constants of the type
- * (detail::ConstantSMCGains, detail::ConstantSisoLimits), in flash and folded into the tick: no
- * set_gains or set_limits. The structure is the design's: a design with the hard relay, φ = 0,
- * holds no boundary layer, and its branch is no code. A failed design, or one whose gains or T_s
- * its runtime refuses, does not compile wherever the Law is declared. Nothing is assigned to it.
- * Beside it:
- * - `Law<kRes, T>::Tunable`: the same law with its gains and limits members: set_gains retunes
- *   them at run time, refusing (false, nothing changed) a gain outside its domain or a φ > 0 on a
- *   design with φ = 0, and set_limits moves the limits it gives.
- * - `Law<kRes, T>::Dense`: the SMCController, every gain held: a boundary layer added at run
- *   time, a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires(detail::smc_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, SMCController<T, detail::ConstantSMCGains<Res, T>>> {
-    using Tunable = detail::TunableLaw<Res, SMCController<T, detail::SMCGainSet<T, detail::ConstantSMCGains<Res, T>::boundary_layer, detail::ConstantSMCGains<Res, T>::siso>>>; ///< The same structure, its values members: set_gains and set_limits within it
-    using Dense = SMCController<T>;                                                                                                                                             ///< The runtime with every gain held: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
-    static_assert(detail::ConstantSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the SMC design is outside its domain, or a coefficient overflows at its Ts");
-    static_assert(Res.limits.actuator.valid() && Res.limits.actuator_rate.valid(), "Law<kRes, T>: a limit of the SMC design is not a box (an end NaN or Inf, or a lower end above its upper one)");
-
-    using detail::ConstantLaw<Res, SMCController<T, detail::ConstantSMCGains<Res, T>>>::operator=;
-};
 
 } // namespace damp

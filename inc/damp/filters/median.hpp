@@ -27,6 +27,8 @@ namespace damp {
  * (clamped to [1, MaxN]). During warm-up (fewer than N samples seen) the
  * median is taken over the samples available so far.
  *
+ * It is a primitive with no design: its one setting is the window.
+ *
  * @tparam MaxN Buffer capacity (largest supported window)
  * @tparam T    Scalar type
  */
@@ -48,7 +50,7 @@ public:
     }
 
     /** @brief Push one sample, return the current windowed median. */
-    constexpr T operator()(T x) {
+    constexpr T step(T x) {
         buffer_[idx_] = x;
         idx_ = detail::ring_next(idx_, n_ - 1);
         if (count_ < n_) {

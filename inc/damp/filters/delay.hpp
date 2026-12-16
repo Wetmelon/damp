@@ -23,6 +23,10 @@ namespace damp {
  * @f$ 0 \le d \le \texttt{MaxDelay}-1 @f$ samples: @f$ d = \texttt{MaxDelay} @f$
  * collides read and write indices and is clamped down. Prefer sizing
  * @p MaxDelay as one more than the largest delay you need.
+ *
+ * It is a primitive with no design: its one setting is the delay, 1 sample until set_delay(samples)
+ * or set_delay(seconds, Ts) changes it. The samples held stay, so the next output is the one from
+ * the new delay ago; reset() clears them.
  */
 template<size_t MaxDelay, typename T = float>
 class Delay {
@@ -35,19 +39,20 @@ private:
 
 public:
     /**
-     * @brief Initialize delay buffer
-     * @param delay_samples Samples of delay; clamped to [0, MaxDelay−1]
+     * @brief Set the delay to @p samples, the samples held kept
+     * @return false, nothing changed, past MaxDelay − 1 samples
      */
-    constexpr void init(size_t delay_samples) {
-        // d == MaxDelay makes read_idx == write_idx (zero delay after write).
-        constexpr size_t max_d = MaxDelay - 1;
-        delay_samples_ = delay_samples > max_d ? max_d : delay_samples;
-        reset();
+    [[nodiscard]] constexpr bool set_delay(size_t samples) {
+        if (samples > MaxDelay - 1) { // MaxDelay makes read_idx == write_idx (zero delay after write)
+            return false;
+        }
+        delay_samples_ = samples;
+        return true;
     }
 
     /**
-     * @brief Initialize the delay from a time: @p seconds at the sample time @p Ts, a whole number
-     *        of samples
+     * @brief Set the delay from a time, the samples held kept: @p seconds at the sample time @p Ts, a
+     *        whole number of samples
      *
      * A delay within 16·eps·max(θ, Ts) of a whole number of samples is that number, as an
      * InputDelay's θ is read (0.003 s at 1 kHz is 3 samples). A fractional delay is refused, never
@@ -58,13 +63,9 @@ public:
      */
     template<typename S>
         requires damp::floating_point<S>
-    [[nodiscard]] constexpr bool init(S seconds, S Ts) {
+    [[nodiscard]] constexpr bool set_delay(S seconds, S Ts) {
         const auto split = detail::split_delay(seconds, Ts, MaxDelay - 1);
-        if (!split || split->fraction > S{0}) {
-            return false;
-        }
-        init(split->whole);
-        return true;
+        return split && !(split->fraction > S{0}) && set_delay(split->whole);
     }
 
     /**
@@ -73,7 +74,7 @@ public:
      * @return Sample from @c delay_samples ticks ago (zero before that many inputs;
      *         a 0-sample delay returns @p input)
      */
-    constexpr T operator()(T input) {
+    constexpr T step(T input) {
         // Store current input
         buffer_[write_idx_] = input;
 
@@ -84,7 +85,7 @@ public:
     }
 
     /**
-     * @brief Reset delay buffer to zero
+     * @brief Clear the buffer, the delay kept
      */
     constexpr void reset() {
         buffer_ = {};

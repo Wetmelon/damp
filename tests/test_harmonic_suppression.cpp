@@ -262,13 +262,13 @@ TEST_SUITE("harmonic_suppression") {
         CHECK(f.resonant() == doctest::Approx(static_cast<float>(d.resonant())));
     }
 
-    TEST_CASE("to_ss / to_tf DC gain is the fundamental Kp") {
+    TEST_CASE("to_continuous_state_space / to_continuous_transfer_function DC gain is the fundamental Kp") {
         const double w0 = 2.0 * pi * 50.0;
         const double Ts = 1.0 / 6000.0;
         const auto   d = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5}});
         REQUIRE(d.success);
-        const auto ss = d.to_ss();
-        const auto tf = d.to_tf();
+        const auto ss = d.to_continuous_state_space();
+        const auto tf = d.to_continuous_transfer_function();
         CHECK(ss.D(0, 0) == doctest::Approx(0.5));
         // Highest power first: DC gain is the constant-term ratio; den's s³ term is Σ 2wc.
         CHECK(tf.num[4] / tf.den[4] == doctest::Approx(0.5).epsilon(1e-8));

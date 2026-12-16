@@ -14,6 +14,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/concepts.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -40,6 +41,17 @@ struct SisoShape {
 template<typename Limits>
 [[nodiscard]] constexpr SisoShape siso_shape_of(const Limits& lim) {
     return {.actuator = bounds_anything(lim.actuator), .actuator_rate = bounds_anything(lim.actuator_rate), .checked = true};
+}
+
+/** @brief Whether @p law runs: its valid(), or true for a law without one. */
+template<typename L>
+[[nodiscard]] constexpr bool runs(const L& law) {
+    if constexpr (ReportsValidity<L>) {
+        return law.valid();
+    } else {
+        static_cast<void>(law);
+        return true;
+    }
 }
 
 /** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say. */

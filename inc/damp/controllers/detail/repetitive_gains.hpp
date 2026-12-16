@@ -21,28 +21,9 @@ namespace damp::detail {
  */
 template<typename Config, bool Checked = false>
 struct RepetitiveGainSet {
-    static constexpr bool constant = false;  ///< A member of the runtime
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
     Config config{}; ///< The period N, the gain k_rc, the taps of Q and the lead m
-};
-
-/**
- * @brief A `constexpr` repetitive design's tuning as constants of the type: what a
- *        RepetitiveController reads in place of its configuration member, in the runtime's scalar
- *
- * The member is static, so Law<kRes, T> stores none of it: N, k_rc, the taps of Q and m sit in flash
- * and fold into the tick, and the ring's index arithmetic is on a constant period.
- *
- * @tparam Res design::repetitive's or repetitive_binomial's result, `constexpr`
- * @tparam T   The runtime's scalar
- */
-template<const auto& Res, typename T>
-struct ConstantRepetitiveGains {
-    static constexpr bool constant = true; ///< The tuning is the type's
-    static constexpr bool checked = true;  ///< Checked where the Law is declared: valid() is true
-
-    static constexpr auto config = Res.config.template as<T>(); ///< The period N, the gain k_rc, the taps of Q and the lead m
 };
 
 } // namespace damp::detail

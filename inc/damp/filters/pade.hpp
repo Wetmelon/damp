@@ -21,16 +21,31 @@ namespace damp {
 namespace design {
 
 /**
+ * @struct DelaySpec
+ * @brief Sets the delay a Padé approximation models.
+ */
+template<typename T = double>
+struct DelaySpec {
+    T delay{}; ///< [s] The delay, finite and > 0
+};
+
+/** @brief DelaySpec{…}: the scalar is its first field's, double for an integer. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+DelaySpec(T) -> DelaySpec<detail::literal_scalar_t<T>>;
+
+/**
  * @brief First-order Pade approximation of time delay
  *
  * Approximates e^(-sT) with a first-order rational transfer function:
  * H(s) = (1 - sT/2) / (1 + sT/2)
  *
- * @param T_delay Time delay [s] (> 0, finite)
+ * @param spec The delay
  * @return TransferFunctionResult<2, 2, T> with the delay approximation; refused (invalid_parameter) unless 0 < T_delay < ∞
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(T T_delay) {
+[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec) {
+    const T T_delay = spec.delay;
     if (!(T_delay > T{0}) || !damp::isfinite(T_delay)) {
         return detail::refused<TransferFunctionResult<2, 2, T>>(DesignStatus::invalid_parameter);
     }
@@ -46,18 +61,19 @@ template<typename T = double>
  *
  * Discrete-time version of the first-order Pade delay approximation.
  *
- * @param T_delay Time delay [s]
+ * @param spec The delay
  * @param Ts Sample time [s]
  * @return TransferFunctionResult<2, 2, T> with the discrete-time delay approximation; refused with
  *         invalid_sample_time if Ts ≤ 0, invalid_parameter unless 0 < T_delay < ∞, singular if the
  *         realization fails
  */
 template<typename T = float>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(T T_delay, T Ts) {
+[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec, T Ts) {
+    const T T_delay = spec.delay;
     if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
         return detail::refused<TransferFunctionResult<2, 2, T>>(DesignStatus::invalid_sample_time);
     }
-    const auto tf_c = pade_delay_1st<T>(T_delay);
+    const auto tf_c = pade_delay_1st<T>(DelaySpec{.delay = T_delay});
     if (!tf_c.success) {
         return tf_c;
     }
@@ -78,16 +94,17 @@ template<typename T = float>
  * Approximates e^(-sT) with a second-order rational transfer function:
  * H(s) = (1 - sT/2 + (sT)²/12) / (1 + sT/2 + (sT)²/12)
  *
- * @param T_delay Time delay [s] (> 0, finite)
- * @return TransferFunctionResult<3, 3, T> with the delay approximation; refused (invalid_parameter) unless 0 < T_delay < ∞
+ * @param spec The delay
+ * @return TransferFunctionResult<3, 3, T> with the delay approximation; refused (invalid_parameter) unless 0 < T_delay < ∞ and its square is in T's range
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(T T_delay) {
-    if (!(T_delay > T{0}) || !damp::isfinite(T_delay)) {
+[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec) {
+    const T T_delay = spec.delay;
+    const T T_sq_12 = T_delay * T_delay / T{12};
+    if (!damp::finite_positive(T_delay) || !damp::finite_positive(T_sq_12)) {
         return detail::refused<TransferFunctionResult<3, 3, T>>(DesignStatus::invalid_parameter);
     }
     const T half_T = T_delay / T{2};
-    const T T_sq_12 = T_delay * T_delay / T{12};
     return detail::designed(TransferFunction<3, 3, T>{
         {T_sq_12, -half_T, T{1}}, // num: (T²/12)s² − (T/2)s + 1
         {T_sq_12, half_T, T{1}}   // den: (T²/12)s² + (T/2)s + 1
@@ -99,18 +116,19 @@ template<typename T = double>
  *
  * Discrete-time version of the second-order Pade delay approximation.
  *
- * @param T_delay Time delay [s]
+ * @param spec The delay
  * @param Ts Sample time [s]
  * @return TransferFunctionResult<3, 3, T> with the discrete-time delay approximation; refused with
  *         invalid_sample_time if Ts ≤ 0, invalid_parameter unless 0 < T_delay < ∞, singular if the
  *         realization fails
  */
 template<typename T = float>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(T T_delay, T Ts) {
+[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec, T Ts) {
+    const T T_delay = spec.delay;
     if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
         return detail::refused<TransferFunctionResult<3, 3, T>>(DesignStatus::invalid_sample_time);
     }
-    const auto tf_c = pade_delay_2nd<T>(T_delay);
+    const auto tf_c = pade_delay_2nd<T>(DelaySpec{.delay = T_delay});
     if (!tf_c.success) {
         return tf_c;
     }

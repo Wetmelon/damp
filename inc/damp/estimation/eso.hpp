@@ -39,6 +39,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/detail/law_block.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -98,6 +99,13 @@ struct [[nodiscard]] ESOResult {
             }
         }
         return E;
+    }
+
+    /** @brief The observer as a discrete state-space block from [u; y] to the estimate ẑ(k|k): the output's, its derivative's (NX = 2), then the disturbance's. */
+    [[nodiscard]] constexpr StateSpace<NX + 1, 2, NX + 1, T> to_state_space() const {
+        Matrix<1, NX + 1, T> C{};
+        C(0, 0) = T{1};
+        return detail::current_estimator(Phi, Matrix<NX + 1, 1, T>(Gamma), C, Matrix<1, 1, T>{}, Matrix<NX + 1, 1, T>(L), Ts);
     }
 
     template<typename U>
@@ -292,71 +300,38 @@ template<size_t NX, typename T, typename... Opts>
 
 namespace detail {
 
-/**
- * @brief Where an ESO keeps its maps: in the object, dense, any value at run time (Law<kRes, T>::Dense's)
- *
- * @tparam Checked Whether the design was checked where its law is declared (an ADRC design's
- *                 Law<kRes, T>): valid() is true, with no flag and no branch
- */
-template<size_t NX, typename T, bool Checked = false>
-struct HeldEso {
-    static constexpr bool constant = false;  ///< The matrices are members
-    static constexpr bool checked = Checked; ///< The design was checked where the law is declared
-    using Phi = Matrix<NX + 1, NX + 1, T>;   ///< Φ
-    using Gamma = ColVec<NX + 1, T>;         ///< Γ
-    using L = ColVec<NX + 1, T>;             ///< L
+/** @brief Where an ESO keeps its maps: in the object, dense, any value at run time (Law<kRes, T>::Dense's). */
+template<size_t NX, typename T>
+struct HeldESO {
+    static constexpr bool constant = false; ///< The matrices are members
+    static constexpr bool checked = false;  ///< The design is checked at run time: valid() reports it
+    using Phi = Matrix<NX + 1, NX + 1, T>;  ///< Φ
+    using Gamma = ColVec<NX + 1, T>;        ///< Γ
+    using L = ColVec<NX + 1, T>;            ///< L
 };
 
 /**
- * @brief A `constexpr` ESO design's maps in the runtime's scalar: what the stores of its Law and its
- *        ::Tunable take their structure from
+ * @brief A `constexpr` ESO design's maps on its nonzeros, in the runtime's scalar: the store of its
+ *        Law<kRes, T>, constants of the type, or of its ::Tunable, members, which set_gains replaces
+ *        within that structure. The chain of integrators' zeros are no code and no storage, and on
+ *        constants its ones no multiply.
  *
- * @tparam Res design::eso's result, or a design that has one in `.as_eso()` (design::adrc), `constexpr`
+ * @tparam Res design::eso's result, `constexpr`
  */
-template<const auto& Res, typename T>
-struct EsoMatrices {
-    static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
-    static constexpr auto filter = [] {
-        if constexpr (requires { design.as_eso(); }) {
-            return design.as_eso();
-        } else {
-            return design;
-        }
-    }(); ///< The observer's half of it
-    static constexpr size_t          N = decltype(filter.Phi)::rows(); ///< The observer's states
-    static constexpr auto            kPhi = filter.Phi;                ///< Φ
-    static constexpr Matrix<N, 1, T> kGamma = filter.Gamma;            ///< Γ
-    static constexpr Matrix<N, 1, T> kL = filter.L;                    ///< L
-};
+template<const auto& Res, typename T, bool Constant>
+struct ESOStore {
+    static constexpr bool constant = Constant; ///< The maps are constants of the type
+    static constexpr bool checked = true;      ///< The design was checked where the Law is declared
 
-/**
- * @brief An ESO's maps on the design's nonzeros, as members: Law<kRes, T>::Tunable's store. The chain of
- *        integrators' zeros are no code and no storage, and set_gains keeps them.
- */
-template<const auto& Res, typename T>
-struct MaskedEso : EsoMatrices<Res, T> {
-    using Matrices = EsoMatrices<Res, T>;     ///< The design's maps
-    static constexpr bool constant = false;   ///< The values are members
-    static constexpr bool checked = true;     ///< The design was checked where the Law is declared
-    using Phi = MaskedOf<Matrices::kPhi>;     ///< Φ
-    using Gamma = MaskedOf<Matrices::kGamma>; ///< Γ
-    using L = MaskedOf<Matrices::kL>;         ///< L
-};
+    static constexpr auto            design = Res.template as<T>();    ///< The design, in the runtime's scalar
+    static constexpr size_t          N = decltype(design.Phi)::rows(); ///< The observer's states
+    static constexpr auto            kPhi = design.Phi;                ///< Φ
+    static constexpr Matrix<N, 1, T> kGamma = design.Gamma;            ///< Γ
+    static constexpr Matrix<N, 1, T> kL = design.L;                    ///< L
 
-/**
- * @brief An ESO's maps on the design's nonzeros, as constants of the type: Law<kRes, T>'s
- *        store. The chain of integrators' zeros are no code, its ones no multiply.
- *
- * @tparam Res design::eso's result, or a design that has one in `.as_eso()` (design::adrc), `constexpr`
- */
-template<const auto& Res, typename T>
-struct ConstantEso : EsoMatrices<Res, T> {
-    using Matrices = EsoMatrices<Res, T>;           ///< The design's maps
-    static constexpr bool constant = true;          ///< The matrices are constants of the type
-    static constexpr bool checked = true;           ///< The design was checked where the Law is declared
-    using Phi = ConstantMasked<Matrices::kPhi>;     ///< Φ
-    using Gamma = ConstantMasked<Matrices::kGamma>; ///< Γ
-    using L = ConstantMasked<Matrices::kL>;         ///< L
+    using Phi = OnDesign<kPhi, Constant>;     ///< Φ
+    using Gamma = OnDesign<kGamma, Constant>; ///< Γ
+    using L = OnDesign<kL, Constant>;         ///< L
 };
 
 } // namespace detail
@@ -383,7 +358,7 @@ struct ConstantEso : EsoMatrices<Res, T> {
  * @tparam NX Plant order: 1 or 2 (ESO dimension NX+1)
  * @tparam T  Scalar type (default: float)
  */
-template<size_t NX, typename T = float, typename Store = detail::HeldEso<NX, T>>
+template<size_t NX, typename T = float, typename Store = detail::HeldESO<NX, T>>
 class ESO {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
 
@@ -426,7 +401,7 @@ public:
     /**
      * @brief From the design result, which carries the sample time.
      *
-     * A failed design, or one whose Ts is not finite and positive, is ill-formed under constant
+     * A failed design, or one whose Ts is not finite and positive or with a map that is not finite in T, is ill-formed under constant
      * evaluation; at run time it leaves the observer invalid (valid() false, state held). On a
      * `constexpr` design's Law<kRes, T>::Tunable the maps hold the design's nonzeros; on its Law
      * they are the type's, and nothing is taken.
@@ -436,24 +411,18 @@ public:
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
-        if constexpr (detail::is_pattern_matrix<typename Store::Phi> && !Store::constant) {
-            if (valid_ && !admits(result)) {
-                valid_ = false;
-                if (damp::is_constant_evaluated()) {
-                    detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a map the Law's store has no place for
-                }
-            }
-            if (valid_) {
+        if constexpr (!Store::constant) {
+            if (valid_ && detail::design_runs(admits(result), design::DesignStatus::invalid_parameter)) { // every map finite, with a place in the store
                 install(result);
+            } else {
+                valid_ = false;
             }
-        } else if constexpr (!Store::constant) {
-            install(result);
         }
     }
 
     /** @brief The same observer, with its state, in another scalar, or off a `constexpr` design's Law<kRes, T> or its ::Tunable onto dense members. */
     template<typename U, typename S>
-        requires(damp::is_same_v<Store, detail::HeldEso<NX, T>>)
+        requires(damp::is_same_v<Store, detail::HeldESO<NX, T>>)
     constexpr ESO(const ESO<NX, U, S>& other)
         : Phi_(detail::dense_of(other.Phi_).template as<T>()),
           Gamma_(detail::dense_of(other.Gamma_).template as<T>()),
@@ -590,53 +559,17 @@ ESO(const design::ESOResult<NX, T>&) -> ESO<NX, T>;
 
 namespace detail {
 
-/** @brief The runtime an ESO design runs as: none for anything else. */
-template<const auto& Res, typename T, typename R = detail::design_t<Res>>
-struct eso_runtime {};
-
-/** @brief design::eso: on dense members, or on the design's nonzeros. */
-template<const auto& Res, typename T, size_t NX, typename U>
-struct eso_runtime<Res, T, design::ESOResult<NX, U>> {
-    using type = ESO<NX, T>;                              ///< On dense members
-    using masked = ESO<NX, T, MaskedEso<Res, T>>;         ///< On the design's nonzeros, as members
-    using on_constants = ESO<NX, T, ConstantEso<Res, T>>; ///< On the design's nonzeros, as constants of the type
+/** @brief An ESO design deploys as ESO, on the nonzeros of its Φ, Γ and L; ::Tunable's set_gains(res) installs a redesign within them. */
+template<size_t NX, typename U>
+struct law_family<design::ESOResult<NX, U>> {
+    template<const auto& Res, typename T>
+    using dense = ESO<NX, T>; ///< On dense members
+    template<const auto& Res, typename T>
+    using tunable = ESO<NX, T, ESOStore<Res, T, false>>; ///< On the design's nonzeros, as members
+    template<const auto& Res, typename T>
+    using constant = ESO<NX, T, ESOStore<Res, T, true>>; ///< On the design's nonzeros, as constants of the type
 };
-
-/** @brief An ESO design. */
-template<const auto& Res, typename T>
-concept eso_design = requires { typename eso_runtime<Res, T>::type; };
 
 } // namespace detail
-
-/**
- * @brief Law<kRes, T> of a design::eso made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
- *
- * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires detail::eso_design<Res, T>
-struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::eso_runtime<Res, T>::type> {};
-
-/**
- * @brief Law<kRes, T> of a `constexpr` design::eso: the ESO on the nonzeros of the design's Φ, Γ
- *        and L, as constants of the type
- *
- * The chain of integrators' zeros are no code and no storage, and its ones no multiply.
- * `Law<kRes, T>::Tunable` holds the same nonzeros as members, which set_gains replaces within that
- * structure; `Law<kRes, T>::Dense` is the ESO on dense members. A failed or continuous design does
- * not compile wherever the Law is declared, and nothing is assigned to it.
- */
-template<const auto& Res, typename T>
-    requires(detail::eso_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::eso_runtime<Res, T>::on_constants> {
-    using Tunable = detail::TunableLaw<Res, typename detail::eso_runtime<Res, T>::masked>; ///< The same structure, its values members: set_gains and set_limits within it
-    using Dense = detail::eso_runtime<Res, T>::type;                                       ///< The ESO on dense members: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
-
-    using detail::ConstantLaw<Res, typename detail::eso_runtime<Res, T>::on_constants>::operator=;
-};
 
 } // namespace damp

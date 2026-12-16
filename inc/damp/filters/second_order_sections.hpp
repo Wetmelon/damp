@@ -1,0 +1,401 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file second_order_sections.hpp
+ * @brief Factors a transfer function or a ZPK in z into second-order sections for BiquadCascade:
+ *        design::second_order_sections
+ */
+
+#include "damp/backend.hpp"
+#include "damp/design/status.hpp"
+#include "damp/filters/biquad.hpp" // IWYU pragma: export
+#include "damp/math/complex.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix_traits.hpp" // eps
+#include "damp/systems/transfer_function.hpp"
+#include "damp/systems/zpk.hpp"
+
+namespace damp {
+namespace design {
+
+namespace detail {
+
+/** @brief One section's roots: none, one real root, or a pair (complex conjugate, or two reals). */
+template<typename T>
+struct SectionRoots {
+    damp::array<damp::complex<T>, 2> r{};  ///< The roots, r[0 .. n)
+    size_t                           n{0}; ///< 0, 1 or 2
+};
+
+/** @brief Up to M finite roots of a polynomial and its first nonzero coefficient. */
+template<size_t M, typename T>
+struct FiniteRoots {
+    damp::array<damp::complex<T>, M> roots{};       ///< roots[0 .. count)
+    size_t                           count{0};      ///< The degree once the leading zeros are dropped
+    T                                lead{0};       ///< First nonzero coefficient; 0 for the zero polynomial
+    bool                             success{true}; ///< The eigenvalue solve converged
+};
+
+/**
+ * @brief Roots of @p c (highest power first), its leading exact zeros dropped: in z they are roots
+ *        at infinity, which a section realizes as a delay.
+ */
+template<size_t N, typename T>
+    requires(N >= 1)
+[[nodiscard]] constexpr FiniteRoots<N - 1, T> finite_roots(const damp::array<T, N>& c) {
+    FiniteRoots<N - 1, T> out{};
+    if (c[0] != T{0}) {
+        const auto r = poly_roots(c);
+        out.roots = r.roots;
+        out.count = N - 1;
+        out.lead = c[0];
+        out.success = r.success;
+    } else if constexpr (N > 1) {
+        damp::array<T, N - 1> tail{};
+        for (size_t i = 0; i + 1 < N; ++i) {
+            tail[i] = c[i + 1];
+        }
+        const auto inner = finite_roots(tail);
+        for (size_t i = 0; i < inner.count; ++i) {
+            out.roots[i] = inner.roots[i];
+        }
+        out.count = inner.count;
+        out.lead = inner.lead;
+        out.success = inner.success;
+    }
+    return out;
+}
+
+/** @brief Roots grouped into sections' worth: conjugate pairs, then reals two by two. */
+template<size_t M, typename T>
+struct RootGroups {
+    damp::array<SectionRoots<T>, M> g{};           ///< g[0 .. count)
+    size_t                          count{0};      ///< Number of groups
+    bool                            success{true}; ///< Every complex root found its conjugate
+};
+
+/**
+ * @brief Group @p n roots as zp2sos does: each complex root with its conjugate, and the real roots
+ *        two by two, each with the one closest to it in absolute value.
+ *
+ * A root is real when |Im r| ≤ 100·ε·|r| (MATLAB®'s cplxpair tolerance). An odd real root is
+ * left alone, the smallest in absolute value.
+ */
+template<size_t M, typename T>
+[[nodiscard]] constexpr RootGroups<M, T> group_roots(const damp::array<damp::complex<T>, M>& r, size_t n) {
+    RootGroups<M, T>     out{};
+    damp::array<bool, M> used{};
+    damp::array<T, M>    reals{};
+    size_t               nr = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (damp::abs(r[i].imag()) <= T{100} * eps<T>() * damp::abs(r[i])) {
+            reals[nr++] = r[i].real();
+            used[i] = true;
+        }
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (used[i] || r[i].imag() < T{0}) {
+            continue;
+        }
+        size_t best = M;
+        T      best_d{0};
+        for (size_t j = 0; j < n; ++j) {
+            if (used[j] || !(r[j].imag() < T{0})) {
+                continue;
+            }
+            const T d = damp::abs(r[j] - damp::conj(r[i]));
+            if (best == M || d < best_d) {
+                best = j;
+                best_d = d;
+            }
+        }
+        if (best == M) {
+            out.success = false;
+            return out;
+        }
+        used[i] = true;
+        used[best] = true;
+        const T re = (r[i].real() + r[best].real()) / T{2};
+        const T im = (r[i].imag() - r[best].imag()) / T{2};
+        out.g[out.count++] = SectionRoots<T>{{damp::complex<T>{re, im}, damp::complex<T>{re, -im}}, 2};
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (!used[i]) {
+            out.success = false;
+            return out;
+        }
+    }
+    if constexpr (M >= 2) {               // one root has nothing to sort or pair
+        for (size_t i = 1; i < nr; ++i) { // by |r|, largest first
+            const T v = reals[i];
+            size_t  j = i;
+            while (j > 0 && damp::abs(reals[j - 1]) < damp::abs(v)) {
+                reals[j] = reals[j - 1];
+                --j;
+            }
+            reals[j] = v;
+        }
+        for (size_t i = 0; i + 1 < nr; i += 2) {
+            out.g[out.count++] = SectionRoots<T>{{damp::complex<T>{reals[i], T{0}}, damp::complex<T>{reals[i + 1], T{0}}}, 2};
+        }
+    }
+    if (nr % 2 == 1) {
+        out.g[out.count++] = SectionRoots<T>{{damp::complex<T>{reals[nr - 1], T{0}}, damp::complex<T>{}}, 1};
+    }
+    return out;
+}
+
+/** @brief Distance of a group's roots from the unit circle: min |1 − |r||. */
+template<typename T>
+[[nodiscard]] constexpr T circle_distance(const SectionRoots<T>& s) {
+    T d = damp::abs(T{1} - damp::abs(s.r[0]));
+    if (s.n == 2) {
+        const T d1 = damp::abs(T{1} - damp::abs(s.r[1]));
+        d = (d1 < d) ? d1 : d;
+    }
+    return d;
+}
+
+/** @brief Closest distance between a root of @p a and a root of @p b. */
+template<typename T>
+[[nodiscard]] constexpr T group_distance(const SectionRoots<T>& a, const SectionRoots<T>& b) {
+    T    d{0};
+    bool first = true;
+    for (size_t i = 0; i < a.n; ++i) {
+        for (size_t j = 0; j < b.n; ++j) {
+            const T dij = damp::abs(a.r[i] - b.r[j]);
+            if (first || dij < d) {
+                d = dij;
+                first = false;
+            }
+        }
+    }
+    return d;
+}
+
+/** @brief The monic polynomial in z of a group's roots, highest power first: {1, c₁, c₂}. */
+template<typename T>
+[[nodiscard]] constexpr damp::array<T, 3> monic(const SectionRoots<T>& s) {
+    damp::array<T, 3> c{T{1}, T{0}, T{0}};
+    if (s.n == 1) {
+        c[1] = -s.r[0].real();
+    } else if (s.n == 2) {
+        c[1] = -(s.r[0] + s.r[1]).real();
+        c[2] = (s.r[0] * s.r[1]).real();
+    }
+    return c;
+}
+
+/**
+ * @brief The section Π(z − qᵢ)/Π(z − pⱼ) in z⁻¹: a section with fewer zeros than poles carries the
+ *        difference as a delay, b = {0, …}.
+ */
+template<typename T>
+[[nodiscard]] constexpr BiquadResult<T> section_of(const SectionRoots<T>& poles, const SectionRoots<T>& zeros, T Ts) {
+    const auto        a = monic(poles);
+    const auto        q = monic(zeros);
+    damp::array<T, 3> b{};
+    const size_t      shift = poles.n - zeros.n;
+    for (size_t i = 0; i <= zeros.n; ++i) {
+        b[i + shift] = q[i];
+    }
+    return BiquadResult<T>{.b0 = b[0], .b1 = b[1], .b2 = b[2], .a1 = a[1], .a2 = a[2], .Ts = Ts};
+}
+
+/**
+ * @brief Pair zeros with poles and order the sections as zp2sos does by default ('up', scale 'none').
+ *
+ * The poles closest to the unit circle take the zeros closest to them first; the sections run
+ * from the poles farthest from the unit circle to the closest, and the gain is in the first.
+ */
+template<size_t NS, size_t MZ, size_t MP, typename T>
+[[nodiscard]] constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
+    const damp::array<damp::complex<T>, MZ>& zeros,
+    size_t                                   nz,
+    const damp::array<damp::complex<T>, MP>& poles,
+    size_t                                   np,
+    T                                        gain,
+    T                                        Ts
+) {
+    using Result = SecondOrderSectionsResult<NS, T>;
+    if (nz > np || !damp::isfinite(gain)) { // more zeros than poles: not causal in z
+        return refused<Result>(DesignStatus::invalid_parameter);
+    }
+    const auto zg = group_roots(zeros, nz);
+    const auto pg = group_roots(poles, np);
+    if (!zg.success || !pg.success) {
+        return refused<Result>(DesignStatus::not_converged);
+    }
+
+    const size_t n_zg = (zg.count < MZ) ? zg.count : MZ;
+    const size_t n_pg = (pg.count < MP) ? pg.count : MP;
+
+    damp::array<size_t, MP> order{}; // pole groups, closest to the unit circle first
+    if constexpr (MP > 1) {          // one group has nothing to sort
+        for (size_t i = 0; i < n_pg; ++i) {
+            size_t j = i;
+            while (j > 0 && circle_distance(pg.g[i]) < circle_distance(pg.g[order[j - 1]])) {
+                order[j] = order[j - 1];
+                --j;
+            }
+            order[j] = i;
+        }
+    }
+
+    size_t z_pairs = 0; // zero pairs and pole pairs not yet placed: a zero pair needs a pole pair
+    size_t p_pairs = 0;
+    for (size_t i = 0; i < n_zg; ++i) {
+        if (zg.g[i].n == 2) {
+            ++z_pairs;
+        }
+    }
+    for (size_t i = 0; i < n_pg; ++i) {
+        if (pg.g[i].n == 2) {
+            ++p_pairs;
+        }
+    }
+
+    Result                out{.Ts = Ts};
+    damp::array<bool, MZ> taken{};
+    for (size_t k = 0; k < n_pg; ++k) {
+        const auto& p = pg.g[order[k]];
+        const bool  needs_pair = (p.n == 2) && (z_pairs > 0) && (z_pairs >= p_pairs);
+        size_t      best = MZ;
+        T           best_d{0};
+        for (size_t j = 0; j < n_zg; ++j) {
+            const auto& q = zg.g[j];
+            if (taken[j] || q.n > p.n || (needs_pair && q.n != 2)) {
+                continue;
+            }
+            const T d = group_distance(q, p);
+            if (best == MZ || d < best_d) {
+                best = j;
+                best_d = d;
+            }
+        }
+        SectionRoots<T> q{};
+        if (best != MZ) {
+            taken[best] = true;
+            q = zg.g[best];
+            z_pairs -= (q.n == 2) ? 1 : 0;
+        }
+        p_pairs -= (p.n == 2) ? 1 : 0;
+        out.sections[n_pg - 1 - k] = section_of(p, q, Ts);
+    }
+    for (size_t j = 0; j < n_zg; ++j) {
+        if (!taken[j]) {
+            return refused<Result>(DesignStatus::invalid_parameter);
+        }
+    }
+    for (size_t k = n_pg; k < NS; ++k) {
+        out.sections[k] = BiquadResult<T>{.b0 = T{1}, .Ts = Ts};
+    }
+    out.sections[0].b0 *= gain;
+    out.sections[0].b1 *= gain;
+    out.sections[0].b2 *= gain;
+    return set_status(out, DesignStatus::ok);
+}
+
+} // namespace detail
+
+/**
+ * @brief Factor a discrete transfer function in z into second-order sections, for BiquadCascade
+ *
+ * A single direct form of order N ≳ 3 loses accuracy as its poles crowd near z = 1: the
+ * coefficients' rounding moves the poles by much more than the rounding itself. The same filter
+ * as a cascade of second-order sections keeps each pole pair in its own two coefficients.
+ *
+ * Pairing and order follow MATLAB®'s zp2sos defaults: the poles closest to the unit circle take
+ * the zeros closest to them, the sections run from the poles farthest from the unit circle to the
+ * closest ('up'), and the gain is in the first section (scale 'none').
+ *
+ * @p tf is in z, highest power first and aligned on the constant term, as TransferFunction
+ * stores it. A numerator of lower degree than the denominator is a delay, kept: the sections
+ * without zeros carry it (b = {0, 0, 1} for two poles, none of them zeros). Leading exact zeros
+ * lower a polynomial's degree.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto delay = fractional_delay<5>(4.6e-3, kTs);            // Thiran, 4.6 samples
+ * constexpr auto sos   = design::second_order_sections(*delay, kTs);  // 3 sections
+ * static constinit BiquadCascade<3, float> line{sos};
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s tf2sos (matlab::tf2sos takes MATLAB®'s z⁻¹ vectors).
+ * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer, 3rd ed., 2010), §6.3.2 (cascade form)
+ *
+ * @param tf Transfer function in z, order Nden − 1 ≥ 1, no more numerator than denominator coefficients
+ * @param Ts [s] The sample time @p tf is at, finite and positive
+ * @return Nden / 2 sections; invalid_sample_time for a Ts that is not finite and positive; invalid_parameter if a coefficient is not finite, the denominator is
+ *         zero, or its leading zeros leave it of lower degree than the numerator (not causal);
+ *         not_converged if a root solve fails
+ */
+template<size_t Nnum, size_t Nden, typename T>
+    requires(Nnum >= 1 && Nnum <= Nden && Nden >= 2)
+[[nodiscard]] constexpr SecondOrderSectionsResult<Nden / 2, T> second_order_sections(const TransferFunction<Nnum, Nden, T>& tf, damp::type_identity_t<T> Ts) {
+    constexpr size_t NS = Nden / 2;
+    using Result = SecondOrderSectionsResult<NS, T>;
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<Result>(DesignStatus::invalid_sample_time);
+    }
+    for (size_t i = 0; i < Nnum; ++i) {
+        if (!damp::isfinite(tf.num[i])) {
+            return detail::refused<Result>(DesignStatus::invalid_parameter);
+        }
+    }
+    for (size_t i = 0; i < Nden; ++i) {
+        if (!damp::isfinite(tf.den[i])) {
+            return detail::refused<Result>(DesignStatus::invalid_parameter);
+        }
+    }
+    const auto zr = detail::finite_roots(tf.num);
+    const auto pr = detail::finite_roots(tf.den);
+    if (pr.lead == T{0}) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    }
+    if (!zr.success || !pr.success) {
+        return detail::refused<Result>(DesignStatus::not_converged);
+    }
+    return detail::sections_from_roots<NS>(zr.roots, zr.count, pr.roots, pr.count, zr.lead / pr.lead, Ts);
+}
+
+/**
+ * @brief Second-order sections of a discrete ZPK, H(z) = k·Π(z − zᵢ)/Π(z − pⱼ), for BiquadCascade
+ *
+ * As the transfer-function form: fewer zeros than poles is a delay, kept in the sections.
+ *
+ * @note Compare with MATLAB®'s zp2sos(z, p, k).
+ *
+ * @param sys Zeros, poles (at least one, and no fewer than zeros) and gain in z
+ * @param Ts [s] The sample time @p sys is at, finite and positive
+ * @return (Np + 1) / 2 sections; invalid_sample_time for a Ts that is not finite and positive; invalid_parameter if a root or the gain is not finite;
+ *         not_converged if a complex root has no conjugate
+ */
+template<size_t Nz, size_t Np, typename T>
+    requires(Nz <= Np && Np >= 1)
+[[nodiscard]] constexpr SecondOrderSectionsResult<(Np + 1) / 2, T> second_order_sections(const ZPK<Nz, Np, T>& sys, damp::type_identity_t<T> Ts) {
+    constexpr size_t NS = (Np + 1) / 2;
+    using Result = SecondOrderSectionsResult<NS, T>;
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<Result>(DesignStatus::invalid_sample_time);
+    }
+    for (size_t i = 0; i < Nz; ++i) {
+        if (!damp::isfinite(sys.zeros[i].real()) || !damp::isfinite(sys.zeros[i].imag())) {
+            return detail::refused<Result>(DesignStatus::invalid_parameter);
+        }
+    }
+    for (size_t j = 0; j < Np; ++j) {
+        if (!damp::isfinite(sys.poles[j].real()) || !damp::isfinite(sys.poles[j].imag())) {
+            return detail::refused<Result>(DesignStatus::invalid_parameter);
+        }
+    }
+    return detail::sections_from_roots<NS>(sys.zeros, Nz, sys.poles, Np, sys.gain, Ts);
+}
+
+} // namespace design
+} // namespace damp

@@ -30,7 +30,7 @@ TEST_SUITE("moving_average") {
         MovingAverage<32, double> ma(8);
         double                    y = 0.0;
         for (int k = 0; k < 50; ++k) {
-            y = ma(5.0);
+            y = ma.step(5.0);
         }
         CHECK(y == doctest::Approx(5.0)); // constant in -> constant out
     }
@@ -54,7 +54,7 @@ TEST_SUITE("moving_average") {
         MovingAverage<32, double> ma(N);
         double                    worst = 0.0;
         for (size_t k = 0; k < 200; ++k) {
-            const double y = ma(bus(k));
+            const double y = ma.step(bus(k));
             if (k >= N) { // past warm-up: ripple fully averaged out
                 worst = std::max(worst, std::abs(y - dc));
             }
@@ -65,10 +65,10 @@ TEST_SUITE("moving_average") {
     TEST_CASE("acts as a boxcar smoother (mean of the window)") {
         MovingAverage<8, double> ma(4);
         // Push 1,2,3,4 -> average of last 4 = 2.5.
-        ma(1.0);
-        ma(2.0);
-        ma(3.0);
-        const double y = ma(4.0);
+        ma.step(1.0);
+        ma.step(2.0);
+        ma.step(3.0);
+        const double y = ma.step(4.0);
         CHECK(y == doctest::Approx((1.0 + 2.0 + 3.0 + 4.0) / 4.0));
     }
 
@@ -80,10 +80,10 @@ TEST_SUITE("moving_average") {
         CHECK(ma.window() == 16);
 
         ma.set_window(4);
-        ma(10.0);
+        ma.step(10.0);
         ma.reset();
         // After reset the window is empty: first sample averages against zeros.
-        CHECK(ma(8.0) == doctest::Approx(8.0 / 4.0));
+        CHECK(ma.step(8.0) == doctest::Approx(8.0 / 4.0));
     }
 
     TEST_CASE("MovingAverage is constexpr-evaluable") {
@@ -91,7 +91,7 @@ TEST_SUITE("moving_average") {
             MovingAverage<16, double> ma(4);
             double                    out = 0.0;
             for (int k = 0; k < 20; ++k) {
-                out = ma(3.0);
+                out = ma.step(3.0);
             }
             return out;
         }();

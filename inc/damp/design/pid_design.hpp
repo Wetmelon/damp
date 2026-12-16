@@ -46,8 +46,10 @@
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/anti_windup.hpp"     // IWYU pragma: export
 #include "damp/design/detail/pid_rules.hpp"
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/math/complex.hpp"
@@ -177,7 +179,8 @@ struct AMIGO {
  *
  * On a continuous StateSpace or TransferFunction the law is fitted to the plant's response at
  * .wc, the filter of a DerivativeFilter inside the fit, and the closed loop certified (every pole
- * in the open left half plane, else not_stabilizable). With SetpointWeights other than 1 the
+ * in the open left half plane, else not_stabilizable). On a discrete plant the fit and the certificate
+ * are on the sampled law itself, so .wc and the margin are the sampled loop's. With SetpointWeights other than 1 the
  * crossover is raised so the reference response keeps the 1-DOF design's bandwidth. A PID has
  * Tᵢ = 4T_d. On a relay test's Ultimate the crossover is the ultimate frequency, so .wc stays 0
  * (another is refused with invalid_parameter): the design moves the measured point onto the unit
@@ -364,6 +367,7 @@ struct pid_model {
     static constexpr bool   plant = false;    ///< A continuous StateSpace or TransferFunction
     static constexpr size_t order = 0;        ///< A plant's order (its states, its denominator's degree)
     static constexpr bool   all_pole = false; ///< A plant whose form has no zero (a StateSpace's is checked at run time)
+    static constexpr bool   sampled = false;  ///< A discrete plant (SampledPlant)
 };
 
 /** @brief An FOPDT. */
@@ -386,6 +390,18 @@ struct pid_model<StateSpace<NX, 1, 1, U, NW, NV>> : pid_model<void> {
     static constexpr bool   all_pole = true; ///< Checked at run time (all_pole_tf)
 };
 
+/** @brief A discrete plant, whose period is the law's: the model of design::pid's form without Ts. */
+template<size_t NX, typename T, size_t NW, size_t NV>
+struct SampledPlant {
+    const StateSpace<NX, 1, 1, T, NW, NV>& sys; ///< The plant
+};
+
+/** @brief A discrete plant of NX states. */
+template<size_t NX, typename U, size_t NW, size_t NV>
+struct pid_model<SampledPlant<NX, U, NW, NV>> : pid_model<StateSpace<NX, 1, 1, U, NW, NV>> {
+    static constexpr bool sampled = true; ///< A discrete plant
+};
+
 /** @brief A TransferFunction of denominator degree ND − 1, all-pole when its numerator is a constant. */
 template<size_t NN, size_t ND, typename U>
 struct pid_model<TransferFunction<NN, ND, U>> : pid_model<void> {
@@ -398,7 +414,13 @@ struct pid_model<TransferFunction<NN, ND, U>> : pid_model<void> {
 template<typename Rule, typename Model>
 consteval bool pid_rule_fits() {
     using M = pid_model<Model>;
-    if constexpr (is_simc<Rule>) {
+    if constexpr (M::sampled && !is_loop_shape<Rule> && !is_poles<Rule>) {
+        static_assert(
+            !damp::is_same_v<Rule, Rule>,
+            "Without Ts the plant is discrete, and a PID on it is tuned by LoopShape{...} or, with one state, Poles{...}: pid(plant, rule, opts...). The other rules take a continuous model and Ts."
+        );
+        return false;
+    } else if constexpr (is_simc<Rule>) {
         static_assert(M::fopdt, "SIMC tunes an FOPDT model: pid(FOPDT{.K = ..., .L = ..., .tau = ...}, Ts, SIMC{.tau_c = ...}).");
         return M::fopdt;
     } else if constexpr (damp::is_same_v<Rule, AMIGO>) {
@@ -406,7 +428,7 @@ consteval bool pid_rule_fits() {
         return M::fopdt || M::ultimate;
     } else if constexpr (is_loop_shape<Rule>) {
         constexpr bool ok = (M::plant && M::order >= 1) || M::ultimate;
-        static_assert(ok, "LoopShape fits the frequency response of a continuous StateSpace or TransferFunction with a pole, or a relay test's Ultimate{.Ku, .Tu}.");
+        static_assert(ok, "LoopShape fits the frequency response of a StateSpace or TransferFunction with a pole, or a relay test's Ultimate{.Ku, .Tu}.");
         return ok;
     } else if constexpr (is_pole_placement<Rule>) {
         constexpr bool ok = M::plant && M::all_pole && (M::order == 1 || M::order == 2);
@@ -538,6 +560,22 @@ template<typename T, size_t NW, size_t NV, size_t N, typename U>
     return tune(all_pole.tf, rule, Ts, o);
 }
 
+/** @brief LoopShape on a discrete plant: the sampled law's fit. */
+template<size_t NX, typename T, size_t NW, size_t NV, typename U>
+[[nodiscard]] constexpr PIDTuning<T> tune(const SampledPlant<NX, T, NW, NV>& plant, const LoopShape<U>& rule, T /*Ts*/, const PIDOptions<T>& o) {
+    return loop_shape_sampled(plant.sys, loop_spec_of(rule, o));
+}
+
+/** @brief Poles on a discrete plant of one state, G(z) = CB/(z − A). */
+template<typename T, size_t NW, size_t NV, size_t N, typename U>
+[[nodiscard]] constexpr PIDTuning<T> tune(const SampledPlant<1, T, NW, NV>& plant, const Poles<N, U>& rule, T Ts, const PIDOptions<T>& /*o*/) {
+    const T b = plant.sys.C(0, 0) * plant.sys.B(0, 0);
+    if (plant.sys.D(0, 0) != T{0} || !valid_static_gain(b)) {
+        return pid_invalid<T>(); // as on a continuous plant: a feedthrough, or no path from u to y
+    }
+    return place_sampled(T{1} - plant.sys.A(0, 0), b, pole_list<T>(rule.poles), Ts);
+}
+
 /**
  * @brief A rule's gains deployed at @p Ts with the options `o`: the filter and weights they give,
  *        their tracking time and limits; the rule's status when it failed
@@ -593,6 +631,24 @@ template<typename T, typename Model, typename Rule, typename... Opts>
         return PIDResult<T>{}; // the message says which: nothing further
     } else {
         return pid_with(Ts, [&](const PIDOptions<T>& o) { return tune(model, rule, Ts, o); }, opts...);
+    }
+}
+
+
+/** @brief design::pid on a plant: one input and one output, its model not refused (model_status), then @p design on its StateSpace. */
+template<PlantModel P, typename Design>
+[[nodiscard]] constexpr PIDResult<plant_scalar_t<P>> pid_on_plant(const P& plant, const Design& design) {
+    constexpr bool kSiso = plant_inputs<P> == 1 && plant_outputs<P> == 1;
+    static_assert(kSiso, "A PID has one input and one output: a StateSpace<NX, 1, 1>, or a closed loop with one reference driven and one output measured (DrivenReferences{i}, MeasuredOutputs{j}).");
+    if constexpr (!kSiso) {
+        static_cast<void>(plant);
+        static_cast<void>(design);
+        return {};
+    } else {
+        if (const DesignStatus st = model_status(plant); st != DesignStatus::ok) {
+            return refused<PIDResult<plant_scalar_t<P>>>(st);
+        }
+        return design(plant_of(plant));
     }
 }
 
@@ -737,7 +793,7 @@ template<typename T, typename Rule, typename... Opts>
  * constexpr auto kZ = design::pid(plant, kTs, design::Poles{-200.0, -200.0});                     // one state, exact at Ts
  * @endcode
  *
- * @param plant The continuous plant, one input and one output.
+ * @param plant The continuous plant, one input and one output: a StateSpace or a linearization. A PID holds no operating point: its integral finds the point's input.
  * @param Ts The law's sample period [s], finite and positive.
  * @param rule The rule: LoopShape, PolePlacement or Poles.
  * @param opts The options, in any order, at most one of each kind.
@@ -745,6 +801,8 @@ template<typename T, typename Rule, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: a discrete plant.
+ * - `not_at_rest` and `output_offset`: a linearization at a point its model does not rest at, or about
+ *   no point with an output that is not 0 there.
  * - `invalid_parameter`: under PolePlacement or Poles, a plant with a finite zero, with D ≠ 0 or
  *   with no path from u to y. Also a rule's number outside its domain, such as a LoopShape ωc ≤ 0
  *   or phase margin outside (0°, 180°), a PolePlacement ω or ζ ≤ 0, or a Poles pole with
@@ -754,14 +812,16 @@ template<typename T, typename Rule, typename... Opts>
  * - `not_placeable`: LoopShape cannot realize the crossover with gains of one sign, or
  *   PolePlacement needs Kp ≤ 0, K_d < 0 or T_f ≤ 0 (the plant is already faster or more damped
  *   than the poles asked for).
- * - `not_stabilizable`: the loop LoopShape fits is not stable.
+ * - `not_stabilizable`: the loop LoopShape fits is not stable on the modes the plant's output shows,
+ *   or a mode it does not show grows. One that only integrates, such as the angle behind a speed
+ *   reading, is not refused: the law does not move it.
  *
  * @par Algorithm
  * LoopShape chooses C(jωc) so that |C·P| = 1 and arg(C·P) = −180° + PM, with the derivative's
  * filter inside the fit; a PID has Tᵢ = 4T_d. With setpoint weights other than 1 it raises the
  * crossover so that the reference response keeps the −3 dB bandwidth of the 1-DOF design. The
  * gains share one sign, the plant's low-frequency gain's tried first, and every pole of the closed
- * loop 1 + C·P is certified in the open left half plane (Routh–Hurwitz). PolePlacement matches the
+ * loop 1 + C·P that the output shows is certified in the open left half plane (Routh–Hurwitz). PolePlacement matches the
  * closed loop to the pair s² + 2ζω s + ω²: a PI on a first-order plant, and on a second-order plant
  * a PD or PID with its derivative filter's pole at −10ω and the integrator's at −ωᵢ. Keep ω about
  * a tenth of the sample rate or below for the continuous placement to hold at Ts. Poles maps the
@@ -773,19 +833,56 @@ template<typename T, typename Rule, typename... Opts>
  *      (Åström & Hägglund, 1984), Automatica 20(5)
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), PD on 1/s²
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Rule, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T>
-pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    static_assert(NU == 1 && NY == 1, "A PID has one input and one output: a StateSpace<NX, 1, 1>.");
-    if constexpr (NU != 1 || NY != 1) {
-        static_cast<void>(plant);
-        static_cast<void>(Ts);
-        static_cast<void>(rule);
-        (static_cast<void>(opts), ...);
-        return PIDResult<T>{};
-    } else {
-        return detail::pid_of(plant, Ts, rule, opts...);
-    }
+template<PlantModel P, typename Rule, typename... Opts>
+[[nodiscard]] constexpr PIDResult<detail::plant_scalar_t<P>>
+pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Rule& rule, const Opts&... opts) {
+    return detail::pid_on_plant(plant, [&](const auto& sys) { return detail::pid_of(sys, Ts, rule, opts...); });
+}
+
+/**
+ * @brief Tunes a PID by LoopShape or Poles on a discrete plant, deployed at the plant's period.
+ *
+ * The plant of an outer loop is one: the closed inner loop of design::close_loop, at the outer loop's
+ * period. The design is on the runtime's own sampled law, its backward-Euler integral and
+ * backward-difference derivative, so LoopShape's crossover and phase margin are the sampled loop's,
+ * its delay of the hold included, and the closed loop is certified at that period. Poles are s-plane
+ * poles, as with Ts, placed on a plant of one state. SIMC, AMIGO and PolePlacement take a continuous
+ * model and do not compile here.
+ *
+ * @code
+ * constexpr auto kInner = design::close_loop(motor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+ * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * @endcode
+ *
+ * @param plant The discrete plant, one input and one output: a StateSpace with its Ts, or a ClosedLoopModel.
+ * @param rule The rule: LoopShape or Poles.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref PIDResult with the gains, the limits the law starts with and the plant's Ts.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a continuous plant, which takes a Ts.
+ * - `bad_weights`: an entry of the plant is not finite.
+ * - `invalid_parameter`: a LoopShape ωc at or above the Nyquist frequency π/Ts.
+ * - `not_stabilizable`: the loop LoopShape fits is not stable on the modes the plant's output shows,
+ *   or a mode it does not show grows. One that only integrates is not refused, such as a motor's
+ *   angle behind a closed current loop whose outer law reads the speed.
+ *
+ * @par Algorithm
+ * LoopShape's fit with the law at z = e^{jωTs}: the integral is Ts/(1 − z⁻¹) and the derivative
+ * (1 − z⁻¹)/(Ts + T_f(1 − z⁻¹)), and a PID keeps Tᵢ = 4T_d. Every eigenvalue of the closed loop
+ * that the output shows is checked to be inside the unit circle. A reading is taken before the tick's command, so a
+ * feedthrough D acts on the command before it.
+ */
+template<PlantModel P, typename Rule, typename... Opts>
+    requires(!damp::is_arithmetic_v<Rule>)
+[[nodiscard]] constexpr PIDResult<detail::plant_scalar_t<P>> pid(const P& plant, const Rule& rule, const Opts&... opts) {
+    return detail::pid_on_plant(plant, [&](const auto& sys) {
+        using Result = PIDResult<detail::plant_scalar_t<P>>;
+        if (const DesignStatus st = detail::plant_status(sys, sys.Ts, detail::Domain::plant); st != DesignStatus::ok) {
+            return detail::refused<Result>(st);
+        }
+        return Result{detail::pid_of(detail::SampledPlant{sys}, sys.Ts, rule, opts...)};
+    });
 }
 
 /**
@@ -804,7 +901,7 @@ pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts,
  *                                       design::PolePlacement{.omega = 8.0, .omega_i = 1.0});
  * @endcode
  *
- * @param plant The continuous plant num(s)/den(s).
+ * @param tf The continuous plant num(s)/den(s).
  * @param Ts The law's sample period [s], finite and positive.
  * @param rule The rule: LoopShape, PolePlacement or Poles.
  * @param opts The options, in any order, at most one of each kind.
@@ -814,8 +911,8 @@ pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts,
  * - `invalid_parameter`: a transfer function whose leading denominator coefficient is 0.
  */
 template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T> pid(const TransferFunction<NN, ND, T>& plant, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_of(plant, Ts, rule, opts...);
+[[nodiscard]] constexpr PIDResult<T> pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    return detail::pid_of(tf, Ts, rule, opts...);
 }
 
 /**

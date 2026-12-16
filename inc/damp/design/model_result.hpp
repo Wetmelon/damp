@@ -9,7 +9,7 @@
  * @file model_result.hpp
  * @brief Results of designs whose product is a model: a transfer function or a state-space system
  *
- * Filter prototypes (design::lowpass_1st(fc), design::butterworth_lowpass, …) and model
+ * Filter prototypes (design::lowpass_1st(design::CutoffSpec{.cutoff = fc}), design::lowpass<3>(…), …) and model
  * builders such as design::sogi return the model with the same success / status pair the
  * gain designs carry, so an invalid input is refused instead of returning a placeholder model.
  */

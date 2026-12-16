@@ -27,11 +27,13 @@
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/controllers/steady_state_target.hpp"
 #include "damp/design/detail/config.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
@@ -188,7 +190,7 @@ TEST_SUITE("Design options by type") {
         static_assert(TargetSet::known<Noise, design::InputDisturbance<>> && TargetSet::unique<Noise, design::InputDisturbance<>>); // the target takes the noise and ignores it
         static_assert(!TargetSet::unique<Noise, Noise>);
         static_assert(TargetSet::unique<Noise, design::ObserverPoles<2>> && !TargetSet::apart<Noise, design::ObserverPoles<2>>); // one filter, as the law's
-        static_assert(TargetSet::apart<Noise, design::InputDisturbance<>, design::InputDelay<>> && !TargetSet::apart<design::IntegralAction<double>, design::InputDisturbance<>>);
+        static_assert(TargetSet::apart<Noise, design::InputDisturbance<>, design::InputDelay<>> && TargetSet::apart<design::IntegralAction<double>, design::InputDisturbance<>>);
         //! The sampled target and kalman take the delay and the disturbance among their options, as every sampled design does.
         static_assert(TargetSet::known<design::InputDelay<>, design::InputDisturbance<>> && !TargetSet::unique<design::InputDelay<>, design::InputDelay<2>>);
         static_assert(design::detail::check_filter_options<design::InputDisturbance<>, design::InputDelay<>>()); // its noise is the argument after the plant, not an option (a static_assert with one)
@@ -344,7 +346,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         CHECK(gap(filt.M, old.observer.M) < 1e-12);
         CHECK(gap(filt.sys.A, old.observer.sys.A) == 0.0);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
-        CHECK(gap(tg.target_r, old.target.target_r) < 1e-12);
+        CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
     }
 
     TEST_CASE("on a delayed plant: the composed design's filter and target, the undelayed steady state with the delay state at the input") {
@@ -364,10 +366,10 @@ TEST_SUITE("design::kalman with a disturbance model") {
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<4, 1, 1, double, 3, 1, 1>>); // [x; v(k−1); d]
         CHECK(gap(filt.M, old.observer.M) < 1e-12);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
-        CHECK(gap(tg.target_r, old.target.target_r) < 1e-12);
-        CHECK(std::abs(filt.M(2, 0)) < 1e-12 * filt.M.norm());                 // a command already sent: no gain on the delay state
-        CHECK(gap(tg.target_r, Matrix{{1.0}, {0.0}, {4.0}, {4.0}}) < 1e-12);   // [x_t; v_t; u_t] per unit r
-        CHECK(gap(tg.target_d, Matrix{{0.0}, {0.0}, {-1.0}, {-1.0}}) < 1e-12); // u_t = −d, and the delay state holds it
+        CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
+        CHECK(std::abs(filt.M(2, 0)) < 1e-12 * filt.M.norm());                   // a command already sent: no gain on the delay state
+        CHECK(gap(tg.target_y_ref, Matrix{{1.0}, {0.0}, {4.0}, {4.0}}) < 1e-12); // [x_t; v_t; u_t] per unit r
+        CHECK(gap(tg.target_d, Matrix{{0.0}, {0.0}, {-1.0}, {-1.0}}) < 1e-12);   // u_t = −d, and the delay state holds it
 
         //! a fraction of a period from the continuous plant; d adds to the command, so it enters the delay state too: B_d = B = [Γ₀; I]
         auto part = discretize(mass_spring(), kTs, design::InputDelay{0.4 * kTs}).value();
@@ -380,8 +382,8 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(tg_c.success);
         CHECK(gap(filt_c.M, old_c.observer.M) < 1e-12);
         CHECK(gap(tg_c.target_d, old_c.target.target_d) < 1e-12);
-        CHECK(gap(tg_c.target_r, old_c.target.target_r) < 1e-12);
-        CHECK(gap(tg_c.target_r, Matrix{{1.0}, {0.0}, {4.0}, {4.0}}) < 1e-12);
+        CHECK(gap(tg_c.target_y_ref, old_c.target.target_y_ref) < 1e-12);
+        CHECK(gap(tg_c.target_y_ref, Matrix{{1.0}, {0.0}, {4.0}, {4.0}}) < 1e-12);
         CHECK(gap(tg_c.target_d, Matrix{{0.0}, {0.0}, {0.0}, {-1.0}}) < 1e-12); // the delay state holds u_t + d = 4r
     }
 
@@ -436,7 +438,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const StateSpace chain{.A = {{-1.0, 1.0}, {0.0, -1.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}, {0.0, 1.0}}};
         for (const auto& tg : {design::detail::steady_state_target(chain, 0.1, design::TrackedOutputs{{0}}), design::detail::steady_state_target(chain, 0.1, design::TrackedOutputs{{1}})}) {
             REQUIRE(tg.success);
-            const auto s = tg.target_r * ColVec{2.0};
+            const auto s = tg.target_y_ref * ColVec{2.0};
             CHECK(s(0) == doctest::Approx(2.0).epsilon(1e-12)); // x₁ = x₂ = u at every steady state
             CHECK(s(1) == doctest::Approx(2.0).epsilon(1e-12));
             CHECK(s(2) == doctest::Approx(2.0).epsilon(1e-12));
@@ -455,7 +457,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(tg.success);
         CHECK(gap(filt.M, old.observer.M) < 1e-12);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
-        CHECK(gap(tg.target_r, old.target.target_r) < 1e-12);
+        CHECK(gap(tg.target_y_ref, old.target.target_y_ref) < 1e-12);
 
         //! a force through the plant's G that the sensor also reads through H: B_d = G, C_d = H
         StateSpace<2, 1, 1, double, 1, 1> g{.A = mass_spring().A, .B = mass_spring().B, .C = mass_spring().C};
@@ -475,7 +477,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         CHECK(undetectable.status == design::DesignStatus::not_detectable);
         CHECK(design::kalman(integrator, design::KalmanNoise{.Q = Matrix{{1e-4}}, .R = Matrix{{1e-6}}}, design::InputDisturbance{.walk = kQd}).success);
 
-        CHECK(design::detail::steady_state_target(kPlantD, design::InputDisturbance{{1}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(kPlantD, design::InputDisturbance{{1}}).status == design::DesignStatus::bad_output_lists);
         CHECK(design::kalman(mass_spring(), design::KalmanNoise{.Q = kQp, .R = kRn}, design::InputDisturbance{.walk = kQd}).status == design::DesignStatus::invalid_sample_time);
     }
 }

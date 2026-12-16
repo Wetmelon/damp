@@ -24,7 +24,7 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/qp.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/excitation.hpp"
@@ -68,17 +68,17 @@ static_assert(!SisoController<RelayAutotuner<double>, double>);            // an
 
 // --- FeedbackRuntime: lifecycle only (update, predict, back_calculate, reset) ---
 // The seven LQ and MPC runtimes on a two-state, one-input, one-output plant.
-using PlantFilter = FixedGainObserver<2, 1, 1, double>;                                                                          // on [x]
-using LoadFilter = FixedGainObserver<3, 1, 1, double, 1>;                                                                        // on [x; d], one disturbance state
-using LqrLaw = LQR<2, 1, double>;                                                                                                // design::state_feedback
-using LqrTrackLaw = LQR<2, 1, double, 2, 1>;                                                                                     // design::state_feedback, one tracked output
-using LqiLaw = LQI<2, 1, 1, double, 1>;                                                                                          // design::state_feedback with an IntegralAction, one integrated output
-using LqgLaw = LQG<2, 1, 1, double, PlantFilter>;                                                                                // design::state_feedback with a KalmanNoise
-using LqgTrackLaw = LQG<2, 1, 1, double, PlantFilter, 1>;                                                                        // design::state_feedback with a KalmanNoise, one tracked output
-using LqgiLaw = LQGI<2, 1, 1, 1, double, PlantFilter>;                                                                           // design::state_feedback with a KalmanNoise and an IntegralAction
-using LqgLoadLaw = LQG<2, 1, 1, double, LoadFilter, 1>;                                                                          // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
-using MpcLaw = MPC<2, 1, 1, 10, 4, 0, double>;                                                                                   // design::mpc with TrackedOutputs{}: NH defaults to every output
-using MpcLoadLaw = MPC<2, 1, 1, 10, 4, 0, double, design::WarmStartActiveSetSolver<5, 9, double>, 0, 0, 0, 0, 1, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
+using PlantFilter = FixedGainObserver<2, 1, 1, double>;                                                    // on [x]
+using LoadFilter = FixedGainObserver<3, 1, 1, double, 1>;                                                  // on [x; d], one disturbance state
+using LqrLaw = LQR<2, 1, double>;                                                                          // design::state_feedback
+using LqrTrackLaw = LQR<2, 1, double, 2, 1>;                                                               // design::state_feedback, one tracked output
+using LqiLaw = LQI<2, 1, 1, double, 1>;                                                                    // design::state_feedback with an IntegralAction, one integrated output
+using LqgLaw = LQG<2, 1, 1, double, PlantFilter>;                                                          // design::state_feedback with a KalmanNoise
+using LqgTrackLaw = LQG<2, 1, 1, double, PlantFilter, 1>;                                                  // design::state_feedback with a KalmanNoise, one tracked output
+using LqgiLaw = LQGI<2, 1, 1, 1, double, PlantFilter>;                                                     // design::state_feedback with a KalmanNoise and an IntegralAction
+using LqgLoadLaw = LQG<2, 1, 1, double, LoadFilter, 1>;                                                    // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
+using MpcLaw = MPC<2, 1, 1, 10, 4, 0, double>;                                                             // design::mpc with TrackedOutputs{}: NH defaults to every output
+using MpcLoadLaw = MPC<2, 1, 1, 10, 4, 0, double, WarmStartActiveSetSolver, 0, 0, 0, 0, 1, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
 
 static_assert(FeedbackRuntime<LqrLaw, 1, 2, double>);     // m = x
 static_assert(FeedbackRuntime<LqiLaw, 1, 2, double>);     // m = x
@@ -154,7 +154,7 @@ static_assert(ControlsWith<MpcMdLaw, V1, V1> && StepsWith<MpcMdLaw, V1, V1, X2>)
 static_assert(!ControlsWith<MpcMdLaw, V1> && !StepsWith<MpcMdLaw, V1, X2>);
 
 // An MPC with no TrackedOutputs is a regulator (NH = 0), as LQR is: no r, and no r form.
-using MpcSolver = design::WarmStartActiveSetSolver<5, 17, double>;
+using MpcSolver = WarmStartActiveSetSolver;
 using MpcRegulator = MPC<2, 1, 1, 10, 4, 0, double, MpcSolver, 0, 0, 0, 0, 0>;   // design::mpc
 using MpcMdRegulator = MPC<2, 1, 1, 10, 4, 1, double, MpcSolver, 0, 0, 0, 0, 0>; // design::mpc with a MeasuredDisturbance
 static_assert(FeedbackRuntime<MpcRegulator, 1, 2, double> && !FeedbackLaw<MpcRegulator, 1, 1, 2, double>);

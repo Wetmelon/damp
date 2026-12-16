@@ -14,7 +14,7 @@
  * the classic bug. PhaseUnwrapper folds each per-sample change onto the shortest arc and
  * keeps the result as a SplitReal, so it stays exact however many periods accumulate.
  * Feed it the phase as a fraction of a period: divide radians by 2π, a raw single-turn
- * count by the counts per turn.
+ * count by the counts per turn, or give an n-bit count as a TurnPhase.
  *
  * `constexpr`, allocation-free, embeddable.
  *
@@ -23,6 +23,7 @@
 
 #include "damp/math/math.hpp"       // damp::wrap
 #include "damp/math/split_real.hpp" // SplitReal
+#include "damp/math/turns.hpp"      // TurnPhase
 
 namespace damp {
 
@@ -54,6 +55,9 @@ public:
         pos_ += damp::wrap(frac - pos_.frac, -half, half);
         return pos_;
     }
+
+    /** @brief Advance to the turn containing the angle @p phase: an n-bit encoder's reading is `TurnPhase<T>::from_count(raw << (32 - n))`. */
+    constexpr SplitReal<T> update(TurnPhase<T> phase) { return update(phase.turns()); }
 
     [[nodiscard]] constexpr SplitReal<T> position() const { return pos_; }
 

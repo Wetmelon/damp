@@ -183,7 +183,7 @@ public:
     }
 
     /** @brief Whether both laws run: each one's valid(), a law without one counted as running (a law of the library's default-constructed is not valid(): it has no design). */
-    [[nodiscard]] constexpr bool valid() const { return runs(outer_) && runs(inner_); }
+    [[nodiscard]] constexpr bool valid() const { return detail::runs(outer_) && detail::runs(inner_); }
 
     constexpr void reset() {
         outer_.reset();
@@ -215,17 +215,6 @@ private:
         const T move = u_cmd_ - from;
         const T tol = T{4} * eps<T>() * (damp::abs(u_cmd_) + damp::abs(from));
         return move >= moves.upper(0) - tol || move <= moves.lower(0) + tol;
-    }
-
-    /** @brief Whether @p law runs: its valid(), or true for a law without one. */
-    template<typename L>
-    [[nodiscard]] static constexpr bool runs(const L& law) {
-        if constexpr (ReportsValidity<L>) {
-            return law.valid();
-        } else {
-            static_cast<void>(law);
-            return true;
-        }
     }
 
     Outer outer_{};
@@ -434,7 +423,7 @@ public:
     }
 
     /** @brief Whether every law runs: each one's valid(), a law without one counted as running (a law of the library's default-constructed is not valid(): it has no design). */
-    [[nodiscard]] constexpr bool valid() const { return runs(normal_) && runs(experiment_) && runs(backup_); }
+    [[nodiscard]] constexpr bool valid() const { return detail::runs(normal_) && detail::runs(experiment_) && detail::runs(backup_); }
 
     constexpr void reset() {
         normal_.reset();
@@ -484,17 +473,6 @@ private:
             default:
                 f(normal_);
                 break;
-        }
-    }
-
-    /** @brief Whether @p law runs: its valid(), or true for a law without one. */
-    template<typename L>
-    [[nodiscard]] static constexpr bool runs(const L& law) {
-        if constexpr (ReportsValidity<L>) {
-            return law.valid();
-        } else {
-            static_cast<void>(law);
-            return true;
         }
     }
 

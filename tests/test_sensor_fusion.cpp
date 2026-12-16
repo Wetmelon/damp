@@ -154,7 +154,7 @@ TEST_SUITE("Sensor Fusion Filters") {
 
     TEST_CASE("ESKFOrientationFilter IMU (NY=3) levels tilt without mag") {
         ESKFOrientationFilter<float, 3> filter{kImu};
-        filter.set_accel_gate(0.2f);
+        REQUIRE(filter.set_accel_gate(0.2f));
 
         const float tilt = 0.12f;
         filter.set_orientation(
@@ -377,6 +377,29 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
 
+    TEST_CASE("ESKFOrientationFilter's setters refuse a gate or a noise it cannot run on, nothing changed") {
+        ESKFOrientationFilter<float, 3> filter{kImu};
+        REQUIRE(filter.valid());
+        const float nan = damp::test::runtime_nan<float>();
+        REQUIRE(filter.set_accel_gate(0.2f));
+        CHECK_FALSE(filter.set_accel_gate(nan));
+        CHECK_FALSE(filter.set_accel_gate(damp::test::runtime_inf<float>()));
+        CHECK_FALSE(filter.set_accel_gate(-0.1f));
+
+        auto R = Matrix<3, 3, float>::identity();
+        CHECK(filter.set_measurement_noise(R));
+        R(1, 1) = -1.0f;
+        CHECK_FALSE(filter.set_measurement_noise(R));
+        R(1, 1) = nan;
+        CHECK_FALSE(filter.set_measurement_noise(R));
+        CHECK(filter.valid());
+
+        auto P = filter.covariance();
+        P(0, 0) = nan;
+        filter.set_covariance(P);
+        CHECK_FALSE(filter.valid());
+    }
+
     TEST_CASE("ESKFOrientationFilter uses the full accel R block") {
         // Correlated accel noise must reach the update, not just its diagonal.
         auto d = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 0.0001, .accel_std = 0.3});
@@ -384,7 +407,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         Matrix<3, 3> R_corr = d.R;
         R_corr(0, 1) = R_corr(1, 0) = 0.6 * d.R(0, 0);
         ESKFOrientationFilter<double, 3> filt(d);
-        filt.set_measurement_noise(R_corr);
+        REQUIRE(filt.set_measurement_noise(R_corr));
 
         // Level and at rest: zero innovation, so δx = 0 and the reset is G = I.
         const Vec3<double> g_nav = gravity_nav(NavFrame::ENU);
@@ -537,7 +560,7 @@ TEST_SUITE("Sensor Fusion Filters") {
             CHECK(madgwick_spec.status == design::DesignStatus::invalid_parameter);
             CHECK(mahony_design.status == design::DesignStatus::invalid_parameter);
             ComplementaryFilter<double>         comp{comp_design};
-            ComplementaryFilter<double, double> scalar{comp_design};
+            ComplementaryFilter<double, double> scalar{design::complementary({.tau = bad}, design::ScalarEstimate{})};
             MadgwickFilter<double>              madgwick{madgwick_design};
             MahonyFilter<double>                mahony{mahony_design};
             CHECK_FALSE(comp.valid());
@@ -604,21 +627,21 @@ TEST_SUITE("Sensor Fusion Filters") {
         constexpr auto mahony = design::mahony({.Kp = 2.0, .Ki = 1.0});
         static_assert(mahony.success && mahony.gains.Kp == 2.0 && mahony.gains.Ki == 1.0);
         constexpr auto comp = design::complementary({.tau = 0.49});
-        static_assert(comp.success && comp.tau == 0.49);
+        static_assert(comp.success && comp.gains.tau == 0.49);
 
-        // .as<U>() and the runtimes' CTAD keep the scalar; any scalar's design builds any runtime.
+        // .as<U>() and the runtimes' CTAD keep the scalar; any scalar's design builds its runtime.
         static constinit MadgwickFilter      madgwick_f{from_error.as<float>()};
         static constinit MahonyFilter        mahony_f{mahony.as<float>()};
         static constinit ComplementaryFilter comp_f{comp.as<float>()};
         static_assert(damp::is_same_v<decltype(madgwick_f), MadgwickFilter<float>> && damp::is_same_v<decltype(mahony_f), MahonyFilter<float>>);
         static_assert(damp::is_same_v<decltype(comp_f), ComplementaryFilter<float>>);
-        const ComplementaryFilter<float, float> scalar_f{comp};
+        const ComplementaryFilter<float, float> scalar_f{design::complementary({.tau = 0.49}, design::ScalarEstimate{})};
         CHECK(madgwick_f.valid());
         CHECK(madgwick_f.gains().beta == doctest::Approx(std::sqrt(0.75) * 0.1).epsilon(1e-6));
         CHECK(mahony_f.gains().Kp == 2.0F);
         CHECK(mahony_f.gains().Ki == 1.0F);
-        CHECK(comp_f.time_constant() == doctest::Approx(0.49).epsilon(1e-6));
-        CHECK(scalar_f.time_constant() == doctest::Approx(0.49).epsilon(1e-6));
+        CHECK(comp_f.gains().tau == doctest::Approx(0.49).epsilon(1e-6));
+        CHECK(scalar_f.gains().tau == doctest::Approx(0.49).epsilon(1e-6));
 
         // Mahony with Ki = 0 on one axis is the complementary filter with τ = 1/Kp: the same tilt
         // step response from a gyro at rest and a tilted accelerometer.

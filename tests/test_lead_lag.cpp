@@ -121,9 +121,9 @@ TEST_SUITE("Lead-Lag Compensator") {
         static_assert(r.Ts == kTs);
     }
 
-    TEST_CASE("LeadLagResult to_tf") {
+    TEST_CASE("LeadLagResult to_continuous_transfer_function") {
         constexpr auto r = design::lead_lag_direct({.K = 2.0, .z = 100.0, .p = 500.0}, kTs);
-        constexpr auto tf = r.to_tf();
+        constexpr auto tf = r.to_continuous_transfer_function();
 
         // C(s) = 2*(s+100)/(s+500) = (2s + 200)/(s + 500)
         CHECK(tf.num[0] == doctest::Approx(2.0).epsilon(1e-12));   // K
@@ -132,9 +132,9 @@ TEST_SUITE("Lead-Lag Compensator") {
         CHECK(tf.den[1] == doctest::Approx(500.0).epsilon(1e-12)); // p
     }
 
-    TEST_CASE("LeadLagResult to_ss") {
+    TEST_CASE("LeadLagResult to_continuous_state_space") {
         constexpr auto r = design::lead_lag_direct({.K = 2.0, .z = 100.0, .p = 500.0}, kTs);
-        constexpr auto ss = r.to_ss();
+        constexpr auto ss = r.to_continuous_state_space();
 
         // A = [-p] = [-500], B = [1], C = [K*(z-p)] = [2*(100-500)] = [-800], D = [K] = [2]
         CHECK(ss.A(0, 0) == doctest::Approx(-500.0).epsilon(1e-12));
@@ -245,7 +245,7 @@ TEST_SUITE("Lead-Lag Compensator") {
         constexpr double wc = 1000.0;
         constexpr auto   result = design::lead_lag({.phase_max = phi, .wc = wc, .dc_gain_boost = 10.0}, kTs);
         static_assert(result.success);
-        constexpr auto ss = result.to_ss(); // the continuous series
+        constexpr auto ss = result.to_continuous_state_space(); // the continuous series
 
         // Should be a 2x2 state-space system (series of two 1st-order)
         // Check dimensions compile
@@ -263,7 +263,7 @@ TEST_SUITE("Lead-Lag Compensator") {
         auto dc = (ss.C * (-A_inv.value()) * ss.B + ss.D);
         CHECK(dc(0, 0) == doctest::Approx(0.4142135623730950 * 10.0).epsilon(1e-10));
         // And from the transfer function: K·z_lead·z_lag/(p_lead·p_lag).
-        const auto tf = result.to_tf();
+        const auto tf = result.to_continuous_transfer_function();
         CHECK(tf.num[2] / tf.den[2] == doctest::Approx(0.4142135623730950 * 10.0).epsilon(1e-10));
     }
 
@@ -273,8 +273,10 @@ TEST_SUITE("Lead-Lag Compensator") {
         static_assert(!design::lead_lag({.phase_max = std::numbers::pi / 4.0, .wc = 1000.0, .dc_gain_boost = 1.0}, kTs).success); // lag needs boost > 1
         constexpr auto bad = design::lead_lag({.phase_max = -1.0, .wc = 1000.0, .dc_gain_boost = 10.0}, kTs);
         static_assert(!bad.success);
-        CHECK(bad.to_ss().A(0, 0) == doctest::Approx(0.0));
-        CHECK(bad.to_ss().D(0, 0) == doctest::Approx(0.0));
+        CHECK(bad.to_continuous_state_space().A(0, 0) == doctest::Approx(0.0));
+        CHECK(bad.to_continuous_state_space().D(0, 0) == doctest::Approx(0.0));
+        constexpr auto zero = bad.to_state_space(); // the zero system, as every failed law's
+        CHECK(zero.A.norm() + zero.B.norm() + zero.C.norm() + zero.D.norm() == 0.0);
     }
 
     TEST_CASE("Type conversion via .as<float>()") {
@@ -329,20 +331,19 @@ TEST_SUITE("Lead-Lag Compensator") {
         CHECK(ctrl.step(-3.0) == doctest::Approx(0.0));
     }
 
-    TEST_CASE("to_discrete_ss roundtrip (dimensions and sample time)") {
+    TEST_CASE("to_state_space has a state per section, r and y, and the sample time") {
         constexpr double phi = std::numbers::pi / 4.0;
         constexpr double wc = 1000.0;
         constexpr double Ts = 0.001;
         constexpr auto   r = design::lead({.phase_max = phi, .wc = wc}, Ts);
 
-        // Get discrete SS
-        constexpr auto dss = r.to_discrete_ss();
+        constexpr auto dss = r.to_state_space();
 
         // Verify dimensions
         static_assert(dss.A.rows() == 1);
         static_assert(dss.A.cols() == 1);
         static_assert(dss.B.rows() == 1);
-        static_assert(dss.B.cols() == 1);
+        static_assert(dss.B.cols() == 2);
         static_assert(dss.C.rows() == 1);
         static_assert(dss.C.cols() == 1);
 
@@ -350,14 +351,14 @@ TEST_SUITE("Lead-Lag Compensator") {
         CHECK(dss.Ts == doctest::Approx(Ts).epsilon(1e-15));
     }
 
-    TEST_CASE("to_discrete_ss matches controller step response") {
+    TEST_CASE("to_state_space matches controller step response") {
         constexpr double phi = std::numbers::pi / 4.0;
         constexpr double wc = 1000.0;
         constexpr double Ts = 0.001;
         constexpr auto   r = design::lead({.phase_max = phi, .wc = wc}, Ts);
 
         // Discrete SS via Tustin
-        constexpr auto dss = r.to_discrete_ss();
+        constexpr auto dss = *select(r.to_state_space(), 0, 0); // r → u, e at y = 0
 
         // Verify SS matrices against scipy (bilinear)
         CHECK(dss.A(0, 0) == doctest::Approx(-9.383632135605437e-02).epsilon(1e-12));
@@ -463,7 +464,7 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
     TEST_CASE("the lead-lag series runs: LeadLagController<T, 2> is its Tustin model tick for tick") {
         // design::lead_lag returned a StateSpace that no runtime ran.
         static_assert(kLeadLag.success);
-        const auto                   dss = kLeadLag.to_discrete_ss();
+        const auto                   dss = *select(kLeadLag.to_state_space(), 0, 0);
         const auto                   open = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
         LeadLagController<double, 2> ctrl{open};
         Matrix<2, 1, double>         x{};

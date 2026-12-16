@@ -195,7 +195,7 @@ constexpr StateSpace<1, 1, 1> discrete_plant() {
 }
 
 auto make_dob() {
-    return design::classical_dob(discrete_plant(), design::ClassicalDobSpec{.q_bandwidth = -std::log(rho)});
+    return design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = -std::log(rho)});
 }
 } // namespace
 
@@ -218,8 +218,8 @@ TEST_SUITE("Classical DOB") {
     TEST_CASE_TEMPLATE("the sampled form is the discrete form on discretize(plant, Ts)", T, float, double) {
         const T                      Ts = static_cast<T>(1e-3);
         const StateSpace<2, 1, 1, T> plant{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{-100}, T{-20}}}, .B = Matrix<2, 1, T>{{T{0}}, {T{100}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
-        const auto                   sampled = design::classical_dob<2>(plant, Ts, design::ClassicalDobSpec{.q_bandwidth = T{200}});
-        const auto                   discrete = design::classical_dob<2>(*discretize(plant, Ts), design::ClassicalDobSpec{.q_bandwidth = T{200}});
+        const auto                   sampled = design::classical_dob<2>(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = T{200}});
+        const auto                   discrete = design::classical_dob<2>(*discretize(plant, Ts), design::ClassicalDOBSpec{.q_bandwidth = T{200}});
         REQUIRE(sampled.success);
         REQUIRE(discrete.success);
         for (size_t i = 0; i < sampled.fy_num.size(); ++i) {
@@ -270,7 +270,7 @@ TEST_SUITE("Classical DOB") {
     }
 
     TEST_CASE("DisturbanceLimits clamp the estimate, and set_limits moves the box") {
-        ClassicalDOB dob{design::classical_dob(discrete_plant(), design::ClassicalDobSpec{.q_bandwidth = -std::log(rho)}, design::DisturbanceLimits{.lower = {-0.3}, .upper = {0.3}})};
+        ClassicalDOB dob{design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = -std::log(rho)}, design::DisturbanceLimits{.lower = {-0.3}, .upper = {0.3}})};
         double       y = 0.0;
         for (int k = 0; k < 400; ++k) {
             const double u = dob.step(y, 0.0);
@@ -289,20 +289,20 @@ TEST_SUITE("Classical DOB") {
         constexpr double Ts = 1e-3;
         // ZOH double integrator, delay removed: Bn = Ts²/2·(1 + z⁻¹), a zero at z = −1.
         const StateSpace<2, 1, 1> di{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        CHECK_FALSE(design::classical_dob(di, Ts, design::ClassicalDobSpec{.q_bandwidth = 100.0}).success);
+        CHECK_FALSE(design::classical_dob(di, Ts, design::ClassicalDOBSpec{.q_bandwidth = 100.0}).success);
         // ZOH triple integrator: a zero at z ≈ −3.73.
         const StateSpace<3, 1, 1> ti{.A = Matrix{{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}}, .B = Matrix{{0.0}, {0.0}, {1.0}}, .C = Matrix{{1.0, 0.0, 0.0}}};
-        CHECK(design::classical_dob(ti, Ts, design::ClassicalDobSpec{.q_bandwidth = 100.0}).status == DesignStatus::not_stabilizable);
+        CHECK(design::classical_dob(ti, Ts, design::ClassicalDOBSpec{.q_bandwidth = 100.0}).status == DesignStatus::not_stabilizable);
         // 1/(s(s+1)) at Ts = 0.01: the sampling zero sits just inside, at z ≈ −0.997, and passes.
         const StateSpace<2, 1, 1> rd2{.A = Matrix{{0.0, 1.0}, {0.0, -1.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        CHECK(design::classical_dob<2>(rd2, 0.01, design::ClassicalDobSpec{.q_bandwidth = 20.0}).success);
+        CHECK(design::classical_dob<2>(rd2, 0.01, design::ClassicalDOBSpec{.q_bandwidth = 20.0}).success);
         // The domain: a Ts, a continuous plant on the discrete form, a feedthrough, a Q bandwidth.
-        CHECK(design::classical_dob(rd2, 0.0, design::ClassicalDobSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::classical_dob(rd2, design::ClassicalDobSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::classical_dob(rd2, 0.01, design::ClassicalDobSpec{.q_bandwidth = 0.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::classical_dob(rd2, 0.0, design::ClassicalDOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::classical_dob(rd2, design::ClassicalDOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::classical_dob(rd2, 0.01, design::ClassicalDOBSpec{.q_bandwidth = 0.0}).status == DesignStatus::invalid_parameter);
         auto through = rd2;
         through.D(0, 0) = 1.0;
-        CHECK(design::classical_dob(through, 0.01, design::ClassicalDobSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::classical_dob(through, 0.01, design::ClassicalDOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("the coefficient kernel refuses an unstable inverse or Q, and reads realizability scale-free") {
@@ -321,14 +321,14 @@ TEST_SUITE("Classical DOB") {
     }
 
     TEST_CASE("the inverse filter is held monic: divided through by its leading coefficient once, refused when it cannot be") {
-        constexpr auto f = detail::IirDF2<2, 2, double>::monic({1.0, 0.5}, {4.0, -2.0});
+        constexpr auto f = detail::MonicIir<2, 2, double>::of({1.0, 0.5}, {4.0, -2.0});
         static_assert(f.has_value());
         static_assert(f->den[0] == 1.0 && f->den[1] == -0.5 && f->num[0] == 0.25 && f->num[1] == 0.125);
-        static_assert(!detail::IirDF2<2, 2, double>::monic({1.0, 0.5}, {0.0, 1.0}).has_value());
-        static_assert(!detail::IirDF2<2, 2, float>::monic({1.0f, 0.5f}, {1e-39f, 1.0f}).has_value()); // subnormal: 1/d₀ overflows
+        static_assert(!detail::MonicIir<2, 2, double>::of({1.0, 0.5}, {0.0, 1.0}).has_value());
+        static_assert(!detail::MonicIir<2, 2, float>::of({1.0f, 0.5f}, {1e-39f, 1.0f}).has_value()); // subnormal: 1/d₀ overflows
         // The monic filter is the same filter: y[k] = (x[k] − d₁·w[k−1])/d₀ through num, to rounding.
-        auto       g = *f;
-        const auto ref = [](double x, double& w) {
+        detail::IirDF2<2, 2, double> g{};
+        const auto                   ref = [](double x, double& w) {
             const double w0 = (x + 2.0 * w) / 4.0;
             const double y = (1.0 * w0) + (0.5 * w);
             w = w0;
@@ -336,17 +336,17 @@ TEST_SUITE("Classical DOB") {
         };
         double w = 0.0;
         for (const double x : {1.0, -3.0, 0.25, 7.0, 0.0}) {
-            CHECK(g.step(x) == doctest::Approx(ref(x, w)).epsilon(1e-14));
+            CHECK(g.step(*f, x) == doctest::Approx(ref(x, w)).epsilon(1e-14));
         }
     }
 
     TEST_CASE("classical DOB deploys with static constinit") {
-        static constinit ClassicalDOB<1, 2, 1, 2, double> cdob{design::classical_dob(discrete_plant(), design::ClassicalDobSpec{.q_bandwidth = 0.1625})};
+        static constinit ClassicalDOB<1, 2, 1, 2, double> cdob{design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = 0.1625})};
         CHECK(cdob.valid());
     }
 
     TEST_CASE("invalid design is inert; reset clears filter state") {
-        ClassicalDOB bad{design::classical_dob(discrete_plant(), design::ClassicalDobSpec{.q_bandwidth = -1.0})};
+        ClassicalDOB bad{design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = -1.0})};
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 3.0) == doctest::Approx(3.0)); // pass-through
 
@@ -359,7 +359,7 @@ TEST_SUITE("Classical DOB") {
     TEST_CASE("float deployment via as<float>() of a sampled design") {
         // 10/(s + 10) at Ts = 0.01: a = e^(−0.1), the DOB on its ZOH model, in float.
         const StateSpace<1, 1, 1> plant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
-        ClassicalDOB              dob{design::classical_dob(plant, 0.01, design::ClassicalDobSpec{.q_bandwidth = 30.0}).as<float>()};
+        ClassicalDOB              dob{design::classical_dob(plant, 0.01, design::ClassicalDOBSpec{.q_bandwidth = 30.0}).as<float>()};
         REQUIRE(dob.valid());
         const float a = std::exp(-0.1f);
         float       y = 0.0f;
@@ -390,13 +390,13 @@ TEST_SUITE("Classical DOB") {
             }
             CHECK(static_cast<double>(dob.disturbance()) == doctest::Approx(load).epsilon(2e-3));
         };
-        check(ClassicalDOB{design::classical_dob<2>(plant, Ts, design::ClassicalDobSpec{.q_bandwidth = 5.0}).template as<T>()});
-        check(ClassicalDOB{design::classical_dob<3>(plant, Ts, design::ClassicalDobSpec{.q_bandwidth = 5.0}).template as<T>()});
+        check(ClassicalDOB{design::classical_dob<2>(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = 5.0}).template as<T>()});
+        check(ClassicalDOB{design::classical_dob<3>(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = 5.0}).template as<T>()});
     }
 
     TEST_CASE("classical DOB is constexpr-evaluable") {
         constexpr double y_final = []() consteval {
-            ClassicalDOB dob{design::classical_dob(discrete_plant(), design::ClassicalDobSpec{.q_bandwidth = 0.1625})};
+            ClassicalDOB dob{design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = 0.1625})};
             double       y = 0.0;
             for (int k = 0; k < 400; ++k) {
                 const double u = dob.step(y, 0.0);

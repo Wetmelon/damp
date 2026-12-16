@@ -23,9 +23,9 @@ constexpr double pi = std::numbers::pi_v<double>;
 
 TEST_SUITE("StateVariableFilter") {
     TEST_CASE("design succeeds and rejects nonsense") {
-        static_assert(state_variable_filter(2.0 * pi * 20.0, 1e-3).success);
-        CHECK(state_variable_filter(0.0, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(state_variable_filter(10.0, 0.0).status == design::DesignStatus::invalid_sample_time);
+        static_assert(state_variable_filter({.corner = 20.0}, 1e-3).success);
+        CHECK(state_variable_filter({.corner = 0.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(state_variable_filter({.corner = 10.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
         CHECK_FALSE(StateVariableFilter<2, float>{}.valid());
     }
 
@@ -33,7 +33,7 @@ TEST_SUITE("StateVariableFilter") {
         // Filter sin(ωt) and, separately, its true derivative ω·cos(ωt): the first filter's
         // derivative outputs must match the second filter's value outputs.
         constexpr double               Ts = 1e-4;
-        constexpr auto                 svf = state_variable_filter(2.0 * pi * 50.0, Ts);
+        constexpr auto                 svf = state_variable_filter({.corner = 50.0}, Ts);
         StateVariableFilter<2, double> f{svf};
         const double                   w = 2.0 * pi * 3.0;
         double                         worst_d = 0.0;
@@ -58,7 +58,7 @@ TEST_SUITE("StateVariableFilter") {
         constexpr double               um = 1e6;       // [µm/m]
         constexpr double               Ts = 1e-3;
         constexpr double               count = 4.8e-9; // [m]
-        constexpr auto                 svf = state_variable_filter(2.0 * pi * 30.0, Ts);
+        constexpr auto                 svf = state_variable_filter({.corner = 30.0}, Ts);
         StateVariableFilter<2, double> f{svf};
         RLS<2, double>                 rls{design::rls<2>({.p0 = 1.0e6}, Ts)};
         std::uint32_t                  seed = 7u;
@@ -90,7 +90,7 @@ TEST_SUITE("StateVariableFilter") {
         constexpr double              Ts = 1e-3;
         constexpr double              count = 50e-9; // [m]
         constexpr double              mm = 1e3;
-        StateVariableFilter<2, float> f{state_variable_filter(2.0 * pi * 30.0, Ts)};
+        StateVariableFilter<2, float> f{state_variable_filter({.corner = 30.0}, Ts)};
         RLS<2, float>                 rls{design::rls<2>({.p0 = 1.0}, Ts)};
         for (int k = 0; k < 20000; ++k) {
             const double t = k * Ts;
@@ -108,5 +108,38 @@ TEST_SUITE("StateVariableFilter") {
         }
         CHECK(static_cast<double>(rls.state().theta[0]) * mm == doctest::Approx(m_true).epsilon(0.02));
         CHECK(static_cast<double>(rls.state().theta[1]) * mm == doctest::Approx(b_true).epsilon(0.1));
+    }
+
+    TEST_CASE("its corner is in Hz, the triple pole: 9 dB down there, and its design holds Ts (#494)") {
+        constexpr double Ts = 1e-5;
+        const auto       res = state_variable_filter({.corner = 50.0}, Ts);
+        REQUIRE(res.success);
+        CHECK(res.Ts == Ts);
+        CHECK(res.to_state_space().Ts == Ts);
+        CHECK(res.Ad(0, 0) == doctest::Approx(1.0));
+        StateVariableFilter<1, double> f{res};
+        double                         peak = 0.0;
+        for (int k = 0; k < 20000; ++k) {
+            f.step(ColVec{std::sin(2.0 * pi * 50.0 * k * Ts)});
+            peak = (k > 10000) ? std::max(peak, std::abs(f[0].x)) : peak;
+        }
+        CHECK(peak == doctest::Approx(std::pow(0.5, 1.5)).epsilon(1e-3));
+    }
+
+    TEST_CASE("set_gains(res) installs another design with the states kept, and starts a filter that had none (#494)") {
+        StateVariableFilter<1, float> f{};
+        CHECK_FALSE(f.gains().success);
+        CHECK_FALSE(f.set_gains(state_variable_filter({.corner = -1.0}, 1e-3)));
+        CHECK_FALSE(f.valid());
+        REQUIRE(f.set_gains(state_variable_filter({.corner = 20.0}, 1e-3)));
+        CHECK(f.valid());
+        CHECK(f.sample_time() == 1e-3f);
+        for (int k = 0; k < 10; ++k) {
+            f.step(ColVec{1.0f});
+        }
+        const float x = f[0].x;
+        REQUIRE(f.set_gains(state_variable_filter({.corner = 40.0}, 1e-3)));
+        CHECK(f[0].x == x);
+        CHECK(f.gains().gains.corner == 40.0f);
     }
 }

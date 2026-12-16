@@ -7,14 +7,19 @@
 
 /**
  * @file iir_design.hpp
- * @brief IIR coefficient design (analog TFs, Tustin/RBJ/Butterworth) and to_coeffs
+ * @brief Designs of IIR filters from a spec in Hz: first-order and second-order shapes, Butterworth
+ *        low-pass and high-pass of any order, and to_coeffs from a model
+ *
+ * The runtimes and the results they run are in filters/first_order_section.hpp, filters/biquad.hpp and
+ * filters/lowpass.hpp, which this header exports: a runtime's own header reaches no design.
  */
-
 
 #include "damp/backend.hpp"
 #include "damp/design/model_result.hpp"
 #include "damp/design/status.hpp"
-#include "damp/detail/convert.hpp"
+#include "damp/filters/biquad.hpp"              // IWYU pragma: export
+#include "damp/filters/first_order_section.hpp" // IWYU pragma: export
+#include "damp/filters/lowpass.hpp"             // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -23,89 +28,6 @@
 
 namespace damp {
 namespace design {
-
-/**
- * @brief DSP coefficients for first-order IIR filter
- */
-template<typename T = float>
-struct [[nodiscard]] FirstOrderCoeffs {
-    T b0{0}, b1{0}, a1{0};
-
-    bool         success{true};            ///< status == DesignStatus::ok (a hand-built set is a valid design)
-    DesignStatus status{DesignStatus::ok}; ///< ok, or why the design failed
-
-    /** @brief True when the design succeeded (success). */
-    [[nodiscard]] constexpr explicit operator bool() const { return success; }
-
-    /**
-     * @brief Convert coefficients to different scalar type
-     * @tparam U Target scalar type
-     * @return FirstOrderCoeffs\<U\> with converted coefficients
-     */
-    template<typename U>
-    [[nodiscard]] constexpr FirstOrderCoeffs<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-
-    /**
-     * @brief Discrete state-space realization (controllable canonical form).
-     *
-     * Returns the z-domain biquad H(z) = (b0 + b1·z⁻¹)/(1 + a1·z⁻¹) as a discrete
-     * StateSpace<1,1,1> (Ts > 0) so the design drops into the discrete analysis /
-     * simulation tooling. Inverse of `to_coeffs`.
-     */
-    [[nodiscard]] constexpr StateSpace<1, 1, 1, T> to_state_space(T Ts) const {
-        return StateSpace{
-            .A = Matrix<1, 1, T>{{-a1}},
-            .B = Matrix<1, 1, T>{{T{1}}},
-            .C = Matrix<1, 1, T>{{b1 - (a1 * b0)}},
-            .D = Matrix<1, 1, T>{{b0}},
-            .Ts = Ts,
-        };
-    }
-};
-
-/**
- * @brief DSP coefficients for second-order IIR filter
- */
-template<typename T = float>
-struct [[nodiscard]] SecondOrderCoeffs {
-    T b0{0}, b1{0}, b2{0}, a1{0}, a2{0};
-
-    bool         success{true};            ///< status == DesignStatus::ok (a hand-built set is a valid design)
-    DesignStatus status{DesignStatus::ok}; ///< ok, or why the design failed
-
-    /** @brief True when the design succeeded (success). */
-    [[nodiscard]] constexpr explicit operator bool() const { return success; }
-
-    /**
-     * @brief Convert coefficients to different scalar type
-     * @tparam U Target scalar type
-     * @return SecondOrderCoeffs\<U\> with converted coefficients
-     */
-    template<typename U>
-    [[nodiscard]] constexpr SecondOrderCoeffs<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-
-    /**
-     * @brief Discrete state-space realization (controllable canonical form).
-     *
-     * Returns the z-domain biquad H(z) = (b0 + b1·z⁻¹ + b2·z⁻²)/(1 + a1·z⁻¹ +
-     * a2·z⁻²) as a discrete StateSpace<2,1,1> (Ts > 0) so any biquad design
-     * (notch/bandpass/peaking/shelf/…) drops into the discrete analysis /
-     * simulation tooling. Inverse of `to_coeffs`.
-     */
-    [[nodiscard]] constexpr StateSpace<2, 1, 1, T> to_state_space(T Ts) const {
-        return StateSpace{
-            .A = Matrix<2, 2, T>{{-a1, -a2}, {T{1}, T{0}}},
-            .B = Matrix<2, 1, T>{{T{1}}, {T{0}}},
-            .C = Matrix<1, 2, T>{{b1 - (a1 * b0), b2 - (a2 * b0)}},
-            .D = Matrix<1, 1, T>{{b0}},
-            .Ts = Ts,
-        };
-    }
-};
 
 /**
  * @defgroup filters Filter Design
@@ -117,6 +39,86 @@ struct [[nodiscard]] SecondOrderCoeffs {
  * filter objects live in the sibling filter headers in this folder.
  */
 
+// ---- What the designs take ---------------------------------------------------
+
+/**
+ * @struct CutoffSpec
+ * @brief Sets the cutoff of a first-order or a Butterworth design, whose Q follows from its order.
+ */
+template<typename T = double>
+struct CutoffSpec {
+    T cutoff{}; ///< [Hz] The −3 dB frequency, > 0 and below Nyquist where the design is sampled
+};
+
+/** @brief CutoffSpec{…}: the scalar is its first field's, double for an integer. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+CutoffSpec(T) -> CutoffSpec<detail::literal_scalar_t<T>>;
+
+/**
+ * @struct SecondOrderSpec
+ * @brief Sets a second-order low-pass's or high-pass's cutoff and quality factor.
+ */
+template<typename T = double>
+struct SecondOrderSpec {
+    T                        cutoff{};                         ///< [Hz] The corner ω₀/2π, > 0 and below Nyquist where the design is sampled
+    damp::type_identity_t<T> Q{damp::numbers::inv_sqrt2_v<T>}; ///< The quality factor, > 0; left out, 1/√2, the Butterworth response
+};
+
+/** @brief SecondOrderSpec{…}: the scalar is its first field's, double for an integer. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+SecondOrderSpec(T) -> SecondOrderSpec<detail::literal_scalar_t<T>>;
+/** @brief The same, with the field after it. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+SecondOrderSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SecondOrderSpec<detail::literal_scalar_t<T>>;
+
+/**
+ * @struct ResonanceSpec
+ * @brief Sets the center and quality factor of a notch, a band-pass or an all-pass.
+ *
+ * The −3 dB bandwidth of a notch or a band-pass is center/Q.
+ */
+template<typename T = double>
+struct ResonanceSpec {
+    T                        center{}; ///< [Hz] The center frequency, > 0 and below Nyquist where the design is sampled
+    damp::type_identity_t<T> Q{};      ///< The quality factor, > 0: higher is narrower
+};
+
+/** @brief ResonanceSpec{…}: the scalar is its first field's, double for an integer. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+ResonanceSpec(T) -> ResonanceSpec<detail::literal_scalar_t<T>>;
+/** @brief The same, with the field after it. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+ResonanceSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> ResonanceSpec<detail::literal_scalar_t<T>>;
+
+/**
+ * @struct EqualizerSpec
+ * @brief Sets a peaking or shelving section: where it acts, by how much and how sharply.
+ */
+template<typename T = double>
+struct EqualizerSpec {
+    T                        frequency{};                      ///< [Hz] The peak's center or the shelf's corner, > 0 and below Nyquist
+    damp::type_identity_t<T> gain_db{};                        ///< [dB] The gain at the peak or on the shelf: positive boosts, negative cuts
+    damp::type_identity_t<T> Q{damp::numbers::inv_sqrt2_v<T>}; ///< The quality factor, > 0: higher is narrower; left out, 1/√2
+};
+
+/** @brief EqualizerSpec{…}: the scalar is its first field's, double for an integer. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+EqualizerSpec(T) -> EqualizerSpec<detail::literal_scalar_t<T>>;
+/** @brief The same, with the field after it. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+EqualizerSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> EqualizerSpec<detail::literal_scalar_t<T>>;
+/** @brief The same, with the field after it. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+EqualizerSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>, damp::type_identity_t<detail::literal_scalar_t<T>>) -> EqualizerSpec<detail::literal_scalar_t<T>>;
+
 // ---- Coefficients from a model ---------------------------------------------
 
 /**
@@ -126,29 +128,30 @@ struct [[nodiscard]] SecondOrderCoeffs {
  *
  * @param sys State-space system
  * @param Ts Sample time (only used if sys is continuous)
- * @return FirstOrderCoeffs\<T\> DSP coefficients
+ * @return FirstOrderSectionResult\<T\> DSP coefficients
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderCoeffs<T> to_coeffs(const StateSpace<1, 1, 1, T>& sys, T Ts = T{0}) {
+[[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const StateSpace<1, 1, 1, T>& sys, T Ts = T{0}) {
     if (!sys.is_discrete() && !sys.is_continuous()) {
-        return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::invalid_sample_time); // no time domain
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_sample_time); // no time domain
     }
     StateSpace<1, 1, 1, T> sys_d = sys;
     if (sys.is_continuous()) {
         if (!damp::finite_positive(Ts)) {
-            return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::invalid_sample_time);
+            return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_sample_time);
         }
         auto opt = discretize(sys, Ts, DiscretizationMethod::Tustin);
         if (!opt) {
-            return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::singular);
+            return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::singular);
         }
         sys_d = *opt;
     }
 
-    return FirstOrderCoeffs<T>{
+    return FirstOrderSectionResult<T>{
         .b0 = sys_d.D(0, 0),
         .b1 = (sys_d.C(0, 0) * sys_d.B(0, 0)) - (sys_d.D(0, 0) * sys_d.A(0, 0)),
         .a1 = -sys_d.A(0, 0),
+        .Ts = sys_d.Ts,
     };
 }
 
@@ -159,20 +162,20 @@ template<typename T = float>
  *
  * @param tf Transfer function
  * @param Ts Sample time
- * @return FirstOrderCoeffs\<T\> DSP coefficients
+ * @return FirstOrderSectionResult\<T\> DSP coefficients
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderCoeffs<T> to_coeffs(const TransferFunction<1, 2, T>& tf, T Ts) {
+[[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const TransferFunction<1, 2, T>& tf, T Ts) {
     if (!damp::finite_positive(Ts)) {
-        return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::invalid_sample_time);
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_sample_time);
     }
     const auto sys_c = tf.to_state_space();
     if (!sys_c) {
-        return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::singular);
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::singular);
     }
     const auto sys_d = discretize(*sys_c, Ts, DiscretizationMethod::Tustin);
     if (!sys_d) {
-        return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::singular);
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::singular);
     }
     return to_coeffs(*sys_d);
 }
@@ -182,20 +185,20 @@ template<typename T = float>
  *
  * @param tf Transfer function (highest power of s first)
  * @param Ts Sample time [s]
- * @return FirstOrderCoeffs\<T\> DSP coefficients; refused if @p Ts ≤ 0 (invalid_sample_time) or the realization fails (singular)
+ * @return FirstOrderSectionResult\<T\> DSP coefficients; refused if @p Ts ≤ 0 (invalid_sample_time) or the realization fails (singular)
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderCoeffs<T> to_coeffs(const TransferFunction<2, 2, T>& tf, T Ts) {
+[[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const TransferFunction<2, 2, T>& tf, T Ts) {
     if (!damp::finite_positive(Ts)) {
-        return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::invalid_sample_time);
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_sample_time);
     }
     const auto sys_c = tf.to_state_space();
     if (!sys_c) {
-        return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::singular);
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::singular);
     }
     const auto sys_d = discretize(*sys_c, Ts, DiscretizationMethod::Tustin);
     if (!sys_d) {
-        return detail::refused<FirstOrderCoeffs<T>>(DesignStatus::singular);
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::singular);
     }
     return to_coeffs(*sys_d);
 }
@@ -207,21 +210,21 @@ template<typename T = float>
  *
  * @param sys State-space system
  * @param Ts Sample time (only used if sys is continuous)
- * @return SecondOrderCoeffs\<T\> DSP coefficients
+ * @return BiquadResult\<T\> DSP coefficients
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> to_coeffs(const StateSpace<2, 1, 1, T>& sys, T Ts = T{0}) {
+[[nodiscard]] constexpr BiquadResult<T> to_coeffs(const StateSpace<2, 1, 1, T>& sys, T Ts = T{0}) {
     if (!sys.is_discrete() && !sys.is_continuous()) {
-        return detail::refused<SecondOrderCoeffs<T>>(DesignStatus::invalid_sample_time); // no time domain
+        return detail::refused<BiquadResult<T>>(DesignStatus::invalid_sample_time); // no time domain
     }
     StateSpace<2, 1, 1, T> sys_d = sys;
     if (sys.is_continuous()) {
         if (!damp::finite_positive(Ts)) {
-            return detail::refused<SecondOrderCoeffs<T>>(DesignStatus::invalid_sample_time);
+            return detail::refused<BiquadResult<T>>(DesignStatus::invalid_sample_time);
         }
         auto opt = discretize(sys, Ts, DiscretizationMethod::Tustin);
         if (!opt) {
-            return detail::refused<SecondOrderCoeffs<T>>(DesignStatus::singular);
+            return detail::refused<BiquadResult<T>>(DesignStatus::singular);
         }
         sys_d = *opt;
     }
@@ -242,12 +245,13 @@ template<typename T = float>
     // (e.g. any Tustin-discretized system).
     const T a1 = -(A00 + A11);
     const T a2 = (A00 * A11) - (A01 * A10);
-    return SecondOrderCoeffs<T>{
+    return BiquadResult<T>{
         .b0 = D0,
         .b1 = (C0 * B_0) + (C1 * B_1) + (D0 * a1),
         .b2 = (D0 * a2) + (C0 * ((A01 * B_1) - (A11 * B_0))) + (C1 * ((A10 * B_0) - (A00 * B_1))),
         .a1 = a1,
         .a2 = a2,
+        .Ts = sys_d.Ts,
     };
 }
 
@@ -258,20 +262,20 @@ template<typename T = float>
  *
  * @param tf Transfer function
  * @param Ts Sample time
- * @return SecondOrderCoeffs\<T\> DSP coefficients
+ * @return BiquadResult\<T\> DSP coefficients
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> to_coeffs(const TransferFunction<3, 3, T>& tf, T Ts) {
+[[nodiscard]] constexpr BiquadResult<T> to_coeffs(const TransferFunction<3, 3, T>& tf, T Ts) {
     if (!damp::finite_positive(Ts)) {
-        return detail::refused<SecondOrderCoeffs<T>>(DesignStatus::invalid_sample_time);
+        return detail::refused<BiquadResult<T>>(DesignStatus::invalid_sample_time);
     }
     const auto sys_c = tf.to_state_space();
     if (!sys_c) {
-        return detail::refused<SecondOrderCoeffs<T>>(DesignStatus::singular);
+        return detail::refused<BiquadResult<T>>(DesignStatus::singular);
     }
     const auto sys_d = discretize(*sys_c, Ts, DiscretizationMethod::Tustin);
     if (!sys_d) {
-        return detail::refused<SecondOrderCoeffs<T>>(DesignStatus::singular);
+        return detail::refused<BiquadResult<T>>(DesignStatus::singular);
     }
     return to_coeffs(*sys_d);
 }
@@ -319,34 +323,38 @@ template<typename T>
     return omega / damp::tan(omega * Ts / T{2});
 }
 
-/**
- * @brief Analog design frequency that Tustin (k = 2/Ts) maps onto digital @p f
- *
- * f_a = tan(π·f·Ts)/(π·Ts). Requires valid_cutoff(f, Ts).
- */
-template<typename T>
-[[nodiscard]] constexpr T prewarped_frequency(T f, T Ts) {
-    const T pi_Ts = damp::numbers::pi_v<T> * Ts;
-    return damp::tan(pi_Ts * f) / pi_Ts;
-}
-
 // Biquad (second-order IIR) designs from the RBJ audio-EQ cookbook formulas: the discrete
 // notch, band-pass and second-order high-pass, and the EQ section at the end.
 //
 // Coefficients use the normalized difference equation
 //   y[n] = b0·x[n] + b1·x[n-1] + b2·x[n-2] − a1·y[n-1] − a2·y[n-2]
-// matching SecondOrderCoeffs and the Biquad runtime. Frequencies are designed
+// matching BiquadResult and the Biquad runtime. Frequencies are designed
 // directly in the digital domain: ω₀ = 2π·f·Ts. Quality factor Q controls
 // bandwidth (BW in octaves ≈ asinh(1/2Q)·2/ln2 near ω₀); larger Q is narrower.
 template<typename T>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> normalize_biquad(T b0, T b1, T b2, T a0, T a1, T a2) {
-    // Every caller's a0 is a sum of positive terms (> 0 for valid f/Q/gain); guard
-    // only the degenerate zero — return a zero section, not ±∞ coeffs.
-    if (!(damp::abs(a0) > T{0})) {
-        return refused<SecondOrderCoeffs<T>>(DesignStatus::singular);
+[[nodiscard]] constexpr BiquadResult<T> normalize_biquad(T b0, T b1, T b2, T a0, T a1, T a2, T Ts) {
+    // Every caller's a0 is a sum of positive terms (> 0 for valid f/Q/gain): the degenerate
+    // zero is refused, and a spec so extreme that a coefficient overflows T.
+    if (!damp::isfinite(a0)) {
+        return refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
     }
-    const T inv = T{1} / a0;
-    return SecondOrderCoeffs<T>{b0 * inv, b1 * inv, b2 * inv, a1 * inv, a2 * inv};
+    if (!(damp::abs(a0) > T{0})) {
+        return refused<BiquadResult<T>>(DesignStatus::singular);
+    }
+    const T               inv = T{1} / a0;
+    const BiquadResult<T> out{.b0 = b0 * inv, .b1 = b1 * inv, .b2 = b2 * inv, .a1 = a1 * inv, .a2 = a2 * inv, .Ts = Ts};
+    const bool            finite = damp::isfinite(out.b0) && damp::isfinite(out.b1) && damp::isfinite(out.b2) && damp::isfinite(out.a1) && damp::isfinite(out.a2);
+    return finite ? out : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+}
+
+/** @brief The cookbook's A = 10^(gain/40) of an equalizer's gain [dB]: nullopt for a gain that is not finite, or past what A holds in T (pow saturates at T's largest value, or gives 0). */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<T> shelf_amplitude(T gain_db) {
+    if (!damp::isfinite(gain_db)) {
+        return damp::nullopt;
+    }
+    const T A = damp::pow(T{10}, gain_db / T{40});
+    return (damp::finite_positive(A) && A < damp::numeric_limits<T>::max()) ? damp::optional<T>{A} : damp::nullopt;
 }
 } // namespace detail
 
@@ -359,11 +367,12 @@ template<typename T>
  * Coefficients are highest power of s first.
  * A cutoff fc ≤ 0 is refused with DesignStatus::invalid_parameter.
  *
- * @param fc Cutoff frequency [Hz] (must be > 0)
+ * @param spec The cutoff
  * @return TransferFunctionResult<2, 2, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> lowpass_1st(T fc) {
+[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> lowpass_1st(const CutoffSpec<T>& spec) {
+    const T fc = spec.cutoff;
     if (!damp::finite_positive(fc)) {
         return detail::invalid<TransferFunctionResult<2, 2, T>>();
     }
@@ -378,15 +387,16 @@ template<typename T = double>
  * Bilinear (Tustin) discretization of H(s) = ωc/(s + ωc), prewarped so the
  * −3 dB corner sits exactly at @p fc. Returns DSP coefficients ready for runtime use.
  *
- * @param fc Cutoff frequency [Hz] (must satisfy 0 < fc < 1/(2·Ts))
+ * @param spec The cutoff
  * @param Ts Sample time [s] (must be > 0)
- * @return FirstOrderCoeffs\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if @p fc / @p Ts invalid
+ * @return FirstOrderSectionResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if @p fc / @p Ts invalid
  * @note Compare with MATLAB®'s butter(1, 2*fc*Ts).
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderCoeffs<T> lowpass_1st(T fc, T Ts) {
+[[nodiscard]] constexpr FirstOrderSectionResult<T> lowpass_1st(const CutoffSpec<T>& spec, T Ts) {
+    const T fc = spec.cutoff;
     if (!detail::valid_cutoff(fc, Ts)) {
-        return detail::refused<FirstOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
     }
     // Bilinear: s ← k (1 − z⁻¹)/(1 + z⁻¹), k prewarped to ωc.
     // Pole gives a1; numerator is forced to unit DC by construction so
@@ -398,10 +408,11 @@ template<typename T = float>
 
     const T a1 = (omega_c - k) / denom;
     const T dc_sum = T{1} + a1; // = b0 + b1 for H(1) = 1
-    return FirstOrderCoeffs<T>{
+    return FirstOrderSectionResult<T>{
         .b0 = dc_sum / T{2},
         .b1 = dc_sum / T{2},
         .a1 = a1,
+        .Ts = Ts,
     };
 }
 
@@ -414,13 +425,14 @@ template<typename T = float>
  * Coefficients are highest power of s first.
  * A cutoff fc ≤ 0 is refused with DesignStatus::invalid_parameter.
  *
- * @param fc Cutoff frequency [Hz] (must be > 0)
+ * @param spec The cutoff
  * @return TransferFunctionResult<2, 2, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
  * @note Compare with MATLAB®'s butter(1, 2*pi*fc, 'high', 's').
- * @see highpass_1st(fc, Ts) for the discrete Tustin coefficient form
+ * @see highpass_1st({.cutoff = fc}, Ts) for the discrete Tustin coefficient form
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> highpass_1st(T fc) {
+[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> highpass_1st(const CutoffSpec<T>& spec) {
+    const T fc = spec.cutoff;
     if (!damp::finite_positive(fc)) {
         return detail::invalid<TransferFunctionResult<2, 2, T>>();
     }
@@ -436,16 +448,17 @@ template<typename T = double>
  * corner sits exactly at @p fc. Pair with @ref FirstOrderSection or a first-order
  * difference equation. Invalid @p fc / @p Ts are refused.
  *
- * @param fc Cutoff frequency [Hz] (0 < fc < Nyquist)
+ * @param spec The cutoff
  * @param Ts Sample time [s] (> 0)
- * @return FirstOrderCoeffs\<T\> DSP coefficients
+ * @return FirstOrderSectionResult\<T\> DSP coefficients
  * @note Compare with MATLAB®'s butter(1, 2*fc*Ts, 'high').
  * @see lowpass_1st()
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderCoeffs<T> highpass_1st(T fc, T Ts) {
+[[nodiscard]] constexpr FirstOrderSectionResult<T> highpass_1st(const CutoffSpec<T>& spec, T Ts) {
+    const T fc = spec.cutoff;
     if (!detail::valid_cutoff(fc, Ts)) {
-        return detail::refused<FirstOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
     }
     // Prewarped bilinear of H(s) = s/(s+ωc). Pin a1 from the pole; force exact
     // DC null (b1 = −b0) and unit Nyquist gain H(−1) = 1 by construction:
@@ -455,10 +468,11 @@ template<typename T = float>
     const T denom = omega_c + k;
     const T a1 = (omega_c - k) / denom;
     const T b0 = (T{1} - a1) / T{2};
-    return FirstOrderCoeffs<T>{
+    return FirstOrderSectionResult<T>{
         .b0 = b0,
         .b1 = -b0,
         .a1 = a1,
+        .Ts = Ts,
     };
 }
 
@@ -470,14 +484,15 @@ template<typename T = float>
  * H(s) = ω₀² / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π fc (damping ratio ζ = 1/(2Q)).
  * Coefficients are highest power of s first (den[0] = 1: monic s²).
  *
- * A trailing Ts, `lowpass_2nd(fc, Q, Ts)`, is the discrete (Tustin) coefficient form.
+ * A trailing Ts, `lowpass_2nd({.cutoff = fc, .Q = Q}, Ts)`, is the discrete (Tustin) coefficient form.
  *
- * @param fc Cutoff frequency [Hz]
- * @param Q  Quality factor (default 1/√2, 2nd-order Butterworth)
+ * @param spec The cutoff and Q
  * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> lowpass_2nd(T fc, T Q = damp::numbers::inv_sqrt2_v<T>) {
+[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> lowpass_2nd(const SecondOrderSpec<T>& spec) {
+    const T fc = spec.cutoff;
+    const T Q = spec.Q;
     if (!damp::finite_positive(fc) || !detail::valid_Q(Q)) {
         return detail::invalid<TransferFunctionResult<3, 3, T>>();
     }
@@ -498,15 +513,16 @@ template<typename T = double>
  * @p fc so the digital response at fc equals the analog one (−3 dB for the
  * Butterworth Q = 1/√2). Equivalent to the RBJ cookbook low-pass.
  *
- * @param fc Cutoff frequency [Hz] (0 < fc < Nyquist)
- * @param Q  Quality factor (1/√2 = Butterworth); must be > 0
+ * @param spec The cutoff and Q
  * @param Ts Sample time [s] (> 0)
- * @return SecondOrderCoeffs\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if arguments invalid
+ * @return BiquadResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if arguments invalid
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> lowpass_2nd(T fc, T Q, T Ts) {
+[[nodiscard]] constexpr BiquadResult<T> lowpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
+    const T fc = spec.cutoff;
+    const T Q = spec.Q;
     if (!detail::valid_cutoff(fc, Ts) || !detail::valid_Q(Q)) {
-        return detail::refused<SecondOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
     // Discretize H(s) = ω₀² / (s² + (ω₀/Q)s + ω₀²) with the bilinear transform
     // s ← k·(1 − z⁻¹)/(1 + z⁻¹), k prewarped to ω₀. Clearing (1 + z⁻¹)² gives a
@@ -530,12 +546,13 @@ template<typename T = float>
     // -ffast-math reassociation in downstream builds instead of depending on the raw
     // bilinear numerator/denominator terms cancelling exactly.
     const T dc_sum = T{1} + a1 + a2;
-    return SecondOrderCoeffs<T>{
+    return BiquadResult<T>{
         .b0 = dc_sum / T{4},
         .b1 = dc_sum / T{2},
         .b2 = dc_sum / T{4},
         .a1 = a1,
         .a2 = a2,
+        .Ts = Ts,
     };
 }
 
@@ -547,16 +564,17 @@ template<typename T = float>
  * H(s) = s² / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π fc.
  * Coefficients are highest power of s first (den[0] = 1: monic s²).
  *
- * A trailing Ts, `highpass_2nd(fc, Q, Ts)`, is the discrete (RBJ) coefficient form.
+ * A trailing Ts, `highpass_2nd({.cutoff = fc, .Q = Q}, Ts)`, is the discrete (RBJ) coefficient form.
  *
- * @param fc Cutoff frequency [Hz]
- * @param Q  Quality factor (default 1/√2, 2nd-order Butterworth)
+ * @param spec The cutoff and Q
  * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
  * @note Compare with MATLAB®'s butter(2, 2*pi*fc, 'high', 's') (Q = 1/√2).
- * @see highpass_2nd(fc, Q, Ts) for the discrete RBJ coefficient form
+ * @see highpass_2nd({.cutoff = fc, .Q = Q}, Ts) for the discrete RBJ coefficient form
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> highpass_2nd(T fc, T Q = damp::numbers::inv_sqrt2_v<T>) {
+[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> highpass_2nd(const SecondOrderSpec<T>& spec) {
+    const T fc = spec.cutoff;
+    const T Q = spec.Q;
     if (!damp::finite_positive(fc) || !detail::valid_Q(Q)) {
         return detail::invalid<TransferFunctionResult<3, 3, T>>();
     }
@@ -576,16 +594,17 @@ template<typename T = double>
  * Counterpart to lowpass_2nd, parameterized by Q
  * (= 1 / 2ζ); the default Q = 1/√2 is the maximally-flat (Butterworth) response.
  *
- * @param fc Cutoff frequency [Hz]
- * @param Q  Quality factor (1/√2 = Butterworth)
+ * @param spec The cutoff and Q
  * @param Ts Sample time [s]
- * @return SecondOrderCoeffs\<T\> normalized biquad coefficients
+ * @return BiquadResult\<T\> normalized biquad coefficients
  * @see lowpass_2nd()
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> highpass_2nd(T fc, T Q, T Ts) {
+[[nodiscard]] constexpr BiquadResult<T> highpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
+    const T fc = spec.cutoff;
+    const T Q = spec.Q;
     if (!detail::valid_cutoff(fc, Ts) || !detail::valid_Q(Q)) {
-        return detail::refused<SecondOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
     const T w0 = T{2} * damp::numbers::pi_v<T> * fc * Ts;
     const auto [s, c] = damp::sincos(w0);
@@ -593,7 +612,7 @@ template<typename T = float>
     // RBJ highpass: num taps ∝ (1+cos) · {1, −2, 1} → exact DC null by shape.
     // Normalize a0; DC identity H(1) = 0 holds independent of -ffast-math.
     const T b0 = (T{1} + c) / T{2};
-    return detail::normalize_biquad<T>(b0, -(T{1} + c), b0, T{1} + alpha, T{-2} * c, T{1} - alpha);
+    return detail::normalize_biquad<T>(b0, -(T{1} + c), b0, T{1} + alpha, T{-2} * c, T{1} - alpha, Ts);
 }
 
 // ---- Band-pass -------------------------------------------------------------
@@ -603,16 +622,17 @@ template<typename T = float>
  *
  * H(s) = (ω₀/Q) s / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π f0 (unit gain at ω₀).
  * Coefficients are highest power of s first (den[0] = 1: monic s²).
- * A trailing Ts, `bandpass(f0, Q, Ts)`, is the discrete (RBJ) coefficient form.
+ * A trailing Ts, `bandpass({.center = f0, .Q = Q}, Ts)`, is the discrete (RBJ) coefficient form.
  *
- * @param f0 Center frequency [Hz]
- * @param Q  Quality factor (higher = narrower band)
+ * @param spec The center frequency and Q
  * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
  * @note Compare with MATLAB®'s iirpeak analog prototype (constant 0 dB peak).
- * @see bandpass(f0, Q, Ts) for the discrete RBJ coefficient form
+ * @see bandpass({.center = f0, .Q = Q}, Ts) for the discrete RBJ coefficient form
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> bandpass(T f0, T Q) {
+[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> bandpass(const ResonanceSpec<T>& spec) {
+    const T f0 = spec.center;
+    const T Q = spec.Q;
     if (!damp::finite_positive(f0) || !detail::valid_Q(Q)) {
         return detail::invalid<TransferFunctionResult<3, 3, T>>();
     }
@@ -631,21 +651,22 @@ template<typename T = double>
  *
  * Passes a band around f0 (gain → 1 at f0), rejecting DC and high frequencies.
  *
- * @param f0 Center frequency [Hz]
- * @param Q  Quality factor (higher = narrower band)
+ * @param spec The center frequency and Q
  * @param Ts Sample time [s]
- * @return SecondOrderCoeffs\<T\> normalized biquad coefficients
+ * @return BiquadResult\<T\> normalized biquad coefficients
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> bandpass(T f0, T Q, T Ts) {
+[[nodiscard]] constexpr BiquadResult<T> bandpass(const ResonanceSpec<T>& spec, T Ts) {
+    const T f0 = spec.center;
+    const T Q = spec.Q;
     if (!detail::valid_cutoff(f0, Ts) || !detail::valid_Q(Q)) {
-        return detail::refused<SecondOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
     const T w0 = T{2} * damp::numbers::pi_v<T> * f0 * Ts;
     const auto [s, c] = damp::sincos(w0);
     const T alpha = s / (T{2} * Q);
-    return detail::normalize_biquad<T>(alpha, T{0}, -alpha, T{1} + alpha, T{-2} * c, T{1} - alpha);
+    return detail::normalize_biquad<T>(alpha, T{0}, -alpha, T{1} + alpha, T{-2} * c, T{1} - alpha, Ts);
 }
 
 // ---- Notch (band-reject) ---------------------------------------------------
@@ -655,16 +676,17 @@ template<typename T = float>
  *
  * H(s) = (s² + ω₀²) / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π f0 (null at ω₀, unit DC/HF).
  * Coefficients are highest power of s first (den[0] = 1: monic s²).
- * A trailing Ts, `notch(f0, Q, Ts)`, is the discrete (RBJ) coefficient form.
+ * A trailing Ts, `notch({.center = f0, .Q = Q}, Ts)`, is the discrete (RBJ) coefficient form.
  *
- * @param f0 Notch (center) frequency [Hz]
- * @param Q  Quality factor (higher = narrower notch)
+ * @param spec The center frequency and Q
  * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
  * @note Compare with MATLAB®'s iirnotch analog prototype.
- * @see notch(f0, Q, Ts) for the discrete RBJ coefficient form
+ * @see notch({.center = f0, .Q = Q}, Ts) for the discrete RBJ coefficient form
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> notch(T f0, T Q) {
+[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> notch(const ResonanceSpec<T>& spec) {
+    const T f0 = spec.center;
+    const T Q = spec.Q;
     if (!damp::finite_positive(f0) || !detail::valid_Q(Q)) {
         return detail::invalid<TransferFunctionResult<3, 3, T>>();
     }
@@ -688,21 +710,22 @@ template<typename T = double>
  *     ω₀ = 2π·f0·Ts,  α = sinω₀ / (2Q)
  *
  * @note Compare with MATLAB®'s iirnotch(w0, bw).
- * @param f0 Notch (center) frequency [Hz]
- * @param Q  Quality factor (higher = narrower notch)
+ * @param spec The center frequency and Q
  * @param Ts Sample time [s]
- * @return SecondOrderCoeffs\<T\> normalized biquad coefficients
+ * @return BiquadResult\<T\> normalized biquad coefficients
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> notch(T f0, T Q, T Ts) {
+[[nodiscard]] constexpr BiquadResult<T> notch(const ResonanceSpec<T>& spec, T Ts) {
+    const T f0 = spec.center;
+    const T Q = spec.Q;
     if (!detail::valid_cutoff(f0, Ts) || !detail::valid_Q(Q)) {
-        return detail::refused<SecondOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
     const T w0 = T{2} * damp::numbers::pi_v<T> * f0 * Ts;
     const auto [s, c] = damp::sincos(w0);
     const T alpha = s / (T{2} * Q);
-    return detail::normalize_biquad<T>(T{1}, T{-2} * c, T{1}, T{1} + alpha, T{-2} * c, T{1} - alpha);
+    return detail::normalize_biquad<T>(T{1}, T{-2} * c, T{1}, T{1} + alpha, T{-2} * c, T{1} - alpha, Ts);
 }
 
 // ---- All-pass --------------------------------------------------------------
@@ -714,14 +737,15 @@ template<typename T = float>
  * |H(jω)| = 1 for all ω; phase lags through 180° around ω₀ (Q sets the slope).
  * Coefficients are highest power of s first (den[0] = 1: monic s²).
  *
- * @param f0 Center frequency [Hz]
- * @param Q  Quality factor (higher = steeper phase around ω₀)
+ * @param spec The center frequency and Q
  * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
  * @note Compare with MATLAB®'s tf([1, −ω₀/Q, ω₀²], [1, ω₀/Q, ω₀²]).
- * @see allpass(f0, Q, Ts) for the discrete RBJ coefficient form
+ * @see allpass({.center = f0, .Q = Q}, Ts) for the discrete RBJ coefficient form
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> allpass(T f0, T Q) {
+[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> allpass(const ResonanceSpec<T>& spec) {
+    const T f0 = spec.center;
+    const T Q = spec.Q;
     if (!damp::finite_positive(f0) || !detail::valid_Q(Q)) {
         return detail::invalid<TransferFunctionResult<3, 3, T>>();
     }
@@ -738,104 +762,222 @@ template<typename T = double>
 /**
  * @brief Second-order all-pass filter (RBJ cookbook), phase −180° at f0
  *
- * RBJ all-pass at ω₀ = 2π f0 Ts, α = sin ω₀ / (2Q): the bilinear map of allpass(f0, Q)
+ * RBJ all-pass at ω₀ = 2π f0 Ts, α = sin ω₀ / (2Q): the bilinear map of allpass(ResonanceSpec{.center = f0, .Q = Q})
  * prewarped at f0, so the phase is −180° exactly at @p f0. The numerator is the normalized
  * denominator mirrored (b0 = a2, b1 = a1, b2 = 1), so |H| = 1 at every frequency holds for
  * the rounded coefficients too.
  *
- * @param f0 Center frequency [Hz] (0 < f0 < Nyquist)
- * @param Q  Quality factor (higher = steeper phase around f0)
+ * @param spec The center frequency and Q
  * @param Ts Sample time [s] (> 0)
- * @return SecondOrderCoeffs\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if arguments invalid
- * @see allpass(f0, Q) for the continuous prototype
+ * @return BiquadResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if arguments invalid
+ * @see allpass(ResonanceSpec{.center = f0, .Q = Q}) for the continuous prototype
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> allpass(T f0, T Q, T Ts) {
+[[nodiscard]] constexpr BiquadResult<T> allpass(const ResonanceSpec<T>& spec, T Ts) {
+    const T f0 = spec.center;
+    const T Q = spec.Q;
     if (!detail::valid_cutoff(f0, Ts) || !detail::valid_Q(Q)) {
-        return detail::refused<SecondOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
     const auto [s, c] = damp::sincos(T{2} * damp::numbers::pi_v<T> * f0 * Ts);
     const T alpha = s / (T{2} * Q);
     const T a1 = (T{-2} * c) / (T{1} + alpha);
     const T a2 = (T{1} - alpha) / (T{1} + alpha);
-    return SecondOrderCoeffs<T>{.b0 = a2, .b1 = a1, .b2 = T{1}, .a1 = a1, .a2 = a2};
+    return BiquadResult<T>{.b0 = a2, .b1 = a1, .b2 = T{1}, .a1 = a1, .a2 = a2, .Ts = Ts};
+}
+// ---- Butterworth low-pass and high-pass of order N --------------------------
+
+namespace detail {
+
+/** @brief Qₖ of the Butterworth pair k (1 ≤ k ≤ N/2): 1 / (2 sin((2k − 1)π / 2N)). */
+template<typename T>
+[[nodiscard]] constexpr T butterworth_Q(size_t k, size_t N) {
+    return T{1} / (T{2} * damp::sin(static_cast<T>((2 * k) - 1) * damp::numbers::pi_v<T> / static_cast<T>(2 * N)));
 }
 
-// ---- Butterworth low-pass --------------------------------------------------
-
-/**
- * @brief Butterworth low-pass filter design
- *
- * Continuous Butterworth of order 1–4 at cutoff fc [Hz], built as cascade of
- * first- and second-order factors of H(s) = 1 / B_n(s/ωc) with the standard
- * quadratic quality factors Q = 1/(2ζ):
- * - n=1: single real pole
- * - n=2: Q = 1/(2 sin(π/4)) = 1/√2
- * - n=3: real pole × quadratic with Q = 1/(2 sin(π/6)) = 1
- * - n=4: quadratics with Q = 1/(2 sin(π/8)), 1/(2 sin(3π/8))
- *
- * @param fc Cutoff frequency [Hz] (> 0)
- * @return StateSpaceResult with the continuous filter; refused (invalid_parameter) if fc ≤ 0
- */
-template<size_t Order, typename T = double>
-    requires(Order >= 1 && Order <= 4)
-[[nodiscard]] constexpr StateSpaceResult<Order, 1, 1, T> butterworth_lowpass(T fc) {
-    using Result = StateSpaceResult<Order, 1, 1, T>;
-    if (!(fc > T{0}) || !damp::isfinite(fc)) {
-        return detail::invalid<Result>();
-    }
-    damp::optional<StateSpace<Order, 1, 1, T>> opt{};
-    if constexpr (Order == 1) {
-        opt = lowpass_1st<T>(fc).tf.to_state_space();
-    } else if constexpr (Order == 2) {
-        // Butterworth Q = 1/√2
-        opt = lowpass_2nd(fc, damp::numbers::inv_sqrt2_v<T>).tf.to_state_space();
-    } else if constexpr (Order == 3) {
-        // B3(s) ∝ (s+1)(s² + s + 1) → Q = 1 on the quadratic at the same ωc
-        opt = (lowpass_1st<T>(fc).tf * lowpass_2nd(fc, T{1}).tf).to_state_space();
-    } else { // Order == 4
-        // B4 factors: Q_k = 1/(2 sin((2k−1)π / 8)), k = 1, 2
-        const T pi = damp::numbers::pi_v<T>;
-        const T q1 = T{1} / (T{2} * damp::sin(pi / T{8}));
-        const T q2 = T{1} / (T{2} * damp::sin(T{3} * pi / T{8}));
-        opt = (lowpass_2nd(fc, q1).tf * lowpass_2nd(fc, q2).tf).to_state_space();
-    }
-    if (!opt) {
-        return detail::refused<Result>(DesignStatus::singular);
-    }
-    return detail::designed(*opt);
+/** @brief A first-order section as a BiquadResult, b₂ = a₂ = 0. */
+template<typename T>
+[[nodiscard]] constexpr BiquadResult<T> first_order_section(const FirstOrderSectionResult<T>& c) {
+    return BiquadResult<T>{.b0 = c.b0, .b1 = c.b1, .b2 = T{0}, .a1 = c.a1, .a2 = T{0}, .Ts = c.Ts, .success = c.success, .status = c.status};
 }
 
+} // namespace detail
+
 /**
- * @brief Butterworth low-pass filter design (discrete-time)
+ * @brief Nth-order Butterworth low-pass at cutoff @p fc as second-order sections, any order
  *
- * Creates a discrete-time Butterworth low-pass filter of specified order.
- * Butterworth filters have maximally flat magnitude response in passband.
- * The analog prototype is prewarped so the −3 dB corner lands exactly on @p fc
- * after the Tustin step.
+ * Each section is the prewarped Tustin @ref lowpass_2nd at the same corner, Qₖ = 1/(2 sin((2k − 1)π/2N)),
+ * with a @ref lowpass_1st section for odd N, so the cascade is MATLAB®'s butter(N, 2·fc·Ts) and the
+ * −3 dB corner lands on @p fc. The sections run from the lowest Q to the highest ('up'), each with
+ * unity DC gain.
  *
- * @param fc Cutoff frequency [Hz] (0 < fc < Nyquist)
- * @param Ts Sample time [s]
- * @return StateSpaceResult with the discrete filter; refused with invalid_sample_time if Ts ≤ 0,
- *         invalid_parameter if fc is outside (0, Nyquist), singular if the Tustin step fails
- * @note Compare with MATLAB®'s butter(Order, 2*fc*Ts).
+ * @code
+ * constexpr float kTs = 1.0f / 10000.0f;
+ * static constinit BiquadCascade<3, float> lpf{design::lowpass_sections<6>({.cutoff = 200.0f}, kTs)};
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s [z, p, k] = butter(N, 2*fc*Ts); sos = zp2sos(z, p, k).
+ *
+ * @tparam N Filter order (≥ 1)
+ * @param spec The cutoff
+ * @param Ts [s] Sample time, > 0
+ * @return ⌈N/2⌉ sections; invalid_sample_time if Ts ≤ 0, invalid_parameter if fc is outside (0, Nyquist)
  */
-template<size_t Order, typename T = float>
-    requires(Order >= 1 && Order <= 4)
-[[nodiscard]] constexpr StateSpaceResult<Order, 1, 1, T> butterworth_lowpass(T fc, T Ts) {
-    using Result = StateSpaceResult<Order, 1, 1, T>;
+template<size_t N, typename T = double>
+    requires(N >= 1)
+[[nodiscard]] constexpr SecondOrderSectionsResult<(N + 1) / 2, T> lowpass_sections(const CutoffSpec<T>& spec, T Ts) {
+    const T fc = spec.cutoff;
+    using Result = SecondOrderSectionsResult<(N + 1) / 2, T>;
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<Result>(detail::cutoff_status(Ts));
     }
-    const auto proto = butterworth_lowpass<Order, T>(detail::prewarped_frequency(fc, Ts));
-    if (!proto.success) {
-        return proto;
+    Result out{.Ts = Ts};
+    size_t s = 0;
+    if constexpr (N % 2 == 1) {
+        out.sections[s++] = detail::first_order_section(lowpass_1st({.cutoff = fc}, Ts));
     }
-    const auto sys_d = discretize(proto.sys, Ts, DiscretizationMethod::Tustin);
-    if (!sys_d) {
-        return detail::refused<Result>(DesignStatus::singular);
+    for (size_t k = N / 2; k >= 1; --k) {
+        out.sections[s++] = lowpass_2nd({.cutoff = fc, .Q = detail::butterworth_Q<T>(k, N)}, Ts);
     }
-    return detail::designed(*sys_d);
+    for (const auto& c : out.sections) {
+        if (!c.success) {
+            return detail::refused<Result>(c.status);
+        }
+    }
+    return detail::set_status(out, DesignStatus::ok);
+}
+
+/**
+ * @brief Nth-order Butterworth high-pass at cutoff @p fc as second-order sections, any order
+ *
+ * The high-pass counterpart of `lowpass_sections`: @ref highpass_2nd sections at
+ * the Butterworth Qₖ and a @ref highpass_1st section for odd N, each with unity gain at Nyquist.
+ *
+ * @note Compare with MATLAB®'s [z, p, k] = butter(N, 2*fc*Ts, 'high'); sos = zp2sos(z, p, k).
+ *
+ * @tparam N Filter order (≥ 1)
+ * @param spec The cutoff
+ * @param Ts [s] Sample time, > 0
+ * @return ⌈N/2⌉ sections; invalid_sample_time if Ts ≤ 0, invalid_parameter if fc is outside (0, Nyquist)
+ */
+template<size_t N, typename T = double>
+    requires(N >= 1)
+[[nodiscard]] constexpr SecondOrderSectionsResult<(N + 1) / 2, T> highpass_sections(const CutoffSpec<T>& spec, T Ts) {
+    const T fc = spec.cutoff;
+    using Result = SecondOrderSectionsResult<(N + 1) / 2, T>;
+    if (!detail::valid_cutoff(fc, Ts)) {
+        return detail::refused<Result>(detail::cutoff_status(Ts));
+    }
+    Result out{.Ts = Ts};
+    size_t s = 0;
+    if constexpr (N % 2 == 1) {
+        out.sections[s++] = detail::first_order_section(highpass_1st({.cutoff = fc}, Ts));
+    }
+    for (size_t k = N / 2; k >= 1; --k) {
+        out.sections[s++] = highpass_2nd({.cutoff = fc, .Q = detail::butterworth_Q<T>(k, N)}, Ts);
+    }
+    for (const auto& c : out.sections) {
+        if (!c.success) {
+            return detail::refused<Result>(c.status);
+        }
+    }
+    return detail::set_status(out, DesignStatus::ok);
+}
+
+namespace detail {
+
+/** @brief p(x)·(x² + c₁x + c₂), or p(x)·(x + c₁) for c₂ = 0, highest power first: @p p holds the product so far and zeros after it. */
+template<size_t N, typename T>
+constexpr void multiply_section(damp::array<T, N>& p, T c1, T c2) {
+    for (size_t k = N - 1; k >= 1; --k) {
+        p[k] += (c1 * p[k - 1]) + ((k >= 2) ? c2 * p[k - 2] : T{0});
+    }
+}
+
+} // namespace detail
+
+/**
+ * @brief Nth-order Butterworth low-pass filter design (continuous-time)
+ *
+ * H(s) = ω_cᴺ / B(s), ω_c = 2π fc, B the product of s² + (ω_c/Qₖ)s + ω_c², Qₖ = 1/(2 sin((2k − 1)π/2N)),
+ * and of s + ω_c for an odd N. Coefficients are highest power of s first, den[0] = 1. A trailing
+ * Ts, `lowpass<N>({.cutoff = fc}, Ts)`, is the discrete direct form.
+ *
+ * @tparam N Filter order (1–4)
+ * @param spec The cutoff
+ * @return TransferFunctionResult<N + 1, N + 1, T>; refused (invalid_parameter) if fc is not finite and positive
+ * @note Compare with MATLAB®'s butter(N, 2*pi*fc, 's').
+ */
+template<size_t N, typename T = double>
+    requires(N >= 1 && N <= 4)
+[[nodiscard]] constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& spec) {
+    if (!damp::finite_positive(spec.cutoff)) {
+        return detail::invalid<TransferFunctionResult<N + 1, N + 1, T>>();
+    }
+    const T                           omega_c = T{2} * damp::numbers::pi_v<T> * spec.cutoff;
+    TransferFunction<N + 1, N + 1, T> tf{.num = {}, .den = {T{1}}};
+    if constexpr (N % 2 == 1) {
+        detail::multiply_section(tf.den, omega_c, T{0});
+    }
+    for (size_t k = 1; k <= N / 2; ++k) {
+        detail::multiply_section(tf.den, omega_c / detail::butterworth_Q<T>(k, N), omega_c * omega_c);
+    }
+    tf.num[N] = tf.den[N]; // unit DC gain
+    return detail::designed(tf);
+}
+
+/**
+ * @brief Nth-order Butterworth low-pass at cutoff @p fc, prewarped Tustin, as one direct form for LowPass
+ *
+ * The filter `lowpass_sections<N>` designs, its sections' denominators multiplied out. Tustin puts
+ * every zero at z = −1, so the numerator is (1 + z⁻¹)^N scaled to unit DC gain on the
+ * rounded denominator, as lowpass_2nd pins its taps.
+ *
+ * Status: invalid_sample_time if Ts ≤ 0; invalid_parameter if fc is outside (0, Nyquist), or
+ * (N = 3, 4) too close to 0 or Nyquist for a stable direct form in T: use lowpass_sections, which
+ * takes any order.
+ *
+ * @tparam N Filter order (1–4)
+ * @param spec The cutoff
+ * @param Ts [s] Sample time
+ * @return LowPassResult for LowPass\<N\>
+ * @note Compare with MATLAB®'s butter(N, 2*fc*Ts).
+ */
+template<size_t N, typename T = double>
+    requires(N >= 1 && N <= 4)
+[[nodiscard]] constexpr LowPassResult<N, T> lowpass(const CutoffSpec<T>& spec, T Ts) {
+    using Result = LowPassResult<N, T>;
+    const auto sos = lowpass_sections<N>(spec, Ts);
+    if (!sos.success) {
+        return detail::refused<Result>(sos.status);
+    }
+    damp::array<T, N + 1> den{T{1}};
+    for (const auto& c : sos.sections) {
+        detail::multiply_section(den, c.a1, c.a2);
+    }
+    // Certify the coefficients as rounded to T: near fc = 0 or Nyquist a float direct form
+    // cannot hold the poles inside the unit circle, even from exact coefficients.
+    if (!detail::schur_stable(den)) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    }
+    // b = g·(1 + z⁻¹)^N with Σb = 1 + Σa: unit DC gain by construction, as in lowpass_2nd.
+    // Summed in double: 1 + Σa nearly cancels, and in float -ffast-math's summation order alone
+    // moves the DC gain by a percent.
+    double dc_sum = 0.0;
+    for (const T d : den) {
+        dc_sum += static_cast<double>(d);
+    }
+    const T g = static_cast<T>(dc_sum / static_cast<double>(size_t{1} << N));
+    Result  out{.Ts = Ts};
+    T       binomial{1};
+    for (size_t k = 0; k <= N; ++k) {
+        out.b[k] = binomial * g;
+        binomial = binomial * static_cast<T>(N - k) / static_cast<T>(k + 1);
+    }
+    for (size_t k = 0; k < N; ++k) {
+        out.a[k] = den[k + 1];
+    }
+    return detail::set_status(out, DesignStatus::ok);
 }
 
 // ---- Audio EQ (RBJ cookbook): peaking, low shelf, high shelf ---------------
@@ -843,44 +985,55 @@ template<size_t Order, typename T = float>
 /**
  * @brief Peaking (bell) EQ filter: boost or cut a band around f0.
  *
- * @param f0      Center frequency [Hz]
- * @param Q       Quality factor (higher = narrower bell)
- * @param gain_db Peak gain at f0 [dB] (positive = boost, negative = cut)
+ * @param spec The frequency, the gain there and Q
  * @param Ts      Sample time [s]
- * @return SecondOrderCoeffs\<T\> normalized biquad coefficients
+ * @return BiquadResult\<T\> normalized biquad coefficients
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> peaking(T f0, T Q, T gain_db, T Ts) {
+[[nodiscard]] constexpr BiquadResult<T> peaking(const EqualizerSpec<T>& spec, T Ts) {
+    const T f0 = spec.frequency;
+    const T Q = spec.Q;
+    const T gain_db = spec.gain_db;
     if (!detail::valid_cutoff(f0, Ts) || !detail::valid_Q(Q)) {
-        return detail::refused<SecondOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const T A = damp::pow(T{10}, gain_db / T{40});
+    const auto amplitude = detail::shelf_amplitude(gain_db);
+    if (!amplitude) {
+        return detail::refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    }
+    const T A = *amplitude;
     const T w0 = T{2} * damp::numbers::pi_v<T> * f0 * Ts;
     const auto [s, c] = damp::sincos(w0);
     const T alpha = s / (T{2} * Q);
     return detail::normalize_biquad<T>(
         T{1} + (alpha * A), T{-2} * c, T{1} - (alpha * A),
-        T{1} + (alpha / A), T{-2} * c, T{1} - (alpha / A)
+        T{1} + (alpha / A), T{-2} * c, T{1} - (alpha / A),
+        Ts
     );
 }
 
 /**
  * @brief Low-shelf EQ filter: boost or cut everything below fc.
  *
- * @param fc      Shelf corner frequency [Hz]
- * @param gain_db Shelf gain [dB]
+ * @param spec The frequency, the gain there and Q
  * @param Ts      Sample time [s]
- * @param Q       Shelf shape (default 1/√2)
- * @return SecondOrderCoeffs\<T\> normalized biquad coefficients
+ * @return BiquadResult\<T\> normalized biquad coefficients
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> lowshelf(T fc, T gain_db, T Ts, T Q = damp::numbers::inv_sqrt2_v<T>) {
+[[nodiscard]] constexpr BiquadResult<T> lowshelf(const EqualizerSpec<T>& spec, T Ts) {
+    const T fc = spec.frequency;
+    const T gain_db = spec.gain_db;
+    const T Q = spec.Q;
     if (!detail::valid_cutoff(fc, Ts) || !detail::valid_Q(Q)) {
-        return detail::refused<SecondOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const T A = damp::pow(T{10}, gain_db / T{40});
+    const auto amplitude = detail::shelf_amplitude(gain_db);
+    if (!amplitude) {
+        return detail::refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    }
+    const T A = *amplitude;
     const T w0 = T{2} * damp::numbers::pi_v<T> * fc * Ts;
     const auto [s, c] = damp::sincos(w0);
     const T alpha = s / (T{2} * Q);
@@ -893,26 +1046,32 @@ template<typename T = float>
         A * (Ap - (Am * c) - tsa),
         Ap + (Am * c) + tsa,
         T{-2} * (Am + (Ap * c)),
-        Ap + (Am * c) - tsa
+        Ap + (Am * c) - tsa,
+        Ts
     );
 }
 
 /**
  * @brief High-shelf EQ filter: boost or cut everything above fc.
  *
- * @param fc      Shelf corner frequency [Hz]
- * @param gain_db Shelf gain [dB]
+ * @param spec The frequency, the gain there and Q
  * @param Ts      Sample time [s]
- * @param Q       Shelf shape (default 1/√2)
- * @return SecondOrderCoeffs\<T\> normalized biquad coefficients
+ * @return BiquadResult\<T\> normalized biquad coefficients
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr SecondOrderCoeffs<T> highshelf(T fc, T gain_db, T Ts, T Q = damp::numbers::inv_sqrt2_v<T>) {
+[[nodiscard]] constexpr BiquadResult<T> highshelf(const EqualizerSpec<T>& spec, T Ts) {
+    const T fc = spec.frequency;
+    const T gain_db = spec.gain_db;
+    const T Q = spec.Q;
     if (!detail::valid_cutoff(fc, Ts) || !detail::valid_Q(Q)) {
-        return detail::refused<SecondOrderCoeffs<T>>(detail::cutoff_status(Ts));
+        return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const T A = damp::pow(T{10}, gain_db / T{40});
+    const auto amplitude = detail::shelf_amplitude(gain_db);
+    if (!amplitude) {
+        return detail::refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    }
+    const T A = *amplitude;
     const T w0 = T{2} * damp::numbers::pi_v<T> * fc * Ts;
     const auto [s, c] = damp::sincos(w0);
     const T alpha = s / (T{2} * Q);
@@ -925,7 +1084,8 @@ template<typename T = float>
         A * (Ap + (Am * c) - tsa),
         Ap - (Am * c) + tsa,
         T{2} * (Am - (Ap * c)),
-        Ap - (Am * c) - tsa
+        Ap - (Am * c) - tsa,
+        Ts
     );
 }
 } // namespace design

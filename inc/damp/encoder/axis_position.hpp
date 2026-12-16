@@ -32,7 +32,7 @@ namespace damp {
  * | linear motor | a pole pitch | counts per pitch | the pitch (m) |
  *
  * Every view is derived on demand: @ref phase (where in the period, e.g. the commutation
- * angle) and @ref distance_to (an exact displacement in the axis's units). Because the scale
+ * angle), @ref periods (whole periods and the rest) and @ref distance_to (an exact displacement in the axis's units). Because the scale
  * travels with the value, a consumer needs no encoder configuration of its own.
  *
  * Why counts: a float holds 24 significant bits. A 40M count/rev encoder needs 25.3 bits per
@@ -53,6 +53,17 @@ struct AxisPosition {
      * linear motor). Whole periods are removed exactly, in integers, before converting to float.
      */
     [[nodiscard]] constexpr T phase() const { return wrapped(counts.whole, counts.frac, counts_per_period); }
+
+    /**
+     * @brief The position in periods, the whole ones exact (0 without a period): the turns of a rotary
+     * axis, which a @ref MultiTurn is made from, `MultiTurn{axis.periods()}`.
+     */
+    [[nodiscard]] constexpr SplitReal<T> periods() const {
+        if (counts_per_period <= 0) {
+            return {}; // invalid scale; never divide by zero
+        }
+        return {counts.whole / counts_per_period, (static_cast<T>(counts.whole % counts_per_period) + counts.frac) / static_cast<T>(counts_per_period)};
+    }
 
     /** @brief Displacement from here to @p target, in the axis's units (an exact count difference, then scaled). */
     [[nodiscard]] constexpr T distance_to(const SplitReal<T>& target) const {

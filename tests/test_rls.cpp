@@ -104,7 +104,7 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(design::rls<1>({.memory = 1.0, .p0 = 0.0}, kTs).status == DesignStatus::invalid_parameter);
         CHECK(design::rls<1>({.memory = kTs / 1000.0}, kTs).status == DesignStatus::invalid_parameter); // λ = e^(−1000) underflows
         // λ = e^(−95) in float is subnormal, too small to invert: an update scales P by 1/λ, formed where λ is set.
-        static_assert(!design::rls<1>(design::RlsGains<float>{.memory = 1.0f, .p0 = 1e-10f}, 95.0f).success);
+        static_assert(!design::rls<1>(design::RLSGains<float>{.memory = 1.0f, .p0 = 1e-10f}, 95.0f).success);
         CHECK(design::rls<1>({.memory = 1.0}, kTs, ParameterLimits{.lower = {1.0}, .upper = {0.0}}).status == DesignStatus::invalid_parameter);
 
         const auto refused = design::rls<1>({.memory = -1.0}, kTs);
@@ -335,7 +335,7 @@ TEST_SUITE("Recursive Least Squares") {
         // λ < 1 with no information divides P by λ every sample: unbounded growth
         // (inf in float after a few hundred samples, then NaN gains).
         const float   p0 = 10.0f;
-        const auto    gains = design::RlsGains<float>{.memory = static_cast<float>(memory_for(0.9)), .p0 = p0};
+        const auto    gains = design::RLSGains<float>{.memory = static_cast<float>(memory_for(0.9)), .p0 = p0};
         RLS<1, float> rls(design::rls<1>(gains, static_cast<float>(kTs)));
         RLS<2, float> rlsv(design::rls<2>(gains, static_cast<float>(kTs)));
         for (int k = 0; k < 1000; ++k) {
@@ -352,6 +352,28 @@ TEST_SUITE("Recursive Least Squares") {
             REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
         CHECK(rls.state().theta[0] == doctest::Approx(2.0f).epsilon(1e-3));
+    }
+
+    TEST_CASE_TEMPLATE("RLS covariance is the textbook (P − k φᵀP)/λ, exactly symmetric at every update", T, float, double) {
+        constexpr auto kRes = design::rls<3>({.memory = 0.2, .p0 = 100.0}, 1e-2);
+        RLS<3, T>      rls{kRes.template as<T>()};
+        Matrix         P = Matrix<3, 3>::identity() * 100.0;
+        const double   lambda = kRes.lambda;
+        for (int n = 0; n < 200; ++n) {
+            const ColVec phi{std::sin(0.3 * n), std::cos(0.71 * n), 1.0};
+            rls.update(phi.template as<T>(), static_cast<T>(phi(0) - (2.0 * phi(1)) + 0.5));
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
+            const ColVec k = (P * phi) / (lambda + dot(phi, P * phi));
+            P = (P - (k * phi.transpose() * P)) / lambda;
+            P = P * std::min(1.0, 300.0 / P.trace());
+            const auto& got = rls.state().covariance;
+            for (size_t i = 0; i < 3; ++i) {
+                for (size_t j = 0; j < 3; ++j) {
+                    CHECK(got(i, j) == got(j, i));
+                    CHECK(std::fabs(static_cast<double>(got(i, j)) - P(i, j)) <= 200.0 * static_cast<double>(std::numeric_limits<T>::epsilon()) * 100.0);
+                }
+            }
+        }
     }
 
     TEST_CASE("RLS accepts a valid tiny forgetting factor") {

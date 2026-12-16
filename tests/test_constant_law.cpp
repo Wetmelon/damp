@@ -23,7 +23,7 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/model_inverse.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -36,6 +36,7 @@
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 
@@ -59,6 +60,23 @@ inline constexpr auto kDelayed = *discretize(mass_spring(), kTs, design::InputDe
 inline constexpr Matrix kQ2{{1e3, 0.0}, {0.0, 1.0}};
 inline constexpr Matrix kQ3{{1e3, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}};
 inline constexpr Matrix kQn{{1e-4, 0.0}, {0.0, 1e-2}};
+
+// A motor driving a load through a shaft: the current, the motor's speed, the shaft's torque and the load's
+// speed, which r is. Its steady state moves every state and the voltage with r, and only the speeds by r itself.
+inline constexpr StateSpace kServo{
+    .A = Matrix{{-200.0, -20.0, 0.0, 0.0}, {100.0, -1.0, -500.0, 0.0}, {0.0, 40.0, 0.0, -40.0}, {0.0, 0.0, 100.0, -2.0}},
+    .B = Matrix{{400.0}, {0.0}, {0.0}, {0.0}},
+    .C = Matrix{{0.0, 0.0, 0.0, 1.0}},
+};
+inline constexpr design::LQRCost kServoCost{.Q = Matrix{{0.1, 0.0, 0.0, 0.0}, {0.0, 0.1, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 10.0}}, .R = 1.0};
+constexpr double                 kServoTs = 0.001; // [s]
+// The target folded into one gain (#391): r alone, with a measured load torque, with delay states, and beside an integrator whose demand limit asks of the current
+inline constexpr design::MeasuredDisturbance kLoad{.Bd = Matrix{{0.0}, {0.0}, {0.0}, {-20.0}}};
+inline constexpr auto                        kFoldLqr = design::state_feedback(kServo, kServoTs, kServoCost, design::TrackedOutputs{});
+inline constexpr auto                        kFoldLoad = design::state_feedback(kServo, kServoTs, kServoCost, design::TrackedOutputs{}, kLoad, design::InputDelay<2>{0.0015});
+inline constexpr auto                        kFoldLqi = design::state_feedback(
+    kServo, kServoTs, kServoCost, design::IntegralAction{.Q = 50.0}, design::InputDelay<2>{0.0015}, design::DemandLimit{.state = 0, .outer = {2, 3, 4}, .lower = -0.5, .upper = 0.5}
+);
 
 // Every family, with and without the delay state.
 inline constexpr auto kLqr = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2});
@@ -255,7 +273,7 @@ TEST_SUITE("Law of a constexpr design") {
             const ColVec<2, float> x{-4.0f + (0.02f * static_cast<float>(k)), 0.0f}; // saturated at first: back-calculation runs
             const float            a = law.step(ColVec{1.0f}, x);
             const float            b = tunable.step(ColVec{1.0f}, x);
-            CHECK(a == doctest::Approx(b).epsilon(1e-5)); // folded constants may round otherwise than members, and the integrator carries it
+            CHECK(static_cast<double>(a) == doctest::Approx(static_cast<double>(b)).epsilon(1e-5)); // folded constants may round otherwise than members, and the integrator carries it
         }
     }
 
@@ -263,7 +281,7 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Dense) / 2);
         static_assert(sizeof(Law<kLqr, float>) < sizeof(Law<kLqr, float>::Dense));
         static_assert(sizeof(Law<kLqgDistDelayed, float>) < sizeof(Law<kLqgDistDelayed, float>::Dense) / 2);
-        static_assert(std::is_empty_v<detail::ConstantObserver<kLqg, float, 2>::Model>);
+        static_assert(std::is_empty_v<detail::ObserverStore<kLqg, float, 2, true>::Model>);
 
         // ::Tunable holds the nonzeros: the delay state's zeros of A, B, C, M and K cost no room.
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Tunable));
@@ -272,7 +290,7 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kLqr, float>::Tunable) <= sizeof(Law<kLqr, float>::Dense));
 
         // The delay state's row of A, and of M, is no code at all.
-        using Observer = detail::ConstantObserver<kLqgDelayed, float, 3>;
+        using Observer = detail::ObserverStore<kLqgDelayed, float, 3, true>;
         static_assert(detail::nonzero_columns<Observer::kA, 2>.n == 0);
         static_assert(detail::nonzero_columns<Observer::kM, 2>.n == 0);
         static_assert(detail::nonzero_columns<Observer::kC, 0>.n == 1);
@@ -328,6 +346,40 @@ TEST_SUITE("Law of a constexpr design") {
         check_three<kLqrDelayed, double>(delayed);
         const auto tracked = [](auto& law, int k) { return law.step(ColVec<1, double>{second(k)}, ColVec<2, double>{reading(k), 0.1}); };
         check_three<kLqrTrack, double>(tracked);
+    }
+
+    TEST_CASE_TEMPLATE("A target no filter reads is folded into one gain on r and d: the commands of ::Dense, which forms it, a demand limit's too (#391)", T, float, double) {
+        const auto state = [](int k) { return ColVec<4, T>{T(0.3 * reading(k)), T(second(k)), T(0.05 * reading(k + 3)), T(reading(k))}; };
+        const auto check = [](auto& law, auto& dense, const auto& tick) {
+            for (int k = 0; k < 200; ++k) {
+                const T u = tick(law, k);
+                const T u_dense = tick(dense, k);
+                CHECK(test::within_ulps(u, u_dense, T{16}, T{20})); // K's terms are up to 20 at these states
+            }
+        };
+        const auto r = [](int k) { return T(1.5 * second(k + 1)); };
+        {
+            Law<kFoldLqr, T>                 law;
+            typename Law<kFoldLqr, T>::Dense dense{kFoldLqr.template as<T>()};
+            check(law, dense, [&](auto& l, int k) { return l.step(r(k), state(k)); });
+        }
+        {
+            Law<kFoldLoad, T>                 law;
+            typename Law<kFoldLoad, T>::Dense dense{kFoldLoad.template as<T>()};
+            check(law, dense, [&](auto& l, int k) { return l.step(ColVec{r(k)}, ColVec{T(second(k + 5))}, state(k)); });
+        }
+        {
+            Law<kFoldLqi, T>                 law;
+            typename Law<kFoldLqi, T>::Dense dense{kFoldLqi.template as<T>()};
+            int                              bound = 0;
+            check(law, dense, [&](auto& l, int k) {
+                const T u = l.step(r(k), state(k));
+                bound += (l.integral.asked(0) != l.applied()) ? 1 : 0; // no limit on u: the demand limit's move
+                return u;
+            });
+            CHECK(bound > 50);
+            CHECK(bound < 350);
+        }
     }
 
     TEST_CASE("LQI: the same commands, the integrators held against a clamp") {
@@ -494,8 +546,8 @@ TEST_SUITE("Law of a constexpr design") {
         static constexpr auto kTwo = design::kalman(kTwoOutputs, design::KalmanNoise{.Q = kQn, .R = Matrix{{1e-4, 0.0}, {0.0, 1e-4}}});
         static_assert(sizeof(Law<kTwo, float>) == sizeof(Law<kOne, float>) + sizeof(float));
         static_assert(sizeof(Law<kTwo, float>::Recursive) == sizeof(Law<kOne, float>::Recursive) + sizeof(float));
-        using MaskedOne = detail::MaskedObserver<kOne, float, 2>;
-        using MaskedTwo = detail::MaskedObserver<kTwo, float, 2>;
+        using MaskedOne = detail::ObserverStore<kOne, float, 2, false>;
+        using MaskedTwo = detail::ObserverStore<kTwo, float, 2, false>;
         static_assert(sizeof(Law<kOne, float>::Tunable) == sizeof(Law<kOne, float>) + sizeof(MaskedOne::Model) + sizeof(MaskedOne::Gain));
         static_assert(sizeof(Law<kTwo, float>::Tunable) == sizeof(Law<kTwo, float>) + sizeof(MaskedTwo::Model) + sizeof(MaskedTwo::Gain));
         using HeldOne = detail::HeldObserver<2, 1, 1, float>;
@@ -605,7 +657,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         REQUIRE(kEso.success);
         static_assert(sizeof(Law<kEso, float>) < sizeof(Law<kEso, float>::Tunable));
         static_assert(sizeof(Law<kEso, float>::Tunable) < sizeof(Law<kEso, float>::Dense));
-        using Store = detail::ConstantEso<kEso, double>;
+        using Store = detail::ESOStore<kEso, double, true>;
         static_assert(detail::nonzero_columns<Store::kPhi, 2>.n == 1); // f̂ is held: one unit entry
         Law<kEso, double>::Dense   held{kEso};
         Law<kEso, double>::Tunable fixed;
