@@ -398,7 +398,7 @@ struct [[nodiscard]] OutputInverseResult {
     Matrix<NU, NX, T>             u_zero{};                            ///< U_s: the input u* per unit zero-dynamics state (x* takes it as is)
     damp::array<size_t, NU>       relative_degree{};                   ///< rᵢ: samples from an input to controlled output i
     size_t                        unstable_zeros{0};                   ///< Zeros outside the unit circle, solved over the preview
-    T                             truncation{0};                       ///< Weight of the first sample past the preview relative to the first one in it, 1/|z|^(NP − max rᵢ) for the zero z nearest the unit circle from outside (0: none)
+    T                             output_miss{0};                      ///< The most an output of C·x* + D·u* misses a unit step in the reference by, when the step enters at the end of the preview: 0 without unstable zeros, above 1 a miss larger than the step
     bool                          success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
     DesignStatus                  status{DesignStatus::not_converged}; ///< ok, or why the inverse is refused
     [[no_unique_address]] Point   operating_point{};                   ///< The operating point on the inverse's model (OP): x_op, each delay state at u_op, u_op, and y_op on the controlled outputs, so y*, x* and u* are absolute
@@ -529,7 +529,8 @@ struct DiskSchur {
     Matrix<NX, NX, T>    Z{};                                 ///< Orthogonal Schur vectors of the balanced matrix
     damp::array<int, NX> e{};                                 ///< Balancing exponents: D = diag(2^e)
     size_t               stable{0};                           ///< Eigenvalues with |λ| < 1, counting a pair as two
-    T                    nearest_outside{0};                  ///< Smallest |λ| among the others (0: none)
+    damp::array<T, NX>   wr{};                                ///< Real parts of the eigenvalues, in no order
+    damp::array<T, NX>   wi{};                                ///< Their imaginary parts
     DesignStatus         status{DesignStatus::not_converged}; ///< ok, singular (an eigenvalue on the unit circle) or not_converged
 
     /** @brief V = D·Z: Schur coordinates to the model's, column j the model-coordinate image of ζⱼ. */
@@ -586,20 +587,18 @@ template<size_t NX, typename T>
     out.e = rs.e;
     out.T_form = rs.T_form;
     out.Z = rs.Z;
-    const auto& wr = rs.wr;
-    const auto& wi = rs.wi;
-    const T     band = damp::sqrt(eps<T>());
-    size_t      inside = 0;
+    out.wr = rs.wr;
+    out.wi = rs.wi;
+    const T band = damp::sqrt(eps<T>());
+    size_t  inside = 0;
     for (size_t i = 0; i < NX; ++i) {
-        const T modulus = damp::hypot(wr[i], wi[i]);
+        const T modulus = damp::hypot(out.wr[i], out.wi[i]);
         if (damp::abs(modulus - T{1}) <= band) {
             out.status = DesignStatus::singular; // a zero on the unit circle: no bounded inverse
             return out;
         }
         if (modulus < T{1}) {
             ++inside;
-        } else if (out.nearest_outside == T{0} || modulus < out.nearest_outside) {
-            out.nearest_outside = modulus;
         }
     }
     out.stable = mat::detail::reorder_schur(out.T_form, out.Z, [](const damp::complex<T>& lambda) { return lambda.abs() < T{1}; });
@@ -772,6 +771,54 @@ template<size_t NX, size_t NU, typename T>
 }
 
 /**
+ * @brief OutputInverseResult::output_miss: what the outputs miss a unit step by that the preview
+ *        does not show until it enters at its end
+ *
+ * Until then x* holds the old steady state, and then it moves by @p entry, the last columns of
+ * X_p, a jump the model does not make. The error the jump leaves runs on A_z, and
+ * Cᵢ·A_z^rᵢ = 0, so output i misses by Cᵢ·A^s·entry at the rᵢ samples s = 0 … rᵢ − 1 after the
+ * step enters and by nothing at any other: the miss of C·x* itself, not a bound on it. The sum
+ * along the row is for every reference stepping at once, by at most 1 each.
+ *
+ * That miss depends on the units of the states, and is nearly 0 where the jump runs along the
+ * zeros' own direction, which no output shows: the plant then misses, since it cannot follow x*.
+ * So the result is at least what a plant of one output misses by under any input that starts when
+ * the step enters. Its output error e must cancel the share of the zero z past the preview,
+ * Σⱼ z^−(j+1)·eⱼ = −z^−m/(z − 1) with m = @p ahead, and |eⱼ| ≤ E keeps the left side within
+ * E/(|z| − 1), so E ≥ |z|^−m·(|z| − 1)/|z − 1|, which is |z|^−m for a real zero above 1.
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr T preview_miss(
+    const Matrix<NX, NX, T>&       A,
+    const Matrix<NU, NX, T>&       Cz,
+    const damp::array<size_t, NU>& r,
+    const DiskSchur<NX, T>&        sch,
+    const Matrix<NX, NU, T>&       entry,
+    size_t                         ahead
+) {
+    T miss = T{0};
+    for (size_t i = 0; i < NX; ++i) {
+        const T modulus = damp::hypot(sch.wr[i], sch.wi[i]);
+        if (modulus > T{1}) {
+            miss = damp::max(miss, damp::pow(T{1} / modulus, ahead) * (modulus - T{1}) / damp::hypot(sch.wr[i] - T{1}, sch.wi[i]));
+        }
+    }
+    for (size_t i = 0; i < NU; ++i) {
+        Matrix<1, NX, T> row = Cz.template block<1, NX>(i, 0); // Cᵢ·A^s
+        for (size_t s = 0; s < r[i]; ++s) {
+            const Matrix<1, NU, T> per_input = entrywise_abs(Matrix<1, NU, T>(row * entry));
+            T                      sum = T{0};
+            for (size_t c = 0; c < NU; ++c) {
+                sum += per_input(0, c);
+            }
+            miss = damp::max(miss, sum);
+            row = row * A;
+        }
+    }
+    return miss;
+}
+
+/**
  * @brief The runtime maps of the inverse from its parts, in the model's coordinates and on the
  *        preview's steps, certified on the steady state
  *
@@ -855,10 +902,7 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
     }
     out.unstable_zeros = NX - sch.stable;
     if (out.unstable_zeros > 0) {
-        out.truncation = T{1};
-        for (size_t j = r_max; j < NP; ++j) {
-            out.truncation /= sch.nearest_outside;
-        }
+        out.output_miss = preview_miss(sys.A, Cz, dec.r, sch, Matrix<NX, NU, T>(out.x_preview.template block<NX, NU>(0, NU * (NP - 2))), NP - 1 - r_max);
     }
     if (!holds_steady_state(sys.A, sys.B, Cz, Dz, out.x_hold, out.u_hold)) {
         return refused<Result>(DesignStatus::not_converged);
@@ -971,7 +1015,7 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
     if constexpr (has_point<decltype(point)>) {
         using Given = damp::remove_cvref_t<decltype(point)>;
         using Out = OutputInverseResult<NX, NU, NP, T, InversePlant{.states = Given::states, .inputs = NU, .input_delays = input_delay_states<decltype(delays_of(opts...))>, .outputs = Given::outputs}>;
-        Out        out{res.x_hold, res.u_hold, res.x_preview, res.u_preview, res.zero_dynamics, res.zero_preview, res.u_zero, res.relative_degree, res.unstable_zeros, res.truncation, res.success, res.status};
+        Out        out{res.x_hold, res.u_hold, res.x_preview, res.u_preview, res.zero_dynamics, res.zero_preview, res.u_zero, res.relative_degree, res.unstable_zeros, res.output_miss, res.success, res.status};
         const auto held = held_selector<plant_outputs<P>, T>(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)); // the controlled outputs, as a map of y
         if constexpr (damp::remove_cvref_t<decltype(held)>::rows() == NU) {
             out.operating_point.x = filter_point<NX, NU, input_delay_states<decltype(delays_of(opts...))>>(point).x;
@@ -1008,10 +1052,16 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * It runs as OutputInverse, `OutputInverse inverse{res}` or `Law<kRes, T>`.
  *
  * This form takes a discrete model. A minimum-phase model needs NP = max rᵢ + 1, rᵢ the relative
- * degree of controlled output i. At rest the inverse is exact for any NP; `truncation` reports how
- * much the reference held past the preview weighs, and a longer preview shrinks it geometrically.
- * The runtime works on the preview's steps, each sample ahead less the reference now, so in float
- * it spends its digits on the motion, not on the absolute position.
+ * degree of controlled output i. At rest the inverse is exact for any NP. The runtime works on the
+ * preview's steps, each sample ahead less the reference now, so in float it spends its digits on
+ * the motion, not on the absolute position.
+ *
+ * A model with a zero z outside the unit circle also needs a preview long enough for it.
+ * `output_miss` reports the most an output of the trajectory, C·x* + D·u*, misses a unit step in
+ * the reference by, when the step enters at the end of the preview, and each sample more divides
+ * it by about |z|: at z = 1.1, 24 samples more leave a tenth of it. Any other reference misses by
+ * at most `output_miss` times what it moves within max rᵢ samples, so a slow motion does with a
+ * shorter preview than a step.
  *
  * The plant is a StateSpace or a linearization, which carries its operating point. About a point
  * the maps are the deviation model's, and y*, x* and u* are absolute: the runtime takes the
@@ -1023,6 +1073,7 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * constexpr double kTs = 0.01;
  * constexpr auto kInverse = design::output_inverse<14>(plant, kTs, design::TrackedOutputs{{0, 1}});
  * static_assert(kInverse.success);
+ * static_assert(kInverse.output_miss < 0.01); // a step past the preview is missed by less than 1%
  *
  * Law<kInverse, float> reference;         // OutputInverse
  * const auto p = reference.step(preview); // preview[j] = y* j samples ahead, preview[0] = now
@@ -1050,7 +1101,9 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  *   then columns scaled to unit size, is above 1/√ε, as state_feedforward's B, or a zero within √ε of the unit
  *   circle (the zero at −1 of a sampled double integrator, a zero at 1).
  * - `invalid_parameter`: NP ≤ max rᵢ, a preview that does not reach the inputs' effect; an
- *   operating point with an entry that is not finite.
+ *   operating point with an entry that is not finite. A longer preview that is still too short for
+ *   a zero outside the unit circle is not refused: the design succeeds at any `output_miss`, and
+ *   above 1 the trajectory misses a step by more than the step. Check it beside `success`.
  * - `not_converged`: the Schur form does not converge, or the inverse fails its steady-state
  *   certificate.
  * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
@@ -1074,6 +1127,13 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * zeros of a fast-sampled plant of relative degree three or more, a non-minimum-phase plant) have
  * one bounded solution, which runs backwards from the future: the preview supplies NP − rᵢ of its
  * terms exactly, and the reference held at its last sample supplies the rest.
+ *
+ * A step that enters at the end of the preview therefore moves x* at once, which the model does
+ * not do. Output i of the trajectory misses the reference at the rᵢ samples from there, and then
+ * follows it again. `output_miss` is the largest of these misses, or, where it is larger,
+ * @f$ |z|^{-m} (|z| - 1) / |z - 1| @f$ over the zeros outside with @f$ m = NP - 1 - \max r_i @f$,
+ * the least a plant with one output misses the step by under any input that starts when the step
+ * enters. What the plant misses by under a law depends on the law.
  *
  * The inverse is certified on the steady state: its maps of the reference now must solve the
  * steady-state target system of the LQ laws and MPC with a normwise backward error below √ε, and
@@ -1437,7 +1497,9 @@ struct TargetPoint {
  * state and the input now of the model's trajectory through them. A law takes them as its
  * reference point: `law.control({}, p.x, p.u)` for a law with a target (an LQG with a disturbance model), whose y_ref is then
  * zero. The preview advances one sample per tick. The zero dynamics start at rest, and reset()
- * returns them there.
+ * returns them there, so start with the reference at rest over the whole first preview: with a
+ * zero outside the unit circle, a step already in it n samples ahead is missed as by a preview of
+ * n + 1 samples (OutputInverseResult::output_miss).
  *
  * With an InputDelay, x* is the model's state, the plant's then its delay states. A law's x_ref is
  * the plant's: it takes the leading entries of p.x and puts u_ref in its own delay states, which

@@ -165,7 +165,7 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
 - Arduino: Damp's headers go before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro (name the controller `PIController`), and a sketch's `abs()` is the standard library's, since Damp undefines Arduino's macro.
 - ESKF: thin-H Joseph path. Kalman/ESKF: some large-Δt Φ assumptions (documented in headers).
 - Host analysis: some FRF helpers continuous-only unless routed via discrete `StateSpace`.
-- Model inverse (`design::output_inverse`): square only, with a vector relative degree. A zero within √ε of the unit circle is refused (the −1 sampling zero of a ZOH-sampled double integrator).
+- Model inverse (`design::output_inverse`): square only, with a vector relative degree. A zero within √ε of the unit circle is refused (the −1 sampling zero of a ZOH-sampled double integrator). A preview too short for a zero outside the circle is not: check the result's `output_miss`, what a step past the preview is missed by.
 - MPC, state and output limits:
   - A `StateLimits` with an `InvariantSet` does not compile, since the set's rows do not cover the states.
   - On an estimated state (an MPC through a filter), the bound holds on the estimate's prediction: a load the filter has not caught yet carries the plant past it.

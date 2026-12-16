@@ -168,6 +168,92 @@ damp::array<double, 2> trajectory_size(const Trajectory<N, NX, NU>& t) {
     return size;
 }
 
+/** (z − 1.1)/((z − 0.5)(z − 0.6)(z + 0.2)): relative degree 2, a zero near the unit circle (#490). */
+constexpr StateSpace<3, 1, 1> siso_slow_zero() {
+    auto sys = siso_nonminimum_phase();
+    sys.C(0, 0) = -1.1;
+    return sys;
+}
+
+/** (z − 1.2)(z + 1.5)(z − 0.5) over the poles of siso_complex_zeros: relative degree 1, two zeros outside. */
+constexpr StateSpace<4, 1, 1> siso_three_zeros() {
+    auto sys = siso_complex_zeros();
+    sys.C = Matrix{{0.9, -1.95, -0.2, 1.0}};
+    return sys;
+}
+
+/** Two coupled channels of relative degrees 2 and 1 with zeros outside the unit circle, their inputs mixed. */
+constexpr StateSpace<6, 2, 2> mimo_nonminimum_phase() {
+    return StateSpace{
+        .A = Matrix{
+            {0.0, 1.0, 0.0, 0.0, 0.0, 0.0},
+            {0.0, 0.0, 1.0, 0.0, 0.0, 0.0},
+            {-0.06, -0.08, 0.9, 0.0, 0.0, 0.0},
+            {0.0, 0.0, 0.0, 0.0, 1.0, 0.0},
+            {0.0, 0.0, 0.0, 0.0, 0.0, 1.0},
+            {0.4, 0.0, 0.0, -0.02, 0.2, -0.1},
+        },
+        .B = Matrix{{0.0, 0.0}, {0.0, 0.0}, {1.0, 0.5}, {0.0, 0.0}, {0.0, 0.0}, {-0.3, 1.0}},
+        .C = Matrix{{-1.2, 1.0, 0.0, 0.0, 0.0, 0.0}, {0.2, 0.0, 0.0, 0.0, 1.3, 1.0}},
+        .Ts = 0.1,
+    };
+}
+
+/** y and a state ζ₊ = 1.1ζ + b·y that no output shows: the zero 1.1, with ζ in units of 1/b. */
+constexpr StateSpace<2, 1, 1> hidden_zero(double b) {
+    return StateSpace{.A = Matrix{{0.5, 0.3 / b}, {b, 1.1}}, .B = Matrix{{1.0}, {0.0}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
+}
+
+struct OutputError {
+    double miss{0.0};     ///< Largest |C·x* − y*|
+    double rounding{0.0}; ///< What rounding in T can add to it: ε times the size of the terms C·x* sums
+};
+
+/**
+ * Runs @p res in its own scalar along the reference @p y_ref(i, k), output i at sample k, over
+ * @p N samples and returns what C·x* misses it by, formed in double.
+ */
+template<size_t N, size_t NX, size_t NU, size_t NP, typename T, typename Reference>
+OutputError output_error(const StateSpace<NX, NU, NU>& sys, const design::OutputInverseResult<NX, NU, NP, T>& res, const Reference& y_ref) {
+    OutputInverse inv{res};
+    OutputError   out{};
+    for (size_t k = 0; k < N; ++k) {
+        damp::array<ColVec<NU, T>, NP> ahead{};
+        for (size_t l = 0; l < NP; ++l) {
+            for (size_t i = 0; i < NU; ++i) {
+                ahead[l][i] = static_cast<T>(y_ref(i, k + l));
+            }
+        }
+        const ColVec<NX> x = inv.step(ahead).x.template as<double>();
+        for (size_t i = 0; i < NU; ++i) {
+            double y = 0.0;
+            double terms = 1.0;
+            for (size_t j = 0; j < NX; ++j) {
+                y += sys.C(i, j) * x[j];
+                terms += damp::abs(sys.C(i, j) * x[j]);
+            }
+            out.miss = damp::max(out.miss, damp::abs(y - static_cast<double>(ahead[0][i])));
+            out.rounding = damp::max(out.rounding, 256.0 * static_cast<double>(eps<T>()) * terms);
+        }
+    }
+    return out;
+}
+
+/** The largest miss of a step that enters at the end of the preview, over the signs of the references' steps. */
+template<size_t NX, size_t NU, size_t NP, typename T>
+OutputError step_error(const StateSpace<NX, NU, NU>& sys, const design::OutputInverseResult<NX, NU, NP, T>& res) {
+    OutputError worst{};
+    for (size_t signs = 0; signs < (size_t{1} << NU); ++signs) {
+        const auto e = output_error<(2 * NP) + 20>(sys, res, [signs](size_t i, size_t k) {
+            const double step = ((signs >> i) & size_t{1}) != 0 ? -1.0 : 1.0;
+            return k >= NP + 5 ? step : 0.0;
+        });
+        worst.miss = damp::max(worst.miss, e.miss);
+        worst.rounding = damp::max(worst.rounding, e.rounding);
+    }
+    return worst;
+}
+
 constexpr double kEps = damp::eps<double>();
 
 /**
@@ -197,6 +283,11 @@ constexpr auto kMimoInverse = design::output_inverse<3>(mimo_minimum_phase());
 static_assert(kMimoInverse.success);
 static_assert(kMimoInverse.relative_degree[0] == 1 && kMimoInverse.relative_degree[1] == 2);
 static_assert(kMimoInverse.unstable_zeros == 0);
+static_assert(kMimoInverse.output_miss == 0.0);
+
+constexpr auto kSlowZeroInverse = design::output_inverse<3>(siso_slow_zero().as<float>());
+static_assert(kSlowZeroInverse.success);
+static_assert(kSlowZeroInverse.output_miss > 9.99F && kSlowZeroInverse.output_miss < 10.01F); // missed by 10 times the step (#490)
 
 constexpr auto kMimoFeedforward = design::state_feedforward(mimo_minimum_phase());
 static_assert(kMimoFeedforward.success);
@@ -366,7 +457,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         CHECK(res.relative_degree[0] == 1);
         CHECK(res.relative_degree[1] == 2);
         CHECK(res.unstable_zeros == 0);
-        CHECK(res.truncation == 0.0);
+        CHECK(res.output_miss == 0.0);
         OutputInverse inv{res};
         const auto    err = inverse_error(inv, t, 80 - 3);
         const auto    size = trajectory_size(t);
@@ -381,13 +472,13 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         REQUIRE(res.success);
         CHECK(res.relative_degree[0] == 2);
         CHECK(res.unstable_zeros == 1);
-        CHECK(res.truncation == doctest::Approx(damp::pow(0.5, 42.0)).epsilon(1e-9)); // 1/|z|^(NP − r), z = 2
+        CHECK(res.output_miss == doctest::Approx(damp::pow(0.5, 41.0)).epsilon(1e-9)); // |z|^−(NP − 1 − r)/(z − 1), z = 2
         OutputInverse inv{res};
         const auto    err = inverse_error(inv, t, 120 - 44);
         const auto    size = trajectory_size(t);
-        // The preview holds the reference past its end: the bound is the truncation, not ε.
-        CHECK(err[0] <= ((64.0 * res.truncation) + (1024.0 * kEps)) * size[0]);
-        CHECK(err[1] <= ((64.0 * res.truncation) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
+        // The preview holds the reference past its end: the bound is output_miss, not ε.
+        CHECK(err[0] <= ((32.0 * res.output_miss) + (1024.0 * kEps)) * size[0]);
+        CHECK(err[1] <= ((32.0 * res.output_miss) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
     }
 
     TEST_CASE("output_inverse solves a complex pair of zeros outside the unit circle") {
@@ -397,12 +488,116 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         REQUIRE(res.success);
         CHECK(res.relative_degree[0] == 2);
         CHECK(res.unstable_zeros == 2);
-        CHECK(res.truncation == doctest::Approx(damp::pow(1.0 / damp::sqrt(2.5), 58.0)).epsilon(1e-9)); // |z| = √2.5
         OutputInverse inv{res};
         const auto    err = inverse_error(inv, t, 160 - 60);
         const auto    size = trajectory_size(t);
-        CHECK(err[0] <= ((64.0 * res.truncation) + (1024.0 * kEps)) * size[0]);
-        CHECK(err[1] <= ((64.0 * res.truncation) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
+        CHECK(err[0] <= ((32.0 * res.output_miss) + (1024.0 * kEps)) * size[0]);
+        CHECK(err[1] <= ((32.0 * res.output_miss) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
+    }
+
+    TEST_CASE_TEMPLATE("output_inverse's output_miss is what C·x* misses a step past the preview by", T, float, double) {
+        // Designed and run in T. It covers the miss, and is the miss where C·x* shows the jump.
+        const auto check = [](const auto& sys, const auto& res) {
+            REQUIRE(res.success);
+            const double reported = static_cast<double>(res.output_miss);
+            const auto   step = step_error(sys, res);
+            CAPTURE(reported);
+            CAPTURE(step.miss);
+            CHECK(step.miss <= (1.001 * reported) + step.rounding);
+            CHECK(reported <= (1.001 * step.miss) + step.rounding);
+            return reported;
+        };
+        const auto slow = siso_slow_zero();
+        const auto slow_t = slow.template as<T>();
+        CHECK(check(slow, design::output_inverse<3>(slow_t)) == doctest::Approx(10.0).epsilon(1e-3)); // 1/(z − 1): a step missed by 1000%
+        CHECK(check(slow, design::output_inverse<10>(slow_t)) == doctest::Approx(10.0 * damp::pow(1.1, -7)).epsilon(1e-3));
+        CHECK(check(slow, design::output_inverse<60>(slow_t)) < 0.05);
+        CHECK(check(slow, design::output_inverse<220>(slow_t)) < 2e-8); // below ε in float
+        const auto three = siso_three_zeros();
+        CHECK(check(three, design::output_inverse<2>(three.template as<T>())) > 1.0);
+        CHECK(check(three, design::output_inverse<20>(three.template as<T>())) < 0.2);
+        const auto two = mimo_nonminimum_phase();
+        CHECK(check(two, design::output_inverse<3>(two.template as<T>())) > 1.0);
+        CHECK(check(two, design::output_inverse<40>(two.template as<T>())) < 0.01);
+    }
+
+    TEST_CASE_TEMPLATE("output_inverse's output_miss covers a complex pair of zeros", T, float, double) {
+        const auto sys = siso_complex_zeros();
+        const auto check = [&sys](const auto& res) {
+            REQUIRE(res.success);
+            const auto   step = step_error(sys, res);
+            const double reported = static_cast<double>(res.output_miss);
+            CHECK(step.miss <= (1.001 * reported) + step.rounding);
+            CHECK(reported <= (2.0 * step.miss) + step.rounding);
+        };
+        check(design::output_inverse<3>(sys.template as<T>()));
+        check(design::output_inverse<4>(sys.template as<T>()));
+        check(design::output_inverse<5>(sys.template as<T>()));
+        check(design::output_inverse<12>(sys.template as<T>()));
+    }
+
+    TEST_CASE_TEMPLATE("output_inverse's output_miss does not vanish with the units of a state no output shows", T, float, double) {
+        // x* jumps along ζ, which C·x* does not show: in the units of b = 1e-3 C·x* misses by 1e-5
+        // of the step, while the plant, under any input, misses by at least |z|^−(NP − 1 − r).
+        constexpr size_t NP = 10;
+        const double     least = damp::pow(1.1, -8);
+        for (const double b : {1.0, 1e-3}) {
+            CAPTURE(b);
+            const auto sys = hidden_zero(b);
+            const auto res = design::output_inverse<NP>(sys.template as<T>());
+            REQUIRE(res.success);
+            const auto step = step_error(sys, res);
+            CHECK(static_cast<double>(res.output_miss) >= 0.999 * least);
+            CHECK(step.miss <= (1.001 * static_cast<double>(res.output_miss)) + step.rounding);
+            CHECK((b == 1.0 || step.miss < 1e-3));
+
+            // The plant under a law about (x*, u*) that places both poles at 0.5.
+            const double  k1 = 1.6 - 1.0;               // trace A − k₁ = 1
+            const double  k2 = ((0.6 * 0.6) + 0.3) / b; // and (1.1 − 0.5)² + 0.3 = b·k₂
+            OutputInverse inv{res};
+            ColVec<2>     x{};
+            double        plant_miss = 0.0;
+            for (size_t k = 0; k < 120; ++k) {
+                damp::array<ColVec<1, T>, NP> ahead{};
+                for (size_t l = 0; l < NP; ++l) {
+                    ahead[l][0] = (k + l >= NP + 5) ? T{1} : T{0};
+                }
+                const auto p = inv.step(ahead);
+                plant_miss = damp::max(plant_miss, damp::abs(x[0] - static_cast<double>(ahead[0][0])));
+                const double u = static_cast<double>(p.u[0]) - (k1 * (x[0] - static_cast<double>(p.x[0]))) - (k2 * (x[1] - static_cast<double>(p.x[1])));
+                x = ColVec<2>((sys.A * x) + (sys.B * u));
+            }
+            CHECK(damp::abs(x[0] - 1.0) < 1e-2); // the law is stable
+            CHECK(plant_miss >= 0.99 * least);
+        }
+    }
+
+    TEST_CASE_TEMPLATE("output_inverse with an output_miss above 1 still follows a slow motion", T, float, double) {
+        // Why a short preview succeeds: a step would be missed by twice its size, and this motion
+        // of 200 samples by 2% of it. The bound is output_miss times the move within r = 2 samples.
+        constexpr size_t NP = 20;
+        const auto       sys = siso_slow_zero();
+        const auto       res = design::output_inverse<NP>(sys.template as<T>());
+        REQUIRE(res.success);
+        CHECK(res.output_miss > T(1.9));
+        const auto move = [](size_t /*i*/, size_t k) {
+            const double t = damp::clamp((static_cast<double>(k) - 25.0) / 200.0, 0.0, 1.0);
+            return t * t * t * (10.0 - (15.0 * t) + (6.0 * t * t));
+        };
+        double within_two = 0.0;
+        for (size_t k = 0; k < 260; ++k) {
+            within_two = damp::max(within_two, move(0, k + 2) - move(0, k));
+        }
+        const auto e = output_error<280>(sys, res, move);
+        CHECK(e.miss <= (static_cast<double>(res.output_miss) * within_two) + e.rounding);
+        CHECK(e.miss < 0.02);
+    }
+
+    TEST_CASE("output_inverse started with a step already in its preview misses it as a shorter preview would") {
+        const auto sys = siso_slow_zero();
+        const auto res = design::output_inverse<30>(sys);
+        const auto e = output_error<60>(sys, res, [](size_t /*i*/, size_t k) { return k >= 9 ? 1.0 : 0.0; }); // 9 samples ahead
+        CHECK(e.miss == doctest::Approx(design::output_inverse<10>(sys).output_miss).epsilon(1e-9));
     }
 
     TEST_CASE("output_inverse inverts a sampled third-order plant through its sampling zero at −3.47") {
@@ -415,8 +610,8 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         OutputInverse inv{res};
         const auto    err = inverse_error(inv, t, 200 - 30);
         const auto    size = trajectory_size(t);
-        CHECK(err[0] <= ((64.0 * res.truncation) + (1024.0 * kEps)) * size[0]);
-        CHECK(err[1] <= ((64.0 * res.truncation) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
+        CHECK(err[0] <= ((32.0 * res.output_miss) + (1024.0 * kEps)) * size[0]);
+        CHECK(err[1] <= ((32.0 * res.output_miss) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
 
         // The two feedforwards agree: u* is the plant-inversion input between consecutive x*.
         OutputInverse          again{res};
@@ -428,7 +623,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
             worst = damp::max(worst, damp::abs(ff.control(p.x, next.x) - p.u(0)));
             p = next;
         }
-        CHECK(worst <= ((64.0 * res.truncation) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
+        CHECK(worst <= ((32.0 * res.output_miss) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
     }
 
     TEST_CASE("output_inverse holds the steady state of design::detail::steady_state_target at rest") {
@@ -603,7 +798,7 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
             err_u = damp::max(err_u, max_abs(ColVec<1>(p.u.template as<double>() - t.u[k])));
         }
         const auto   size = trajectory_size(t);
-        const double tol = (64.0 * static_cast<double>(inv.truncation)) + (4096.0 * static_cast<double>(eps<T>()));
+        const double tol = (32.0 * static_cast<double>(inv.output_miss)) + (4096.0 * static_cast<double>(eps<T>()));
         CHECK(err_x <= tol * size[0]);
         CHECK(err_u <= tol * (size[1] + (max_abs(Matrix<1, 4>(inv.u_zero.template as<double>())) * size[0])));
     }
