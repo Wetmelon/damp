@@ -158,7 +158,7 @@ TEST_SUITE("MPC feedforward") {
             const double u_lqr = lqr.control(r, x_ref, u_ref);
             const double u_mpc = mpc.step(r, x_ref, u_ref, x);
             CHECK(u_mpc == doctest::Approx(u_lqr).epsilon(1e-6));
-            CHECK(mpc.input_target() == doctest::Approx(lq.target.target_r(2, 0) * r + 0.05).epsilon(1e-12)); // Ru's anchor: u_t + u_ref
+            CHECK(mpc.input_target() == doctest::Approx(lq.target.target_y_ref(2, 0) * r + 0.05).epsilon(1e-12)); // Ru's anchor: u_t + u_ref
             x = (di.A * x) + (di.B * ColVec<1>{u_mpc});
         }
     }

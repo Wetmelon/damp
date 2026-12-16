@@ -347,9 +347,10 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
     };
     const T tol = T{16} * static_cast<T>(NV) * eps<T>(); // of vectors of length about 1
 
-    design::detail::ActiveNormals<NV, NV, T> normals{};
-    damp::array<ColVec<NV, T>, NV>           held{}; // the active normals, in the factor's order
-    const auto                               check = [&] {
+    damp::detail::ActiveNormals<NV, NV, T> normals{};
+    normals.start();
+    damp::array<ColVec<NV, T>, NV> held{}; // the active normals, in the factor's order
+    const auto                     check = [&] {
         for (size_t i = 0; i < NV; ++i) {
             for (size_t j = 0; j < NV; ++j) {
                 T dot{0};
@@ -371,7 +372,8 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
     };
     const auto add = [&](const ColVec<NV, T>& v) {
         held[normals.k] = v;
-        normals.append(normals.rotate(v));
+        const ColVec<NV, T> c = normals.rotate(v);
+        normals.append(c, normals.free_norm_sq(c));
     };
     const auto drop = [&](size_t a, ColVec<NV, T>& candidate) {
         for (size_t i = a; i + 1 < normals.k; ++i) {

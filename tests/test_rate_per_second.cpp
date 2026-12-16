@@ -195,8 +195,8 @@ TEST_SUITE("ActuatorRateLimits per second") {
         CHECK(res.mpc.constraints.limits.actuator_rate.lower(0) == -2.0); // the QP's copy too
         CHECK(res.mpc.scale_u(0) == 1.0);                                 // the input's range: the rows in u's units
         for (size_t i = 0; i < 8; ++i) {
-            CHECK(within_ulps(res.mpc.b_bound(i), 0.2)); // Δu ≤ 2·0.1, then −Δu ≤ 2·0.1
-            CHECK(within_ulps(res.mpc.b_bound(8 + i), 0.2));
+            CHECK(within_ulps(res.mpc.b_bound.upper(i), 0.2)); // −2·0.1 ≤ Δu ≤ 2·0.1
+            CHECK(within_ulps(res.mpc.b_bound.lower(i), -0.2));
         }
         MPC          law{res.template as<T>()};
         ColVec<2, T> x{};

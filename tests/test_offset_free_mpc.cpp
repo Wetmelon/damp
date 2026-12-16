@@ -146,7 +146,7 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
         .C = {{1.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}},
         .Ts = Ts,
     };
-    const design::MPCCost           w{.Qy = diag(1.0, 0.0, 1.0), .Rdu = Matrix<2, 2>::identity() * 0.1}; // the speed unweighted, as when the weights were on the listed outputs alone
+    const design::MPCCost           w{.Qy = diag(1.0, 0.0, 1.0), .Rdu = Matrix<2, 2>::identity() * (0.1 / 4.0)}; // the speed unweighted, as when the weights were on the listed outputs alone; 0.1 on each move over the input's range, 2
     const design::ActuatorLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
     const design::KalmanNoise       noise{.Q = Matrix<4, 4>::identity() * 0.01, .R = Matrix<3, 3>::identity() * 0.001};
     const Matrix<2, 2>              walk = Matrix<2, 2>::identity() * 0.01;
@@ -157,7 +157,7 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
     const auto b = design::mpc<12, 4>(two_axes, w, limits, both, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::TerminalCost{});
     REQUIRE(a.success);
     REQUIRE(b.success);
-    static_assert(std::remove_cvref_t<decltype(a.mpc)>::NI == (2 * 8) + (2 * 12) && std::remove_cvref_t<decltype(b.mpc)>::NI == (2 * 8) + (2 * 12 * 2));
+    static_assert(std::remove_cvref_t<decltype(a.mpc)>::NI == 8 + 12 && std::remove_cvref_t<decltype(b.mpc)>::NI == 8 + (12 * 2));
     CHECK(design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::OutputLimits{.outputs = {3}}).status == design::DesignStatus::invalid_parameter); // three readings
 
     MPC          la{a};
@@ -395,7 +395,7 @@ TEST_CASE_TEMPLATE("offset-free MPC with soft output bounds, started outside the
         size_t    unsolved = 0;
         for (size_t k = 0; k < 600; ++k) {
             const auto u = controller.step(ColVec<1, T>{T{0}}, ColVec<1, T>{static_cast<T>(x(0))});
-            unsolved += (controller.last_status() != design::QPStatus::Success) ? 1U : 0U;
+            unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
             x = plant_step(x, static_cast<double>(u) + load);
         }
         CHECK(unsolved == 0);
@@ -567,9 +567,8 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     const auto                    art = offset_free<15, 5>(move_weight(0.05), limits, kUnitNoise, moves, design::QPIterations{20000});
     REQUIRE(art.success);
 
-    using Ctl = decltype(MPC{art});
     MPC          exact{art};
-    MPC          admm{art, design::AdmmSolver<Ctl::NZ1, Ctl::NI1, double>{}};
+    MPC          admm{art, AdmmSolver{}};
     const ColVec r{1.0};
     const ColVec y{0.0};
 
@@ -577,8 +576,8 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     admm.back_calculate(ColVec{2.0});
     const auto ue = exact.step(r, y);
     const auto ua = admm.step(r, y);
-    CHECK(exact.last_status() == design::QPStatus::Infeasible);
-    CHECK(admm.last_status() == design::QPStatus::Infeasible);
+    CHECK(exact.last_qp_status() == design::QPStatus::Infeasible);
+    CHECK(admm.last_qp_status() == design::QPStatus::Infeasible);
     CHECK(admm.last_iterations() < 1000);
     CHECK(ue == doctest::Approx(0.5));
     CHECK(ua == doctest::Approx(0.5));
@@ -587,8 +586,8 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     admm.back_calculate(ColVec{0.3});
     const auto ue2 = exact.step(r, y);
     const auto ua2 = admm.step(r, y);
-    CHECK(exact.last_status() == design::QPStatus::Success);
-    CHECK(admm.last_status() == design::QPStatus::Success);
+    CHECK(exact.last_qp_status() == design::QPStatus::Success);
+    CHECK(admm.last_qp_status() == design::QPStatus::Success);
     CHECK(ua2 == doctest::Approx(ue2).epsilon(1e-4));
 }
 
@@ -626,7 +625,7 @@ TEST_CASE("offset-free MPC rejects an undetectable or unsupported general distur
     CHECK(damp::isfinite(u));
 
     // A controlled output out of range is refused.
-    CHECK(design::mpc<10, 4>(plant.sys, load_weights(), drive_noise(), design::InputDisturbance{.outputs = {3}, .walk = 1.0}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mpc<10, 4>(plant.sys, load_weights(), drive_noise(), design::InputDisturbance{.outputs = {3}, .walk = 1.0}).status == design::DesignStatus::bad_output_lists);
 }
 
 namespace {
@@ -699,7 +698,7 @@ TEST_SUITE("offset-free MPC float runtime") {
         for (int k = 0; k < 300; ++k) {
             const float y = static_cast<float>((kHeater.C * x)(0, 0));
             u = mpc.step(ColVec{185.0f}, ColVec<1, float>{y});
-            failed_solves += (mpc.last_status() != design::QPStatus::Success) ? 1 : 0;
+            failed_solves += (mpc.last_qp_status() != design::QPStatus::Success) ? 1 : 0;
             u_peak = std::max(u_peak, u);
             x = kHeater.A * x + kHeater.B * ColVec<1>{static_cast<double>(u)};
         }
@@ -822,7 +821,7 @@ TEST_SUITE("offset-free MPC terminal") {
         CHECK(art.mpc.terminal == design::detail::MPCTerminal::invariant_set);
 
         MPC law{art};
-        static_assert(decltype(law)::NI1 == (2 * 4) + (2 * 4) + 64 + 1);
+        static_assert(decltype(law)::NI1 == 4 + 4 + 64 + 1);
 
         // Regulation from the reading under an unmeasured load: the terminal set sits about the
         // target the load estimate moves (u_t = −d̂), so every solve stays feasible.
@@ -830,7 +829,7 @@ TEST_SUITE("offset-free MPC terminal") {
         ColVec       x{0.02, 0.0};
         for (size_t k = 0; k < 300; ++k) {
             const auto u = law.step(r, ColVec<1>{x(0)});
-            CHECK(law.last_status() == design::QPStatus::Success);
+            CHECK(law.last_qp_status() == design::QPStatus::Success);
             CHECK(u <= 1.0 + 1e-9);
             CHECK(u >= -1.0 - 1e-9);
             x = plant_step(x, u + 0.2);

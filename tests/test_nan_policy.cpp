@@ -131,12 +131,13 @@ TEST_SUITE("NaN/Inf policy") {
         CHECK_FALSE(damp::isfinite(detail::fast_sin(zd / zd)));
     }
 
-    TEST_CASE("scalar complementary filter whose tau + dt is not positive follows the measurement") {
-        ComplementaryFilter<float, float> f{design::complementary({.tau = 0.5})};
+    TEST_CASE("scalar complementary filter refuses a negative dt and holds at dt = 0") {
+        ComplementaryFilter<float, float> f{design::complementary({.tau = 0.5}, design::ScalarEstimate{})};
         f.step(1.0f, 0.0f, 0.01f);
-        f.step(2.0f, 5.0f, -0.5f); // tau + dt = 0: no blend to divide
-        CHECK(f.value() == 2.0f);
-        ComplementaryFilter<float, float> g{design::complementary({.tau = 0.5})};
+        f.step(2.0f, 5.0f, -0.5f); // tau + dt = 0
+        CHECK(f.last_status() == UpdateStatus::refused);
+        CHECK(f.value() == 1.0f);
+        ComplementaryFilter<float, float> g{design::complementary({.tau = 0.5}, design::ScalarEstimate{})};
         g.step(1.0f, 0.0f, 0.01f);
         g.step(2.0f, 5.0f, 0.0f);
         CHECK(g.value() == 1.0f); // dt = 0: hold
@@ -202,7 +203,7 @@ TEST_SUITE("NaN/Inf policy") {
             CHECK(all_finite(u));
             CHECK(u == 0.0f);
         }
-        using OffsetFree = MPC<2, 1, 1, 10, 3, 0, float, design::WarmStartActiveSetSolver<4, 7, float>, 0, 0, 0, 0, 1, 0, FixedGainObserver<3, 1, 1, float, 1>>;
+        using OffsetFree = MPC<2, 1, 1, 10, 3, 0, float, WarmStartActiveSetSolver, 0, 0, 0, 0, 1, 0, FixedGainObserver<3, 1, 1, float, 1>>;
         const auto failed = design::mpc<10, 3>(StateSpace<2, 1, 1, float, 2, 1>{}, design::MPCCost{}, design::KalmanNoise<2, 1, float>{.Q = Matrix<2, 2, float>::identity(), .R = 1.0f}, design::InputDisturbance{.walk = 1.0f}); // a continuous plant: refused
         REQUIRE_FALSE(failed.success);
         OffsetFree loaded{failed};

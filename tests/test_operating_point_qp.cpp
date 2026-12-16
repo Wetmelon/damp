@@ -131,7 +131,7 @@ void check_measured(Law& law, Hand& hand, int ticks = 160) {
         CHECK(within_ulps(u, u_hand, T{512}, static_cast<T>(kHigh)));
         CHECK(u >= static_cast<T>(kLow));
         CHECK(u <= static_cast<T>(kHigh));
-        CHECK(law.last_status() == hand.last_status());
+        CHECK(law.last_qp_status() == hand.last_qp_status());
         dx = next(dx, u, p);
     }
     CHECK(within_ulps(law.applied(), hand.applied() + p.u(0), T{512}, static_cast<T>(kHigh)));
@@ -249,7 +249,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             CHECK(law.limits().output.upper(0) == 1.6);
             CHECK(law.limits().state.lower(0) == 0.1);
             CHECK(kMpc.limits.actuator.upper(0) == kHigh);
-            CHECK(within_ulps(kMpc.mpc.b_bound, kMpcHand.mpc.b_bound, 4.0, 1.0)); // the QP's rows: the limits less the point
+            CHECK(within_ulps(kMpc.mpc.b_bound.lower, kMpcHand.mpc.b_bound.lower, 4.0, 1.0)); // the QP's rows: the limits less the point
+            CHECK(within_ulps(kMpc.mpc.b_bound.upper, kMpcHand.mpc.b_bound.upper, 4.0, 1.0));
             CHECK(within_ulps(law.operating_point().y, kPoint.y, 1.0));
         }
     }

@@ -61,8 +61,8 @@ constexpr ColVec<2> plant_step(const ColVec<2>& x, double u) {
 // --- Warm-started active set ---------------------------------------------------
 
 TEST_CASE("warm-start policy matches the stateless solve exactly") {
-    const QuadprogExample                  qp;
-    design::WarmStartActiveSetSolver<2, 3> solver{};
+    const QuadprogExample              qp;
+    WarmStartActiveSetSolver::On<2, 3> solver{};
 
     const auto cold_ref = design::solve_qp(qp.H, qp.f, qp.A, qp.b);
     const auto first = solver(qp.H, qp.f, qp.A, qp.b, 100);
@@ -82,8 +82,8 @@ TEST_CASE("warm-start solver stays correct across a shifting constraint set") {
     // Sweep the bounds the way an MPC tick does (same H/A, moving b): every
     // solve must satisfy the KKT conditions even as the active set changes and
     // the hint goes stale.
-    const QuadprogExample                  qp;
-    design::WarmStartActiveSetSolver<2, 3> solver{};
+    const QuadprogExample              qp;
+    WarmStartActiveSetSolver::On<2, 3> solver{};
 
     for (int step = 0; step <= 20; ++step) {
         const double    shift = 0.2 * step; // loosens until nothing binds
@@ -115,48 +115,192 @@ TEST_CASE("warm-start solver stays correct across a shifting constraint set") {
     }
 }
 
-TEST_CASE("warm-start policy reads a two-sided limit's rows in pairs and hands back its active set") {
-    //! Box limits on two variables and a slack, each written as aᵢᵀz ≤ u and −aᵢᵀz ≤ −l with its
-    //! own softness in the last column, as design::mpc writes them, and the slack's own row: the
-    //! scan forms each pair's aᵢᵀz once. The answer is the cold solve's, row for row.
-    const Matrix<3, 3> H{{2.0, 0.5, 0.0}, {0.5, 1.0, 0.0}, {0.0, 0.0, 200.0}};
-    const ColVec<3>    f{-4.0, 3.0, 0.0};
-    const Matrix<5, 3> A{{1.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {-1.0, 0.0, -0.5}, {0.0, -1.0, 0.0}, {0.0, 0.0, -1.0}};
+TEST_CASE("warm-start policy solves on two-sided rows and hands back its active set by side") {
+    //! Box limits on two variables, each l ≤ aᵢᵀz ≤ u in one row with a softness of its own per
+    //! side on the slack, as design::mpc writes them, and the slack's own row. The answer is the
+    //! cold solve's on both sides written as rows aᵀz ≤ b, side for side.
+    const Matrix<3, 3>               H{{2.0, 0.5, 0.0}, {0.5, 1.0, 0.0}, {0.0, 0.0, 200.0}};
+    const ColVec<3>                  f{-4.0, 3.0, 0.0};
+    constexpr double                 big = design::unbounded_bound<double>();
+    const design::TwoSidedRows<3, 3> rows{.A = {{1.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}}, .lower_offset = {-1.5, 0.0, 0.0}};
+    CHECK(rows.one_sided() == Matrix{{1.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}, {-1.0, 0.0, -0.5}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}});
     for (const double width : {0.2, 0.6, 1.0, 5.0}) {
-        const ColVec<5>                        b{width, width, width, width, 0.0};
-        design::WarmStartActiveSetSolver<3, 5> warm{};
-        const auto                             cold = design::solve_qp(H, f, A, b);
+        const Bounds<3>                    b{.lower = {-width, -width, -big}, .upper = {width, width, 0.0}};
+        WarmStartActiveSetSolver::On<3, 3> warm{};
+        const auto                         cold = design::solve_qp(H, f, rows.one_sided(), rows.one_sided_bounds(b));
         REQUIRE(cold.success);
-        REQUIRE(warm.prepare(H, A)); // the caches before the first solve, as a runtime is built
+        REQUIRE(warm.prepare(H, rows)); // the caches before the first solve, as a runtime is built
         for (size_t tick = 0; tick < 2; ++tick) {
-            const auto active = warm.solve_active_set(H, f, A, b, 50);
+            const auto active = warm.solve_active_set(H, f, rows, b, 50);
             REQUIRE(active.success);
-            const auto dense = active.dense<5>();
+            const auto dense = active.dense<6>();
             for (size_t v = 0; v < 3; ++v) {
                 CHECK(within_ulps(dense.x(v), cold.x(v), 64.0, 1.0));
             }
-            for (size_t i = 0; i < 5; ++i) {
+            for (size_t i = 0; i < 6; ++i) {
                 CHECK(within_ulps(dense.lambda(i), cold.lambda(i), 64.0, 1.0));
             }
             CHECK(active.active <= 3);
             CHECK(dense.objective == doctest::Approx(cold.objective).epsilon(1e-12));
         }
     }
-    // A NaN on one side of a pair: that row stands alone, and the solve is refused.
-    Matrix<5, 3> bad = A;
-    bad(2, 0) = runtime_nan<double>();
-    design::WarmStartActiveSetSolver<3, 5> warm{};
-    const auto                             refused = warm.solve_active_set(H, f, bad, ColVec<5>{0.2, 0.2, 0.2, 0.2, 0.0}, 50);
-    CHECK(refused.status == design::QPStatus::NonFinite);
-    CHECK(refused.active == 0);
+    // A NaN in a row, in its lower side's softness or in either bound refuses the solve.
+    const Bounds<3> box{.lower = {-0.2, -0.2, -big}, .upper = {0.2, 0.2, 0.0}};
+    const auto      refuses = [&](const design::TwoSidedRows<3, 3>& r, const Bounds<3>& b) {
+        WarmStartActiveSetSolver::On<3, 3> warm{};
+        const auto                         res = warm.solve_active_set(H, f, r, b, 50);
+        CHECK(res.status == design::QPStatus::NonFinite);
+        CHECK(res.active == 0);
+    };
+    auto bad_row = rows;
+    bad_row.A(1, 0) = runtime_nan<double>();
+    refuses(bad_row, box);
+    refuses(bad_row, Bounds<3>{.lower = {-0.2, -big, -big}, .upper = {0.2, big, 0.0}}); // its own bounds unbounded: A is tested once, whole
+    auto bad_last = rows;
+    bad_last.lower_offset(0) = runtime_nan<double>();
+    refuses(bad_last, box);
+    Bounds<3> bad_lower = box;
+    bad_lower.lower(1) = runtime_nan<double>();
+    refuses(rows, bad_lower);
+}
+
+TEST_CASE_TEMPLATE("a two-sided row with nothing but its coefficients holds both its sides, on the last variable too (#494)", T, float, double) {
+    const Matrix<2, 2, T>                 H = Matrix<2, 2, T>::identity();
+    const design::TwoSidedRows<2, 1, T>   rows{.A = {{T{0}, T{1}}}};
+    const Bounds<1, T>                    b{.lower = {T{-1}}, .upper = {T{1}}};
+    WarmStartActiveSetSolver::On<2, 1, T> solver{};
+    for (const T f : {T{5}, T{-5}}) {
+        const auto res = solver.solve_active_set(H, ColVec<2, T>{T{0}, f}, rows, b, 10);
+        REQUIRE(res.status == design::QPStatus::Success);
+        CHECK(res.x(1) == doctest::Approx((f > T{0}) ? -1.0 : 1.0));
+    }
+}
+
+/// A solver policy that keeps where its rows are: a runtime forms them once.
+struct RowsAddress {
+    const void* rows{nullptr};
+
+    template<size_t NV, size_t NI, typename T>
+    design::QPResult<NV, NI, T> operator()(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Matrix<NI, NV, T>& A, const ColVec<NI, T>& b, size_t max_iterations) {
+        rows = &A;
+        return ActiveSetSolver{}(H, f, A, b, max_iterations);
+    }
+};
+
+TEST_CASE_TEMPLATE("a solver policy named without a size runs an MPC and an MHE (#494)", T, float, double) {
+    //! Soft and hard rows on both, every policy to the same command and estimate.
+    const StateSpace<2, 1, 1> plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+    const auto                law = design::mpc<10, 4>(plant, design::MPCCost{.Rdu = 0.1}, design::TrackedOutputs{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}}, design::QPIterations{20000}).template as<T>();
+    const auto                window = design::mhe<5>(plant, design::KalmanNoise{.Q = Matrix<2, 2>::identity() * 1e-2, .R = 1e-2}, design::StateLimits{.states = {1}, .lower = {-0.1}, .upper = {0.1}}, design::QPIterations{20000}).template as<T>();
+    REQUIRE(law.success);
+    REQUIRE(window.success);
+    const auto agree = [&](const auto& policy, double tol) {
+        MPC       exact{law};
+        MPC       controller{law, policy};
+        MHE       reference{window};
+        MHE       estimator{window, policy};
+        ColVec<2> x{-0.5, 0.0};
+        for (size_t k = 0; k < 30; ++k) {
+            const auto m = x.template as<T>();
+            const T    u = exact.step(T{1}, m);
+            CHECK(controller.step(T{1}, m) == doctest::Approx(u).epsilon(tol).scale(1.0));
+            controller.back_calculate(u);
+            const ColVec<1, T> y{m(0)};
+            const auto         xh = reference.step(y, ColVec<1, T>{u});
+            CHECK((estimator.step(y, ColVec<1, T>{u}) - xh).norm() <= static_cast<T>(tol));
+            CHECK(controller.last_qp_status() == design::QPStatus::Success);
+            CHECK(estimator.last_qp_status() == design::QPStatus::Success);
+            x = plant.A * x + plant.B * ColVec<1>{static_cast<double>(u)};
+        }
+    };
+    const double exact = (sizeof(T) == 4) ? 1e-3 : 1e-9;
+    const double loose = (sizeof(T) == 4) ? 1e-1 : 1e-3; // ADMM and the interior point stop at √ε of the cost's terms, which the window's Hessian scales up
+    agree(WarmStartActiveSetSolver{}, exact);
+    agree(ActiveSetSolver{}, exact);
+    agree(InteriorPointSolver{}, loose);
+    agree(AdmmSolver{}, loose);
+    agree(AdmmSolver{AdmmSettings<T>{.rho = T{0.5}}}, loose);
+
+    MPC          controller{law, RowsAddress{}};
+    const ColVec x{T{-0.5}, T{0}};
+    static_cast<void>(controller.step(T{1}, x));
+    const void* const rows = controller.qp_solver().rows;
+    CHECK(rows >= &controller); // held by the law, not formed for the call
+    CHECK(rows < &controller + 1);
+}
+
+TEST_CASE_TEMPLATE("two-sided rows in the active set agree with their one-sided form over random problems", T, float, double) {
+    //! Soft boxes on random combinations of four variables and a slack, some sides unbounded, some
+    //! boxes an equality, warm-started from one problem to the next: the KKT point is unique, so
+    //! both forms give it.
+    uint32_t   state = 12345;
+    const auto draw = [&state] { // [−1, 1), xorshift
+        state ^= state << 13U;
+        state ^= state >> 17U;
+        state ^= state << 5U;
+        return static_cast<T>((static_cast<double>(state) / 2147483648.0) - 1.0);
+    };
+    constexpr T big = design::unbounded_bound<T>();
+    for (size_t problem = 0; problem < 20; ++problem) {
+        design::TwoSidedRows<5, 8, T> rows{};
+        Matrix<5, 5, T>               H{};
+        for (size_t i = 0; i < 4; ++i) {
+            H(i, i) = T{1} + (T{3} * damp::abs(draw()));
+        }
+        H(4, 4) = T{200};
+        for (size_t i = 0; i < 7; ++i) {
+            for (size_t c = 0; c < 4; ++c) {
+                rows.A(i, c) = draw();
+            }
+            rows.A(i, 4) = (i < 2) ? T{-1} : T{-0.5};
+            rows.lower_offset(i) = T{-1.5};
+        }
+        rows.A(7, 4) = T{-1}; // ε ≥ 0
+        WarmStartActiveSetSolver::On<5, 8, T> warm{};
+        for (size_t tick = 0; tick < 20; ++tick) {
+            ColVec<5, T> f{};
+            Bounds<8, T> b{};
+            for (size_t c = 0; c < 4; ++c) {
+                f(c) = T{8} * draw();
+            }
+            for (size_t i = 0; i < 7; ++i) {
+                const T mid = T{0.5} * draw();
+                const T half = (i == 3) ? T{0} : (T{0.5} * damp::abs(draw()));
+                b.lower(i) = (i == 5) ? -big : mid - half;
+                b.upper(i) = (i == 6) ? big : mid + half;
+            }
+            b.upper(7) = T{0};
+            const auto two = warm.solve_active_set(H, f, rows, b, 200);
+            const auto one = design::solve_qp(H, f, rows.one_sided(), rows.one_sided_bounds(b), 200);
+            REQUIRE(two.status == design::QPStatus::Success);
+            REQUIRE(one.status == design::QPStatus::Success);
+            for (size_t v = 0; v < 5; ++v) {
+                CHECK(within_ulps(two.x(v), one.x(v), T{4096}, T{8}));
+            }
+            CHECK(within_ulps(two.objective, one.objective, T{4096}, damp::max(T{8}, damp::abs(one.objective))));
+        }
+    }
+}
+
+TEST_CASE_TEMPLATE("a small variable beside a large one: a limit it breaks by more than its own roundoff is a violation", T, float, double) {
+    //! The scan compares a slack with the part of its tolerance that needs no product before it
+    //! forms the rest. That rest is Σ|aᵢ(c)x(c)|, not ‖aᵢ‖₁‖x‖∞: here the bound would take the
+    //! first variable's violation of 0.01 for the second's roundoff (64·(NV+1)·ε·10⁴ in float is 0.2).
+    const Matrix<2, 2, T> H = Matrix<2, 2, T>::identity();
+    const ColVec<2, T>    f{static_cast<T>(-0.02), static_cast<T>(-1e4)};
+    const Matrix<1, 2, T> A{{T{1}, T{0}}};
+    const auto            res = design::solve_qp(H, f, A, ColVec<1, T>{static_cast<T>(0.01)});
+    REQUIRE(res.success);
+    CHECK(res.iterations == 1);
+    CHECK(within_ulps(res.x(0), static_cast<T>(0.01)));
 }
 
 TEST_CASE("warm-start solver is constexpr") {
     constexpr auto twice = [] {
-        constexpr QuadprogExample              qp;
-        design::WarmStartActiveSetSolver<2, 3> solver{};
-        const auto                             a = solver(qp.H, qp.f, qp.A, qp.b, 100);
-        const auto                             b2 = solver(qp.H, qp.f, qp.A, qp.b, 100);
+        constexpr QuadprogExample          qp;
+        WarmStartActiveSetSolver::On<2, 3> solver{};
+        const auto                         a = solver(qp.H, qp.f, qp.A, qp.b, 100);
+        const auto                         b2 = solver(qp.H, qp.f, qp.A, qp.b, 100);
         return damp::pair{a, b2};
     }();
     static_assert(twice.first.success);
@@ -173,7 +317,7 @@ TEST_CASE("warm-start default MPC matches the stateless policy tick for tick") {
     REQUIRE(art.success);
 
     MPC warm{art}; // WarmStartActiveSetSolver is the default policy
-    MPC cold{art, design::ActiveSetSolver{}};
+    MPC cold{art, ActiveSetSolver{}};
 
     ColVec<2>    xw{};
     ColVec<2>    xc{};
@@ -211,8 +355,8 @@ TEST_CASE("ADMM reproduces the quadprog example") {
 }
 
 TEST_CASE("ADMM warm start cuts the iteration count on a repeated solve") {
-    const QuadprogExample    qp;
-    design::AdmmSolver<2, 3> solver{};
+    const QuadprogExample  qp;
+    AdmmSolver<>::On<2, 3> solver{};
 
     const auto cold = solver(qp.H, qp.f, qp.A, qp.b, 4000);
     REQUIRE(cold.success);
@@ -229,9 +373,8 @@ TEST_CASE("ADMM solver policy drives the MPC like the active-set default") {
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, design::QPIterations{20000}, design::TrackedOutputs{});
     REQUIRE(art.success);
 
-    using Ctl = decltype(MPC{art});
     MPC exact{art};
-    MPC admm{art, design::AdmmSolver<Ctl::NZ1, Ctl::NI1, double>{}};
+    MPC admm{art, AdmmSolver{}};
 
     ColVec<2>    xe{};
     ColVec<2>    xa{};
@@ -252,8 +395,8 @@ TEST_CASE("ADMM certifies a primal-infeasible QP from its dual iterate differenc
     const Matrix          A{{1.0, 1.0}, {-1.0, 2.0}, {2.0, 1.0}, {-1.0, -1.0}};
     const ColVec          b{2.0, 2.0, 3.0, -3.0};
 
-    design::AdmmSolver<2, 4> solver{};
-    const auto               res = solver(qp.H, qp.f, A, b, 4000);
+    AdmmSolver<>::On<2, 4> solver{};
+    const auto             res = solver(qp.H, qp.f, A, b, 4000);
     CHECK(!res.success);
     CHECK(res.status == design::QPStatus::Infeasible);
     CHECK(res.iterations < 200); // certified long before the 4000-iteration budget
@@ -326,7 +469,7 @@ TEST_CASE("ADMM certifies a dual-infeasible (unbounded) QP from its primal itera
 TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     // A certificate is only tested after the convergence test fails, so on a
     // feasible problem it changes nothing: a loose tolerance takes the same iterations to the same x, to rounding.
-    design::AdmmSettings<double> loose{};
+    AdmmSettings<double> loose{};
     loose.eps_infeasible = 1.0e-2;
 
     const QuadprogExample qp;
@@ -362,9 +505,8 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, moves, design::QPIterations{20000}, design::TrackedOutputs{});
     REQUIRE(art.success);
 
-    using Ctl = decltype(MPC{art});
     MPC exact{art};
-    MPC admm{art, design::AdmmSolver<Ctl::NZ1, Ctl::NI1, double>{}};
+    MPC admm{art, AdmmSolver{}};
 
     const ColVec<2> x{};
     const ColVec    r{1.0};
@@ -372,8 +514,8 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     admm.back_calculate(ColVec{2.0});
     const auto ue = exact.step(r, x);
     const auto ua = admm.step(r, x);
-    CHECK(exact.last_status() == design::QPStatus::Infeasible);
-    CHECK(admm.last_status() == design::QPStatus::Infeasible);
+    CHECK(exact.last_qp_status() == design::QPStatus::Infeasible);
+    CHECK(admm.last_qp_status() == design::QPStatus::Infeasible);
     CHECK(admm.last_iterations() < 2000); // was the whole 20000 budget, reported as MaxIterations
     CHECK(ue == doctest::Approx(0.5));
     CHECK(ua == doctest::Approx(0.5));
@@ -382,8 +524,8 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     admm.back_calculate(ColVec{0.3});
     const auto ue2 = exact.step(r, x);
     const auto ua2 = admm.step(r, x);
-    CHECK(exact.last_status() == design::QPStatus::Success);
-    CHECK(admm.last_status() == design::QPStatus::Success);
+    CHECK(exact.last_qp_status() == design::QPStatus::Success);
+    CHECK(admm.last_qp_status() == design::QPStatus::Success);
     CHECK(ua2 == doctest::Approx(ue2).epsilon(1e-6));
 }
 
@@ -431,7 +573,7 @@ TEST_CASE("interior-point solver policy drives the MPC like the active-set defau
     REQUIRE(art.success);
 
     MPC exact{art};
-    MPC ip{art, design::InteriorPointSolver{}};
+    MPC ip{art, InteriorPointSolver{}};
 
     ColVec<2>    xe{};
     ColVec<2>    xi{};
@@ -563,7 +705,7 @@ TEST_CASE("ADMM reports a NaN input as NonFinite and its warm start recovers on 
     //! The residual maxima dropped the NaN: Success at iteration 1, and x = NaN on every later
     //! call until reset().
     const QuadprogExample        qp;
-    design::AdmmSolver<2, 3>     solver;
+    AdmmSolver<>::On<2, 3>       solver;
     const ColVec<3>              b_nan{2.0, runtime_nan(), 3.0};
     const design::QPResult<2, 3> bad = solver(qp.H, qp.f, qp.A, b_nan, 1000);
     CHECK(bad.status == design::QPStatus::NonFinite);
@@ -605,12 +747,12 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
             CHECK(solve(H, f, A, b).success);
         };
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_qp(h, g, a, c); });
-        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::ActiveSetSolver{}(h, g, a, c, 100); });
-        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::WarmStartActiveSetSolver<2, 3, T>{}(h, g, a, c, 100); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return ActiveSetSolver{}(h, g, a, c, 100); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return WarmStartActiveSetSolver::On<2, 3, T>{}(h, g, a, c, 100); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_qp_admm(h, g, a, c); });
-        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::AdmmSolver<2, 3, T>{}(h, g, a, c, 4000); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return AdmmSolver<>::On<2, 3, T>{}(h, g, a, c, 4000); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_qp_interior_point(h, g, a, c); });
-        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::InteriorPointSolver{}(h, g, a, c, 50); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return InteriorPointSolver{}(h, g, a, c, 50); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_miqp(h, g, a, c, damp::array<bool, 2>{true, false}); });
 
         // The equality form: a bad Aeq or beq reaches the paired rows.
@@ -619,8 +761,8 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
         CHECK(refused(design::solve_qp(H, f, A, b, Matrix<1, 2, T>{{bad, T{-1}}}, ColVec<1, T>{T{0}})));
 
         // A held solver refuses the bad bound, and its warm start still solves the next problem.
-        design::WarmStartActiveSetSolver<2, 3, T> warm;
-        design::AdmmSolver<2, 3, T>               admm;
+        WarmStartActiveSetSolver::On<2, 3, T> warm;
+        AdmmSolver<>::On<2, 3, T>             admm;
         REQUIRE(warm(H, f, A, b, 100).success);
         REQUIRE(admm(H, f, A, b, 4000).success);
         CHECK(refused(warm(H, f, A, b_bad, 100)));
@@ -635,7 +777,7 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
 
         // A tolerance reaches a comparison too: a NaN one could pass ADMM's convergence test on the
         // first iterate, or read every MIQP relaxation as integral.
-        design::AdmmSettings<T> settings{};
+        AdmmSettings<T> settings{};
         settings.eps_abs = bad;
         CHECK(refused(design::solve_qp_admm(H, f, A, b, 4000, settings)));
         CHECK(refused(design::solve_miqp(H, f, A, b, damp::array<bool, 2>{true, false}, 32, bad)));
@@ -679,12 +821,12 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
     //! An MPC's rows and its terminal set's (MPCResult::as converts its MPCArtifacts).
     auto mpc = design::mpc<5, 2>(double_integrator, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::TrackedOutputs{});
     REQUIRE(mpc.success);
-    mpc.mpc.b_bound(0) = wide;
-    mpc.mpc.b_bound(1) = -wide;
+    mpc.mpc.b_bound.upper(0) = wide;
+    mpc.mpc.b_bound.upper(1) = -wide;
     const auto mpc_f = mpc.as<float>();
     CHECK(mpc_f.success);
-    CHECK(mpc_f.mpc.b_bound(0) == big);
-    CHECK(mpc_f.mpc.b_bound(1) == -big);
+    CHECK(mpc_f.mpc.b_bound.upper(0) == big);
+    CHECK(mpc_f.mpc.b_bound.upper(1) == -big);
     design::MPCArtifacts<2, 1, 1, 4, 2, 0, double, 2> terminal{};
     terminal.h_terminal = ColVec{wide, -wide};
     CHECK(terminal.as<float>().h_terminal == ColVec{big, -big});
@@ -693,12 +835,12 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
     constexpr StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
     auto                                        mhe = design::mhe<4>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, design::StateLimits{.states = {0}, .lower = {0.0}});
     REQUIRE(mhe.success);
-    mhe.b_bound(0) = wide;
-    mhe.b_bound(1) = -wide;
+    mhe.b_bound.upper(0) = wide;
+    mhe.b_bound.upper(1) = -wide;
     const auto mhe_f = mhe.as<float>();
     CHECK(mhe_f.success);
-    CHECK(mhe_f.b_bound(0) == big);
-    CHECK(mhe_f.b_bound(1) == -big);
+    CHECK(mhe_f.b_bound.upper(0) == big);
+    CHECK(mhe_f.b_bound.upper(1) == -big);
 
     //! An invariant set's offsets.
     design::InvariantSetResult<2, 2, 2> set{};
@@ -708,12 +850,12 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
 
 TEST_CASE("float ADMM reaches its default tolerances") {
     //! eps_abs = eps_rel = 1e-8 sat below float's ε: every float solve ran the budget out.
-    const Matrix                    H{{1.0F, -1.0F}, {-1.0F, 2.0F}};
-    const ColVec                    f{-2.0F, -6.0F};
-    const Matrix                    A{{1.0F, 1.0F}, {-1.0F, 2.0F}, {2.0F, 1.0F}};
-    const ColVec                    b{2.0F, 2.0F, 3.0F};
-    design::AdmmSolver<2, 3, float> solver;
-    const auto                      res = solver(H, f, A, b, 1000);
+    const Matrix                  H{{1.0F, -1.0F}, {-1.0F, 2.0F}};
+    const ColVec                  f{-2.0F, -6.0F};
+    const Matrix                  A{{1.0F, 1.0F}, {-1.0F, 2.0F}, {2.0F, 1.0F}};
+    const ColVec                  b{2.0F, 2.0F, 3.0F};
+    AdmmSolver<>::On<2, 3, float> solver;
+    const auto                    res = solver(H, f, A, b, 1000);
     REQUIRE(res.success);
     CHECK(res.iterations < 1000);
     CHECK(res.x(0) == doctest::Approx(2.0 / 3.0).epsilon(1e-3));
@@ -755,4 +897,19 @@ TEST_CASE("MIQP refuses non-finite data") {
     const auto         mi = design::solve_miqp(H, f, A, ColVec{2.0}, damp::array<bool, 2>{true, true});
     CHECK(mi.status == design::QPStatus::NonFinite);
     CHECK_FALSE(mi.success);
+}
+
+TEST_CASE_TEMPLATE("the scan's limit on x is max/8 over the largest row, rounded down to a power of two (#494)", T, double, float) {
+    constexpr T eighth = std::numeric_limits<T>::max() / T{8};
+    const auto  check = [](T v) {
+        const T p = damp::detail::eighth_of_max_over(v);
+        return p * v <= eighth && p * v > eighth / T{2}; // p·v is exact
+    };
+    static_assert(damp::detail::eighth_of_max_over(T{1}) * T{8} < std::numeric_limits<T>::max());
+    for (T v = T{1}; v < std::numeric_limits<T>::max() / T{4}; v *= T{2}) {
+        CHECK(check(v));
+        CHECK(check(v * static_cast<T>(1.37)));
+        CHECK(check(v * (T{2} - std::numeric_limits<T>::epsilon()))); // the last number before the next power of two
+    }
+    CHECK(check(std::numeric_limits<T>::max()));
 }

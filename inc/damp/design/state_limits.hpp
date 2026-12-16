@@ -29,14 +29,16 @@ namespace damp::design {
  * rows for the listed states alone, so a design without a StateLimits has none. It lists one state
  * at least: StateLimits<0> does not compile.
  *
- * Soft by default, the same way on every design that takes it (MATLAB®'s equal concern for
+ * Soft by default on every design that takes it (MATLAB®'s equal concern for
  * relaxation): one slack @f$ \varepsilon \ge 0 @f$, shared by every soft row of the QP, relaxes
- * each row to @f$ x_i / s_i \le \bar x_i / s_i + V_i\,\varepsilon @f$ at the cost
- * @f$ \rho_\varepsilon \varepsilon^2 @f$, @f$ s_i @f$ the state's scale (its range, upper − lower,
- * where both ends are finite, else 1) and @f$ V_i @f$ the row's ECR coefficient: lower_ecr(i) for
+ * each row to @f$ x_i \le \bar x_i + V_i\,\varepsilon @f$ at the cost
+ * @f$ \rho_\varepsilon \varepsilon^2 @f$, so a violation v, in the state's own units, costs
+ * @f$ \rho_\varepsilon (v / V_i)^2 @f$ whatever the distance between the limits.
+ * @f$ V_i @f$ is the row's ECR coefficient: lower_ecr(i) for
  * the lower(i) rows and upper_ecr(i) for the upper(i) rows. A coefficient of 0 makes that side
  * hard, and a larger one relaxes it more readily relative to the others. @f$ \rho_\varepsilon @f$
- * is the design's slack penalty.
+ * is the design's slack penalty: MPCCost::ecr_weight in design::mpc, 10⁵ by default, and 10⁵ in
+ * design::mhe.
  *
  * A listed state left unbounded has its rows all the same, for set_limits to move at run time, in
  * the order of states. A design refuses an index past the model's states or listed twice, an end
@@ -53,8 +55,8 @@ struct StateLimits {
     size_t         states[NXC]{};                                                        ///< The design's model's states it bounds, by index, each once
     ColVec<NXC, T> lower = Matrix<NXC, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< The lowest value of each listed state, soft through lower_ecr [units of x]; left out, unbounded
     ColVec<NXC, T> upper = Matrix<NXC, 1, T>::constant(damp::numeric_limits<T>::max());  ///< The highest value of each listed state, soft through upper_ecr [units of x]; left out, unbounded
-    ColVec<NXC, T> lower_ecr = Matrix<NXC, 1, T>::constant(T{1});                        ///< The softness of each lower limit, ≥ 0: 0 makes it hard; left out, 1
-    ColVec<NXC, T> upper_ecr = Matrix<NXC, 1, T>::constant(T{1});                        ///< The softness of each upper limit, ≥ 0: 0 makes it hard; left out, 1
+    ColVec<NXC, T> lower_ecr = Matrix<NXC, 1, T>::constant(T{1});                        ///< The softness of each lower limit [units of x], ≥ 0: 0 makes it hard; left out, 1
+    ColVec<NXC, T> upper_ecr = Matrix<NXC, 1, T>::constant(T{1});                        ///< The softness of each upper limit [units of x], ≥ 0: 0 makes it hard; left out, 1
 };
 
 } // namespace damp::design

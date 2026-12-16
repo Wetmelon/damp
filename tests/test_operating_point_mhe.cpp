@@ -29,11 +29,9 @@ namespace {
 constexpr double kTs = 0.05;
 
 // A cart on a slope: a double integrator, its point the one a slope's pull of 2 holds at x = 0.5,
-// read by a sensor with its own offset (y off C·x). kMoved is another point of the same model: the
-// cart 0.3 further up where the slope pulls by 2.4, the reading 0.3 more.
+// read by a sensor with its own offset (y off C·x).
 constexpr StateSpace               kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
 constexpr design::OperatingPoint   kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}};
-constexpr design::OperatingPoint   kMoved{.x = {0.8, 0.0}, .u = {2.4}, .y = {1.0}};
 constexpr design::KalmanNoise      kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4};
 constexpr design::InputDisturbance kLoad{.walk = 1e-2};
 // The MHE: a hard floor under the position, absolute 0.3, by hand 0.3 − 0.5.
@@ -57,8 +55,7 @@ constexpr auto kMheLagDelayedMoved = design::mhe<6>(kLag, kTs, kNoise, kFloor, d
 static_assert(kMheLag.success && kMheLagMoved.success && kMheLagDelayed.success && kMheLagDelayedMoved.success);
 
 // A point far from 0 against the loop's resolution in float: x_op = 4096, where a float resolves
-// 4.9e-4. kGeared reads 0.3·x, so its target's map of r is not 1 and neither its y_op nor its
-// target for a reference on the float grid lies on x's grid.
+// 4.9e-4.
 constexpr design::OperatingPoint kFar{.x = {4096.0, 0.0}, .u = {2.0}, .y = {4096.0}};
 // The MHE there, with an InputDelay: the delay states are the inputs applied. Its floor is 0.25
 // under the point, on the float grid at 4096: a limit is given absolute, and one off that grid is
@@ -101,7 +98,7 @@ void check_mhe(About& about, Hand& hand) {
         const ColVec<1, T> dy = ColVec<1, T>(kModel.C.as<T>() * dx) + noise;
         about.step(ColVec<1, T>(dy + p.y), ColVec<1, T>{u});
         hand.step(dy, ColVec<1, T>{u - p.u(0)});
-        CHECK(about.last_status() == hand.last_status());
+        CHECK(about.last_qp_status() == hand.last_qp_status());
         CHECK(within_ulps(about.state_estimate(), ColVec<2, T>(hand.state_estimate() + p.x), T{1024}, T{1}));
         CHECK(about.state()(0) >= static_cast<T>(0.3) - static_cast<T>(1e-5)); // the floor, absolute
     }
@@ -175,13 +172,17 @@ TEST_SUITE("Operating point: MHE") {
                 const ColVec<1> y{0.5 + (0.02 * (k % 5)) - (0.004 * k)}; // down to the floor at 0.3
                 moved.step(y, u);
                 there.step(y, u);
-                CHECK(moved.last_status() == there.last_status());
+                CHECK(moved.last_qp_status() == there.last_qp_status());
                 CHECK(within_ulps(moved.state(), there.state(), 1024.0, 1.0));
             }
         };
         for (int at = 0; at < 30; at += 29) {
             check_moved(MHE{kMheLag}, MHE{kMheLagMoved}, ColVec{0.6, 0.0}, at);
             check_moved(MHE{kMheLagDelayed}, MHE{kMheLagDelayedMoved}, ColVec{0.6, 0.0, 1.1, 0.9}, at);
+            for (const double delay : {0.08, 0.1}) { // the readings late, taken within a period and at a sample
+                const design::OutputDelay<2> late{delay};
+                check_moved(MHE{design::mhe<6>(kLag, kTs, kNoise, kFloor, late, kHeld)}, MHE{design::mhe<6>(kLag, kTs, kNoise, kFloor, late, kHeldMoved)}, ColVec{0.6, 0.0, 0.65, 0.64}, at);
+            }
         }
         MHE about{kMhe};
         CHECK_FALSE(about.set_operating_point(design::OperatingPoint{.x = {0.5, 0.0}, .u = {runtime_nan()}, .y = {0.7}}));
@@ -218,7 +219,7 @@ TEST_SUITE("Operating point: MHE") {
                 const T y = handed_over(dx(0) + p.y(0) + (static_cast<T>(0.01) * static_cast<T>((k * 7) % 5 - 2)));
                 about.step(ColVec{y}, ColVec{u});
                 hand.step(ColVec{handed_over(y - p.y(0))}, ColVec{handed_over(u - p.u(0))});
-                CHECK(about.last_status() == hand.last_status());
+                CHECK(about.last_qp_status() == hand.last_qp_status());
                 CHECK(within_ulps(about.state()(0), hand.state()(0) + p.x(0), T{1})); // the position: the point added once, an ulp of x_op
                 // The velocity, whose point is 0, is what the window holds: to the rounding of the window's positions, where
                 // fast-math regrouping u − u_op with the window's terms left 140 ε.
