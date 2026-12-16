@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-15
+
+Reference tracking in feedforward for every LQ law and MPC, one `Law` for controllers, estimators and filters, weights in the signals' own units, and simulations with delay, noise and jitter. The API breaks in several places: the [migration notes](docs/migrating_0.6.md) list each one.
+
 ### Added
 
 - Friction: `stribeck_force` and the dynamic `LuGre` model (`damp/systems/friction.hpp`), which steps exactly on the target and is the model `design::linearize`, an EKF or a simulation takes, and `design::fit_friction`, which finds the Stribeck parameters from steady-speed data and says when the data cannot (`damp/estimation/friction_identification.hpp`) ([#467](https://github.com/Wetmelon/damp/issues/467)).
@@ -55,8 +59,9 @@ and [known limitations](docs/known_limitations.md)).
 - `Poles` and `ObserverPoles` take a pole repeated any number of times, as Jordan chains past one per input, so several inputs or readings now take an `InputDelay` or `OutputDelay` of two or more delay states. With several inputs the gain changes: a spectrum with complex pairs is placed far better conditioned ([#234](https://github.com/Wetmelon/damp/issues/234)).
 - `matlab::place` refuses a pole repeated more than rank(B) times, as MATLAB®'s does. That now includes any repeat with one input, which `matlab::acker` places ([#234](https://github.com/Wetmelon/damp/issues/234)).
 - `mat::svd` and `mat::rank` of a tall or wide matrix cost a fraction of what they did, about a third of the `constexpr` operations for an 8×4 ([#460](https://github.com/Wetmelon/damp/issues/460)).
-- Breaking: `design::mpc`'s weights are on the signals in their own units, so adding or widening a limit no longer retunes the loop; they were on each signal over its limits' range. A soft limit's slack is in those units too. The [migration notes](docs/migrating_0.5.md#052-to-the-next-release) convert a tuned cost ([#255](https://github.com/Wetmelon/damp/issues/255)).
-- Breaking: a soft `StateLimits` on `design::mhe` is measured in the state's own units, as on `design::mpc`, so widening a limit no longer makes it softer. Multiply `.lower_ecr` and `.upper_ecr` by upper − lower to keep an estimator with both ends finite ([#255](https://github.com/Wetmelon/damp/issues/255)).
+- Breaking: `design::mpc`'s weights are on the signals in their own units, so adding or widening a limit no longer retunes the loop; they were on each signal over its limits' range. A soft limit's slack is in those units too. The [migration notes](docs/migrating_0.6.md#an-mpcs-weights-and-soft-limits-are-in-the-signals-units) convert a tuned cost ([#255](https://github.com/Wetmelon/damp/issues/255)).
+- Breaking: a soft `StateLimits` on `design::mhe` is measured in the state's own units, as on `design::mpc`, so widening a limit no longer makes it softer. Multiply its softness by upper − lower to keep an estimator with both ends finite ([#255](https://github.com/Wetmelon/damp/issues/255)).
+- Breaking: the softness of an `OutputLimits` or a `StateLimits` is one field, `.softness = {lower, upper}`, for `.lower_ecr` and `.upper_ecr`, and `MPCCost::ecr_weight` is `slack_weight`. A softness is in [0, ∞), 0 a hard end, and works best about the signal's range ([#255](https://github.com/Wetmelon/damp/issues/255)).
 - Breaking: an MPC's and an MHE's QP holds each limit as one two-sided row, so `NI1` and the rows of `A_con` are half what they were. A law with an MPC is smaller, by a third on an offset-free MPC with two bounded outputs ([#349](https://github.com/Wetmelon/damp/issues/349)).
 - Breaking: the QP solvers an `MPC` or `MHE` runs on are in `damp::`, as every runtime is (exported by `mpc.hpp`, `mhe.hpp`, `design/qp.hpp` and `control.hpp`), and are named without a size: `MPC law{res, AdmmSolver{}}`, and now `MHE estimator{res, AdmmSolver{}}`. `design::solve_qp` and the other one-shot solves stay where they are ([#494](https://github.com/Wetmelon/damp/pull/494)).
 - An MPC's or MHE's tick spends less time checking its limits, about a third fewer instructions per limit by static count, with the same tolerances. The QP refuses a NaN or ±Inf in any row of A, one whose bound is unbounded included ([#353](https://github.com/Wetmelon/damp/issues/353)).
@@ -85,6 +90,10 @@ and [known limitations](docs/known_limitations.md)).
 - `EncoderTracker`, `ErrorStateKalmanFilter`, the PLLs, `SOGI` and `MSTOGI` refuse a measured period that is not finite or is negative, with `last_status()`, and take 0; a NaN given to `EncoderTracker::predict` stayed in its estimate ([#494](https://github.com/Wetmelon/damp/pull/494)).
 - `design::PositiveSequence{.reject_dc = true}` takes a DC offset out of a `DSOGIPLL`'s sequences, and `design::SinglePhase{.sogi_gain}` sets a `SinglePhasePLL`'s generator ([#494](https://github.com/Wetmelon/damp/pull/494)).
 - Breaking: `SinglePhasePLL`'s `integrator_leak` and `DsogiPll`'s `sogi_gain` are no longer members but checked fields of the design's options, `design::SinglePhase{.integrator_leak}` and `design::PositiveSequence{.sogi_gain}`, constants on a `Law`. A PLL's `set_gains(res)` takes a whole redesign ([#405](https://github.com/Wetmelon/damp/issues/405)).
+- Breaking: a sampled `design::notch` or `design::bandpass` is center/Q wide at −3 dB at any center, as SciPy's `iirnotch` is. It narrowed toward Nyquist, by a quarter at a fifth of the sample rate, and one as wide as Nyquist is now refused ([#504](https://github.com/Wetmelon/damp/issues/504)).
+- Breaking: `matlab::stepinfo` has MATLAB®'s definitions and its `yinit`, the fourth argument: the change is measured from it, 0 unless given, and the settling extremes from the rise ([#505](https://github.com/Wetmelon/damp/issues/505)).
+- Breaking: `design::output_inverse` reports `output_miss`, the most the trajectory misses a unit step past the preview by, in place of `truncation`, which could read 0.91 on a miss of 10 times the step ([#490](https://github.com/Wetmelon/damp/issues/490)).
+- `AdmmSolver` adapts its penalty ρ from the residuals, so it converges on an MPC or an MHE with weights of any size, where an MHE with limits ran to the iteration cap on every tick ([#508](https://github.com/Wetmelon/damp/issues/508)). An MPC with a soft output limit is still slow on it ([#509](https://github.com/Wetmelon/damp/issues/509)).
 
 ### Fixed
 
@@ -104,6 +113,7 @@ and [known limitations](docs/known_limitations.md)).
 - `track()` on a PID whose Kᵢ is 0 no longer leaves a bias in the integral of the dense `PIDController`, which nothing unwound ([#502](https://github.com/Wetmelon/damp/pull/502)).
 - An `MHE` with an `InputDelay` keeps the inputs on their way that `reset(x0)` gave it when `update` comes before the first `predict` ([#502](https://github.com/Wetmelon/damp/pull/502)).
 - A simulation whose plant diverges ends at its last finite state with `success` false, and `step_info`, `response_info` and `error_info` measure it as the worst there is, where a NaN passed every limit ([#502](https://github.com/Wetmelon/damp/pull/502)).
+- A float low-pass section so far below the sample rate that its poles round away is refused (`invalid_parameter`), designed in `float` or cast to it, where it reported success and output 0 ([#503](https://github.com/Wetmelon/damp/issues/503)).
 
 ## [0.5.2] — 2026-12-14
 
@@ -608,6 +618,7 @@ Runtime controllers and estimators default to `float`; design synthesis defaults
 
 See [docs/known_limitations.md](docs/known_limitations.md).
 
+[0.6.0]: https://github.com/Wetmelon/damp/releases/tag/v0.6.0
 [0.5.2]: https://github.com/Wetmelon/damp/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Wetmelon/damp/releases/tag/v0.5.1
 [0.5.0]: https://github.com/Wetmelon/damp/releases/tag/v0.5.0

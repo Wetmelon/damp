@@ -4,7 +4,7 @@ Short paths from a plant to a tick. Exhaustive names: [REFERENCE.md](../REFERENC
 Contributor rules: [AGENTS.md](../AGENTS.md). Limits: [known_limitations.md](known_limitations.md).
 Compiler bugs: [known_issues.md](known_issues.md). Each design's call, runtime and options: [design_calls.md](design_calls.md).
 Why the API is shaped as it is, the rationale behind those rules: [architecture.md](architecture.md).
-From 0.4: [migrating_0.5.md](migrating_0.5.md). From 0.3: [migrating_0.4.md](migrating_0.4.md).
+From 0.5: [migrating_0.6.md](migrating_0.6.md). From 0.4: [migrating_0.5.md](migrating_0.5.md). From 0.3: [migrating_0.4.md](migrating_0.4.md).
 
 The plant is the process under control (motor, heater, pendulum). Damp holds a
 model of it: command $`u`$ in, measurement $`y`$ (and often state $`x`$) out —
@@ -31,14 +31,14 @@ g++ -std=c++20 -I path/to/inc your_firmware.cpp
 include(FetchContent)
 FetchContent_Declare(damp
     GIT_REPOSITORY https://github.com/Wetmelon/damp.git
-    GIT_TAG v0.5.2     # 0.x: pin a commit or tag; the API can move
+    GIT_TAG v0.6.0     # 0.x: pin a commit or tag; the API can move
     GIT_SUBMODULES ""  # libs/ is only for this repo's own tests and examples
 )
 FetchContent_MakeAvailable(damp)
 target_link_libraries(your_fw PRIVATE wetmelon::damp)
 ```
 
-**PlatformIO,** from the registry: `lib_deps = wetmelon/damp@0.5.2` puts `inc/` on the include path. Pin the exact version, as with CMake: in 0.x a patch release may break the API, and a range such as `@^0.5.2` takes it. The package holds the headers, the docs and the license, no submodules. C++20 has to be on for C++ only, since `-std=gnu++20` in `build_flags` also reaches every C file of the framework: append it to `CXXFLAGS` from a `pre:` script, as [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py) does, and `build_unflags` the platform's older `-std`. On a platform whose toolchain predates GCC 13.3, swap one in with `platform_packages`, for ARM `toolchain-gccarmnoneeabi@~1.140201.0` (GCC 14.2).
+**PlatformIO,** from the registry: `lib_deps = wetmelon/damp@0.6.0` puts `inc/` on the include path. Pin the exact version, as with CMake: in 0.x a patch release may break the API, and a range such as `@^0.6.0` takes it. The package holds the headers, the docs and the license, no submodules. C++20 has to be on for C++ only, since `-std=gnu++20` in `build_flags` also reaches every C file of the framework: append it to `CXXFLAGS` from a `pre:` script, as [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py) does, and `build_unflags` the platform's older `-std`. On a platform whose toolchain predates GCC 13.3, swap one in with `platform_packages`, for ARM `toolchain-gccarmnoneeabi@~1.140201.0` (GCC 14.2).
 
 **Compilers:** GCC 13.3+ (tested with 14) and Clang 19+. MSVC is not supported. On Windows, Clang needs `--target=x86_64-w64-mingw32` and a MinGW GCC installed for its libstdc++. [Known issues](known_issues.md) lists the compiler bugs that change results, among them GCC 15's `pow(0, y)` under `-ffast-math`.
 
@@ -232,7 +232,7 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 | bumpless transfer, manual mode, takeover | `law.track(u, …)` in place of `law.step(…)` on every LQ law and MPC while another source drives the plant, then `step` hands over from u; `design::Handover{.fade_time}` among `state_feedback`'s options for a law with nothing to preload. See [Bumpless handover](#bumpless-transfer) |
 | `mpcmove`, constraints                | `design::mpc` → `MPC`, on the state or through a filter with a `KalmanNoise` (or `ObserverPoles`, the filter placed, or `ObserverGain`, its gain given); with a disturbance model too it holds y_ref without offset. `MPC.step(y_ref, m)` with a `TrackedOutputs{}` (every output) or a list; with neither a regulator, as `lqr` and `lqg`: `MPC.step(m)`, no y_ref |
 | `ManipulatedVariables` Min/Max, RateMin/RateMax | Min/Max → `design::ActuatorLimits{.lower = {…}, .upper = {…}}`; RateMin/RateMax → `design::ActuatorRateLimits{.lower = {…}, .upper = {…}}`, per second: MATLAB®'s per-sample RateMax divided by Ts. Among `mpc`'s options, hard rows on u and on Δu (the rate times Ts), the Δu rows only with an `ActuatorRateLimits`; among `state_feedback`'s, a clamp on the command and on its move about the input applied last tick. Left out, unbounded |
-| `OutputVariables` Min/Max, MinECR/MaxECR | `design::OutputLimits{.outputs = {i, …}, .lower = {…}, .upper = {…}}` among `mpc`'s options, the plant's outputs: rows for the ones it lists alone, soft by default (`.lower_ecr`, `.upper_ecr`; 0 is hard) |
+| `OutputVariables` Min/Max, MinECR/MaxECR | `design::OutputLimits{.outputs = {i, …}, .lower = {…}, .upper = {…}}` among `mpc`'s options, the plant's outputs: rows for the ones it lists alone, soft by default (`.softness`; 0 is hard) |
 | `Weights.OV`, a reference on some outputs | `MPCCost::Qy` on every output of the plant. y_ref is on the outputs the target holds: a `TrackedOutputs{i, …}` among `mpc`'s options, or with a disturbance model its `.outputs`. The others are weighed toward that steady state's values. `TrackedOutputs{}` holds every output, and with neither the MPC is a regulator with no y_ref. At most one output per input: with more references than inputs, MATLAB® settles at a weighted least-squares compromise that holds none of them. Damp asks which outputs y_ref holds, so a plant with more outputs than inputs lists them; a longer list, or `TrackedOutputs{}`, does not compile |
 | `setterminal`, `Optimizer.MaxIterations` | The terminal cost is the default: the DARE of the MPC's own stage cost, `design::DareCost{}` spelled. `design::InvariantSet<NT_max>{.target_margin}` adds its terminal set, room for NT_max rows; `design::TerminalCost{.Qy = …}` opts out to MATLAB®'s default before `setterminal`, the last step weighed (`TerminalCost{}`: by `Qy`) and nothing past it. Every design certifies its unconstrained loop (`not_stabilizable` otherwise). `design::QPIterations{n}` |
 | `ManipulatedVariables` Target         | `Ru` weighs the input from the steady-state target's by default; `set_input_target(u)` on the runtime replaces it, `clear_input_target()` returns to it |
