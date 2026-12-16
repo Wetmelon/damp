@@ -418,28 +418,9 @@ template<typename T>
     return {.settling_time = end, .settling_min = -worst, .settling_max = worst, .overshoot = worst, .undershoot = worst, .peak = worst, .peak_time = at};
 }
 
-} // namespace detail
-
-/**
- * @brief Compute step-response characteristics from an output/time signal
- *
- * A response with a sample that is not finite has diverged: not risen, its overshoot, undershoot and
- * peak the scalar's largest value, its settling time the last sample's.
- *
- * @param y       Output samples
- * @param t       Matching time samples (same length as y; else empty result)
- * @param y_final Steady-state value the response settles to
- * @param band    Settling band, its fraction of |y_final − y0| (default ±2 %)
- *
- * @note Compare with MATLAB®'s stepinfo(y, t, yfinal): matlab::stepinfo.
- */
-template<typename T = double>
-[[nodiscard]] StepInfo<T> step_info(
-    const std::vector<T>&                         y,
-    const std::vector<T>&                         t,
-    damp::type_identity_t<T>                      y_final,
-    const damp::type_identity_t<SettlingBand<T>>& band = {}
-) {
+/** @brief step_info with the change measured from @p y0: y(0) for analysis::step_info, yinit for matlab::stepinfo. */
+template<typename T>
+[[nodiscard]] StepInfo<T> step_info_from(const std::vector<T>& y, const std::vector<T>& t, T y0, T y_final, const SettlingBand<T>& band) {
     StepInfo<T> info;
     if (y.empty() || (t.size() != y.size())) {
         return info;
@@ -447,7 +428,6 @@ template<typename T = double>
     if (const std::size_t bad = detail::first_not_finite(y); bad < y.size()) {
         return detail::diverged_step(t.back(), t[bad]);
     }
-    const T y0 = y.front();
     const T span = y_final - y0;
     const T aspan = damp::abs(span);
 
@@ -518,6 +498,31 @@ template<typename T = double>
         info.undershoot = damp::max(T(0), under / aspan * T(100));
     }
     return info;
+}
+
+} // namespace detail
+
+/**
+ * @brief Compute step-response characteristics from an output/time signal
+ *
+ * A response with a sample that is not finite has diverged: not risen, its overshoot, undershoot and
+ * peak the scalar's largest value, its settling time the last sample's.
+ *
+ * @param y       Output samples
+ * @param t       Matching time samples (same length as y; else empty result)
+ * @param y_final Steady-state value the response settles to
+ * @param band    Settling band, its fraction of |y_final − y(0)| (default ±2 %)
+ *
+ * @note Compare with MATLAB®'s stepinfo(y, t, yfinal, y(1)): matlab::stepinfo has MATLAB®'s own definitions.
+ */
+template<typename T = double>
+[[nodiscard]] StepInfo<T> step_info(
+    const std::vector<T>&                         y,
+    const std::vector<T>&                         t,
+    damp::type_identity_t<T>                      y_final,
+    const damp::type_identity_t<SettlingBand<T>>& band = {}
+) {
+    return detail::step_info_from(y, t, y.empty() ? T{0} : y.front(), y_final, band);
 }
 
 /**

@@ -331,8 +331,6 @@ template<typename T>
  * The two half-power frequencies of such a section are 2·atan(α) apart [rad/sample] wherever the center
  * is, so this α gives the bandwidth exactly. The cookbook's α = sin ω₀ / (2Q) gives it only far below
  * Nyquist, and a quarter less at a fifth of the sample rate.
- *
- * @see "Discrete-Time Signal Processing" (Oppenheim and Schafer, 3rd ed., 2010), §7.1.2, the bilinear map
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<T> resonance_alpha(const ResonanceSpec<T>& spec, T Ts) {

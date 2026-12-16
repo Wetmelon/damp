@@ -180,11 +180,45 @@ TEST_CASE("step_info on an underdamped 2nd-order system matches the overshoot fo
     }
     const auto info = analysis::step_info(sig, t, sig.back());
     CHECK(matlab::stepinfo(sig, t, sig.back()).settling_time == info.settling_time);
-    CHECK(matlab::stepinfo(sig, t, sig.back(), 0.05).settling_time == analysis::step_info(sig, t, sig.back(), {.fraction = 0.05}).settling_time);
+    CHECK(matlab::stepinfo(sig, t, sig.back(), 0.0, 0.05).settling_time == analysis::step_info(sig, t, sig.back(), {.fraction = 0.05}).settling_time);
 
     const double expected_os = std::exp(-std::numbers::pi_v<double> * 0.5 / std::sqrt(1.0 - 0.25)) * 100.0;
     CHECK(info.overshoot == doctest::Approx(expected_os).epsilon(2e-2));
     CHECK(info.peak > 1.0); // overshoots past the steady-state value of 1
+}
+
+TEST_CASE("matlab::stepinfo measures from yinit, 0 unless given, and its settling extremes from the rise (#505)") {
+    //! y = y0 + (yf − y0)(1 − e^{−t}): each time in closed form, to the sample.
+    const auto t = analysis::linspace(0.0, 20.0, 20001);
+    const auto lag = [&](double y0, double yf) {
+        std::vector<double> y;
+        for (const double tk : t) {
+            y.push_back(yf + ((y0 - yf) * std::exp(-tk)));
+        }
+        return y;
+    };
+    const auto unit = matlab::stepinfo(lag(0.0, 1.0), t, 1.0);
+    CHECK(unit.rise_time == doctest::Approx(std::log(9.0)).epsilon(2e-3));
+    CHECK(unit.settling_min == doctest::Approx(0.9).epsilon(2e-3)); // from 90 % of the change, not from the band's 98 %
+    CHECK(unit.settling_max == doctest::Approx(1.0).epsilon(1e-6));
+    CHECK(analysis::step_info(lag(0.0, 1.0), t, 1.0).settling_min == doctest::Approx(0.98).epsilon(2e-3));
+
+    //! From 5 to 7 and no yinit, the change is 7: at 10 % of it already, 90 % is 6.3 and the band is 0.14.
+    const auto offset = matlab::stepinfo(lag(5.0, 7.0), t, 7.0);
+    CHECK(offset.rise_time == doctest::Approx(std::log(2.0 / 0.7)).epsilon(2e-3));
+    CHECK(offset.settling_time == doctest::Approx(std::log(2.0 / 0.14)).epsilon(2e-3));
+    CHECK(offset.peak == doctest::Approx(7.0).epsilon(1e-6));
+
+    const auto from5 = matlab::stepinfo(lag(5.0, 7.0), t, 7.0, 5.0);
+    const auto ours = analysis::step_info(lag(5.0, 7.0), t, 7.0);
+    CHECK(from5.rise_time == ours.rise_time);
+    CHECK(from5.settling_time == ours.settling_time);
+    CHECK(from5.settling_min == doctest::Approx(6.8).epsilon(2e-3));
+    CHECK(from5.peak == doctest::Approx(2.0).epsilon(1e-6)); // MATLAB®'s peak is of |y − yinit|
+
+    auto broken = lag(0.0, 1.0);
+    broken[100] = damp::test::runtime_nan<double>();
+    CHECK(matlab::stepinfo(broken, t, 1.0).overshoot == damp::numeric_limits<double>::max());
 }
 
 TEST_CASE("response_info reports extremes and settling of a signal") {

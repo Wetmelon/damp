@@ -1433,35 +1433,67 @@ using analysis::sigma;
 using analysis::step;
 
 /**
- * @brief Step-response characteristics of a signal: analysis::step_info
+ * @brief Step-response characteristics of a signal, by MATLAB®'s definitions
+ *
+ * Unlike analysis::step_info, which measures the change from y(0), every measure is from @p yinit, 0
+ * unless given: the rise, the band, the overshoot, and the peak of |y − yinit|. `settling_min` and
+ * `settling_max` are the extremes once the response has risen, at 90 % of the change, not once it is
+ * inside the settling band; @p yfinal where it never rises.
  *
  * @param y         Output samples
  * @param t         Matching time samples
  * @param yfinal    Steady-state value the response settles to
- * @param threshold The settling band, a fraction of |yfinal − y(0)| (default 0.02)
+ * @param yinit     The value before the step (default 0)
+ * @param threshold The settling band, a fraction of |yfinal − yinit| (default 0.02)
  *
- * @note Compare with MATLAB®'s S = stepinfo(y, t, yfinal, y(1), 'SettlingTimeThreshold', threshold):
- *       the change is measured from y(0), where MATLAB® takes 0 unless given yinit, and the settling
- *       minimum and maximum count from the first sample inside the band, MATLAB®'s from 90 % of the change.
+ * @note Compare with MATLAB®'s S = stepinfo(y, t, yfinal, yinit, 'SettlingTimeThreshold', threshold).
  */
 template<typename T>
 [[nodiscard]] analysis::StepInfo<T> stepinfo(
     const std::vector<T>&    y,
     const std::vector<T>&    t,
     damp::type_identity_t<T> yfinal,
+    damp::type_identity_t<T> yinit = T{0},
     damp::type_identity_t<T> threshold = static_cast<T>(0.02)
 ) {
-    return analysis::step_info(y, t, yfinal, {.fraction = threshold});
+    std::vector<T> change;
+    change.reserve(y.size());
+    for (const T yk : y) {
+        change.push_back(yk - yinit);
+    }
+    const T               span = yfinal - yinit;
+    analysis::StepInfo<T> info = analysis::detail::step_info_from(change, t, T{0}, span, {.fraction = threshold});
+    if (info.settling_max == damp::numeric_limits<T>::max()) {
+        return info; // diverged: no measure of it passes a limit
+    }
+    info.settling_min = yfinal;
+    info.settling_max = yfinal;
+    bool risen = false;
+    for (std::size_t k = 0; k < change.size() && info.risen; ++k) {
+        const bool first = !risen && ((span >= T{0}) ? change[k] >= static_cast<T>(0.9) * span : change[k] <= static_cast<T>(0.9) * span);
+        risen = risen || first;
+        if (risen) {
+            info.settling_min = first ? y[k] : damp::min(info.settling_min, y[k]);
+            info.settling_max = first ? y[k] : damp::max(info.settling_max, y[k]);
+        }
+    }
+    return info;
 }
 
 /**
- * @brief Step-response characteristics of a SISO system over @p time: analysis::step_info
+ * @brief Step-response characteristics of a SISO system over @p time, from 0 to its last sample
  *
- * @note Compare with MATLAB®'s S = stepinfo(sys).
+ * @note Compare with MATLAB®'s [y, t] = step(sys, time); S = stepinfo(y, t).
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
 [[nodiscard]] analysis::StepInfo<T> stepinfo(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& time) {
-    return analysis::step_info(sys, time);
+    const auto     response = analysis::step(sys, time);
+    std::vector<T> y;
+    y.reserve(response.y.size());
+    for (const auto& yk : response.y) {
+        y.push_back(yk(0, 0));
+    }
+    return stepinfo(y, response.t, y.empty() ? T{0} : y.back());
 }
 
 /**
