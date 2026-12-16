@@ -173,7 +173,8 @@ TEST_SUITE("Excitation Runtime") {
         CHECK(ramp.ramp_duration() == doctest::Approx(0.5).epsilon(1e-12));
         CHECK(ramp.step(0.25) == doctest::Approx(-0.5).epsilon(1e-12));
         CHECK(ramp.step(0.75) == doctest::Approx(-1.0).epsilon(1e-12));
-        CHECK(ramp.done(0.7));
+        CHECK_FALSE(ramp.done(0.69));
+        CHECK(ramp.done(0.71)); // not at 0.5 + 0.2 itself, which rounds either way
     }
 
     TEST_CASE("multi-sine sums tones") {

@@ -961,6 +961,13 @@ constexpr bool isfinite(T x) {
 
 } // namespace damp::detail
 
+/** @brief The designs fence a coefficient they write to two places (design::allpass). */
+namespace damp::design::detail {
+
+using ::damp::detail::assoc_barrier;
+
+} // namespace damp::design::detail
+
 /** @brief The simulations' noise runs on the series, the same on every toolchain (sim::RandomSource). */
 namespace damp::sim::detail {
 

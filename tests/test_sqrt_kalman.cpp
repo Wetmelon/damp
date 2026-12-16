@@ -295,7 +295,12 @@ struct Agreement {
     bool   every_update{true};
 };
 
+// No -fgcse: g++ 14.2 stops on this function at -O2 with an internal compiler error in the cprop
+// pass that option turns on. g++ 13.3 and clang compile it.
 template<typename T>
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::optimize("no-gcse")]]
+#endif
 Agreement run_against_joseph(Reading reading) {
     const auto                     sys = chain_model<T>();
     const Matrix<3, 3, T>          Q = chain_process_noise<T>();

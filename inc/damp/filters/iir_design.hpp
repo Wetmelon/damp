@@ -782,8 +782,10 @@ template<typename T = float>
     }
     const auto [s, c] = damp::sincos(T{2} * damp::numbers::pi_v<T> * f0 * Ts);
     const T alpha = s / (T{2} * Q);
-    const T a1 = (T{-2} * c) / (T{1} + alpha);
-    const T a2 = (T{1} - alpha) / (T{1} + alpha);
+    // Fenced, so the numerator holds these two values: under -ffast-math clang may divide once for
+    // b0 and b1 and again, with a reciprocal estimate, for a1 and a2.
+    const T a1 = detail::assoc_barrier((T{-2} * c) / (T{1} + alpha));
+    const T a2 = detail::assoc_barrier((T{1} - alpha) / (T{1} + alpha));
     return BiquadResult<T>{.b0 = a2, .b1 = a1, .b2 = T{1}, .a1 = a1, .a2 = a2, .Ts = Ts};
 }
 // ---- Butterworth low-pass and high-pass of order N --------------------------

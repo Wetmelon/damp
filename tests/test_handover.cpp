@@ -305,7 +305,7 @@ TEST_SUITE("Handover") {
         const ColVec<1> y = kSampled.C * x;
         CHECK(lq.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
         CHECK(mpc.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
-        CHECK(mpc.applied() == u);
+        CHECK(mpc.applied() == doctest::Approx(u).epsilon(1e-9));
     }
 
     TEST_CASE("an MPC holds the tracked input as u_prev: Rdu and the move box shape its first move away from it") {

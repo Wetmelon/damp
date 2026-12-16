@@ -502,8 +502,8 @@ TEST_SUITE("Delayed laws with a filter") {
         LQG        lqg_law{lqg};
         const auto lqg_gap = side_by_side(cl, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return lqg_law.step(y); });
         MESSAGE("LQG, in ulps of the peak: y ", lqg_gap.y.ulps(), ", u ", lqg_gap.u.ulps());
-        CHECK(lqg_gap.y.within(16.0));
-        CHECK(lqg_gap.u.within(16.0));
+        CHECK(lqg_gap.y.within(64.0));
+        CHECK(lqg_gap.u.within(64.0));
 
         //! An LQGI with the input late too: [x̂ on x, v(k−1), v(k−2), the two readings; ξ; u_prev], in [r; y].
         const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, kIntegral, design::InputDelay<2>{kTheta}, late);

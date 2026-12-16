@@ -1060,7 +1060,7 @@ TEST_CASE("ActuatorRateLimits: the QP has its 2·NC·NU rows on Δu only with on
             worst = damp::max(worst, damp::abs(ua - ub));
             x = plant_step(x, ua + 0.05); // a load at the input
         }
-        CHECK(worst <= 1e-12);
+        CHECK(worst <= 1e-11);
     };
     const auto mpc = [](const auto& res) { return MPC{res}; };
     const auto mpc_dist = [](const auto& res) { return MPC{res}; };

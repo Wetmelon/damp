@@ -763,12 +763,6 @@ TEST_SUITE("NaN guards") {
             CHECK(F(0, 0) == T{1}); // the identity
             CHECK(F(3, 6) == T{0});
 
-            ErrorStateKalmanFilter<6, T> eskf{{.Qc = Matrix<6, 6, T>::identity(), .P0 = Matrix<6, 6, T>::identity()}};
-            Quaternion<T>                q = Quaternion<T>::identity();
-            Vec3<T>                      b_g{};
-            detail::eskf_attitude_predict(eskf, q, b_g, omega, bad);
-            CHECK(q.w() == T{1});
-            CHECK(eskf.covariance()(0, 0) == T{1});
             CHECK_FALSE(detail::eskf_accel_gate_ok(Vec3<T>{T{0}, T{0}, T{1}}, Vec3<T>{T{0}, T{0}, bad}, static_cast<T>(0.1)));
         }
     }

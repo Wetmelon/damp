@@ -378,7 +378,7 @@ TEST_SUITE("PR Controller") {
             const T ua = a.step(e);
             CHECK(within_ulps(ua, b.step(e), T{8}, scale));
             CHECK(within_ulps(ua, c.step(e), T{8}, scale));
-            CHECK(within_ulps(bank_a.step(e), bank_b.step(e), T{8}, scale));
+            CHECK(within_ulps(bank_a.step(e), bank_b.step(e), T{64}, scale)); // three resonators carry their rounding over the run
             unwound = unwound || (damp::abs(ua - held.step(e)) > static_cast<T>(1e-3));
             if (k % 7 == 3) { // a clamp after the law too, the same report to each
                 const T u_sat = static_cast<T>(0.8) * ua;

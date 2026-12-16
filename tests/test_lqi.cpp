@@ -1123,8 +1123,8 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
         CHECK(damp::abs(y(1) - r(1)) <= 1e-9);
         CHECK(damp::abs(y(0) - r(0)) > 0.02);
         const auto target = design::detail::steady_state_target(kPair, kTsPair, design::TrackedOutputs{{0, 1}}, kPairLoad);
-        CHECK(target.target_d == lqg.target.target_d);
-        CHECK(target.target_y_ref == lqg.target.target_y_ref);
+        CHECK(within_ulps(target.target_d, lqg.target.target_d, 64.0)); // two inlined copies of one solve: to rounding
+        CHECK(within_ulps(target.target_y_ref, lqg.target.target_y_ref, 64.0));
         StateSpace strict = kPair;
         strict.D = {};
         const auto mpc = design::mpc<10, 3>(strict, kTsPair, design::MPCCost{.Rdu = Matrix{{0.1, 0.0}, {0.0, 0.1}}}, kPairNoise, design::TrackedOutputs{{0, 1}}, kPairLoad);
