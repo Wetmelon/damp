@@ -62,6 +62,16 @@ void one_sincos_turns(float* out, float t) {
 }
 void one_atan(float* out, float x) { *out = damp::atan(x); }
 void one_atan2(float* out, float y, float x) { *out = damp::atan2(y, x); }
+void one_asin(float* out, float x) { *out = damp::asin(x); }
+void one_acos(float* out, float x) { *out = damp::acos(x); }
+void one_tan(float* out, float x) { *out = damp::tan(x); }
 void one_sqrt(float* out, float x) { *out = damp::sqrt(x); }
+void one_abs(float* out, float x) { *out = damp::abs(x); }
+void one_log(float* out, float x) { *out = damp::log(x); }
+void one_log10(float* out, float x) { *out = damp::log10(x); }
+void one_exp(float* out, float x) { *out = damp::exp(x); }
+void one_floor(float* out, float x) { *out = damp::floor(x); }
+void one_ceil(float* out, float x) { *out = damp::ceil(x); }
+void one_fmod(float* out, float x, float y) { *out = damp::fmod(x, y); }
 
 } // extern "C"

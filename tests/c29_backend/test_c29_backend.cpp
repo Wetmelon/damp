@@ -24,9 +24,19 @@ double two_pi(double turns) { return 2.0 * std::numbers::pi * turns; }
 static float __builtin_c29_i32_pusinf32_m(float t) { return ++calls, static_cast<float>(std::sin(two_pi(static_cast<double>(t)))); }
 static float __builtin_c29_i32_pucosf32_m(float t) { return ++calls, static_cast<float>(std::cos(two_pi(static_cast<double>(t)))); }
 static float __builtin_c29_i32_sqrtf32_m(float x) { return ++calls, std::sqrt(x); }
+static float __builtin_c29_i32_absf32_m(float x) { return ++calls, std::abs(x); }
+static float __builtin_c29_i32_log2f32_m(float x) { return ++calls, std::log2(x); }
+static float __builtin_c29_i32_iexp2f32_m(float x) { return ++calls, std::exp2(-std::abs(x)); }
+static float __builtin_c29_fast_div_f32(float a, float b) { return ++calls, a / b; }
+static float __builtin_c29_fast_asinf(float x) { return ++calls, std::asin(x); }
+static float __builtin_c29_fast_acosf(float x) { return ++calls, std::acos(x); }
 static float __builtin_c29_fast_atanf(float x) { return ++calls, std::atan(x); }
 // 0/0 is undocumented on the hardware: a value no test accepts
 static float __builtin_c29_fast_atan2f(float y, float x) { return ++calls, (x == 0.0f && y == 0.0f) ? 99.0f : std::atan2(y, x); }
+static float __builtin_c29_fast_logf(float x) { return ++calls, std::log(x); }
+static float __builtin_c29_fast_floorf(float x) { return ++calls, std::floor(x); }
+static float __builtin_c29_fast_ceilf(float x) { return ++calls, std::ceil(x); }
+static float __builtin_c29_fast_fmodf(float x, float y) { return ++calls, std::fmod(x, y); }
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "damp/math/math.hpp"
@@ -84,5 +94,22 @@ TEST_SUITE("c29_backend") {
         CHECK(damp::sqrt(static_cast<float>(x)) == std::sqrt(0.5f));
         CHECK(damp::atan(static_cast<float>(x)) == std::atan(0.5f));
         CHECK(calls == 2);
+    }
+
+    TEST_CASE("TMU and fast-math intrinsics cover tan, inverse trig, log, exp, and rounding") {
+        calls = 0;
+        CHECK(double{damp::tan(0.6f)} == doctest::Approx(std::tan(0.6)).epsilon(1e-6));
+        CHECK(damp::asin(0.5f) == std::asin(0.5f));
+        CHECK(damp::acos(0.5f) == std::acos(0.5f));
+        CHECK(damp::abs(-3.5f) == 3.5f);
+        CHECK(damp::log(2.5f) == std::log(2.5f));
+        CHECK(double{damp::log10(100.0f)} == doctest::Approx(2.0).epsilon(1e-6));
+        CHECK(double{damp::exp(0.0f)} == doctest::Approx(1.0).epsilon(1e-6));
+        CHECK(double{damp::exp(-2.5f)} == doctest::Approx(std::exp(-2.5)).epsilon(1e-6));
+        CHECK(double{damp::exp(2.5f)} == doctest::Approx(std::exp(2.5)).epsilon(1e-6));
+        CHECK(damp::floor(-1.2f) == -2.0f);
+        CHECK(damp::ceil(-1.2f) == -1.0f);
+        CHECK(damp::fmod(5.5f, 2.0f) == 1.5f);
+        CHECK(calls >= 15);
     }
 }

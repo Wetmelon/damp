@@ -47,5 +47,15 @@ expect() {
 expect current_tick PUSINF PUCOSF
 expect phase_tick PUSINF PUCOSF
 expect emf_tick QUADF DIVF PUATANF SQRTF
+expect one_tan PUSINF PUCOSF DIVF
+expect one_asin SQRTF QUADF DIVF PUATANF
+expect one_acos SQRTF QUADF DIVF PUATANF
+expect one_abs ABSF
+expect one_log LOG2F
+expect one_log10 LOG2F
+expect one_exp IEXP2F DIVF
+expect one_floor FRACF
+expect one_ceil FRACF
+expect one_fmod DIVF FRACF
 
 echo "ok" >"$OUT"

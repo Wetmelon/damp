@@ -7,7 +7,7 @@
 
 /**
  * @file c29_backend.hpp
- * @brief Math backend on the trig instructions of TI's C29 (F29H85x), through c29clang's intrinsics
+ * @brief Math backend on the TMU and fast-math instructions of TI's C29 (F29H85x), through c29clang's intrinsics
  *
  * Selected by name in damp_profile.hpp:
  *
@@ -15,10 +15,12 @@
  * #define DAMP_MATH_BACKEND_HEADER "damp/math/c29_backend.hpp"
  * @endcode
  *
- * In float, sin, cos, sincos, sincos_turns, atan, atan2 and sqrt run on PUSINF, PUCOSF, PUATANF,
- * QUADF, DIVF and SQRTF. Everything else, and double, is DAMP_MATH_BACKEND_DAMP's. So is all of it
- * on another compiler, so one profile serves the firmware and its host SIL.
- * Constant evaluation never comes here: a constexpr design gets the same gains as anywhere.
+ * In float, sin, cos, tan, sincos, sincos_turns, sincos_phase, asin, acos, atan, atan2, sqrt, abs,
+ * exp, log, log10, floor, ceil and fmod run on PUSINF, PUCOSF, PUATANF, QUADF, DIVF, SQRTF, ABSF,
+ * LOG2F, IEXP2F and FRACF (zero library calls). Everything else, and double (aside from ABSF under
+ * -mfpu=f64), is DAMP_MATH_BACKEND_DAMP's. So is all of it on another compiler, so one profile
+ * serves the firmware and its host SIL. Constant evaluation never comes here: a constexpr design
+ * gets the same gains as anywhere.
  *
  * @par Angles
  * The instructions work in turns, so sincos_turns is the direct call and an angle in radians costs
@@ -28,6 +30,12 @@
  * itself compiles sinf(x) of any x, under -ffast-math, to this multiply and PUSINF alone.
  * TI does not say what PUSINF and PUCOSF do past one turn. The C28's instructions of the same unit,
  * SINPUF32 and COSPUF32, take the fraction of their input first (SPRUHS1), so they wrap at any angle.
+ *
+ * @par Exponentials and logs
+ * log and log10 use LOG2F (domain x > 0). exp uses IEXP2F, which computes 2^(−|u|): for x ≤ 0 it
+ * returns 2^(−|x·log₂e|) directly, and for x > 0 its reciprocal 1 / IEXP2F(x·log₂e). Above
+ * x ≈ 87.3 (e^87.3 ≈ 7.8e37) the reciprocal overflows to +Inf slightly before float's 88.7 limit
+ * if IEXP2F flushes subnormals.
  *
  * @par Accuracy
  * Unmeasured: Damp has not run this on a C29. Nor do TI's public C29 documents (SPRUIY2, SPRUJG0,
@@ -59,6 +67,11 @@ struct MathBackend<float> : FastMathBackend<float> {
     static float sin(float x) { return __builtin_c29_i32_pusinf32_m(x * kTurnsPerRadian); }
     static float cos(float x) { return __builtin_c29_i32_pucosf32_m(x * kTurnsPerRadian); }
 
+    static float tan(float x) {
+        const float t = x * kTurnsPerRadian;
+        return __builtin_c29_fast_div_f32(__builtin_c29_i32_pusinf32_m(t), __builtin_c29_i32_pucosf32_m(t));
+    }
+
     static damp::pair<float, float> sincos(float x) { return sincos_turns(x * kTurnsPerRadian); }
 
     static damp::pair<float, float> sincos_turns(float t) {
@@ -70,6 +83,8 @@ struct MathBackend<float> : FastMathBackend<float> {
         return sincos_turns(static_cast<float>(static_cast<int32_t>(count)) * 0x1p-32f);
     }
 
+    static float asin(float x) { return __builtin_c29_fast_asinf(x); }
+    static float acos(float x) { return __builtin_c29_fast_acosf(x); }
     static float atan(float x) { return __builtin_c29_fast_atanf(x); }
 
     /** @brief With both arguments below the least normal float, x is 1, so atan2(0, 0) is 0 and not 0/0. */
@@ -80,9 +95,25 @@ struct MathBackend<float> : FastMathBackend<float> {
     }
 
     static float sqrt(float x) { return __builtin_c29_i32_sqrtf32_m(x); }
+    static float abs(float x) { return __builtin_c29_i32_absf32_m(x); }
+
+    static float log(float x) { return __builtin_c29_fast_logf(x); }
+    static float log10(float x) { return __builtin_c29_i32_log2f32_m(x) * kLog10Of2; }
+
+    /** @brief e^x via IEXP2F (2^(−|u|)): direct for x ≤ 0, reciprocal for x > 0. */
+    static float exp(float x) {
+        const float y = __builtin_c29_i32_iexp2f32_m(x * kLog2OfE);
+        return (x > 0.0f) ? __builtin_c29_fast_div_f32(1.0f, y) : y;
+    }
+
+    static float floor(float x) { return __builtin_c29_fast_floorf(x); }
+    static float ceil(float x) { return __builtin_c29_fast_ceilf(x); }
+    static float fmod(float x, float y) { return __builtin_c29_fast_fmodf(x, y); }
 
 private:
     static constexpr float kTurnsPerRadian = 0.5f * damp::numbers::inv_pi_v<float>;
+    static constexpr float kLog2OfE = damp::numbers::log2e_v<float>;
+    static constexpr float kLog10Of2 = 0.30102999566398119521f;
 };
 
 #else
@@ -92,7 +123,18 @@ struct MathBackend<float> : FastMathBackend<float> {};
 
 #endif
 
+#if defined(__C29_OPTF64__) // c29clang with hardware double, -mfpu=f64
+
+template<>
+struct MathBackend<double> : FastMathBackend<double> {
+    static double abs(double x) { return __builtin_c29_i32_absf64_xm(x); }
+};
+
+#else
+
 template<>
 struct MathBackend<double> : FastMathBackend<double> {};
+
+#endif
 
 } // namespace damp
