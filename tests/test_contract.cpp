@@ -79,6 +79,7 @@
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/kinematics/serial_arm_pose.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/math/split_real.hpp"
@@ -417,6 +418,12 @@ static_assert(StepsTo<MadgwickFilter<float>, const Quaternion<float>&, Vec3<floa
 static_assert(StepsTo<MahonyFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
 static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
 static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
+static_assert(StepsTo<kinematics::SerialArmPoseFilter<2, float>, const damp::array<float, 2>&, damp::array<ImuSample<float>, 3>, float>);
+static_assert(ReportsValidity<kinematics::SerialArmPoseFilter<2, float>> && ReportsUpdateStatus<kinematics::SerialArmPoseFilter<2, float>> && CarriesStatus<design::SerialArmPoseResult<2, double>>);
+static_assert(requires(kinematics::SerialArmPoseFilter<2, float> a, const damp::array<ImuSample<float>, 3>& imus, const Vec3<float>& p) {
+    requires std::is_void_v<decltype(a.set_state(a.state()))> && std::is_void_v<decltype(a.reset(a.state(), a.covariance()))>;
+    requires std::is_void_v<decltype(a.predict(imus, 0.01F))> && std::is_void_v<decltype(a.update_joint(0, 0.1F))> && std::is_void_v<decltype(a.update_position(2, p))>;
+});
 static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredSignal<float>, 2>&, ColVec<2, float>>);
 static_assert(StepsTo<SinglePhasePLL<float>, float, float> && StepsTo<SinglePhasePLL<float>, float, float, float>);
 static_assert(StepsTo<ThreePhasePLL<float>, float, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, float, AlphaBeta<float>>);

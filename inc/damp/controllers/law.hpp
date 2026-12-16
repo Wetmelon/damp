@@ -139,6 +139,8 @@ namespace damp {
  *
  * - The filter designs (filters/): FirstOrderSection, Biquad, BiquadCascade, LowPass and FirFilter,
  *   their coefficients constants, a FIR's delay line the design's own taps; set_gains(res).
+ * - design::input_shaper's trajectory::InputShaper (trajectory/input_shaper.hpp, opt-in): its delay line the
+ *   design's longest delay; set_gains(res).
  *
  * The ESKFs and INS, whose noise and gates are no gain, and the relay test, an experiment, have no
  * Law: each deploys as its runtime built from the result

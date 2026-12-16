@@ -7,7 +7,7 @@
 | API stability | 0.x — breaking renames allowed |
 | Example coverage | Teaching demos for the main paths; not one example per REFERENCE row |
 | H∞ synthesis / mixsyn, μ | Not implemented; `norm_hinf` and SISO / loop-at-a-time disk margins ship |
-| Motor / power / motion packs | Not in this public tree; the FOC slice (`foc.hpp`, `modulation.hpp`, `spm.hpp`) is the exception |
+| Motor pack | Not in this public tree; the FOC slice (`foc.hpp`, `spm.hpp`) is the exception |
 | No C++ standard headers | The core builds without them; `damp/workbench.hpp` does not: [below](#no-c-standard-headers) |
 | Delay in a design | An option of the sampled designs, with the gaps [below](#delay-in-a-design) |
 | Limits and anti-windup | One contract, with the gaps [below](#limits-and-anti-windup) |

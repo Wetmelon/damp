@@ -58,6 +58,7 @@
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/kinematics/serial_arm_pose.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/simulation/sampled_options.hpp"
 #include "damp/systems/state_space.hpp"
@@ -262,6 +263,7 @@ static_assert(takes_exactly<detail::complementary_options, kind::ComplementaryEs
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
+static_assert(takes_exactly<detail::serial_arm_pose_options, kind::LinkAttitude, kind::ImuMounts>);
 
 // ---------------------------------------------------------------------------------------------
 // Nonlinear models
@@ -306,6 +308,9 @@ static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::Kalma
 static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
 static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);
 static_assert(std::is_same_v<detail::classical_dob_spec, detail::spec_set<kind::ClassicalDOBSpec>>);
+static_assert(std::is_same_v<detail::serial_arm_pose_spec, detail::spec_set<kind::ArmPoseNoise>>); // after the chain
+static_assert(detail::serial_arm_pose_spec::takes<ArmPoseNoise<>> && !detail::serial_arm_pose_spec::takes<detail::Unspelled> && !detail::serial_arm_pose_spec::takes<LinkAttitude<>>);
+static_assert(!detail::serial_arm_pose_options::takes<kind::ArmPoseNoise>);
 static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
 static_assert(detail::observer_spec::takes<KalmanNoise<2, 1>> && detail::observer_spec::takes<ObserverPoles<2>> && detail::observer_spec::takes<ObserverGain<2, 1>>);
 static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::classical_dob_spec::takes<ClassicalDOBSpec<>>);
@@ -339,11 +344,12 @@ constexpr bool specs_deduce_in_a_template() {
     constexpr ClassicalDOBSpec    q_filter{.q_bandwidth = T{200}};
     constexpr PLLSpec             loop{.frequency = T{50}, .bandwidth = 60.0, .damping = 0.75};
     constexpr TerminalCost        terminal{.Qy = kQ};
+    constexpr ArmPoseNoise        arm{.angle_walk = T{1}, .angle_std = 0.5};
     return std::is_same_v<decltype(lq), const LQRCost<1, 1>> && std::is_same_v<decltype(lone), const LQRCost<2, 2, T>> && std::is_same_v<decltype(poles), const Poles<2, T>>
         && std::is_same_v<decltype(chained), const JordanPoles<2, T>> && std::is_same_v<decltype(filter_chain), const ObserverJordanPoles<1, T>>
         && std::is_same_v<decltype(gain), const Gain<1, 1>> && std::is_same_v<decltype(noise), const KalmanNoise<1, 1>> && std::is_same_v<decltype(filter_poles), const ObserverPoles<1, T>>
         && std::is_same_v<decltype(filter_gain), const ObserverGain<1, 1>> && std::is_same_v<decltype(q_filter), const ClassicalDOBSpec<T>> && std::is_same_v<decltype(loop), const PLLSpec<T>>
-        && std::is_same_v<decltype(terminal), const TerminalCost<double>>;
+        && std::is_same_v<decltype(terminal), const TerminalCost<double>> && std::is_same_v<decltype(arm), const ArmPoseNoise<T>>;
 }
 static_assert(specs_deduce_in_a_template<float>() && specs_deduce_in_a_template<double>());
 

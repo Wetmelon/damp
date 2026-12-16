@@ -23,7 +23,7 @@
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
 
-namespace damp::motor {
+namespace damp::design {
 
 /**
  * @brief The PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, deployed at `Ts`:
@@ -45,7 +45,7 @@ namespace damp::motor {
  *
  * @code
  * constexpr double kTs = 1.0 / 20000.0;
- * constexpr auto kLoopD = motor::current_loop_pi(Ld, R, 2.0 * damp::numbers::pi_v<double> * 1000.0, kTs);
+ * constexpr auto kLoopD = design::current_loop_pi(Ld, R, 2.0 * damp::numbers::pi_v<double> * 1000.0, kTs);
  * static constinit PIController<float> id_loop{kLoopD.as<float>()};
  * @endcode
  *
@@ -62,10 +62,14 @@ namespace damp::motor {
  *         invalid_sample_time for a Ts
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr design::PIDResult<T>
+[[nodiscard]] constexpr PIDResult<T>
 current_loop_pi(T L, damp::type_identity_t<T> R, damp::type_identity_t<T> omega_c, damp::type_identity_t<T> Ts, const Opts&... opts) {
-    return design::pid(design::Parallel<T>{.Kp = omega_c * L, .Ki = omega_c * R}, Ts, opts...);
+    return pid(Parallel<T>{.Kp = omega_c * L, .Ki = omega_c * R}, Ts, opts...);
 }
+
+} // namespace damp::design
+
+namespace damp::motor {
 
 /**
  * @defgroup foc_design Field-Oriented Control Design
@@ -134,14 +138,14 @@ struct DqCommand {
  * @brief dq current regulator: PI + decoupling FF → clamped Vdq.
  *
  * Park / inv-Park and modulation stay on the machine adapter. Each axis's PI is a design::pid
- * design on that axis's 1/(L s + R), current_loop_pi(L, R, ω_c, Ts) or any rule: set_gains
+ * design on that axis's 1/(L s + R), design::current_loop_pi(L, R, ω_c, Ts) or any rule: set_gains
  * retunes both from new designs, set_limits moves both PIs' limits, and d_axis() and q_axis() read
  * them.
  *
  * @code
  * constexpr float kTs = 1.0f / 20000.0f;
  * constexpr float kWc = 2.0f * damp::numbers::pi_v<float> * 1000.0f;
- * static constinit FOController<float> foc{Ldq, R, lambda, current_loop_pi(Ldq.d, R, kWc, kTs), current_loop_pi(Ldq.q, R, kWc, kTs)};
+ * static constinit FOController<float> foc{Ldq, R, lambda, design::current_loop_pi(Ldq.d, R, kWc, kTs), design::current_loop_pi(Ldq.q, R, kWc, kTs)};
  * // each tick: const auto cmd = foc.step(Idq_ref, Idq, omega_e, kTs, Vmax);
  * @endcode
  *
@@ -163,7 +167,7 @@ public:
      * @param Ldq_in    [H] dq inductances
      * @param R_in      [ohm] phase resistance
      * @param lambda_in [Wb] FF flux
-     * @param d         The d axis's PI: current_loop_pi(Ldq_in.d, R_in, ω_c, Ts), or any design::pid PI
+     * @param d         The d axis's PI: design::current_loop_pi(Ldq_in.d, R_in, ω_c, Ts), or any design::pid PI
      * @param q         The q axis's PI, the same on Ldq_in.q
      */
     template<typename U>

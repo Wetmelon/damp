@@ -9,8 +9,7 @@
  * @file toolbox/actuator.hpp
  * @brief Bridge from motion-profile output to drive-native servoactuator commands.
  *
- * The trajectory generators (@ref damp::TrajectoryState, and the motion pack's
- * polynomial bank and task-space planners, not yet public) all emit
+ * The trajectory generators of damp/trajectory/ (@ref damp::TrajectoryState) all emit
  * motion in SI joint units — position in rad (or m for a prismatic/linear axis),
  * velocity in rad/s, acceleration in rad/s². A field servo drive instead wants a
  * per-axis setpoint triple in its own mechanical units: `input_pos` [turns],
@@ -31,7 +30,7 @@
  *   configuration-dependent mass matrix `M(q)`, Coriolis, gravity) is a separate
  *   future dynamics policy — it is *not* a per-axis constant and is out of scope here.
  * - ServoBank — maps a whole `array<TrajectoryState, NAxes>` (one
- *   `TrajectoryBank::eval(t)` / `step(dt)` call) straight to an
+ *   `trajectory::TrajectoryBank::eval(t)` / `step(dt)` call) straight to an
  *   `array<ServoCommand, NAxes>` you write to the drives.
  *
  * ### Power-consistent transmission
@@ -213,7 +212,7 @@ struct ConstantInertiaFeedforward {
  * @brief A bank of ServoAxis transmissions: maps a synchronized multi-axis
  *        TrajectoryState array straight to drive commands in one call.
  *
- * Pairs one-to-one with TrajectoryBank (or any planner producing an
+ * Pairs one-to-one with trajectory::TrajectoryBank (or any planner producing an
  * `array<TrajectoryState, NAxes>`). The end-to-end loop body is:
  * @code
  *   auto states = bank.step(dt);            // array<TrajectoryState, N> in SI joint units

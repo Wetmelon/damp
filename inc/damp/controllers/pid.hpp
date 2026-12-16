@@ -724,6 +724,8 @@ using ::damp::detail::pid_gain_set;
  *
  * MATLAB® equivalent: design with `pid(...)` then `c2d` (matlab::pid, matlab::c2d); runtime is the
  * discrete law.
+ * A profiled PID takes its setpoint from a motion profile each tick: design::TrapezoidalResult
+ * (damp/trajectory/trapezoidal.hpp) shows one.
  * @see Åström & Hägglund, "Advanced PID Control" (2006), Sec. 3.3–4.4, §3.5 (anti-windup, bumpless transfer)
  *
  * @tparam T     Scalar

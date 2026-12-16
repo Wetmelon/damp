@@ -136,6 +136,7 @@ inline void fence_in_register(S& v) {
  * | SOGI, MSTOGI (the PLLs' quadrature generators), SOGIFLL | the resonator state x |
  * | EncoderTracker::update, RobustExactDifferentiator::step | the position estimate, z₀ |
  * | RLS::update (FirstOrderPlantEstimator) | θ |
+ * | SerialArmPoseFilter::update_joint, ::update_position | q̂ |
  *
  * An update that reads x̂ once needs none, since every copy then follows the closed loop: the scalar
  * ComplementaryFilter's blend α (x̂ + ẋ dt) + (1 − α) y, and MHE's steady-state arrival step, whose

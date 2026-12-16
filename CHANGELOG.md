@@ -9,6 +9,30 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+The [migration notes](docs/migrating_0.7.md) list each call that changed.
+
+### Added
+
+- Motion profiles in opt-in headers under `damp/trajectory/`: `design::trapezoidal`, `design::scurve`, `design::min_jerk` and the other polynomials, and cubic and quintic splines, clamped or periodic. Each takes its ends by name, `{.position = …, .velocity = …}`, and is planned at compile time or at run time, `Trajectory` plays one on a clock, and `TrajectoryBank` brings several axes in together ([#462](https://github.com/Wetmelon/damp/issues/462)).
+- Also under `damp/trajectory/`: `JerkLimitedAxis`, an online generator that follows a moving target under velocity, acceleration and jerk limits, with a deceleration limit of its own for braking; `design::input_shaper(mode, Ts, design::ZVD{})` (or `ZV`, `ZVDD`, `EI`), which deploys as its `Law`; and `design::cam_profile`, `CamFollower` and `ElectronicGear` ([#463](https://github.com/Wetmelon/damp/issues/463)).
+- `design::cartesian_move` and `design::topp` plan a task-space path through your inverse kinematics under joint velocity and acceleration limits, slowed as a whole or time-optimal at every point. `Trajectory` plays every joint of one without calling the inverse kinematics again, and `damp/trajectory/trajectory.hpp` includes every generator ([#464](https://github.com/Wetmelon/damp/issues/464)).
+- Robot kinematics in `damp/kinematics/` (`damp::kinematics`), opt-in headers outside `control.hpp`: `SerialArm` (forward, Jacobian, damped-least-squares inverse, singularity test) and its SCARA and spherical-wrist builders, the five-bar linkage, the Stewart platform, and gantry, CoreXY, polar and delta maps. Each machine runs from its design call, and every inverse returns a `kinematics::Solution`: the joint values and why they may not be usable (out of reach, outside the limits, not converged) ([#465](https://github.com/Wetmelon/damp/issues/465)).
+- `SerialArmPoseFilter` and `design::serial_arm_pose` (`damp/kinematics/serial_arm_pose.hpp`, opt-in) estimate an arm's joints from an IMU on each link, with encoder, length and position readings: the noise is an `ArmPoseNoise`, angles and lengths apart, and `LinkAttitude` (an attitude filter on one link) and `ImuMounts` are options that cost nothing left out. ([#466](https://github.com/Wetmelon/damp/issues/466)).
+- `damp/motion_pack.hpp` includes the kinematics and the trajectories in one line, opt-in as each of them is ([#467](https://github.com/Wetmelon/damp/issues/467)).
+- `damp/power/` starts the power pack, opt-in: `ThreePhaseVsi` and `BipolarHBridges` turn a voltage command into duties and compensate the gate driver's dead time ([#468](https://github.com/Wetmelon/damp/issues/468)).
+- DC-DC converters in `damp/power/`: buck, boost, inverting buck-boost, four-switch buck-boost, Ćuk, SEPIC and Zeta, each with a map from an inductor voltage to duties (`BuckMap`) and an averaged model (`BuckModel`) whose `rest_point(v_out)` goes to `design::linearize` ([#469](https://github.com/Wetmelon/damp/issues/469)).
+- `power::CurrentStage` regulates a converter's current, a PI over any of those maps with the duty limit's anti-windup, and `design::inductor_current_pi` designs the PI from L, R and a bandwidth ([#469](https://github.com/Wetmelon/damp/issues/469)).
+- Bridges and multilevel legs in `damp/power/`, as maps for `CurrentStage`: `HalfBridgeMap`, `FullBridgeMap`, `TotemPoleMap`, `NpcMap`, `AnpcMap` and `TTypeMap`, with neutral-point balancing per leg or for three phases (`three_level_modulator`) ([#470](https://github.com/Wetmelon/damp/issues/470)).
+- `damp/power/pwm_compare.hpp` turns duties into center-aligned timer compares, `pwm_center_aligned_ccrs(duties, arr)` ([#470](https://github.com/Wetmelon/damp/issues/470)).
+- `damp/thermal/`, opt-in: Foster and Cauer thermal networks as `StateSpace` plants, `thermal::JunctionEstimator` for a junction temperature from a case reading and a loss model (`power::FetLossModel`), and `thermal::ThermalLimits` to derate on it ([#468](https://github.com/Wetmelon/damp/issues/468)).
+
+### Changed
+
+- Breaking: `TrajectoryLimits`, `TrajectoryBoundary` and `Jet` are in `damp::trajectory`, with every runtime of `damp/trajectory/`; `TrajectoryState` stays in `damp::`, and the designs are in `damp::design` ([#494](https://github.com/Wetmelon/damp/pull/494)).
+- Breaking: the modulation is in `damp/power/modulation.hpp`, under `damp::power`, and `damp/motor/modulation.hpp` is gone. `SvmDuties` is `ModulationDuties` with `.clipped`, `Modulator`'s `duties(v, vdc)` is `ThreePhaseVsi`'s `modulate(v, {.v_dc = vdc})`, `svm_duty_cycles(v, vdc)` is `modulation_duty_cycles(v, vdc)`, `linear_modulation_voltage(vdc)` is `linear_voltage_limit(vdc, scheme)`, and `dpwm_zero_sequence` is `modulation_zero_sequence` ([#468](https://github.com/Wetmelon/damp/issues/468)).
+- Breaking: `motor::current_loop_pi` is `design::current_loop_pi`, beside every other design call ([#494](https://github.com/Wetmelon/damp/pull/494)).
+- Modulation: a leg a DPWM scheme clamps is at exactly 0 or 1, and a phase voltage that is not finite parks its leg at 0.5 ([#468](https://github.com/Wetmelon/damp/issues/468)).
+
 ## [0.6.0] — 2026-12-15
 
 Reference tracking in feedforward for every LQ law and MPC, one `Law` for controllers, estimators and filters, weights in the signals' own units, and simulations with delay, noise and jitter. The API breaks in several places: the [migration notes](docs/migrating_0.6.md) list each one.

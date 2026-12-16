@@ -21,10 +21,11 @@ CATS = [
     ("estimation",  "Observers & estimators"),
     ("filters",     "Filters & signal conditioning"),
     # --- Shared helpers (public core; full packs deferred) ---
-    ("trajectory",  "Trajectory value types"),
+    ("trajectory",  "Trajectory generators (opt-in)"),
     ("kinematics",  "Kinematics / pose"),
     ("motor",       "Motor control pack (if present)"),
     ("power",       "Power electronics pack (if present)"),
+    ("thermal",     "Thermal networks and derating"),
     # --- Embedded helpers ---
     ("toolbox",     "Embedded helpers (controls-adjacent utilities)"),
     # --- Host ---
@@ -291,7 +292,7 @@ SECTION_BREAKS = {
     "": "Substrate — types every path uses",
     "design": "Design-time — not for the PWM interrupt",
     "controllers": "Runtime — tick objects and signal processing",
-    "trajectory": "Pose / trajectory helpers (core)",
+    "trajectory": "Motion profiles and their runtime clock (opt-in, outside `control.hpp`)",
     "toolbox": "Embedded helpers — controls-adjacent utilities (not ETL)",
     "analysis": "Host — analysis, sim, MATLAB® aliases",
 }

@@ -4,7 +4,7 @@ Short paths from a plant to a tick. Exhaustive names: [REFERENCE.md](../REFERENC
 Contributor rules: [AGENTS.md](../AGENTS.md). Limits: [known_limitations.md](known_limitations.md).
 Compiler bugs: [known_issues.md](known_issues.md). Each design's call, runtime and options: [design_calls.md](design_calls.md).
 Why the API is shaped as it is, the rationale behind those rules: [architecture.md](architecture.md).
-From 0.5: [migrating_0.6.md](migrating_0.6.md). From 0.4: [migrating_0.5.md](migrating_0.5.md). From 0.3: [migrating_0.4.md](migrating_0.4.md).
+From 0.6: [migrating_0.7.md](migrating_0.7.md). From 0.5: [migrating_0.6.md](migrating_0.6.md). From 0.4: [migrating_0.5.md](migrating_0.5.md). From 0.3: [migrating_0.4.md](migrating_0.4.md).
 
 The plant is the process under control (motor, heater, pendulum). Damp holds a
 model of it: command $`u`$ in, measurement $`y`$ (and often state $`x`$) out —
@@ -23,7 +23,7 @@ g++ -std=c++20 -I path/to/inc your_firmware.cpp
 // #include "damp/workbench.hpp" // host only (Bode, ODE, simulate, matlab::)
 ```
 
-`damp/control.hpp` is the embeddable core, heap-free; `damp/workbench.hpp` adds host analysis and simulation and stays out of firmware. Motor FOC (`damp/motor/`) and poses (`damp/kinematics/`) are outside `control.hpp`: include them by name.
+`damp/control.hpp` is the embeddable core, heap-free; `damp/workbench.hpp` adds host analysis and simulation and stays out of firmware. Motor FOC (`damp/motor/`), power electronics (`damp/power/`), thermal networks (`damp/thermal/`), motion profiles (`damp/trajectory/`) and robot kinematics (`damp/kinematics/`: poses, serial and SCARA arms and their pose from link IMUs, the Stewart platform, gantry and delta maps) are outside `control.hpp`: include them by name, or `damp/motion_pack.hpp` for the kinematics and the profiles together.
 
 **CMake,** FetchContent or `find_package`, the same target:
 
@@ -302,6 +302,7 @@ PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `
 | A SISO loop with ADRC (ESO + PD)             | `design::adrc` → `ADRCController`                                 | [`examples/control/adrc/`](../examples/control/adrc/)                                                 |
 | Enforce input or output limits               | `ActuatorLimits` among any law's design options (it clamps, and its memory holds against the clamp); `design::mpc` with `OutputLimits` / `StateLimits` for outputs and states; `back_calculate` after a clamp outside the law | [`examples/control/heater_mpc/`](../examples/control/heater_mpc/), [`heater_lqg/`](../examples/control/heater_lqg/) |
 | A SISO loop with a PID                       | `design::pid(model, Ts, rule)` → `PIDController`                  | [`examples/control/pid/`](../examples/control/pid/)                                                   |
+| Move an axis along a motion profile          | `design::trapezoidal` or `design::scurve` → `Trajectory`, `step(dt)`: [below](#motion-profiles) | [`checks/guide_motion_profile.cpp`](../checks/guide_motion_profile.cpp) |
 | A nonlinear plant                            | `Dynamics` / `Measurement`, `design::linearize` (at the origin, or at an `OperatingPoint{.x, .u}`), `design::trim` for the point where it rests, EKF/UKF. The linearization is the design's plant, and a point that is not at rest is refused (`not_at_rest`, `LinearizationResult::drift`) | [`examples/control/cart_pole/`](../examples/control/cart_pole/) SIL; [`pendulum/`](../examples/control/pendulum/) trims and linearizes again at start-up |
 | Frequency response, Bode, margins            | `workbench.hpp`: `analysis::loop_response`, `analysis::disk_margin` on the loop closed from a design's `to_state_space()` | [`examples/control/workflow_end_to_end/`](../examples/control/workflow_end_to_end/)                   |
 
@@ -357,6 +358,54 @@ Between readings the model runs N ticks, and A_Ts^N = A_{N·Ts}, so the error fr
 - The full-order filter's θ̂ follows θ at every tick, and a reading's correction is small once the estimate has settled (`tests/test_observer_design.cpp`).
 
 When readings arrive at no fixed interval, the right gain depends on the time since the last one. Design the filter from a noise, `design::observer(axis, Ts, design::KalmanNoise{.Q = Qc, .R = sigma2}, design::InputDisturbance{.walk = q_d})`, and run `Law<kRes, float>::Recursive`, the `KalmanFilter`: its covariance grows on each predict-only tick, and the next update's gain is sized from it.
+
+## Motion profiles
+
+The trajectory generators are in `damp/trajectory/`, outside `control.hpp`: include the one you use, or `damp/trajectory/trajectory.hpp` for all of them. A planned profile is a `design::` value, made at compile time or at run time, and `Trajectory` plays it on a clock. The runtimes and the shared types are in `damp::trajectory`:
+
+```cpp
+#include "damp/control.hpp"
+#include "damp/trajectory/scurve.hpp"
+using namespace damp;
+using namespace damp::trajectory;
+
+// Fake functions representing an encoder and a drive
+static float read_position() {
+    return 0.0f;
+}
+static void write_force(float /*u*/) {}
+
+constexpr double kTs = 1e-3; // [s] Controller sample time
+
+// From rest at 0 to rest at 0.2 m
+constexpr auto kMove = design::scurve(0.0, 0.2, TrajectoryLimits<double>{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0, .max_jerk = 40.0});
+constexpr auto kPid = design::pid(design::Parallel{.Kp = 400.0, .Ki = 2000.0, .Kd = 40.0}, kTs, design::DerivativeFilter{.Tf = 2e-3});
+
+// A move or a design that failed does not compile
+static constinit Trajectory       profile{kMove.as<float>()};
+static constinit Law<kPid, float> pid;
+
+int main() {
+    // One tick: the setpoint moves along the profile, and holds its end once it is done()
+    const TrajectoryState<float> ref = profile.step(static_cast<float>(kTs));
+    write_force(pid.step(ref.position, read_position()));
+}
+```
+
+| The move | Start with |
+| -------- | ---------- |
+| Point to point in the least time | `design::trapezoidal` (velocity and acceleration limits), `design::scurve` (jerk too) |
+| Point to point in a given time | `design::min_jerk`, `design::min_accel`, `design::min_snap`, `design::poly_trajectory` |
+| Through waypoints at given times | `design::cubic_spline`, `design::quintic_spline`, and the periodic ones for a cycle |
+| Several axes that start and finish together | `TrajectoryBank` over one `Trajectory` per axis |
+| A tool along a path, under joint limits | `design::cartesian_move` (the whole move slowed until every joint is within its limits), `design::topp` (the least time, each point of the path at a limit) |
+| A target that moves as you go | `JerkLimitedAxis axis{limits, Ts, {.wc = …}}`, one for each axis: a vehicle driven by its sticks is [`examples/motion/vehicle_teleop/`](../examples/motion/vehicle_teleop/) |
+| A follower of another axis | `design::cam_profile` → `CamFollower`, `ElectronicGear` |
+| A command that leaves a flexible mode at rest | `design::input_shaper` → `Law<kRes, T>`, or `InputShaper` |
+
+- Profiles are in the caller's length unit and seconds. A profile's velocity and acceleration are there for feedforward.
+- `set_profile` starts a new move and refuses a failed one, so the old move plays on. Plan the new one from the commanded state, `design::scurve({.position = ref.position, .velocity = ref.velocity}, {.position = goal}, limits)`; it starts at zero acceleration.
+- `design::cartesian_move<64>` and `design::topp<64>` call your inverse kinematics while planning only, and store the joints at 64 points of the path: about 3.5 kB in float for six joints. `joints.position_error` is how far the joints are off it between those points, and a path it does not reach is refused.
 
 ## LQR with TrackedOutputs, or LQI
 

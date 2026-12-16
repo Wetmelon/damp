@@ -1,0 +1,375 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file online_otg.hpp
+ * @brief Online trajectory generation: one axis's velocity follows a target that moves tick by
+ *        tick, under its velocity, acceleration and jerk limits.
+ *
+ * The streaming counterpart of scurve.hpp: no endpoint and no duration, only the next target. Each
+ * tick takes one jerk from the axis's one state, so several requesters (an operator, a virtual
+ * wall, a fault ramp) share it and none winds up an integrator of its own:
+ *
+ * - JerkLimitedAxis::step follows a target velocity, in proportion to the distance to it;
+ * - JerkLimitedAxis::step_acceleration takes the acceleration of your own generator, and still lands on the target;
+ * - JerkLimitedAxis::step_jerk takes a jerk as it is.
+ *
+ * The first two take override jerks too: the one that leaves the axis slowest wins over the target.
+ *
+ * It is kinematics alone, no mass and no force: friction and dead-zone inverses
+ * (damp/toolbox/conditioning.hpp) go after it.
+ *
+ * @code
+ * JerkLimitedAxis axis{{.max_velocity = 1.0F, .max_acceleration = 2.0F, .max_deceleration = 4.0F, .max_jerk = 20.0F}, 1e-3F, {.wc = 5.0F}};
+ * const float v = axis.step(stick); // every 1 ms
+ * @endcode
+ *
+ * @see "On-Line Trajectory Generation in Robotic Systems" (Kröger, 2010)
+ * @see "Process Control Systems" (Shinskey, 1996), selector and override control
+ */
+
+#include "damp/backend.hpp"
+#include "damp/design/status.hpp"
+#include "damp/math/math.hpp"
+#include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export
+
+namespace damp::trajectory {
+
+/** @brief An online axis's velocity and acceleration. */
+template<typename T = float>
+struct AxisState {
+    T velocity{T{0}};     ///< [LU/s]
+    T acceleration{T{0}}; ///< [LU/s²]
+};
+
+/**
+ * @brief How a JerkLimitedAxis goes to its target.
+ *
+ * A distance e from the target asks for the acceleration wc·e, so inside the limits the axis
+ * follows as a first-order lag of time constant 1/wc.
+ */
+template<typename T = float>
+struct AxisGains {
+    T wc{T{0}};               ///< Bandwidth at which the axis follows its target [rad/s], > 0
+    T min_deceleration{T{0}}; ///< Least deceleration toward a target of 0 [LU/s²], ≥ 0: a stop ends sooner than the lag's tail. 0, or left out, leaves the tail
+
+    /** @brief Whether wc is positive and min_deceleration not negative, and both finite. */
+    [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(wc) && damp::finite_non_negative(min_deceleration); }
+
+    /** @brief Rebind the gains to another scalar type. */
+    template<typename U>
+    [[nodiscard]] constexpr AxisGains<damp::remove_const_t<U>> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/**
+ * @ingroup trajectory
+ * @brief One axis whose velocity follows a moving target under velocity, acceleration and jerk limits.
+ *
+ * On every tick the acceleration moves by at most max_jerk·Ts and the velocity by the
+ * acceleration times Ts, exactly. The axis stops on its target, and on ±max_velocity, without
+ * passing it wherever the limits leave the room.
+ *
+ * max_acceleration holds where the axis speeds up and max_deceleration where it slows down, in
+ * either direction. A reversal slows down at max_deceleration and unloads it in time to leave zero
+ * at no more than max_acceleration.
+ *
+ * An axis outside a limit (the limit was lowered, or reset put it there) comes back under it at
+ * max_jerk: the jerk limit always holds.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = float>
+class JerkLimitedAxis {
+public:
+    using value_type = T; ///< Scalar type
+
+    /**
+     * @brief An axis at rest, stepped every @p Ts.
+     *
+     * What is out of range does not compile under constant evaluation; at run time it leaves the
+     * axis not valid(), and every step holds its state.
+     *
+     * @param limits Velocity, acceleration, deceleration and jerk limits, all four
+     * @param Ts     Sample period [s]
+     * @param gains  How it goes to its target
+     */
+    constexpr JerkLimitedAxis(const TrajectoryLimits<T>& limits, T Ts, const AxisGains<T>& gains)
+        : limits_(limits), gains_(gains), k_(limits, Ts), Ts_(Ts) {
+        valid_ = detail::design_runs(damp::finite_positive(Ts), design::DesignStatus::invalid_sample_time)
+              && detail::design_runs(k_.valid(limits) && gains.valid(), design::DesignStatus::invalid_parameter);
+    }
+
+    [[nodiscard]] constexpr bool                       valid() const { return valid_; }                     ///< Whether the axis has limits, a period and gains it can move with
+    [[nodiscard]] constexpr const AxisState<T>&        state() const { return x_; }                         ///< Velocity and acceleration after the last step
+    [[nodiscard]] constexpr T                          last_jerk() const { return last_jerk_; }             ///< Jerk the last step applied [LU/s³]
+    [[nodiscard]] constexpr bool                       override_active() const { return override_active_; } ///< Whether an override won the last step
+    [[nodiscard]] constexpr T                          sample_time() const { return Ts_; }                  ///< Sample period [s]
+    [[nodiscard]] constexpr const TrajectoryLimits<T>& limits() const { return limits_; }                   ///< The limits in use
+    [[nodiscard]] constexpr const AxisGains<T>&        gains() const { return gains_; }                     ///< The gains in use
+
+    /** @brief Replace the limits; the axis comes under a lowered one at max_jerk. Refused (false, nothing changed) where one is not positive and finite. */
+    [[nodiscard]] constexpr bool set_limits(const TrajectoryLimits<T>& limits) {
+        const Steps k{limits, Ts_};
+        if (!k.valid(limits)) {
+            return false;
+        }
+        limits_ = limits;
+        k_ = k;
+        valid_ = gains_.valid();
+        return true;
+    }
+
+    /** @brief Replace the gains. Refused (false, nothing changed) where they are not valid(). */
+    [[nodiscard]] constexpr bool set_gains(const AxisGains<T>& gains) {
+        if (!gains.valid()) {
+            return false;
+        }
+        gains_ = gains;
+        valid_ = k_.valid(limits_);
+        return true;
+    }
+
+    /** @brief Put the axis at @p state, at rest at 0 where left out. One that is not finite is taken as that. */
+    constexpr void reset(const AxisState<T>& state = {}) {
+        const bool finite = damp::isfinite(state.velocity) && damp::isfinite(state.acceleration);
+        x_ = finite ? state : AxisState<T>{};
+        last_jerk_ = T{0};
+        override_active_ = false;
+    }
+
+    /**
+     * @brief One tick toward @p target.
+     *
+     * A target beyond ±max_velocity is taken as the limit, and one that is not finite holds the axis.
+     * @param target Target velocity [LU/s]
+     * @return The velocity after the tick
+     */
+    constexpr T step(T target) { return step(target, damp::array<T, 1>{}, 0); }
+
+    /**
+     * @brief One tick toward @p target, or under the override that leaves the axis slower.
+     *
+     * An override is a jerk: a wall, a tip-over guard or a fault ramp asks for one only while it has
+     * something to say. Each is tried for this tick, and where one leaves a smaller |velocity| than
+     * the target's and the others', it moves the axis, past the target if it must. One that is not
+     * finite is passed over.
+     *
+     * @param target    Target velocity [LU/s]
+     * @param overrides Override jerks [LU/s³]
+     * @param n         How many of them are in use, at most N
+     * @return The velocity after the tick
+     */
+    template<size_t N>
+    constexpr T step(T target, const damp::array<T, N>& overrides, size_t n = N) {
+        if (!valid_ || !damp::isfinite(target)) {
+            return hold();
+        }
+        const Approach to = approach(target);
+        // At rest the lag's own acceleration dies out with the distance, so there a least one holds; close to
+        // any target the axis takes the greatest that still stops on it.
+        const T least = (damp::abs(to.target) <= k_.rest) ? gains_.min_deceleration : T{0};
+        const T a = (to.distance <= k_.close) ? to.greatest : damp::max(gains_.wc * to.distance, least);
+        return select(advance(to, damp::min(a, to.greatest)), overrides, n);
+    }
+
+    /**
+     * @brief One tick at @p acceleration, your own generator's, landing on @p target.
+     *
+     * The acceleration is held to the limits and to what still stops on the target, and away from
+     * it to what still stops on ±max_velocity. Within 0.01 % of max_velocity of the target the axis
+     * lands whatever the acceleration is. One that is not finite, or such a target, holds the axis.
+     *
+     * @param acceleration Wanted acceleration [LU/s²]
+     * @param target       Target velocity [LU/s]
+     * @return The velocity after the tick
+     */
+    constexpr T step_acceleration(T acceleration, T target) { return step_acceleration(acceleration, target, damp::array<T, 1>{}, 0); }
+
+    /** @brief step_acceleration with override jerks, as step takes them. */
+    template<size_t N>
+    constexpr T step_acceleration(T acceleration, T target, const damp::array<T, N>& overrides, size_t n = N) {
+        if (!valid_ || !damp::isfinite(target) || !damp::isfinite(acceleration)) {
+            return hold();
+        }
+        const Approach to = approach(target);
+        const T        away = greatest(-to.sign, limits_.max_velocity + (to.sign * x_.velocity));
+        const T        a = (to.distance <= k_.close) ? to.greatest : (to.sign * acceleration);
+        return select(advance(to, damp::clamp(a, -away, to.greatest)), overrides, n);
+    }
+
+    /**
+     * @brief One tick at @p jerk, held to the limits; it stops on ±max_velocity and on no target.
+     *
+     * A jerk that is not finite holds the axis.
+     * @return The velocity after the tick
+     */
+    constexpr T step_jerk(T jerk) {
+        if (!valid_ || !damp::isfinite(jerk)) {
+            return hold();
+        }
+        override_active_ = false;
+        return take(free_step(jerk));
+    }
+
+private:
+    /** @brief What a tick reads of the limits and the period, computed where they are set. */
+    struct Steps {
+        T da{};       // the most the acceleration moves in a tick, max_jerk·Ts
+        T rate{};     // 1/Ts
+        T unload{};   // 8/(da·Ts): of landing_rate's square root
+        T crossing{}; // the velocity an axis at max_acceleration covers while it unloads it to 0
+        T close{};    // the distance from the target within which the axis lands on it
+        T rest{};     // a target this near 0 is 0, to rounding
+
+        constexpr Steps(const TrajectoryLimits<T>& limits, T Ts)
+            : da(limits.max_jerk * Ts), rate(T{1} / Ts), unload(T{8} * rate / da), close(static_cast<T>(1e-4) * limits.max_velocity), rest(T{64} * damp::numeric_limits<T>::epsilon() * limits.max_velocity) {
+            // The ticks at max_acceleration, max_acceleration − da, … and down to 0, each times Ts.
+            const T n = whole(limits.max_acceleration / da);
+            crossing = Ts * (n + T{1}) * (limits.max_acceleration - (static_cast<T>(0.5) * da * n));
+        }
+
+        /** @brief Whether the limits were in range, and what is stored of them finite. */
+        [[nodiscard]] constexpr bool valid(const TrajectoryLimits<T>& limits) const {
+            return limits.valid_jerk_limited() && damp::finite_positive(da) && damp::finite_positive(rate) && damp::finite_positive(unload * limits.max_velocity) && damp::finite_positive(crossing);
+        }
+    };
+
+    /** @brief A target within ±max_velocity, and the way to it. */
+    struct Approach {
+        T target{};
+        T sign{};     // 1 where the target is above the velocity, −1 below
+        T distance{}; // to the target, ≥ 0
+        T greatest{}; // the greatest acceleration toward it
+    };
+
+    /** @brief @p ticks ≥ 0 rounded down. Past 10⁶, a count needs no whole number: one less serves, as the landing rate is the same there. */
+    [[nodiscard]] static constexpr T whole(T ticks) {
+        constexpr T most{1000000};
+        const T     capped = damp::isfinite(ticks) ? damp::clamp(ticks, T{0}, most) : T{0};
+        return damp::max(static_cast<T>(static_cast<uint32_t>(capped)), ticks - T{1});
+    }
+
+    /**
+     * @brief The greatest acceleration one tick may take toward a velocity @p distance ≥ 0 away that still stops on it
+     *
+     * The stop of the sampled axis, not of the continuous one: from an acceleration a the next ticks take
+     * a − h, a − 2h, … to 0, with @f$ h = j_{\max} T_s @f$, so a tick at a and its unload cover
+     * @f$ T_s\,((n + 1)a - h\,n(n + 1)/2) @f$ with @f$ n = \lfloor a/h \rfloor @f$. This solves it for a; n is the whole number
+     * with @f$ n(n + 1)/2 \le d/(h\,T_s) < (n + 1)(n + 2)/2 @f$, and one off by rounding changes a by its rounding.
+     * Where one tick is enough (n = 0) it is d/Ts, at most h, so the tick after is at rest.
+     *
+     * The continuous rule @f$ \sqrt{2 j_{\max} d} @f$ overshoots by up to a tick of acceleration.
+     */
+    [[nodiscard]] constexpr T landing_rate(T distance) const {
+        constexpr T half = static_cast<T>(0.5);
+        const T     n = whole(half * (damp::sqrt(T{1} + (k_.unload * distance)) - T{1}));
+        return ((distance * k_.rate) / (n + T{1})) + (half * k_.da * n);
+    }
+
+    /**
+     * @brief The greatest acceleration in the direction @p sign that stops within @p distance of velocity.
+     *
+     * Toward zero the axis slows down, under max_deceleration, and away from it speeds up, under
+     * max_acceleration. k_.crossing past zero is where a stop would pass zero at max_acceleration, so
+     * a stop from the rate of that distance is under it from zero on. Away from zero, and under a
+     * max_deceleration below max_acceleration, that distance asks for more than the limit and does nothing.
+     */
+    [[nodiscard]] constexpr T greatest(T sign, T distance) const {
+        const T limit = (sign * x_.velocity >= T{0}) ? limits_.max_acceleration : limits_.max_deceleration;
+        return damp::min(limit, landing_rate(damp::min(damp::max(distance, T{0}), damp::abs(x_.velocity) + k_.crossing)));
+    }
+
+    [[nodiscard]] constexpr Approach approach(T target) const {
+        target = damp::clamp(target, -limits_.max_velocity, limits_.max_velocity);
+        const T distance = target - x_.velocity;
+        const T sign = (distance < T{0}) ? T{-1} : T{1};
+        return {.target = target, .sign = sign, .distance = damp::abs(distance), .greatest = greatest(sign, damp::abs(distance))};
+    }
+
+    /** @brief @p velocity held to ±max_velocity where only rounding took it past. */
+    [[nodiscard]] constexpr T round_onto_limit(T velocity) const {
+        const T    limit = limits_.max_velocity;
+        const bool rounding = damp::abs(velocity) - limit <= T{4} * damp::numeric_limits<T>::epsilon() * limit;
+        return rounding ? damp::clamp(velocity, -limit, limit) : velocity;
+    }
+
+    /**
+     * @brief The state a tick from now, the acceleration going to @p wanted (toward the target, negative away from it) as far as the jerk lets it.
+     *
+     * The axis lands, on the target exactly, on a tick that reaches it at an acceleration the next tick
+     * can take to 0 under the jerk limit; the acceleration of that tick is the one that covers it. An
+     * axis that comes through faster goes past and comes back. A tick too small for the scalar to add
+     * to the velocity moves it by its rounding instead, so an axis near its target never stalls short of it.
+     */
+    [[nodiscard]] constexpr AxisState<T> advance(const Approach& to, T wanted) const {
+        const T epsilon = damp::numeric_limits<T>::epsilon();
+        const T ulp = epsilon * (damp::abs(x_.velocity) + damp::abs(to.target)); // the rounding of the distance
+        const T a0 = to.sign * x_.acceleration;                                  // every acceleration here is toward the target
+        const T a1 = damp::clamp(wanted, a0 - k_.da, a0 + k_.da);
+        const T at_rest = damp::clamp(T{0}, a0 - k_.da, a0 + k_.da);
+        const T landing = damp::clamp(to.distance * k_.rate, damp::min(a1, T{0}), damp::max(a1, T{0})); // what covers the distance, or a1 an ulp short
+
+        const bool on_target = to.distance <= ulp && damp::abs(at_rest) * Ts_ <= ulp;
+        const bool reaches = (a1 * Ts_) - to.distance >= -ulp;
+        const bool can_land = damp::abs(landing) <= k_.da && damp::abs(landing - a0) <= k_.da;
+        if (on_target || (reaches && can_land)) {
+            return {.velocity = to.target, .acceleration = to.sign * (on_target ? at_rest : landing)};
+        }
+        const T least = (a1 > T{0}) ? damp::min(epsilon * damp::abs(x_.velocity), to.distance) : (a1 * Ts_); // a move the velocity resolves
+        return {.velocity = round_onto_limit(x_.velocity + (to.sign * damp::max(a1 * Ts_, least))), .acceleration = to.sign * a1};
+    }
+
+    /** @brief The state a tick from now at @p jerk, held to the limits, with no target. */
+    [[nodiscard]] constexpr AxisState<T> free_step(T jerk) const {
+        const T a1 = x_.acceleration + damp::clamp(jerk * Ts_, -k_.da, k_.da);
+        const T sign = (a1 < T{0}) ? T{-1} : T{1};
+        const T held = damp::min(sign * a1, greatest(sign, limits_.max_velocity - (sign * x_.velocity)));
+        const T a = sign * damp::max(held, (sign * x_.acceleration) - k_.da);
+        return {.velocity = round_onto_limit(x_.velocity + (a * Ts_)), .acceleration = a};
+    }
+
+    /** @brief Take @p next, or the state of the override that leaves the axis slowest. */
+    template<size_t N>
+    constexpr T select(AxisState<T> next, const damp::array<T, N>& overrides, size_t n) {
+        override_active_ = false;
+        for (size_t i = 0; i < damp::min(n, N); ++i) {
+            const bool         finite = damp::isfinite(overrides[i]);
+            const AxisState<T> other = free_step(finite ? overrides[i] : T{0});
+            if (finite && damp::abs(other.velocity) < damp::abs(next.velocity)) {
+                next = other;
+                override_active_ = true;
+            }
+        }
+        return take(next);
+    }
+
+    constexpr T take(const AxisState<T>& next) {
+        last_jerk_ = (next.acceleration - x_.acceleration) * k_.rate;
+        x_ = next;
+        return x_.velocity;
+    }
+
+    /** @brief A tick that can't move the axis: its state as it is. */
+    constexpr T hold() {
+        override_active_ = false;
+        last_jerk_ = T{0};
+        return x_.velocity;
+    }
+
+    AxisState<T>        x_{};
+    TrajectoryLimits<T> limits_{};
+    AxisGains<T>        gains_{};
+    Steps               k_;
+    T                   Ts_{};
+    T                   last_jerk_{T{0}};
+    bool                override_active_{false};
+    bool                valid_{false};
+};
+
+} // namespace damp::trajectory

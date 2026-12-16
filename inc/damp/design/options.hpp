@@ -103,6 +103,9 @@ struct Timeout {};               ///< Timeout: how long an experiment may run be
 struct DrivenReferences {};      ///< DrivenReferences: the references of a closed inner loop the outer command drives
 struct MeasuredOutputs {};       ///< MeasuredOutputs: the plant outputs the outer law of a closed inner loop reads
 struct InnerTicks {};            ///< InnerTicks: the inner loop's ticks per tick of the outer loop
+struct ArmPoseNoise {};          ///< ArmPoseNoise: design::serial_arm_pose's noise, the argument after the chain, never an option
+struct LinkAttitude {};          ///< LinkAttitude: an attitude filter on one link of an arm-pose filter
+struct ImuMounts {};             ///< ImuMounts: each IMU's orientation on its link in an arm-pose filter
 struct LogStride {};             ///< LogStride: the integration steps per sample a sampled simulation records
 struct TickJitter {};            ///< TickJitter: how late a sampled simulation's ticks fire
 
@@ -536,6 +539,10 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "LimitCycle and Timeout are options of design::relay_test, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::DrivenReferences> || damp::is_same_v<K, kind::MeasuredOutputs> || damp::is_same_v<K, kind::InnerTicks>) {
         static_assert(option_of_kinds<Given, Kinds...>, "DrivenReferences, MeasuredOutputs and InnerTicks are options of design::close_loop, not of this design: they say what the closed inner loop is to the outer design, which takes the model close_loop returns as its plant (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::LinkAttitude> || damp::is_same_v<K, kind::ImuMounts>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "LinkAttitude and ImuMounts are options of design::serial_arm_pose, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::ArmPoseNoise>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "ArmPoseNoise is design::serial_arm_pose's noise, the argument after the chain, never an option: design::serial_arm_pose(chain, ArmPoseNoise{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::GainSpec>) {
         static_assert(option_of_kinds<Given, Kinds...>, "LQRCost, Poles and Gain are design::state_feedback's spec, the argument after the plant and its Ts, never an option: design::state_feedback(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::MPCCost>) {
@@ -697,22 +704,29 @@ struct AnyField {
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
  * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru and slack_weight, ClassicalDOBSpec's
- * q_bandwidth), each a value, a list or a
- * matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 10 entries (a list
+ * q_bandwidth, ArmPoseNoise's seven), each a value, a list or a
+ * matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 17 entries (a list
  * of poles, in one pair of braces or two), reach that refusal rather than "no matching function".
  * It is never designed with.
  */
 struct Unspelled {
-    AnyField Q{};            ///< LQRCost's and KalmanNoise's
-    AnyField R{};            ///< LQRCost's and KalmanNoise's
-    AnyField N{};            ///< LQRCost's
-    AnyField K{};            ///< Gain's
-    AnyField M{};            ///< ObserverGain's
-    AnyField Qy{};           ///< MPCCost's
-    AnyField Rdu{};          ///< MPCCost's
-    AnyField Ru{};           ///< MPCCost's
-    AnyField slack_weight{}; ///< MPCCost's
-    AnyField q_bandwidth{};  ///< ClassicalDOBSpec's
+    AnyField Q{};                  ///< LQRCost's and KalmanNoise's
+    AnyField R{};                  ///< LQRCost's and KalmanNoise's
+    AnyField N{};                  ///< LQRCost's
+    AnyField K{};                  ///< Gain's
+    AnyField M{};                  ///< ObserverGain's
+    AnyField Qy{};                 ///< MPCCost's
+    AnyField Rdu{};                ///< MPCCost's
+    AnyField Ru{};                 ///< MPCCost's
+    AnyField slack_weight{};       ///< MPCCost's
+    AnyField q_bandwidth{};        ///< ClassicalDOBSpec's
+    AnyField angle_walk{};         ///< ArmPoseNoise's
+    AnyField length_walk{};        ///< ArmPoseNoise's
+    AnyField initial_angle_std{};  ///< ArmPoseNoise's
+    AnyField initial_length_std{}; ///< ArmPoseNoise's
+    AnyField angle_std{};          ///< ArmPoseNoise's
+    AnyField length_std{};         ///< ArmPoseNoise's
+    AnyField position_std{};       ///< ArmPoseNoise's
 };
 
 /**
@@ -764,6 +778,12 @@ struct spec_set {
                 takes<Spec>,
                 "design::classical_dob's Q filter, after the plant (and Ts), names its type: ClassicalDOBSpec{.q_bandwidth = ...}. "
                 "Bare braces name none (option_of_kinds<the argument given, kind::ClassicalDOBSpec>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ArmPoseNoise>>) {
+            static_assert(
+                takes<Spec>,
+                "design::serial_arm_pose's noise, after the chain, names its type: ArmPoseNoise{.angle_walk = ..., .angle_std = ...}. "
+                "Bare braces name none (option_of_kinds<the argument given, kind::ArmPoseNoise>)."
             );
         } else {
             static_assert(takes<Spec>, "The spec after the plant (and Ts) names its type, one of the kinds its slot takes: option_of_kinds<the argument given, kind::...>.");
