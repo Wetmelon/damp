@@ -50,9 +50,9 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
+#include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
-#include "damp/estimation/detail/placed_filter.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
 #include "damp/matrix/matrix.hpp"

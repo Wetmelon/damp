@@ -21,6 +21,7 @@
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/law.hpp"                  // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
+#include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
 

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "damp/design/status.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/math/math.hpp"
 

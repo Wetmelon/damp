@@ -9,9 +9,9 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/design/actuator_limits.hpp"
 #include "damp/design/status.hpp"
 #include "damp/filters/pll.hpp"
+#include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
 #include "damp/matrix/matrix.hpp"

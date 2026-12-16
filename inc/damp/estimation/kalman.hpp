@@ -42,7 +42,6 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
-#include "damp/detail/convert.hpp"
 #include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"

@@ -16,8 +16,6 @@
  * reaction_wheel_controller.hpp.
  */
 
-#include <cstddef>
-
 #include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"

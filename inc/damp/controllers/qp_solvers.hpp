@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #pragma once
-// IWYU pragma: private
+// IWYU pragma: private, include "damp/design/qp.hpp"
 
 /**
  * @file qp_solvers.hpp

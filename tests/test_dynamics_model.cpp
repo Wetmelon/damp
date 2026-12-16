@@ -18,6 +18,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/simulation/integrator.hpp"
+#include "damp/simulation/sampled_options.hpp"
 #include "damp/simulation/simulate.hpp"
 #include "damp/simulation/solver.hpp"
 

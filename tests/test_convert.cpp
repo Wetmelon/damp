@@ -19,6 +19,7 @@
 #include "damp/estimation/kalman.hpp"
 #include "damp/filters/fir.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"

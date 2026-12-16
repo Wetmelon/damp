@@ -14,7 +14,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/detail/smith_model.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/design/pid_design.hpp"

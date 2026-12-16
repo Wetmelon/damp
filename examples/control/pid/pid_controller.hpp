@@ -20,6 +20,8 @@
 
 #pragma once
 
+#include <cstddef>
+
 #include "damp/control.hpp"
 
 namespace damp::examples_pid {

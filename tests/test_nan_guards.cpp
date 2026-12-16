@@ -65,6 +65,7 @@
 #include "damp/filters/iir_design.hpp"
 #include "damp/filters/lowpass.hpp"
 #include "damp/filters/moving_average.hpp"
+#include "damp/filters/pade.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/filters/spectral.hpp"

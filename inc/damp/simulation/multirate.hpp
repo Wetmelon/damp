@@ -61,6 +61,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/simulation/recorder.hpp"
 #include "damp/simulation/simulate.hpp"
 #include "damp/systems/state_space.hpp"
 

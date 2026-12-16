@@ -11,6 +11,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"

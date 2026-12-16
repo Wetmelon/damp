@@ -352,7 +352,7 @@ tidy: clangdb
 # which silently returns nothing.
 rwildcard = $(foreach d,$(wildcard $(1:=/*)),$(call rwildcard,$d,$2) $(filter $(subst *,%,$2),$d))
 INCLUDE_CLEANER       = clang-include-cleaner -p . $(CLANG_ARGS)
-INCLUDE_CLEANER_FILES = $(filter-out inc/damp/math/damp_backend.hpp inc/damp/math/series_backend.hpp, \
+INCLUDE_CLEANER_FILES = $(filter-out inc/damp/math/damp_backend.hpp inc/damp/math/series_backend.hpp inc/damp/math/c29_backend.hpp, \
                             $(call rwildcard,inc,*.hpp)) \
                         $(wildcard tests/*.cpp) \
                         $(filter-out %/build/%,$(call rwildcard,examples,*.cpp *.hpp))

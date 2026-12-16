@@ -17,7 +17,6 @@
 #include "damp/design/qp.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"

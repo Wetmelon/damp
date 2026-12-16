@@ -7,6 +7,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/law.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/qp.hpp"
 #include "damp/design/state_limits.hpp"
@@ -15,7 +16,6 @@
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
-#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"

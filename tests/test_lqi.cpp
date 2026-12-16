@@ -17,6 +17,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/close_loop.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -26,6 +27,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/discretization.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

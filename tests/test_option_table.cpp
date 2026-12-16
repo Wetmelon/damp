@@ -45,7 +45,6 @@
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
-#include "damp/design/tracked_outputs.hpp"
 #include "damp/design/trim.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"

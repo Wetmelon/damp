@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
+#include "damp/math/split_real.hpp"
 #include "damp/math/turns.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"

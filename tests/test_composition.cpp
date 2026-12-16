@@ -6,6 +6,7 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/composition.hpp"
+#include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
@@ -21,6 +22,7 @@
 #include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

@@ -48,7 +48,6 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
-#include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/detail/convert.hpp"

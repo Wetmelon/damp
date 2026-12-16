@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #pragma once
-// IWYU pragma: private
+// IWYU pragma: private, include "damp/design/qp.hpp"
 
 /**
  * @file qp_types.hpp
@@ -17,7 +17,6 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
 

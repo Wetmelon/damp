@@ -13,8 +13,6 @@
  * torque and the SIL applies what it returns.
  */
 
-#include <cstddef>
-
 #include "adrc_controller.hpp"
 #include "damp/simulation/plot_plotly.hpp"
 #include "damp/workbench.hpp"

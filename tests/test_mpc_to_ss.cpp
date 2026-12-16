@@ -23,6 +23,7 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/qp.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"

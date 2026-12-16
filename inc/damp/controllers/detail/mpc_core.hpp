@@ -26,6 +26,7 @@
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/kalman_filter.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/matrix.hpp"

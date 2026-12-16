@@ -110,6 +110,7 @@
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
+#include "damp/design/qp.hpp"
 #include "damp/design/qp_types.hpp"     // IWYU pragma: export
 #include "damp/design/state_limits.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"

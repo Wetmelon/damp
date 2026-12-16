@@ -39,6 +39,7 @@
 #include "damp/controllers/action_governor.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/composition.hpp"
+#include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/lqg.hpp"

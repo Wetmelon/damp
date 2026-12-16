@@ -29,7 +29,6 @@
 #include "damp/design/qp_types.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
 #include "damp/math/math.hpp"

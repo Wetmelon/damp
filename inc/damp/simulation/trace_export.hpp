@@ -29,6 +29,7 @@
 #include <string_view>
 #include <vector>
 
+#include "damp/backend.hpp"
 #include "damp/simulation/npy_export.hpp"
 #include "damp/simulation/recorder.hpp"
 

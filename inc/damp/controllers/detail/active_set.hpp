@@ -5,7 +5,7 @@
 
 #pragma once
 
-// IWYU pragma: private, include "damp/controllers/qp_solvers.hpp"
+// IWYU pragma: private, include "damp/design/qp.hpp"
 
 /**
  * @file active_set.hpp

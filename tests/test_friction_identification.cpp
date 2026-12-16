@@ -9,6 +9,7 @@
 #include <cstdint>
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/friction_identification.hpp"
 #include "damp/systems/friction.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

@@ -15,6 +15,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_cost.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/detail/sampled_model.hpp"
@@ -24,7 +25,6 @@
 #include "damp/design/plant_model.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp" // filter_design
 #include "damp/math/math.hpp"

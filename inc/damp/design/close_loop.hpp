@@ -29,7 +29,6 @@
 #include "damp/systems/detail/law_block.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/operating_point.hpp"
-#include "damp/systems/realization.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp::design {

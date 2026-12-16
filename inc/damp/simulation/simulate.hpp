@@ -70,6 +70,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/design/options.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/simulation/noise.hpp"

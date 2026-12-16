@@ -33,7 +33,6 @@
 #include "damp/controllers/detail/law_family.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
 #include "damp/design/status.hpp"
-#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 namespace detail {

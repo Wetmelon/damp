@@ -7,16 +7,20 @@
 // runtime deduced from the result, are one tick.
 
 #include <cmath>
+#include <cstddef>
 #include <type_traits>
 
+#include "damp/backend.hpp"
 #include "damp/controllers/law.hpp"
 #include "damp/design/actuator_limits.hpp"
-#include "damp/design/disturbance.hpp"
+#include "damp/design/options.hpp"
+#include "damp/design/status.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/parameter_estimation.hpp"
 #include "damp/estimation/rls.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/filters/biquad.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/fir.hpp"

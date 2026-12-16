@@ -31,6 +31,7 @@
 #include "damp/math/transforms.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 
