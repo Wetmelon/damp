@@ -446,6 +446,7 @@ struct Eigenstructure {
     damp::array<bool, NX>                  alone{};    ///< Vector p is an eigenvector no chain goes on from
     size_t                                 vectors{0}; ///< How many vectors
     size_t                                 columns{0}; ///< Columns of V they fill
+    damp::array<size_t, NU>                degrees{};  ///< Degrees of the loop's invariant polynomials, the largest first: the i-th takes the i-th longest chain of every pole
 
     static constexpr size_t kParts = damp::is_floating_point_v<E> ? 1 : 2; ///< A parameter entry's real numbers
     static constexpr size_t kMaxFlat = kParts * NU * NX;                   ///< The most real numbers the parameters are
@@ -738,7 +739,7 @@ template<size_t NU, size_t NX, typename T>
  * controllability indices bound how many chains can be long: Rosenbrock's theorem). Poles given a
  * structure take that one, the longest chain first and each whole before the next, so the order its
  * blocks are listed in does not matter. The most repeated pole is placed first, as it has the least
- * room.
+ * room. Whether the pair admits a structure it was given is for admits_structure to say.
  *
  * @return nullopt for a structure that cannot be: a pair without its conjugate or with other
  *         chains at it, more chains at a pole than inputs, a mode the inputs do not reach
@@ -815,8 +816,105 @@ template<typename E, size_t NX, size_t NU, typename T>
                 span.add(mat::transform(x, [](const E& z) { return damp::conj(z); }));
             }
         }
+        for (size_t c = 0; c < chains; ++c) {
+            size_t longer = 0;
+            for (size_t d = 0; d < chains; ++d) {
+                longer += static_cast<size_t>(length[d] > length[c] || (length[d] == length[c] && d < c));
+            }
+            out.degrees[longer] += s.pair ? 2 * length[c] : length[c];
+        }
     }
     return out;
+}
+
+/**
+ * @brief (A, B) with each state in the unit of the strongest path that reaches it from an input, and
+ *        each input in the unit of its largest entry
+ *
+ * A path is the product of its links, a link counted relative to ‖A‖∞, so no loop makes one
+ * stronger. The links that carry the inputs through the states are then all of the size of ‖A‖,
+ * whatever units the states came in. Balancing A alone does not do that for a chain of integrators,
+ * whose ends have no row or no column to balance against. The scaling is by powers of two, exact.
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr stability::detail::BalancedPair<NX, NU, T> reach_scaled_pair(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
+    stability::detail::BalancedPair<NX, NU, T> out{.B = B};
+    damp::array<bool, NX>                      reached{};
+    const auto                                 reach = [&](size_t i, int path) {
+        if (!reached[i] || path > out.e[i]) {
+            out.e[i] = path;
+            reached[i] = true;
+        }
+    };
+    for (size_t c = 0; c < NU; ++c) {
+        T peak{0};
+        for (size_t i = 0; i < NX; ++i) {
+            peak = damp::max(peak, damp::abs(B(i, c)));
+        }
+        for (size_t i = 0; i < NX; ++i) {
+            out.B(i, c) = mat::detail::scale_by_pow2(B(i, c), -mat::detail::binary_exponent(peak));
+            if (out.B(i, c) != T{0}) {
+                reach(i, mat::detail::binary_exponent(out.B(i, c)));
+            }
+        }
+    }
+    const int size = mat::detail::binary_exponent(mat::infinity_norm(A));
+    for (size_t links = 1; links < NX; ++links) {
+        for (size_t i = 0; i < NX; ++i) {
+            for (size_t j = 0; j < NX; ++j) {
+                if (reached[j] && A(i, j) != T{0}) {
+                    reach(i, out.e[j] + mat::detail::binary_exponent(A(i, j)) - size);
+                }
+            }
+        }
+    }
+    out.A = mat::detail::balanced(A, out.e);
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t c = 0; c < NU; ++c) {
+            out.B(i, c) = mat::detail::scale_by_pow2(out.B(i, c), -out.e[i]);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief Whether a gain on (A, B) can give the loop invariant polynomials of these @p degrees, the
+ *        largest first (Eigenstructure::degrees)
+ *
+ * By Rosenbrock's theorem one can where @f$ \deg\psi_1 + \dots + \deg\psi_j \ge \kappa_1 + \dots + \kappa_j @f$
+ * for every j, with κ the controllability indices of the pair, the largest first. The ranks
+ * @f$ \rho_s @f$ of the staircase's steps give them, @f$ \kappa_1 + \dots + \kappa_j = \sum_s \min(\rho_s, j) @f$
+ * (stability::detail::controllable_subspace), whatever the poles.
+ *
+ * Each rank is read against rounding, 4·NX·ε, on the reach_scaled_pair, so the states' and inputs'
+ * units do not count. The independence of the eigenvectors cannot decide it: with units 10⁴ apart,
+ * their rounding alone makes the vectors of an inadmissible structure independent (#496).
+ *
+ * States the staircase does not reach beyond rounding count to the longest chain, the case that
+ * admits the least, so a pair too close to call is refused.
+ *
+ * @see "State-Space and Multivariable Theory" (Rosenbrock, 1970)
+ * @see "The generalized eigenstructure problem in linear system theory" (Van Dooren, 1981)
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr bool admits_structure(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const damp::array<size_t, NU>& degrees) {
+    if (degrees[0] == NX) {
+        return true; // one chain at each pole
+    }
+    const auto pair = reach_scaled_pair(A, B);
+    const auto found = stability::detail::controllable_subspace(pair.A, pair.B, T{4} * static_cast<T>(NX) * eps<T>());
+    size_t     asked = 0;
+    for (size_t j = 0; j < NU; ++j) {
+        asked += degrees[j];
+        size_t indices = NX - found.dim;
+        for (size_t stair = 0; stair < NX; ++stair) {
+            indices += damp::min(found.stairs[stair], j + 1);
+        }
+        if (asked < indices) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /** @brief Replaces column @p c of V by @p x in P = V⁻¹ (Sherman–Morrison). @return false, with P spoiled, where V would lose rank. */
@@ -1051,7 +1149,7 @@ struct PlacedBasis {
  *
  * @param best The condition to beat, 0 for none: that of @p basis where it was inverted
  * @return false, with @p s and @p basis as they were, where no draw beats it or every one leaves V
- *         singular to rounding: the structure is inadmissible
+ *         singular to rounding: the structure is too close to one the pair does not admit
  * @see "Eigenvalue-generalized eigenvector assignment with state feedback" (Klein & Moore, 1977)
  */
 template<size_t NX, size_t NU, typename E>
@@ -1318,8 +1416,9 @@ constexpr void search_eigenvectors(const SearchedObjective<NX, NU, E>& objective
  * @brief The gain that places @p request on (A, B); nullopt for a
  *        structure that cannot be placed
  *
- * The structure and its eigenvectors (choose_eigenstructure), or parameters drawn for it where
- * those are dependent (draw_parameters), turned apart (separate_eigenvectors), then searched for
+ * The structure, refused where the pair does not admit the one given (admits_structure), and its
+ * eigenvectors (choose_eigenstructure), or parameters drawn for it where those are dependent
+ * (draw_parameters), turned apart (separate_eigenvectors), then searched for
  * the objective asked, if any. From there the search starts in a good basin: from the canonical
  * parameter (the first kernel vector of each pole) it stopped in local minima with κ(V) up to 4000
  * times the sweeps' on random plants with real poles.
@@ -1332,17 +1431,21 @@ template<typename E, size_t NX, size_t NU, typename T>
     if (!s) {
         return damp::nullopt;
     }
+    bool given = false;
+    for (size_t i = 0; i < NX; ++i) {
+        given = given || request.chain[i] != 0;
+    }
+    given = given && NU > 1; // with one input, one chain at each pole is the only structure
+    if (given && !admits_structure(A, B, s->degrees)) {
+        return damp::nullopt;
+    }
     PlacedBasis<NX, NU, E> basis{};
     s->assemble(s->k, basis.V, basis.W);
     const bool inverted = basis.invert();
     if (!inverted || !basis.independent()) {
-        bool given = false;
-        for (size_t i = 0; i < NX; ++i) {
-            given = given || request.chain[i] != 0;
-        }
-        const bool drawn = given && NU > 1 && draw_parameters(*s, basis, inverted ? basis.condition() : T{0});
-        if (!drawn && (!inverted || (given && NU > 1))) {
-            return damp::nullopt; // dependent vectors: a mode the inputs do not reach, or an inadmissible structure
+        const bool drawn = given && draw_parameters(*s, basis, inverted ? basis.condition() : T{0});
+        if (!drawn && (!inverted || given)) {
+            return damp::nullopt; // dependent vectors: a mode the inputs do not reach, or a structure too close to inadmissible
         }
     }
     separate_eigenvectors(*s, basis.V, basis.W, basis.P);

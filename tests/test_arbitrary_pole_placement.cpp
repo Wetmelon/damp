@@ -373,6 +373,81 @@ TEST_SUITE("placement in a given Jordan structure") {
         CHECK(place_jordan(plant(A, B), damp::array<JordanBlock<>, 1>{{{{-1.0, 0}, static_cast<size_t>(-1)}}}).status == DesignStatus::invalid_parameter);
     }
 
+    TEST_CASE_TEMPLATE("A structure the plant does not admit is refused whatever the states' units (#496)", T, float, double) {
+        // Indices (3, 1) in a basis with no zeros, then in states whose units are far apart.
+        const Matrix Ac = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.3, -0.2, 0.7, 0.4}, {-0.5, 0.6, 0.1, -0.8}};
+        const Matrix Bc = {{0.0, 0.0}, {0.0, 0.0}, {1.0, 0.3}, {-0.2, 1.0}};
+        const Matrix S = {{1.0, 0.4, -0.7, 0.2}, {-0.3, 1.1, 0.5, 0.6}, {0.8, -0.2, 0.9, -0.5}, {0.1, 0.7, -0.4, 1.2}};
+        const auto   Si = mat::solve(S, Matrix<4, 4>::identity());
+        REQUIRE(Si);
+        const Matrix<4, 4> A0 = S * Ac * *Si;
+        const Matrix<4, 2> B0 = S * Bc;
+
+        const JordanPoles<2, T>         two_of_two{.blocks = {{T{0.5}, 2}, {T{0.5}, 2}}};
+        const JordanPoles<4, T>         two_pairs{.blocks = {{T{0.5}, 1}, {T{0.5}, 1}, {T{0.25}, 1}, {T{0.25}, 1}}};
+        const JordanPoles<2, T>         of_the_indices{.blocks = {{T{0.5}, 3}, {T{0.5}, 1}}};
+        const ObserverJordanPoles<2, T> filter_two_of_two{.blocks = {{T{0.5}, 2}, {T{0.5}, 2}}};
+        const ObserverJordanPoles<4, T> filter_two_pairs{.blocks = {{T{0.5}, 1}, {T{0.5}, 1}, {T{0.25}, 1}, {T{0.25}, 1}}};
+        const ObserverJordanPoles<2, T> filter_of_the_indices{.blocks = {{T{0.5}, 3}, {T{0.5}, 1}}};
+        struct Spread {
+            double states; // the largest state unit, beside its root and one over it
+            double input;  // the second input's
+        };
+        for (const auto [far, input] : {Spread{1.0, 1.0}, Spread{1e2, 1.0}, Spread{1e4, 1.0}, Spread{1e4, 1e4}, Spread{1e6, 1.0}}) {
+            for (size_t turn = 0; turn < 4; ++turn) { // which states are the far ones
+                CAPTURE(far);
+                CAPTURE(turn);
+                CAPTURE(input);
+                const damp::array<double, 4> units{1.0, far, damp::sqrt(far), 1.0 / damp::sqrt(far)};
+                StateSpace<4, 2, 4, T>       sys{.C = Matrix<4, 4, T>::identity(), .Ts = T{1}};
+                for (size_t i = 0; i < 4; ++i) {
+                    const double to = units[(i + turn) % 4];
+                    for (size_t j = 0; j < 4; ++j) {
+                        sys.A(i, j) = static_cast<T>(A0(i, j) * to / units[(j + turn) % 4]);
+                    }
+                    sys.B(i, 0) = static_cast<T>(B0(i, 0) * to);
+                    sys.B(i, 1) = static_cast<T>(B0(i, 1) * to * input);
+                }
+                const StateSpace<4, 4, 2, T> dual{.A = sys.A.transpose(), .B = Matrix<4, 4, T>::identity(), .C = sys.B.transpose(), .Ts = T{1}};
+                CHECK(design::state_feedback(sys, two_of_two).status == DesignStatus::not_placeable);
+                CHECK(design::state_feedback(sys, two_pairs).status == DesignStatus::not_placeable);
+                CHECK(design::observer(dual, filter_two_of_two).status == DesignStatus::not_placeable);
+                CHECK(design::observer(dual, filter_two_pairs).status == DesignStatus::not_placeable);
+                if (damp::is_same_v<T, double> || far < 1e4) { // past that float may refuse it for its rounding
+                    CHECK(design::state_feedback(sys, of_the_indices).success);
+                    CHECK(design::observer(dual, filter_of_the_indices).success);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("A structure is admitted by the pair's indices, chains of integrators in far units included (#496)") {
+        const auto admits = []<size_t NX, size_t NU>(const Matrix<NX, NX>& A, const Matrix<NX, NU>& B, const damp::array<size_t, NU>& degrees) {
+            const bool narrow = admits_structure(A.template as<float>(), B.template as<float>(), degrees);
+            CHECK(narrow == admits_structure(A, B, degrees));
+            return narrow;
+        };
+        // Three and one integrators, the links 10⁸ apart: balancing A alone does not move them.
+        const Matrix A31 = {{0.0, 1e4, 0.0, 0.0}, {0.0, 0.0, 1e-4, 0.0}, {0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0}};
+        const Matrix B31 = {{0.0, 0.0}, {0.0, 0.0}, {1e-3, 0.0}, {0.0, 1e5}};
+        CHECK_FALSE(admits(A31, B31, damp::array<size_t, 2>{2, 2}));
+        CHECK(admits(A31, B31, damp::array<size_t, 2>{3, 1}));
+        CHECK(admits(A31, B31, damp::array<size_t, 2>{4, 0}));
+        // Three inputs, indices (3, 2, 1).
+        Matrix<6, 6> A321{};
+        A321(0, 1) = 1e3;
+        A321(1, 2) = 1e-3;
+        A321(3, 4) = 1e5;
+        Matrix<6, 3> B321{};
+        B321(2, 0) = 1.0;
+        B321(4, 1) = 1e-4;
+        B321(5, 2) = 1e4;
+        CHECK_FALSE(admits(A321, B321, damp::array<size_t, 3>{2, 2, 2}));
+        CHECK(admits(A321, B321, damp::array<size_t, 3>{3, 2, 1}));
+        CHECK(admits(A321, B321, damp::array<size_t, 3>{3, 3, 0}));
+        CHECK(admits(A321, B321, damp::array<size_t, 3>{4, 1, 1}));
+    }
+
     TEST_CASE("Inadmissible requests are refused") {
         const Matrix A = {{0, 1, 0}, {0, 0, 1}, {-6, -11, -6}};
         const Matrix B = {{0}, {0}, {1}};

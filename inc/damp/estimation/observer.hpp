@@ -101,8 +101,9 @@ ObserverPoles(P, Rest...) -> ObserverPoles<1 + sizeof...(Rest), typename detail:
  * `design::observer(plant, kTs, ObserverJordanPoles{.blocks = {JordanBlock{-30.0, 2}, JordanBlock{-40.0}}})`.
  * The blocks' sizes add up to the poles ObserverPoles would list, the plant's states plus the
  * disturbance model's, checked where the design runs (`invalid_parameter` otherwise), in the same
- * time domain. A pole takes at most one block per reading. The delay states take theirs at 0, in
- * the least defective structure.
+ * time domain. A pole takes at most one block per reading, and the blocks' sizes are held against the
+ * model's observability indices as JordanPoles' are against the controllability indices. The delay
+ * states take theirs at 0, in the least defective structure.
  *
  * The structure and the objective are those of the predictor error (A − L·C). The error after an
  * update, (I − M·C)·A, has the same eigenvalues and the same structure.

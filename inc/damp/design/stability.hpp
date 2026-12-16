@@ -151,9 +151,10 @@ gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, bool di
 /** @brief Orthonormal basis of the controllable subspace of (A, B) and its dimension. */
 template<size_t NX, typename T>
 struct ControllableSubspace {
-    Matrix<NX, NX, T> basis{};         ///< leading `dim` columns: an orthonormal basis of the subspace
-    size_t            dim{0};          ///< its dimension (NX when (A, B) is controllable)
-    bool              converged{true}; ///< every SVD converged
+    Matrix<NX, NX, T>       basis{};         ///< leading `dim` columns: an orthonormal basis of the subspace
+    size_t                  dim{0};          ///< its dimension (NX when (A, B) is controllable)
+    damp::array<size_t, NX> stairs{};        ///< the directions each stair adds, 0 past the last: the conjugate partition of the controllability indices
+    bool                    converged{true}; ///< every SVD converged
 };
 
 /**
@@ -230,6 +231,7 @@ controllable_subspace(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, T 
         }
         W = next;
         out.dim += r;
+        out.stairs[stair] = r;
     }
     return out;
 }

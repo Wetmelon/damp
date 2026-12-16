@@ -117,6 +117,13 @@ enum class JordanObjective : uint8_t {
  * otherwise), and they are in the time domain Poles is in. With one input the gain is unique, so
  * the only structure is one block per distinct pole.
  *
+ * With several inputs a pole takes at most one block per input, and the plant's controllability
+ * indices, the lengths of the chains of states its inputs drive, say which sizes it admits. The
+ * longest block at each pole, added over the poles, is at least the largest index, the two longest
+ * at each are at least the two largest indices, and so on (Rosenbrock's theorem). A plant with the
+ * indices 3 and 1 takes a block of 3 and one of 1 at a pole, or one of 4, but not two of 2. A
+ * structure the plant does not admit is refused (`not_placeable`), whatever the units of its states.
+ *
  * The searched objectives minimize @f$w R + (1 - w)\|K\|_F^2@f$ from the separated eigenvectors,
  * with @f$R@f$ the objective and @f$w@f$ the `.objective_weight`: below 1 it trades the objective
  * for a smaller gain, and 0 is the smallest gain the search finds. The search stops in a local
@@ -129,6 +136,7 @@ enum class JordanObjective : uint8_t {
  * @tparam NB The blocks listed
  * @tparam T  Their scalar (the plant's, or converted to it)
  *
+ * @see "State-Space and Multivariable Theory" (Rosenbrock, 1970)
  * @see "A unified method for optimal arbitrary pole placement" (Schmid, Ntogramatzidis, Nguyen & Pandey, 2014), Automatica 50(8)
  */
 template<size_t NB, typename T = double>
