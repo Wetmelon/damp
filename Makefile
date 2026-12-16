@@ -104,10 +104,11 @@ SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok tests/b
             "the codegen budget on GCC:checks/codegen/build/gcc-*/*.asm" \
             "the codegen budget on clang 19:checks/codegen/build/clang19-*/*.asm" \
             "the codegen budget on the newest clang:checks/codegen/build/clang-*/*.asm" \
-            "the two-file law on clang:checks/build/two_file_law_clang.ok" \
-            "the C29 trig check:release-checks/codegen/build/c29_trig.ok"
+            "the two-file law on clang:checks/build/two_file_law_clang.ok"
+# What only codegen-release-check builds: make would read a stamp it does not refresh.
+RELEASE_SKIPPABLE = "the C29 trig check:release-checks/codegen/build/c29_trig.ok"
 define report_skips
-	@skips=; for c in $(SKIPPABLE); do \
+	@skips=; for c in $(1); do \
 		why=$$(cat $${c#*:} 2>/dev/null | grep -m1 '^skipped'); \
 		if [ -n "$$why" ]; then echo "make: $${c%%:*} did not run ($$why)"; skips=yes; fi; \
 	done; if [ -n "$$skips" ]; then $(STRICT_FAILS); fi
@@ -128,7 +129,7 @@ define run_checks
 	$(run_tests)
 	@$(PYTHON) tools/fence_check.py
 	@$(PYTHON) tools/codegen_budget.py
-	$(report_skips)
+	$(call report_skips,$(SKIPPABLE))
 endef
 
 build: format compiledb
@@ -266,7 +267,7 @@ codegen-check:
 codegen-release-check:
 	@$(TUP) checks/codegen release-checks/codegen
 	@$(PYTHON) tools/codegen_budget.py --release
-	$(report_skips)
+	$(call report_skips,$(SKIPPABLE) $(RELEASE_SKIPPABLE))
 
 codegen-budget:
 	@$(TUP) checks/codegen release-checks/codegen
