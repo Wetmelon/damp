@@ -52,14 +52,14 @@ inline constexpr double Vmax = damp::motor::voltage_circle_radius(Vdc);
 inline constexpr DirectQuadrature<double> Ldq{Ls, Ls};
 
 // Each axis's current-loop PI: design::pid of Kp = bw·L, Ki = bw·R, deployed at Ts.
-inline constexpr auto kLoopD = current_loop_pi(Ldq.d, Rs, bw, Ts);
-inline constexpr auto kLoopQ = current_loop_pi(Ldq.q, Rs, bw, Ts);
+inline constexpr auto kLoopD = design::current_loop_pi(Ldq.d, Rs, bw, Ts);
+inline constexpr auto kLoopQ = design::current_loop_pi(Ldq.q, Rs, bw, Ts);
 
 // The same gains as I-P, P on the measurement alone: the reference sees the R/L pole the PI
 // cancels, so the step is slower and asks less voltage. The SIL runs it against the PI.
 inline constexpr design::SetpointWeights<double> kIP{.b = 0.0};
-inline constexpr auto                            kLoopD_IP = current_loop_pi(Ldq.d, Rs, bw, Ts, kIP);
-inline constexpr auto                            kLoopQ_IP = current_loop_pi(Ldq.q, Rs, bw, Ts, kIP);
+inline constexpr auto                            kLoopD_IP = design::current_loop_pi(Ldq.d, Rs, bw, Ts, kIP);
+inline constexpr auto                            kLoopQ_IP = design::current_loop_pi(Ldq.q, Rs, bw, Ts, kIP);
 
 /**
  * @brief The current regulator on this motor in float, as the firmware deploys it: the

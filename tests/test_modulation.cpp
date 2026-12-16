@@ -12,20 +12,50 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
-#include "damp/matrix/colvec.hpp"
-#include "damp/motor/modulation.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/power/modulation.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
-using namespace damp::motor;
+using namespace damp::power;
+
+namespace {
+constexpr double kPi = std::numbers::pi;
+
+AlphaBeta<double> polar(double mag, double th) {
+    return {.alpha = mag * std::cos(th), .beta = mag * std::sin(th)};
+}
+
+/// Hava, Kerkman & Lipo (1999) §III-C literal DPWM3 rule: the reference with the
+/// intermediate magnitude defines v₀ = sign(v_mid)·Vdc/2 − v_mid.
+double hava_dpwm3_v0(const ColVec<3, double>& v, double v_dc) {
+    size_t idx[3] = {0, 1, 2};
+    std::sort(idx, idx + 3, [&](size_t a, size_t b) { return std::abs(v[a]) < std::abs(v[b]); });
+    const double mid = v[idx[1]];
+    return std::copysign(v_dc / 2.0, mid) - mid;
+}
+
+} // namespace
 
 /**
  * @brief Tests for reference-frame transforms and power-electronics modulation
  */
 
 TEST_SUITE("Transforms & Modulation") {
+    TEST_CASE("AlphaBeta and DirectQuadrature default-construct to zero") {
+        const AlphaBeta<float>        ab;
+        const DirectQuadrature<float> dq;
+        CHECK(ab.alpha == 0.0f);
+        CHECK(ab.beta == 0.0f);
+        CHECK(dq.d == 0.0f);
+        CHECK(dq.q == 0.0f);
+        static_assert(AlphaBeta<double>{}.beta == 0.0);
+        static_assert(DirectQuadrature<double>{}.q == 0.0);
+    }
+
     TEST_CASE("Clarke transform") {
         // Test balanced three-phase
         const ColVec abc = {1.0f, -0.5f, -0.5f};
@@ -137,16 +167,16 @@ TEST_SUITE("Transforms & Modulation") {
 
     TEST_CASE("SVM duty cycles") {
         // Test zero voltage
-        const auto svm = svm_duty_cycles<float>({.alpha = 0.0f, .beta = 0.0f}, 100.0f);
+        const auto svm = modulation_duty_cycles<float>({.alpha = 0.0f, .beta = 0.0f}, 100.0f);
 
         CHECK(svm.duties[0] == doctest::Approx(0.5f));
         CHECK(svm.duties[1] == doctest::Approx(0.5f));
         CHECK(svm.duties[2] == doctest::Approx(0.5f));
-        CHECK_FALSE(svm.is_clipped);
+        CHECK_FALSE(svm.clipped);
 
         // Test maximum linear voltage (peak phase = Vdc/√3 with SVPWM injection)
         const float v_max = 100.0f / std::numbers::sqrt3_v<float>;
-        const auto  svm_max = svm_duty_cycles<float>({.alpha = v_max, .beta = 0.0f}, 100.0f);
+        const auto  svm_max = modulation_duty_cycles<float>({.alpha = v_max, .beta = 0.0f}, 100.0f);
 
         CHECK(svm_max.duties[0] >= 0.0f);
         CHECK(svm_max.duties[0] <= 1.0f);
@@ -154,38 +184,20 @@ TEST_SUITE("Transforms & Modulation") {
         CHECK(svm_max.duties[1] <= 1.0f);
         CHECK(svm_max.duties[2] >= 0.0f);
         CHECK(svm_max.duties[2] <= 1.0f);
-        CHECK_FALSE(svm_max.is_clipped); // exactly on the inscribed circle, not clipped
+        CHECK_FALSE(svm_max.clipped); // exactly on the inscribed circle, not clipped
     }
 
     TEST_CASE("SVM Vdc <= 0 returns mid-rail duties (finite, no Inf)") {
         const AlphaBeta<float> v = {.alpha = 10.0f, .beta = -5.0f};
         for (float vdc : {0.0f, -48.0f}) {
-            const auto svm = svm_duty_cycles<float>(v, vdc);
+            const auto svm = modulation_duty_cycles<float>(v, vdc);
             CHECK(svm.duties[0] == doctest::Approx(0.5f));
             CHECK(svm.duties[1] == doctest::Approx(0.5f));
             CHECK(svm.duties[2] == doctest::Approx(0.5f));
-            CHECK(svm.is_clipped);
+            CHECK(svm.clipped);
             CHECK(damp::isfinite(svm.duties[0]));
             CHECK(damp::isfinite(svm.duties[1]));
             CHECK(damp::isfinite(svm.duties[2]));
-        }
-    }
-
-    TEST_CASE("modulation_duty_cycles(Svpwm) matches svm_duty_cycles") {
-        const float            Vdc = 100.0f;
-        const AlphaBeta<float> cmds[] = {
-            {.alpha = 0.0f, .beta = 0.0f},
-            {.alpha = 20.0f, .beta = -10.0f},
-            {.alpha = Vdc / std::numbers::sqrt3_v<float>, .beta = 0.0f},
-            {.alpha = -15.0f, .beta = 40.0f},
-        };
-        for (const auto& v : cmds) {
-            const auto a = svm_duty_cycles<float>(v, Vdc);
-            const auto b = modulation_duty_cycles<float>(v, Vdc, PwmScheme::Svpwm);
-            for (size_t i = 0; i < 3; ++i) {
-                CHECK(a.duties[i] == doctest::Approx(b.duties[i]).epsilon(1e-6f));
-            }
-            CHECK(a.is_clipped == b.is_clipped);
         }
     }
 
@@ -199,8 +211,8 @@ TEST_SUITE("Transforms & Modulation") {
 
         // SPWM: d = 0.5 + v_phase/Vdc (no ZS) — phase A peak.
         CHECK(spwm.duties[0] == doctest::Approx(0.5f + Vpk / Vdc).epsilon(1e-5f));
-        CHECK_FALSE(spwm.is_clipped);
-        CHECK_FALSE(svpwm.is_clipped);
+        CHECK_FALSE(spwm.clipped);
+        CHECK_FALSE(svpwm.clipped);
 
         // Line-to-line (duty differences) are ZS-invariant for continuous schemes.
         for (size_t i = 0; i < 3; ++i) {
@@ -220,7 +232,7 @@ TEST_SUITE("Transforms & Modulation") {
 
             const auto thi = modulation_duty_cycles<float>(v, Vdc, PwmScheme::Thipwm);
             const auto svm = modulation_duty_cycles<float>(v, Vdc, PwmScheme::Svpwm);
-            CHECK_FALSE(thi.is_clipped);
+            CHECK_FALSE(thi.clipped);
             for (size_t i = 0; i < 3; ++i) {
                 const size_t j = (i + 1) % 3;
                 CHECK((thi.duties[i] - thi.duties[j]) == doctest::Approx(svm.duties[i] - svm.duties[j]).epsilon(1e-5f));
@@ -240,6 +252,24 @@ TEST_SUITE("Transforms & Modulation") {
         }
     }
 
+    TEST_CASE_TEMPLATE("THIPWM's zero sequence is -(V/6) cos 3θ around the circle, at any amplitude, and 0 at 0", T, float, double) {
+        for (const T V : {static_cast<T>(1e-12), static_cast<T>(0.01), T{1}, T{48}, T{800}, static_cast<T>(1e6)}) {
+            T worst{0};
+            for (int k = 0; k < 3600; ++k) {
+                const double th = numbers::pi_v<double> * k / 1800.0;
+                const T      alpha = V * static_cast<T>(std::cos(th));
+                const T      beta = V * static_cast<T>(std::sin(th));
+                const double mag = std::hypot(static_cast<double>(alpha), static_cast<double>(beta));
+                const double trig = -(mag / 6.0) * std::cos(3.0 * std::atan2(static_cast<double>(beta), static_cast<double>(alpha)));
+                worst = damp::max(worst, damp::abs(thipwm_zero_sequence<T>({.alpha = alpha, .beta = beta}) - static_cast<T>(trig)));
+            }
+            CHECK(worst <= T{2} * eps<T>() * V);
+        }
+        CHECK(thipwm_zero_sequence<T>({.alpha = T{0}, .beta = T{0}}) == T{0});
+        CHECK(thipwm_zero_sequence<T>({.alpha = damp::numeric_limits<T>::min(), .beta = T{0}}) == T{0}); // V² underflows
+        CHECK(thipwm_zero_sequence<T>({.alpha = test::runtime_inf<T>(), .beta = T{0}}) == T{0});
+    }
+
     TEST_CASE("DPWMMAX clamps max duty to 1; DPWMMIN clamps min duty to 0") {
         const float Vdc = 100.0f;
         // Sweep electrical angle at moderate MI (linear hexagon interior).
@@ -256,11 +286,11 @@ TEST_SUITE("Transforms & Modulation") {
             const float mn = std::min({dmin.duties[0], dmin.duties[1], dmin.duties[2]});
             CHECK(mx == doctest::Approx(1.0f).epsilon(1e-5f));
             CHECK(mn == doctest::Approx(0.0f).epsilon(1e-5f));
-            CHECK_FALSE(dmax.is_clipped);
-            CHECK_FALSE(dmin.is_clipped);
+            CHECK_FALSE(dmax.clipped);
+            CHECK_FALSE(dmin.clipped);
 
             // Line-line preserved vs SVPWM (no overmod).
-            const auto svm = svm_duty_cycles<float>(v, Vdc);
+            const auto svm = modulation_duty_cycles<float>(v, Vdc);
             for (size_t i = 0; i < 3; ++i) {
                 const size_t j = (i + 1) % 3;
                 CHECK((dmax.duties[i] - dmax.duties[j]) == doctest::Approx(svm.duties[i] - svm.duties[j]).epsilon(1e-5f));
@@ -292,7 +322,7 @@ TEST_SUITE("Transforms & Modulation") {
             if (lo) {
                 ++low_clamps;
             }
-            CHECK_FALSE(d.is_clipped);
+            CHECK_FALSE(d.clipped);
         }
         // Both polarities appear over a full fundamental (60° windows).
         CHECK(high_clamps > 0);
@@ -313,7 +343,7 @@ TEST_SUITE("Transforms & Modulation") {
                 const float            mn = std::min({d.duties[0], d.duties[1], d.duties[2]});
                 const bool             rail = (std::abs(mx - 1.0f) < 1e-4f) || (std::abs(mn - 0.0f) < 1e-4f);
                 CHECK(rail);
-                CHECK_FALSE(d.is_clipped);
+                CHECK_FALSE(d.clipped);
             }
         }
     }
@@ -331,18 +361,18 @@ TEST_SUITE("Transforms & Modulation") {
 
     TEST_CASE("modulation_index and linear/six-step voltage helpers") {
         const float Vdc = 100.0f;
-        CHECK(linear_modulation_voltage(Vdc) == doctest::Approx(Vdc / std::numbers::sqrt3_v<float>).epsilon(1e-6f));
+        CHECK(linear_voltage_limit(Vdc, PwmScheme::Svpwm) == doctest::Approx(Vdc / std::numbers::sqrt3_v<float>).epsilon(1e-6f));
         CHECK(six_step_fundamental_voltage(Vdc) == doctest::Approx(2.0f * Vdc / std::numbers::pi_v<float>).epsilon(1e-6f));
 
-        const float            Vlin = linear_modulation_voltage(Vdc);
+        const float            Vlin = linear_voltage_limit(Vdc, PwmScheme::Svpwm);
         const AlphaBeta<float> v_lin = {.alpha = Vlin, .beta = 0.0f};
         CHECK(modulation_index(v_lin, Vdc) == doctest::Approx(1.0f).epsilon(1e-5f));
         CHECK(modulation_index({.alpha = 0.0f, .beta = 0.0f}, Vdc) == doctest::Approx(0.0f));
         CHECK(modulation_index(v_lin, 0.0f) == doctest::Approx(0.0f));
 
         // Inside circle: not clipped; well outside: clipped.
-        CHECK_FALSE(svm_duty_cycles<float>({.alpha = 0.5f * Vlin, .beta = 0.0f}, Vdc).is_clipped);
-        CHECK(svm_duty_cycles<float>({.alpha = 1.2f * Vlin, .beta = 0.0f}, Vdc).is_clipped);
+        CHECK_FALSE(modulation_duty_cycles<float>({.alpha = 0.5f * Vlin, .beta = 0.0f}, Vdc).clipped);
+        CHECK(modulation_duty_cycles<float>({.alpha = 1.2f * Vlin, .beta = 0.0f}, Vdc).clipped);
     }
 
     TEST_CASE("six_step_duty_cycles: 180° square per phase, 120° apart") {
@@ -352,7 +382,7 @@ TEST_SUITE("Transforms & Modulation") {
             CHECK(d.duties[0] == doctest::Approx(1.0f));
             CHECK(d.duties[1] == doctest::Approx(0.0f));
             CHECK(d.duties[2] == doctest::Approx(0.0f));
-            CHECK(d.is_clipped);
+            CHECK(d.clipped);
         }
         // θ = 60° → A: cos(60)>0, B: cos(-60)>0, C: cos(180)<0 → {1,1,0}
         {
@@ -367,15 +397,15 @@ TEST_SUITE("Transforms & Modulation") {
         {
             const auto d = six_step_duty_cycles<float>({.alpha = 0.0f, .beta = 0.0f});
             CHECK(d.duties[0] == doctest::Approx(0.5f));
-            CHECK(d.is_clipped);
+            CHECK(d.clipped);
         }
     }
 
-    TEST_CASE("Modulator wrapper forwards scheme") {
-        Modulator<float>       mod{.scheme = PwmScheme::Thipwm};
+    TEST_CASE("ThreePhaseVsi forwards its scheme") {
+        ThreePhaseVsi<float>   mod{.scheme = PwmScheme::Thipwm};
         const float            Vdc = 50.0f;
         const AlphaBeta<float> v = {.alpha = 10.0f, .beta = -5.0f};
-        const auto             a = mod.duties(v, Vdc);
+        const auto             a = mod.modulate(v, {.v_dc = Vdc});
         const auto             b = modulation_duty_cycles<float>(v, Vdc, PwmScheme::Thipwm);
         for (size_t i = 0; i < 3; ++i) {
             CHECK(a.duties[i] == doctest::Approx(b.duties[i]));
@@ -385,7 +415,7 @@ TEST_SUITE("Transforms & Modulation") {
     TEST_CASE("constexpr modulation maps are compile-time evaluable") {
         constexpr AlphaBeta<double> v{.alpha = 10.0, .beta = 0.0};
         constexpr double            Vdc = 48.0;
-        constexpr auto              svm = svm_duty_cycles(v, Vdc);
+        constexpr auto              svm = modulation_duty_cycles(v, Vdc);
         constexpr auto              thi = modulation_duty_cycles(v, Vdc, PwmScheme::Thipwm);
         constexpr auto              dp1 = modulation_duty_cycles(v, Vdc, PwmScheme::Dpwm1);
         constexpr auto              mi = modulation_index(v, Vdc);
@@ -563,28 +593,169 @@ TEST_SUITE("Transforms & Modulation") {
         CHECK(one.beta == doctest::Approx(0.0f));
     }
 
-    TEST_CASE("Modulator default SVPWM matches svm_duty_cycles; Spwm differs") {
-        using damp::motor::Modulator;
-        using damp::motor::PwmScheme;
-        using damp::motor::svm_duty_cycles;
-
+    TEST_CASE("ThreePhaseVsi default SVPWM matches modulation_duty_cycles; Spwm differs") {
         const AlphaBeta<float> Vab{10.0f, 5.0f};
         const float            Vdc = 48.0f;
 
-        Modulator<float> mod{}; // default Svpwm
-        const auto       out_sv = mod.duties(Vab, Vdc);
-        const auto       ref = svm_duty_cycles(Vab, Vdc);
-        for (std::size_t i = 0; i < 3; ++i) {
+        ThreePhaseVsi<float> mod{}; // default Svpwm
+        const auto           out_sv = mod.modulate(Vab, {.v_dc = Vdc});
+        const auto           ref = modulation_duty_cycles(Vab, Vdc);
+        for (size_t i = 0; i < 3; ++i) {
             CHECK(out_sv.duties[i] == doctest::Approx(ref.duties[i]));
             CHECK(out_sv.duties[i] >= 0.0f);
             CHECK(out_sv.duties[i] <= 1.0f);
         }
 
         mod.scheme = PwmScheme::Spwm;
-        const auto out_sp = mod.duties(Vab, Vdc);
+        const auto out_sp = mod.modulate(Vab, {.v_dc = Vdc});
         const bool differ = (out_sv.duties[0] != out_sp.duties[0]) || (out_sv.duties[1] != out_sp.duties[1])
                          || (out_sv.duties[2] != out_sp.duties[2]);
         CHECK(differ);
     }
 
+    TEST_CASE("ThreePhaseVsi budget follows the scheme's linear limit") {
+        const float          Vdc = 48.0f;
+        ThreePhaseVsi<float> vsi{.max_modulation = 0.9f};
+        CHECK(vsi.vmax(Vdc) == doctest::Approx(0.9f * Vdc / std::sqrt(3.0f)));
+        vsi.scheme = PwmScheme::Spwm;
+        CHECK(vsi.vmax(Vdc) == doctest::Approx(0.9f * Vdc * 0.5f));
+        for (const PwmScheme sch : {PwmScheme::Thipwm, PwmScheme::Dpwm1, PwmScheme::DpwmMax}) {
+            vsi.scheme = sch;
+            CHECK(vsi.vmax(Vdc) == doctest::Approx(0.9f * Vdc / std::sqrt(3.0f)));
+        }
+
+        // A command at the SPWM budget is linear (no clip); just past it clips.
+        vsi = ThreePhaseVsi<float>{.scheme = PwmScheme::Spwm};
+        CHECK_FALSE(vsi.modulate({.alpha = 0.999f * vsi.vmax(Vdc), .beta = 0.0f}, {.v_dc = Vdc}).clipped);
+        CHECK(vsi.modulate({.alpha = 1.05f * vsi.vmax(Vdc), .beta = 0.0f}, {.v_dc = Vdc}).clipped);
+    }
+
+    TEST_CASE("THIPWM stays linear up to the SVPWM limit Vdc/sqrt(3)") {
+        const double Vdc = 100.0;
+        const double Vpk = 0.57 * Vdc; // > Vdc/2 (SPWM limit), < Vdc/√3
+        for (int deg = 0; deg < 360; ++deg) {
+            const double            th = deg * std::numbers::pi / 180.0;
+            const AlphaBeta<double> v = {.alpha = Vpk * std::cos(th), .beta = Vpk * std::sin(th)};
+            CHECK_FALSE(modulation_duty_cycles<double>(v, Vdc, PwmScheme::Thipwm).clipped);
+        }
+    }
+
+    TEST_CASE("DPWM3 clamps each phase in two 30-degree windows off its peak; DPWM0 leads, DPWM2 lags") {
+        const double Vdc = 100.0;
+        const double Vpk = 40.0;
+        int          high_deg = 0;
+        for (int deg = -180; deg < 180; ++deg) {
+            const double            th = (deg + 0.5) * std::numbers::pi / 180.0;
+            const AlphaBeta<double> v = {.alpha = Vpk * std::cos(th), .beta = Vpk * std::sin(th)};
+            const auto              d = modulation_duty_cycles<double>(v, Vdc, PwmScheme::Dpwm3);
+            const bool              a_high = d.duties[0] > 1.0 - 1e-12;
+            const bool              expected = (deg >= 30 && deg < 60) || (deg >= -60 && deg < -30);
+            CHECK(a_high == expected);
+            high_deg += a_high ? 1 : 0;
+        }
+        CHECK(high_deg == 60);
+
+        auto a_high_at = [&](PwmScheme s, double deg) {
+            const double            th = deg * std::numbers::pi / 180.0;
+            const AlphaBeta<double> v = {.alpha = Vpk * std::cos(th), .beta = Vpk * std::sin(th)};
+            return modulation_duty_cycles<double>(v, Vdc, s).duties[0] > 1.0 - 1e-12;
+        };
+        CHECK(a_high_at(PwmScheme::Dpwm0, -30.0)); // window [-60, 0]: before the peak
+        CHECK_FALSE(a_high_at(PwmScheme::Dpwm0, 30.0));
+        CHECK(a_high_at(PwmScheme::Dpwm2, 30.0)); // window [0, 60]: after the peak
+        CHECK_FALSE(a_high_at(PwmScheme::Dpwm2, -30.0));
+    }
+
+    TEST_CASE("DPWM3 matches Hava 1999 intermediate-magnitude rule") {
+        const double Vdc = 100.0;
+        for (double m : {0.2, 0.6, 0.95}) {
+            for (int k = 0; k < 360; ++k) {
+                const double th = (2.0 * kPi * (k + 0.37)) / 360.0;
+                const auto   v_ab = polar(m * Vdc / std::sqrt(3.0), th);
+                const auto   v = inverse_clarke_transform(v_ab);
+                const double v0 = modulation_zero_sequence(v, v_ab, Vdc, PwmScheme::Dpwm3);
+                CHECK(v0 == doctest::Approx(hava_dpwm3_v0(v, Vdc)).epsilon(1e-12));
+            }
+        }
+    }
+
+    TEST_CASE("DPWM0 windows lead DPWM1 by 30°, DPWM2 lag (Hava GDPWM ψ = 0, π/3)") {
+        const double Vdc = 100.0;
+        const double mag = 0.8 * Vdc / std::sqrt(3.0);
+        for (int deg = -57; deg <= 57; deg += 3) {
+            if (deg == 0 || deg == -30 || deg == 30) {
+                continue;
+            }
+            const double th = deg * kPi / 180.0;
+            const auto   d0 = modulation_duty_cycles(polar(mag, th), Vdc, PwmScheme::Dpwm0);
+            const auto   d1 = modulation_duty_cycles(polar(mag, th), Vdc, PwmScheme::Dpwm1);
+            const auto   d2 = modulation_duty_cycles(polar(mag, th), Vdc, PwmScheme::Dpwm2);
+            CHECK((d0.duties[0] == 1.0) == (deg < 0));
+            CHECK((d1.duties[0] == 1.0) == (deg > -30 && deg < 30));
+            CHECK((d2.duties[0] == 1.0) == (deg > 0));
+        }
+    }
+
+    TEST_CASE("DPWM0/2 zero sequence depends only on the phase voltages") {
+        const double Vdc = 100.0;
+        const auto   v_ab = polar(30.0, 1.9); // θ ≈ 109°: DPWM2 clamps low there
+        const auto   v = inverse_clarke_transform(v_ab);
+        for (const auto s : {PwmScheme::Dpwm0, PwmScheme::Dpwm2}) {
+            const double v0_full = modulation_zero_sequence(v, v_ab, Vdc, s);
+            const double v0_no_ab = modulation_zero_sequence(v, AlphaBeta<double>{}, Vdc, s);
+            CHECK(v0_full == doctest::Approx(v0_no_ab));
+        }
+    }
+
+    TEST_CASE("clip flag stays false through the linear range for every scheme (float)") {
+        const PwmScheme schemes[] = {
+            PwmScheme::Spwm,
+            PwmScheme::Svpwm,
+            PwmScheme::Thipwm,
+            PwmScheme::DpwmMax,
+            PwmScheme::DpwmMin,
+            PwmScheme::Dpwm0,
+            PwmScheme::Dpwm1,
+            PwmScheme::Dpwm2,
+            PwmScheme::Dpwm3,
+        };
+        int false_clips = 0;
+        for (const float Vdc : {12.0f, 48.3f, 400.0f, 731.7f}) {
+            for (const auto s : schemes) {
+                const float lim = linear_voltage_limit(Vdc, s);
+                for (int k = 0; k < 720; ++k) {
+                    const float th = (2.0f * std::numbers::pi_v<float> * static_cast<float>(k)) / 720.0f;
+                    for (const float m : {0.13f, 0.5f, 0.77f, 0.999f}) {
+                        const AlphaBeta<float> v{.alpha = m * lim * std::cos(th), .beta = m * lim * std::sin(th)};
+                        if (modulation_duty_cycles(v, Vdc, s).clipped) {
+                            ++false_clips;
+                        }
+                    }
+                }
+            }
+        }
+        CHECK(false_clips == 0);
+    }
+
+    TEST_CASE("clip flag still trips just outside the hexagon") {
+        const float            Vdc = 48.0f;
+        const float            lim = 1.001f * linear_voltage_limit(Vdc, PwmScheme::Svpwm);
+        const float            th = std::numbers::pi_v<float> / 6.0f;
+        const AlphaBeta<float> v{.alpha = lim * std::cos(th), .beta = lim * std::sin(th)};
+        CHECK(modulation_duty_cycles<float>(v, Vdc).clipped);
+        CHECK(modulation_duty_cycles<float>(v, Vdc, PwmScheme::Dpwm1).clipped);
+        CHECK(modulation_duty_cycles<float>(v, Vdc, PwmScheme::Dpwm3).clipped);
+    }
+
+    TEST_CASE("duties_from_phase_voltages puts a duty within rounding of a rail on the rail") {
+        const double ulp = 2.220446049250313e-16;
+        const auto   r = duties_from_phase_voltages<double>(ColVec<3, double>{0.5, -0.5 + (2.0 * ulp), 0.0}, -ulp, 1.0);
+        CHECK(r.duties[0] == 1.0);
+        CHECK(r.duties[1] == 0.0);
+        CHECK(r.duties[2] == doctest::Approx(0.5));
+        CHECK_FALSE(r.clipped);
+        const auto n = duties_from_phase_voltages<double>(ColVec<3, double>{0.1, 0.0, -0.1}, test::runtime_nan(), 1.0); // NOLINT
+        CHECK(n.clipped);
+        CHECK(n.duties[0] == 0.5);
+    }
 } // TEST_SUITE

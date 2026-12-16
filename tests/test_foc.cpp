@@ -27,7 +27,7 @@ namespace {
 template<typename T>
 damp::motor::FOController<T> tuned_foc(damp::DirectQuadrature<T> Ldq, T R, T lambda, T omega, T Ts, T b = T{1}) {
     const damp::design::SetpointWeights<T> w{.b = b};
-    return {Ldq, R, lambda, damp::motor::current_loop_pi(Ldq.d, R, omega, Ts, w), damp::motor::current_loop_pi(Ldq.q, R, omega, Ts, w)};
+    return {Ldq, R, lambda, damp::design::current_loop_pi(Ldq.d, R, omega, Ts, w), damp::design::current_loop_pi(Ldq.q, R, omega, Ts, w)};
 }
 
 } // namespace
@@ -43,8 +43,8 @@ TEST_SUITE("FOC Controller") {
 
         for (const T omega : {T(2) * std::numbers::pi_v<T> * T(1000), T(10)}) { // above R/Ld = 2500 rad/s, and below it
             INFO("omega = ", omega);
-            const auto d = damp::motor::current_loop_pi(Ld, R, omega, Ts_);
-            const auto q = damp::motor::current_loop_pi(Lq, R, omega, Ts_);
+            const auto d = damp::design::current_loop_pi(Ld, R, omega, Ts_);
+            const auto q = damp::design::current_loop_pi(Lq, R, omega, Ts_);
             REQUIRE(d.success);
             REQUIRE(q.success);
             CHECK(d.Ts == Ts_);
@@ -62,24 +62,24 @@ TEST_SUITE("FOC Controller") {
         // The same design as design::pid of the gains spelled out.
         const T    omega = T(6000);
         const auto spelled = damp::design::pid(damp::design::Parallel<T>{.Kp = omega * Ld, .Ki = omega * R}, Ts_);
-        const auto d = damp::motor::current_loop_pi(Ld, R, omega, Ts_);
+        const auto d = damp::design::current_loop_pi(Ld, R, omega, Ts_);
         CHECK(d.gains.Kp == spelled.gains.Kp);
         CHECK(d.gains.Ki == spelled.gains.Ki);
 
         // Its options are design::pid's: an I-P keeps the gains and moves b.
-        const auto ip = damp::motor::current_loop_pi(Ld, R, omega, Ts_, damp::design::SetpointWeights<T>{.b = T(0)});
+        const auto ip = damp::design::current_loop_pi(Ld, R, omega, Ts_, damp::design::SetpointWeights<T>{.b = T(0)});
         CHECK(ip.gains.b == T(0));
         CHECK(ip.gains.Kp == d.gains.Kp);
         CHECK(ip.gains.Ki == d.gains.Ki);
 
         // A pure inductance: Ki = 0, the loop ω/s.
-        const auto bare = damp::motor::current_loop_pi(Ld, T(0), omega, Ts_);
+        const auto bare = damp::design::current_loop_pi(Ld, T(0), omega, Ts_);
         REQUIRE(bare.success);
         CHECK(bare.gains.Ki == T(0));
 
         // Refused as design::pid refuses: a gain that is not finite, a Ts that is not a period.
-        CHECK(damp::motor::current_loop_pi(damp::test::runtime_nan<T>(), R, omega, Ts_).status == damp::design::DesignStatus::invalid_parameter);
-        CHECK(damp::motor::current_loop_pi(Ld, R, omega, T(0)).status == damp::design::DesignStatus::invalid_sample_time);
+        CHECK(damp::design::current_loop_pi(damp::test::runtime_nan<T>(), R, omega, Ts_).status == damp::design::DesignStatus::invalid_parameter);
+        CHECK(damp::design::current_loop_pi(Ld, R, omega, T(0)).status == damp::design::DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("FOController takes each axis's design, and set_gains retunes both or neither") {
@@ -88,14 +88,14 @@ TEST_SUITE("FOC Controller") {
         const float R = 0.5f;
         const float omega = 2.0f * std::numbers::pi_v<float> * 1000.0f;
         auto        foc = tuned_foc<float>({.d = Ld, .q = Lq}, R, 0.0f, omega, Ts);
-        const auto  d = damp::motor::current_loop_pi(Ld, R, omega, Ts);
+        const auto  d = damp::design::current_loop_pi(Ld, R, omega, Ts);
         CHECK(foc.d_axis().valid());
         CHECK(foc.d_axis().gains().Kp == d.gains.Kp);
         CHECK(foc.d_axis().sample_time() == Ts);
 
         // A slower loop on re-identified inductances: each PI takes its new gains.
-        const auto d2 = damp::motor::current_loop_pi(1.1f * Ld, R, 0.5f * omega, Ts);
-        const auto q2 = damp::motor::current_loop_pi(1.1f * Lq, R, 0.5f * omega, Ts);
+        const auto d2 = damp::design::current_loop_pi(1.1f * Ld, R, 0.5f * omega, Ts);
+        const auto q2 = damp::design::current_loop_pi(1.1f * Lq, R, 0.5f * omega, Ts);
         CHECK(foc.set_gains(d2, q2));
         CHECK(foc.d_axis().gains().Kp == d2.gains.Kp);
         CHECK(foc.q_axis().gains().Ki == q2.gains.Ki);
@@ -103,7 +103,7 @@ TEST_SUITE("FOC Controller") {
         // A refused design changes neither axis.
         const float Kp_d = foc.d_axis().gains().Kp;
         const float Kp_q = foc.q_axis().gains().Kp;
-        CHECK_FALSE(foc.set_gains(d2, damp::motor::current_loop_pi(Lq, R, damp::test::runtime_nan<float>(), Ts)));
+        CHECK_FALSE(foc.set_gains(d2, damp::design::current_loop_pi(Lq, R, damp::test::runtime_nan<float>(), Ts)));
         CHECK(foc.d_axis().gains().Kp == Kp_d);
         CHECK(foc.q_axis().gains().Kp == Kp_q);
 
