@@ -148,6 +148,7 @@ using etl::remove_const_t;
 using etl::remove_cv_t;
 using etl::remove_cvref_t;
 using etl::remove_pointer_t;
+using etl::same_as;
 using etl::true_type;
 using etl::tuple;
 using etl::type_identity_t;
@@ -156,6 +157,10 @@ using etl::type_identity_t;
 [[nodiscard]] constexpr bool is_constant_evaluated() noexcept {
     return __builtin_is_constant_evaluated();
 }
+
+/** @brief Whether @p T is a class with no members to store; ETL has no such trait. */
+template<typename T>
+inline constexpr bool is_empty_v = __is_empty(T);
 
 /** @brief Reinterpret the bits of @p from as To, usable in constant evaluation (etl::bit_cast is not, without the STL). */
 template<typename To, typename From>
@@ -293,6 +298,7 @@ using std::is_base_of_v;
 using std::is_const_v;
 using std::is_constant_evaluated;
 using std::is_constructible_v;
+using std::is_empty_v;
 using std::is_floating_point_v;
 using std::is_integral_v;
 using std::is_same_v;
@@ -312,6 +318,7 @@ using std::remove_const_t;
 using std::remove_cv_t;
 using std::remove_cvref_t;
 using std::remove_pointer_t;
+using std::same_as;
 using std::swap;
 using std::true_type;
 using std::tuple;

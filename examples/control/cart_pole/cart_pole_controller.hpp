@@ -84,7 +84,7 @@ inline constexpr auto encoder_noise = diag(cart_lsb * cart_lsb / 12.0, pole_lsb*
 
 /**
  * @brief The LQG on the linearized plant: a Kalman filter on the two encoders estimates the four
- *        states, and K on that estimate holds the cart at the position r with the pole upright
+ *        states, and K on that estimate holds the cart at the position y_ref with the pole upright
  *
  * Continuous plant + Ts: ZOH dynamics, the Van Loan cost and process noise, then the two DAREs
  * at compile time. The force is clamped to ±force_max, and the filter runs on the clamped force.

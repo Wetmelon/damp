@@ -31,6 +31,7 @@ namespace damp {
  *   - DAMP_MATH_BACKEND_DAMP          → damp_backend.hpp (fast float math/trig.hpp)
  *   - DAMP_MATH_BACKEND_FREESTANDING → series_backend.hpp (constexpr series, no \<cmath\>)
  *   - DAMP_MATH_BACKEND_HEADER "h"   → include "h", which defines MathBackend\<T\>
+ *     ("damp/math/c29_backend.hpp" is Damp's own, for TI's C29)
  *
  * Backend authors: inherit from StdMathFallback\<T\> (std_fallback.hpp) and
  * override only the functions your platform library provides; the rest fall

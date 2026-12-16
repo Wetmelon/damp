@@ -11,6 +11,7 @@
 #include <cmath>
 #include <type_traits>
 
+#include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
@@ -227,6 +228,57 @@ TEST_SUITE("Trim") {
         CHECK(design::linearize(f, h, met.operating_point).at_rest()); // ẋ = u − x rests exactly: the tolerance was the output's
     }
 
+    TEST_CASE("an output held within a RestTolerance narrower than its stair, on the stair's edge: ẋ finished (#442)") {
+        //! ẋ = u − x and y = (c + x) − c, read in stairs of q. Minimizing |y − target| leaves x exactly
+        //! on the edge between two stairs, where an ulp of x the wrong way moves y by a whole stair,
+        //! past the tolerance. The step that finishes ẋ moves u alone.
+        for (int e = 10; e <= 18; ++e) {
+            for (const double target : {0.003, 0.01, 0.3, 1.7, 100.3}) {
+                for (const double step : {1e-2, 3e-2, 1e-1}) {
+                    CAPTURE(e);
+                    CAPTURE(target);
+                    CAPTURE(step);
+                    const double c = std::ldexp(1.0, 52 - e); // a stair is 2^−e, the spacing of doubles at c
+                    const auto   f = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u(0) - x(0)}; };
+                    const auto   h = [c](const ColVec<1>& x, const ColVec<1>& /*u*/) {
+                        volatile double sum = c + x(0);
+                        volatile double net = sum - c;
+                        return ColVec{double{net}};
+                    };
+                    const auto met = design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {target}}, design::JacobianStep<double>{step}, design::RestTolerance{.drift = {}, .output = {1e-5}});
+                    if (damp::abs(met.operating_point.y(0) - target) <= 1e-5) { // a stair lies within the tolerance
+                        CHECK(met.success);
+                        CHECK(damp::abs(met.operating_point.u(0) - met.operating_point.x(0)) <= 1e-13 * (1.0 + target));
+                    } else {
+                        CHECK(met.status == DesignStatus::not_converged);
+                    }
+                }
+            }
+        }
+    }
+
+    TEST_CASE("an output held just past the edge of its stair: the steps that only creep do not spend the trim") {
+        //! ẋ = (v + u/10, u − sin p − v/2) and an output in stairs of q, its target a thousandth of a stair
+        //! off one. The output's residual kept each step helping a little, and one trim in ten ran out of them.
+        const auto f = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec<2>{x(1) + (0.1 * u(0)), u(0) - damp::sin(x(0)) - (0.5 * x(1))}; };
+        for (const double q : {0.0625, 0.03125, 0.015625}) {
+            const auto h = [q](const ColVec<2>& x, const ColVec<1>& /*u*/) { return ColVec<1>{q * damp::floor(((x(0) + (0.3 * x(0) * x(0) * x(0))) / q) + 0.5)}; };
+            for (int stair = -40; stair <= 40; ++stair) {
+                CAPTURE(q);
+                CAPTURE(stair);
+                const double target = (static_cast<double>(stair) + 0.001) * q;
+                const auto   met = design::trim(
+                    f, h, design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}, .y = {target}}, design::JacobianStep<double>{0.05},
+                    design::RestTolerance{.drift = {}, .output = {0.45 * q}}
+                );
+                REQUIRE(met.success);
+                CHECK(damp::abs(met.operating_point.y(0) - target) <= 0.45 * q);
+                const auto drift = f(met.operating_point.x, met.operating_point.u);
+                CHECK(damp::max(damp::abs(drift(0)), damp::abs(drift(1))) <= 1e-13);
+            }
+        }
+    }
+
     TEST_CASE_TEMPLATE("an output within its RestTolerance when a step below rounding stalls the search: held, and ẋ finished (#399)", T, float, double) {
         //! The same model on a staircase of 2⁻¹³ with the target 0.003. In double every step is taken,
         //! each smaller than the last, until one is below rounding with u − x still at 9e-7: the hold
@@ -246,10 +298,21 @@ TEST_SUITE("Trim") {
         CHECK(design::linearize(f, h, met.operating_point).at_rest());
     }
 
-    TEST_CASE("an index past its field or listed twice is refused with bad_weights") {
+    TEST_CASE_TEMPLATE("a held output whose Jacobian row is zero freezes no unknown (#494)", T, float, double) {
+        //! ẋ = x³ + x − 1 reads x alone, and the output is u in stairs of 1/16, flat to the differences:
+        //! its residual swamps the merit, and the hold that then finishes ẋ must leave x free
+        const auto f = [](const ColVec<1, T>& x, const ColVec<1, T>& /*u*/) { return ColVec{T{(x(0) * x(0) * x(0)) + x(0) - T{1}}}; };
+        const auto stair = [](T v) { return damp::floor(v * T{16}) / T{16}; };
+        const auto h = [stair](const ColVec<1, T>& /*x*/, const ColVec<1, T>& u) { return ColVec{T{stair(u(0))}}; };
+        const auto flat = design::trim(f, h, design::OperatingPoint{.x = {T{0.5}}, .u = {static_cast<T>(0.53)}, .y = {static_cast<T>(0.51)}}, design::JacobianStep<T>{static_cast<T>(1e-3)}, design::RestTolerance{.drift = {}, .output = {static_cast<T>(0.05)}});
+        CHECK(flat.success);
+        CHECK(damp::abs(f(flat.operating_point.x, flat.operating_point.u)(0)) <= T{8} * damp::eps<T>());
+    }
+
+    TEST_CASE("an index past its field or listed twice is refused: bad_weights, or bad_output_lists for a TrackedOutputs") {
         CHECK(design::trim(pendulum<double>, design::FixedStates{2}).status == DesignStatus::bad_weights);
         CHECK(design::trim(pendulum<double>, design::FixedInputs{1}).status == DesignStatus::bad_weights);
-        CHECK(design::trim(heater, sensor, design::TrackedOutputs{1}).status == DesignStatus::bad_weights);
+        CHECK(design::trim(heater, sensor, design::TrackedOutputs{1}).status == DesignStatus::bad_output_lists);
         const auto two_inputs = [](const ColVec<2, double>& x, const ColVec<2, double>& u) { return ColVec{x(1) + u(0), -x(0) + u(1)}; };
         CHECK(design::trim(two_inputs, design::FixedStates{0, 1}).success);
         CHECK(design::trim(two_inputs, design::FixedStates{0, 0}).status == DesignStatus::bad_weights);

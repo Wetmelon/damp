@@ -18,7 +18,8 @@
 #               headers at all (-nostdinc++, ETL_NO_STL): a constexpr design and its tick. An
 #               unguarded hosted #include anywhere in the core fails it.
 # runtime-includes: each runtime header below, preprocessed alone, reaches none of the design-time
-#               headers below (the eigensolvers, the SVD, the matrix functions, discretization).
+#               headers below (the eigensolvers, the SVD, the matrix functions, discretization, the
+#               one-shot QP solves).
 set -e
 
 mode=$1
@@ -135,9 +136,11 @@ nostd)
     ;;
 
 runtime-includes)
-    # The runtime headers, and the design-time headers none of them may reach (#443).
-    runtime='damp/controllers/law.hpp'
-    design_only='damp/matrix/eigen.hpp damp/matrix/svd.hpp damp/matrix/functions.hpp damp/matrix/generalized_eigen.hpp damp/systems/discretization.hpp'
+    # The runtime headers, and the design-time headers none of them may reach (#443, #444).
+    # The LQ and MPC cores may reach svd.hpp: an LQ law's set_gains(K) runs integrator_maps, which
+    # takes an SVD at run time, and it is in the types header both cores include.
+    runtime='damp/controllers/law.hpp damp/controllers/detail/steady_state_target.hpp damp/estimation/fixed_gain_observer.hpp damp/estimation/ekf.hpp damp/estimation/ukf.hpp damp/filters/biquad.hpp damp/filters/first_order_section.hpp damp/filters/lowpass.hpp damp/filters/fir.hpp damp/controllers/detail/state_feedback_core.hpp damp/controllers/qp_solvers.hpp damp/controllers/detail/mpc_core.hpp'
+    design_only='damp/matrix/eigen.hpp damp/matrix/functions.hpp damp/matrix/generalized_eigen.hpp damp/systems/discretization.hpp damp/design/qp.hpp'
 
     failed=0
     for h in $runtime; do
@@ -149,7 +152,11 @@ runtime-includes)
             failed=1
             continue
         fi
-        for d in $design_only; do
+        case "$h" in
+        */state_feedback_core.hpp | */mpc_core.hpp) forbidden=$design_only ;;
+        *) forbidden="$design_only damp/matrix/svd.hpp" ;;
+        esac
+        for d in $forbidden; do
             path=$(tr '\\' '/' <"${probe}.log" | awk -v want="inc/$d" '
                 /^\.+ / {
                     n = index($0, " ") - 1
@@ -174,7 +181,7 @@ runtime-includes)
     if [ "$failed" -ne 0 ]; then
         exit 1
     fi
-    echo "runtime-includes-check OK: $runtime: no eigensolver, SVD, matrix function or discretization"
+    echo "runtime-includes-check OK: $runtime: no eigensolver, matrix function or discretization, and no SVD but in the LQ and MPC cores"
     echo ok >"$OUT"
     ;;
 

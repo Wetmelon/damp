@@ -42,6 +42,16 @@ struct SeriesMathBackend {
         return {sc.sin, sc.cos};
     }
 
+    static constexpr damp::pair<T, T> sincos_turns(T t) {
+        const auto sc = detail::sincos_turns(t);
+        return {sc.sin, sc.cos};
+    }
+
+    static constexpr damp::pair<T, T> sincos_phase(uint32_t count) {
+        const auto sc = detail::sincos_phase<T>(count);
+        return {sc.sin, sc.cos};
+    }
+
     static constexpr T sqrt(T x) { return detail::sqrt(x); }
     static constexpr T abs(T x) { return detail::abs(x); }
     static constexpr T cbrt(T x) { return detail::cbrt(x); }

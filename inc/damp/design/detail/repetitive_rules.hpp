@@ -12,6 +12,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/binomial.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::design::detail {
@@ -33,22 +34,13 @@ template<typename T>
     return static_cast<size_t>(ratio + static_cast<T>(0.5)); // round to nearest
 }
 
-/** @brief Binomial coefficient C(n, k) (small n; double is exact in range). */
-[[nodiscard]] constexpr double binomial(size_t n, size_t k) {
-    double c = 1.0;
-    for (size_t i = 0; i < k; ++i) {
-        c = c * static_cast<double>(n - i) / static_cast<double>(i + 1);
-    }
-    return c;
-}
-
 /** @brief Tap @p i of the unity-DC-gain binomial filter of half-width `M`: C(2M, M + i)/4^M (i = 0 the center). */
 [[nodiscard]] constexpr double binomial_tap(size_t M, size_t i) {
     double norm = 1.0; // Σ row of C(2M,·) = 2^{2M} = 4^M
     for (size_t j = 0; j < 2 * M; ++j) {
         norm *= 2.0;
     }
-    return binomial(2 * M, M + i) / norm;
+    return binomial<double>(2 * M, M + i) / norm;
 }
 
 } // namespace damp::design::detail

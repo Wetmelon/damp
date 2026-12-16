@@ -35,15 +35,18 @@
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/estimation/mhe.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
 namespace {
@@ -75,6 +78,11 @@ inline constexpr auto                  kLqgDistBare = design::state_feedback(kCa
 inline constexpr auto                  kLqgDistLoad = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
 inline constexpr auto                  kMpcDistBare = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
 inline constexpr auto                  kMpcDistLoad = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
+inline constexpr auto                  kMpcBare = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, design::TrackedOutputs{});
+inline constexpr auto                  kMpcBox = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, design::TrackedOutputs{}, kBox);
+inline constexpr auto                  kMpcSoft = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, design::TrackedOutputs{}, kBox, design::StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
+inline constexpr auto                  kMheBare = design::mhe<4>(kCart, 0.1, kNoise, design::InputDisturbance{.walk = 1.0});
+inline constexpr auto                  kMheLoad = design::mhe<4>(kCart, 0.1, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
 inline constexpr auto                  kEscBand = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0}, 1e-3, design::OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
 inline constexpr auto                  kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto                  kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
@@ -94,7 +102,7 @@ void refuses_left_out(L& law) {
     auto boxed = lim;
     boxed.actuator = {.lower = T{-1}, .upper = T{1}};
     CHECK_FALSE(law.set_limits(boxed));
-    if constexpr (requires { lim.actuator_rate; }) {
+    if constexpr (requires { lim.actuator_rate = {.lower = T{-5}, .upper = T{5}}; }) {
         auto moved = lim;
         moved.actuator_rate = {.lower = T{-5}, .upper = T{5}};
         CHECK_FALSE(law.set_limits(moved));
@@ -297,6 +305,78 @@ TEST_SUITE("Pay for what you use") {
         CHECK(mpc_dense.set_limits(mlim));
         typename Law<kMpcDistLoad, T>::Tunable mpc_load;
         CHECK(mpc_load.limits().disturbance.upper(0) == static_cast<T>(0.5));
+    }
+
+    TEST_CASE_TEMPLATE("an MPC's ActuatorLimits are structure on its Law, and the soft rows' slack on every spelling", T, float, double) {
+        using Bare = Law<kMpcBare, T>;
+        using Box = Law<kMpcBox, T>;
+        static_assert(Bare::NI1 == 0 && Bare::NZ1 == 3);                             // no rows, and no slack: the QP is its unconstrained minimum
+        static_assert(Box::NI1 == 3 && Box::NZ1 == 3 && Law<kMpcSoft, T>::NZ1 == 4); // u's rows; a StateLimits brings the slack
+        static_assert(sizeof(Bare) < sizeof(Box) && sizeof(Box) < sizeof(Law<kMpcSoft, T>));
+        static_assert(sizeof(typename Bare::Dense) == sizeof(typename Box::Dense) && std::is_same_v<typename Bare::Dense, typename Box::Dense>); // the dense runtime holds u's rows, for set_limits
+        static_assert(Law<kMpcDistBare, T>::NI1 == 0 && Law<kMpcDistBare, T>::Tunable::NI1 == 0 && Law<kMpcDistBare, T>::Dense::NI1 == 3);
+        static_assert(!requires(Bare& l) { l.qp_solver(); } && requires(Box& l) { l.qp_solver(); }); // no QP to solve: the first move is a gain on its gradient
+        Bare law;
+        refuses_left_out(law);
+        typename Law<kMpcDistBare, T>::Tunable filtered;
+        refuses_left_out(filtered);
+        typename Bare::Dense dense{kMpcBare.template as<T>()};
+        dense_takes(dense);
+
+        //! With no limit to meet the Law is the ::Dense, through a reset, a feedforward and a clamp downstream.
+        ColVec<2, T> x{};
+        for (int k = 0; k < 60; ++k) {
+            const T r = (k < 30) ? T{1} : T{-0.5};
+            const T u = (k % 7 == 3) ? law.step(r, x, static_cast<T>(0.1), x) : law.step(r, x);
+            const T v = (k % 7 == 3) ? dense.step(r, x, static_cast<T>(0.1), x) : dense.step(r, x);
+            CHECK(within_ulps(u, v, T{256}, T{20}));
+            CHECK(law.last_qp_status() == design::QPStatus::Success);
+            CHECK(law.last_slack() == T{0});
+            CHECK(within_ulps(law.last_cost(), dense.last_cost(), T{1024}, damp::max(T{1}, damp::abs(dense.last_cost()))));
+            const T applied = damp::clamp(u, T{-5}, T{5});
+            law.back_calculate(applied);
+            dense.back_calculate(applied);
+            x = ColVec<2, T>{x(0) + (static_cast<T>(0.01) * x(1)), x(1) + (static_cast<T>(0.01) * applied)};
+            if (k == 45) {
+                law.reset();
+                dense.reset();
+            }
+        }
+
+        //! A state that is not finite moves nothing and says so, and the next tick runs.
+        const T held = law.applied();
+        const T u = law.step(T{1}, ColVec<2, T>{runtime_nan<T>(), T{0}});
+        CHECK(law.last_qp_status() == design::QPStatus::NonFinite);
+        CHECK(u == held);
+        CHECK(law.last_cost() == T{0});
+        CHECK(damp::isfinite(law.step(T{1}, x)));
+        CHECK(law.last_qp_status() == design::QPStatus::Success);
+    }
+
+    TEST_CASE_TEMPLATE("an MHE's DisturbanceLimits are structure on its Law", T, float, double) {
+        using Bare = Law<kMheBare, T>;
+        using Load = Law<kMheLoad, T>;
+        static_assert(Bare::NI == 0 && Load::NI == 5);
+        static_assert(sizeof(Bare) < sizeof(Load) && sizeof(typename Bare::Dense) == sizeof(typename Load::Dense));
+        static_assert(std::is_same_v<typename Bare::Tunable, Bare>);
+        Bare law;
+        Load held;
+        auto lim = law.limits();
+        CHECK(law.set_limits(lim)); // unbounded again: nothing added
+        lim.disturbance = {.lower = T{-1}, .upper = T{1}};
+        CHECK_FALSE(law.set_limits(lim));
+        CHECK(law.limits().disturbance.upper(0) == damp::numeric_limits<T>::max());
+        CHECK(held.limits().disturbance.upper(0) == T{0.5});
+        typename Bare::Dense dense{kMheBare.template as<T>()};
+        //! With no limit to meet the Law is the ::Dense.
+        for (int k = 0; k < 40; ++k) {
+            const ColVec<1, T> y{static_cast<T>(0.001 * k * k)};
+            const ColVec<1, T> u{static_cast<T>(0.1 * (k % 5))};
+            CHECK(within_ulps(law.step(y, u), dense.step(y, u), T{4096}, T{1}));
+            static_cast<void>(held.step(y, u));
+            CHECK(damp::abs(held.disturbance_estimate()(0)) <= T{0.5});
+        }
+        CHECK(dense.set_limits(lim));
     }
 
     TEST_CASE_TEMPLATE("an ESC's OperatingPointLimits and its low-pass are structure", T, float, double) {

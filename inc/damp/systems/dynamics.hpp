@@ -19,7 +19,6 @@
 #include "damp/concepts.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
-#include "damp/simulation/integrator.hpp"
 
 namespace damp {
 namespace detail {
@@ -185,12 +184,21 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename H>
     }
 }
 
-/** @brief x(t + Ts) of ẋ = f(x, u) with u held: one classical RK4 step, four evaluations of f. */
+/**
+ * @brief x(t + Ts) of ẋ = f(x, u) with u held: one classical RK4 step, four evaluations of f
+ *
+ * The step of sim::RK4, written out: a filter's runtime header includes no integrators, whose exact one
+ * needs the matrix exponential.
+ */
 template<size_t NX, size_t NU, typename T, typename F>
     requires Dynamics<F, NX, NU, T>
 [[nodiscard]] constexpr ColVec<NX, T> rk4_step(const F& f, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T Ts) {
-    const auto rhs = [&](T /*t*/, const ColVec<NX, T>& xx) -> ColVec<NX, T> { return f(xx, u); };
-    return sim::RK4<NX, T>{}.evolve(rhs, x, T{0}, Ts).x;
+    const T             half = Ts / T{2};
+    const ColVec<NX, T> k1 = f(x, u);
+    const ColVec<NX, T> k2 = f(ColVec<NX, T>(x + half * k1), u);
+    const ColVec<NX, T> k3 = f(ColVec<NX, T>(x + half * k2), u);
+    const ColVec<NX, T> k4 = f(ColVec<NX, T>(x + Ts * k3), u);
+    return x + (Ts / T{6}) * (k1 + T{2} * k2 + T{2} * k3 + k4);
 }
 
 /**

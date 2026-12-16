@@ -43,6 +43,8 @@ namespace damp {
  * bin frequency to full precision near ω = 0 and ω = π, where 2cos ω does not (in float
  * at f·Ts = 1e-4, 1 − cos ω is about three float spacings below 1).
  *
+ * It is a primitive with no design: its frequency, sample time and block size set it whole.
+ *
  * @see "Introduction to Numerical Analysis" (Stoer & Bulirsch, 2002), §2.3.3 (the algorithms of Goertzel and Reinsch)
  *
  * @tparam T Scalar type (float or double)
@@ -194,7 +196,7 @@ private:
  * K·f0 in one pass, and reports total harmonic distortion and RMS. The headline
  * uses are grid voltage/current THD and motor torque-ripple order analysis. The
  * fundamental @ref rms is leakage-immune on a coherently-sampled block (unlike a
- * boxcar RMS, which sees the harmonics).
+ * boxcar RMS, which sees the harmonics). It is a primitive with no design, as @ref Goertzel is.
  *
  * @tparam K Number of harmonics tracked, including the fundamental (K ≥ 1)
  * @tparam T Scalar type (float or double)

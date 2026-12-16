@@ -16,18 +16,21 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/mpc_types.hpp"
+#include "damp/controllers/qp_solvers.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
-#include "damp/design/qp.hpp"
+#include "damp/design/qp_types.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/kalman_filter.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -78,6 +81,13 @@ struct mpc_estimator_traits<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
 /** @brief No measured state: the estimator holds the state. */
 struct NoMeasuredState {};
 
+/** @brief An MPC's QP without rows: the first move's gain, and the last tick's gradient for last_cost(). */
+template<size_t NU, size_t NZ, typename T>
+struct FreeMove {
+    Matrix<NU, NZ, T> gain{}; ///< Δu per unit gradient
+    ColVec<NZ, T>     f{};    ///< The last gradient
+};
+
 /**
  * @brief Runtime constrained MPC controller (fixed per-tick iteration budget)
  *
@@ -88,26 +98,28 @@ struct NoMeasuredState {};
  * intermediate iterates are dual, not primal, feasible). The held input is 0 after construction and
  * reset(), so the first move is from 0 unless back_calculate recorded another.
  *
- * A solve that does not converge. last_status() is the only report of it: the tick returns a
- * command either way. A MaxIterations or Degenerate iterate is applied when the outputs are soft
- * (the default). It is the active set's minimizer over the limits it had taken in when it
- * stopped: the plan of a QP with the others left out, whose first move the boxes then clamp.
+ * A solve that does not converge. last_qp_status() is the only report of it: the tick returns a
+ * command either way. A MaxIterations, Degenerate or Infeasible iterate is applied when the outputs
+ * are soft (the default). It is the active set's minimizer over the limits it had taken in when it
+ * stopped: the plan of a QP with the others left out, whose first move the boxes then clamp. With
+ * every output and state row soft the QP always has a solution, so there Infeasible is single
+ * precision's, of a row that hardly reaches the slack (design::OutputLimits).
  * Holding the input instead is the worse fallback on a loop that has to move. On a double
  * integrator brought back from outside its soft limits (NP = 30, NC = 10) with a budget of 12
  * iterations where a tick needs up to 17, the applied iterates settle the loop at 1.4 times the
  * converged Σy², and holding leaves the input where the last solved tick put it: the output
  * runs away. If any output or state ECR is 0 or a terminal set is present, the iterate is applied only
- * when it is primal feasible; otherwise the tick holds the last applied input, as Infeasible
- * does. Holding the input does not make the predicted outputs or a terminal set feasible, and
+ * when it is primal feasible; otherwise the tick holds the last applied input.
+ * Holding the input does not make the predicted outputs or a terminal set feasible, and
  * a hard limit the plan rides at full input can read Infeasible in single precision, the
  * rounded state lying past what the input can still reach (2 of 300 ticks braking onto a hard
  * ceiling).
  *
  * The soft-constraint
- * slack actually used is reported by last_slack(). @p r is the reference for the outputs the
+ * slack actually used is reported by last_slack(). @p y_ref is the reference for the outputs the
  * target holds (held, or a Preview): the cost is ‖y − y_r‖²_Qy on every output, y_r the target's
- * output for r when the target holds fewer than all of them, plus move and input-target terms.
- * The input target is the target's input for r at each move, unless set_input_target set one. A
+ * output for y_ref when the target holds fewer than all of them, plus move and input-target terms.
+ * The input target is the target's input for y_ref at each move, unless set_input_target set one. A
  * planned trajectory (x_ref, u_ref) adds to the target, as on the LQ laws: the feedforward forms
  * of control and step (see the file comment).
  *
@@ -135,8 +147,8 @@ struct NoMeasuredState {};
  * @tparam NX        Plant states
  * @tparam NY        Outputs: the QP's weights and predictions, every row of the plant's C
  * @tparam ND        Measured-disturbance inputs (0: none); through a filter, its inputs after u
- * @tparam Solver    QP solver policy: the one MPC takes (MPC law{res} deduces the warm-started
- *                   Goldfarb–Idnani active set sized to the design's QP, detail::mpc_default_solver)
+ * @tparam Solver    QP solver policy, named without a size (WarmStartActiveSetSolver): sized here on
+ *                   the design's QP (detail::TickSolver)
  * @tparam NT_max    Terminal-set rows: the room of the design's InvariantSet<NT_max> (0: none)
  * @tparam Estimator FixedGainObserver, or NoEstimator for the measured state; it holds the
  *                   disturbance when there is one
@@ -144,15 +156,17 @@ struct NoMeasuredState {};
  * @tparam NYC       Outputs with bounds (the design's OutputLimits; 0: none)
  * @tparam NID       Delay states per input of an InputDelay (0: none): the law holds them on a
  *                   measured state, the filter carries them
- * @tparam NH        Outputs the target holds at r, listed by a TrackedOutputs or the disturbance
- *                   model; NY: every output, r the QP's reference on each; 0: a regulator, no r,
+ * @tparam NH        Outputs the target holds at y_ref, listed by a TrackedOutputs or the disturbance
+ *                   model; NY: every output, y_ref the QP's reference on each; 0: a regulator, no y_ref,
  *                   the QP about the steady state under d (x = 0, u = 0 without one), with no
- *                   map of r stored
+ *                   map of y_ref stored
  * @tparam NDU       Inputs with move limits (the design's ActuatorRateLimits: NU; 0: none, no Δu rows)
+ * @tparam NUC       Inputs with limits: NU, or 0 on a `constexpr` design's Law<kRes, T> and
+ *                   ::Tunable without an ActuatorLimits, which hold no u rows and no clamp on u
  * @tparam OP        Whether the design runs about an operating point (false: none, and no storage)
  *
  * About an operating point the QP works in deviations from it, as design::mpc built it, and every
- * boundary is absolute: the measured state, the filter's readings and estimate, r and a Preview,
+ * boundary is absolute: the measured state, the filter's readings and estimate, y_ref and a Preview,
  * the target, the held input, back_calculate, track, the input target, the limits and the
  * command. The bounds are the limits less the point (mpc_limits_about). The held input starts at
  * u_op, and on a measured state with an InputDelay the delay states too.
@@ -161,12 +175,12 @@ struct NoMeasuredState {};
  * round it at the point's size (at x_op = 4096 in float, 2.4e-4 every tick):
  * - Each absolute value the law takes comes less the point once, the difference formed before
  *   anything small meets it (detail::formed, which -fassociative-math cannot regroup): the
- *   measured state (law_state), r and a Preview (reference_at), a regulator's planned trajectory
+ *   measured state (law_state), y_ref and a Preview (reference_at), a regulator's planned trajectory
  *   (planned_state, planned_input), the held input and an input target (less_point_u).
  * - A filter's estimate is read as the deviation it stores (at_command()), never as
  *   state_estimate() less the point.
- * - The target is its move from the point, target_d·d + target_r·(r − r_op)
- *   (SteadyStateTarget::shift), never target_r·r + offset less the point.
+ * - The target is its move from the point, target_d·d + target_y_ref·(y_ref − y_op)
+ *   (SteadyStateTarget::shift), never target_y_ref·y_ref + offset less the point.
  * - With a disturbance model the filter's anchor is that move from the point too, handed over as
  *   it is (SteadyStateTarget::anchor_shift), and the QP is posed about it.
  * So the law about a point is the law on deviations by hand to the rounding of its command.
@@ -176,7 +190,7 @@ struct NoMeasuredState {};
  */
 template<
     size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, typename Solver, size_t NT_max, typename Estimator, size_t NXC = 0, size_t NYC = 0,
-    size_t NID = 0, size_t NH = 0, size_t NDU = 0, bool OP = false>
+    size_t NID = 0, size_t NH = 0, size_t NDU = 0, bool OP = false, size_t NUC = NU>
     requires damp::is_floating_point_v<T>
 class MPCCore {
     using Traits = detail::mpc_estimator_traits<Estimator>;
@@ -192,14 +206,14 @@ public:
     static_assert(!estimated || Traits::inputs == NU + ND, "The filter takes the inputs, then the measured disturbance: FixedGainObserver<NXK, NU + ND, …> of design::mpc with a MeasuredDisturbance.");
     static_assert(!estimated || NXE >= NXM, "The filter's model holds the law's, the delay states of late readings after it.");
 
-    static constexpr size_t NREF = NH;                     ///< References r: one per output the target holds (0: a regulator)
-    static constexpr bool   kTarget = (NH + NDE + ND) > 0; ///< A steady-state target to store: of r, or under a disturbance
+    static constexpr size_t NREF = NH;                     ///< References y_ref: one per output the target holds (0: a regulator)
+    static constexpr bool   kTarget = (NH + NDE + ND) > 0; ///< A steady-state target to store: of y_ref, or under a disturbance
     static constexpr bool   kPoint = OP;                   ///< The design runs about an operating point
     static_assert(NH <= NY, "The target holds at most every output: NH ≤ NY.");
     static_assert(!estimated || Traits::point == OP, "The filter runs about the operating point exactly when the MPC does: let it deduce, MPC law{res}, or name Law<kRes, T>.");
 
-    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU>;           ///< The QP: its disturbance channels [d̂; d]
-    using TargetResult = design::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, OP>;                      ///< The target per unit [d̂; d] and r, its offset about a point
+    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU, NUC>;      ///< The QP: its disturbance channels [d̂; d]
+    using TargetResult = detail::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, OP>;                      ///< The target per unit [d̂; d] and y_ref, its offset about a point
     static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                        ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
     using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::OffSlot::disturbance_lim>; ///< d̂'s box, where held
     using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                               ///< What limits() returns and set_limits() takes
@@ -214,6 +228,8 @@ public:
     static constexpr size_t NZ1 = Artifacts::NZ1;
     static constexpr size_t NI1 = Artifacts::NI1;
     static constexpr size_t NYS = Artifacts::NYS;
+    static constexpr bool   kFree = NI1 == 0;                                                                    ///< The QP has no rows (a `constexpr` design without a limit, on its Law): its first move is a gain on the gradient, and nothing solves
+    using QP = damp::conditional_t<kFree, detail::FreeMove<NU, NZ, T>, detail::TickSolver<Solver, NZ1, NI1, T>>; ///< The tick's QP: on the solver policy, sized, or the gain
     /** @brief The reference over the prediction horizon, one value per step for the outputs the target holds (MATLAB's `ref` with preview). */
     using Preview = damp::array<ColVec<NREF, T>, NP>;
 
@@ -226,22 +242,12 @@ public:
      * @brief From the design, starting from its limits (MPCResult::limits). A failed design, or
      *        limits on the result that the law cannot take (set_limits'), leave the law invalid,
      *        and are a compile error when constant-evaluated (`static constinit MPC law{art};`).
+     *        @p policy is the QP's solver, for one with settings.
      */
     template<typename Observer>
         requires(Traits::template built_from<Observer>)
-    constexpr explicit MPCCore(const ResultWith<Observer>& result)
-        : estimator(make_estimator(result.observer)), point_(point_of(result)), art(artifacts_of(result, point_)), move_(move_of(art)), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)), F_r_held_(held_gradient(art)) {
-        refuse_unusable(result);
-        take_disturbance_limits(result.limits.disturbance);
-        start_memory();
-        prepare_solver();
-    }
-
-    /** @brief Construct with a specific solver instance (for stateful solver policies) */
-    template<typename Observer>
-        requires(Traits::template built_from<Observer>)
-    constexpr MPCCore(const ResultWith<Observer>& result, const Solver& solver)
-        : estimator(make_estimator(result.observer)), point_(point_of(result)), art(artifacts_of(result, point_)), move_(move_of(art)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)), F_r_held_(held_gradient(art)) {
+    constexpr explicit MPCCore(const ResultWith<Observer>& result, const Solver& policy = Solver{})
+        : estimator(make_estimator(result.observer)), point_(point_of(result)), art(artifacts_of(result, point_)), move_(move_of(art)), qp_(make_qp(policy)), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)) {
         refuse_unusable(result);
         take_disturbance_limits(result.limits.disturbance);
         start_memory();
@@ -255,8 +261,8 @@ public:
      * the disturbance model lists. Built implicitly from a ColVec<NREF>, from one value per output
      * in braces (`control({0.3, 0.0})`) or from the scalar of a single one. Every tick takes it, or
      * a Preview in its place (the reference at each of steps 1 … NP): the type says which, so a
-     * held reference's tick forms no preview. From a continuous plant r[k] is the reference over
-     * period k, [k·Ts, (k+1)·Ts) (the cost integrates each period), so r[0] covers the period
+     * held reference's tick forms no preview. From a continuous plant y_ref[k] is the reference over
+     * period k, [k·Ts, (k+1)·Ts) (the cost integrates each period), so y_ref[0] covers the period
      * starting now. With a preview the plan sees a setpoint change before it happens and starts
      * moving ahead of it; a trajectory generator hands in its next NP points each tick (repeat the
      * last known value to fill). Output references, not state references.
@@ -278,16 +284,16 @@ public:
             : value(ColVec<NREF, T>{static_cast<T>(held_values)...}) {}
     };
 
-    /** @brief What the ticks take, the forms of detail::TickForms: r a Reference or what converts to one (held), or a Preview. */
+    /** @brief What the ticks take, the forms of detail::TickForms: y_ref a Reference or what converts to one (held), or a Preview. */
     using TickShape = detail::TickShape<T, NU, NXP, ND, NYM, (NH > 0), Reference, Preview>;
 
-    /** @brief The reference @p r as a tick runs on it: the Preview itself, or the held value (a ColVec<NREF>). */
+    /** @brief The reference @p y_ref as a tick runs on it: the Preview itself, or the held value (a ColVec<NREF>). */
     template<typename R>
-    [[nodiscard]] static constexpr decltype(auto) reference_of(const R& r) {
+    [[nodiscard]] static constexpr decltype(auto) reference_of(const R& y_ref) {
         if constexpr (damp::is_same_v<R, Preview>) {
-            return (r);
+            return (y_ref);
         } else {
-            return ColVec<NREF, T>(Reference(r).value);
+            return ColVec<NREF, T>(Reference(y_ref).value);
         }
     }
 
@@ -361,36 +367,36 @@ public:
      *
      * The law alone: it solves from the held input and records the command, but does not hold
      * it; @ref predict does, with the input the plant actually received. The QP is posed about
-     * the steady-state target of the reference now, r[0]: under the estimated disturbance when
+     * the steady-state target of the reference now, y_ref[0]: under the estimated disturbance when
      * the design is offset-free (re-anchoring the estimator on it), under the measured one
-     * otherwise. Each step's reference on the outputs is r there, or the target's output for it
+     * otherwise. Each step's reference on the outputs is y_ref there, or the target's output for it
      * when the target holds fewer than every output, and each move's input target the target's
-     * input for r there, unless set_input_target set one. An input delay of d periods does not
-     * shift the preview: r[j] is the reference of step j + 1 as given, and the moves reach the
+     * input for y_ref there, unless set_input_target set one. An input delay of d periods does not
+     * shift the preview: y_ref[j] is the reference of step j + 1 as given, and the moves reach the
      * outputs from step d + 1, so the plan starts d periods ahead of a change the preview shows
      * (the first d steps are already decided by the inputs on their way).
      *
-     * @param r  Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
+     * @param y_ref  Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param d  Measured disturbance, held over the horizon (ND > 0; nothing otherwise)
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Ref& r, const ColVec<ND, T>& d) {
+    [[nodiscard]] constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<ND, T>& d) {
         hold_measured(d);
         if constexpr (NDE > 0 && OP) {
-            const auto& ahead = reference_at(r);                                                              // about the point: r less its value there
+            const auto& ahead = reference_at(y_ref);                                                          // about the point: y_ref less its value there
             return record(point_anchored_impl(ahead, first_of(ahead), ColVec<NXE, T>{}, ColVec<NU, T>{}, d)); // under [d̂; d]
         } else if constexpr (NDE > 0 && ND > 0) {
-            target_.anchor(estimator, first_of(r), ColVec<NXE, T>{}, ColVec<NU, T>{}, d); // under [d̂; d]
-            return record(anchored_impl(r, d));
+            target_.anchor(estimator, first_of(y_ref), ColVec<NXE, T>{}, ColVec<NU, T>{}, d); // under [d̂; d]
+            return record(anchored_impl(y_ref, d));
         } else if constexpr (NDE > 0) {
-            target_.anchor(estimator, first_of(r));
+            target_.anchor(estimator, first_of(y_ref));
             const auto x_dev = detail::leading<NXM>(estimator.at_command());
             const auto x_a = detail::leading<NXM>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
-            return record(control_impl(r, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
+            return record(control_impl(y_ref, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
         } else {
-            const auto&          ahead = reference_at(r); // about the point: r less its value there
+            const auto&          ahead = reference_at(y_ref); // about the point: y_ref less its value there
             const ColVec<NXM, T> x = law_state();
             const auto           t = steady(first_of(ahead), d); // the steady state under the measured d
             const auto           x_t = detail::leading<NXM>(t.x);
@@ -400,41 +406,40 @@ public:
 
     /**
      * @brief The control move about the planned trajectory (@p x_ref, @p u_ref), which adds to the
-     *        target for `r`: feedforward, as the LQ laws' control(r, x_ref, u_ref).
+     *        target for `y_ref`: feedforward, as the LQ laws' control(y_ref, x_ref, u_ref).
      *
      * The QP is posed about (x_t + x_ref, u_t + u_ref), each delay state at u_ref (on a filter,
      * the late readings' at 0, as the LQ laws pad them). A regulator (NH = 0) takes the trajectory
-     * absolute, as the LQ laws do without r: about an operating point the QP is posed about
+     * absolute, as the LQ laws do without y_ref: about an operating point the QP is posed about
      * (x_ref, u_ref) themselves, under a measured d with the steady state's move under it added
      * (SteadyStateTarget::shift); without a point that is the same. The plan measures the state from that
      * point and carries it on the model over the horizon, so a trajectory the model follows (a ramp
      * in position at the speed x_ref names, under the input u_ref that holds it) is tracked without
      * lag; through a filter the anchor carries the point's motion into the next predict. Each step's
-     * reference on the outputs moves by C·x_ref, a Preview still moving each step's target; Ru
+     * reference on the outputs is that point's, moved by C·x_ref, a Preview still moving each step's target; Ru
      * pulls toward u_t + u_ref, unless set_input_target set an input target. The output and state
      * limits stay absolute: the QP predicts the plant's outputs and states, not their deviation
      * from x_ref. One the reference should carry is moved at run time (set_limits). Without
-     * feedforward the move is control(r, d)'s, at no cost.
+     * feedforward the move is control(y_ref, d)'s, at no cost.
      *
-     * @param r     Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
+     * @param y_ref     Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param x_ref The planned state now, on the plant's states (the delay states take u_ref); the plan carries it on the model
      * @param u_ref The planned input, held over the horizon
      * @param d     Measured disturbance, held over the horizon (ND > 0; nothing otherwise)
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Ref& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
-        const ColVec<NXM, T> ref = planned_state(x_ref, u_ref); // beside r a difference from the target; a regulator's, absolute, less the point
-        const auto&          about = reference_at(r);           // about the point: r less its value there
-        const auto&          ahead = fed_reference(about, ref);
+    [[nodiscard]] constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
+        const ColVec<NXM, T> ref = planned_state(x_ref, u_ref); // beside y_ref a difference from the target; a regulator's, absolute, less the point
+        const auto&          ahead = reference_at(y_ref);       // about the point: y_ref less its value there
         hold_measured(d);
         if constexpr (NDE > 0 && OP) {
-            return record(point_anchored_impl(ahead, first_of(about), detail::on_filter_model<NXE>(ref), u_ref, d)); // under [d̂; d]
+            return record(point_anchored_impl(ahead, first_of(ahead), detail::on_filter_model<NXE>(ref), u_ref, d)); // under [d̂; d]
         } else if constexpr (NDE > 0 && ND > 0) {
-            target_.anchor(estimator, first_of(r), detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
+            target_.anchor(estimator, first_of(y_ref), detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
             return record(anchored_impl(ahead, d));
         } else if constexpr (NDE > 0) {
-            target_.anchor(estimator, first_of(r), detail::on_filter_model<NXE>(ref), u_ref);
+            target_.anchor(estimator, first_of(y_ref), detail::on_filter_model<NXE>(ref), u_ref);
             const auto x_dev = detail::leading<NXM>(estimator.at_command());
             const auto x_a = detail::leading<NXM>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
@@ -442,7 +447,7 @@ public:
         } else {
             const auto&          u_plan = planned_input(u_ref);
             const ColVec<NXM, T> x = law_state();
-            const auto           t = steady(first_of(about), d); // the target's move with r and d (a regulator's: with d alone), the trajectory added to it
+            const auto           t = steady(first_of(ahead), d); // the target's move with y_ref and d (a regulator's: with d alone), the trajectory added to it
             const auto           x_a = ColVec<NXM, T>(detail::leading<NXM>(t.x) + ref);
             return record(control_impl(ahead, x, d, ColVec<ND, T>{}, x_a, ColVec<NU, T>(t.u + u_plan), ColVec<NXM, T>(x - x_a)));
         }
@@ -462,64 +467,64 @@ public:
 
     /**
      * @brief One tick: predict(), update(y), then the move.
-     * @param r Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
+     * @param y_ref Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param d Measured disturbance, held over the horizon (ND > 0; nothing otherwise)
      * @param y The measurement: the plant's outputs with an estimator, the state without
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
-        return control(r, d);
+        return control(y_ref, d);
     }
 
-    /** @brief One tick: predict(), update(@p y), then control(@p r, @p x_ref, @p u_ref, @p d), the feedforward form. */
+    /** @brief One tick: predict(), update(@p y), then control(@p y_ref, @p x_ref, @p u_ref, @p d), the feedforward form. */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
-        return control(r, x_ref, u_ref, d);
+        return control(y_ref, x_ref, u_ref, d);
     }
 
     /**
-     * @brief In place of step(@p r, @p d, @p y) while another source drives the plant: predict(),
+     * @brief In place of step(@p y_ref, @p d, @p y) while another source drives the plant: predict(),
      *        update(@p y), then @p u, the input applied now, held for the next predict as the base
      *        of the next move.
      *
-     * The filter is anchored on the target for @p r and takes @p d at its next predict, as control
+     * The filter is anchored on the target for @p y_ref and takes @p d at its next predict, as control
      * would, so d̂ keeps learning the load; the delay states hold u. The first step after a track
      * plans from u_prev = u: Rdu and, with an ActuatorRateLimits, the Δu box shape the moves away from
      * it, and the first command is u when the plan at this state holds it. A u outside the u box is
      * held as the plant received it, for the filter: the QP's u rows pull the plan back inside, and
      * the safety clamp returns a command in the box whatever the solve. No QP is solved while
      * tracking: the solver's warm start stays as the last solve left it (a cached factor of H and
-     * that solve's active set, a hint that costs iterations, never correctness), and last_status()
+     * that solve's active set, a hint that costs iterations, never correctness), and last_qp_status()
      * and the input target are the last control's. qp_solver().reset() drops the
      * hint, and the factor with it.
      */
     template<typename Ref>
-    constexpr void track(const ColVec<NU, T>& u, const Ref& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
-        track(u, r, ColVec<NXP, T>{}, ColVec<NU, T>{}, d, y);
+    constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+        track(u, y_ref, ColVec<NXP, T>{}, ColVec<NU, T>{}, d, y);
     }
 
-    /** @brief In place of step(@p r, @p x_ref, @p u_ref, @p d, @p y), the feedforward form: track(@p u, @p r, @p d, @p y) with the filter anchored about the planned point. */
+    /** @brief In place of step(@p y_ref, @p x_ref, @p u_ref, @p d, @p y), the feedforward form: track(@p u, @p y_ref, @p d, @p y) with the filter anchored about the planned point. */
     template<typename Ref>
-    constexpr void track(const ColVec<NU, T>& u, const Ref& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         hold_measured(d);
         if constexpr (NDE > 0) {
             const auto ref = detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref));
             if constexpr (OP) {
-                static_cast<void>(anchor_about_point(reference_at(first_of(r)), ref, u_ref, d)); // under [d̂; d], r less its value at the point
+                static_cast<void>(anchor_about_point(reference_at(first_of(y_ref)), ref, u_ref, d)); // under [d̂; d], y_ref less its value at the point
             } else if constexpr (ND > 0) {
-                target_.anchor(estimator, first_of(r), ref, u_ref, d); // under [d̂; d]
+                target_.anchor(estimator, first_of(y_ref), ref, u_ref, d); // under [d̂; d]
             } else {
-                target_.anchor(estimator, first_of(r), ref, u_ref);
+                target_.anchor(estimator, first_of(y_ref), ref, u_ref);
             }
         } else {
-            static_cast<void>(r);
+            static_cast<void>(y_ref);
         }
         applied_.record(u, ColVec<NU, T>{});
     }
@@ -541,10 +546,13 @@ public:
                 x_ = point_.x; // the delay states at u_op, the plant at the point with them, as without a point they are 0
             }
         }
-        last_status_ = design::QPStatus::Success;
+        last_qp_status_ = design::QPStatus::Success;
         last_iterations_ = 0;
         last_slack_ = T{0};
         last_cost_ = T{0};
+        if constexpr (kFree) {
+            qp_.f = ColVec<NZ, T>{};
+        }
     }
 
     /**
@@ -553,7 +561,7 @@ public:
      *
      * An operating point of the application's (a preferred valve opening, the cheaper of two
      * actuators): Ru then trades it against the outputs, and an input target off the steady
-     * input that holds r leaves an offset.
+     * input that holds y_ref leaves an offset.
      *
      * Refused (false, the target in force kept) for an entry that is not finite.
      */
@@ -580,8 +588,8 @@ public:
      * into disturbance. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
      * lower end is above its upper one, on a design with a terminal invariant set, which was
      * built for the design's u, Δu, output and state limits, when one of those is not the one in
-     * force, and on a `constexpr` design's Law and ::Tunable for a disturbance limit that bounds
-     * something where the design gave no DisturbanceLimits: they hold no clamp for it.
+     * force, and on a `constexpr` design's Law and ::Tunable for a limit on u or d̂ that bounds
+     * something where the design gave no ActuatorLimits or DisturbanceLimits: they hold no row and no clamp for it.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
@@ -610,7 +618,7 @@ public:
      *
      * The QP's rows become the limits in force less the new point, so the limits stay absolute; a
      * target moves with it (its steady state is its move from the point, SteadyStateTarget::shift,
-     * with r less its value at the new point), and a filter's point too, its estimate kept where it
+     * with y_ref less its value at the new point), and a filter's point too, its estimate kept where it
      * is (FixedGainObserver::set_operating_point). The held input, and on a measured state the
      * delay states, are absolute and stay. A field left out is 0 (x and u), as on the LQ laws; a
      * law that reads the point's y (one with a filter, a reference or an OutputLimits) does not
@@ -626,7 +634,7 @@ public:
         requires(OP && (!estimated || requires(Estimator& e, const design::OperatingPoint<NXP, NU, NY, T>& p) { e.set_operating_point(p); }))
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
         static_assert((GX == 0 || GX == NXP) && (GU == 0 || GU == NU) && (GY == 0 || GY == NY), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
-        static_assert(GY == NY || !kPointOutput, "This law reads the point's y (its filter's readings, r in y's units, or its output limits): give .y, as linearize's point holds it.");
+        static_assert(GY == NY || !kPointOutput, "This law reads the point's y (its filter's readings, y_ref in y's units, or its output limits): give .y, as linearize's point holds it.");
         design::OperatingPoint<NXP, NU, NY, T> p{};
         if constexpr (GX > 0) {
             p.x = op.x.template as<T>();
@@ -646,7 +654,7 @@ public:
             }
         }
         place_point(point_, p);
-        detail::mpc_box_bounds(art, about_point(art.constraints.limits, art, point_));
+        detail::mpc_box_bounds(art, about_point(limits(), art, point_));
         return true;
     }
 
@@ -654,15 +662,24 @@ public:
     [[nodiscard]] constexpr Limits limits() const {
         const auto& c = art.constraints.limits;
         if constexpr (kDisturbanceLimit) {
-            return {c.actuator, c.actuator_rate, c.output, c.state, disturbance_lim_};
+            return {actuator_box(art), c.actuator_rate, c.output, c.state, disturbance_lim_};
         } else {
-            return {c.actuator, c.actuator_rate, c.output, c.state, Bounds<NDE, T>{}};
+            return {actuator_box(art), c.actuator_rate, c.output, c.state, Bounds<NDE, T>{}};
         }
     }
 
-    /** @brief Access the solver policy (stateful solvers expose warm-start caches here) */
-    [[nodiscard]] constexpr Solver&       qp_solver() { return qp_solver_; }
-    [[nodiscard]] constexpr const Solver& qp_solver() const { return qp_solver_; }
+    /** @brief The solver policy on this law's QP, sized (WarmStartActiveSetSolver::On by default), with its warm start and factor. A law without a limit solves no QP and has none. */
+    [[nodiscard]] constexpr auto& qp_solver()
+        requires(!kFree)
+    {
+        return qp_.solver;
+    }
+    /** @brief The same, read only. */
+    [[nodiscard]] constexpr const auto& qp_solver() const
+        requires(!kFree)
+    {
+        return qp_.solver;
+    }
 
     /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
     [[nodiscard]] constexpr decltype(auto) applied() const { return detail::held_command(applied_.applied); }
@@ -671,15 +688,22 @@ public:
     /** @brief The input target of every move over the control horizon, as input_target(). */
     [[nodiscard]] constexpr const InputPreview& input_target_preview() const { return u_target_; }
     /** @brief The status of the last QP solve, or Refused for a tick on a law that is not valid(). */
-    [[nodiscard]] constexpr design::QPStatus last_status() const { return last_status_; }
-    /** @brief False when default-constructed (no design) and when built from a failed design: control holds the last input, last_status() Refused. */
+    [[nodiscard]] constexpr design::QPStatus last_qp_status() const { return last_qp_status_; }
+    /** @brief False when default-constructed (no design) and when built from a failed design: control holds the last input, last_qp_status() Refused. */
     [[nodiscard]] constexpr bool valid() const { return art.success; }
     /** @brief The iterations of the last QP solve. */
     [[nodiscard]] constexpr size_t last_iterations() const { return last_iterations_; }
     /** @brief Soft-constraint slack ε from the last solve (0 = no output bound was relaxed) */
     [[nodiscard]] constexpr T last_slack() const { return last_slack_; }
-    /** @brief QP objective ½ζᵀHζ + fᵀζ from the last solve (for a Lyapunov / monotonicity check) */
-    [[nodiscard]] constexpr T last_cost() const { return last_cost_; }
+    /** @brief QP objective ½ζᵀHζ + fᵀζ from the last solve (for a Lyapunov / monotonicity check). A law without a limit forms it on this call, O((NC·NU)³), not on the tick. */
+    [[nodiscard]] constexpr T last_cost() const {
+        if constexpr (kFree) {
+            const auto z = mat::cholesky_solve(art.H, qp_.f);
+            return z ? static_cast<T>(-0.5) * qp_.f.dot(*z) : T{0};
+        } else {
+            return last_cost_;
+        }
+    }
 
     /** @brief The filter's estimate of the law's model state, absolute (with an InputDelay, its delay states too). */
     [[nodiscard]] constexpr ColVec<NX, T> state_estimate() const
@@ -699,8 +723,8 @@ public:
      * @brief NP copies of one reference: the held-setpoint case of a preview. Built by copy-construction
      * (no element assignment), so it is a constant expression for a constinit controller.
      */
-    [[nodiscard]] static constexpr Preview held(const ColVec<NREF, T>& r) {
-        return [&]<size_t... I>(damp::index_sequence<I...>) { return Preview{{(static_cast<void>(I), r)...}}; }(damp::make_index_sequence<NP>{});
+    [[nodiscard]] static constexpr Preview held(const ColVec<NREF, T>& y_ref) {
+        return [&]<size_t... I>(damp::index_sequence<I...>) { return Preview{{(static_cast<void>(I), y_ref)...}}; }(damp::make_index_sequence<NP>{});
     }
 
     /** @brief NC copies of one input target. */
@@ -710,25 +734,25 @@ public:
 
 private:
     using TargetR = detail::maybe<(NREF > 0), Matrix<NXE + NU, NREF, T>, detail::OffSlot::mpc_target_r>;
-    using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR>, detail::OffSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset
+    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR, false, ColVec<NXE + NU, T>>, detail::OffSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset
 
-    /** @brief r at the operating point: the outputs it holds as a map of y, and that map of y_op, which a reference comes to the QP less. */
+    /** @brief y_ref at the operating point: the outputs it holds as a map of y, and that map of y_op, which a reference comes to the QP less. */
     struct HeldReference {
-        Matrix<NREF, NY, T> map{}; ///< r's held outputs, as a map of y
-        ColVec<NREF, T>     r{};   ///< r at the point, map·y_op (point_reference)
+        Matrix<NREF, NY, T> map{};   ///< y_ref's held outputs, as a map of y
+        ColVec<NREF, T>     y_ref{}; ///< y_ref at the point, map·y_op (point_reference)
     };
 
-    /** @brief The operating point as the law holds it: x_op on the law's model (u_op in each input delay state), u_op, y_op, and r at the point. */
+    /** @brief The operating point as the law holds it: x_op on the law's model (u_op in each input delay state), u_op, y_op, and y_ref at the point. */
     struct HeldPoint {
         using Reference = detail::maybe<(NREF > 0), HeldReference, detail::OffSlot::mpc_point_map>;
         ColVec<NXM, T>                  x{};   ///< x_op on the law's model
         ColVec<NU, T>                   u{};   ///< u_op
         ColVec<NY, T>                   y{};   ///< y_op
-        [[no_unique_address]] Reference ref{}; ///< r at the point (a target with r)
+        [[no_unique_address]] Reference ref{}; ///< y_ref at the point (a target with y_ref)
     };
     using Point = detail::maybe<OP, HeldPoint, detail::OffSlot::mpc_point>; ///< The operating point, where the design took one
 
-    static constexpr bool kPointOutput = estimated || NH > 0 || NYC > 0; ///< The law reads the point's y: its filter's readings, r in y's units, the rows of an OutputLimits
+    static constexpr bool kPointOutput = estimated || NH > 0 || NYC > 0; ///< The law reads the point's y: its filter's readings, y_ref in y's units, the rows of an OutputLimits
 
     /** @brief A design's point as the law holds it (nothing without one). */
     template<typename Observer>
@@ -746,13 +770,13 @@ private:
         }
     }
 
-    /** @brief The plant's point @p op into @p p: on the law's model (filter_point), and r's value there through the map @p p holds (point_reference). */
+    /** @brief The plant's point @p op into @p p: on the law's model (filter_point), and y_ref's value there through the map @p p holds (point_reference). */
     static constexpr void place_point(HeldPoint& p, const design::OperatingPoint<NXP, NU, NY, T>& op) {
         p.x = detail::filter_point<NXM, NU, NID>(op).x;
         p.u = op.u;
         p.y = op.y;
         if constexpr (NREF > 0) {
-            p.ref.r = detail::point_reference<NID>(p.ref.map, op, Matrix<0, NXM, T>{}, Matrix<0, NU, T>{});
+            p.ref.y_ref = detail::point_reference<NID>(p.ref.map, op, Matrix<0, NXM, T>{}, Matrix<0, NU, T>{});
         }
     }
 
@@ -782,9 +806,8 @@ private:
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NX, T>>;
     using HeldMap = detail::maybe<(NH > 0 && NH < NY), Matrix<NY, NREF, T>, detail::OffSlot::held_outputs>;
     using HeldMeasured = detail::maybe<(estimated && ND > 0), ColVec<ND, T>, detail::OffSlot::held_measured>;
-    using ActuatorMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::actuator_rate>;                   ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
-    using InvScaleY = detail::maybe<(NH > 0), ColVec<NY, T>, detail::OffSlot::mpc_output_scales>;                    ///< 1/s_y, where a reference is scaled (NH > 0)
-    using HeldGradient = detail::maybe<(NH > 0 && NH == NY), Matrix<NZ, NY, T>, detail::OffSlot::mpc_held_gradient>; ///< F_r,held, where every output is held
+    using ActuatorMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::actuator_rate>; ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
+    using InvScaleY = detail::maybe<(NH > 0), ColVec<NY, T>, detail::OffSlot::mpc_output_scales>;  ///< 1/s_y, where a reference is scaled (NH > 0)
 
     /** @brief 1/@p s entry by entry, 0 where a scale is not finite and positive (a failed design's). */
     template<size_t N>
@@ -803,31 +826,6 @@ private:
         } else {
             static_cast<void>(a);
             return InvScaleY{};
-        }
-    }
-
-    /**
-     * @brief F_r,held = Σ_k F_r[:, k·NY … k·NY + NY − 1] of the QP @p a (NH = NY): a reference held
-     *        over the horizon moves the gradient by F_r,held·(r − y_t)/s_y, one NZ × NY product
-     *        where F_r's is NZ × NP·NY. Formed where the law is built, on the law that holds every
-     *        output only; a law with fewer held forms no reference term for a held r at all.
-     */
-    [[nodiscard]] static constexpr HeldGradient held_gradient(const Artifacts& a) {
-        if constexpr (NH > 0 && NH == NY) {
-            Matrix<NZ, NY, T> m{};
-            for (size_t z = 0; z < NZ; ++z) {
-                for (size_t i = 0; i < NY; ++i) {
-                    T sum{0};
-                    for (size_t kb = 0; kb < NP; ++kb) {
-                        sum += a.F_r(z, (kb * NY) + i);
-                    }
-                    m(z, i) = sum;
-                }
-            }
-            return m;
-        } else {
-            static_cast<void>(a);
-            return HeldGradient{};
         }
     }
 
@@ -862,7 +860,7 @@ private:
     }
 
     /**
-     * @brief About an operating point, the filter anchored on the target for @p r0 (r less its
+     * @brief About an operating point, the filter anchored on the target for @p r0 (y_ref less its
      *        value at the point) about the planned (@p x_ref, @p u_ref) under [d̂; @p d], then the QP
      *        about it: the estimated channels at d̂'s anchor, the measured at @p d (NDE > 0).
      *        @p ahead is the reference the QP reads.
@@ -891,15 +889,15 @@ private:
     }
 
     /**
-     * @brief About an operating point, the filter's anchor moved to the target for @p r0 (r less
+     * @brief About an operating point, the filter's anchor moved to the target for @p r0 (y_ref less
      *        its value at the point) about (@p x_ref, @p u_ref) under [d̂; @p d]
      *        (SteadyStateTarget::anchor_shift): the target's move from the point,
-     *        target_d·[d̂; d] + target_r·(r − r_op), with no x_op in the sum, which the filter holds
+     *        target_d·[d̂; d] + target_y_ref·(y_ref − y_op), with no x_op in the sum, which the filter holds
      *        as it is.
      *
      * @return The target about the point, x_ref and u_ref added: what the QP is posed about
      */
-    [[nodiscard]] constexpr TargetPoint<NXE, NU, T> anchor_about_point(const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
+    [[nodiscard]] constexpr detail::SteadyTargetPoint<NXE, NU, T> anchor_about_point(const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
         requires(NDE > 0 && OP)
     {
         if constexpr (ND > 0) {
@@ -921,6 +919,16 @@ private:
         }
     }
 
+    /** @brief The tick's QP on the solver @p policy; a QP without rows takes none. */
+    [[nodiscard]] static constexpr QP make_qp(const Solver& policy) {
+        if constexpr (kFree) {
+            static_cast<void>(policy);
+            return QP{};
+        } else {
+            return QP(policy);
+        }
+    }
+
     /** @brief The QP of a design, refused with the design when its filter or target was: valid() is false and control holds its input. */
     template<typename Observer>
     [[nodiscard]] static constexpr Artifacts artifacts_of(const ResultWith<Observer>& result, const Point& p) {
@@ -937,13 +945,54 @@ private:
     }
 
     /**
-     * @brief The solver's caches of the QP, formed where the law is built (WarmStartActiveSetSolver::
-     *        prepare): a law built at compile time does not factor H or read A on its first tick.
+     * @brief What the solver reads of the QP that no tick changes, formed where the law is built
+     *        (TickSolver::prepare): a law built at compile time does not factor H or read A on its first tick.
      */
     constexpr void prepare_solver() {
-        if (art.success) {
-            detail::prepare_tick_qp(qp_solver_, art.H, art.A_con);
+        if constexpr (kFree) {
+            take_free_gain();
+        } else if (art.success) {
+            qp_.prepare(art.H, art.A_con);
         }
+    }
+
+    /** @brief The first move of a QP without rows per unit gradient, −S_u·[I 0]·H⁻¹, formed where the law is built. */
+    constexpr void take_free_gain()
+        requires(kFree)
+    {
+        Matrix<NZ, NU, T> first{};
+        for (size_t j = 0; j < NU; ++j) {
+            first(j, j) = T{1};
+        }
+        const auto rows = mat::cholesky_solve(art.H, first); // H⁻¹ is symmetric: its first columns
+        if (!rows) {
+            art.success = false; // not a design's H, which factored
+            return;
+        }
+        for (size_t j = 0; j < NU; ++j) {
+            for (size_t c = 0; c < NZ; ++c) {
+                qp_.gain(j, c) = -(*rows)(c, j) * art.scale_u(j);
+            }
+        }
+    }
+
+    /**
+     * @brief The first move Δu of a QP without rows, from its gradient @p f: the gain on f, NU·NZ
+     *        products in place of the two triangular solves the whole plan takes. f that is not
+     *        finite is NonFinite, and no move.
+     */
+    [[nodiscard]] constexpr ColVec<NU, T> free_move(const ColVec<NZ, T>& f)
+        requires(kFree)
+    {
+        ColVec<NU, T> du{qp_.gain * f};
+        qp_.f = f;
+        last_qp_status_ = design::QPStatus::Success;
+        if (!mat::all_of(du, [](T v) { return damp::isfinite(v); })) {
+            du = ColVec<NU, T>{};
+            qp_.f = ColVec<NZ, T>{};
+            last_qp_status_ = design::QPStatus::NonFinite;
+        }
+        return du;
     }
 
     /** @brief A design the law does not run (failed, or its limits refused) does not compile when constant-evaluated. */
@@ -967,7 +1016,10 @@ private:
         }
         auto&      c = a.constraints.limits;
         const auto same = [](const auto& x, const auto& y) { return x.lower == y.lower && x.upper == y.upper; }; // both boxes: their ends are numbers
-        const bool unchanged = same(lim.actuator, c.actuator) && same(lim.actuator_rate, c.actuator_rate) && same(lim.output, c.output) && same(lim.state, c.state);
+        if (NUC == 0 && bounds_anything(lim.actuator)) {
+            return false; // no row and no clamp to hold it
+        }
+        const bool unchanged = same(lim.actuator, actuator_box(a)) && same(lim.actuator_rate, c.actuator_rate) && same(lim.output, c.output) && same(lim.state, c.state);
         if (unchanged) {
             return true;
         }
@@ -975,11 +1027,23 @@ private:
             return false; // the set's
         }
         detail::mpc_box_bounds(a, about_point(lim, a, p));
-        c.actuator = lim.actuator;
+        if constexpr (NUC > 0) {
+            c.actuator = lim.actuator;
+        }
         c.actuator_rate = lim.actuator_rate;
         c.output = lim.output;
         c.state = lim.state;
         return true;
+    }
+
+    /** @brief The limits on u in the QP of @p a, unbounded where it holds none. */
+    [[nodiscard]] static constexpr Bounds<NU, T> actuator_box(const Artifacts& a) {
+        if constexpr (NUC > 0) {
+            return a.constraints.limits.actuator;
+        } else {
+            static_cast<void>(a);
+            return {};
+        }
     }
 
     /** @brief The runtime target from its design, refused only by this constructor; nothing for a regulator without a disturbance. */
@@ -988,7 +1052,7 @@ private:
         if constexpr (kTarget) {
             t.target_d = design.target_d;
             if constexpr (NREF > 0) {
-                t.target_r = design.target_r;
+                t.target_y_ref = design.target_y_ref;
             }
         } else {
             static_cast<void>(design);
@@ -998,14 +1062,14 @@ private:
 
     /**
      * @brief The steady state for @p r0 under the measured `d`, about the operating point: the
-     *        target's move from the point with r less its value there (reference_at) and d
+     *        target's move from the point with y_ref less its value there (reference_at) and d
      *        (SteadyStateTarget::shift), or for a regulator without a disturbance x = 0, u = 0, the
      *        point itself. Without a point, the target's steady state.
      *
-     * The absolute target, target_r·r + offset, is never formed: it would round the move at x_op's
+     * The absolute target, target_y_ref·y_ref + offset, is never formed: it would round the move at x_op's
      * resolution before the law's state is taken off it.
      */
-    [[nodiscard]] constexpr TargetPoint<NXE, NU, T> steady(const ColVec<NREF, T>& r0, const ColVec<ND, T>& d) const {
+    [[nodiscard]] constexpr detail::SteadyTargetPoint<NXE, NU, T> steady(const ColVec<NREF, T>& r0, const ColVec<ND, T>& d) const {
         if constexpr (kTarget && OP) {
             return target_.shift(r0, d);
         } else if constexpr (kTarget) {
@@ -1013,36 +1077,36 @@ private:
         } else {
             static_cast<void>(r0);
             static_cast<void>(d);
-            return TargetPoint<NXE, NU, T>{};
+            return detail::SteadyTargetPoint<NXE, NU, T>{};
         }
     }
 
     /**
-     * @brief The reference @p r about the operating point, held or a Preview: less its value at the
+     * @brief The reference @p y_ref about the operating point, held or a Preview: less its value at the
      *        point (point_reference), each difference formed before the QP's small terms meet it
-     *        (detail::formed); @p r itself, no copy, without a point.
+     *        (detail::formed); @p y_ref itself, no copy, without a point.
      *
-     * `(r − r_op) − y_t` is free to become `r − (r_op + y_t)` under -fassociative-math, which rounds
-     * the target's output y_t at r_op's resolution.
+     * `(y_ref − y_op) − y_t` is free to become `y_ref − (y_op + y_t)` under -fassociative-math, which rounds
+     * the target's output y_t at y_op's resolution.
      */
     template<typename Ref>
-    [[nodiscard]] constexpr decltype(auto) reference_at(const Ref& r) const {
+    [[nodiscard]] constexpr decltype(auto) reference_at(const Ref& y_ref) const {
         if constexpr (OP && NREF > 0 && damp::is_same_v<Ref, Preview>) {
             Preview out{};
             for (size_t kb = 0; kb < NP; ++kb) {
-                out[kb] = detail::formed(detail::minus_column(r[kb], point_.ref.r));
+                out[kb] = detail::formed(detail::minus_column(y_ref[kb], point_.ref.y_ref));
             }
             return out;
         } else if constexpr (OP && NREF > 0) {
-            return detail::formed(detail::minus_column(r, point_.ref.r));
+            return detail::formed(detail::minus_column(y_ref, point_.ref.y_ref));
         } else {
-            return (r);
+            return (y_ref);
         }
     }
 
     /**
      * @brief A planned trajectory's state on the law's model, each delay state at @p u_ref, as the
-     *        QP reads it: beside r a difference from the target, as given; a regulator's (NH = 0) is
+     *        QP reads it: beside y_ref a difference from the target, as given; a regulator's (NH = 0) is
      *        absolute, and about an operating point comes less x_op, formed first.
      */
     [[nodiscard]] constexpr ColVec<NXM, T> planned_state(const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref) const {
@@ -1064,7 +1128,7 @@ private:
 
     /**
      * @brief The target's outputs per unit reference, C·Nₓ (0 < NH < NY): a step of the preview
-     *        moves the QP's reference on every output by it, the held outputs by the step of r.
+     *        moves the QP's reference on every output by it, the held outputs by the step of y_ref.
      */
     [[nodiscard]] static constexpr HeldMap held_map(const Artifacts& a, const Target& t) {
         if constexpr (NH > 0 && NH < NY) {
@@ -1073,7 +1137,7 @@ private:
                 for (size_t j = 0; j < NREF; ++j) {
                     T sum{0};
                     for (size_t k = 0; k < NXM; ++k) {
-                        sum += a.C(i, k) * t.target_r(k, j);
+                        sum += a.C(i, k) * t.target_y_ref(k, j);
                     }
                     m(i, j) = sum;
                 }
@@ -1086,39 +1150,13 @@ private:
         }
     }
 
-
-    /**
-     * @brief The reference a feedforward's QP reads: every output held, each step's reference moved
-     *        by C·@p ref, the outputs of the reference point (a held one stays held); with fewer
-     *        held, @p r itself, since each step's reference is the target's output, which moves
-     *        with the target (a regulator's, none, the anchor's outputs).
-     */
+    /** @brief The reference now, y_ref[0]: a held reference's value, or a preview's first step. */
     template<typename Ref>
-    [[nodiscard]] constexpr decltype(auto) fed_reference(const Ref& r, const ColVec<NXM, T>& ref) const {
-        if constexpr (NH == NY) {
-            const ColVec<NY, T> y_ref = art.C * ref;
-            Ref                 out = r;
-            if constexpr (damp::is_same_v<Ref, Preview>) {
-                for (size_t kb = 0; kb < NP; ++kb) {
-                    out[kb] += y_ref;
-                }
-            } else {
-                out += y_ref;
-            }
-            return out;
-        } else {
-            static_cast<void>(ref);
-            return (r); // a reference to the caller's, not a copy
-        }
-    }
-
-    /** @brief The reference now, r[0]: a held reference's value, or a preview's first step. */
-    template<typename Ref>
-    [[nodiscard]] static constexpr const ColVec<NREF, T>& first_of(const Ref& r) {
+    [[nodiscard]] static constexpr const ColVec<NREF, T>& first_of(const Ref& y_ref) {
         if constexpr (damp::is_same_v<Ref, Preview>) {
-            return r[0];
+            return y_ref[0];
         } else {
-            return r;
+            return y_ref;
         }
     }
 
@@ -1161,15 +1199,15 @@ private:
      * @brief The QP about the target (x_t, u_t): @p x the state for the bounds,
      *        @p x_dev = x − x_t for the gradient, @p dq the disturbance channels (absolute), the
      *        estimated then the measured, and @p dq_dev their deviation from the target's (zero:
-     *        the target holds under both). @p r is held (a ColVec<NREF>) or a Preview, by its type.
+     *        the target holds under both). @p y_ref is held (a ColVec<NREF>) or a Preview, by its type.
      *
-     * About an operating point @p x, @p x_t, @p u_t and @p r come as deviations from it, each
+     * About an operating point @p x, @p x_t, @p u_t and @p y_ref come as deviations from it, each
      * formed by its caller from what the law took absolute (law_state, steady, reference_at), and
      * the held input comes less u_op here. No absolute state or target is formed on the way.
      */
     template<typename Ref>
     constexpr ColVec<NU, T> control_impl(
-        const Ref&                 r,
+        const Ref&                 y_ref,
         const ColVec<NXM, T>&      x,
         const ColVec<NDE + ND, T>& dq,
         const ColVec<NDE + ND, T>& dq_dev,
@@ -1180,7 +1218,7 @@ private:
         constexpr size_t NDQ = NDE + ND;
         // A failed (or default) design has zero scale factors: hold the last input.
         if (!art.success) {
-            last_status_ = design::QPStatus::Refused;
+            last_qp_status_ = design::QPStatus::Refused;
             return ColVec<NU, T>(applied_.applied - applied_.feedforward);
         }
 
@@ -1201,44 +1239,59 @@ private:
             xa_dev(NXM + NU + j) = dq_dev(j);
         }
 
-        ColVec<NY, T> y_t = art.C * x_t; // the target's output (its deviation from y_op about a point), with any estimated output bias
-        if constexpr (NDQ > 0) {
-            y_t = y_t + (art.Cd * dq);
-        }
-        const ColVec<NZ, T> f_z = gradient(r, xa_dev, y_t, u_t);
-        ColVec<NZ1, T>      f{};
-        for (size_t i = 0; i < NZ; ++i) {
-            f(i) = f_z(i);
-        }
-        const ColVec<NI1, T> b = bounds(xa, xa_dev, y_t, u_t); // the terminal set's target about the point
+        const ColVec<NZ, T> f_z = gradient(y_ref, xa_dev, u_t);
+        if constexpr (kFree) {
+            return ColVec<NU, T>((applied_.applied + free_move(f_z)) - applied_.feedforward);
+        } else {
+            ColVec<NY, T> y_t{detail::unfilled}; // the target's output (its deviation from y_op about a point), with any estimated output bias: the terminal set's rows alone read it
+            if constexpr (NT_max > 0) {
+                y_t = art.C * x_t;
+                if constexpr (NDQ > 0) {
+                    y_t = y_t + (art.Cd * dq);
+                }
+            } else {
+                static_cast<void>(x_t);
+            }
+            ColVec<NZ1, T> f{};
+            for (size_t i = 0; i < NZ; ++i) {
+                f(i) = f_z(i);
+            }
+            const Bounds<NI1, T> b = bounds(xa, xa_dev, y_t, u_t); // the terminal set's target about the point
 
-        // The default WarmStartActiveSetSolver caches chol(H) across ticks and
-        // seeds each solve with the previous active set; the artifacts' QP
-        // matrices are constant by construction, so its cache contract holds.
-        const auto qp = detail::solve_tick_qp(qp_solver_, art.H, f, art.A_con, b, art.max_qp_iterations);
-        last_status_ = qp.status;
-        last_iterations_ = qp.iterations;
-        last_slack_ = qp.x(NZ);
-        last_cost_ = qp.objective;
+            // The default WarmStartActiveSetSolver caches chol(H) across ticks and
+            // seeds each solve with the previous active set; the artifacts' QP
+            // matrices are constant by construction, so its cache contract holds.
+            const auto qp = qp_.solve(art.H, f, art.A_con, b, art.max_qp_iterations);
+            last_qp_status_ = qp.status;
+            last_iterations_ = qp.iterations;
+            if constexpr (Artifacts::NS > 0) {
+                last_slack_ = qp.x(NZ) * art.scale_slack; // back to the limits' own units
+            }
+            last_cost_ = qp.objective;
 
-        bool take = qp.status == design::QPStatus::Success;
-        if (!take && (qp.status == design::QPStatus::MaxIterations || qp.status == design::QPStatus::Degenerate)) {
-            take = !hard_output_or_terminal() || qp_primal_feasible(qp.x, b);
-        }
-        ColVec<NU, T> du{};
-        if (take) {
-            for (size_t j = 0; j < NU; ++j) {
-                du(j) = qp.x(j) * art.scale_u(j); // back to physical units
+            bool take = qp.status == design::QPStatus::Success;
+            if (!take && (qp.status == design::QPStatus::MaxIterations || qp.status == design::QPStatus::Degenerate || qp.status == design::QPStatus::Infeasible)) {
+                take = !hard_output_or_terminal() || qp_primal_feasible(qp.x, b);
+            }
+            ColVec<NU, T> du{};
+            if (take) {
+                for (size_t j = 0; j < NU; ++j) {
+                    du(j) = qp.x(j) * art.scale_u(j); // back to physical units
+                }
+            }
+
+            // Safety clamp: guarantees box feasibility of the applied command. The plan is the total
+            // input; a feedforward recorded with it is added outside the law, so the command is the
+            // law's share.
+            if constexpr (NDU > 0) {
+                du = move_.saturate(du); // the rate over the design's Ts, formed with the limits
+            }
+            if constexpr (NUC > 0) {
+                return ColVec<NU, T>(art.constraints.limits.actuator.saturate(applied_.applied + du) - applied_.feedforward);
+            } else {
+                return ColVec<NU, T>((applied_.applied + du) - applied_.feedforward);
             }
         }
-
-        // Safety clamp: guarantees box feasibility of the applied command. The plan is the total
-        // input; a feedforward recorded with it is added outside the law, so the command is the
-        // law's share.
-        if constexpr (NDU > 0) {
-            du = move_.saturate(du); // the rate over the design's Ts, formed with the limits
-        }
-        return ColVec<NU, T>(art.constraints.limits.actuator.saturate(applied_.applied + du) - applied_.feedforward);
     }
 
     /**
@@ -1284,53 +1337,46 @@ private:
     }
 
     /**
-     * @brief The QP's gradient on the moves, f = F_x·x̃0_dev − F_r·r'_dev − F_ut·u'_t,dev, from the
-     *        target's output @p y_t and input @p u_t
+     * @brief The QP's gradient on the moves, f = F_x·x̃0_dev − F_r·y_ref'_dev − F_ut·u'_t,dev, from the
+     *        target's input @p u_t
      *
      * Scaled deviations: the reference at every prediction step from the target's output, the
      * input target at every move from u_t. The target is an equilibrium of the prediction model,
      * so its own free response contributes nothing and this f is the absolute form's in exact
      * arithmetic, without its difference of two large terms in float.
      *
-     * A held reference (@p r a ColVec<NREF>) is the same at every step, so its term is folded
-     * where the law is built. With every output held, r'_dev repeats (r − y_t)/s_y at each of the
-     * NP steps, and F_r·r'_dev is F_r,held·(r − y_t)/s_y, F_r,held the sum of F_r's NP blocks of
-     * columns: one NZ × NY product for the NZ × NP·NY one. With fewer held, or none, each step's
-     * reference is the target's output for r there, y_t itself: r'_dev is 0, and so is the input
-     * target's deviation while Ru follows the target, so neither product is formed. A Preview
-     * forms both.
+     * Each step's reference is the output of the target for y_ref there. A held reference (@p y_ref a
+     * ColVec<NREF>) then asks for the target's output y_t itself at every step: y_ref'_dev is 0, and so is the input target's
+     * deviation while Ru follows the target, so neither product is formed. A Preview forms both, from
+     * its moves y_ref[k] − y_ref[0]. An output the target holds off y_ref (one a TrackedOutputs lists and
+     * the disturbance model does not, under d̂) is thus asked for where the target puts it, never at
+     * y_ref, which would pull against the target's input.
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NZ, T> gradient(const Ref& r, const ColVec<NXA, T>& xa_dev, const ColVec<NY, T>& y_t, const ColVec<NU, T>& u_t) {
+    [[nodiscard]] constexpr ColVec<NZ, T> gradient(const Ref& y_ref, const ColVec<NXA, T>& xa_dev, const ColVec<NU, T>& u_t) {
         constexpr bool kHeld = !damp::is_same_v<Ref, Preview>;
         ColVec<NZ, T>  f_z = art.F_x * xa_dev;
-        if constexpr (kHeld && NH > 0 && NH == NY) {
-            ColVec<NY, T> r_dev{detail::unfilled};
-            for (size_t i = 0; i < NY; ++i) {
-                r_dev(i) = (r(i) - y_t(i)) * inv_scale_y_(i);
-            }
-            f_z = f_z - (F_r_held_ * r_dev);
-        } else if constexpr (!kHeld && NH > 0) {
+        if constexpr (!kHeld && NH > 0) {
             ColVec<NYS, T> r_dev{detail::unfilled};
             for (size_t kb = 0; kb < NP; ++kb) {
-                if constexpr (NH == NY) {
-                    for (size_t i = 0; i < NY; ++i) {
-                        r_dev((kb * NY) + i) = (r[kb](i) - y_t(i)) * inv_scale_y_(i);
+                //! The target's output for y_ref[kb]: y_t moved by C·Nₓ·(y_ref[kb] − y_ref[0]), the held outputs at y_ref[kb]'s move (every one: that move itself), the others where it puts them
+                const auto dy = [&] {
+                    const ColVec<NREF, T> move = y_ref[kb] - y_ref[0];
+                    if constexpr (NH == NY) {
+                        return move;
+                    } else {
+                        return ColVec<NY, T>(y_r_ * move);
                     }
-                } else {
-                    //! The target's output for r[kb]: y_t moved by C·Nₓ·(r[kb] − r[0]), the held outputs at r[kb], the others where it puts them
-                    const ColVec<NY, T> dy = y_r_ * ColVec<NREF, T>(r[kb] - r[0]);
-                    for (size_t i = 0; i < NY; ++i) {
-                        r_dev((kb * NY) + i) = dy(i) * inv_scale_y_(i);
-                    }
+                }();
+                for (size_t i = 0; i < NY; ++i) {
+                    r_dev((kb * NY) + i) = dy(i) * inv_scale_y_(i);
                 }
             }
             f_z = f_z - (art.F_r * r_dev);
         } else {
-            static_cast<void>(r); // a regulator, or fewer outputs held than read: each step's reference is y_t
-            static_cast<void>(y_t);
+            static_cast<void>(y_ref); // a regulator, or y_ref held: each step's reference is the target's output
         }
-        //! Ru's anchor at each move: the target's input for r there (u_t moved by Nᵤ·(r[jm] − r[0])), or the input target set
+        //! Ru's anchor at each move: the target's input for y_ref there (u_t moved by Nᵤ·(y_ref[jm] − y_ref[0])), or the input target set
         if (follow_target_ && (kHeld || NREF == 0)) {
             for (size_t jm = 0; jm < NC; ++jm) {
                 u_target_[jm] = input_target_of(u_t); // the target's input at every move: no deviation to weigh
@@ -1344,7 +1390,7 @@ private:
                     T du{0};
                     if constexpr (!kHeld && NREF > 0) {
                         for (size_t c = 0; c < NREF; ++c) {
-                            du += target_.target_r(NXE + j, c) * (r[jm](c) - r[0](c));
+                            du += target_.target_y_ref(NXE + j, c) * (y_ref[jm](c) - y_ref[0](c));
                         }
                     }
                     u_target_[jm](j) = point_plus_u(u_t(j) + du, j);
@@ -1358,40 +1404,38 @@ private:
     }
 
     /**
-     * @brief The QP's bounds b = b_bound + B_map·x̃0, each pair of rows formed once
+     * @brief The QP's bounds, both ends b_bound + B_map·x̃0
      *
-     * design::mpc writes every limit as a pair of rows, its lower row the negation of its upper in
-     * A_con (but for the slack's column) and in B_map: the output and state rows' state term is
-     * formed once for both, and the input rows' is ∓u'_prev, B_map's ±1 there, read directly. The
-     * move rows and the slack's row have no state term. The terminal set's rows read @p xa_dev
+     * design::mpc writes every limit as one two-sided row, whose state term moves both ends: the
+     * output and state rows' is B_map's, and the input rows' −u'_prev, read directly. The
+     * move rows and the slack's row have none. The terminal set's rows read @p xa_dev
      * and the target's output @p y_t and input @p u_t; the others read @p xa. About an operating
      * point every one is the deviation from it: the QP's rows are the limits less the point.
      */
-    [[nodiscard]] constexpr ColVec<NI1, T> bounds(const ColVec<NXA, T>& xa, const ColVec<NXA, T>& xa_dev, const ColVec<NY, T>& y_t, const ColVec<NU, T>& u_t) const {
-        using R = MpcRows<NU, NP, NC, NYC, NXC, NDU>;
-        ColVec<NI1, T> b{detail::unfilled};
-        for (size_t i = 0; i < R::u_hi; ++i) {
-            b(i) = shifted_bound(art.b_bound(i), T{0}); // Δu: no state term
+    [[nodiscard]] constexpr Bounds<NI1, T> bounds(const ColVec<NXA, T>& xa, const ColVec<NXA, T>& xa_dev, const ColVec<NY, T>& y_t, const ColVec<NU, T>& u_t) const {
+        using R = MpcRows<NUC, NP, NC, NYC, NXC, NDU>;
+        Bounds<NI1, T> b{.lower = ColVec<NI1, T>{detail::unfilled}, .upper = ColVec<NI1, T>{detail::unfilled}};
+        for (size_t i = 0; i < R::u; ++i) {
+            b.lower(i) = art.b_bound.lower(i); // Δu: no state term
+            b.upper(i) = art.b_bound.upper(i);
         }
         for (size_t m = 0; m < NC; ++m) {
-            for (size_t j = 0; j < NU; ++j) {
-                const size_t hi = R::u_hi + (m * NU) + j;
-                const size_t lo = R::u_lo + (m * NU) + j;
-                b(hi) = shifted_bound(art.b_bound(hi), -xa(NXM + j)); // u ≤ upper: Σ Δu ≤ upper − u'_prev
-                b(lo) = shifted_bound(art.b_bound(lo), xa(NXM + j));
+            for (size_t j = 0; j < NUC; ++j) {
+                shift_bounds(b, R::u + (m * NU) + j, -xa(NXM + j)); // Σ Δu within the limits less u'_prev
             }
         }
-        pair_bounds<R::y_hi, NP * NYC>(b, xa);
-        pair_bounds<R::x_hi, NP * NXC>(b, xa);
-        constexpr size_t r_term = Artifacts::NI_box;
-        for (size_t row = r_term; row < r_term + NT_max; ++row) {
-            T sh{0};
+        for (size_t row = R::y; row < Artifacts::NI; ++row) {
+            const ColVec<NXA, T>& about = (row < R::terminal) ? xa : xa_dev;
+            T                     sh{0};
             for (size_t c = 0; c < NXA; ++c) {
-                sh += art.B_map(row, c) * xa_dev(c);
+                sh += art.B_map(row - R::y, c) * about(c);
             }
-            b(row) = shifted_bound(art.b_bound(row), sh);
+            shift_bounds(b, row, sh);
         }
-        b(Artifacts::NI) = art.b_bound(Artifacts::NI); // ε ≥ 0
+        if constexpr (Artifacts::NS > 0) {
+            b.lower(Artifacts::NI) = art.b_bound.lower(Artifacts::NI); // ε ≥ 0
+            b.upper(Artifacts::NI) = art.b_bound.upper(Artifacts::NI);
+        }
         if constexpr (NT_max > 0) {
             //! Terminal rows are G·z_N + G_target·q ≤ h: the target q = [y_t; u_t] moves each offset.
             ColVec<NY + NU, T> q{};
@@ -1403,7 +1447,7 @@ private:
             }
             const ColVec<NT_max, T> tq = art.G_terminal_target * q;
             for (size_t row = 0; row < art.n_terminal; ++row) {
-                b(r_term + row) -= tq(row);
+                b.upper(R::terminal + row) -= tq(row);
             }
         } else {
             static_cast<void>(y_t);
@@ -1412,25 +1456,13 @@ private:
         return b;
     }
 
-    /** @brief The @p count pairs of rows from @p first (upper) and first + count (lower): the upper row's state term B_map·x̃0 once, its negation the lower's. */
-    template<size_t first, size_t count>
-    constexpr void pair_bounds(ColVec<NI1, T>& b, const ColVec<NXA, T>& xa) const {
-        for (size_t i = 0; i < count; ++i) {
-            const size_t hi = first + i;
-            const size_t lo = first + count + i;
-            T            sh{0};
-            for (size_t c = 0; c < NXA; ++c) {
-                sh += art.B_map(hi, c) * xa(c);
-            }
-            b(hi) = shifted_bound(art.b_bound(hi), sh);
-            b(lo) = shifted_bound(art.b_bound(lo), -sh);
-        }
-    }
-
-    /** @brief A row's bound moved by the state term @p sh, or the unbounded sentinel for a row its limit leaves out. */
-    [[nodiscard]] static constexpr T shifted_bound(T bound, T sh) {
+    /** @brief Row @p row's bounds moved by its state term @p sh, an end its limit leaves out kept the unbounded sentinel. */
+    constexpr void shift_bounds(Bounds<NI1, T>& b, size_t row, T sh) const {
         constexpr T sentinel = design::unbounded_bound<T>();
-        return (bound >= sentinel / T{4}) ? sentinel : bound + sh;
+        const T     lo = art.b_bound.lower(row);
+        const T     hi = art.b_bound.upper(row);
+        b.lower(row) = (lo <= -sentinel / T{4}) ? -sentinel : lo + sh;
+        b.upper(row) = (hi >= sentinel / T{4}) ? sentinel : hi + sh;
     }
 
     [[nodiscard]] constexpr bool hard_output_or_terminal() const {
@@ -1450,23 +1482,23 @@ private:
         return false;
     }
 
-    /** @brief True when A_con z ≤ b on every enabled (non-sentinel) row. */
-    [[nodiscard]] constexpr bool qp_primal_feasible(const ColVec<Artifacts::NZ1, T>& z, const ColVec<Artifacts::NI1, T>& b) const {
-        constexpr T skip = design::unbounded_bound<T>() / T{4};
-        constexpr T c = T{32};
-        const T     e = eps<T>();
+    /** @brief True when @p z is inside both bounds of every row, an unbounded end (a sentinel) left out. */
+    [[nodiscard]] constexpr bool qp_primal_feasible(const ColVec<Artifacts::NZ1, T>& z, const Bounds<Artifacts::NI1, T>& b) const {
+        constexpr T      skip = design::unbounded_bound<T>() / T{4};
+        constexpr T      tol = T{32} * eps<T>();
+        constexpr size_t last = NZ1 - 1;
+        const auto       met = [](T az, T size, T beta) { return !(beta < skip) || az <= beta + (tol * (damp::abs(beta) + size)); };
         for (size_t i = 0; i < Artifacts::NI1; ++i) {
-            if (!(b(i) < skip)) {
-                continue;
-            }
-            T az = T{0};
-            T s = damp::abs(b(i));
-            for (size_t j = 0; j < Artifacts::NZ1; ++j) {
-                const T term = art.A_con(i, j) * z(j);
+            T az{0}; // the row's terms but the last variable's, which each side has its own coefficient on
+            T size{0};
+            for (size_t j = 0; j < last; ++j) {
+                const T term = art.A_con.A(i, j) * z(j);
                 az += term;
-                s += damp::abs(term);
+                size += damp::abs(term);
             }
-            if (az > b(i) + (c * e * s)) {
+            const T hi = art.A_con.A(i, last) * z(last);
+            const T lo = art.A_con.lower_last(i) * z(last);
+            if (!met(az + hi, size + damp::abs(hi), b.upper(i)) || !met(lo - az, size + damp::abs(lo), -b.lower(i))) {
                 return false;
             }
         }
@@ -1476,19 +1508,18 @@ private:
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units: update clamps it, as an LQG's (NDE > 0; default unbounded)
     [[no_unique_address]] Point          point_{};           ///< The operating point the QP's deviations are about (a design that took one): members, as the QP's data are
     Artifacts                            art{};
-    [[no_unique_address]] ActuatorMove   move_{}; ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
-    Solver                               qp_solver_{};
+    [[no_unique_address]] ActuatorMove   move_{};              ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
+    QP                                   qp_{};                ///< The QP's solver, and the rows in the form it takes
     [[no_unique_address]] MeasuredState  x_{};                 ///< The last measured state (no storage with an estimator)
     [[no_unique_address]] Target         target_{};            ///< The maps to the steady-state target (none for a regulator without a disturbance)
     [[no_unique_address]] HeldMap        y_r_{};               ///< The target's outputs per unit reference (0 < NH < NY)
     ColVec<NU, T>                        inv_scale_u_{};       ///< 1/s_u: the inputs into the QP's scaled units, formed where the law is built
     [[no_unique_address]] InvScaleY      inv_scale_y_{};       ///< 1/s_y: the references into the QP's scaled units (NH > 0)
-    [[no_unique_address]] HeldGradient   F_r_held_{};          ///< F_r's NP blocks of columns summed: a held reference's gradient term (NH = NY)
     [[no_unique_address]] HeldMeasured   measured_{};          ///< The measured disturbance the last control took, for the filter's next predict (with a filter and ND > 0)
     detail::AppliedRecord<NU, T>         applied_{};           ///< The held input (the base of Δu)
     InputPreview                         u_target_{};          ///< The input target of each move: the target's input the last control used, or the one set
     bool                                 follow_target_{true}; ///< Whether Ru pulls toward the target's input (no set_input_target since clear_input_target)
-    design::QPStatus                     last_status_{design::QPStatus::Success};
+    design::QPStatus                     last_qp_status_{design::QPStatus::Success};
     size_t                               last_iterations_{0};
     T                                    last_slack_{0};
     T                                    last_cost_{0};

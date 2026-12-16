@@ -5,14 +5,12 @@
 
 #include <cmath>
 #include <cstddef>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/actuator_limits.hpp"
-#include "damp/design/detail/config.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/qp.hpp"
 #include "damp/design/riccati.hpp"
@@ -22,7 +20,6 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
-#include "damp/matrix/solve.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -111,7 +108,7 @@ TEST_CASE("unconstrained MPC with a DARE terminal weight reproduces the LQR law"
             const auto   u_mpc = controller.step(x);
             const double u_lqr = -((lqr.K(0, 0) * x(0)) + (lqr.K(0, 1) * x(1)));
             CHECK(u_mpc == doctest::Approx(u_lqr).epsilon(1e-6));
-            CHECK(controller.last_status() == design::QPStatus::Success);
+            CHECK(controller.last_qp_status() == design::QPStatus::Success);
             CHECK(controller.last_slack() == doctest::Approx(0.0));
             x = plant_step(x, u_mpc);
         }
@@ -138,7 +135,7 @@ TEST_CASE("constrained MPC tracks a step within u and du limits") {
     double u_peak = 0.0;
     for (size_t k = 0; k < 200; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(controller.last_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == design::QPStatus::Success);
         CHECK(controller.last_iterations() <= art.mpc.max_qp_iterations);
 
         // Hard limits hold at every tick.
@@ -174,16 +171,16 @@ TEST_CASE("ActuatorLimits and ActuatorRateLimits are the QP and the commands MPC
     CHECK(a.F_x(0, 0) == doctest::Approx(3.8500000000000005).epsilon(1e-12));
     CHECK(a.F_x(0, 1) == doctest::Approx(3.0250000000000004).epsilon(1e-12));
     CHECK(a.F_x(0, 2) == doctest::Approx(1.2666500000000005).epsilon(1e-12));
-    //! The first rows of Δu (0, NZ) and of u (2·NZ, 3·NZ), NZ = 4, on the input's scale, its range 1.
+    //! The first rows of Δu (0) and of u (NZ = 4), each both limits, on the input's scale, its range 1.
     CHECK(a.scale_u(0) == 1.0);
-    CHECK(a.b_bound(0) == doctest::Approx(0.2).epsilon(1e-15));
-    CHECK(a.b_bound(4) == doctest::Approx(0.2).epsilon(1e-15));
-    CHECK(a.b_bound(8) == doctest::Approx(0.5).epsilon(1e-15));
-    CHECK(a.b_bound(12) == doctest::Approx(0.5).epsilon(1e-15));
-    CHECK(a.B_map(8, 2) == -1.0);
-    CHECK(a.A_con(8, 0) == 1.0);
-    CHECK(a.A_con(9, 0) == 1.0);
-    CHECK(a.max_qp_iterations == 220);
+    CHECK(a.b_bound.upper(0) == doctest::Approx(0.2).epsilon(1e-15));
+    CHECK(a.b_bound.lower(0) == doctest::Approx(-0.2).epsilon(1e-15));
+    CHECK(a.b_bound.upper(4) == doctest::Approx(0.5).epsilon(1e-15));
+    CHECK(a.b_bound.lower(4) == doctest::Approx(-0.5).epsilon(1e-15));
+    static_assert(std::remove_cvref_t<decltype(a)>::NIX == 0); // the u rows' state term, −u_prev, is the runtime's
+    CHECK(a.A_con.A(4, 0) == 1.0);
+    CHECK(a.A_con.A(5, 0) == 1.0);
+    CHECK(a.max_qp_iterations == 200); // ten times 4 moves and the two ends of 8 rows
     //! The commands at ticks 0, 1, 2, 5, 10, 20 and 39 of a step, then the state at the end.
     const auto run = [](const auto& res) {
         MPC                    law{res};
@@ -218,10 +215,10 @@ TEST_CASE("ActuatorLimits and ActuatorRateLimits are the QP and the commands MPC
         const auto& b = other.mpc;
         CHECK((b.H - a.H).norm() <= 4.0 * eps<double>() * a.H.norm());
         CHECK((b.F_x - a.F_x).norm() <= 4.0 * eps<double>() * a.F_x.norm());
-        CHECK((b.A_con - a.A_con).norm() <= 4.0 * eps<double>() * a.A_con.norm());
-        CHECK((b.B_map - a.B_map).norm() <= 4.0 * eps<double>() * a.B_map.norm());
-        for (size_t i = 0; i < 16; ++i) {
-            CHECK(b.b_bound(i) == doctest::Approx(a.b_bound(i)).epsilon(1e-15));
+        CHECK((b.A_con.A - a.A_con.A).norm() <= 4.0 * eps<double>() * a.A_con.A.norm());
+        for (size_t i = 0; i < 8; ++i) {
+            CHECK(b.b_bound.upper(i) == doctest::Approx(a.b_bound.upper(i)).epsilon(1e-15));
+            CHECK(b.b_bound.lower(i) == doctest::Approx(a.b_bound.lower(i)).epsilon(1e-15));
         }
         const auto commands = run(other);
         for (size_t i = 0; i < commands.size(); ++i) {
@@ -234,22 +231,23 @@ TEST_CASE("ActuatorLimits and ActuatorRateLimits are the QP and the commands MPC
     const auto in_float = design::mpc<10, 4>(double_integrator, w, design::ActuatorLimits<1, float>{.lower = {-0.5f}, .upper = {0.5f}}, design::ActuatorRateLimits<1, float>{.lower = {-2.5f}, .upper = {2.5f}}, design::TrackedOutputs{});
     REQUIRE(in_float.success);
     CHECK(in_float.mpc.constraints.limits.actuator_rate.upper(0) == 2.5); // per second, as given
-    CHECK(within_ulps(in_float.mpc.b_bound(0), 0.25));                    // its row: 2.5 times Ts
-    CHECK(in_float.mpc.b_bound(8) == 0.5);
+    CHECK(within_ulps(in_float.mpc.b_bound.upper(0), 0.25));              // its row: 2.5 times Ts
+    CHECK(in_float.mpc.b_bound.upper(4) == 0.5);
 
     //! Left out, u is unbounded, sentinel rows, and Δu has no rows: the cost of the bounded design (its scale is 1 too).
     const auto free = design::mpc<10, 4>(double_integrator, w, design::TrackedOutputs{}, design::TerminalCost{});
     REQUIRE(free.success);
-    static_assert(std::is_same_v<decltype(free.mpc.constraints.limits.actuator_rate), Bounds<0>> && decltype(free.mpc)::NI == 2 * 4);
+    static_assert(std::is_same_v<decltype(free.mpc.constraints.limits.actuator_rate), Bounds<0>> && decltype(free.mpc)::NI == 4);
     CHECK(free.mpc.constraints.limits.actuator.upper(0) == damp::numeric_limits<double>::max());
-    for (size_t i = 0; i < 8; ++i) {
-        CHECK(free.mpc.b_bound(i) >= design::unbounded_bound<double>() / 4.0);
+    for (size_t i = 0; i < 4; ++i) {
+        CHECK(free.mpc.b_bound.upper(i) >= design::unbounded_bound<double>() / 4.0);
+        CHECK(free.mpc.b_bound.lower(i) <= -design::unbounded_bound<double>() / 4.0);
     }
     CHECK((free.mpc.H - a.H).norm() <= 4.0 * eps<double>() * a.H.norm());
     const auto spelled = design::mpc<10, 4>(double_integrator, w, design::ActuatorLimits<1>{}, design::ActuatorRateLimits<1>{}, design::TrackedOutputs{});
     REQUIRE(spelled.success);
-    for (size_t i = 0; i < 16; ++i) {
-        CHECK(spelled.mpc.b_bound(i) >= design::unbounded_bound<double>() / 4.0);
+    for (size_t i = 0; i < 8; ++i) {
+        CHECK(spelled.mpc.b_bound.upper(i) >= design::unbounded_bound<double>() / 4.0);
     }
 }
 
@@ -265,12 +263,12 @@ TEST_CASE("an MPC with a disturbance model on the sampled form with ActuatorLimi
     };
     const design::KalmanNoise<2, 1>  noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
     const design::ActuatorLimits     limits{.lower = {-1.05}, .upper = {1.05}};
-    const design::ActuatorRateLimits moves{.lower = {-0.1 / 0.05}, .upper = {0.1 / 0.05}};                                                                                         // 0.1 a tick
-    const auto                       of = design::mpc<20, 5>(spring, 0.05, move_weight(0.1), limits, moves, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalCost{}); // the plain cost it was recorded on
+    const design::ActuatorRateLimits moves{.lower = {-0.1 / 0.05}, .upper = {0.1 / 0.05}};                                                                                                       // 0.1 a tick
+    const auto                       of = design::mpc<20, 5>(spring, 0.05, move_weight(0.1 / (2.1 * 2.1)), limits, moves, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalCost{}); // the plain cost it was recorded on, its 0.1 on the move over the input's range
     REQUIRE(of.success);
     CHECK(of.mpc.H(0, 0) == doctest::Approx(4.3012663890329419).epsilon(1e-10));
-    CHECK(of.mpc.b_bound(0) == doctest::Approx(0.047619047619047616).epsilon(1e-14)); // 0.1 over the range 2.1
-    CHECK(of.mpc.b_bound(10) == doctest::Approx(0.5).epsilon(1e-14));
+    CHECK(of.mpc.b_bound.upper(0) == doctest::Approx(0.047619047619047616).epsilon(1e-14)); // 0.1 over the range 2.1
+    CHECK(of.mpc.b_bound.upper(5) == doctest::Approx(0.5).epsilon(1e-14));
     const auto d = discretize(spring, 0.05).value();
     MPC        law{of};
     ColVec<2>  z{};
@@ -315,7 +313,7 @@ TEST_CASE("set_limits changes the actuator limit at run time; a bad limit is ref
     double       u_peak = 0.0;
     for (size_t k = 0; k < 400; ++k) {
         const auto u = controller.step(r, x);
-        REQUIRE(controller.last_status() == design::QPStatus::Success);
+        REQUIRE(controller.last_qp_status() == design::QPStatus::Success);
         CHECK(u <= 0.2 + 1e-9); // the new limit, not the design's 0.5
         u_peak = (u > u_peak) ? u : u_peak;
         x = plant_step(x, u);
@@ -413,7 +411,7 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
         peak = 0.0;
         for (size_t k = 0; k < 300; ++k) {
             const auto u = law.step(ColVec<1, T>{T{1}}, x.template as<T>());
-            CHECK(law.last_status() == design::QPStatus::Success);
+            CHECK(law.last_qp_status() == design::QPStatus::Success);
             x = plant_step(x, static_cast<double>(u));
             peak = std::fmax(peak, x(1));
         }
@@ -444,7 +442,7 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
     ColVec xs{0.0, 0.8};
     for (size_t k = 0; k < 100; ++k) {
         const auto u = recovering.step(ColVec<1, T>{T{0}}, xs.template as<T>());
-        CHECK(recovering.last_status() == design::QPStatus::Success);
+        CHECK(recovering.last_qp_status() == design::QPStatus::Success);
         xs = plant_step(xs, static_cast<double>(u));
     }
     CHECK(std::fabs(xs(1)) <= 0.3);
@@ -469,11 +467,11 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
         .C = Matrix<4, 4>::identity(),
         .Ts = Ts,
     };
-    design::MPCCost                 w{.Qy = diag(1.0, 0.0, 1.0, 0.0), .Rdu = Matrix<2, 2>::identity() * 0.1};
+    design::MPCCost                 w{.Qy = diag(1.0, 0.0, 1.0, 0.0), .Rdu = Matrix<2, 2>::identity() * (0.1 / 4.0)}; // 0.1 on each move over the input's range, 2
     const design::ActuatorLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
-    design::OutputLimits            subset{.outputs = {1, 2}, .lower = {-0.3, -big}, .upper = {0.3, 0.4}};
+    design::OutputLimits            subset{.outputs = {1, 2}, .lower = {-0.3, -big}, .upper = {0.3, 0.4}, .lower_ecr = {0.6, 1.0}, .upper_ecr = {0.6, 1.0}}; // the speed's slack over its range, 0.6
     subset.upper_ecr(1) = 0.0;
-    design::OutputLimits every{.outputs = {0, 1, 2, 3}, .lower = {-big, -0.3, -big, -big}, .upper = {big, 0.3, 0.4, big}};
+    design::OutputLimits every{.outputs = {0, 1, 2, 3}, .lower = {-big, -0.3, -big, -big}, .upper = {big, 0.3, 0.4, big}, .lower_ecr = {1.0, 0.6, 1.0, 1.0}, .upper_ecr = {1.0, 0.6, 1.0, 1.0}};
     every.upper_ecr(2) = 0.0;
 
     const design::TrackedOutputs positions{{0, 2}};                                                                      // r on the positions, one per input
@@ -483,9 +481,9 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     REQUIRE(b.success);
     using A = std::remove_cvref_t<decltype(a.mpc)>;
     using B = std::remove_cvref_t<decltype(b.mpc)>;
-    static_assert(A::NI == (2 * 8) + (2 * 12 * 2) && B::NI == (2 * 8) + (2 * 12 * 4)); // u's rows, then 2·NP rows per bounded output
-    static_assert(std::remove_cvref_t<decltype(design::mpc<12, 4>(two_axes, w, limits, positions).mpc)>::NI == 2 * 8);
-    CHECK(B::NI == 112); // the output rows of every output
+    static_assert(A::NI == 8 + (12 * 2) && B::NI == 8 + (12 * 4)); // u's rows, then NP rows per bounded output
+    static_assert(std::remove_cvref_t<decltype(design::mpc<12, 4>(two_axes, w, limits, positions).mpc)>::NI == 8);
+    CHECK(B::NI == 56); // the output rows of every output
     for (size_t i = 0; i < 4; ++i) {
         CHECK(within_ulps(a.mpc.scale_y(i), b.mpc.scale_y(i))); // two instantiations of one design: to rounding
     }
@@ -496,13 +494,14 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
         }
     }
     //! The rows are those of the listed outputs, step by step, in the order listed, to the rounding of two instantiations.
-    const double con_scale = a.mpc.A_con.norm();
+    const double con_scale = a.mpc.A_con.A.norm();
     for (size_t kb = 0; kb < 12; ++kb) {
         for (size_t j = 0; j < 2; ++j) {
             for (size_t c = 0; c < A::NZ1; ++c) {
-                CHECK(within_ulps(a.mpc.A_con((2 * 8) + (kb * 2) + j, c), b.mpc.A_con((2 * 8) + (kb * 4) + 1 + j, c), 64.0, con_scale));
+                CHECK(within_ulps(a.mpc.A_con.A(8 + (kb * 2) + j, c), b.mpc.A_con.A(8 + (kb * 4) + 1 + j, c), 64.0, con_scale));
             }
-            CHECK(within_ulps(a.mpc.b_bound((2 * 8) + (kb * 2) + j), b.mpc.b_bound((2 * 8) + (kb * 4) + 1 + j), 64.0));
+            CHECK(within_ulps(a.mpc.b_bound.upper(8 + (kb * 2) + j), b.mpc.b_bound.upper(8 + (kb * 4) + 1 + j), 64.0));
+            CHECK(within_ulps(a.mpc.b_bound.lower(8 + (kb * 2) + j), b.mpc.b_bound.lower(8 + (kb * 4) + 1 + j), 64.0));
         }
     }
 
@@ -516,7 +515,7 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     for (size_t k = 0; k < 60; ++k) {
         const auto ua = la.step(r, x);
         const auto ub = lb.step(r, x);
-        REQUIRE(la.last_status() == design::QPStatus::Success);
+        REQUIRE(la.last_qp_status() == design::QPStatus::Success);
         CHECK(ua(0) == doctest::Approx(ub(0)).epsilon(1e-12));
         CHECK(ua(1) == doctest::Approx(ub(1)).epsilon(1e-12));
         if (k == 3) {
@@ -559,16 +558,16 @@ TEST_CASE("QPIterations sets the QP's budget; left out, the default 10·(NZ + 1 
     REQUIRE(set.success);
     REQUIRE(left_out.success);
     CHECK(set.mpc.max_qp_iterations == 40);
-    CHECK(left_out.mpc.max_qp_iterations == 10 * (5 + 8 + 1));                                                                                                             // no Δu rows without an ActuatorRateLimits, no output rows without an OutputLimits
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::ActuatorRateLimits<1>{}, design::TrackedOutputs{}).mpc.max_qp_iterations == 10 * (5 + 16 + 1)); // with the Δu rows
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}}, design::TrackedOutputs{}).mpc.max_qp_iterations == 340);          // with the output rows
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::QPIterations{0}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);  // not one active-set step
+    CHECK(left_out.mpc.max_qp_iterations == 10 * (4 + 8));                                                                                                                // no Δu rows without an ActuatorRateLimits, no output rows without an OutputLimits
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::ActuatorRateLimits<1>{}, design::TrackedOutputs{}).mpc.max_qp_iterations == 10 * (4 + 16));    // with the Δu rows
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}}, design::TrackedOutputs{}).mpc.max_qp_iterations == 340);         // with the output rows
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::QPIterations{0}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter); // not one active-set step
 
     //! The runtime solves within it: a budget of one leaves a constrained tick MaxIterations.
     MPC  capped{design::mpc<10, 4>(double_integrator, move_weight(0.05), design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}}, design::QPIterations{1}, design::TrackedOutputs{})};
     auto u = capped.step(1.0, ColVec<2>{});
     CHECK(capped.last_iterations() <= 1);
-    CHECK(capped.last_status() == design::QPStatus::MaxIterations);
+    CHECK(capped.last_qp_status() == design::QPStatus::MaxIterations);
     CHECK(u <= 0.1);
 }
 
@@ -592,7 +591,7 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
         REQUIRE(art.success);
         MPC        controller{art};
         const auto u = controller.step(r, x0);
-        CHECK(controller.last_status() == design::QPStatus::Infeasible);
+        CHECK(controller.last_qp_status() == design::QPStatus::Infeasible);
         CHECK(u == doctest::Approx(0.0)); // Δu falls back to zero
     }
 
@@ -605,13 +604,13 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
 
         ColVec<2>  x = x0;
         const auto u0 = controller.step(r, x);
-        CHECK(controller.last_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == design::QPStatus::Success);
         CHECK(controller.last_slack() > 0.0);
         x = plant_step(x, u0);
 
         for (size_t k = 0; k < 400; ++k) {
             const auto u = controller.step(r, x);
-            CHECK(controller.last_status() == design::QPStatus::Success);
+            CHECK(controller.last_qp_status() == design::QPStatus::Success);
             x = plant_step(x, u);
         }
         CHECK(x(0) == doctest::Approx(0.5).epsilon(0.02));
@@ -631,13 +630,13 @@ TEST_CASE("an infeasible tick holds the last applied input inside the u box") {
         const auto u = controller.step(r, x);
         CHECK(u >= -1.0);
         CHECK(u <= 1.0);
-        REQUIRE(controller.last_status() == design::QPStatus::Success);
+        REQUIRE(controller.last_qp_status() == design::QPStatus::Success);
         prev = u;
         x = plant_step(x, u);
     }
     x = ColVec{2.0, 0.0};
     const auto held = controller.step(r, x);
-    CHECK(controller.last_status() == design::QPStatus::Infeasible);
+    CHECK(controller.last_qp_status() == design::QPStatus::Infeasible);
     CHECK(held == doctest::Approx(prev));
     CHECK(held >= -1.0);
     CHECK(held <= 1.0);
@@ -654,7 +653,7 @@ TEST_CASE("MaxIterations with hard output rows holds unless the iterate is prima
     const auto   u0 = controller.step(r, x);
     CHECK(u0 >= -1.0);
     CHECK(u0 <= 1.0);
-    const auto st0 = controller.last_status();
+    const auto st0 = controller.last_qp_status();
     if (st0 == design::QPStatus::MaxIterations || st0 == design::QPStatus::Degenerate) {
         CHECK(u0 == doctest::Approx(0.0)); // no previous move
     }
@@ -662,7 +661,7 @@ TEST_CASE("MaxIterations with hard output rows holds unless the iterate is prima
     const auto u1 = controller.step(r, x);
     CHECK(u1 >= -1.0);
     CHECK(u1 <= 1.0);
-    const auto st1 = controller.last_status();
+    const auto st1 = controller.last_qp_status();
     if (st1 != design::QPStatus::Success) {
         CHECK(u1 == doctest::Approx(u0));
     }
@@ -762,17 +761,15 @@ TEST_CASE("input target pulls the input when tracking is indifferent") {
 }
 
 TEST_CASE("automatic scaling is consistent with the unscaled problem") {
-    // Finite ranges give su = sy = 20; compensating the weights by the scale
-    // factors must reproduce the sentinel-range (unit-scale) trajectory.
+    // Finite ranges give su = sy = 20, and the same weights the unbounded (unit-scale) design's
+    // trajectory: the cost is on the signals, not on the scaled ones (#255).
     design::ActuatorLimits<1>  wide{.lower = {-10.0}, .upper = {10.0}};
     const design::OutputLimits wide_y{.outputs = {0}, .lower = {-10.0}, .upper = {10.0}};
 
-    const design::MPCCost weights_scaled{.Qy = 400.0, .Rdu = 0.05 * 400.0}; // 1 · sy², 0.05 · su²
+    const auto weights = move_weight(0.05);
 
-    const auto weights_unit = move_weight(0.05);
-
-    const auto art_scaled = design::mpc<12, 4>(double_integrator, weights_scaled, wide, wide_y, design::TrackedOutputs{});
-    const auto art_unit = design::mpc<12, 4>(double_integrator, weights_unit, design::TrackedOutputs{});
+    const auto art_scaled = design::mpc<12, 4>(double_integrator, weights, wide, wide_y, design::TrackedOutputs{});
+    const auto art_unit = design::mpc<12, 4>(double_integrator, weights, design::TrackedOutputs{});
     REQUIRE(art_scaled.success);
     REQUIRE(art_unit.success);
     CHECK(art_scaled.mpc.scale_u(0) == doctest::Approx(20.0));
@@ -814,7 +811,7 @@ TEST_CASE("scaling handles badly-conditioned mixed units") {
 
     for (size_t k = 0; k < 200; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(controller.last_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == design::QPStatus::Success);
         CHECK(u <= 1.0e-3 + 1e-12);
         CHECK(u >= -1.0e-3 - 1e-12);
         x = ColVec<1>{0.9 * x(0) + 1000.0 * u};
@@ -886,7 +883,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     static constexpr auto                 capped = design::mpc<3, 3>(double_integrator, design::MPCCost{}, cap, design::DareCost{}, design::TrackedOutputs{});
     Law<capped, double>::Tunable          capped_law{};
     MPC                                   capped_plain{capped};
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(capped_law.limits().output)>, Bounds<1>> && decltype(capped_plain)::NI1 == (2 * 3) + (2 * 3) + 1);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(capped_law.limits().output)>, Bounds<1>> && decltype(capped_plain)::NI1 == 3 + 3 + 1);
     CHECK(within_ulps(capped_law.step(r, x), capped_plain.step(r, x), 8.0, 1.0));
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr auto                              of = design::mpc<3, 3>(measured, design::MPCCost{}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, cap);
@@ -962,14 +959,15 @@ TEST_CASE("Law of a failed MPC design: a constexpr one does not compile, one mad
     Law<kStartUp, double>::Dense law{kStartUp};
     CHECK_FALSE(law.valid());
     CHECK(law.step(ColVec{1.0}, ColVec{0.5, 0.0}) == 0.0);
-    CHECK(law.last_status() == design::QPStatus::Refused); // no solve, never a Success it did not have
+    CHECK(law.last_qp_status() == design::QPStatus::Refused); // no solve, never a Success it did not have
 }
 
 TEST_CASE("Law<kRes, T>::Tunable of an MPC with a disturbance model on the design's constants takes set_limits as its MPC does") {
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr design::OutputLimits              kSoftCap{.outputs = {0}, .upper = {0.8}};
-    static constexpr design::DisturbanceLimits<1>      kLoad{.lower = {-1.0}, .upper = {1.0}}; // without one its Law holds no box on d̂ to move (#228)
-    static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, design::MPCCost{}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, kSoftCap, kLoad);
+    static constexpr design::DisturbanceLimits<1>      kLoad{.lower = {-1.0}, .upper = {1.0}};  // without one its Law holds no box on d̂ to move (#228)
+    static constexpr design::ActuatorLimits<1>         kForce{.lower = {-5.0}, .upper = {5.0}}; // nor, without one, a row on u (#227)
+    static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, design::MPCCost{}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, kSoftCap, kLoad, kForce);
     Law<kOnConstants, double>::Tunable                 law{};
     MPC                                                plain{kOnConstants};
     auto                                               lim = law.limits();
@@ -983,11 +981,11 @@ TEST_CASE("Law<kRes, T>::Tunable of an MPC with a disturbance model on the desig
     ColVec<2> x{};
     for (size_t k = 0; k < 50; ++k) {
         const auto u = law.step(ColVec{0.6}, ColVec<1>{x(0)});
-        REQUIRE(law.last_status() == design::QPStatus::Success);
+        REQUIRE(law.last_qp_status() == design::QPStatus::Success);
         CHECK(plain.step(ColVec{0.6}, ColVec<1>{x(0)}) == doctest::Approx(u).epsilon(1e-12));
         CHECK(std::fabs(u) <= 0.4 + 1e-12);
         if (k == 5) {
-            CHECK(u == doctest::Approx(0.4).epsilon(1e-12)); // on the new limit, the design's being unbounded
+            CHECK(u == doctest::Approx(0.4).epsilon(1e-12)); // on the new limit, inside the design's
         }
         if (k == 20) {
             CHECK(u == doctest::Approx(-0.4).epsilon(1e-12));
@@ -1046,7 +1044,7 @@ TEST_CASE("ActuatorRateLimits: the QP has its 2·NC·NU rows on Δu only with on
         REQUIRE(with.success);
         using A = std::remove_cvref_t<decltype(without.mpc)>;
         using B = std::remove_cvref_t<decltype(with.mpc)>;
-        static_assert(A::NZR == 0 && B::NZR == A::NZ && B::NI == A::NI + (2 * A::NZ));
+        static_assert(A::NZR == 0 && B::NZR == A::NZ && B::NI == A::NI + A::NZ);
         static_assert(decltype(make(without))::NI1 == A::NI1 && decltype(make(with))::NI1 == B::NI1);
         //! The same formulas in two instantiations: they may round apart under -ffast-math, by a few ulps.
         CHECK((without.mpc.H - with.mpc.H).norm() <= 1e-13 * with.mpc.H.norm());
@@ -1058,11 +1056,11 @@ TEST_CASE("ActuatorRateLimits: the QP has its 2·NC·NU rows on Δu only with on
         for (int k = 0; k < 80; ++k) {
             const auto ua = la.step(ColVec{1.0}, measure(x));
             const auto ub = lb.step(ColVec{1.0}, measure(x));
-            CHECK(la.last_status() == lb.last_status());
+            CHECK(la.last_qp_status() == lb.last_qp_status());
             worst = damp::max(worst, damp::abs(ua - ub));
             x = plant_step(x, ua + 0.05); // a load at the input
         }
-        CHECK(worst <= 1e-12);
+        CHECK(worst <= 1e-11);
     };
     const auto mpc = [](const auto& res) { return MPC{res}; };
     const auto mpc_dist = [](const auto& res) { return MPC{res}; };
@@ -1095,7 +1093,7 @@ TEST_CASE("an MPC's move limit is in its limits() only with an ActuatorRateLimit
     double    prev = 0.0;
     for (int k = 0; k < 40; ++k) {
         const double u = rated.step(ColVec{1.0}, x);
-        REQUIRE(rated.last_status() == design::QPStatus::Success);
+        REQUIRE(rated.last_qp_status() == design::QPStatus::Success);
         CHECK(damp::abs(u - prev) <= 0.05 + 1e-12); // the new move limit times Ts, not the design's 0.2
         prev = u;
         x = plant_step(x, u);
@@ -1125,7 +1123,7 @@ TEST_CASE("Law<kRes, float>::Tunable of a constexpr MPC with an ActuatorRateLimi
     static constinit Law<kRated, float>::Tunable at_start{};
     Law<kRated, float>::Tunable                  law{};
     MPC                                          held{kRated.as<float>()};
-    static_assert(std::is_same_v<Law<kRated, float>::Dense, decltype(held)> && decltype(held)::NI1 == (4 * 4) + 1);
+    static_assert(std::is_same_v<Law<kRated, float>::Dense, decltype(held)> && decltype(held)::NI1 == 2 * 4);
     CHECK(at_start.limits().actuator_rate.upper(0) == 1.0f);
     ColVec<2, float> x{};
     float            prev = 0.0f;

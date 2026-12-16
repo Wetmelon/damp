@@ -34,13 +34,6 @@ namespace damp {
 namespace design {
 namespace detail {
 
-/** @brief The poles of a placed gain or filter, in the plant's scalar: the gain's or the filter's, and the design adds 0 for the delay states. */
-template<size_t N, typename T>
-struct PlacedPoles {
-    static constexpr size_t          listed = N; ///< The poles it lists
-    damp::array<damp::complex<T>, N> poles{};    ///< The poles listed, in the time domain of the plant
-};
-
 /**
  * @brief A filter's poles list the count it places: the plant's states plus the disturbance
  *        states. A compile error otherwise, the two counts its template arguments.
@@ -70,13 +63,14 @@ consteval bool observer_gain_size() {
     return kRowsExpected == kRowsGiven && kColsExpected == kColsGiven;
 }
 
-/** @brief The listed poles mapped into the model's domain, z = e^{s·Ts} on a sampled one (@p D sampled), then 0 for the @p NZ states placed deadbeat. */
+/** @brief The listed poles mapped into the model's domain, z = e^{s·Ts} on a sampled one (@p D sampled), then 0 for the @p NZ states placed deadbeat, in the least defective structure; the structure and the objective as listed. */
 template<size_t NZ, Domain D, size_t NP, typename T>
-[[nodiscard]] constexpr damp::array<damp::complex<T>, NP + NZ> with_deadbeat(const damp::array<damp::complex<T>, NP>& listed, T Ts) {
-    const auto                             mapped = (D == Domain::sampled) ? poles_s_to_z(listed, Ts) : listed;
-    damp::array<damp::complex<T>, NP + NZ> out{};
+[[nodiscard]] constexpr PlacedPoles<NP + NZ, T> with_deadbeat(const PlacedPoles<NP, T>& listed, T Ts) {
+    const auto              mapped = (D == Domain::sampled) ? poles_s_to_z(listed.poles, Ts) : listed.poles;
+    PlacedPoles<NP + NZ, T> out{.objective = listed.objective, .objective_weight = listed.objective_weight, .counted = listed.counted};
     for (size_t i = 0; i < NP; ++i) {
-        out[i] = mapped[i];
+        out.poles[i] = mapped[i];
+        out.chain[i] = listed.chain[i];
     }
     return out;
 }
@@ -112,10 +106,10 @@ template<size_t NX, typename T>
  */
 template<size_t NX, size_t NY, typename T>
 [[nodiscard]] constexpr PlacedFilterGain<NX, NY, T> with_innovation_gain(
-    PlacedFilterGain<NX, NY, T>              out,
-    const Matrix<NX, NX, T>&                 A,
-    const Matrix<NY, NX, T>&                 C,
-    const damp::array<damp::complex<T>, NX>& poles
+    PlacedFilterGain<NX, NY, T> out,
+    const Matrix<NX, NX, T>&    A,
+    const Matrix<NY, NX, T>&    C,
+    const PlacedPoles<NX, T>&   placed
 ) {
     //! eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ), so Mᵀ is a state-feedback gain for (Aᵀ, (C A)ᵀ).
     const Matrix<NX, NX, T>           At = A.transpose();
@@ -130,8 +124,10 @@ template<size_t NX, size_t NY, typename T>
     } else {
         //! A numerically singular: place M directly, never dividing by A. A's (near) null space
         //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
-        Matrix<NY, NX, T> Mt{};
-        DesignStatus      status = place_gain(At, CAt, poles, Mt, out.e);
+        const auto        direct = place_gain(At, CAt, placed);
+        Matrix<NY, NX, T> Mt = direct.K;
+        DesignStatus      status = direct.status;
+        out.e = direct.e;
         if (status != DesignStatus::ok) {
             //! That pair is rank-deficient by construction, and a repeated pole at 0 (two or more
             //! delay states) reaches a rank test that reads roundoff. L places the poles, and an
@@ -143,7 +139,7 @@ template<size_t NX, size_t NY, typename T>
                 const bool              solves = Matrix<NX, NY, T>((A * M_L) - out.L).norm() <= tol;
                 const Matrix<NY, NX, T> from_L = M_L.transpose();
                 if (solves) {
-                    if (const auto e = matched_poles(At, CAt, from_L, poles)) {
+                    if (const auto e = matched_poles(At, CAt, from_L, placed.poles)) {
                         Mt = from_L;
                         out.e = *e;
                         status = DesignStatus::ok;
@@ -165,10 +161,9 @@ template<size_t NX, size_t NY, typename T>
  *        L = place(Aᵀ, Cᵀ, p)ᵀ, and the innovation gain M the runtime runs in the current form
  *
  * The predictor error e[k+1] = (A − L C) e[k] is placed by the dual of state-feedback placement:
- * eig(A − L C) = eig(Aᵀ − Cᵀ Lᵀ), so Lᵀ is a state-feedback gain for (Aᵀ, Cᵀ), placed by the robust
- * Kautsky–Nichols–Van Dooren routine (design::detail::place_gain). Multi-output (NY ≤ NX) for
- * free; the spectrum is assigned exactly and the eigenvector conditioning minimized. Complex
- * poles come as adjacent conjugate pairs, and the spectrum must be non-defective.
+ * eig(A − L C) = eig(Aᵀ − Cᵀ Lᵀ), so Lᵀ is a state-feedback gain for (Aᵀ, Cᵀ), placed by
+ * design::detail::place_gain with its eigenvectors turned apart. Multi-output (NY ≤ NX) for free.
+ * Complex poles come with their conjugates; a pole repeated more than NY times takes chains.
  *
  * The current form runs M, A M = L: then (I − M C) A = A⁻¹ (A − L C) A, so the current-form error
  * e[k|k] = (I − M C) A e[k−1|k−1] has the placed poles. The solve is taken only when
@@ -194,30 +189,27 @@ template<size_t NX, size_t NY, typename T>
  *
  * @note Compare with MATLAB®'s L = place(A', C', p)' and the current estimator's Mx = A \ L.
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
- * @see "Robust pole assignment in linear state feedback" (Kautsky, Nichols & Van Dooren, 1985),
- *      International Journal of Control 41(5)
  *
  * @return L, M and e; status bad_weights for an entry of A or C that is not finite,
  *         invalid_parameter for a pole that is not finite, not_placeable for an unobservable mode
- *         or a spectrum that cannot be placed (a pole repeated more than NY times, complex poles
- *         not in adjacent conjugate pairs), singular for a rank-deficient C (or C A, on a
+ *         or a spectrum that cannot be placed (a complex pole without its conjugate, a structure
+ *         the readings do not allow), singular for a rank-deficient C (or C A, on a
  *         numerically singular A)
  */
 template<size_t NX, size_t NY, typename T>
-[[nodiscard]] constexpr PlacedFilterGain<NX, NY, T> place_filter_gain(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C, const damp::array<damp::complex<T>, NX>& poles) {
+[[nodiscard]] constexpr PlacedFilterGain<NX, NY, T> place_filter_gain(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C, const PlacedPoles<NX, T>& placed) {
     static_assert(NY <= NX, "A filter cannot place more poles than states (NY <= NX).");
     const auto finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(A, finite) || !mat::all_of(C, finite)) {
         return refused<PlacedFilterGain<NX, NY, T>>(DesignStatus::bad_weights);
     }
     PlacedFilterGain<NX, NY, T> out{};
-    Matrix<NY, NX, T>           Lt{};
-    const DesignStatus          status = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), poles, Lt, out.e);
-    if (status != DesignStatus::ok) {
-        return refused<PlacedFilterGain<NX, NY, T>>(status);
+    const auto                  dual = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), placed);
+    if (!dual.success) {
+        return refused<PlacedFilterGain<NX, NY, T>>(dual.status);
     }
-    out.L = Lt.transpose();
-    return with_innovation_gain(out, A, C, poles); // e again, from M
+    out.L = dual.K.transpose();
+    return with_innovation_gain(out, A, C, placed); // e again, from M
 }
 
 /** @brief The noise inputs of the filter's model as kalman_design gives them: the plant's or its states, then d's or none. */
@@ -294,8 +286,7 @@ template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_
  * place on (Aᵀ, Cᵀ), then A M = L, or the direct placement on a singular A), and its rows on the
  * delay states are G_v·M_d, the correction of d they carry. The error poles are the core's, then
  * the shift's zeros. A late reading's delay states (OutputDelay) are in the core, placed at 0
- * with the rest: with several readings a pole is placed at most NY times, so two or more delay
- * states per reading are refused with not_placeable then.
+ * with the rest, as chains where there are more of them than readings.
  *
  * @p model is the model of @p sys with @p delay when the caller has sampled it already, else null,
  * and @p channels a disturbance model's channels on it when the caller has worked them out, else null.
@@ -371,7 +362,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             Cc(y, c) = v;
         }
     }
-    const auto placed_core = place_filter_gain(Ac, Cc, with_deadbeat<NWS, D>(placed.poles, Ts));
+    const auto placed_core = place_filter_gain(Ac, Cc, with_deadbeat<NWS, D>(placed, Ts));
     if (!placed_core.success) {
         return refused<Filter>(placed_core.status);
     }

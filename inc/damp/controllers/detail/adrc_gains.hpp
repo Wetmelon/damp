@@ -34,14 +34,11 @@ template<typename T>
 
 /**
  * @brief An ADRCController's gains, its fixed sample period and its PD gains: the members an
- *        ADRCController holds, its ESO's maps members too (HeldEso), or the constants of a
- *        `constexpr` design's Law<kRes, T> (ConstantADRCGains)
+ *        ADRCController holds, or the constants of a `constexpr` design's Law<kRes, T>
  */
 template<size_t NX, typename T, SisoShape Shape = SisoShape{}>
 struct ADRCGainSet {
-    static constexpr bool      constant = false; ///< Members of the runtime, settable
-    static constexpr SisoShape siso = Shape;     ///< The command's limits held, and whether the design was checked
-    using Eso = HeldEso<NX, T, Shape.checked>;   ///< The ESO's maps: members
+    static constexpr SisoShape siso = Shape; ///< The command's limits held, and whether the design was checked
 
     T                                                                   wc{T{0}};     ///< [rad/s] Controller bandwidth ω_c
     T                                                                   wo{T{0}};     ///< [rad/s] Observer bandwidth ω_o
@@ -52,37 +49,16 @@ struct ADRCGainSet {
     T                                                                   Ts{T{0}};     ///< [s] The tick's period, which set_gains designs at
 };
 
-/**
- * @brief A `constexpr` design::adrc's gains as constants of the type: what an ADRCController reads
- *        in place of its gain members, in the runtime's scalar, beside its ESO's maps on the same
- *        design (ConstantEso)
- *
- * Each member is static, so Law<kRes, T> stores none of them: K_p, K_d and b₀ sit in flash and fold
- * into the tick, a zero K_d (a first-order law) is no code, and the ESO's chain of integrators
- * costs nothing.
- *
- * @tparam Res design::adrc's result, `constexpr`
- * @tparam T   The runtime's scalar
- */
-template<const auto& Res, typename T>
-struct ConstantADRCGains {
-    static constexpr bool      constant = true;                  ///< The gains are the type's: set_gains is absent
-    static constexpr SisoShape siso = siso_shape_of(Res.limits); ///< The limits the design gives, checked
-    using Limits = ConstantSisoLimits<Res, T>;                   ///< The limits are the type's too: set_limits is absent
-    using Eso = ConstantEso<Res, T>;                             ///< The ESO's maps: constants of the type
-
-    static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
-    static constexpr T    wc = design.gains.wc;          ///< [rad/s] Controller bandwidth ω_c
-    static constexpr T    wo = design.gains.wo;          ///< [rad/s] Observer bandwidth ω_o
-    static constexpr T    b0 = design.gains.b0;          ///< Plant gain b₀
-    static constexpr auto inv = adrc_inverse_gain(b0);   ///< 1/b₀, if the law can divide by b₀ in the runtime's scalar
-    static constexpr T    inv_b0 = inv ? *inv : T{0};    ///< 1/b₀, which the tick scales the control law by
-    static constexpr T    Kp = design.Kp;                ///< Proportional gain
-    static constexpr T    Kd = design.Kd;                ///< Derivative gain
-    static constexpr T    Ts = design.Ts;                ///< [s] The tick's period
-
-    static constexpr bool ok = inv.has_value() && damp::isfinite(Kp) && damp::isfinite(Kd); ///< The tick can scale by 1/b₀ (either sign) in the runtime's scalar
-};
+/** @brief The gain set of a design @p r (an ADRCResult, or another law's set), in the scalar @p T; its 1/b₀ is 0 where the law cannot divide by b₀ (adrc_inverse_gain). */
+template<size_t NX, typename T, SisoShape Shape = SisoShape{}, typename G, typename R>
+[[nodiscard]] constexpr ADRCGainSet<NX, T, Shape> adrc_gain_set(const G& gains, const R& r) {
+    const T                   b0 = static_cast<T>(gains.b0);
+    ADRCGainSet<NX, T, Shape> set{.wc = static_cast<T>(gains.wc), .wo = static_cast<T>(gains.wo), .b0 = b0, .inv_b0 = adrc_inverse_gain(b0).value_or(T{0}), .Kp = static_cast<T>(r.Kp), .Ts = static_cast<T>(r.Ts)};
+    if constexpr (NX == 2) {
+        set.Kd = static_cast<T>(r.Kd);
+    }
+    return set;
+}
 
 } // namespace damp::detail
 

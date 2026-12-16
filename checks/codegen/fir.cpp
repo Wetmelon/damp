@@ -14,6 +14,6 @@ constexpr double kTs = 1e-3;
 } // namespace
 
 extern "C" float tick__fir(const float* x) {
-    static constinit damp::FirFilter<32, float> fir{damp::design::fir<32>(32, 100.0, kTs)};
-    return fir(*x);
+    static constinit damp::FirFilter<32, float> fir{damp::design::fir<32>({.taps = 32, .cutoff = 100.0}, kTs)};
+    return fir.step(*x);
 }

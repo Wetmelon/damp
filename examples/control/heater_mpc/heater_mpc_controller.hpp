@@ -47,10 +47,9 @@ inline constexpr design::OperatingPoint kAtAmbient{.x = {kAmbient}, .u = {0.0}, 
 inline constexpr std::size_t kHorizon = 12; // [periods] 60 s, two time constants
 
 /// Per second, the cost of heater_lqg/'s LQG: the temperature error at Qy = 1 per °C², the power's
-/// distance from what holds the setpoint at R = 0.2 per W², and no weight on its moves. The MPC
-/// weighs the power over its limit's range, 0 … Pmax, so R in its units is Ru = R·Pmax²; while no
+/// distance from what holds the setpoint at R = 0.2 per W², and no weight on its moves. While no
 /// limit binds, the MPC applies that LQG's law (see the derivation).
-inline constexpr design::MPCCost kCost{.Qy = 1.0, .Rdu = 0.0, .Ru = 0.2 * kPmax * kPmax};
+inline constexpr design::MPCCost kCost{.Qy = 1.0, .Rdu = 0.0, .Ru = 0.2};
 /// The cartridge: 0 … Pmax.
 inline constexpr design::ActuatorLimits kLimits{.lower = {0.0}, .upper = {kPmax}};
 /// The model's error on the block (0.01 °C²/s), a density, and the thermistor's variance per
@@ -79,11 +78,11 @@ using SetpointAhead = damp::array<float, kHorizon>;
 /// setpoint before it happens (it stops heating ahead of a step down) instead of after.
 template<typename Mpc>
 [[nodiscard]] inline float heater_period(Mpc& mpc, const SetpointAhead& setpoint_c, float temperature_c) {
-    typename Mpc::Preview r{};
+    typename Mpc::Preview y_ref{};
     for (std::size_t k = 0; k < kHorizon; ++k) {
-        r[k] = setpoint_c[k];
+        y_ref[k] = setpoint_c[k];
     }
-    return mpc.step(r, temperature_c);
+    return mpc.step(y_ref, temperature_c);
 }
 
 } // namespace damp::examples_heater_mpc

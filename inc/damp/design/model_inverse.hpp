@@ -44,12 +44,12 @@
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
-#include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp" // IWYU pragma: export
+#include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/complex.hpp"
@@ -166,15 +166,36 @@ using state_feedforward_options = option_set<kind::InputDelay, kind::OperatingPo
 using output_inverse_options = option_set<kind::TrackedOutputs, kind::InputDelay, kind::OperatingPoint>;
 
 /**
+ * @brief True when the columns of @p M can be inverted with digits to spare: κ = σ_max/σ_min at most
+ *        1/√ε (2900 in float, 6.7·10⁷ in double), each column scaled to unit length first
+ *
+ * An inverse amplifies the relative rounding of what it multiplies by κ, so at 1/√ε half the
+ * digits of u* are noise; past it, two inputs act so nearly alike that u* is mostly their
+ * difference. The scaling takes the inputs' units out: a torque in mN·m beside a force in kN is
+ * not ill-conditioned for that.
+ */
+template<size_t R, size_t C, typename T>
+[[nodiscard]] constexpr bool well_conditioned_columns(const Matrix<R, C, T>& M) {
+    Matrix<R, C, T> unit{};
+    for (size_t c = 0; c < C; ++c) {
+        const T norm = mat::detail::scaled_norm2<T>(R, [&](size_t i) { return damp::abs(M(i, c)); });
+        for (size_t i = 0; i < R && norm > T{0}; ++i) {
+            unit(i, c) = M(i, c) / norm;
+        }
+    }
+    return mat::rank(unit, damp::sqrt(eps<T>())) == C;
+}
+
+/**
  * @brief state_feedforward on the discrete model @p model (the plant's states, then any delay
  *        states): B⁺ = R⁻¹Qᵀ from the QR of B, and B⁺(A − I)
- * @return refused with DesignStatus::singular when B loses rank
+ * @return refused with DesignStatus::singular when B loses rank or nearly does (well_conditioned_columns)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr StateFeedforwardResult<NX, NU, T> feedforward_on(const StateSpace<NX, NU, NY, T, NW, NV>& model) {
     using Result = StateFeedforwardResult<NX, NU, T>;
-    if (mat::rank(model.B) < NU) {
-        return refused<Result>(DesignStatus::singular); // B loses rank: an input does nothing the others cannot
+    if (!well_conditioned_columns(model.B)) {
+        return refused<Result>(DesignStatus::singular); // an input does nothing, or almost nothing, the others cannot
     }
     const auto qr = mat::qr_decompose(model.B);
     const auto B_pinv = mat::solve(qr.R.upper_triangle(), Matrix<NU, NX, T>(qr.Q.transpose()));
@@ -277,7 +298,9 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  * @par Errors
  * - `invalid_sample_time`: a continuous model (Ts = 0).
  * - `bad_weights`: an entry of the model that is not finite.
- * - `singular`: B does not have full column rank (two inputs that act alike).
+ * - `singular`: B does not have full column rank, or is too close to losing it (two inputs that act
+ *   alike): its condition number, columns scaled to unit length, is above 1/√ε, 2900 in float and
+ *   6.7·10⁷ in double. Past that, half the digits of u* are rounding.
  * - `invalid_parameter`: an operating point with an entry that is not finite.
  * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
  *   (LinearizationResult::drift): the feedforward would hold u_op at x_op, where the model moves.
@@ -286,8 +309,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  *
  * @par Algorithm
  * B⁺ comes from the Householder QR of B, B = QR, as R⁻¹Qᵀ by back substitution: no normal
- * equations and no inverse. Rank is read from B's singular values (mat::rank), which do not depend
- * on the order of the inputs.
+ * equations and no inverse. Rank and condition are read from B's singular values (mat::rank), which
+ * do not depend on the order of the inputs.
  *
  * The diagonal of an unpivoted QR does depend on it. For B = [b₀, b₀ + 10⁻⁴·b₂, b₂], with
  * σ₃/σ₁ = 10⁻¹⁷, every |R(j, j)| clears its column's floor and B⁺ has entries of 2·10¹⁶, while
@@ -343,7 +366,7 @@ template<PlantModel P, typename... Opts>
  *   u^\star_k = U_h y^\star_k + U_p d + U_s s_k,\qquad
  *   s_{k+1} = S s_k + S_p d .
  * @f]
- * At rest d = 0 and s = 0, so x* = X_h·y* is the steady state a law's target holds at r = y*.
+ * At rest d = 0 and s = 0, so x* = X_h·y* is the steady state a law's target holds at y_ref = y*.
  *
  * About an operating point (a linearization as the plant, or an OperatingPoint option) the maps are
  * the deviation model's and y*, x* and u* are absolute: @c operating_point holds the point on the
@@ -436,8 +459,8 @@ struct Decoupling {
  * A Markov row m = Cᵢ·A^(j−1)·B counts as zero when every entry is within 16(j + 1)·n·ε of the
  * same product taken in absolute values, |Cᵢ|·|A|^(j−1)·|B|. That bound does not change when
  * the states are rescaled, so the relative degree does not depend on their units. An output no
- * input reaches within n samples is refused, and so is a decoupling matrix that loses rank
- * (mat::rank) once its rows are scaled to unit size.
+ * input reaches within n samples is refused, and so is a decoupling matrix that loses rank, or
+ * nearly does (well_conditioned_columns), once its rows are scaled to unit size.
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr Decoupling<NX, NU, T> decoupling(
@@ -493,7 +516,7 @@ template<size_t NX, size_t NU, typename T>
             unit_rows(i, c) = out.D(i, c) / peak;
         }
     }
-    if (mat::rank(unit_rows) == NU) { // singular values: an unpivoted QR's verdict depends on the column order
+    if (well_conditioned_columns(unit_rows)) { // singular values: an unpivoted QR's verdict depends on the column order
         out.status = DesignStatus::ok;
     }
     return out;
@@ -579,7 +602,7 @@ template<size_t NX, typename T>
             out.nearest_outside = modulus;
         }
     }
-    out.stable = reorder_schur(out.T_form, out.Z, [](const damp::complex<T>& lambda) { return lambda.abs() < T{1}; });
+    out.stable = mat::detail::reorder_schur(out.T_form, out.Z, [](const damp::complex<T>& lambda) { return lambda.abs() < T{1}; });
     if (out.stable == inside) {
         out.status = DesignStatus::ok;
     }
@@ -598,7 +621,7 @@ template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool trailing_solve(const Matrix<NX, NX, T>& Tf, size_t first, T shift, Matrix<NX, NU, T>& X) {
     size_t end = NX; // rows [end, NX) are solved
     while (end > first) {
-        const bool   pair = (end - first >= 2) && schur_subdiagonal(Tf, end - 2);
+        const bool   pair = (end - first >= 2) && mat::detail::schur_subdiagonal(Tf, end - 2);
         const size_t top = pair ? end - 2 : end - 1;
         for (size_t c = 0; c < NU; ++c) {
             for (size_t i = top; i < end; ++i) {
@@ -928,7 +951,7 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
         }
         const auto rows = selected_outputs<NY>(listed_outputs(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)));
         if (!rows) {
-            return refused<Result>(DesignStatus::bad_weights);
+            return refused<Result>(DesignStatus::bad_output_lists);
         }
         return inverse_on<NP>(m.law, *rows);
     }
@@ -1020,10 +1043,11 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  *
  * @par Errors
  * - `invalid_sample_time`: a continuous model.
- * - `bad_weights`: an entry of the model that is not finite, or a controlled output out of range or
- *   listed twice.
+ * - `bad_weights`: an entry of the model that is not finite.
+ * - `bad_output_lists`: a controlled output out of range or listed twice.
  * - `singular`: an output no input reaches, a singular decoupling matrix (the model has no vector
- *   relative degree for these outputs, or is not invertible), or a zero within √ε of the unit
+ *   relative degree for these outputs, or is not invertible) or one whose condition number, rows
+ *   then columns scaled to unit size, is above 1/√ε, as state_feedforward's B, or a zero within √ε of the unit
  *   circle (the zero at −1 of a sampled double integrator, a zero at 1).
  * - `invalid_parameter`: NP ≤ max rᵢ, a preview that does not reach the inputs' effect; an
  *   operating point with an entry that is not finite.
@@ -1141,30 +1165,17 @@ struct FeedforwardMatrices {
     }(); ///< u_op (empty without a point)
 };
 
-/** @brief A StateFeedforward's maps on the design's nonzeros, as members: Law<kRes, T>::Tunable's store. */
-template<const auto& Res, typename T>
-struct MaskedFeedforward : FeedforwardMatrices<Res, T> {
-    using Matrices = FeedforwardMatrices<Res, T>;       ///< The design's maps
-    static constexpr bool constant = false;             ///< The values are members
-    static constexpr bool point = Matrices::kPoint;     ///< The feedforward runs about an operating point
-    static constexpr auto about = Matrices::kAbout;     ///< The design's point parameter
-    using B_pinv = MaskedOf<Matrices::kB_pinv>;         ///< B⁺
-    using drift = MaskedOf<Matrices::kDrift>;           ///< B⁺(A − I)
-    using PointX = ColVec<Matrices::kPointX.rows(), T>; ///< x_op on the model: a member, which set_gains moves
-    using PointU = ColVec<Matrices::kPointU.rows(), T>; ///< u_op: a member, which set_gains moves
-};
-
-/** @brief A StateFeedforward's maps on the design's nonzeros, as constants of the type: Law<kRes, T>'s store. */
-template<const auto& Res, typename T>
-struct ConstantFeedforward : FeedforwardMatrices<Res, T> {
-    using Matrices = FeedforwardMatrices<Res, T>;     ///< The design's maps
-    static constexpr bool constant = true;            ///< The matrices are constants of the type
-    static constexpr bool point = Matrices::kPoint;   ///< The feedforward runs about an operating point
-    static constexpr auto about = Matrices::kAbout;   ///< The design's point parameter
-    using B_pinv = ConstantMasked<Matrices::kB_pinv>; ///< B⁺
-    using drift = ConstantMasked<Matrices::kDrift>;   ///< B⁺(A − I)
-    using PointX = ConstantMasked<Matrices::kPointX>; ///< x_op on the model: constants of the type, its zeros no code
-    using PointU = ConstantMasked<Matrices::kPointU>; ///< u_op: constants of the type, its zeros no code
+/** @brief A StateFeedforward's maps on a `constexpr` design's nonzeros: its Law<kRes, T>'s store, constants of the type, or its ::Tunable's, members. */
+template<const auto& Res, typename T, bool Constant>
+struct FeedforwardStore : FeedforwardMatrices<Res, T> {
+    using Matrices = FeedforwardMatrices<Res, T>;                                                                         ///< The design's maps
+    static constexpr bool constant = Constant;                                                                            ///< The maps are constants of the type
+    static constexpr bool point = Matrices::kPoint;                                                                       ///< The feedforward runs about an operating point
+    static constexpr auto about = Matrices::kAbout;                                                                       ///< The design's point parameter
+    using B_pinv = OnDesign<Matrices::kB_pinv, Constant>;                                                                 ///< B⁺
+    using drift = OnDesign<Matrices::kDrift, Constant>;                                                                   ///< B⁺(A − I)
+    using PointX = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointX>, ColVec<Matrices::kPointX.rows(), T>>; ///< x_op on the model: a constant, its zeros no code, or a member, which set_gains moves
+    using PointU = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointU>, ColVec<Matrices::kPointU.rows(), T>>; ///< u_op: a constant, its zeros no code, or a member, which set_gains moves
 };
 
 /** @brief Where an OutputInverse keeps its maps: in the object, any value at run time; with @p Point (the InversePlant its point is of) the operating point, members. */
@@ -1224,42 +1235,23 @@ struct OutputInverseMatrices {
     }(); ///< y_op on the controlled outputs (empty without a point)
 };
 
-/** @brief An OutputInverse's maps on the design's nonzeros, as members: Law<kRes, T>::Tunable's store. */
-template<const auto& Res, typename T>
-struct MaskedOutputInverse : OutputInverseMatrices<Res, T> {
-    using M = OutputInverseMatrices<Res, T>;           ///< The design's maps
-    static constexpr bool constant = false;            ///< The values are members
-    static constexpr bool point = M::kPoint;           ///< The inverse runs about an operating point
-    static constexpr auto about = M::kAbout;           ///< The design's point parameter
-    using x_hold = MaskedOf<M::kx_hold>;               ///< x* per unit y*ₖ
-    using u_hold = MaskedOf<M::ku_hold>;               ///< u* per unit y*ₖ
-    using x_preview = MaskedOf<M::kx_preview>;         ///< x* per unit preview step
-    using u_preview = MaskedOf<M::ku_preview>;         ///< u* per unit preview step
-    using zero_dynamics = MaskedOf<M::kzero_dynamics>; ///< The stable zero dynamics
-    using zero_preview = MaskedOf<M::kzero_preview>;   ///< Their input per unit preview step
-    using u_zero = MaskedOf<M::ku_zero>;               ///< u* per unit zero-dynamics state
-    using PointX = ColVec<M::kPointX.rows(), T>;       ///< x_op on the model: a member, which set_gains moves
-    using PointU = ColVec<M::kPointU.rows(), T>;       ///< u_op: a member, which set_gains moves
-    using PointY = ColVec<M::kPointY.rows(), T>;       ///< y_op on the controlled outputs: a member, which set_gains moves
-};
-
-/** @brief An OutputInverse's maps on the design's nonzeros, as constants of the type: Law<kRes, T>'s store. */
-template<const auto& Res, typename T>
-struct ConstantOutputInverse : OutputInverseMatrices<Res, T> {
-    using M = OutputInverseMatrices<Res, T>;                 ///< The design's maps
-    static constexpr bool constant = true;                   ///< The matrices are constants of the type
-    static constexpr bool point = M::kPoint;                 ///< The inverse runs about an operating point
-    static constexpr auto about = M::kAbout;                 ///< The design's point parameter
-    using x_hold = ConstantMasked<M::kx_hold>;               ///< x* per unit y*ₖ
-    using u_hold = ConstantMasked<M::ku_hold>;               ///< u* per unit y*ₖ
-    using x_preview = ConstantMasked<M::kx_preview>;         ///< x* per unit preview step
-    using u_preview = ConstantMasked<M::ku_preview>;         ///< u* per unit preview step
-    using zero_dynamics = ConstantMasked<M::kzero_dynamics>; ///< The stable zero dynamics
-    using zero_preview = ConstantMasked<M::kzero_preview>;   ///< Their input per unit preview step
-    using u_zero = ConstantMasked<M::ku_zero>;               ///< u* per unit zero-dynamics state
-    using PointX = ConstantMasked<M::kPointX>;               ///< x_op on the model: constants of the type, its zeros no code
-    using PointU = ConstantMasked<M::kPointU>;               ///< u_op: constants of the type, its zeros no code
-    using PointY = ConstantMasked<M::kPointY>;               ///< y_op on the controlled outputs: constants of the type, its zeros no code
+/** @brief An OutputInverse's maps on a `constexpr` design's nonzeros: its Law<kRes, T>'s store, constants of the type, or its ::Tunable's, members. */
+template<const auto& Res, typename T, bool Constant>
+struct OutputInverseStore : OutputInverseMatrices<Res, T> {
+    using M = OutputInverseMatrices<Res, T>;                                                                ///< The design's maps
+    static constexpr bool constant = Constant;                                                              ///< The maps are constants of the type
+    static constexpr bool point = M::kPoint;                                                                ///< The inverse runs about an operating point
+    static constexpr auto about = M::kAbout;                                                                ///< The design's point parameter
+    using x_hold = OnDesign<M::kx_hold, Constant>;                                                          ///< x* per unit y*ₖ
+    using u_hold = OnDesign<M::ku_hold, Constant>;                                                          ///< u* per unit y*ₖ
+    using x_preview = OnDesign<M::kx_preview, Constant>;                                                    ///< x* per unit preview step
+    using u_preview = OnDesign<M::ku_preview, Constant>;                                                    ///< u* per unit preview step
+    using zero_dynamics = OnDesign<M::kzero_dynamics, Constant>;                                            ///< The stable zero dynamics
+    using zero_preview = OnDesign<M::kzero_preview, Constant>;                                              ///< Their input per unit preview step
+    using u_zero = OnDesign<M::ku_zero, Constant>;                                                          ///< u* per unit zero-dynamics state
+    using PointX = damp::conditional_t<Constant, ConstantMasked<M::kPointX>, ColVec<M::kPointX.rows(), T>>; ///< x_op on the model: a constant, its zeros no code, or a member, which set_gains moves
+    using PointU = damp::conditional_t<Constant, ConstantMasked<M::kPointU>, ColVec<M::kPointU.rows(), T>>; ///< u_op: a constant, its zeros no code, or a member, which set_gains moves
+    using PointY = damp::conditional_t<Constant, ConstantMasked<M::kPointY>, ColVec<M::kPointY.rows(), T>>; ///< y_op on the controlled outputs: a constant, its zeros no code, or a member, which set_gains moves
 };
 
 } // namespace detail
@@ -1430,13 +1422,20 @@ private:
 template<size_t NX, size_t NU, typename T, auto OP>
 StateFeedforward(const design::StateFeedforwardResult<NX, NU, T, OP>&) -> StateFeedforward<NX, NU, T, detail::HeldFeedforward<NX, NU, T, OP>>;
 
+/** @brief A state and the input at it: a point of a reference trajectory returned by OutputInverse::step(). */
+template<size_t NX, size_t NU, typename T>
+struct TargetPoint {
+    ColVec<NX, T> x{}; ///< x*
+    ColVec<NU, T> u{}; ///< u*
+};
+
 /**
  * @brief The stable inverse at run time: the reference point (x*, u*) from the output reference
  *        over the preview, seven matrix–vector products and the zero dynamics' state
  *
  * Runs design::output_inverse. Each tick takes y*ₖ … y*ₖ₊NP₋₁ and returns x*ₖ and u*ₖ, the
  * state and the input now of the model's trajectory through them. A law takes them as its
- * reference point: `law.control({}, p.x, p.u)` for a law with a target (an LQG with a disturbance model), whose r is then
+ * reference point: `law.control({}, p.x, p.u)` for a law with a target (an LQG with a disturbance model), whose y_ref is then
  * zero. The preview advances one sample per tick. The zero dynamics start at rest, and reset()
  * returns them there.
  *
@@ -1641,64 +1640,28 @@ OutputInverse(const design::OutputInverseResult<NX, NU, NP, T, OP>&) -> OutputIn
 
 namespace detail {
 
-/** @brief The runtime a model-inverse design runs as (none for any other result). */
-template<typename R, typename T>
-struct inverse_runtime {};
-
-/** @brief design::state_feedforward runs as StateFeedforward, about the design's point where it took one. */
-template<size_t NX, size_t NU, typename U, auto OP, typename T>
-struct inverse_runtime<design::StateFeedforwardResult<NX, NU, U, OP>, T> {
-    using type = StateFeedforward<NX, NU, T, HeldFeedforward<NX, NU, T, OP>>; ///< StateFeedforward on dense members
-    template<const auto& Res>
-    using masked = StateFeedforward<NX, NU, T, MaskedFeedforward<Res, T>>; ///< StateFeedforward on the design's nonzeros, as members
-    template<const auto& Res>
-    using on_constants = StateFeedforward<NX, NU, T, ConstantFeedforward<Res, T>>; ///< StateFeedforward on the design's nonzeros, as constants of the type
+/** @brief design::state_feedforward deploys as StateFeedforward, about the design's point where it took one, on the nonzeros of its maps; ::Tunable's set_gains(res) replaces them within that structure. */
+template<size_t NX, size_t NU, typename U, auto OP>
+struct law_family<design::StateFeedforwardResult<NX, NU, U, OP>> {
+    template<const auto& Res, typename T>
+    using dense = StateFeedforward<NX, NU, T, HeldFeedforward<NX, NU, T, OP>>; ///< On dense members
+    template<const auto& Res, typename T>
+    using tunable = StateFeedforward<NX, NU, T, FeedforwardStore<Res, T, false>>; ///< On the design's nonzeros, as members
+    template<const auto& Res, typename T>
+    using constant = StateFeedforward<NX, NU, T, FeedforwardStore<Res, T, true>>; ///< On the design's nonzeros, as constants of the type
 };
 
-/** @brief design::output_inverse runs as OutputInverse, about the design's point where it took one. */
-template<size_t NX, size_t NU, size_t NP, typename U, auto OP, typename T>
-struct inverse_runtime<design::OutputInverseResult<NX, NU, NP, U, OP>, T> {
-    using type = OutputInverse<NX, NU, NP, T, HeldOutputInverse<NX, NU, NP, T, OP>>; ///< OutputInverse on dense members
-    template<const auto& Res>
-    using masked = OutputInverse<NX, NU, NP, T, MaskedOutputInverse<Res, T>>; ///< OutputInverse on the design's nonzeros, as members
-    template<const auto& Res>
-    using on_constants = OutputInverse<NX, NU, NP, T, ConstantOutputInverse<Res, T>>; ///< OutputInverse on the design's nonzeros, as constants of the type
+/** @brief design::output_inverse deploys as OutputInverse, as design::state_feedforward as its runtime. */
+template<size_t NX, size_t NU, size_t NP, typename U, auto OP>
+struct law_family<design::OutputInverseResult<NX, NU, NP, U, OP>> {
+    template<const auto& Res, typename T>
+    using dense = OutputInverse<NX, NU, NP, T, HeldOutputInverse<NX, NU, NP, T, OP>>; ///< On dense members
+    template<const auto& Res, typename T>
+    using tunable = OutputInverse<NX, NU, NP, T, OutputInverseStore<Res, T, false>>; ///< On the design's nonzeros, as members
+    template<const auto& Res, typename T>
+    using constant = OutputInverse<NX, NU, NP, T, OutputInverseStore<Res, T, true>>; ///< On the design's nonzeros, as constants of the type
 };
-
-/** @brief A model-inverse design. */
-template<const auto& Res, typename T>
-concept inverse_design = requires { typename inverse_runtime<detail::design_t<Res>, T>::type; };
 
 } // namespace detail
-
-/**
- * @brief Law<kRes, T> of a `constexpr` model inverse: the runtime on the nonzeros of the design's
- *        maps, as constants of the type
- *
- * `Law<kRes, T>::Tunable` holds the same nonzeros as members, which set_gains replaces within that
- * structure; `Law<kRes, T>::Dense` is the runtime on dense members. A failed design does not
- * compile wherever the Law is declared, and nothing is assigned to it.
- */
-template<const auto& Res, typename T>
-    requires(detail::inverse_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template on_constants<Res>> {
-    using Tunable = detail::TunableLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template masked<Res>>; ///< The same structure, its values members: set_gains and set_limits within it
-    using Dense = detail::inverse_runtime<detail::design_t<Res>, T>::type;                                                     ///< The runtime on dense members: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_runs<Res.success, Res.status>()); // a failed design does not compile: the error names its status
-
-    using detail::ConstantLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template on_constants<Res>>::operator=;
-};
-
-/**
- * @brief Law<kRes, T> of a model inverse made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
- *
- * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires detail::inverse_design<Res, T>
-struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::type> {};
 
 } // namespace damp

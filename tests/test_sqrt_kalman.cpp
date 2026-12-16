@@ -295,7 +295,12 @@ struct Agreement {
     bool   every_update{true};
 };
 
+// No -fgcse: g++ 14.2 stops on this function at -O2 with an internal compiler error in the cprop
+// pass that option turns on. g++ 13.3 and clang compile it.
 template<typename T>
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::optimize("no-gcse")]]
+#endif
 Agreement run_against_joseph(Reading reading) {
     const auto                     sys = chain_model<T>();
     const Matrix<3, 3, T>          Q = chain_process_noise<T>();
@@ -1262,11 +1267,11 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
     TEST_CASE_TEMPLATE("a reading that is not finite is refused, the estimate and the factor bit for bit", T, float, double) {
         ExtendedKalmanFilter<DecayAndBias<T>, T> ekf{DecayAndBias<T>{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}};
         ekf.predict(ColVec<1, T>{T{1}});
-        ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(0.3)}, static_cast<T>(1e-2));
-        REQUIRE(ekf.last_status() == UpdateStatus::ok);
-        const ColVec<2, T>    x_before = ekf.state();
-        const Matrix<2, 2, T> S_before = ekf.covariance_factor();
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+            ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(0.3)}, static_cast<T>(1e-2)); // a good one first, so the refusal must write the status
+            REQUIRE(ekf.last_status() == UpdateStatus::ok);
+            const ColVec<2, T>    x_before = ekf.state();
+            const Matrix<2, 2, T> S_before = ekf.covariance_factor();
             ekf.update(BiasedReading<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2));
             CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(same_bits(ekf.state(), x_before));

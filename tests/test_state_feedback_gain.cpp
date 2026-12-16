@@ -229,7 +229,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         REQUIRE(given.success);
         static_assert(same_type<decltype(given), decltype(lqg)>);
         CHECK(within_ulps(given.observer.M, lqg.observer.M, 64.0)); // two instantiations of one filter design: to rounding
-        CHECK(within_ulps(given.target.target_r, lqg.target.target_r, 64.0));
+        CHECK(within_ulps(given.target.target_y_ref, lqg.target.target_y_ref, 64.0));
         LQG a{lqg};
         LQG b{given};
         CHECK(widest_gap(a, b, kCartD, ColVec{0.2, 0.0}, kTrackReading, 600) <= 64.0); // the filter designed twice: to its rounding, which the loop carries

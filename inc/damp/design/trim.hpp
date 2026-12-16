@@ -25,7 +25,7 @@
 #include "damp/design/linearization.hpp" // IWYU pragma: export (JacobianStep, and the linearization a trim feeds)
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp" // IWYU pragma: export (TrackedOutputs)
+#include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -309,26 +309,98 @@ template<size_t NE, typename T>
     return sum;
 }
 
+/** @brief The rows of WJ a step holds, as the first count columns of an orthogonal Q: none of it depends on μ. */
+template<size_t NE, typename T>
+struct HeldRows {
+    Matrix<NE, NE, T> Q{};      ///< Orthogonal, its first count columns spanning the held rows; the identity when none is held
+    Matrix<NE, NE, T> WJQ{};    ///< WJ·Q
+    size_t            count{0}; ///< The held rows that are independent
+};
+
+/** @brief The HeldRows of @p held in @p WJ, each row what the ones before it leave of it, to √ε of its size (lm_step). */
+template<size_t NE, typename T>
+[[nodiscard]] constexpr HeldRows<NE, T> hold_rows(const Matrix<NE, NE, T>& WJ, const damp::array<bool, NE>& held) {
+    HeldRows<NE, T>   out{.Q = Matrix<NE, NE, T>::identity(), .WJQ = WJ};
+    Matrix<NE, NE, T> Jh_t{}; // an orthonormal basis of the held rows, as leading columns
+    for (size_t i = 0; i < NE; ++i) {
+        if (!held[i]) {
+            continue;
+        }
+        ColVec<NE, T> row{};
+        for (size_t k = 0; k < NE; ++k) {
+            row[k] = WJ(i, k);
+        }
+        ColVec<NE, T> rest = row;
+        for (int pass = 0; pass < 2; ++pass) { // Gram–Schmidt, twice for orthogonality
+            rest = rest - (Jh_t * ColVec<NE, T>(Jh_t.transpose() * rest));
+        }
+        const T left = rest.norm();
+        if (left > damp::sqrt(eps<T>()) * row.norm()) {
+            for (size_t k = 0; k < NE; ++k) {
+                Jh_t(k, out.count) = rest[k] / left;
+            }
+            ++out.count;
+        }
+    }
+    if (out.count > 0) {
+        out.Q = mat::full_qr(Jh_t).Q;
+        out.WJQ = WJ * out.Q;
+    }
+    return out;
+}
+
 /**
  * @brief The Levenberg–Marquardt step δ of the weighted system: the least-squares solution of
- *        [W·J; μ·D] δ = [−W·r; 0] by Householder QR, so JᵀJ is never formed
+ *        [W·J; μ·D] δ = [−W·r; 0] by Householder QR, so JᵀJ is never formed, with J_h·δ = 0 on the
+ *        equations @p held
+ *
+ * A held equation is a constraint, not a row with a zero right-hand side: the damping would trade
+ * a little of it, of order μ², for the others' progress, and on the edge of a staircase that
+ * moves the held output by a whole stair. With J_hᵀ = Q·[R; 0], δ = Q·z is a step that leaves the
+ * held equations alone where the first entries of z, one per independent held equation, are 0: each
+ * such row of W·J·Q is set to the unit row of its entry, whose column is zero elsewhere, and the rest
+ * is the same least-squares problem in the other entries of z (the null-space method).
+ *
+ * A held row that adds no direction to those before it (an output flat to the differences, two that
+ * read the same thing) is one less entry of z to fix: the column Q would give it is an arbitrary
+ * direction, which the others may need. Such a row is what the ones before it leave of it, to √ε of
+ * its size, the accuracy of a differenced Jacobian.
+ *
  * @return δ, or nullopt when R is singular (D has a zero, which the caller avoids)
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §6.2.3 (equality constraints by the null space)
  */
 template<size_t NE, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NE, 1, T>> lm_step(const Matrix<NE, NE, T>& WJ, const ColVec<NE, T>& Wr, const ColVec<NE, T>& D, T mu) {
+[[nodiscard]] constexpr damp::optional<Matrix<NE, 1, T>> lm_step(const HeldRows<NE, T>& h, const ColVec<NE, T>& Wr, const ColVec<NE, T>& D, T mu, const damp::array<bool, NE>& held) {
     Matrix<2 * NE, NE, T> M{};
     Matrix<2 * NE, 1, T>  b{};
+    size_t                at = 0; // the entry of z the next held equation takes
     for (size_t i = 0; i < NE; ++i) {
-        for (size_t k = 0; k < NE; ++k) {
-            M(i, k) = WJ(i, k);
+        if (held[i]) {
+            if (at < h.count) {
+                M(i, at) = T{1};
+                ++at;
+            }
+        } else {
+            for (size_t k = h.count; k < NE; ++k) {
+                M(i, k) = h.WJQ(i, k);
+            }
+            b(i, 0) = -Wr[i];
         }
-        b(i, 0) = -Wr[i];
-        M(NE + i, i) = mu * D[i];
+        for (size_t k = h.count; k < NE; ++k) {
+            M(NE + i, k) = mu * D[i] * h.Q(i, k);
+        }
     }
     const auto              qr = mat::qr_decompose(M);
     const Matrix<NE, NE, T> R = qr.R;
     const Matrix<NE, 1, T>  rhs = qr.Q.transpose() * b;
-    return mat::solve(R.upper_triangle(), rhs);
+    auto                    z = mat::solve(R.upper_triangle(), rhs);
+    if (z && h.count > 0) {
+        for (size_t k = 0; k < h.count; ++k) {
+            (*z)(k, 0) = T{0}; // exactly, not to the solve's rounding
+        }
+        z = Matrix<NE, 1, T>(h.Q * *z);
+    }
+    return z;
 }
 
 /**
@@ -373,13 +445,14 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
         for (size_t i = 0; i < NE; ++i) {
             w[i] = (s[i] > T{0}) ? T{1} / s[i] : T{1};
         }
-        Matrix<NE, NE, T> WJ{};
-        ColVec<NE, T>     Wr{};
-        ColVec<NE, T>     slack{}; // a held equation's tolerance, which its merit counts past
+        Matrix<NE, NE, T>     WJ{};
+        ColVec<NE, T>         Wr{};
+        ColVec<NE, T>         slack{}; // a held equation's tolerance, which its merit counts past
+        damp::array<bool, NE> held{};  // the equations no step changes, to first order (lm_step)
         for (size_t i = 0; i < NE; ++i) {
-            const bool held = holding && damp::abs(r[i]) <= problem.tolerance[i];
-            slack[i] = held ? problem.tolerance[i] : T{0};
-            Wr[i] = held ? T{0} : w[i] * r[i]; // a held equation's step asks no change of it
+            held[i] = holding && damp::abs(r[i]) <= problem.tolerance[i];
+            slack[i] = held[i] ? problem.tolerance[i] : T{0};
+            Wr[i] = w[i] * r[i];
             for (size_t j = 0; j < NE; ++j) {
                 WJ(i, j) = w[i] * J(i, sys.free[j]);
             }
@@ -395,10 +468,11 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
         for (size_t j = 0; j < NE; ++j) {
             Dk[j] = (D[j] > T{0}) ? D[j] : T{1}; // a column no equation reads yet: unit scale
         }
-        const T merit = weighted_merit(r, w, slack);
-        bool    accepted = false;
+        const auto rows = hold_rows(WJ, held);
+        const T    merit = weighted_merit(r, w, slack);
+        bool       accepted = false;
         while (!accepted && mu * mu * eps<T>() <= T{1}) { // λ = μ² up to 1/ε, past which δ is below rounding
-            const auto delta = lm_step(WJ, Wr, Dk, mu);
+            const auto delta = lm_step(rows, Wr, Dk, mu, held);
             if (delta) {
                 ColVec<NX, T> xt = x;
                 ColVec<NU, T> ut = u;
@@ -435,8 +509,10 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
         }
         // No step decreases the merit, or the one taken is below rounding: an equation within its
         // tolerance but not its rounding (a staircase's step) can pull every step its way and leave
-        // the others short, so hold it and finish them. Otherwise x and u stay, and so do J and s.
-        if ((!accepted || stalled) && !holding && held_back(r, s, problem.tolerance)) {
+        // the others short, so hold it and finish them. Near the edge of a step it can also keep each
+        // step helping a little up to the cap, so half the steps spent says the same. Otherwise x and
+        // u stay, and so do J and s.
+        if ((!accepted || stalled || k >= kTrimIterations / 2) && !holding && held_back(r, s, problem.tolerance)) {
             holding = true;
             stalled = false;
             mu = kMu0;
@@ -546,7 +622,9 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
         if constexpr (NZ > 0 && option_count<kind::TrackedOutputs, Opts...> > 0 && tracked_listed<option_t<kind::TrackedOutputs, void, Opts...>> > 0) {
             const auto            held = the<kind::TrackedOutputs>(opts...);
             damp::array<bool, NY> seen{};
-            lists = mark_listed(seen, held.outputs) && lists;
+            if (!mark_listed(seen, held.outputs)) {
+                return refused<Result>(DesignStatus::bad_output_lists);
+            }
             for (size_t k = 0; k < NZ; ++k) {
                 problem.tracked[k] = held.outputs[k];
             }
@@ -676,8 +754,8 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  *   residual's rounding as without one, so the point is as near the root as the model resolves,
  *   not at the tolerance's edge. Where no step lowers the merit and an equation is within its
  *   tolerance but not its rounding (a staircase's step, which pulls every step its way), the trim
- *   holds it there and takes the others on to their rounding: its steps ask no change of the
- *   equation held, and its merit counts that equation only past its tolerance. Give linearize the
+ *   holds it there and takes the others on to their rounding: its steps leave the equation held
+ *   alone (a constraint of the step, to first order), and its merit counts that equation only past its tolerance. Give linearize the
  *   same tolerance: the point certified is then at rest.
  *
  * @param dynamics Continuous dynamics ẋ = f(x, u) (Dynamics)
@@ -685,11 +763,15 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * @param opts     OperatingPoint (the guess and the values held), FixedStates, FixedInputs,
  *                 TrackedOutputs, StateDerivative, JacobianStep and RestTolerance, each at most
  *                 once
- * @return The point found, x, u and y = h(x, u) there; refused with invalid_parameter for a
- *         guess, a target or a ẋ that is not finite, a JacobianStep that is not finite and
- *         positive, or a RestTolerance entry that is negative or not finite, bad_weights for a
- *         model value at the guess that is not finite or an index past its field or listed twice,
- *         and not_converged when the residual is not certified
+ * @return The point found, a @ref TrimResult with x, u and y = h(x, u) there.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a guess, a target or a ẋ that is not finite, a JacobianStep that is not finite
+ *   and positive, or a RestTolerance entry that is negative or not finite.
+ * - `bad_weights`: a model value at the guess that is not finite, or a FixedStates or FixedInputs index
+ *   past its field or listed twice.
+ * - `bad_output_lists`: a TrackedOutputs index past the outputs or listed twice.
+ * - `not_converged`: the residual is not certified.
  */
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)

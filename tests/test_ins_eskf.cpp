@@ -583,6 +583,40 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
         CHECK(exactly_symmetric(nav.filter().covariance()));
     }
 
+    TEST_CASE_TEMPLATE("a heading or an orientation that is not finite, or a zero quaternion, is refused (#494)", T, float, double) {
+        const auto      design = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2});
+        InsNavigator<T> nav(design, NavFrame::ENU);
+        nav.predict(ImuSample<T>{.gyro = {static_cast<T>(0.1), T{0}, T{0}}, .accel = {T{0}, T{0}, static_cast<T>(9.8)}}, static_cast<T>(0.01));
+        const auto P = nav.filter().covariance();
+        const auto q = nav.state().q;
+        const auto held = [&] {
+            CHECK(nav.last_status() == UpdateStatus::refused);
+            CHECK(mat::all_of(Matrix<kInsErrorDim, kInsErrorDim, T>(nav.filter().covariance() - P), [](T v) { return v == T{0}; }));
+            CHECK((nav.state().q.w() == q.w() && nav.state().q.x() == q.x() && nav.state().q.y() == q.y() && nav.state().q.z() == q.z()));
+        };
+        const Matrix<1, 1, T> R_psi{{static_cast<T>(0.01)}};
+        const Matrix<3, 3, T> R_att = Matrix<3, 3, T>::identity() * static_cast<T>(0.01);
+        for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>(), -damp::test::runtime_inf<T>()}) {
+            nav.update_heading(bad, R_psi);
+            held();
+            for (size_t i = 0; i < 4; ++i) {
+                CAPTURE(i);
+                Quaternion<T> reading = Quaternion<T>::identity();
+                reading(i, 0) = bad;
+                nav.update_orientation(reading, R_att);
+                held();
+            }
+            nav.update_orientation(Quaternion<T>{bad, bad, bad, bad}, R_att);
+            held();
+        }
+        nav.update_orientation(Quaternion<T>{T{0}, T{0}, T{0}, T{0}}, R_att); // no attitude at all
+        held();
+        nav.update_orientation(Quaternion<T>::identity(), R_att);
+        CHECK(nav.last_status() == UpdateStatus::ok);
+        nav.update_heading(T{0}, R_psi);
+        CHECK(nav.last_status() == UpdateStatus::ok);
+    }
+
     TEST_CASE("InsNavigator::valid(): a failed design or a noise that is not a covariance changes nothing") {
         const auto failed = design::ins_eskf({.gyro_density = 1e-3, .accel_density = runtime_nan()});
         CHECK(failed.status == design::DesignStatus::bad_weights);

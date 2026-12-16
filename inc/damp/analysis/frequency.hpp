@@ -867,7 +867,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
             pt.sigma[0] = s0;
             pt.sigma_db[0] = s0 > T{0} ? T{20} * damp::log10(s0) : T{-300};
         } else {
-            const auto svd_res = mat::svd(G);
+            const auto svd_res = mat::singular_values(G);
             for (size_t k = 0; k < NS; ++k) {
                 const T sk = svd_res.singular_values[k];
                 pt.sigma[k] = sk;

@@ -26,16 +26,13 @@
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
-#include "damp/design/status.hpp"
-#include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
-#include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -64,12 +61,6 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> mass_spring() {
 const auto kUndelayed = discretize(mass_spring(), kTs).value();
 const auto kDelayed = discretize(mass_spring(), kTs, design::InputDelay{kTs}).value(); // the design model: one whole period
 const auto kTrue1 = test::delay_state_form<1>(mass_spring(), kTs, kTs);                // the true plant: one whole period
-const auto kTrue2 = test::delay_state_form<2>(mass_spring(), kTs, 2.0 * kTs);          // two periods, a model built by hand
-
-/// The weight on the position alone, on the delayed model: none on the speed or the delay state.
-constexpr Matrix<3, 3> position_weight(double q) {
-    return Matrix<3, 3>{{q, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
-}
 
 /// The process noise on the plant states as given (G = I), as the offset-free designs model it;
 /// the delay state of the delayed model gets none.
@@ -468,9 +459,9 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
         const design::KalmanNoise noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
         const auto                late = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::TrackedOutputs{}, out);
         REQUIRE(late.success);
-        CHECK(late.target.target_r(0, 0) == doctest::Approx(1.0).epsilon(1e-9)); // per unit r: the position
-        CHECK(late.target.target_r(2, 0) == doctest::Approx(1.0).epsilon(1e-9)); // and both readings on their way
-        CHECK(late.target.target_r(3, 0) == doctest::Approx(1.0).epsilon(1e-9));
+        CHECK(late.target.target_y_ref(0, 0) == doctest::Approx(1.0).epsilon(1e-9)); // per unit r: the position
+        CHECK(late.target.target_y_ref(2, 0) == doctest::Approx(1.0).epsilon(1e-9)); // and both readings on their way
+        CHECK(late.target.target_y_ref(3, 0) == doctest::Approx(1.0).epsilon(1e-9));
     }
 
     TEST_CASE("the measured-state laws take N delay states: whole samples, a fraction, spare capacity") {

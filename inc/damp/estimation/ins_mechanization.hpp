@@ -62,6 +62,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/matrix/colvec.hpp"
 
@@ -165,7 +166,7 @@ struct InsState {
  * @param x     state at the start of the interval
  * @param omega body-frame angular rate [rad/s] (bias-corrected)
  * @param a_b   body-frame specific force [m/s²] (bias-corrected)
- * @param dt    [s] step (must be > 0 for a useful step; dt ≤ 0 returns @p x)
+ * @param dt    [s] step (a negative dt, or an @p omega, @p a_b or dt that is not finite, returns @p x)
  * @param frame local-level frame for g_n and for interpreting @c v, @c p
  * @param g     gravity magnitude [m/s²]
  * @return state at the end of the interval
@@ -179,7 +180,7 @@ template<typename T = double>
     NavFrame           frame,
     T                  g = kStandardGravity<T>
 ) {
-    if (!damp::finite_positive(dt)) {
+    if (!detail::period_usable(dt) || !detail::entries_finite(omega) || !detail::entries_finite(a_b)) {
         return x;
     }
     const Vec3<T> a_n = x.q.rotate(a_b) + gravity_nav(frame, g);
@@ -200,7 +201,7 @@ template<typename T = double>
  *
  * @param x     state at the start of the interval (biases taken from it)
  * @param imu   raw body-frame IMU sample
- * @param dt    [s] step (dt ≤ 0 returns @p x)
+ * @param dt    [s] step (a negative dt, or a sample or dt that is not finite, returns @p x)
  * @param frame NED or ENU
  * @param g     gravity magnitude [m/s²]
  * @return state at the end of the interval

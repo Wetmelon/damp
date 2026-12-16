@@ -45,6 +45,7 @@
 #include "damp/math/complex.hpp"    // IWYU pragma: export
 #include "damp/math/math.hpp"       // IWYU pragma: export
 #include "damp/math/split_real.hpp" // IWYU pragma: export
+#include "damp/math/turns.hpp"      // IWYU pragma: export
 #include "damp/matrix/linalg.hpp"   // IWYU pragma: export
 #include "damp/matrix/matrix.hpp"   // IWYU pragma: export
 
@@ -54,6 +55,7 @@
 // --- LTI system types -------------------------------------------------------
 #include "damp/systems/discretization.hpp"    // IWYU pragma: export
 #include "damp/systems/dynamics.hpp"          // IWYU pragma: export
+#include "damp/systems/friction.hpp"          // IWYU pragma: export
 #include "damp/systems/operating_point.hpp"   // IWYU pragma: export
 #include "damp/systems/realization.hpp"       // IWYU pragma: export
 #include "damp/systems/state_space.hpp"       // IWYU pragma: export
@@ -62,28 +64,28 @@
 #include "damp/systems/zpk.hpp"               // IWYU pragma: export
 
 // --- Design / CST synthesis (init / offline) --------------------------------
-#include "damp/design/actuator_limits.hpp"     // IWYU pragma: export
-#include "damp/design/anti_windup.hpp"         // IWYU pragma: export
-#include "damp/design/invariant_set.hpp"       // IWYU pragma: export
-#include "damp/design/linearization.hpp"       // IWYU pragma: export
-#include "damp/design/lqr_cost.hpp"            // IWYU pragma: export
-#include "damp/design/lyapunov.hpp"            // IWYU pragma: export
-#include "damp/design/minreal.hpp"             // IWYU pragma: export
-#include "damp/design/model_inverse.hpp"       // IWYU pragma: export
-#include "damp/design/model_reduction.hpp"     // IWYU pragma: export
-#include "damp/design/model_result.hpp"        // IWYU pragma: export
-#include "damp/design/options.hpp"             // IWYU pragma: export
-#include "damp/design/pid_design.hpp"          // IWYU pragma: export
-#include "damp/design/plant_model.hpp"         // IWYU pragma: export
-#include "damp/design/pole_placement.hpp"      // IWYU pragma: export
-#include "damp/design/poles.hpp"               // IWYU pragma: export
-#include "damp/design/qp.hpp"                  // IWYU pragma: export
-#include "damp/design/riccati.hpp"             // IWYU pragma: export
-#include "damp/design/stability.hpp"           // IWYU pragma: export
-#include "damp/design/state_limits.hpp"        // IWYU pragma: export
-#include "damp/design/status.hpp"              // IWYU pragma: export
-#include "damp/design/steady_state_target.hpp" // IWYU pragma: export
-#include "damp/design/trim.hpp"                // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/anti_windup.hpp"     // IWYU pragma: export
+#include "damp/design/close_loop.hpp"      // IWYU pragma: export
+#include "damp/design/invariant_set.hpp"   // IWYU pragma: export
+#include "damp/design/linearization.hpp"   // IWYU pragma: export
+#include "damp/design/lqr_cost.hpp"        // IWYU pragma: export
+#include "damp/design/lyapunov.hpp"        // IWYU pragma: export
+#include "damp/design/minreal.hpp"         // IWYU pragma: export
+#include "damp/design/model_inverse.hpp"   // IWYU pragma: export
+#include "damp/design/model_reduction.hpp" // IWYU pragma: export
+#include "damp/design/model_result.hpp"    // IWYU pragma: export
+#include "damp/design/options.hpp"         // IWYU pragma: export
+#include "damp/design/pid_design.hpp"      // IWYU pragma: export
+#include "damp/design/plant_model.hpp"     // IWYU pragma: export
+#include "damp/design/pole_placement.hpp"  // IWYU pragma: export
+#include "damp/design/poles.hpp"           // IWYU pragma: export
+#include "damp/design/qp.hpp"              // IWYU pragma: export
+#include "damp/design/riccati.hpp"         // IWYU pragma: export
+#include "damp/design/stability.hpp"       // IWYU pragma: export
+#include "damp/design/state_limits.hpp"    // IWYU pragma: export
+#include "damp/design/status.hpp"          // IWYU pragma: export
+#include "damp/design/trim.hpp"            // IWYU pragma: export
 
 // --- Core DiD controllers ---------------------------------------------------
 #include "damp/controllers/action_governor.hpp"        // IWYU pragma: export
@@ -105,6 +107,7 @@
 #include "damp/controllers/state_feedback.hpp"         // IWYU pragma: export
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/stsmc.hpp"                  // IWYU pragma: export
+#include "damp/design/tracked_outputs.hpp"             // IWYU pragma: export
 
 // --- Core design-is-deploy estimators ---------------------------------------
 #include "damp/estimation/dob.hpp"                   // IWYU pragma: export
@@ -123,10 +126,11 @@
 #include "damp/estimation/ukf.hpp"                   // IWYU pragma: export
 
 // --- Identification on target (excitation, experiments, grey-box fits) ------
-#include "damp/estimation/excitation.hpp"           // IWYU pragma: export
-#include "damp/estimation/frequency_response.hpp"   // IWYU pragma: export
-#include "damp/estimation/parameter_estimation.hpp" // IWYU pragma: export
-#include "damp/estimation/relay_autotune.hpp"       // IWYU pragma: export
+#include "damp/estimation/excitation.hpp"              // IWYU pragma: export
+#include "damp/estimation/frequency_response.hpp"      // IWYU pragma: export
+#include "damp/estimation/friction_identification.hpp" // IWYU pragma: export
+#include "damp/estimation/parameter_estimation.hpp"    // IWYU pragma: export
+#include "damp/estimation/relay_autotune.hpp"          // IWYU pragma: export
 
 // --- Filters, phase-locked loops + fixed-step ODE integrators ---------------
 #include "damp/filters/filters.hpp"       // IWYU pragma: export

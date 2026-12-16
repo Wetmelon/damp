@@ -49,7 +49,8 @@
 
 
 #include "damp/backend.hpp"
-#include "damp/design/qp.hpp"
+#include "damp/controllers/detail/active_set.hpp"
+#include "damp/design/qp_types.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -139,15 +140,15 @@ template<size_t NU, size_t NI, typename T = double>
     out.u = u_des;
 
     // min ½‖u − u_des‖² = ½ uᵀu − u_desᵀu + const  →  H = I, f = −u_des
-    constexpr Matrix<NU, NU, T> H = Matrix<NU, NU, T>::identity();
-    ColVec<NU, T>               f{};
+    ColVec<NU, T> f{};
     for (size_t i = 0; i < NU; ++i) {
         f(i) = -u_des(i);
     }
 
-    constexpr damp::array<detail::qp_row_t<NI>, (NU < NI) ? NU : NI> no_hint{};
-    const auto                                                       rows = detail::QPRows<NU, NI, T>::template of<false>(A); // A may change on every call: each row alone
-    const auto                                                       qp = detail::gi_active_set<false>(H, detail::IdentityFactor<NU, T>{}, f, A, b, rows, max_iterations, no_hint, 0);
+    using Sides = detail::QPSides<NU, NI, T, false>;
+    const Sides                                                     sides{.A = A, .upper = b};
+    constexpr damp::array<typename Sides::Row, (NU < NI) ? NU : NI> no_hint{};
+    const auto                                                      qp = detail::gi_active_set(detail::IdentityFactor<NU, T>{}, f, sides, detail::QPRows<NI, T>::of(sides), max_iterations, no_hint, 0); // A may change on every call: its rows read each time
     out.status = qp.status;
     out.success = qp.success;
     if (qp.success) {

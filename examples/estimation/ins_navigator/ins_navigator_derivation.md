@@ -270,7 +270,7 @@ a_n(t) =
 a_m = R(q)^\top \bigl(a_n - g_n\bigr) + b_a + n_a
 ```
 
-with $`b_g = (0.003, -0.002, 0.005)`$ rad/s and $`b_a = (0.05, 0, 0)`$ m/s², within the design's priors, and $`n_g`$, $`n_a`$ of $`\sigma_g/\sqrt{2\Delta t}`$ and $`\sigma_a/\sqrt{2\Delta t}`$ per sample, each density over the band a sample holds, $`1/(2\Delta t)`$. Every 50 samples (2 Hz) a GPS fix reads the true position with noise of $`\sigma_p`$ per axis, and the dual antenna the true heading with noise of $`\sigma_\psi`$ (a fixed seed, so the run repeats).
+with $`b_g = (0.003, -0.002, 0.005)`$ rad/s and $`b_a = (0.05, 0, 0)`$ m/s², within the design's priors, and $`n_g`$, $`n_a`$ of $`\sigma_g/\sqrt{2\Delta t}`$ and $`\sigma_a/\sqrt{2\Delta t}`$ per sample, each density over the band a sample holds, $`1/(2\Delta t)`$. Every 50 samples (2 Hz) a GPS fix reads the true position with noise of $`\sigma_p`$ per axis, and the dual antenna the true heading with noise of $`\sigma_\psi`$ (`sim::RandomSource` with a fixed seed, so the run repeats on every toolchain).
 
 Beside the navigator the same IMU is mechanized open loop, with no fixes (`mechanize_step`): the biases integrate into position, $`\tfrac12 |b_a|\,t^2 = 90`$ m in the minute from the accelerometer's alone, and far more from the tilt the gyro's bias builds, $`g\,|b_g|\,t^3/6`$.
 
@@ -289,9 +289,9 @@ Over the last 30 s, with the navigator settled:
 The accelerometer's bias is not checked: with position fixes alone, a horizontal accelerometer bias looks like a tilt, $`g\,\delta\theta`$, and the two separate only as the vehicle turns, slowly. The navigator estimates their sum, which is what the position needs.
 
 ```text
-Over the last 30 s: position error 0.89 m rms, 1.66 m at most (the GPS fixes': 1.65 m rms); heading error 0.0113 rad at most
-Gyro bias: true (0.0030, -0.0020, 0.0050), estimated (0.0035, -0.0022, 0.0052) rad/s, error 0.0006 (the navigator's 1σ: 0.0009)
-The IMU alone, mechanized open loop: 1196 m from the truth at most
+Over the last 30 s: position error 0.76 m rms, 1.69 m at most (the GPS fixes': 1.64 m rms); heading error 0.0129 rad at most
+Gyro bias: true (0.0030, -0.0020, 0.0050), estimated (0.0030, -0.0023, 0.0049) rad/s, error 0.0003 (the navigator's 1σ: 0.0009)
+The IMU alone, mechanized open loop: 1036 m from the truth at most
 ```
 
 Host plot: `plots/estimation/ins_navigator_3d.html` (Play): the truth (green), the IMU alone (orange, off the scene), the navigator (cyan), the vehicle's body axes.

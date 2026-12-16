@@ -13,8 +13,6 @@
  * along the track. Host only. Flashable path: cart_pole_sketch.cpp + cart_pole_controller.hpp.
  */
 
-#include <cstddef>
-
 #include "cart_pole_controller.hpp"
 #include "damp/simulation/plot_plotly.hpp"
 #include "damp/workbench.hpp"
@@ -40,30 +38,21 @@ int main() {
         return ColVec{quantize(x(0), cart_lsb, -1.0, 1.0), quantize(x(2), pole_lsb, -pi, pi)};
     };
     // The flashable tick, at each control period
-    const auto tick = [](double /*t*/, const ColVec<2, double>& y) -> ColVec<1, double> {
-        return static_cast<double>(law.step(static_cast<float>(target), y.as<float>()));
-    };
+    const auto tick = [](double /*t*/, const ColVec<2, float>& y) { return law.step(static_cast<float>(target), y); };
 
-    RK4<4>          rk4;
-    FixedStepSolver solver(rk4, 0.001);
-    const ColVec    x0{0.0, 0.0, 0.1, 0.0}; // at rest, the pole tilted 0.1 rad (5.7°)
+    const FixedStepSolver solver(RK4<4>{}, 0.001);
+    const ColVec          x0{0.0, 0.0, 0.1, 0.0}; // at rest, the pole tilted 0.1 rad (5.7°)
 
     const auto sim = simulate_sampled(cart_pole, read, tick, solver, Ts, x0, {0.0, 8.0});
 
     // Over the whole run, and over the last 2 s, where the encoders' counts leave a small limit
     // cycle around the target (a few counts of the cart's, about one of the pole's)
-    double tilt_max = 0.0;
-    double force_max_seen = 0.0;
-    double cart_error_end = 0.0;
-    double tilt_end = 0.0;
-    for (size_t k = 0; k < sim.x.size(); ++k) {
-        tilt_max = damp::max(tilt_max, damp::abs(sim.x[k](2)));
-        force_max_seen = damp::max(force_max_seen, damp::abs(sim.u[k](0)));
-        if (sim.t[k] >= 6.0) {
-            cart_error_end = damp::max(cart_error_end, damp::abs(sim.x[k](0) - target));
-            tilt_end = damp::max(tilt_end, damp::abs(sim.x[k](2)));
-        }
-    }
+    constexpr auto cart = analysis::StateIndex{0}; // the true position and angle, not the encoders' counts
+    constexpr auto pole = analysis::StateIndex{2};
+    const double   tilt_max = analysis::error_info(sim, pole, {0.0, 8.0}, 0.0).worst;
+    const double   force_max_seen = analysis::command_info(sim, 0, {0.0, 8.0}).peak;
+    const double   cart_error_end = analysis::error_info(sim, cart, {6.0, 8.0}, target).worst;
+    const double   tilt_end = analysis::error_info(sim, pole, {6.0, 8.0}, 0.0).worst;
     fmt::print("Max |theta| = {:.3f} rad, max |F| = {:.2f} N\n", tilt_max, force_max_seen);
     fmt::print("From 6 s to 8 s: max |p - {:.2f}| = {:.4f} m, max |theta| = {:.5f} rad\n", target, cart_error_end, tilt_end);
 

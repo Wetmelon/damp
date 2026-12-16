@@ -63,7 +63,7 @@ void check_close(const Matrix<R, C, Cplx>& got, const Matrix<R, C, Cplx>& want, 
 
 TEST_SUITE("Gang of four") {
     TEST_CASE("SISO PI on a first-order lag matches S, T, PS and CS") {
-        const auto g = analysis::gang_of_four(kLag, *kPI.to_ss());
+        const auto g = analysis::gang_of_four(kLag, *kPI.to_continuous_state_space());
         REQUIRE(g.success);
         CHECK(g.stable);
         for (const double w : {0.1, 1.0, 10.0}) {
@@ -161,9 +161,9 @@ TEST_SUITE("Gang of four") {
 }
 
 TEST_SUITE("Gang of seven") {
-    TEST_CASE("PIDGains::to_ss_2dof realizes the setpoint and error channels") {
+    TEST_CASE("PIDGains::to_continuous_state_space_2dof realizes the setpoint and error channels") {
         constexpr design::PIDGains<double> pid{.Kp = 2.0, .Ki = 3.0, .Kd = 0.5, .b = 0.4, .c = 0.0, .Tf = 0.05};
-        const auto                         K = pid.to_ss_2dof();
+        const auto                         K = pid.to_continuous_state_space_2dof();
         REQUIRE(K.has_value());
         for (const double w : {0.1, 1.0, 30.0}) {
             const auto Kw = frf(*K, Cplx{0.0, w});
@@ -171,18 +171,18 @@ TEST_SUITE("Gang of seven") {
             check_close(Kw(0, 1), -pid.eval_fb(w));
         }
 
-        const auto Kpi = kPI.to_ss_2dof(); // K_d = 0, T_f = 0: the filter state is disconnected
+        const auto Kpi = kPI.to_continuous_state_space_2dof(); // K_d = 0, T_f = 0: the filter state is disconnected
         REQUIRE(Kpi.has_value());
         CHECK(Kpi->A(1, 1) < 0.0);
         check_close(frf(*Kpi, Cplx{0.0, 2.0})(0, 1), -kPI.eval_fb(2.0));
 
         constexpr design::PIDGains<double> unfiltered{.Kp = 1.0, .Kd = 0.5};
-        CHECK_FALSE(unfiltered.to_ss_2dof().has_value());
+        CHECK_FALSE(unfiltered.to_continuous_state_space_2dof().has_value());
     }
 
     TEST_CASE("Setpoint weights change the reference responses, not the four") {
         constexpr design::PIDGains<double> pid{.Kp = 2.0, .Ki = 3.0, .Kd = 0.5, .b = 0.4, .c = 0.0, .Tf = 0.05};
-        const auto                         g = analysis::gang_of_seven(kLag, *pid.to_ss_2dof());
+        const auto                         g = analysis::gang_of_seven(kLag, *pid.to_continuous_state_space_2dof());
         REQUIRE(g.success);
         CHECK(g.stable);
         for (const double w : {0.1, 1.0, 10.0}) {
@@ -203,7 +203,7 @@ TEST_SUITE("Gang of seven") {
 
     TEST_CASE("One-degree-of-freedom controller: reference responses equal T, CS and S") {
         constexpr design::PIDGains<double> pid{.Kp = 2.0, .Ki = 3.0, .Kd = 0.5, .Tf = 0.05};
-        const auto                         g = analysis::gang_of_seven(kLag, *pid.to_ss_2dof());
+        const auto                         g = analysis::gang_of_seven(kLag, *pid.to_continuous_state_space_2dof());
         REQUIRE(g.success);
         const Cplx s{0.0, 1.3};
         check_close(frf(g.reference_to_output, s)(0, 0), frf(g.complementary_sensitivity, s)(0, 0));

@@ -47,12 +47,11 @@ Disturbances:
 
 The MHE:
 
-- An `MHE`'s window reads the input's delay states as inputs, and estimates the late readings'.
-- For a delay of a whole sample or more, the late readings' shift holds no noise of its own. The window weights it by 1/δ, δ = √ε of the window's noise.
-- Its Hessian's condition then grows to about 1/√ε, so such a design in double does not deploy in float: `as<float>()` refuses it.
-- A delay of a fraction of one sample does deploy in float.
-- With an `InputDisturbance`, the input's delay states hold u + d, so the window estimates them, their shift weighted by 1/δ the same way.
-- Such a design does not deploy in float either. `CustomDisturbance{.Bd = B}`, a load on the plant, keeps the delay states held.
+- An `MHE`'s window reads the input's delay states as inputs, and each late reading at the window state it was taken at. A design with an `OutputDelay` of any length deploys in float.
+- Readings with correlated noise that are taken at different samples and arrive together are weighed as independent.
+- After a restart, the readings taken before the first sample are not used. The estimate then differs from a Kalman filter's started at the same state, and the difference decays as the filter's poles.
+- With an `InputDisturbance`, the input's delay states hold u + d, so the window estimates them. Their shift holds no noise of its own, and the window weights it by 1/δ, δ = √ε of the window's noise.
+- Its Hessian's condition then grows to about 1/√ε, so such a design in double does not deploy in float: `as<float>()` refuses it. `CustomDisturbance{.Bd = B}`, a load on the plant, keeps the delay states held.
 
 Cost:
 
@@ -101,7 +100,7 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
 
 - A design on a linearization refuses a point whose drift ẋ passes the rounding of the terms that form it, 128·(NX + NU)·ε of their size (`LinearizationResult::at_rest`), and `design::trim` certifies its point to half that.
 - Terms of f that cancel at the point and depend on neither x nor u are not in that bound. No design measures how much the model's evaluation rounds: the caller states it, a `design::RestTolerance` of `linearize` and `trim` (#399).
-- In float the bound is about 1e-4 of the terms' size with a few states, the scalar's own resolution of them: a point a few ulps of large terms off its equilibrium passes. A `RestTolerance` only widens the bound; nothing tightens it.
+- In float the bound is about 1e-4 of the terms' size with a few states, the scalar's own resolution of them: a point a few ulps of large terms off its equilibrium passes. That is by design: the test guards against a wrong point, and a tighter one would refuse true equilibria for their rounding. Linearize in double and deploy in float for a check at double's resolution, or hold `LinearizationResult::drift` to a limit of your own (#429).
 
 ## Implementation notes
 
@@ -111,13 +110,14 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
   - Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 3.3 M operations on g++, and `make` checks each sketch against clang's default, and `tests/test_linearize_design.cpp` too, an LQG of that shape on a compile-time `design::linearize`.
   - A design past a default needs the flag raised to the next power of two above its count.
   - Damp's own build sets `-fconstexpr-ops-limit=67108864` (2^26) on g++, and `-fconstexpr-steps=100000000` for its tests on clang.
-  - Measured with g++ 14.2 and clang 23 with `-ffast-math`, the smallest budget that compiles each design (#107, #419, #452):
+  - Measured with g++ 14.2 and clang 23 with `-ffast-math`, the smallest budget that compiles each design (#107, #342, #419, #452):
 
   | Design | g++ operations | clang steps |
   | --- | --- | --- |
   | PID by SIMC on an FOPDT | < 0.26 M | < 0.26 M |
   | LQR, 2 states | 0.41 M | < 0.26 M |
-  | MHE, 4 states, a window of 10 | 2.6 M | 0.31 M |
+  | LQI, 4 states, with `InputDelay<3>` and a `DemandLimit`: 8 states with the integrator | 7.5 M | 0.82 M |
+  | MHE, 4 states, a window of 10 | 3.2 M | 0.39 M |
   | LQG, 4 states, 2 readings | 3.5 M | 0.44 M |
   | LQG with an `InputDisturbance` and `InputDelay<3>`: 8 filter states | 15 M | 1.7 M |
   | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DareCost`: 9 filter states | 21 M | 2.4 M |
@@ -139,17 +139,12 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
   - So do `OutputLimits` and `StateLimits` with an end set to such a constant (a `ColVec` declared outside).
   - A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
   - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, a `ColVec` local) or an index list in braces deduces. On clang, a field set to a `ColVec{…}` literal itself does not.
-  - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `ClassicalDobSpec`, `PLLSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, the disturbance models with their `.walk` (`CustomDisturbance` too), and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two.
+  - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `ClassicalDOBSpec`, `PLLSpec`, `StateVariableFilterSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, the disturbance models with their `.walk` (`CustomDisturbance` too), and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two.
   - A `CustomDisturbance`'s guides read its fields in order, B_d, C_d, the outputs, the walk, not by name. With two or more disturbances, a square ND × ND matrix right after B_d is the walk and any other shape is C_d, so `{.Bd = Bd, .walk = q}` deduces. With one, a 1 × 1 matrix there is C_d (a SISO plant's D), and the walk is a scalar. A square C_d of two or more rows with neither a walk nor outputs (only a design without a Kalman filter takes one) names the type. A scalar walk deduces in every form.
   - An `LQRCost`'s guides read Q, R and N in order too, and tell them apart by their shapes. A lone `.Q` or `.R` is square either way, so it sizes both, NX = NU: on a plant with as many states as inputs, `LQRCost{.R = R}` is that cost, Q zero; on any other, give both or name the type, `LQRCost<3, 2>{.R = R}`.
   - `ActuatorLimits` and `ActuatorRateLimits` deduce everywhere, on both compilers: their ends are C arrays, so the braces give the count and the scalar, `ActuatorLimits{.upper = {kUpper, kUpper}}` included.
   - In a template, name the type of the others: `IntegralAction<double>{.Q = 80.0}`, with a list its length too, `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`, and `DemandLimit<2, float>{…}`.
   - GCC deduces all of them.
-- Placed designs (`state_feedback` with `Poles` or `ObserverPoles`, `design::observer` with poles, `mpc` with `ObserverPoles`):
-  - Placement assigns a pole at most once per input (per reading, for a filter), as the placement kernel (`matlab::place`) does, and a deadbeat delay line is a defective block.
-  - So a gain with an `InputDelay` of two or more delay states per input, on a plant with several inputs, is refused (`not_placeable`).
-  - So is a filter with an `OutputDelay` of two or more per reading and several readings.
-  - One input (one reading) takes any delay, and a filter's `InputDelay` any, since its delay states are not corrected.
 - Clang 23 with `-ffast-math` on x86: float `asin` and `acos` reach 1.4e-6 near |x| = 1. Clang 19 and non-fast-math builds hold the documented 3.1e-7 and 4.8e-7.
 - Recursive filters, covariance in float:
   - `KalmanFilter`, `ExtendedKalmanFilter` and `UnscentedKalmanFilter` carry the triangular factor S of their covariance (P = S Sᵀ, `estimation/sqrt_covariance.hpp`), which holds a prior 10¹² times a reading's variance in float.
@@ -165,7 +160,7 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
   - `KalmanFilter::step` returns the state, and a refusal of its update is in `last_status()`.
   - A filter that is not `valid()` (a failed design, a model with no sample time, a noise or P₀ that does not factor) returns the state unchanged.
   - A reading that is not finite is refused, the estimate and the covariance unchanged, as the fixed-gain filters refuse one (#187). A NaN in C or R is refused too.
-  - The recursive filters expose no innovation. A fixed-gain filter keeps its last one for `innovation()`, on every store.
+  - `KalmanFilter` and a fixed-gain filter keep their last innovation for `innovation()`, the fixed-gain one on every store. The EKF, the UKF and the MHE have none.
   - No filter computes its NIS.
 - Arduino: Damp's headers go before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro (name the controller `PIController`), and a sketch's `abs()` is the standard library's, since Damp undefines Arduino's macro.
 - ESKF: thin-H Joseph path. Kalman/ESKF: some large-Δt Φ assumptions (documented in headers).
@@ -179,18 +174,18 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
 - MPC, outputs with feedthrough:
   - The QP weighs and predicts every output of the plant as y = C·x, so an output it weighs or bounds must have D = 0 (`bad_weights`).
   - A reading with feedthrough is measured but left out of the cost: a zero row and column of Qy (and of a `TerminalCost`'s), and no `OutputLimits` row.
-  - `to_ss()` is the law while no limit is active, r held. A preview, an input target set at run time and the filter (its x and d are x̂ and d̂) are outside it.
+  - `unconstrained_law()` is the law while no limit is active, y_ref held. A preview, an input target set at run time and the filter (its x and d are x̂ and d̂) are outside it; `to_state_space()` has the filter in it.
 - Measured disturbance (`MeasuredDisturbance`):
   - d is held over each period, as the input is, and on an MPC over its horizon too.
   - A d known ahead has no preview, and the law is the steady state under the d it reads now.
-  - A law whose r is not its target's holds every output at 0 under d (a regulator) or its integrated outputs (an LQI).
-  - So a regulator whose outputs no steady state can hold under d is refused (`singular`), and one with more outputs than inputs does not compile: list the ones to hold with `TrackedOutputs`, r = 0.
-- Steady-state target (every law that holds r through one): at most one held output per input.
+  - A law whose y_ref is not its target's holds every output at 0 under d (a regulator) or its integrated outputs (an LQI).
+  - So a regulator whose outputs no steady state can hold under d is refused (`singular`), and one with more outputs than inputs does not compile: list the ones to hold with `TrackedOutputs`, y_ref = 0.
+- Steady-state target (every law that holds y_ref through one): at most one held output per input.
   - A design whose target would hold more does not compile: a `TrackedOutputs` or a disturbance model's `.outputs` longer than the inputs, or one that lists none on a plant with more outputs than inputs.
   - MATLAB® takes the weighted least-squares compromise, which holds none of them.
-  - A regulator (no `TrackedOutputs`, no spec: an LQR, an MPC) holds nothing at r and needs no list, until a `MeasuredDisturbance` has it hold every output at 0.
-  - An MPC holding every output takes r in the plant's order: a full list in another order is refused (`bad_weights`).
-  - An MPC or an LQG with a disturbance model always takes r (the model's outputs) and has no regulator form.
+  - A regulator (no `TrackedOutputs`, no spec: an LQR, an MPC) holds nothing at y_ref and needs no list, until a `MeasuredDisturbance` has it hold every output at 0.
+  - An MPC holding every output takes y_ref in the plant's order: a full list in another order is refused (`bad_output_lists`).
+  - An MPC or an LQG with a disturbance model always takes y_ref (the model's outputs) and has no regulator form.
 - MPC, the feedforward `x_ref`, `u_ref`:
   - It is one point, not a preview: the plan carries it on the model over the horizon.
   - So a planned trajectory that leaves the model's path (a stop the plan has not reached yet) is seen as it comes, tick by tick.
@@ -202,11 +197,12 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
   - An input combination that moves no weighed output at steady state while Ru = 0 (a plant with more inputs than weighed outputs) is refused (`bad_weights`), where the plain cost left it to drift.
   - A `TerminalCost` design is refused the same way.
 - MPC, an iterate that does not finish:
-  - With a hard output row or a terminal set, a MaxIterations or Degenerate iterate that fails the primal row check is held (last applied input).
+  - With a hard output row or a terminal set, a MaxIterations, Degenerate or Infeasible iterate that fails the primal row check is held (last applied input).
   - That hold does not restore output or terminal-set feasibility.
-  - Soft-output ticks still apply the exhausted iterate, then the u box: `last_status()` is the only sign of it.
+  - Soft-output ticks still apply the exhausted iterate, then the u box: `last_qp_status()` is the only sign of it.
 - MPC in float:
   - The active set has a margin of about 100 in the slack weight `ecr_weight` over its default of 1e5; past it, some ticks end Degenerate.
+  - Soft limits in very different units share one slack: where one's ECR over its range is below about 10⁻⁴ of the largest one's, some ticks end Infeasible or Degenerate. Give each an ECR in proportion to its range.
   - A hard output limit the plan rides at full input can read Infeasible on a tick in a hundred, the rounded state lying past what the input can still reach.
   - `as<float>()` refuses a design whose Hessian does not factor in float: a condition number of about 1e6 or more, from a long horizon on an integrating or unstable plant, or a small move weight.
 

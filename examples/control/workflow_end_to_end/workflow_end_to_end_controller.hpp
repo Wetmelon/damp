@@ -50,13 +50,13 @@ inline constexpr auto origin = design::linearize(plant_nonlinear, plant_output);
 
 /**
  * @brief The LQGI: a Kalman filter on the angle estimates both states, K on that estimate and
- *        an integrator on r − y hold the angle at r, the command clamped to ±u_max
+ *        an integrator on y_ref − y hold the angle at y_ref, the command clamped to ±u_max
  *
  * Continuous plant + kTs: ZOH dynamics, the Van Loan cost and process noise, then the two DAREs
  * at compile time. The weights on x₁, x₂ and the integrator are a continuous cost; the noise is
  * the model's error on ẋ₂, a density (the sine it linearizes away, an actuator not quite as
  * modeled), and the angle's variance as read, (1 mrad)². The integrator supplies the
- * command the nonlinear plant needs at r, which the linearization at the origin does not know.
+ * command the nonlinear plant needs at y_ref, which the linearization at the origin does not know.
  */
 inline constexpr auto kLqgi = design::state_feedback(
     origin,

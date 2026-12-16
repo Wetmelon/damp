@@ -153,7 +153,7 @@ TEST_SUITE("PR Controller") {
         static_assert(!design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = -1.0}, 1e-4).success);  // wc < 0
         static_assert(!design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, -1e-4).success); // Ts < 0
         static_assert(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 0.0}, 1e-4).success);    // ideal PR
-        // Ts = 0 was a continuous design for analysis; now the design is deployed at a Ts, and to_ss()/to_tf() are the continuous law.
+        // Ts = 0 was a continuous design for analysis; now the design is deployed at a Ts, and to_continuous_state_space()/to_continuous_transfer_function() are the continuous law.
         static_assert(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
 
         PRController<double> bad(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 0.0, .wc = 10.0}, 1e-4));
@@ -168,13 +168,13 @@ TEST_SUITE("PR Controller") {
         static_assert(r.success);
 
         // Continuous ideal law: num = {Kp, Ki, Kp*w0²}, den = {1, 0, w0²}
-        auto tf = r.to_tf();
+        auto tf = r.to_continuous_transfer_function();
         CHECK(tf.num[0] == doctest::Approx(1.0));
         CHECK(tf.num[1] == doctest::Approx(200.0));
         CHECK(tf.num[2] == doctest::Approx(1.0 * w0 * w0));
         CHECK(tf.den[1] == doctest::Approx(0.0));
 
-        auto ss = r.to_ss();
+        auto ss = r.to_continuous_state_space();
         CHECK(ss.C(0, 1) == doctest::Approx(200.0)); // Ki, not 2*Ki*wc=0
         CHECK(ss.A(1, 1) == doctest::Approx(0.0));   // no damping
 
@@ -378,7 +378,7 @@ TEST_SUITE("PR Controller") {
             const T ua = a.step(e);
             CHECK(within_ulps(ua, b.step(e), T{8}, scale));
             CHECK(within_ulps(ua, c.step(e), T{8}, scale));
-            CHECK(within_ulps(bank_a.step(e), bank_b.step(e), T{8}, scale));
+            CHECK(within_ulps(bank_a.step(e), bank_b.step(e), T{64}, scale)); // three resonators carry their rounding over the run
             unwound = unwound || (damp::abs(ua - held.step(e)) > static_cast<T>(1e-3));
             if (k % 7 == 3) { // a clamp after the law too, the same report to each
                 const T u_sat = static_cast<T>(0.8) * ua;
@@ -500,13 +500,13 @@ TEST_SUITE("PR Controller") {
         CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, Ts, design::AntiWindup{.tracking_time = -1.0}).status == design::DesignStatus::invalid_parameter);
     }
 
-    TEST_CASE("PRResult to_tf / to_ss match the PR law at DC and resonance") {
+    TEST_CASE("PRResult to_continuous_transfer_function / to_continuous_state_space match the PR law at DC and resonance") {
         constexpr double w0 = 314.0;
         constexpr double wc = 10.0;
         constexpr double Kp = 2.0;
         constexpr double Ki = 100.0;
-        auto             tf = design::pr({.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc}, 1e-4).to_tf(); // the continuous law, whatever Ts
-        auto             ss = design::pr({.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc}, 1e-4).to_ss();
+        auto             tf = design::pr({.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc}, 1e-4).to_continuous_transfer_function(); // the continuous law, whatever Ts
+        auto             ss = design::pr({.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc}, 1e-4).to_continuous_state_space();
 
         // DC gain (s=0): num[2]/den[2] = Kp*w0²/w0² = Kp
         CHECK(tf.num[2] / tf.den[2] == doctest::Approx(Kp));
@@ -521,7 +521,7 @@ TEST_SUITE("PR Controller") {
         CHECK(ss.C(0, 1) == doctest::Approx(2.0 * Ki * wc));
     }
 
-    TEST_CASE("PRResult to_discrete_ss resonates on the 11th and 13th harmonics at 5 kHz") {
+    TEST_CASE("PRResult to_state_space resonates on the 11th and 13th harmonics at 5 kHz") {
         // Frequency response C(zI − A)⁻¹B + D of a 2-state discrete model at f [Hz].
         const auto response = [](const StateSpace<2, 1, 1, double>& ss, double f) {
             const std::complex<double> z = std::polar(1.0, 2.0 * std::numbers::pi * f * ss.Ts);
@@ -542,7 +542,7 @@ TEST_SUITE("PR Controller") {
         constexpr auto thirteenth = design::pr({.Kp = 0.0, .Ki = 100.0, .w0 = w_fund, .wc = 10.0}, Ts, design::Harmonics{{13}});
         static_assert(eleventh.success && thirteenth.success);
 
-        for (const auto& [order, dss] : {std::pair{11.0, eleventh.to_discrete_ss()}, std::pair{13.0, thirteenth.to_discrete_ss()}}) {
+        for (const auto& [order, dss] : {std::pair{11.0, *select(eleventh.to_state_space(), 0, 0)}, std::pair{13.0, *select(thirteenth.to_state_space(), 0, 0)}}) {
             const double f0 = 50.0 * order; // 550 Hz, 650 Hz
             const double Ki = 100.0 / order;
             CAPTURE(f0);
@@ -568,14 +568,14 @@ TEST_SUITE("PR Controller") {
         }
     }
 
-    TEST_CASE("PRResult to_discrete_ss matches PRController tick by tick") {
+    TEST_CASE("PRResult to_state_space matches PRController tick by tick") {
         constexpr double w0 = 2.0 * std::numbers::pi * 550.0;
         constexpr double Ts = 1.0 / 5000.0;
 
         for (const double wc : {10.0, 0.0}) { // non-ideal and ideal PR
             CAPTURE(wc);
             const auto r = design::pr({.Kp = 1.5, .Ki = 80.0, .w0 = w0, .wc = wc}, Ts);
-            const auto dss = r.to_discrete_ss();
+            const auto dss = *select(r.to_state_space(), 0, 0);
 
             for (const bool impulse : {false, true}) {
                 CAPTURE(impulse);

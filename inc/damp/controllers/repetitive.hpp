@@ -357,20 +357,23 @@ template<size_t M, size_t MaxPeriod = 0, typename T = double, typename... Opts>
  * @tparam T         Scalar type (float or double)
  * @tparam MaxQHalf  Maximum FIR Q half-width (0 = scalar Q only)
  * @tparam Gains     Where the tuning lives: void, the default, for a member (detail::RepetitiveGainSet), or the
- *                   constants of a `constexpr` design's Law<kRes, T> (detail::ConstantRepetitiveGains)
+ *                   constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
  */
 template<size_t MaxPeriod, typename T = float, size_t MaxQHalf = 0, typename Gains = void>
 class RepetitiveController {
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::RepetitiveGainSet<design::RepetitiveConfig<T, MaxQHalf>>, Gains>; ///< The tuning's storage
-    static constexpr bool kHeld = !GainSet::constant;                                                                                           ///< The tuning is a member
+    using Store = detail::gain_store_t<Gains, detail::RepetitiveGainSet<design::RepetitiveConfig<T, MaxQHalf>>>; ///< The tuning's storage
+    using GainSet = Store::Set;                                                                                  ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                                                              ///< The tuning is a member
 
     /** @brief The tuning's storage for `config`: the member, or nothing on a constexpr design's Law<kRes, T>. */
-    [[nodiscard]] static constexpr GainSet stored(const design::RepetitiveConfig<T, MaxQHalf>& config) {
+    [[nodiscard]] static constexpr Store stored(const design::RepetitiveConfig<T, MaxQHalf>& config) {
         if constexpr (kHeld) {
-            return GainSet{config};
+            Store k{};
+            k.set.config = config;
+            return k;
         } else {
             static_cast<void>(config);
-            return GainSet{};
+            return Store{};
         }
     }
 
@@ -399,7 +402,7 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit RepetitiveController(const RepetitiveController<MaxPeriod, U, MaxQHalf, G>& other)
-        : k_{other.config().template as<T>()},
+        : k_(stored(other.config().template as<T>())),
           clamp_(other.clamp_),
           write_idx_(other.write_idx_),
           e_last_(static_cast<T>(other.e_last_)),
@@ -418,16 +421,16 @@ public:
         if (!valid_) {
             return T{0};
         }
-        const size_t n = k_.config.period;
+        const size_t n = k_->config.period;
 
         // Phase-advanced output through the same zero-phase FIR: u_rc = k_rc·Q·w[k-N+lead].
-        const T u_rc = static_cast<T>(k_.config.gain) * filtered(n - k_.config.lead_samples);
+        const T u_rc = static_cast<T>(k_->config.gain) * filtered(n - k_->config.lead_samples);
 
         //! w[k] = Q·w[k-N] + e[k], unless the command that read w[k-N] (m ticks ago, the lead) was
         //! cut off by a clamp and this error would push the next period's further past it. With no
         //! lead that command is this tick's, and back_calculate takes the error back: the slot here
         //! still holds the flag of the tick a ring ago.
-        e_last_ = (k_.config.lead_samples > 0 && winds_up(e, clamp_[detail::ring_back(write_idx_, k_.config.lead_samples, kLast)])) ? T{0} : e;
+        e_last_ = (k_->config.lead_samples > 0 && winds_up(e, clamp_[detail::ring_back(write_idx_, k_->config.lead_samples, kLast)])) ? T{0} : e;
         mem_[write_idx_] = filtered(n) + e_last_;
         clamp_[write_idx_] = 0;
         write_idx_ = detail::ring_next(write_idx_, kLast);
@@ -460,7 +463,7 @@ public:
         const T      tol = T{4} * eps<T>() * (damp::abs(u_sat) + damp::abs(asked));
         const size_t last = detail::ring_back(write_idx_, 1, kLast); // this tick's slot
         clamp_[last] = (damp::abs(diff) > tol) ? ((diff < T{0}) ? static_cast<signed char>(-1) : static_cast<signed char>(1)) : static_cast<signed char>(0);
-        if (k_.config.lead_samples == 0 && winds_up(e_last_, clamp_[last])) {
+        if (k_->config.lead_samples == 0 && winds_up(e_last_, clamp_[last])) {
             mem_[last] -= e_last_; // no lead: this tick's own command is the one the error answers
             e_last_ = T{0};
         }
@@ -482,7 +485,7 @@ public:
         if (!valid_) {
             return;
         }
-        mem_[write_idx_] = filtered(k_.config.period);
+        mem_[write_idx_] = filtered(k_->config.period);
         clamp_[write_idx_] = 0;
         write_idx_ = detail::ring_next(write_idx_, kLast);
         e_last_ = T{0};
@@ -502,7 +505,7 @@ public:
     }
 
     /** @brief The active configuration (period, gain, Q taps, phase lead). */
-    [[nodiscard]] constexpr const auto& config() const { return k_.config; }
+    [[nodiscard]] constexpr const auto& config() const { return k_->config; }
     /** @brief True if the design is valid and fit the buffer (period + q_half ≤ MaxPeriod); false when default-constructed (no design): step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
@@ -520,13 +523,13 @@ private:
      */
     [[nodiscard]] constexpr T filtered(size_t d) const {
         const size_t centre = detail::ring_back(write_idx_, d, kLast); // w[k-d]
-        T            qw = static_cast<T>(k_.config.q_filter) * mem_[centre];
+        T            qw = static_cast<T>(k_->config.q_filter) * mem_[centre];
         size_t       older = centre;
         size_t       newer = centre;
-        for (size_t i = 1; i <= k_.config.q_half; ++i) {
+        for (size_t i = 1; i <= k_->config.q_half; ++i) {
             older = detail::ring_back(older, 1, kLast); // w[k-d-i]
             newer = detail::ring_next(newer, kLast);    // w[k-d+i]
-            qw += static_cast<T>(k_.config.q_side[i - 1]) * (mem_[older] + mem_[newer]);
+            qw += static_cast<T>(k_->config.q_side[i - 1]) * (mem_[older] + mem_[newer]);
         }
         return qw;
     }
@@ -536,7 +539,7 @@ private:
     /** @brief Whether learning the error @p e would push a command cut off towards @p cut (−1 from above, +1 from below, 0 not cut) further past the limit. The learning gain is positive. */
     [[nodiscard]] static constexpr bool winds_up(T e, signed char cut) { return (cut < 0 && e > T{0}) || (cut > 0 && e < T{0}); }
 
-    [[no_unique_address]] GainSet                            k_{};     ///< The tuning: a member, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                              k_{};     ///< The tuning: a member, or no storage on a constexpr design's Law<kRes, T>
     damp::array<T, MaxPeriod>                                mem_{};   ///< The internal model w, a ring of MaxPeriod samples
     damp::array<signed char, MaxPeriod>                      clamp_{}; ///< Per tick, which way a clamp cut the command off (back_calculate): −1, 0, +1
     size_t                                                   write_idx_{0};
@@ -546,18 +549,6 @@ private:
 };
 
 namespace detail {
-
-/** @brief Whether @p R is a repetitive design result. */
-template<typename R>
-inline constexpr bool is_repetitive_result = false;
-
-/** @brief design::repetitive's and repetitive_binomial's result. */
-template<typename U, size_t M, size_t P>
-inline constexpr bool is_repetitive_result<design::RepetitiveResult<U, M, P>> = true;
-
-/** @brief A repetitive design. */
-template<const auto& Res>
-concept repetitive_design = is_repetitive_result<design_t<Res>>;
 
 /**
  * @brief The buffer a repetitive design's Law runs on: a `constexpr` design's period plus its
@@ -579,45 +570,24 @@ template<const auto& Res>
     }
 }
 
-} // namespace detail
-
 /**
- * @brief Law<kRes, T> of a repetitive design made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
- *
- * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`, the RepetitiveController of the MaxPeriod its design
- * call names, design::repetitive<MaxPeriod>(…). A call that names none has no ::Dense: it does not
- * compile, and says so.
+ * @brief A repetitive design deploys as RepetitiveController. The structure is the design's, the
+ *        buffer its period needs, no larger: its period plus its filter's half-width. On the Law the
+ *        ring's index arithmetic is on a constant period. No spelling has a set_gains (a new period
+ *        is a new buffer); ::Dense takes a redesign of a period that fits. A design made at start-up
+ *        runs on the MaxPeriod its call names, and one that names none does not compile.
  */
-template<const auto& Res, typename T>
-    requires detail::repetitive_design<Res>
-struct Law<Res, T> : detail::StartUpLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max>> {};
-
-/**
- * @brief Law<kRes, T> of a `constexpr` repetitive design: the RepetitiveController whose buffer is
- *        the design's period plus its filter's half-width, no larger, its tuning constants of the type
- *
- * The structure is the design's, the buffer its period needs. The period N, the gain k_rc, the taps
- * of Q and the lead m are constants of the type (detail::ConstantRepetitiveGains), in flash and
- * folded into the tick, the ring's index arithmetic on a constant period. A failed design does not
- * compile wherever the Law is declared. Nothing is assigned to it. Beside it:
- * - `Law<kRes, T>::Tunable`: the same buffer with its tuning a member, as on the runtime of that
- *   buffer, which has no set_gains (a new period is a new buffer).
- * - `Law<kRes, T>::Dense`: RepetitiveController of the design's buffer: a member a redesign of a
- *   period that fits assigns, `Law<kRes, T>::Dense rc{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires(detail::repetitive_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::ConstantRepetitiveGains<Res, T>>> {
-    static constexpr size_t kCapacity = detail::repetitive_capacity<Res>();                                                                                                                                                                   ///< The buffer: the design's period plus its filter's half-width
-    static constexpr size_t kQHalf = detail::design_t<Res>::q_half_max;                                                                                                                                                                       ///< The filter's largest half-width
-    using Tunable = detail::TunableLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::RepetitiveGainSet<design::RepetitiveConfig<T, detail::design_t<Res>::q_half_max>, true>>>; ///< The same buffer, its tuning a member: no set_gains or set_limits (a new period is a new buffer)
-    using Dense = RepetitiveController<kCapacity, T, kQHalf>;                                                                                                                                                                                 ///< The runtime with a member: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_checked<Res>());
-
-    using detail::ConstantLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::ConstantRepetitiveGains<Res, T>>>::operator=;
+template<typename U, size_t M, size_t P>
+struct law_family<design::RepetitiveResult<U, M, P>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = RepetitiveController<repetitive_capacity<Res>(), T, M, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        return damp::optional{RepetitiveGainSet<design::RepetitiveConfig<T, M>, true>{Res.config.template as<T>()}};
+    }
 };
+
+} // namespace detail
 
 } // namespace damp

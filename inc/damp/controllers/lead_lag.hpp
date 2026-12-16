@@ -15,7 +15,7 @@
  * using namespace damp;
  * constexpr double kTs = 1e-3;
  * constexpr auto kLead = design::lead({.phase_max = 0.5, .wc = 100.0}, kTs); // φ_max [rad], ωc [rad/s], Ts [s]
- * constexpr auto tf = kLead.to_tf();                                             // C(s) = K (s + z)/(s + p)
+ * constexpr auto tf = kLead.to_continuous_transfer_function();                                             // C(s) = K (s + z)/(s + p)
  * static constinit LeadLagController<float> c{kLead};
  * constexpr auto kBoth = design::lead_lag({.phase_max = 0.5, .wc = 100.0, .dc_gain_boost = 10.0}, kTs,
  *                                         design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
@@ -61,6 +61,7 @@
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/detail/law_block.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
@@ -72,8 +73,10 @@ namespace design {
 
 /**
  * @struct LeadLagGains
- * @brief One section of a lead-lag law, C(s) = K(s + z)/(s + p): what design::lead_lag_direct takes,
- *        a result holds per section and the runtime retunes (LeadLagController::gains, set_gains)
+ * @brief Gives one section of a lead-lag law its gain, zero and pole, C(s) = K(s + z)/(s + p).
+ *
+ * design::lead_lag_direct takes it, a result holds one per section, and the runtime retunes them
+ * (LeadLagController::gains, set_gains).
  */
 template<typename T = double>
 struct LeadLagGains {
@@ -88,7 +91,7 @@ struct LeadLagGains {
     }
 
     /** @brief Continuous-time transfer function C(s) = K(s + z)/(s + p): num = {K, K·z}, den = {1, p}. */
-    [[nodiscard]] constexpr TransferFunction<2, 2, T> to_tf() const {
+    [[nodiscard]] constexpr TransferFunction<2, 2, T> to_continuous_transfer_function() const {
         return TransferFunction<2, 2, T>{
             .num = {K, K * z},
             .den = {T{1}, p},
@@ -96,7 +99,7 @@ struct LeadLagGains {
     }
 
     /** @brief Continuous-time state-space, controllable canonical form: A = −p, B = 1, C = K(z − p), D = K. */
-    [[nodiscard]] constexpr StateSpace<1, 1, 1, T> to_ss() const {
+    [[nodiscard]] constexpr StateSpace<1, 1, 1, T> to_continuous_state_space() const {
         return StateSpace{
             .A = Matrix<1, 1, T>{{-p}},
             .B = Matrix<1, 1, T>{{T{1}}},
@@ -143,6 +146,9 @@ struct LeadLagLimits {
     Bounds<1, T> actuator{};      ///< The output u [lower, upper]
     Bounds<1, T> actuator_rate{}; ///< The output's rate [lower, upper], in its units per second
 
+    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid(); }
+
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr LeadLagLimits<U> as() const {
@@ -156,7 +162,7 @@ struct LeadLagLimits {
  *        starts with, and T_s
  *
  * C(s) = Π K_i(s + z_i)/(s + p_i), section 0 first. LeadLagController runs each section by Tustin
- * at T_s, which is `to_discrete_ss`: the map of a product is the product of the maps.
+ * at T_s, the map of a product being the product of the maps.
  *
  * @tparam T  Scalar
  * @tparam NS Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
@@ -182,7 +188,7 @@ struct [[nodiscard]] LeadLagResult {
     }
 
     /** @brief Continuous-time transfer function Π K_i(s + z_i)/(s + p_i), highest power of s first. */
-    [[nodiscard]] constexpr TransferFunction<NS + 1, NS + 1, T> to_tf() const {
+    [[nodiscard]] constexpr TransferFunction<NS + 1, NS + 1, T> to_continuous_transfer_function() const {
         TransferFunction<NS + 1, NS + 1, T> tf{};
         tf.num[0] = T{1};
         tf.den[0] = T{1};
@@ -196,18 +202,23 @@ struct [[nodiscard]] LeadLagResult {
         return tf;
     }
 
-    /** @brief Continuous-time state-space of the series, section 0 first (1 state per section). */
-    [[nodiscard]] constexpr StateSpace<NS, 1, 1, T> to_ss() const { return chain<NS - 1>(); }
+    /** @brief The continuous law C(s) as a state-space model from e = r − y to u: the series, section 0 first, one state per section. A failed design is the zero system. */
+    [[nodiscard]] constexpr StateSpace<NS, 1, 1, T> to_continuous_state_space() const {
+        return success ? chain<NS - 1>() : StateSpace<NS, 1, 1, T>{};
+    }
 
     /**
-     * @brief Discrete-time state-space: the continuous series mapped at T_s
+     * @brief The law as a discrete state-space block from [r; y] to u, what design::close_loop and the
+     *        margins close on the plant
      *
-     * Tustin (the default) is the runtime's model tick for tick. A failed design is the zero system.
-     *
-     * @param method Discretization method (default: Tustin)
+     * The runtime's tick, the continuous series mapped by Tustin at T_s, on r − y. The limits are not
+     * part of it. A failed design is the zero system.
      */
-    [[nodiscard]] constexpr StateSpace<NS, 1, 1, T> to_discrete_ss(DiscretizationMethod method = DiscretizationMethod::Tustin) const {
-        return *discretize(to_ss(), Ts, method);
+    [[nodiscard]] constexpr StateSpace<NS, 2, 1, T> to_state_space() const {
+        if (!success) {
+            return {.Ts = Ts};
+        }
+        return detail::error_law(*discretize(to_continuous_state_space(), Ts, DiscretizationMethod::Tustin));
     }
 
 private:
@@ -215,9 +226,9 @@ private:
     template<size_t I>
     [[nodiscard]] constexpr StateSpace<I + 1, 1, 1, T> chain() const {
         if constexpr (I == 0) {
-            return gains[0].to_ss();
+            return gains[0].to_continuous_state_space();
         } else {
-            return *::damp::series(chain<I - 1>(), gains[I].to_ss());
+            return *::damp::series(chain<I - 1>(), gains[I].to_continuous_state_space());
         }
     }
 };
@@ -379,7 +390,7 @@ template<typename T = double, typename... Opts>
  * α = (1 − sin φmax)/(1 + sin φmax), z = ωc·√α, p = ωc/√α and K = 1/√α, the zero and the pole
  * symmetric about ωc in log frequency. The lag's zero is z = ωc/m for the margin factor m, its pole
  * p = z/β for the DC gain boost β, and its gain 1. LeadLagController runs each section by Tustin at
- * Ts (LeadLagResult::to_discrete_ss).
+ * Ts (LeadLagResult::to_state_space).
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lead compensation
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
@@ -461,16 +472,17 @@ template<typename T = double, typename... Opts>
  * @tparam T     Scalar type (default: float)
  * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's)
  * @tparam Gains Where the sections live: void, the default, for members (detail::LeadLagGainSet, settable), or
- *               the constants of a `constexpr` design's Law<kRes, T> (detail::ConstantLeadLagGains)
+ *               the constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
  */
 template<typename T = float, size_t NS = 1, typename Gains = void>
 class LeadLagController {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::LeadLagGainSet<T, NS>, Gains>; ///< The sections' storage
-    static constexpr bool kHeld = !GainSet::constant;                                                        ///< The sections are members: set_gains changes them
-    using Fixed = detail::fixed_limits_t<GainSet>;                                                           ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                        ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                            ///< The output's limits held, and its record
+    using Store = detail::gain_store_t<Gains, detail::LeadLagGainSet<T, NS>>; ///< The sections' storage
+    using GainSet = Store::Set;                                               ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                           ///< The sections are members: set_gains changes them
+    using Fixed = detail::fixed_limits_t<Store>;                              ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;         ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;             ///< The output's limits held, and its record
 
     template<typename, size_t, typename>
     friend class LeadLagController;
@@ -524,7 +536,7 @@ public:
         }
         const T v = into_last(e);
         auto&   last = stages_[NS - 1];
-        const T u = cmd_.emit(last.raw(v, k_.sections[NS - 1].k));
+        const T u = cmd_.emit(last.raw(v, k_->sections[NS - 1].k));
         last.e_prev = v;
         last.u_prev = u;
         return u;
@@ -550,10 +562,10 @@ public:
         T v = e;     // the last section's input on this tick
         T ahead = e; // and on the next one, at the same e
         for (size_t i = 0; i + 1 < NS; ++i) {
-            v = stages_[i](v, k_.sections[i].k);
-            ahead = stages_[i].raw(ahead, k_.sections[i].k);
+            v = stages_[i](v, k_->sections[i].k);
+            ahead = stages_[i].raw(ahead, k_->sections[i].k);
         }
-        stages_[NS - 1].preload(v, ahead, cmd_.saturate(u), k_.sections[NS - 1].k);
+        stages_[NS - 1].preload(v, ahead, cmd_.saturate(u), k_->sections[NS - 1].k);
         cmd_.hand_over(u);
     }
 
@@ -596,7 +608,7 @@ public:
     [[nodiscard]] constexpr damp::array<design::LeadLagGains<T>, NS> gains() const {
         damp::array<design::LeadLagGains<T>, NS> g{};
         for (size_t i = 0; i < NS; ++i) {
-            g[i] = design::LeadLagGains<T>{.K = k_.sections[i].K, .z = k_.sections[i].z, .p = k_.sections[i].p};
+            g[i] = design::LeadLagGains<T>{.K = k_->sections[i].K, .z = k_->sections[i].z, .p = k_->sections[i].p};
         }
         return g;
     }
@@ -613,7 +625,7 @@ public:
     [[nodiscard]] constexpr bool set_gains(const damp::array<design::LeadLagGains<T>, NS>& g)
         requires kHeld
     {
-        return take(g, k_.Ts);
+        return take(g, k_->Ts);
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
@@ -630,7 +642,7 @@ public:
     [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim)
         requires kLimitsHeld
     {
-        return cmd_.set(lim.actuator, lim.actuator_rate, k_.Ts);
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
     }
 
     /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
@@ -643,14 +655,14 @@ public:
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
-    [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
+    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:
     /** @brief The sections before the last, one tick on `e`: the last section's input. */
     [[nodiscard]] constexpr T into_last(T e) {
         T v = e;
         for (size_t i = 0; i + 1 < NS; ++i) {
-            v = stages_[i](v, k_.sections[i].k);
+            v = stages_[i](v, k_->sections[i].k);
         }
         return v;
     }
@@ -666,17 +678,17 @@ private:
             if (!set) {
                 return false;
             }
-            k_ = *set;
+            k_.set = *set;
             return true;
         } else {
             static_cast<void>(g);
             static_cast<void>(Ts);
-            return GainSet::ok; // checked once, when the type was formed
+            return Store::ok; // checked once, when the type was formed
         }
     }
 
     damp::array<detail::LeadLagStage<T>, NS>                      stages_{};     ///< Each section's memory, in series
-    [[no_unique_address]] GainSet                                 k_{};          ///< Each section's K, z, p, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                                   k_{};          ///< Each section's K, z, p, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The output's limits and its move's (those held), the output step() returned or track() recorded, and the next move's base
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
@@ -687,57 +699,22 @@ LeadLagController(const design::LeadLagResult<T, NS>&) -> LeadLagController<T, N
 
 namespace detail {
 
-/** @brief Whether @p R is a lead-lag design result. */
-template<typename R>
-inline constexpr bool is_lead_lag_result = false;
-
-/** @brief design::lead's, lag's, lead_lag's and lead_lag_direct's result. */
+/**
+ * @brief A lead-lag design deploys as LeadLagController, its structure its section count.
+ *        ::Tunable's set_gains keeps each section's memory.
+ */
 template<typename U, size_t NS>
-inline constexpr bool is_lead_lag_result<design::LeadLagResult<U, NS>> = true;
-
-/** @brief A lead-lag design. */
-template<const auto& Res>
-concept lead_lag_design = is_lead_lag_result<design_t<Res>>;
+struct law_family<design::LeadLagResult<U, NS>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = LeadLagController<T, NS, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        constexpr auto d = Res.template as<T>();
+        return lead_lag_gain_set<siso_shape_of(Res.limits)>(d.gains, d.Ts);
+    }
+};
 
 } // namespace detail
-
-/**
- * @brief Law<kRes, T> of a lead-lag design made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
- *
- * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires detail::lead_lag_design<Res>
-struct Law<Res, T> : detail::StartUpLaw<Res, LeadLagController<T, detail::design_t<Res>::sections>> {};
-
-/**
- * @brief Law<kRes, T> of a `constexpr` lead-lag design: the LeadLagController of its sections,
- *        their gains and its limits constants of the type
- *
- * The structure is the design's, its section count. K, z, p, T_s, each section's b₀, b₁, a₁ and
- * the limits are constants of the type (detail::ConstantLeadLagGains, detail::ConstantSisoLimits),
- * in flash and folded into the tick: no set_gains or set_limits. A failed design, or one whose
- * sections its runtime refuses at T_s, does not compile wherever the Law is declared. Nothing is
- * assigned to it. Beside it:
- * - `Law<kRes, T>::Tunable`: the same sections with their gains and its limits members: set_gains
- *   retunes them at run time, keeping each section's memory, and set_limits moves the limits it gives.
- * - `Law<kRes, T>::Dense`: LeadLagController of the design's sections: a member a redesign
- *   assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires(detail::lead_lag_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, LeadLagController<T, detail::design_t<Res>::sections, detail::ConstantLeadLagGains<Res, T>>> {
-    static constexpr size_t NS = detail::design_t<Res>::sections;                                                                                                                                           ///< The sections in series
-    using Tunable = detail::TunableLaw<Res, LeadLagController<T, detail::design_t<Res>::sections, detail::LeadLagGainSet<T, detail::design_t<Res>::sections, detail::ConstantLeadLagGains<Res, T>::siso>>>; ///< The same structure, its values members: set_gains and set_limits within it
-    using Dense = LeadLagController<T, NS>;                                                                                                                                                                 ///< The runtime with members: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
-    static_assert(detail::ConstantLeadLagGains<Res, T>::ok, "Law<kRes, T>: a section of the lead-lag design is outside its domain, or a coefficient overflows at its Ts");
-    static_assert(Res.limits.actuator.valid() && Res.limits.actuator_rate.valid(), "Law<kRes, T>: a limit of the lead-lag design is not a box (an end NaN or Inf, or a lower end above its upper one)");
-
-    using detail::ConstantLaw<Res, LeadLagController<T, detail::design_t<Res>::sections, detail::ConstantLeadLagGains<Res, T>>>::operator=;
-};
 
 } // namespace damp

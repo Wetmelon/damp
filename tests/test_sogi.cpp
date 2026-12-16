@@ -8,6 +8,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -27,7 +28,7 @@ constexpr double pi = std::numbers::pi_v<double>;
 TEST_CASE("SOGI design") {
     constexpr double omega_0 = 2 * std::numbers::pi * 50.0; // 50 Hz
     constexpr double alpha = 1.414;
-    constexpr auto   sogi_sys = design::sogi<double>(50.0, alpha).sys;
+    constexpr auto   sogi_sys = design::sogi<double>(design::SOGISpec{.frequency = 50.0, .gain = alpha}).sys;
 
     // Check matrix dimensions
     CHECK(sogi_sys.A.rows() == 2);
@@ -55,11 +56,11 @@ TEST_CASE("SOGI design") {
 }
 
 TEST_CASE("SOGI / MSTOGI designs refuse invalid inputs") {
-    CHECK(design::sogi<double>(-50.0).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::sogi<double>(50.0, 0.0).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::sogi<double>(50.0, 1.414, 0.0).status == design::DesignStatus::invalid_sample_time);
-    CHECK(design::mstogi<double>(50.0, 1.414, -1e-4).status == design::DesignStatus::invalid_sample_time);
-    CHECK(design::mstogi<double>(50.0, 1.414, 1e-4).success);
+    CHECK(design::sogi<double>(design::SOGISpec{.frequency = -50.0}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::sogi<double>(design::SOGISpec{.frequency = 50.0, .gain = 0.0}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::sogi<double>({.frequency = 50.0, .gain = 1.414}, 0.0).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::mstogi<double>({.frequency = 50.0, .gain = 1.414}, -1e-4).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::mstogi<double>({.frequency = 50.0, .gain = 1.414}, 1e-4).success);
 }
 
 TEST_CASE("SOGI discrete design is the ZOH of the continuous SOGI and band-passes at w0") {
@@ -67,10 +68,10 @@ TEST_CASE("SOGI discrete design is the ZOH of the continuous SOGI and band-passe
     constexpr double alpha = 1.414;
     constexpr double Ts = 1.0 / 10000.0;
 
-    constexpr auto sys = design::sogi<double>(50.0, alpha, Ts).sys;
+    constexpr auto sys = design::sogi<double>({.frequency = 50.0, .gain = alpha}, Ts).sys;
 
     // The discrete overload is exactly discretize(continuous, Ts, ZOH).
-    constexpr auto zoh = *discretize(design::sogi<double>(50.0, alpha).sys, Ts, DiscretizationMethod::ZOH);
+    constexpr auto zoh = *discretize(design::sogi<double>(design::SOGISpec{.frequency = 50.0, .gain = alpha}).sys, Ts, DiscretizationMethod::ZOH);
     CHECK(sys.A(0, 0) == doctest::Approx(zoh.A(0, 0)));
     CHECK(sys.A(1, 1) == doctest::Approx(zoh.A(1, 1)));
     CHECK(sys.B(0, 0) == doctest::Approx(zoh.B(0, 0)));
@@ -92,7 +93,7 @@ TEST_CASE("SOGI discrete design is the ZOH of the continuous SOGI and band-passe
 TEST_CASE("MSTOGI design - TOGI structure with DC-rejecting quadrature") {
     constexpr double omega_0 = 2 * std::numbers::pi * 50.0;
     constexpr double alpha = 1.414;
-    constexpr auto   mstogi_sys = design::mstogi<double>(50.0, alpha).sys;
+    constexpr auto   mstogi_sys = design::mstogi<double>(design::SOGISpec{.frequency = 50.0, .gain = alpha}).sys;
 
     // Check dimensions
     CHECK(mstogi_sys.A.rows() == 3);
@@ -127,10 +128,10 @@ TEST_CASE("MSTOGI discrete design is the ZOH of the continuous MSTOGI and band-p
     constexpr double alpha = 1.414;
     constexpr double Ts = 1.0 / 10000.0;
 
-    constexpr auto sys = design::mstogi<double>(50.0, alpha, Ts).sys;
+    constexpr auto sys = design::mstogi<double>({.frequency = 50.0, .gain = alpha}, Ts).sys;
 
     // The discrete overload is exactly discretize(continuous, Ts, ZOH).
-    constexpr auto zoh = *discretize(design::mstogi<double>(50.0, alpha).sys, Ts, DiscretizationMethod::ZOH);
+    constexpr auto zoh = *discretize(design::mstogi<double>(design::SOGISpec{.frequency = 50.0, .gain = alpha}).sys, Ts, DiscretizationMethod::ZOH);
     CHECK(sys.A(0, 0) == doctest::Approx(zoh.A(0, 0)));
     CHECK(sys.A(2, 2) == doctest::Approx(zoh.A(2, 2)));
     CHECK(sys.B(0, 0) == doctest::Approx(zoh.B(0, 0)));
@@ -174,7 +175,7 @@ TEST_CASE("MSTOGI runtime - rejects DC offset on quadrature, tracks fundamental"
     for (int i = 0; i < n; ++i) {
         const float t = static_cast<float>(i) * Ts;
         const float v = dc_offset + std::sin(omega * t);
-        const auto [bp, q] = mstogi(v, f0, alpha, Ts);
+        const auto [bp, q] = mstogi.step(v, {.frequency = f0, .gain = alpha}, Ts);
 
         if (i > n - 2000) {
             bp_amp = damp::max(bp_amp, std::abs(bp));
@@ -198,7 +199,7 @@ TEST_CASE("MSTOGI runtime - frequency retune (center frequency moves mid-run)") 
     // The motivating use case: the center frequency is changed every tick (e.g.
     // an inverter PLL feeding its estimated frequency into the band-pass). Lock
     // at 50 Hz, step the commanded frequency to 60 Hz, and confirm the band-pass
-    // re-locks to the new input — the per-call (in, freq, alpha, Ts) interface
+    // re-locks to the new input — the per-call (in, {.frequency, .gain}, Ts) interface
     // rebuilds the resonator from sincos(w*Ts) each sample, so no rediscretize.
     constexpr float Ts = 1.0f / 10000.0f;
     constexpr float alpha = 1.414f;
@@ -212,7 +213,7 @@ TEST_CASE("MSTOGI runtime - frequency retune (center frequency moves mid-run)") 
     // Settle at 50 Hz.
     for (int i = 0; i < 2000; ++i) {
         phase += two_pi * 50.0f * Ts;
-        (void)mstogi(std::sin(phase), 50.0f, alpha, Ts);
+        (void)mstogi.step(std::sin(phase), {.frequency = 50.0f, .gain = alpha}, Ts);
     }
 
     // Step the commanded (and input) frequency to 60 Hz; measure after re-lock.
@@ -220,7 +221,7 @@ TEST_CASE("MSTOGI runtime - frequency retune (center frequency moves mid-run)") 
     float q_amp = 0.0f;
     for (int i = 0; i < 4000; ++i) {
         phase += two_pi * 60.0f * Ts;
-        const auto [bp, q] = mstogi(std::sin(phase), 60.0f, alpha, Ts);
+        const auto [bp, q] = mstogi.step(std::sin(phase), {.frequency = 60.0f, .gain = alpha}, Ts);
         if (i > 2000) {
             bp_amp = damp::max(bp_amp, std::abs(bp));
             q_amp = damp::max(q_amp, std::abs(q));
@@ -245,7 +246,7 @@ TEST_CASE("SOGI runtime - resonator form") {
         const float t = static_cast<float>(i) * Ts;
         const float input = std::sin(omega_input * t);
 
-        const auto [bp, quad] = sogi(input, f0, alpha, Ts);
+        const auto [bp, quad] = sogi.step(input, {.frequency = f0, .gain = alpha}, Ts);
 
         if (i > 2500) {
             max_bp = damp::max(max_bp, std::abs(bp));
@@ -264,14 +265,14 @@ TEST_CASE("SOGI runtime - frequency retuning") {
     const float     omega_50 = 2.0f * std::numbers::pi_v<float> * 50.0f;
     for (int i = 0; i < 2000; ++i) {
         const float t = static_cast<float>(i) * Ts;
-        (void)sogi(std::sin(omega_50 * t), 50.0f, alpha, Ts);
+        (void)sogi.step(std::sin(omega_50 * t), {.frequency = 50.0f, .gain = alpha}, Ts);
     }
 
     const float omega_60 = 2.0f * std::numbers::pi_v<float> * 60.0f;
     float       max_bp = 0.0f;
     for (int i = 0; i < 4000; ++i) {
         const float t = static_cast<float>(i) * Ts;
-        const auto [bp, q] = sogi(std::sin(omega_60 * t), 60.0f, alpha, Ts);
+        const auto [bp, q] = sogi.step(std::sin(omega_60 * t), {.frequency = 60.0f, .gain = alpha}, Ts);
         (void)q;
         if (i > 2000) {
             max_bp = damp::max(max_bp, std::abs(bp));
@@ -292,7 +293,7 @@ TEST_CASE("SOGI runtime exposes derived notch output") {
     for (int i = 0; i < 5000; ++i) {
         const float t = static_cast<float>(i) * Ts;
         const float input = std::sin(omega * t);
-        const auto [bp, q] = sogi(input, f0, alpha, Ts);
+        const auto [bp, q] = sogi.step(input, {.frequency = f0, .gain = alpha}, Ts);
         (void)q;
 
         if (i > 2500) {
@@ -324,7 +325,7 @@ TEST_CASE("SOGI runtime matches resonator realization") {
         const float q_ref = x_r1;
         const float u = alpha * (in - bp_ref);
 
-        const auto [bp, q] = sogi(in, f0, alpha, Ts);
+        const auto [bp, q] = sogi.step(in, {.frequency = f0, .gain = alpha}, Ts);
 
         CHECK(bp == doctest::Approx(bp_ref).epsilon(1e-6f));
         CHECK(q == doctest::Approx(q_ref).epsilon(1e-6f));
@@ -359,7 +360,7 @@ TEST_CASE("MSTOGI runtime wrapper matches FE washout realization") {
         x_t += (u - x_t) * wT;
         const float q_ref = x_r1 - x_t;
 
-        const auto [bp, q] = mstogi(in, f0, alpha, Ts);
+        const auto [bp, q] = mstogi.step(in, {.frequency = f0, .gain = alpha}, Ts);
 
         CHECK(bp == doctest::Approx(bp_ref).epsilon(1e-6f));
         CHECK(q == doctest::Approx(q_ref).epsilon(1e-6f));
@@ -385,7 +386,7 @@ TEST_CASE("SOGI runtime - simple per-call frequency interface") {
     for (int i = 0; i < 5000; ++i) {
         const float t = static_cast<float>(i) * Ts;
         const float in = std::sin(omega * t);
-        const auto [bp, q] = sogi(in, f0, alpha, Ts);
+        const auto [bp, q] = sogi.step(in, {.frequency = f0, .gain = alpha}, Ts);
         if (i > 2500) {
             max_bp = damp::max(max_bp, std::abs(bp));
             max_q = damp::max(max_q, std::abs(q));
@@ -409,7 +410,7 @@ TEST_CASE("MSTOGI runtime - simple per-call frequency interface") {
     for (int i = 0; i < 5000; ++i) {
         const float t = static_cast<float>(i) * Ts;
         const float v = std::sin(omega * t);
-        const auto [bp, q] = mstogi(v, f0, alpha, Ts);
+        const auto [bp, q] = mstogi.step(v, {.frequency = f0, .gain = alpha}, Ts);
         if (i > 2500) {
             bp_amp = damp::max(bp_amp, std::abs(bp));
             q_amp = damp::max(q_amp, std::abs(q));
@@ -422,31 +423,31 @@ TEST_CASE("MSTOGI runtime - simple per-call frequency interface") {
 
 TEST_SUITE("sogi_fll") {
     TEST_CASE("locks onto a tone offset from the initial guess") {
-        const double    fs = 2000.0, dt = 1.0 / fs;
-        const double    f_true = 57.0;
-        SogiFll<double> fll(50.0, dt); // start 7 Hz low
+        const double fs = 2000.0, dt = 1.0 / fs;
+        const double f_true = 57.0;
+        SOGIFLL      fll{design::sogi_fll({.frequency = 50.0}, dt)}; // start 7 Hz low
 
         for (int k = 0; k < 6000; ++k) { // 3 s
             fll.step(std::sin(2.0 * std::numbers::pi * f_true * (k * dt)));
         }
-        CHECK(fll.frequency_hz() == doctest::Approx(f_true).epsilon(0.01)); // locked within 1%
+        CHECK(fll.frequency() == doctest::Approx(f_true).epsilon(0.01)); // locked within 1%
     }
 
     TEST_CASE("recovers the tone amplitude after lock") {
         const double fs = 2000.0, dt = 1.0 / fs;
         const double f_true = 45.0, A = 2.5;
 
-        SogiFll<double> fll(48.0, dt);
+        SOGIFLL fll{design::sogi_fll({.frequency = 48.0}, dt)};
         for (int k = 0; k < 8000; ++k) {
             fll.step(A * std::sin(2.0 * std::numbers::pi * f_true * (k * dt)));
         }
-        CHECK(fll.frequency_hz() == doctest::Approx(f_true).epsilon(0.02));
+        CHECK(fll.frequency() == doctest::Approx(f_true).epsilon(0.02));
         CHECK(fll.amplitude() == doctest::Approx(A).epsilon(0.05));
     }
 
     TEST_CASE("tracks a frequency step") {
-        const double    fs = 2000.0, dt = 1.0 / fs;
-        SogiFll<double> fll(50.0, dt);
+        const double fs = 2000.0, dt = 1.0 / fs;
+        SOGIFLL      fll{design::sogi_fll({.frequency = 50.0}, dt)};
 
         // Phase-continuous tone that steps 50 -> 62 Hz halfway.
         double phase = 0.0;
@@ -458,107 +459,146 @@ TEST_SUITE("sogi_fll") {
             f_final = f;
         }
         CHECK(f_final == 62.0);
-        CHECK(fll.frequency_hz() == doctest::Approx(62.0).epsilon(0.02)); // re-locked
+        CHECK(fll.frequency() == doctest::Approx(62.0).epsilon(0.02)); // re-locked
     }
 
     TEST_CASE("locks through broadband noise (it is a narrow band-pass)") {
-        const double    fs = 2000.0, dt = 1.0 / fs;
-        const double    f_true = 53.0;
-        SogiFll<double> fll(50.0, dt);
-        auto            noise = [](double t) {
+        const double fs = 2000.0, dt = 1.0 / fs;
+        const double f_true = 53.0;
+        SOGIFLL      fll{design::sogi_fll({.frequency = 50.0}, dt)};
+        auto         noise = [](double t) {
             return 0.3 * (std::sin(617.0 * t) + std::sin(1303.0 * t) + std::sin(2999.0 * t)) / 3.0;
         };
         for (int k = 0; k < 8000; ++k) {
             const double t = k * dt;
             fll.step(std::sin(2.0 * std::numbers::pi * f_true * t) + noise(t));
         }
-        CHECK(fll.frequency_hz() == doctest::Approx(f_true).epsilon(0.02));
+        CHECK(fll.frequency() == doctest::Approx(f_true).epsilon(0.02));
     }
 
     TEST_CASE("clamps the tracked frequency to the configured band") {
         const double fs = 2000.0, dt = 1.0 / fs;
         // Drive at 90 Hz but clamp the search to [40, 70] Hz.
-        SogiFll<double> fll(55.0, dt, damp::numbers::sqrt2_v<double>, 2.0, {
-                                                                               .lower = 40.0,
-                                                                               .upper = 70.0,
-                                                                           });
+        SOGIFLL fll{design::sogi_fll({.frequency = 55.0}, dt, design::FrequencyLimits{.lower = 40.0, .upper = 70.0})};
         for (int k = 0; k < 6000; ++k) {
             fll.step(std::sin(2.0 * std::numbers::pi * 90.0 * (k * dt)));
         }
-        CHECK(fll.frequency_hz() <= 70.0 + 1e-6);
-        CHECK(fll.frequency_hz() >= 40.0 - 1e-6);
+        CHECK(fll.frequency() <= 70.0 + 1e-6);
+        CHECK(fll.frequency() >= 40.0 - 1e-6);
     }
 
     TEST_CASE("invalid config is inert; reset re-seeds the guess") {
-        SogiFll<double> bad(50.0, -1.0); // Ts <= 0
+        const auto failed = design::sogi_fll({.frequency = 50.0}, -1.0);
+        CHECK(failed.status == design::DesignStatus::invalid_sample_time);
+        SOGIFLL bad{failed};
         CHECK_FALSE(bad.valid());
-        bad.step(1.0);
-        CHECK(bad.frequency_hz() == doctest::Approx(50.0)); // unchanged
+        CHECK(bad.step(1.0) == 0.0); // a failed design holds no starting frequency
 
-        SogiFll<double> fll(50.0, 1.0 / 2000.0);
+        // A start below the band is its lower end from the first tick, as after reset().
+        const auto low = design::sogi_fll({.frequency = 30.0}, 1e-3, design::FrequencyLimits{.lower = 40.0, .upper = 70.0});
+        REQUIRE(low.success);
+        SOGIFLL from_below{low};
+        CHECK(from_below.frequency() == doctest::Approx(40.0));
+        from_below.reset();
+        CHECK(from_below.frequency() == doctest::Approx(40.0));
+        CHECK(bad.last_status() == UpdateStatus::refused);
+
+        SOGIFLL fll{design::sogi_fll({.frequency = 50.0}, 1.0 / 2000.0)};
         for (int k = 0; k < 3000; ++k) {
             fll.step(std::sin(2.0 * std::numbers::pi * 58.0 * (k / 2000.0)));
         }
         fll.reset(50.0);
-        CHECK(fll.frequency_hz() == doctest::Approx(50.0));
+        CHECK(fll.frequency() == doctest::Approx(50.0));
         CHECK(fll.amplitude() == doctest::Approx(0.0));
     }
 
     TEST_CASE("float specialization locks") {
-        SogiFll<float> fll(50.0f, 1.0f / 2000.0f);
+        SOGIFLL fll{design::sogi_fll({.frequency = 50.0f}, 1.0f / 2000.0f)};
         for (int k = 0; k < 8000; ++k) {
             fll.step(std::sin(2.0f * 3.14159265f * 56.0f * (static_cast<float>(k) / 2000.0f)));
         }
-        CHECK(fll.frequency_hz() == doctest::Approx(56.0f).epsilon(0.03));
+        CHECK(fll.frequency() == doctest::Approx(56.0f).epsilon(0.03));
     }
 
     TEST_CASE("SOGI-FLL is constexpr-evaluable") {
         constexpr double f = []() consteval {
-            SogiFll<double> fll(50.0, 1.0 / 2000.0);
+            SOGIFLL fll{design::sogi_fll({.frequency = 50.0}, 1.0 / 2000.0)};
             for (int k = 0; k < 6000; ++k) {
                 fll.step(damp::sin(2.0 * 3.14159265358979323846 * 55.0 * (k / 2000.0)));
             }
-            return fll.frequency_hz();
+            return fll.frequency();
         }();
         static_assert(f > 54.0 && f < 56.0, "SOGI-FLL must lock at compile time");
         CHECK(f == doctest::Approx(55.0).epsilon(0.02));
     }
 
-    TEST_CASE("SogiFll holds its band below the SOGI loop's stability bound") {
+    TEST_CASE("SOGIFLL holds its band below the SOGI loop's stability bound") {
         //! The SOGI loop is stable only for ω·Ts < 2·atan(1/k) (f/fs < 0.196 at k = √2); the clamp
         //! used to reach Nyquist, and a 250 Hz tone at 1 kHz drove the frequency to NaN.
         const double dt = 1e-3;
         const double cap = 0.9 * 2.0 * std::atan(1.0 / std::sqrt(2.0)) / (2.0 * pi * dt);
-        CHECK_FALSE(SogiFll<double>(250.0, dt).valid()); // initial guess in the unstable band
+        CHECK(design::sogi_fll({.frequency = 250.0}, dt).status == design::DesignStatus::invalid_parameter); // initial guess in the unstable band
 
-        SogiFll<double> fll(150.0, dt);
+        SOGIFLL fll{design::sogi_fll({.frequency = 150.0}, dt)};
         REQUIRE(fll.valid());
         for (int k = 0; k < 4000; ++k) {
             fll.step(std::sin(2.0 * pi * 260.0 * k * dt));
         }
-        CHECK(damp::isfinite(fll.frequency_hz()));
-        CHECK(fll.frequency_hz() <= cap + 1e-9);
+        CHECK(damp::isfinite(fll.frequency()));
+        CHECK(fll.frequency() <= cap + 1e-9);
         CHECK(damp::isfinite(fll.amplitude()));
         CHECK(fll.amplitude() < 10.0);
     }
 
-    TEST_CASE("SogiFll with an empty band or non-positive gain is invalid") {
+    TEST_CASE("SOGIFLL with an empty band or non-positive gain is invalid") {
         // Inverted band: std::clamp(lo > hi) is undefined behaviour on every tick.
-        CHECK_FALSE(SogiFll<double>(55.0, 1e-3, damp::numbers::sqrt2_v<double>, 2.0, {.lower = 70.0, .upper = 40.0}).valid());
-        CHECK_FALSE(SogiFll<double>(55.0, 1e-3, damp::numbers::sqrt2_v<double>, 2.0, {.lower = 600.0, .upper = 0.0}).valid());
-        CHECK_FALSE(SogiFll<double>(55.0, 1e-3, 0.0).valid());
-        CHECK(SogiFll<double>(55.0, 1e-3, damp::numbers::sqrt2_v<double>, 2.0, {.lower = 40.0, .upper = 70.0}).valid());
+        const auto in_band = [](double lower, double upper) { return design::sogi_fll({.frequency = 55.0}, 1e-3, design::FrequencyLimits{.lower = lower, .upper = upper}).success; };
+        CHECK_FALSE(in_band(70.0, 40.0));
+        CHECK_FALSE(in_band(600.0, 700.0)); // past the stability bound
+        CHECK_FALSE(in_band(0.0, 70.0));
+        CHECK(in_band(40.0, 70.0));
+        CHECK_FALSE(design::sogi_fll({.frequency = 55.0, .gain = 0.0}, 1e-3).success);
+        CHECK_FALSE(design::sogi_fll({.frequency = 55.0, .fll_gain = -1.0}, 1e-3).success);
     }
 
-    TEST_CASE("SogiFll lock is independent of input amplitude") {
+    TEST_CASE_TEMPLATE("SOGIFLL's set_gains and set_limits keep the resonator, hold the frequency to the band and refuse what the design does", T, float, double) {
+        SOGIFLL fll{design::sogi_fll({.frequency = T{50}}, static_cast<T>(1e-3))};
+        for (int k = 0; k < 2000; ++k) {
+            fll.step(damp::sin(static_cast<T>(2.0 * pi * 0.06 * k)));
+        }
+        REQUIRE(static_cast<double>(fll.frequency()) == doctest::Approx(60.0).epsilon(0.02));
+        const T bandpass = fll.in_phase();
+
+        auto lim = fll.limits();
+        CHECK(lim.lower == T{0.5});
+        lim = {.lower = T{45}, .upper = T{55}};
+        CHECK(fll.set_limits(lim));
+        CHECK(static_cast<double>(fll.frequency()) == doctest::Approx(55.0)); // clamped at once
+        CHECK(fll.in_phase() == bandpass);
+        lim.lower = T{60}; // above the upper end: not a band
+        CHECK_FALSE(fll.set_limits(lim));
+        CHECK(fll.limits().lower == T{45});
+
+        CHECK(fll.set_gains({.frequency = T{48}, .gain = T{1}, .fll_gain = T{5}}));
+        CHECK(static_cast<double>(fll.frequency()) == doctest::Approx(55.0)); // the new start is the next reset()'s
+        CHECK_FALSE(fll.set_gains({.frequency = T{48}, .gain = T{0}}));
+        CHECK(fll.gains().gain == T{1});
+        fll.reset();
+        CHECK(static_cast<double>(fll.frequency()) == doctest::Approx(48.0));
+
+        SOGIFLL<T> none{};
+        CHECK_FALSE(none.set_gains({.frequency = T{50}}));
+    }
+
+    TEST_CASE("SOGIFLL lock is independent of input amplitude") {
         double f[2];
         int    i = 0;
         for (const double A : {1.0, 1e-6}) {
-            SogiFll<double> fll(45.0, 1e-4);
+            SOGIFLL fll{design::sogi_fll({.frequency = 45.0}, 1e-4)};
             for (int k = 0; k < 2000; ++k) {
                 fll.step(A * std::sin(2.0 * pi * 50.0 * k * 1e-4));
             }
-            f[i++] = fll.frequency_hz();
+            f[i++] = fll.frequency();
         }
         CHECK(f[1] == doctest::Approx(f[0]).epsilon(1e-9));
     }

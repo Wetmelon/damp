@@ -46,12 +46,18 @@ constexpr StateSpace noisy{.A = sys.A, .B = sys.B, .C = sys.C, .G = Matrix<2, 1>
 constexpr auto       kLqg = design::state_feedback(noisy, 0.01, design::LQRCost{.Q = Matrix<2, 2>::identity() * 10.0, .R = 1.0}, design::KalmanNoise<1, 1>{.Q = 0.5, .R = 1e-4});
 static_assert(kLqr.success && kEso.success && kLqg.success);
 
-static constinit LQR              lqr{kLqr.as<float>()};
-static constinit ESO              eso{kEso.as<float>()};
-static constinit PIDController    pid{kPid.as<float>()};
-static constinit LQG              lqg{kLqg.as<float>()};
-static constinit Law<kLqr, float>           lqr_on_constants; // the same law, its gains constants of the type
-static constinit Law<kLqg, float>::Tunable  lqg_on_nonzeros;  // the same law, its matrices' nonzeros members
+static constinit LQR                       lqr{kLqr.as<float>()};
+static constinit ESO                       eso{kEso.as<float>()};
+static constinit PIDController             pid{kPid.as<float>()};
+static constinit LQG                       lqg{kLqg.as<float>()};
+static constinit Law<kLqr, float>          lqr_on_constants; // the same law, its gains constants of the type
+static constinit Law<kLqg, float>::Tunable lqg_on_nonzeros;  // the same law, its matrices' nonzeros members
+
+bool friction_runs() {
+    LuGre<float> friction{{.Fc = 0.5F, .Fs = 0.7F, .sigma0 = 1e5F}};
+    const auto   fit = design::fit_friction(array<float, 6>{0.1F, -0.1F, 0.2F, -0.2F, 0.3F, -0.3F}, array<float, 6>{0.7F, -0.7F, 0.9F, -0.9F, 1.1F, -1.1F});
+    return friction.step(0.1F, 0.01F) > 0.0F && fit.success;
+}
 
 } // namespace
 
@@ -63,6 +69,6 @@ int main() {
     const float w = lqg.step(ColVec<1, float>{0.1F});
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
-                 && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
-    return ok ? 0 : 1;
+                  && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
+    return (ok && friction_runs()) ? 0 : 1;
 }

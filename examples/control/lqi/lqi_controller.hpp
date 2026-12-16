@@ -10,7 +10,7 @@
  * Canonical path: the continuous StateSpace in the coordinates you measure (x = position, speed),
  * then design::state_feedback(plant, Ts, cost, IntegralAction, ActuatorLimits): the design
  * discretizes the plant and the cost, and the law clamps its force and holds its integrator
- * against the clamp. The sketch and the SIL tick the same Law with law.step(r, x).
+ * against the clamp. The sketch and the SIL tick the same Law with law.step(y_ref, x).
  *
  *   lqi_controller.hpp  — this file (nameplate, plant, cost, the design)
  *   lqi_sketch.cpp      — thin setup/loop: the state in, the force out (float deploy)
@@ -29,7 +29,7 @@ namespace damp::examples_lqi {
 inline constexpr double m = 1.0;     // [kg]
 inline constexpr double k = 1.0;     // [N/m]
 inline constexpr double c = 0.5;     // [N·s/m]
-inline constexpr double u_max = 1.2; // [N] the actuator's peak force, just above k·r = 1 at r = 1 m
+inline constexpr double u_max = 1.2; // [N] the actuator's peak force, just above k·y_ref = 1 at y_ref = 1 m
 inline constexpr double Ts = 0.01;   // 100 Hz control
 
 // x = [position, speed], u = force, y = position. G(s) = 1 / (m s² + c s + k)
@@ -48,13 +48,13 @@ inline constexpr auto cost = design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1};
  *
  * Continuous plant + Ts: ZOH dynamics and the Van Loan cost, then the DARE at compile time. The
  * law clamps its command into the ActuatorLimits and holds the integrator while the clamp is against
- * it, so the tick is law.step(r, x) with no clamp or back_calculate around it.
+ * it, so the tick is law.step(y_ref, x) with no clamp or back_calculate around it.
  */
 inline constexpr auto lqi = design::state_feedback(
     plant,
     Ts,
     cost,
-    design::IntegralAction{.Q = 80.0}, // on the position
+    design::IntegralAction{.Q = 80.0, .reference_weight = 0.0}, // on the position; no feedforward of y_ref, whose step would ask for more force than there is
     design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}}
 );
 

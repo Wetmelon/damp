@@ -34,8 +34,10 @@ constexpr auto        kModel = discretize(StateSpace{.A = {{-1.0 / 30.0}}, .B = 
 constexpr std::size_t NP = 20;
 constexpr std::size_t NC = 4;
 
+constexpr double kPerPower = 1.0 / (40.0 * 40.0); // a weight of 1 on the power as a fraction of its 40 W
+
 auto plain_design(double ru = 0.0) {
-    design::MPCCost           w{.Qy = 1.0, .Rdu = 1.0, .Ru = ru};
+    design::MPCCost           w{.Qy = 1.0, .Rdu = kPerPower, .Ru = ru * kPerPower};
     design::ActuatorLimits<1> c{.lower = {0.0}, .upper = {40.0}};
     const auto                art = design::mpc<NP, NC>(*kModel, w, c, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -177,10 +179,10 @@ TEST_SUITE("MPC reference preview") {
         const double u_ramp = ramp.control(ColVec{60.0});
         CHECK(within_ulps(u_one, u_same, 64.0, 60.0)); // two paths to one target: to the rounding of the terms
         CHECK(u_ramp != u_one);                        // the later targets reach the first move through the shared Δu
-        // The map itself: move i's column collects 2·Ru from every move j ≥ i.
+        // The map itself, on the scaled input: move i's column collects 2·Ru·40² from every move j ≥ i.
         for (std::size_t i = 0; i < NC; ++i) {
             for (std::size_t j = 0; j < NC; ++j) {
-                CHECK(art.mpc.F_ut(i, j) == ((j >= i) ? 2.0 * 0.5 : 0.0));
+                CHECK(within_ulps(art.mpc.F_ut(i, j), (j >= i) ? 2.0 * 0.5 : 0.0));
             }
         }
     }

@@ -10,8 +10,8 @@
  * @brief Host-only NumPy .npy writer for dense simulation traces
  *
  * Dense hybrid / multi-rate runs (resonant tanks, high-rate IMU dumps) should
- * not go to Plotly HTML. Write planar or (N,C) float64 arrays here; load with
- * `numpy.load` in Python. Optional later: Python Plotly rendering of those files.
+ * not go to Plotly HTML. Write planar or (N,C) float64 arrays here, or a run whole
+ * with trace_export.hpp's `write_npy`; load with `numpy.load` in Python. Optional later: Python Plotly rendering of those files.
  *
  * Format: NumPy 1.0 `.npy` little-endian C-order, dtype float64 only (v0).
  *
@@ -26,8 +26,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-#include "damp/simulation/hybrid.hpp"
 
 namespace damp::sim {
 
@@ -92,34 +90,6 @@ namespace damp::sim {
     out.write(dict.data(), static_cast<std::streamsize>(dict.size()));
     out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size() * sizeof(double)));
     return static_cast<bool>(out);
-}
-
-/**
- * @brief Pack HybridSimulationResult into (N, 2+NX+NU+NY) float64: t, mode, x..., u..., y...
- */
-template<size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] bool write_hybrid_trace_npy(
-    std::string_view                             path,
-    const HybridSimulationResult<NX, NU, NY, T>& tr
-) {
-    const std::size_t   N = tr.t.size();
-    const std::size_t   C = 2 + NX + NU + NY;
-    std::vector<double> data(N * C);
-    for (std::size_t i = 0; i < N; ++i) {
-        std::size_t c = 0;
-        data[i * C + c++] = static_cast<double>(tr.t[i]);
-        data[i * C + c++] = static_cast<double>(tr.mode[i]);
-        for (std::size_t k = 0; k < NX; ++k) {
-            data[i * C + c++] = static_cast<double>(tr.x[i](k));
-        }
-        for (std::size_t k = 0; k < NU; ++k) {
-            data[i * C + c++] = static_cast<double>(tr.u[i](k));
-        }
-        for (std::size_t k = 0; k < NY; ++k) {
-            data[i * C + c++] = static_cast<double>(tr.y[i](k));
-        }
-    }
-    return write_npy_f64(path, {N, C}, data);
 }
 
 } // namespace damp::sim

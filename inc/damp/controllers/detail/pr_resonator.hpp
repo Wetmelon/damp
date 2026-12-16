@@ -66,7 +66,7 @@ struct PRCoefficients {
  *
  * Tustin of R(s), s = k(z−1)/(z+1) with k = 2/Ts, at the pre-warped frequency
  * @f$\omega_0' = k\beta@f$, @f$\beta = \tan(\omega_0 T_s/2)@f$, so that the digital peak sits
- * exactly on ω₀ (design::PRResult::to_discrete_ss uses the same frequency). Divided through by
+ * exactly on ω₀ (design::PRResult::to_state_space uses the same frequency). Divided through by
  * k², with @f$\alpha = \omega_c T_s/2@f$, the denominator is
  * @f$(z-1)^2 + 2\alpha(z^2-1) + \beta^2(z+1)^2@f$, and normalizing by
  * @f$\mathrm{den} = 1 + 2\alpha + \beta^2@f$ gives the coefficients of `PRResonator`:
@@ -273,7 +273,6 @@ struct PRTracking {
  */
 template<typename T, size_t NH, bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape{}>
 struct PRGainSet {
-    static constexpr bool      constant = false;          ///< Members of the runtime, settable
     static constexpr bool      tracking = Tracking;       ///< The tracking time is held
     static constexpr bool      resonant_limit = Resonant; ///< The resonant terms' limit is held
     static constexpr SisoShape siso = Shape;              ///< The command's limits held, and whether the design was checked
@@ -305,43 +304,6 @@ template<bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape
     }
     return set;
 }
-
-/**
- * @brief A `constexpr` PR design's gains as constants of the type: what a PRController reads in
- *        place of its gain members, in the runtime's scalar
- *
- * Each member is static, so Law<kRes, T> stores none of them: Kp, the tracking time's reciprocal,
- * T_s and every resonator's b̄₀, c₂ and κ sit in flash and fold into the tick. A result whose
- * gains are refused has no set, which Law<kRes, T>'s static_assert reports.
- *
- * @tparam Res design::pr's result, `constexpr`
- * @tparam T   The runtime's scalar
- */
-template<const auto& Res, typename T>
-struct ConstantPRGains {
-    using U = damp::remove_cvref_t<decltype(Res.gains.tracking_time)>; ///< The design's scalar
-
-    static constexpr bool      constant = true;                                       ///< The gains are the type's: set_gains is absent
-    static constexpr size_t    kNH = damp::remove_cvref_t<decltype(Res)>::resonators; ///< The resonators
-    static constexpr bool      tracking = Res.gains.tracking_time != U{0};            ///< The design unwinds by back-calculation
-    static constexpr bool      resonant_limit = bounds_anything(Res.limits.resonant); ///< The design bounds the resonant terms' sum
-    static constexpr SisoShape siso = siso_shape_of(Res.limits);                      ///< The limits the design gives, checked
-    using Limits = ConstantSisoLimits<Res, T>;                                        ///< The limits are the type's too: set_limits is absent
-
-    static constexpr auto design = Res.template as<T>();                                                                                                                            ///< The design, in the runtime's scalar
-    static constexpr auto opt = pr_gain_set<tracking>(design.gains.Kp, design.gains.Ki, design.gains.w0, design.gains.wc, design.gains.tracking_time, design.Ts, design.harmonics); ///< The gains at T_s, if they are in their domain
-    static constexpr bool ok = opt.has_value();                                                                                                                                     ///< The gains are in their domain at T_s
-    static constexpr auto set = ok ? *opt : PRGainSet<T, kNH, tracking>{};                                                                                                          ///< The gains at T_s
-
-    static constexpr T    Kp = set.Kp;         ///< Proportional gain
-    static constexpr T    Ki = set.Ki;         ///< Resonant gain at ω₀
-    static constexpr T    w0 = set.w0;         ///< [rad/s] Resonant frequency
-    static constexpr T    wc = set.wc;         ///< [rad/s] Resonant-term bandwidth
-    static constexpr T    Ts = set.Ts;         ///< [s] The tick's period
-    static constexpr auto orders = set.orders; ///< The harmonic order of each resonator
-    static constexpr auto res = set.res;       ///< Each resonator's coefficients
-    static constexpr auto track = set.track;   ///< The tracking time and min(T_s/T_t, 1) (none: T_t = 0)
-};
 
 } // namespace damp::detail
 

@@ -43,7 +43,7 @@ namespace damp::design {
  * literal's do. A count other than the design's inputs (one on a SISO law) does not compile.
  *
  * What each design does with them is on that design's page. The runtime's set_limits moves them (StateFeedbackLimits::actuator, MPCLimits::actuator, each SISO
- * family's limits().actuator, a PLL's loop_filter.limits().actuator, RelayLimits::actuator), and
+ * family's limits().actuator, RelayLimits::actuator), and
  * back_calculate stays for a stage that clamps after the law. Every design refuses an end that is
  * NaN or ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter, and
  * design::relay_test a box that clips a relay level.
@@ -80,7 +80,7 @@ struct ActuatorLimits {
  * u_prev being the law's last command, back_calculate's u_sat − u_ff or track's u, and the law's
  * memory holds against that clamp as against the ActuatorLimits'.
  *
- * Only a matrix design with one pays for it: an MPC's QP carries the 2·NC·NU rows on Δu, and an
+ * Only a matrix design with one pays for it: an MPC's QP carries the NC·NU rows on Δu, and an
  * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
  * MPCCost::Rdu alone. One left unbounded keeps the rows and the clamp, for set_limits to move
  * at run time (StateFeedbackLimits::actuator_rate, MPCLimits::actuator_rate), in the same units per
@@ -121,10 +121,10 @@ struct ActuatorRateLimits {
  * disturbance state, as an ActuatorLimits' are per input:
  * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
  *
- * Left out, d̂ is unbounded. A `constexpr` LQ or MPC design's Law and its ::Tunable then hold no
+ * Left out, d̂ is unbounded. A `constexpr` LQ, MPC or MHE design's Law and its ::Tunable then hold no
  * box and no clamp, and set_limits refuses to add one; the dense runtime, `Law<kRes, T>::Dense`,
  * holds one, unbounded, for set_limits to move (StateFeedbackLimits::disturbance,
- * MPCLimits::disturbance). An LQ or MPC design without a disturbance model does not compile with
+ * MPCLimits::disturbance, MHELimits::disturbance). An LQ, MPC or MHE design without a disturbance model does not compile with
  * one, nor does any design with a count other than its disturbance states (one on a DOB), and
  * every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
  * DesignStatus::invalid_parameter. A DOB holds its box at run time, DOBLimits::disturbance, which

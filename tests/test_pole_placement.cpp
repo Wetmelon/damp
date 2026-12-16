@@ -129,12 +129,6 @@ TEST_SUITE("pole_placement") {
     TEST_CASE("place rejects non-assignable problems") {
         Matrix A = {{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {-1.0, -2.0, -3.0}};
 
-        SUBCASE("multiplicity exceeding the input count (two inputs, triple pole)") {
-            Matrix     B = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}};
-            const auto res = design::detail::place(plant(A, B), {-2.0, -2.0, -2.0});
-            CHECK_FALSE(res.success);
-            CHECK(res.status == design::DesignStatus::not_placeable);
-        }
         SUBCASE("rank-deficient B") {
             Matrix     B = {{1.0, 2.0}, {1.0, 2.0}, {1.0, 2.0}}; // rank 1
             const auto res = design::detail::place(plant(A, B), {-1.0, -2.0, -3.0});
@@ -223,6 +217,22 @@ TEST_SUITE("pole_placement") {
         }
     }
 
+    TEST_CASE("matlab::place refuses a pole repeated more than rank(B) times, as MATLAB does") {
+        const Matrix A = {{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {1.0, 2.0, 3.0}};
+        const Matrix B2 = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}};
+        const Matrix B1 = {{0.0}, {0.0}, {1.0}};
+
+        const std::array<Cplx, 3> triple = {Cplx(-2), Cplx(-2), Cplx(-2)};
+        const std::array<Cplx, 3> twice = {Cplx(-2), Cplx(-2), Cplx(-3)};
+
+        CHECK(matlab::place(A, B2, triple).status == design::DesignStatus::not_placeable);
+        CHECK(design::detail::place(plant(A, B2), triple).success); // a Jordan chain
+        CHECK(matlab::place(A, B2, twice).success);
+
+        CHECK(matlab::place(A, B1, twice).status == design::DesignStatus::not_placeable);
+        CHECK(matlab::acker(A, B1, twice).success);
+    }
+
     TEST_CASE("place is constexpr-evaluable") {
         constexpr bool ok = []() consteval {
             Matrix     A = {{0.0, 1.0}, {0.0, 0.0}};
@@ -281,9 +291,6 @@ TEST_SUITE("pole_placement") {
         const auto res = design::detail::place(sys_d, {-5.0, -7.0}, Ts);
         CHECK_FALSE(res.success);
         CHECK(res.status == design::DesignStatus::invalid_sample_time);
-
-        const auto jordan = design::detail::place_jordan(sys_d, damp::array<design::detail::JordanBlock<>, 1>{{{{-5.0, 0.0}, 2}}}, Ts);
-        CHECK(jordan.status == design::DesignStatus::invalid_sample_time);
 
         // A discrete plant takes z-plane poles directly.
         const auto z = design::detail::place(sys_d, {damp::exp(-5.0 * Ts), damp::exp(-7.0 * Ts)});
@@ -364,7 +371,7 @@ TEST_SUITE("pole_placement") {
     }
 
     TEST_CASE("single-input nearly repeated poles take the unique gain") {
-        // A cluster just past the 64·ε equality is not a repeat, and KNV's eigenvectors for it are
+        // A cluster just past the 64·ε equality is not a repeat, and its eigenvectors are
         // nearly parallel; with one input the gain is unique and Ackermann's formula gives it.
         const Matrix A3 = {{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}};
         const Matrix B3 = {{0.0}, {0.0}, {1.0}};
@@ -408,6 +415,15 @@ TEST_SUITE("pole_placement") {
         CHECK_FALSE(res.success);
         CHECK(res.status == design::DesignStatus::invalid_parameter);
         CHECK(res.K(0, 0) == 0.0);
+    }
+
+    TEST_CASE_TEMPLATE("a non-finite s-plane pole is refused before it is mapped to z (#494)", T, float, double) {
+        const StateSpace sys{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{0}, T{0}}}, .B = Matrix<2, 1, T>{{T{0}}, {T{1}}}, .C = Matrix<2, 2, T>::identity()};
+        for (const T bad : {runtime_nan<T>(), damp::test::runtime_inf<T>(), -damp::test::runtime_inf<T>()}) { // e^(−∞·Ts) = 0 would be a deadbeat pole
+            const auto res = design::detail::place(sys, {damp::complex<T>{bad, T{0}}, damp::complex<T>{T{-4}, T{0}}}, static_cast<T>(0.01));
+            CHECK(res.status == design::DesignStatus::invalid_parameter);
+            CHECK(res.K(0, 0) == T{0});
+        }
     }
 
     TEST_CASE("a failed design is not stable") {

@@ -78,7 +78,7 @@ constexpr Matrix       kRKf{{0.1}};
 } // namespace
 
 TEST_SUITE("Workflow: design, result, runtime") {
-    TEST_CASE("lqg: the runtime from the result ticks, and to_ss closed around the plant has the regulator and estimator poles") {
+    TEST_CASE("lqg: the runtime from the result ticks, and to_state_space closed around the plant has the regulator and estimator poles") {
         const auto sys = make_plant(0.1);
         const auto res = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = kR}, design::KalmanNoise{.Q = kQKf, .R = kRKf});
         REQUIRE(res.success);
@@ -87,7 +87,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         CHECK(runtime.step(ColVec{1.0f}) != doctest::Approx(0.0f));
 
         // Separation: the loop's poles are those of A − BK and of the estimator error A(I − LC).
-        const auto loop = series(res.to_ss(), sys); // y → u → y
+        const auto loop = series(res.to_state_space(), sys); // y → u → y
         REQUIRE(loop.has_value());
         const auto cl = feedback(*loop, unity_positive<1>(sys.Ts));
         REQUIRE(cl.has_value());
@@ -137,7 +137,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         CHECK(runtime.step(r, x) != doctest::Approx(0.0f));
     }
 
-    TEST_CASE("lqgi: the runtime from the result ticks, and to_ss closed around the plant has the servo and estimator poles") {
+    TEST_CASE("lqgi: the runtime from the result ticks, and to_state_space closed around the plant has the servo and estimator poles") {
         const auto sys = make_plant(0.1);
         const auto res = design::state_feedback(sys, design::LQRCost{.Q = kQx, .R = kR}, design::KalmanNoise{.Q = kQKf, .R = kRKf}, design::IntegralAction{.Q = kQInt});
         REQUIRE(res.success);
@@ -146,10 +146,10 @@ TEST_SUITE("Workflow: design, result, runtime") {
         const ColVec y{0.0f};
         const ColVec r{1.0f};
 
-        // u[k] = -K·[x̂[k]; xi[k]] uses the *current* integral state (the DARE augmentation
-        // convention), so the first tick from a zero estimate and zero xi commands nothing;
-        // xi picks up the error and the second tick drives the plant.
-        CHECK(runtime.step(r, y) == doctest::Approx(0.0f));
+        // u[k] = N·r - K·[x̂[k]; xi[k]] uses the *current* integral state (the DARE augmentation
+        // convention), so the first tick from a zero estimate and zero xi is r's feedforward;
+        // xi picks up the error from the second tick on.
+        CHECK(runtime.step(r, y) == doctest::Approx(static_cast<float>(res.reference_gain()(0, 0))));
         CHECK(runtime.step(r, y) != doctest::Approx(0.0f));
 
         // The plant reports [0; y] so the law's inputs [r; y] close by unity positive feedback.
@@ -159,7 +159,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
             .C = Matrix{{0.0, 0.0}, {1.0, 0.0}},
             .Ts = sys.Ts,
         };
-        const auto loop = series(res.to_ss(), plant_out);
+        const auto loop = series(res.to_state_space(), plant_out);
         REQUIRE(loop.has_value());
         const auto cl = feedback(*loop, unity_positive<2>(sys.Ts));
         REQUIRE(cl.has_value());
@@ -223,7 +223,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         CHECK(law.K(0, 0) == doctest::Approx(static_cast<float>(res.K(0, 0))));
     }
 
-    TEST_CASE("lqi / lqgi integrate a subset of the outputs: the output list reaches to_ss and the runtime") {
+    TEST_CASE("lqi / lqgi integrate a subset of the outputs: the output list reaches to_state_space and the runtime") {
         // Position and velocity sensors on a double integrator; integrate the position only.
         constexpr StateSpace sys{
             .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
@@ -237,7 +237,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         constexpr auto by_index = design::state_feedback(sys, design::LQRCost{.Q = kQx, .R = kR}, design::IntegralAction{.Q = kQInt, .outputs = {0}});
         static_assert(by_index.success);
         // The law integrates r − y₀ only: in [r; y; x], the integrator row reads [Ts, −Ts, 0, 0, 0] (xi += Ts·e).
-        const auto servo = by_index.to_ss();
+        const auto servo = by_index.to_state_space();
         CHECK(servo.B(0, 0) == doctest::Approx(sys.Ts));
         CHECK(servo.B(0, 1) == doctest::Approx(-sys.Ts));
         CHECK(servo.B(0, 2) == doctest::Approx(0.0));
@@ -257,7 +257,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         REQUIRE(lqgi_index.success);
         CHECK(lqgi_index.K(0, 2) == doctest::Approx(by_index.K(0, 2)));
         // In [r; y], the integrator row (state NX) reads −Ts·y₀ only.
-        const auto lqgi_ss = lqgi_index.to_ss();
+        const auto lqgi_ss = lqgi_index.to_state_space();
         CHECK(lqgi_ss.B(2, 1) == doctest::Approx(-sys.Ts));
         CHECK(lqgi_ss.B(2, 2) == doctest::Approx(0.0));
         LQGI      lqgi{lqgi_index.as<float>()};
@@ -272,8 +272,8 @@ TEST_SUITE("Workflow: design, result, runtime") {
         const auto lqi_bad = design::state_feedback(sys, design::LQRCost{.Q = kQx, .R = kR}, design::IntegralAction{.Q = kQInt, .outputs = {2}});
         const auto lqgi_bad = design::state_feedback(sys, design::LQRCost{.Q = kQx, .R = kR}, design::KalmanNoise{.Q = kQKf, .R = R_kf}, design::IntegralAction{.Q = kQInt, .outputs = {2}});
         CHECK_FALSE(lqi_bad.success);
-        CHECK(lqi_bad.status == design::DesignStatus::bad_weights);
+        CHECK(lqi_bad.status == design::DesignStatus::bad_output_lists);
         CHECK_FALSE(lqgi_bad.success);
-        CHECK(lqgi_bad.status == design::DesignStatus::bad_weights);
+        CHECK(lqgi_bad.status == design::DesignStatus::bad_output_lists);
     }
 }

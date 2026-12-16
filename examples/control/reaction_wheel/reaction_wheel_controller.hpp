@@ -77,10 +77,10 @@ inline constexpr auto lqgi = design::state_feedback(plant, Ts, lqr_cost, estimat
 /**
  * @brief MPC from θ with a disturbance model: a constant torque on the axis estimated as an input disturbance
  *
- * Per second: θ at Qy = 20 and a light weight on the torque's rate, Rdu = 1e-7 (over the torque's
- * 24 N·m range), so the plan uses the motor's full torque. The estimator's noise is the LQGI's; the
+ * Per second: θ at Qy = 20 and a light weight on the torque's rate, Rdu = 1.7e-10 per
+ * (N·m/s)², so the plan uses the motor's full torque. The estimator's noise is the LQGI's; the
  * torque walks at 10 (N·m)²/s, so it may drift √(10·1 s) ≈ 3.2 N·m in a second.
  */
-inline constexpr auto of_mpc = design::mpc<10, 4>(plant, Ts, design::MPCCost{.Qy = 20.0, .Rdu = 1e-7}, motor_limits, estimator_noise, design::InputDisturbance{.walk = 10.0});
+inline constexpr auto of_mpc = design::mpc<10, 4>(plant, Ts, design::MPCCost{.Qy = 20.0, .Rdu = 1.7e-10}, motor_limits, estimator_noise, design::InputDisturbance{.walk = 10.0});
 
 } // namespace damp::examples_reaction_wheel

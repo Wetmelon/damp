@@ -52,7 +52,8 @@ namespace detail {
  * @brief Number of steps of size @p h that cover [t0, tf]
  *
  * A trailing partial step counts once; a remainder within 64·eps·n of a whole
- * step count (the rounding of (tf − t0)/h, e.g. 0.3/0.1 = 2.9999999999999996)
+ * step count (the rounding of (tf − t0)/h, e.g. 0.3/0.1 = 2.9999999999999996), or
+ * within the rounding of t0 and tf themselves (a control period late in a long run),
  * does not add a sliver step. Callers place step k at t0 + k·h (not a running
  * sum) and land the last one exactly on tf, so time labels do not drift.
  */
@@ -62,7 +63,8 @@ template<typename T>
     if (!damp::finite_positive(n)) {
         return 0;
     }
-    return static_cast<size_t>(damp::ceil(n - (T{64} * eps<T>() * n)));
+    const T ends = T{2} * eps<T>() * (damp::max(damp::abs(t0), damp::abs(tf)) / h); // the rounding of t0 and tf, in steps
+    return static_cast<size_t>(damp::ceil(n - damp::max(T{64} * eps<T>() * n, damp::min(ends, T{0.25}))));
 }
 
 /** @brief Time of step @p k of @p n on the uniform grid t0 + k·h, with the last step exactly at tf. */
@@ -87,7 +89,7 @@ struct [[nodiscard]] SolveResult {
     std::vector<T>             t; ///< Time points
     std::vector<ColVec<NX, T>> x; ///< State vectors at each time point
 
-    bool   success = true; ///< false on invalid input (h ≤ 0, tf < t0) or adaptive-control failure
+    bool   success = true; ///< false on invalid input (h ≤ 0, tf < t0), adaptive-control failure, or a state that stops being finite: the result ends at the last good one
     size_t nfev = 0;       ///< Number of integrator evolve() calls (accepted + rejected + event location)
     size_t n_accepted = 0; ///< Accepted steps (adaptive solvers only)
     size_t n_rejected = 0; ///< Rejected steps (adaptive solvers only)
@@ -191,8 +193,8 @@ public:
             }
             IntegrationResult<NX, T> step_result = integrator_.evolve(f, x, t, t_next - t);
             ++result.nfev;
-            if (!step_result.success) {
-                result.success = false; // implicit stage not converged or singular: stop at the last good state
+            if (!step_result.success || !mat::all_of(step_result.x, [](T v) { return damp::isfinite(v); })) {
+                result.success = false; // implicit stage not converged or singular, or the plant diverged: stop at the last good state
                 break;
             }
 

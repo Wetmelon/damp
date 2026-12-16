@@ -24,7 +24,7 @@
 #include "damp/concepts.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/kalman.hpp" // IWYU pragma: export
+#include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"

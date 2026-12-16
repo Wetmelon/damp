@@ -111,7 +111,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
 
     TEST_CASE("SMC: an invalid design is inert (no divide-by-zero); Ts must be finite and positive") {
         //! Ts = 0 used to be the continuous design, for analysis; the runtime refused it. Every Ts
-        //! that is not finite and positive is refused now, and to_tf needs none.
+        //! that is not finite and positive is refused now, and to_continuous_transfer_function needs none.
         CHECK(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, -0.01).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, runtime_nan()).status == design::DesignStatus::invalid_sample_time);
@@ -158,15 +158,15 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         CHECK(gf.Ts == doctest::Approx(1e-3f));
     }
 
-    TEST_CASE("boundary-layer to_tf is (k/(b0 φ))(s + λ)") {
+    TEST_CASE("boundary-layer to_continuous_transfer_function is (k/(b0 φ))(s + λ)") {
         const double   phi = 0.05;
         constexpr auto g = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 2.0, .phi = 0.05}, 1e-3);
-        const auto     tf = g.to_tf();
+        const auto     tf = g.to_continuous_transfer_function();
         const double   gn = 5.0 / (2.0 * phi);
         CHECK(tf.num[0] == doctest::Approx(gn));        // s
         CHECK(tf.num[1] == doctest::Approx(gn * 20.0)); // λ
         CHECK(tf.den[0] == doctest::Approx(1.0));
-        CHECK(design::smc({.lambda = 20.0, .k = 5.0, .b0 = 2.0}, 1e-3).to_tf().num[1] == doctest::Approx(0.0));
+        CHECK(design::smc({.lambda = 20.0, .k = 5.0, .b0 = 2.0}, 1e-3).to_continuous_transfer_function().num[1] == doctest::Approx(0.0));
     }
 
     TEST_CASE("SMC (r, y) regulates a positive-gain double integrator") {

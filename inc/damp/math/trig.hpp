@@ -11,13 +11,21 @@
  * @brief Fast float and double sine, cosine and inverse trig, with Cody–Waite reduction
  *
  * Measured absolute error, float: sin 8.9e-7 and cos 3.0e-7 for |x| ≤ 2.5e4 rad
- * (8.8e-7 and 2.7e-7 on [0, 2π]), asin 3.1e-7, acos 4.8e-7, atan 2.5e-7, atan2 4.2e-7
+ * (8.8e-7 and 2.7e-7 on [0, 2π]; past it the angle's own ulp, as a 24-bit 1/π cannot count the
+ * half-turns), asin 3.1e-7, acos 4.8e-7, atan 2.5e-7, atan2 4.2e-7
  * (atan and asin are odd with relative error ≤ 4e-7). Double: sin 1e-15, cos 3e-15
  * for |x| ≤ 6e6 rad; asin 3.3 ulp, acos 3.1 ulp, atan and atan2 2.1 ulp against a
  * quad-precision reference (relative error ≤ 6.8e-16; atan, asin and atan2 odd, exactly
  * 0 at 0). Float sin/cos: exhaustive over all floats; double: 3.2e7 samples per domain
  * (analysis/trig). Clang 23 with -ffast-math on x86 reaches 1.4e-6 in float asin and acos
  * near |x| = 1.
+ *
+ * The kernels fence their order of evaluation: g++ and Clang at -O2, at -O3 -ffast-math and with
+ * -fno-associative-math return the same bits on a target that does not fuse multiply-adds, and
+ * differ in the last place where one does. tools/trig_report.py checks that against libquadmath,
+ * next to the host's libm, and compares each target's linked size with its own library's (#253).
+ * There sin is 320 bytes on a Cortex-M7 at -O2, where newlib's sinf takes 2.1 kB, and 4.2 kB on a
+ * single-precision Cortex-M4F. newlib's is correct to 0.6 ulp; these trade that for size and time.
  */
 
 
@@ -219,7 +227,9 @@ inline double fast_sqrt(double x) {
  *
  * 32-bit ARM VFP: float→int32→float via vcvtr/vcvt for |x| < 2²³; larger magnitudes
  * (already integers) and NaN are returned unchanged, so the int32 convert never
- * saturates. Otherwise @c __builtin_nearbyintf. Full float range.
+ * saturates. Otherwise @c __builtin_nearbyintf where it is one instruction (SSE4.1, AArch64), and
+ * detail::nearbyint's two additions where it would be a library call (C29, baseline x86-64, RISC-V).
+ * Full float range.
  */
 inline float fast_nearbyint(float x) {
 #if defined(__arm__) && defined(__ARM_FP)
@@ -234,18 +244,26 @@ inline float fast_nearbyint(float x) {
         : "=&t"(result)
         : "t"(x));
     return result;
-#else
+#elif defined(__SSE4_1__) || defined(__aarch64__)
     return __builtin_nearbyintf(x);
+#else
+    return nearbyint(x);
 #endif
 }
 
 /**
  * @brief Round-to-nearest, ties to even (double)
  *
- * Uses the compiler builtin (int32 VFP convert would truncate large quotients).
+ * The compiler's builtin where it is one instruction (SSE4.1, AArch64), otherwise
+ * detail::nearbyint's two additions, never a library call (an int32 VFP convert would truncate large
+ * quotients).
  */
 inline double fast_nearbyint(double x) {
+#if defined(__SSE4_1__) || defined(__aarch64__)
     return __builtin_nearbyint(x);
+#else
+    return nearbyint(x);
+#endif
 }
 
 /**
@@ -572,7 +590,7 @@ inline Reduced<float> reduce(float x) {
     float     n;
     asm("vcvt.f32.s32 %0, %1" : "=t"(n) : "t"(q));
 #else
-    const float n = fast_nearbyint(x * inv_pi);
+    const float n = round_even_bounded(assoc_barrier(x * inv_pi)); // |x/π| < 2²¹; not fused into the rounding add
     const int   period_index = static_cast<int>(n);
 #endif
     constexpr float PI_HI = 3.140625f;             // 201·2⁻⁶
@@ -599,8 +617,7 @@ inline double pi_remainder(double x, double n) {
 /**
  * @brief Cold path of reduce(double): |x| ≳ 2³⁰·π, ±Inf and NaN
  *
- * Out of line, so the hot path saves no registers for its library calls (targets
- * without a double round-to-integral instruction call nearbyint).
+ * Out of line, so the hot path saves no registers for it.
  */
 [[gnu::noinline, gnu::cold]] inline Reduced<double> reduce_cold(double x) {
     if (!isfinite(x)) {
@@ -641,57 +658,38 @@ inline Reduced<double> reduce(double x) {
     double    n;
     asm("vcvt.f64.s32 %P0, %1" : "=w"(n) : "t"(qi));
 #else
-    const double n = fast_nearbyint(q);
+    const double n = round_even_bounded(assoc_barrier(q)); // |q| < 2³⁰
     const int    period_index = static_cast<int>(n);
 #endif
     return {.frac = pi_remainder(x, n), .period_index = period_index};
 }
 
+/**
+ * @brief sin(π·frac) (float and double), |frac| ≤ 0.5
+ *
+ * Float: Estrin in u = frac², (c₀ + c₁u) + u²·(c₂ + c₃u), a short dependency chain whose sums at the
+ * result's size are the first and the last; double: Horner in u. Every sum is fenced (estrin_eval,
+ * horner_strided), so each compiler and flag set evaluates the same order and returns the same bits
+ * wherever it fuses the same multiply-adds.
+ */
 template<typename T>
 inline T sin_poly(T frac) {
-    const T u = frac * frac;
+    const T u = assoc_barrier(frac * frac);
     if constexpr (damp::is_same_v<T, float>) {
-        const T u2 = u * u;
-        T       p = sin_coeffs_f[0];
-        p += sin_coeffs_f[1] * u;
-        p += sin_coeffs_f[2] * u2;
-        p += sin_coeffs_f[3] * u2 * u;
-        return frac * p;
+        return frac * estrin_eval(u, sin_coeffs_f);
     } else {
-        // Horner in u (8 coeffs)
-        T p = sin_coeffs_d[7];
-        p = sin_coeffs_d[6] + (u * p);
-        p = sin_coeffs_d[5] + (u * p);
-        p = sin_coeffs_d[4] + (u * p);
-        p = sin_coeffs_d[3] + (u * p);
-        p = sin_coeffs_d[2] + (u * p);
-        p = sin_coeffs_d[1] + (u * p);
-        p = sin_coeffs_d[0] + (u * p);
-        return frac * p;
+        return frac * horner_strided(u, sin_coeffs_d);
     }
 }
 
+/** @brief cos(π·frac) (float and double), |frac| ≤ 0.5, in @ref sin_poly's order */
 template<typename T>
 inline T cos_poly(T frac) {
-    const T u = frac * frac;
+    const T u = assoc_barrier(frac * frac);
     if constexpr (damp::is_same_v<T, float>) {
-        const T u2 = u * u;
-        T       p = cos_coeffs_f[0];
-        p += cos_coeffs_f[1] * u;
-        p += cos_coeffs_f[2] * u2;
-        p += cos_coeffs_f[3] * u2 * u;
-        p += cos_coeffs_f[4] * u2 * u2;
-        return p;
+        return estrin_eval(u, cos_coeffs_f);
     } else {
-        T p = cos_coeffs_d[7];
-        p = cos_coeffs_d[6] + (u * p);
-        p = cos_coeffs_d[5] + (u * p);
-        p = cos_coeffs_d[4] + (u * p);
-        p = cos_coeffs_d[3] + (u * p);
-        p = cos_coeffs_d[2] + (u * p);
-        p = cos_coeffs_d[1] + (u * p);
-        p = cos_coeffs_d[0] + (u * p);
-        return p;
+        return horner_strided(u, cos_coeffs_d);
     }
 }
 
@@ -741,24 +739,6 @@ constexpr T estrin_eval(T x, const T (&coeffs)[N]) {
     return estrin_levels(x, coeffs, damp::make_index_sequence<N>{}, damp::make_index_sequence<static_cast<size_t>(damp::bit_width(N - 1))>{});
 }
 
-/** @brief horner_strided over its @p Count coefficients, steps `J`: a function whose parameters are the data, not a closure. */
-template<size_t First, size_t Stride, size_t Count, typename T, size_t N, size_t... J>
-inline T horner_steps(T x, const T (&coeffs)[N], damp::index_sequence<J...> /*steps*/) {
-    T p = coeffs[First + (Stride * (Count - 1))];
-    ((p = coeffs[First + (Stride * (Count - 2 - J))] + (x * p)), ...);
-    return p;
-}
-
-/**
- * @brief Σ coeffs[First + Stride·j]·x^j by Horner, unrolled at compile time
- */
-template<size_t First, size_t Stride, typename T, size_t N>
-inline T horner_strided(T x, const T (&coeffs)[N]) {
-    constexpr size_t count = (N - First + Stride - 1) / Stride;
-    static_assert(count >= 1, "horner_strided requires at least one coefficient");
-    return horner_steps<First, Stride, count>(x, coeffs, damp::make_index_sequence<count - 1>{});
-}
-
 /**
  * @brief Second-order Horner evaluation (float or double)
  *
@@ -768,8 +748,8 @@ inline T horner_strided(T x, const T (&coeffs)[N]) {
 template<typename T, size_t N>
 inline T horner2_eval(T x, const T (&coeffs)[N]) {
     static_assert(N >= 2, "horner2_eval requires at least two coefficients");
-    const T x2 = x * x;
-    return horner_strided<0, 2>(x2, coeffs) + (x * horner_strided<1, 2>(x2, coeffs));
+    const T x2 = assoc_barrier(x * x);
+    return assoc_barrier(horner_strided<0, 2>(x2, coeffs) + (x * horner_strided<1, 2>(x2, coeffs)));
 }
 
 } // namespace damp::detail

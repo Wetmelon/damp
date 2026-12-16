@@ -253,7 +253,7 @@
             if (D.forms.length > 1) {
                 h += row("Form", "pick one", set("Form", "seg", D.forms.map((x, i) => btn({ act: "form", v: i }, x.label, x.title, i === st.form, false))));
             }
-            if (D.spec) { // the picked spec's page, its fields and what they mean, linked after its buttons
+            if (D.spec && f.args.includes(D.spec.name)) { // the picked spec's page, its fields and what they mean, linked after its buttons
                 const t = D.spec.types[st.spec];
                 const link = t.href ? `<a class="speclink" href="${esc(t.href)}">the fields of ${esc(t.name)} ↗</a>` : "";
                 if (D.spec.types.length > 1) {

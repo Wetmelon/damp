@@ -56,8 +56,9 @@ LSM_ALIASES = {
 CONDITIONS = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
               "hi", "ls", "ge", "lt", "gt", "le", "al", "hs", "lo"]
 
-# An instruction line is "  <hex addr>:\t<opcode bytes>\t<mnemonic>...".
-INSN_RE = re.compile(r"^\s*[0-9a-fA-F]+:\t")
+# An instruction line is "  <hex addr>:\t<opcode bytes>\t<mnemonic>..." from GNU objdump, and
+# "  <hex addr>: <opcode bytes>\t<mnemonic>..." from LLVM's (TI's tiarmobjdump and c29objdump).
+INSN_RE = re.compile(r"^\s*[0-9a-fA-F]+:(?:\t| +(?=[0-9a-fA-F]))")
 # A function symbol label: "00000000 <damp::sincos(float)>:".
 LABEL_RE = re.compile(r"^[0-9a-fA-F]+ <(.+)>:\s*$")
 # A new function section starts here, named; the next label line names its function. A relocation
@@ -66,6 +67,10 @@ SECTION_RE = re.compile(r"^Disassembly of section (\S+):")
 # Relocation of a branch carrying the *real* callee (the operand in a .o is bogus): a bl, or a
 # b.w / b<cond>.w that is a tail call (JUMP24 / JUMP19).
 # "\t\t\t 3a: R_ARM_THM_CALL\tdamp::detail::sin_poly(float)"
+# TI C29: "00000028:  R_C29_PCREL32\tnearbyintf+0x2", a call's or a branch's, the offset its own.
+C29_CALL_RE = re.compile(r"R_C29_PCREL\S*\s+(.+?)(?:\+0x[0-9a-fA-F]+)?\s*$")
+# The C29 mnemonics the budget counts apart, under the ARM names its columns carry.
+C29_OPS = {"DIVF": "vdiv", "DIVD": "vdiv", "SQRTF": "vsqrt", "SQRTD": "vsqrt"}
 RELOC_CALL_RE = re.compile(r"R_ARM\S*(?:CALL|JUMP24|JUMP19)\s+(.+?)\s*$")
 
 
@@ -126,6 +131,20 @@ def simplified(name):
     return " ".join("".join(out).replace("damp::", "").split())
 
 
+def c29_insn(line):
+    """(mnemonic, whether it opens an instruction packet) of a c29objdump line, or None. An
+    instruction after "||" issues with the one before it."""
+    fields = line.split("\t")
+    if len(fields) < 2 or "R_C29_" in line:
+        return None
+    head = fields[0].strip()
+    if head.endswith("||"):
+        return fields[1].strip(), False
+    if head == "" or INSN_RE.match(line):  # a long encoding puts its first instruction on the next line
+        return fields[1].strip(), True
+    return None
+
+
 def parse_functions(text):
     """Split objdump -drC into per-function bodies with self cost and call edges.
 
@@ -133,9 +152,11 @@ def parse_functions(text):
     VSQRT together, 'ops' every base mnemonic apart. Falls back to a single synthetic '<input>'
     function when there are no section/label markers (piped raw blob). A call edge is a bl or a
     tail call (b.w); one whose relocation names a section is resolved to that section's function.
+    On a C29 a cycle is an instruction packet: no stall, delay slot or memory wait is counted.
     """
     funcs = {}
     section_function = {}
+    c29 = "file format elf32-c29" in text[:1000]
 
     def get(name):
         return funcs.setdefault(name, {"cyc": 0, "instr": 0, "vdiv": 0, "ops": Counter(), "callees": []})
@@ -156,12 +177,24 @@ def parse_functions(text):
             section_function.setdefault(section, cur)
             expect_label = False
             continue
-        rm = RELOC_CALL_RE.search(line)
+        rm = (C29_CALL_RE if c29 else RELOC_CALL_RE).search(line)
         if rm:
             get(cur if cur is not None else "<input>")["callees"].append(rm.group(1))
             continue
+        if c29:
+            insn = c29_insn(line)
+            if insn is not None and insn[0]:
+                f = get(cur if cur is not None else "<input>")
+                f["cyc"] += insn[1]
+                f["instr"] += 1
+                op = C29_OPS.get(insn[0].split(".")[0], insn[0].lower())
+                f["ops"][op] += 1
+                f["vdiv"] += op in ("vdiv", "vsqrt")
+            continue
         if INSN_RE.match(line):
             fields = line.split("\t")
+            if not fields[0].rstrip().endswith(":"):
+                fields.insert(0, "")  # LLVM's objdump: the address and the opcode bytes share a field
             if len(fields) < 3:
                 continue
             mnemonic = fields[2].strip()
@@ -331,6 +364,20 @@ def _selftest():
     assert funcs["B"]["callees"] == ["B", "C_alias"], funcs["B"]     # the section .text.C is C_alias
     assert funcs["D"]["callees"] == ["C_alias"], funcs["D"]          # and so is its other symbol, C
     assert funcs["C_alias"]["ops"]["vsqrt"] == 1 and funcs["B"]["ops"]["vdiv"] == 1, funcs["C_alias"]
+
+    c29 = parse_functions("\n".join([
+        "x.o:\tfile format elf32-c29",
+        "Disassembly of section .text.T:",
+        "00000000 <T>:",
+        "       e:  4010              \tLD.32\tM0,*(ADDR2)A4",
+        "      12:  9401 5402 aaab 3f2a ",
+        "                            \tMV\tM1,#0x3f2aaaab",
+        "                             ||\tDIVF\tM0,M0,M2",
+        "      26:  0fa9 0000 0000    \tCALLD\t@T+38",
+        "\t\t\t00000028:  R_C29_PCREL32\tnearbyintf+0x2",
+        "\t\t\t0000002e:  R_C29_DIR32\tlaw+0x4",
+    ]))["T"]
+    assert (c29["instr"], c29["cyc"], c29["vdiv"], c29["callees"]) == (4, 3, 1, ["nearbyintf"]), c29
 
     incl = inclusive(funcs)
     # B expands to self(20) + C_alias(14) + recursion back-edge self(20) = 54; A = self(12) + 2*54.

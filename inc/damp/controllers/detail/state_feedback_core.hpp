@@ -14,16 +14,16 @@
  * The runtime built on it is StateFeedback (state_feedback_runtime.hpp), which LQR, LQI, LQG and
  * LQGI (lqr.hpp, lqi.hpp, lqg.hpp, lqgi.hpp) alias; the design that feeds it is
  * design::state_feedback (state_feedback.hpp), and the types it hands it are in
- * state_feedback_types.hpp. Law<kRes, T> is in lq_law.hpp, beside this header.
+ * state_feedback_types.hpp. The store of a Law<kRes, T> is in lq_law.hpp, beside this header.
  */
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -50,7 +50,7 @@ struct IntegralAction {
     using Step = maybe<HeldStep, T, OffSlot::integrator_step>; ///< The per-sample gain, where held
 
     ColVec<NI, T>                      xi{};                          ///< Integral of the tracking error
-    [[no_unique_address]] CiMatrix     Ci{};                          ///< Integrated outputs: e = r − Ci·(measurement)
+    [[no_unique_address]] CiMatrix     Ci{};                          ///< Integrated outputs: e = y_ref − Ci·(measurement)
     [[no_unique_address]] CiuMatrix    Ci_u{};                        ///< Ci·D: the integrated outputs' feedthrough of the input
     [[no_unique_address]] Step         step{held_or_off<Step>(T{1})}; ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt); none on a `constexpr` design's Law, whose is the type's
     ColVec<NI, T>                      e{};                           ///< Error held from control for the next predict, before the input's feedthrough (after a predict, the feedthrough Ci·D·u of the input it took: a second integrates 0)
@@ -91,6 +91,37 @@ struct RateLimit {
     }
 };
 
+/** @brief The entry of y_ref each of @p N integrators reads, as a member a redesign replaces. */
+template<size_t N>
+struct HeldEntries {
+    damp::array<size_t, N> entries{}; ///< By integrator
+
+    /** @brief Whether the tick can read a design's list @p list of @p references entries: none past them. */
+    [[nodiscard]] static constexpr bool fits(const damp::array<size_t, N>& list, size_t references) {
+        for (size_t i = 0; i < N; ++i) {
+            if (list[i] >= references) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** @brief Read the entries @p list from now on. */
+    constexpr void take(const damp::array<size_t, N>& list) { entries = list; }
+
+    /** @brief The integrators' entries of a reference, or rows of a map to it, @p m. */
+    template<size_t R, size_t C, typename T>
+    [[nodiscard]] constexpr Matrix<N, C, T> of(const Matrix<R, C, T>& m) const {
+        Matrix<N, C, T> out{};
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < C; ++j) {
+                out(i, j) = m(entries[i], j);
+            }
+        }
+        return out;
+    }
+};
+
 /**
  * @brief Where a state-feedback law keeps its matrices: in the object, dense, any value at run
  *        time. The store of `Law<kRes, T>::Dense` and of a law built from a design at run time;
@@ -102,6 +133,7 @@ struct HeldGains {
     static constexpr bool actuator_limited = true;    ///< The box on u is held, unbounded by default
     static constexpr bool integral_limited = true;    ///< The box on the integrators is held, unbounded by default
     static constexpr bool disturbance_limited = true; ///< The box on d̂ is held, unbounded by default
+    static constexpr bool feedforward = true;         ///< The reference's feedforward beside the integrators is held, at a reference weight of 0 too: set_gains(res) may install another
 
     template<size_t R, size_t C, typename T>
     using K = Matrix<R, C, T>; ///< The gain
@@ -109,6 +141,8 @@ struct HeldGains {
     using Ci = Matrix<R, C, T>; ///< The integrated outputs
     template<size_t R, size_t C, typename T>
     using Ci_u = Matrix<R, C, T>; ///< Their feedthrough
+    template<size_t N>
+    using Entries = HeldEntries<N>; ///< The entry of y_ref each integrator reads
     template<size_t R, size_t C, typename T>
     using Unwind = Matrix<R, C, T>; ///< What back-calculation moves the integrators by
     template<size_t R, size_t C, typename T>
@@ -116,7 +150,10 @@ struct HeldGains {
     template<size_t R, size_t C, typename T>
     using TargetD = Matrix<R, C, T>; ///< The target per unit d̂
     template<size_t R, size_t C, typename T>
-    using TargetR = Matrix<R, C, T>; ///< The target per unit r
+    using TargetR = Matrix<R, C, T>;  ///< The target per unit y_ref
+    using TargetOwn = Matrix<0, 0>;   ///< None: the target is not folded
+    using TargetGain = Matrix<0, 0>;  ///< None: the target is not folded
+    using TargetOuter = Matrix<0, 0>; ///< None: the target is not folded
     template<size_t N, typename T>
     using TargetOffset = ColVec<N, T>; ///< The target's offset about an operating point
     template<size_t N, typename T>
@@ -127,22 +164,25 @@ struct HeldGains {
     using PointU = ColVec<N, T>; ///< The operating point's u
     template<size_t N, typename T>
     using PointR = ColVec<N, T>; ///< The reference at the point (point_reference): the integrators' on the measured state, or a target's
+    template<size_t N, typename T>
+    using PointZ = ColVec<N, T>; ///< The feedforward's reference at the point, beside integrators
     template<size_t R, size_t C, typename T>
     using PointMap = Matrix<R, C, T>; ///< The reference's map of y, for set_operating_point
 };
 
 /**
  * @brief The operating point as a law holds it: x_op on a measured state (a filter holds its own),
- *        u_op, r at the point where the reference reads an offset there (point_reference), and the
+ *        u_op, y_ref at the point where the reference reads an offset there (point_reference), and the
  *        reference's map of y that set_operating_point forms it from. Each is a member, or a
  *        constant of the type on a `constexpr` design's Law, whose zeros are no code.
  */
-template<typename XS, typename US, typename RS, typename MapS>
+template<typename XS, typename US, typename RS, typename ZS, typename MapS>
 struct LawPoint {
-    [[no_unique_address]] XS   x{};   ///< x_op (a measured state)
-    [[no_unique_address]] US   u{};   ///< u_op
-    [[no_unique_address]] RS   r{};   ///< r at the point
-    [[no_unique_address]] MapS map{}; ///< r's map of y (members only)
+    [[no_unique_address]] XS   x{};     ///< x_op (a measured state)
+    [[no_unique_address]] US   u{};     ///< u_op
+    [[no_unique_address]] RS   y_ref{}; ///< y_ref at the point
+    [[no_unique_address]] ZS   z{};     ///< The feedforward's y_ref at the point, beside integrators: y_op of the tracked outputs
+    [[no_unique_address]] MapS map{};   ///< y_ref's map of y (members only)
 };
 
 /**
@@ -153,9 +193,9 @@ struct LawPoint {
  *
  * | Feature | Parameter | Off |
  * | --- | --- | --- |
- * | integral action on r − Ci·y | NI, NY | 0 |
+ * | integral action on y_ref − Ci·y | NI, NY | 0 |
  * | estimator (FixedGainObserver with design::kalman's gain, disturbance model) | Est | NoEstimator: the state is measured |
- * | steady-state target for r, under the disturbance model if there is one (SteadyStateTarget) | NZ | 0 |
+ * | steady-state target for y_ref, under the disturbance model if there is one (SteadyStateTarget) | NZ | 0 |
  * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NMD | 0 |
  * | limits on the command and on the integrators | @ref limits and `set_limits`: actuator, integral | unbounded |
@@ -164,7 +204,7 @@ struct LawPoint {
  * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and `set_limits`: disturbance | unbounded |
  * | a limit on what the outer terms ask of one state (DemandLimit) | @ref limits and `set_limits`: demand | off |
  * | a fade of the mismatch after a @ref track (design::Handover) | HO | false: the first step is the law's own command |
- * | an operating point: absolute x, y, r and u about it | NYP | 0: none, the model's own units |
+ * | an operating point: absolute x, y, y_ref and u about it | NYP | 0: none, the model's own units |
  *
  * About an operating point (a design on a linearization, or with an OperatingPoint option) the
  * gain, the filter and the target's maps are the deviation model's, and everything the law takes
@@ -174,14 +214,14 @@ struct LawPoint {
  * forms y − y_op and u − u_op itself (FixedGainObserver), its estimate absolute where it is read
  * out, and the law reads the deviation it stores in place (at_command()). The command is
  * u_op + δu, and the input applied, the move's base and the command the integrators compare it
- * with start at u_op. r is in y's units. The target read out is absolute, its offset added
+ * with start at u_op. y_ref is in y's units. The target read out is absolute, its offset added
  * (SteadyStateTarget::equilibrium, the same as design::detail::steady_state_target's on the same
- * plant and point), and the law runs on its move from the point with r − r_op; with a disturbance
+ * plant and point), and the law runs on its move from the point with y_ref − y_op; with a disturbance
  * model the filter is anchored on it in absolute units. Integrators on the measured state take the reference's
- * value at the point off r (point_reference) and integrate r − y with y the model's output there;
- * through a filter they read the reading itself, r − y, which needs no offset. In a form with r,
- * x_ref and u_ref add to the target's steady state (to the point on a law with integrators and no
- * target): a difference, in x's and u's units, with no point in it. In a form without r they are
+ * value at the point off y_ref (point_reference) and integrate y_ref − y with y the model's output there;
+ * through a filter they read the reading itself, y_ref − y, which needs no offset. In a form with y_ref,
+ * x_ref and u_ref add to the target's steady state (to the point on a law with no
+ * target): a difference, in x's and u's units, with no point in it. In a form without y_ref they are
  * the planned trajectory itself, absolute (the Trajectory forms), and without them the law
  * regulates to the point. The limits are absolute too: those on u and the integrators'
  * anti-windup are the absolute command's, unchanged, and a DemandLimit's ends are values of x_s,
@@ -238,14 +278,18 @@ struct LawPoint {
  * The law:
  * - about a reference point (x*, u*): u = u* − K·[x̂ − x*; xi]; x* = 0, u* = 0 is the regulator
  *   (the operating point about one);
- * - with a target and no disturbance model (TrackedOutputs): the target's steady state for r,
- *   x_t = Nₓ·r and u_t = Nᵤ·r, adds to (x*, u*);
+ * - with a target and no disturbance model (TrackedOutputs): the target's steady state for y_ref,
+ *   x_t = Nₓ·y_ref and u_t = Nᵤ·y_ref, adds to (x*, u*);
  * - with a disturbance model (ND > 0): the target is the steady state that holds the controlled
- *   outputs at r under d̂, taken about (x*, u*); the estimator runs in deviations from it
+ *   outputs at y_ref under d̂, taken about (x*, u*); the estimator runs in deviations from it
  *   (SteadyStateTarget::anchor), and u = u_a − K·(x̂ − x_a) at the deviation the command meets;
- * - with integral action: xi integrates r − Ci·y, xi += Ts·(r − Ci·y) per tick (xi ≈ ∫e dt),
+ * - with integral action, on the tracked outputs its design lists (NI ≤ NR, the others in
+ *   feedforward alone or under a disturbance model): the target's steady state for y_ref, the
+ *   integrated entries scaled by the design's reference weight
+ *   (IntegralAction::reference_weight, folded into the target's map), adds to (x*, u*) in
+ *   feedforward, outside the loop, and xi integrates y_ref − Ci·y, xi += Ts·(y_ref − Ci·y) per tick (xi ≈ ∫e dt),
  *   y = C·x + D·u the output over the period, u the input applied over it (the design's model):
- *   control holds the part it knows, r − Ci·C·x (from the measured state, or from the
+ *   control holds the part it knows, y_ref − Ci·C·x (from the measured state, or from the
  *   measurement less the feedthrough D·u of the input it was taken under), and @ref predict
  *   subtracts Ci·D·u for the input applied, then advances xi by the part of its step that the
  *   applied input leaves it where the actuator clamped (conditional integration, decided per
@@ -255,9 +299,7 @@ struct LawPoint {
  *   applied (back-calculation), and clamps xi into the integrators' limits;
  * - with a measured disturbance (NMD > 0): the target is the steady state under it too, x_t and
  *   u_t moving with d (under [d̂; d] with a disturbance model, which then estimates only what d
- *   does not account for); a law whose r is not the target's (a regulator, an LQI) takes the
- *   steady state under d that holds every output, or the integrated outputs, at 0, its r still
- *   the integrators'. The control and step that take d record it, and a filter's next
+ *   does not account for); a regulator takes the steady state under d that holds every output at 0. The control and step that take d record it, and a filter's next
  *   @ref predict holds it over the period with the input, as the plant does;
  * - within limits (design::StateFeedbackLimits): @ref control returns the command clamped into
  *   input, and that is the input the next @ref predict takes as applied unless @ref back_calculate
@@ -297,7 +339,7 @@ struct LawPoint {
  * @tparam NY  Measured outputs (with no estimator, the outputs the integrators read through C)
  * @tparam Est Estimator: FixedGainObserver (design::observer's fixed gain: Kalman, placed or given), or NoEstimator for a measured state
  * @tparam NZ  Controlled outputs of the steady-state target (0: none)
- * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>::Tunable: detail::MaskedGains) or as constants of the type (Law<kRes, T>: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
+ * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>::Tunable) or as constants of the type (Law<kRes, T>), detail::LqStore, each product masked by the design's zeros (detail::sparse_mul)
  * @tparam NID Input delay states the law holds, NID·NU states after the plant's (0: none)
  * @tparam NMD  Measured-disturbance inputs (0: none): a filter takes them after u
  * @tparam NDU  Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
@@ -313,16 +355,21 @@ struct StateFeedbackCore {
     static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL;                      ///< The filter's model before the disturbance (the law's without one)
     static constexpr size_t NIn = kEstimated ? NY : NX;                                ///< What update takes: y, or the plant state
     static constexpr size_t NM = kEstimated ? NY : NXL;                                ///< What the integrators read: y, or the law's state
-    static constexpr size_t NR = (NI > 0) ? NI : NZ;                                   ///< The reference r: integrated or tracked outputs (0: none)
+    static constexpr size_t NR = (NZ > 0) ? NZ : NI;                                   ///< The reference y_ref: the tracked outputs (0: none)
+    static constexpr bool   kSelected = NI > 0 && NI < NR;                             ///< The integrators are on some of the tracked outputs: they read their entries of y_ref (integrated_)
     using TickShape = detail::TickShape<T, NU, NX, NMD, NIn, (NR > 0), ColVec<NR, T>>; ///< What the ticks take: the forms of detail::TickForms
     static_assert(!kEstimated || Traits::NXE >= NXL, "The estimator is on the law's model, the delay states of late readings after it.");
-    static_assert(NI == 0 || NZ == 0, "Integral action and a disturbance model are two offset-free choices: one or the other, not both.");
+    static_assert(NI <= NR, "Each integrator is on a tracked output.");
+    static_assert(NI == 0 || ND == 0 || NI < NR, "Integral action and a disturbance model each remove the offset of their own tracked outputs.");
     static_assert(ND == 0 || NZ > 0, "A disturbance model tracks through its steady-state target.");
     static_assert(!kEstimated || Traits::NUK == NU + NMD, "The filter takes the inputs, then the measured disturbance: design::state_feedback's with a MeasuredDisturbance.");
     static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an ActuatorRateLimits on the plant's NU.");
-    static constexpr bool kTarget = (NZ > 0) || (NMD > 0);                                                         ///< A steady-state target: for r, or under a measured d
-    static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0);                                           ///< The law keeps the applied input
-    static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !HO;                   ///< K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s) or handover fade
+    static constexpr bool   kFeedforward = NI == 0 || NMD > 0 || ND > 0 || Store::feedforward;                     ///< The target takes y_ref: beside integrators, unless a `constexpr` design fixes their reference weight at 0
+    static constexpr size_t NZT = kFeedforward ? NZ : 0;                                                           ///< The outputs the target holds at y_ref
+    static constexpr bool   kTarget = (NZT > 0) || (NMD > 0);                                                      ///< A steady-state target: for y_ref, or under a measured d
+    static constexpr bool   kFolded = Store::constant && kTarget && ND == 0;                                       ///< The target is folded into a gain on [d; y_ref] (TargetFold): constants of the type, and no filter that reads x_t
+    static constexpr bool   kRecord = (NI > 0) || kEstimated || (NID > 0);                                         ///< The law keeps the applied input
+    static constexpr bool   kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !HO;                 ///< K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s) or handover fade
     using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T, (NDU > 0)>, detail::NoAppliedRecord>; ///< The input applied, the feedforward where the move reads it
 
     using KStore = Store::template K<NU, NXL + NI, T>;                   ///< The gain's store: dense, its nonzeros as members, or constants of the type
@@ -331,14 +378,17 @@ struct StateFeedbackCore {
     using UnwindStore = Store::template Unwind<NI, NU, T>;               ///< The back-calculation map's store
     using UnseenStore = Store::template Unseen<NI, NI, T>;               ///< The store of N, the integrators' directions no input sees
     using TargetDStore = Store::template TargetD<NXE + NU, ND + NMD, T>; ///< The target's map of d̂ (then d)
-    using TargetRStore = Store::template TargetR<NXE + NU, NZ, T>;       ///< The target's map of r
-    /** @brief The target's stores about a point where the law holds them as members: the offset, and r at the point only where the target anchors a filter on [x; d] (ND > 0); with a measured d alone nothing reads it. */
+    using TargetRStore = Store::template TargetR<NXE + NU, NZT, T>;      ///< The target's map of y_ref
+    /** @brief The target's stores about a point where the law holds them as members: the offset, and y_ref at the point only where the target anchors a filter on [x; d] (ND > 0); with a measured d alone nothing reads it. */
     struct HeldTargetPoint {
-        using Offset = Store::template TargetOffset<NXE + NU, T>;                                    ///< The offset
-        using Reference = detail::maybe<(ND > 0), ColVec<NZ, T>, detail::OffSlot::target_reference>; ///< r at the point
+        using Offset = Store::template TargetOffset<NXE + NU, T>;                                     ///< The offset
+        using Reference = detail::maybe<(ND > 0), ColVec<NZT, T>, detail::OffSlot::target_reference>; ///< y_ref at the point
     };
-    using TargetOffsetStore = damp::conditional_t<Store::constant, typename Store::template TargetOffset<NXE + NU, T>, HeldTargetPoint>; ///< The target's offset about an operating point (on a `constexpr` design's Law the type that names its store and the store of r at the point)
-    using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore>, detail::OffSlot::target>;
+    using TargetOffsetStore = damp::conditional_t<Store::constant, typename Store::template TargetOffset<NXE + NU, T>, HeldTargetPoint>; ///< The target's offset about an operating point (on a `constexpr` design's Law the type that names its store and the store of y_ref at the point)
+    using TargetOwn = Store::TargetOwn;                                                                                                  ///< A folded target's entries that are y_ref or d itself (TargetFold)
+    using TargetGain = Store::TargetGain;                                                                                                ///< The rest of it, as a gain on [d; y_ref]
+    using TargetOuter = Store::TargetOuter;                                                                                              ///< What of that gain a demand limit's outer terms ask
+    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, ND + NMD, NZT, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore>, detail::OffSlot::target>;
     /** @brief Conditional integration clips per input, through (∂u/∂ξ)⁺ and N (several inputs or integrators); with one of each, in ξ, and N is none. */
     static constexpr bool kClipPerInput = (NI > 0) && !(NU == 1 && NI == 1);
     using Integral = detail::maybe<
@@ -358,17 +408,20 @@ struct StateFeedbackCore {
     using HeldDemandGains = detail::maybe<!Demand::constant, detail::DemandGains<NU, T>, detail::OffSlot::demand_gains>; ///< What a demand limit held as a member takes of K (detail::DemandGains), formed where K or the limit is set
     using DemandBox = detail::maybe<(NYP > 0 && !Demand::constant), Bounds<1, T>, detail::OffSlot::demand_box>;          ///< A demand limit held as a member, less the operating point's x on its state: what the tick clamps into about a point, formed where the limit or the point is set
     using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::OffSlot::handover>;
-    using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>;                  ///< What limits() returns and set_limits() takes
-    static constexpr bool kPoint = NYP > 0;                                              ///< The law runs about an operating point
-    static constexpr bool kPointState = kPoint && !kEstimated;                           ///< It holds x_op itself: a measured state (a filter holds its own)
-    static constexpr bool kPointReference = kPoint && NR > 0 && !(NI > 0 && kEstimated); ///< r reads an offset at the point: a target's (its offset), or integrators on the measured state
-    static constexpr bool kPointIntegral = kPointReference && NI > 0;                    ///< The integrators on the measured state take r's value at the point off r (point_reference)
-    static constexpr bool kPointShift = kPointReference && ND == 0;                      ///< r comes to the law less its value at the point: those integrators, or a target with no disturbance model (with one the target takes it off r itself, for its anchor: SteadyStateTarget::reference)
+    using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>;                            ///< What limits() returns and set_limits() takes
+    static constexpr bool kPoint = NYP > 0;                                                        ///< The law runs about an operating point
+    static constexpr bool kPointState = kPoint && !kEstimated;                                     ///< It holds x_op itself: a measured state (a filter holds its own)
+    static constexpr bool kPointReference = kPoint && NR > 0 && (NZT > 0 || !kEstimated);          ///< y_ref reads an offset at the point: a target's (its offset), or integrators on the measured state
+    static constexpr bool kPointIntegral = kPoint && NI > 0 && !kEstimated;                        ///< The integrators on the measured state take y_ref's value at the point off y_ref (point_reference)
+    static constexpr bool kPointFeedforward = kPoint && NI > 0 && NZT > 0 && ND == 0;              ///< Beside integrators the target takes its own y_ref at the point off y_ref (with a disturbance model the target does, for its anchor)
+    static constexpr bool kPointShift = kPointIntegral || (kPointReference && NI == 0 && ND == 0); ///< y_ref comes to the law less its value at the point: those integrators, or a target with no disturbance model (with one the target takes it off y_ref itself, for its anchor: SteadyStateTarget::reference)
     using LawPointOf = LawPoint<
         detail::maybe<kPointState, typename Store::template PointX<NX, T>, detail::OffSlot::law_point_x>, typename Store::template PointU<NU, T>,
-        detail::maybe<kPointShift, typename Store::template PointR<NR, T>, detail::OffSlot::law_point_r>,
+        detail::maybe<kPointShift, typename Store::template PointR<(NI > 0 ? NI : NR), T>, detail::OffSlot::law_point_r>,
+        detail::maybe<kPointFeedforward, typename Store::template PointZ<NZT, T>, detail::OffSlot::law_point_z>,
         detail::maybe<kPointReference && !Store::constant, typename Store::template PointMap<NR, (NYP > 0 ? NYP : 1), T>, detail::OffSlot::law_point_map>>;
-    using Point = detail::maybe<kPoint, LawPointOf, detail::OffSlot::law_point>; ///< The operating point, where the design took one
+    using Integrated = detail::maybe<kSelected, typename Store::template Entries<NI>, detail::OffSlot::law_integrated>; ///< The store of the entries of y_ref the integrators read
+    using Point = detail::maybe<kPoint, LawPointOf, detail::OffSlot::law_point>;                                        ///< The operating point, where the design took one
 
     [[no_unique_address]] KStore K{}; ///< Gain on [x; xi]: set it with set_gains, which forms what is derived from it (the integrators' unwind, a demand limit's k_s and 1/k_s)
 
@@ -535,90 +588,90 @@ public:
 
     /**
      * @brief The law at the last update's measurement, about the reference point (@p x_ref, @p u_ref),
-     *        clamped into its limits: integral action on @p r (NI > 0), or the steady-state target for
-     *        @p r (NZ > 0, under d̂ when ND > 0).
+     *        clamped into its limits: integral action on @p y_ref (NI > 0), or the steady-state target for
+     *        @p y_ref (NZ > 0, under d̂ when ND > 0).
      *
      * @p x_ref and @p u_ref add to what the law holds without them: the target's steady state, or
-     * the operating point (0 without one). With @p Trajectory (a law with no r: StateFeedback's
+     * the operating point (0 without one). With @p Trajectory (a law with no y_ref: StateFeedback's
      * control(x_ref, u_ref) and the forms after it) they are the planned trajectory itself, in
      * absolute units, and the point is not added: the same law without a point.
      */
     template<bool Trajectory = false>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
+    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(NMD == 0)
     {
-        return control_at<Trajectory>(law_x(), r, x_ref, u_ref);
+        return control_at<Trajectory>(law_x(), y_ref, x_ref, u_ref);
     }
 
     /**
-     * @brief control(@p r, @p x_ref, @p u_ref) under the measured disturbance @p d (NMD > 0): the target
-     *        for @p r (none on a regulator; an LQI's integrators keep r) under d, and under d̂ too
+     * @brief control(@p y_ref, @p x_ref, @p u_ref) under the measured disturbance @p d (NMD > 0): the target
+     *        for @p y_ref (none on a regulator; an LQI's integrators keep y_ref) under d, and under d̂ too
      *        with a disturbance model, about (x*, u*). @p d is held for a filter's next predict.
      */
     template<bool Trajectory = false>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
+    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
         requires(NMD > 0)
     {
         if constexpr (kEstimated) {
             measured_ = d; // the plant holds it over the period, as it holds the input
         }
-        return control_at<Trajectory>(law_x(), r, x_ref, u_ref, d);
+        return control_at<Trajectory>(law_x(), y_ref, x_ref, u_ref, d);
     }
 
     /**
-     * @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref). On a measured
+     * @brief One tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref). On a measured
      *        state with no delay states the reading goes straight to the law and is not kept: a
      *        control() after a step() reads the state the last update() gave.
      */
     template<bool Trajectory = false>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
+    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(NMD == 0)
     {
         time_update(); // the command control forms replaces the command asked: no move of it with ξ
         if constexpr (!kEstimated && NID == 0) {
-            return control_at<Trajectory>(m, r, x_ref, u_ref); // the reading straight to the law, not kept: x_ is update()'s
+            return control_at<Trajectory>(m, y_ref, x_ref, u_ref); // the reading straight to the law, not kept: x_ is update()'s
         } else {
             update(m);
-            return control<Trajectory>(r, x_ref, u_ref);
+            return control<Trajectory>(y_ref, x_ref, u_ref);
         }
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref, @p d): the reference and its feedforward, then what was read. */
+    /** @brief One tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref, @p d): the reference and its feedforward, then what was read. */
     template<bool Trajectory = false>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d, const ColVec<NIn, T>& m)
+    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d, const ColVec<NIn, T>& m)
         requires(NMD > 0)
     {
         time_update(); // the command control forms replaces the command asked: no move of it with ξ
         if constexpr (!kEstimated && NID == 0) {
-            return control_at<Trajectory>(m, r, x_ref, u_ref, d); // the reading straight to the law, not kept: x_ is update()'s
+            return control_at<Trajectory>(m, y_ref, x_ref, u_ref, d); // the reading straight to the law, not kept: x_ is update()'s
         } else {
             update(m);
-            return control<Trajectory>(r, x_ref, u_ref, d);
+            return control<Trajectory>(y_ref, x_ref, u_ref, d);
         }
     }
 
     /**
-     * @brief In place of step(@p r, @p x_ref, @p u_ref, @p m) while another source drives the plant:
+     * @brief In place of step(@p y_ref, @p x_ref, @p u_ref, @p m) while another source drives the plant:
      *        predict(), update(@p m), then the memory that makes the next command start from @p u,
      *        the input applied now (the class comment).
      */
     template<bool Trajectory = false>
-    constexpr void track(const ColVec<NU, T>& u, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
+    constexpr void track(const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(NMD == 0)
     {
         time_update(); // the command follow forms replaces the command asked: no move of it with ξ
         update(m);
-        follow(u, [&] { return control<Trajectory>(r, x_ref, u_ref); });
+        follow(u, [&] { return control<Trajectory>(y_ref, x_ref, u_ref); });
     }
 
-    /** @brief track(@p u, @p r, @p x_ref, @p u_ref, @p m) under the measured disturbance @p d, held for the filter's next predict. */
+    /** @brief track(@p u, @p y_ref, @p x_ref, @p u_ref, @p m) under the measured disturbance @p d, held for the filter's next predict. */
     template<bool Trajectory = false>
-    constexpr void track(const ColVec<NU, T>& u, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d, const ColVec<NIn, T>& m)
+    constexpr void track(const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d, const ColVec<NIn, T>& m)
         requires(NMD > 0)
     {
         time_update(); // the command follow forms replaces the command asked: no move of it with ξ
         update(m);
-        follow(u, [&] { return control<Trajectory>(r, x_ref, u_ref, d); });
+        follow(u, [&] { return control<Trajectory>(y_ref, x_ref, u_ref, d); });
     }
 
     // ---- limits --------------------------------------------------------------------------
@@ -732,6 +785,9 @@ public:
      * of −K on them, and with several inputs or integrators N = I − (∂u/∂ξ)⁺·∂u/∂ξ, the directions
      * no input sees (detail::integrator_maps). The integrators, the filter's estimate, the limits and the
      * tracking time stay, so a new K moves the next command by the change in K at the state it meets.
+     * One share is K's: on integrators on some of the tracked outputs with a reference weight other
+     * than 1, the target leaves them what the designed gain's supply (design::IntegralAction), and
+     * a K that drives the inputs in another proportion needs the redesign's set_gains(result).
      *
      * On a law K is all of (no filter, integrators, target, move limit or handover fade: an LQR,
      * kGainOnly) it installs the whole law: a law default-constructed, or built from a refused
@@ -835,7 +891,7 @@ public:
      *        the gains, the limits (absolute) and the memory kept
      *
      * For a law scheduled at start-up (a point trimmed and linearized there) or a point that moves
-     * while the gain holds: the law takes x, y and r in absolute units and returns u, about the new
+     * while the gain holds: the law takes x, y and y_ref in absolute units and returns u, about the new
      * point. @p op is the plant's point, as every runtime's set_operating_point takes it. A field
      * left out is 0 (x and u); a law that reads the point's y (one with a filter, a
      * target, or integrators on the measured state) does not compile without it. A filter's
@@ -855,7 +911,7 @@ public:
         requires(kPoint && !Store::constant)
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
         static_assert((GX == 0 || GX == NX) && (GU == 0 || GU == NU) && (GY == 0 || GY == NYP), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
-        static_assert(GY == NYP || !(kEstimated || kPointReference), "This law reads the point's y (its filter's readings, or r in y's units): give .y, as linearize's point holds it.");
+        static_assert(GY == NYP || !(kEstimated || kPointReference), "This law reads the point's y (its filter's readings, or y_ref in y's units): give .y, as linearize's point holds it.");
         design::OperatingPoint<NX, NU, NYP, T> p{};
         if constexpr (GX > 0) {
             p.x = op.x.template as<T>();
@@ -941,9 +997,10 @@ private:
     [[no_unique_address]] HeldMeasured             measured_{};        ///< The measured disturbance the last control took, for the filter's next predict (NMD > 0)
     [[no_unique_address]] Fade                     handover_{};        ///< The mismatch the command fades after a track (HO)
     [[no_unique_address]] Validity<Store::checked> valid_{false};      ///< False with no design (default-constructed) and when built from a design it refuses; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    [[no_unique_address]] Integrated               integrated_{};      ///< The entry of y_ref each integrator reads (kSelected)
     [[no_unique_address]] Point                    point_{};           ///< The operating point the law works about (NYP > 0): members, or constants of the type
 
-    /** @brief The point @p p and the reference's map of y @p map into the members: x_op on a measured state, u_op, and the integrators' r at the point. */
+    /** @brief The point @p p and the reference's map of y @p map into the members: x_op on a measured state, u_op, and the integrators' y_ref at the point. */
     template<typename Map>
     constexpr void take_point(const design::OperatingPoint<NX, NU, NYP, T>& p, const Map& map)
         requires(kPoint && !Store::constant)
@@ -958,24 +1015,27 @@ private:
             static_cast<void>(map);
         }
         if constexpr (kPointIntegral) {
-            point_.r = detail::point_reference<NID>(map, p, detail::dense_of(integral.Ci), detail::dense_of(integral.Ci_u)); // a measured state's: Ci·C on the law's model
+            point_.y_ref = detail::point_reference<NID>(integrated_reference(map), p, detail::dense_of(integral.Ci), detail::dense_of(integral.Ci_u)); // a measured state's: Ci·C on the law's model
         } else if constexpr (kPointShift) {
-            point_.r = detail::point_reference<NID>(map, p, Matrix<0, NXL, T>{}, Matrix<0, NU, T>{}); // a target's: map·y_op
+            point_.y_ref = detail::point_reference<NID>(map, p, Matrix<0, NXL, T>{}, Matrix<0, NU, T>{}); // a target's: map·y_op
+        }
+        if constexpr (kPointFeedforward) {
+            point_.z = detail::point_reference<NID>(map, p, Matrix<0, NXL, T>{}, Matrix<0, NU, T>{}); // the target's: map·y_op
         }
         refresh_demand_box(); // the limit stays absolute: its box less the new point
     }
 
-    /** @brief The target's offset at the point @p p (target_offset), and r there where the target anchors a filter: its maps kept, the target absolute about @p p. */
+    /** @brief The target's offset at the point @p p (target_offset), and y_ref there where the target anchors a filter: its maps kept, the target absolute about @p p. */
     constexpr void move_target(const design::OperatingPoint<NX, NU, NYP, T>& p)
         requires(kTarget && kPoint && !Store::constant)
     {
-        if constexpr (NZ > 0) {
-            target.offset = detail::target_offset<NID>(detail::dense_of(target.target_r), Matrix<NZ, NYP, T>(point_.map), p); // NZ > 0: r is the target's, its map held
+        if constexpr (NZT > 0) {
+            target.offset = detail::target_offset<NID>(detail::dense_of(target.target_y_ref), Matrix<NZ, NYP, T>(point_.map), p); // NZ > 0: y_ref is the target's, its map held
         } else {
-            target.offset = detail::target_offset<NID>(Matrix<NXE + NU, 0, T>{}, Matrix<0, NYP, T>{}, p); // a regulator's target, or an LQI's: the point itself
+            target.offset = detail::target_offset<NID>(Matrix<NXE + NU, 0, T>{}, Matrix<0, NYP, T>{}, p); // a regulator's target: the point itself
         }
         if constexpr (Target::kReference) {
-            target.reference = ColVec<NZ, T>(Matrix<NZ, NYP, T>(point_.map) * p.y); // r at the new point, which the anchor takes off r
+            target.reference = ColVec<NZ, T>(Matrix<NZ, NYP, T>(point_.map) * p.y); // y_ref at the new point, which the anchor takes off y_ref
         }
     }
 
@@ -1033,20 +1093,36 @@ private:
     }
 
     /**
-     * @brief @p r about the point, for the integrators on the measured state and for a target: less
-     *        the reference's value there (point_reference), r itself otherwise
-     *
-     * The target then moves by target_r·(r − r_op) from the point, with no x_op in the sum: the
-     * absolute target, target_r·r + offset, rounds at x_op's resolution. Beside a filter's
-     * deviation the difference is formed first (detail::formed), or fast-math regroups it with δx̂.
+     * @brief @p y_ref's rows the integrators are on: a reference's entries, or the rows of a map to y_ref; @p y_ref itself where they are on every one
      */
-    [[nodiscard]] constexpr decltype(auto) reference_at(const ColVec<NR, T>& r) const {
-        if constexpr (kPointShift && kEstimated) {
-            return detail::formed(detail::minus_column(r, point_.r));
-        } else if constexpr (kPointShift) {
-            return detail::minus_column(r, point_.r);
+    template<typename R>
+    [[nodiscard]] constexpr decltype(auto) integrated_reference(const R& y_ref) const {
+        if constexpr (!kSelected) {
+            return (y_ref);
+        } else if constexpr (R::cols() == 1) {
+            return ColVec<NI, T>(integrated_.of(y_ref));
         } else {
-            return (r);
+            return integrated_.of(y_ref);
+        }
+    }
+
+    /**
+     * @brief @p y_ref about the point, for the integrators on the measured state and for a target: less
+     *        the reference's value there (point_reference), y_ref itself otherwise
+     *
+     * The target then moves by target_y_ref·(y_ref − y_op) from the point, with no x_op in the sum: the
+     * absolute target, target_y_ref·y_ref + offset, rounds at x_op's resolution. The difference is formed
+     * first (detail::formed), or fast-math regroups it with a filter's δx̂ or distributes the target's
+     * gain over it; the integrators' error forms it itself (hold_error).
+     */
+    template<size_t N>
+    [[nodiscard]] constexpr decltype(auto) reference_at(const ColVec<N, T>& y_ref) const {
+        if constexpr (kPointIntegral) {
+            return detail::minus_column(y_ref, point_.y_ref);
+        } else if constexpr (kPointShift) {
+            return detail::formed(detail::minus_column(y_ref, point_.y_ref));
+        } else {
+            return (y_ref);
         }
     }
 
@@ -1071,10 +1147,28 @@ private:
     /** @brief A planned trajectory's input @p u_ref, given absolute, beside state_reference(): less u_op where the state is a filter's deviation, itself otherwise. */
     [[nodiscard]] constexpr ColVec<NU, T> input_reference(const ColVec<NU, T>& u_ref) const {
         if constexpr (kFilterPoint) {
-            return detail::minus_column(u_ref, point_.u);
+            return input_about_point(u_ref);
         } else {
             return u_ref;
         }
+    }
+
+    /** @brief A planned trajectory's state @p x_ref, given absolute, less the point's x, formed first: the filter's x_op, or the one a measured state's law holds. */
+    [[nodiscard]] constexpr ColVec<NX, T> state_about_point(const ColVec<NX, T>& x_ref) const
+        requires kPoint
+    {
+        if constexpr (kFilterPoint) {
+            return state_reference(x_ref);
+        } else {
+            return detail::formed(detail::minus_column(x_ref, point_.x));
+        }
+    }
+
+    /** @brief A planned trajectory's input @p u_ref, given absolute, less u_op, formed first: the delay states' deviation meets it under the gain. */
+    [[nodiscard]] constexpr ColVec<NU, T> input_about_point(const ColVec<NU, T>& u_ref) const
+        requires kPoint
+    {
+        return detail::formed(detail::minus_column(u_ref, point_.u));
     }
 
     /** @brief Whether every limit the law holds is a box and its tracking time one it runs with: what a design it was built from checked. */
@@ -1184,13 +1278,21 @@ private:
         }
     }
 
-    /** @brief The target's reference: @p r when the target holds it, none when the law's r is the integrators' (NI > 0) or it has none. */
-    [[nodiscard]] static constexpr ColVec<NZ, T> target_reference(const ColVec<NR, T>& r) {
-        if constexpr (NI > 0) {
-            static_cast<void>(r);
-            return ColVec<NZ, T>{};
+    /**
+     * @brief The target's reference, less its value at the point: @p y_ref where the target holds it,
+     *        beside integrators too, whose own value at the point is another (point_reference);
+     *        none where it holds no y_ref
+     */
+    [[nodiscard]] constexpr decltype(auto) target_reference(const ColVec<NR, T>& y_ref) const {
+        if constexpr (NZT == 0) {
+            static_cast<void>(y_ref);
+            return ColVec<0, T>{};
+        } else if constexpr (kPointFeedforward) {
+            return detail::formed(detail::minus_column(y_ref, point_.z));
+        } else if constexpr (NI > 0) {
+            return (y_ref);
         } else {
-            return r;
+            return reference_at(y_ref);
         }
     }
 
@@ -1214,11 +1316,16 @@ private:
             ok = ok && detail::store_admits<CiStore>(integrated_outputs(result)) && detail::store_admits<CiuStore>(result.integral.Ci_u.template as<T>())
               && detail::store_admits<UnwindStore>(result.integral.unwind.template as<T>()) && damp::finite_positive(static_cast<T>(result.integral.step));
         }
+        if constexpr (kSelected) {
+            ok = ok && Integrated::fits(result.integrated_entries, NR);
+        }
         if constexpr (kClipPerInput) {
             ok = ok && detail::store_admits<UnseenStore>(result.integral.unseen.template as<T>()); // on a masked store: within the design's structure
         }
         if constexpr (kTarget) {
-            ok = ok && detail::store_admits<TargetDStore>(result.target.target_d.template as<T>()) && detail::store_admits<TargetRStore>(result.target.target_r.template as<T>());
+            ok = ok && detail::store_admits<TargetDStore>(result.target.target_d.template as<T>()) && detail::store_admits<TargetRStore>(result.target.target_y_ref.template as<T>());
+        } else if constexpr (NZ > NZT) {
+            ok = ok && detail::store_admits<typename Store::template TargetR<NXE + NU, NZ, T>>(result.target.target_y_ref.template as<T>()); // a Law whose design has no feedforward takes none
         }
         if constexpr (HO) {
             ok = ok && damp::finite_positive(result.fade_time);
@@ -1252,6 +1359,9 @@ private:
             tracking_time_ = static_cast<T>(result.tracking_time); // admits(): finite and ≥ 0
             tracking_share_ = detail::tracking_share(integral.step, tracking_time_);
         }
+        if constexpr (kSelected) {
+            integrated_.take(result.integrated_entries);
+        }
         refresh_demand(); // K moved
         if constexpr (kTarget) {
             target = Target(result.target);
@@ -1263,7 +1373,7 @@ private:
             rate_lim_.set(rate_lim_.limit.rate, static_cast<T>(result.Ts)); // the rate moves over the redesign's period
         }
         if constexpr (kPointReference) {
-            take_point(result.operating_point.template as<T>(), result.reference_map.template as<T>()); // after Ci: a measured state's r reads it
+            take_point(result.operating_point.template as<T>(), result.reference_map.template as<T>()); // after Ci: a measured state's y_ref reads it
         } else if constexpr (kPoint) {
             take_point(result.operating_point.template as<T>(), Matrix<NR, NYP, T>{});
         }
@@ -1306,69 +1416,101 @@ private:
     /**
      * @brief control's law at the state `x`: law_x(), or on a measured state with no delay states the
      *        reading step() passes straight through. The law runs about the point: a target's
-     *        steady state is its move from the point with r (reference_at), x_ref and u_ref added
+     *        steady state is its move from the point with y_ref (reference_at), x_ref and u_ref added
      *        to it. A planned trajectory (@p Trajectory) is absolute: a measured state compares with
      *        it as it is (reference_law<false>), a filter's deviation with it less the point
      *        (state_reference).
      */
     template<bool Trajectory, typename X>
-    [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
+    [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(NMD == 0)
     {
-        static_assert(!Trajectory || NR == 0, "A planned trajectory in absolute units is a law's without r: with r, x_ref and u_ref add to the target.");
+        static_assert(!Trajectory || NR == 0, "A planned trajectory in absolute units is a law's without y_ref: with y_ref, x_ref and u_ref add to the target.");
         if (!valid_) {
             return ColVec<NU, T>{}; // a refused design: no command
         }
         if constexpr (ND > 0) {
             static_cast<void>(x);
-            return anchored_law(r, x_ref, u_ref);
-        } else if constexpr (NZ > 0) {
-            const auto p = target.shift(reference_at(r)); // each delay state at u_t: the input's reference; from the point about one
-            return reference_law<true>(x, ColVec<NX, T>(x_ref + detail::leading<NX>(p.x)), ColVec<NU, T>(u_ref + p.u));
-        } else if constexpr (NI > 0 && kEstimated) {
-            // y was measured under the input the last predict applied: take its feedthrough out.
-            return integral_law<true>(r, x, x_ref, u_ref, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
-        } else if constexpr (NI > 0) {
-            return integral_law<true>(reference_at(r), x, x_ref, u_ref, x, ColVec<NI, T>{});
-        } else if constexpr (Trajectory) {
-            static_cast<void>(r);
-            return reference_law<kFilterPoint>(x, state_reference(x_ref), input_reference(u_ref)); // the trajectory is absolute: no point added
+            target.anchor(estimator, y_ref, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref);
+            return anchored_law(y_ref);
         } else {
-            static_cast<void>(r);
-            return reference_law<true>(x, x_ref, u_ref);
+            return law_about<Trajectory>(x, y_ref, x_ref, u_ref, ColVec<0, T>{});
         }
     }
 
     /**
      * @brief control's law under the measured disturbance @p d at the state @p x, as control_at's: the
-     *        target's move from the point with r and d (SteadyStateTarget::shift); with
-     *        @p Trajectory (no r) its move under d added to the planned trajectory, absolute.
+     *        target's move from the point with y_ref and d (SteadyStateTarget::shift); with
+     *        @p Trajectory (no y_ref) its move under d added to the planned trajectory, absolute.
      */
     template<bool Trajectory, typename X>
-    [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
+    [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
         requires(NMD > 0)
     {
-        static_assert(!Trajectory || NR == 0, "A planned trajectory in absolute units is a law's without r: with r, x_ref and u_ref add to the target.");
+        static_assert(!Trajectory || NR == 0, "A planned trajectory in absolute units is a law's without y_ref: with y_ref, x_ref and u_ref add to the target.");
         if (!valid_) {
             return ColVec<NU, T>{}; // a refused design: no command
         }
         if constexpr (ND > 0) {
             static_cast<void>(x);
-            target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref, d); // under [d̂; d]: about a point, the target's move from it
-            return command<false>(estimator.anchor_input(), estimator.at_command());                                      // u = u_a − K·(the deviation the command meets), read in place
+            target.anchor(estimator, y_ref, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref, d); // under [d̂; d]: about a point, the target's move from it
+            return anchored_law(y_ref);
         } else {
-            const auto          p = target.shift(target_reference(reference_at(r)), d); // each delay state at u_t: the input's reference; the target's move from the point (no r: under d alone)
-            const ColVec<NX, T> x_a = x_ref + detail::leading<NX>(p.x);
-            const ColVec<NU, T> u_a = u_ref + p.u;
-            if constexpr (NI > 0 && kEstimated) {
-                return integral_law<true>(r, x, x_a, u_a, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
-            } else if constexpr (NI > 0) {
-                return integral_law<true>(reference_at(r), x, x_a, u_a, x, ColVec<NI, T>{});
-            } else if constexpr (Trajectory) {
-                return reference_law<kFilterPoint>(x, state_reference(x_a), input_reference(u_a)); // the trajectory is absolute
-            } else {
-                return reference_law<true>(x, x_a, u_a);
-            }
+            return law_about<Trajectory>(x, y_ref, x_ref, u_ref, d);
+        }
+    }
+
+    /**
+     * @brief The law about the target for @p y_ref and the measured @p d (none: no entries), (@p x_ref,
+     *        @p u_ref) added to it, where no filter reads the target (ND == 0)
+     *
+     * The target's move from the point, (x_t, u_t), reaches the command only as u_t + K·x_t. A
+     * constexpr design's Law folds that into one gain on [d; y_ref] (kFolded, TargetFold) and adds to
+     * x* only the entries of x_t that are y_ref itself; a law that holds its matrices forms the
+     * target, each delay state's reference u_t. A planned trajectory about a point comes less the
+     * point first: x_t added to an absolute x_ref would round at x_op's resolution.
+     */
+    template<bool Trajectory, typename X>
+    [[nodiscard]] constexpr ColVec<NU, T> law_about(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
+        requires(ND == 0)
+    {
+        if constexpr (Trajectory && kTarget && kPoint) {
+            return law_about<false>(x, y_ref, state_about_point(x_ref), input_about_point(u_ref), d);
+        } else if constexpr (kFolded) {
+            const auto&        r_t = target_reference(y_ref);
+            const TargetInput  w{&d, &r_t};
+            const FoldedTarget t{target_rows(TargetGain{}, w), target_rows(TargetOuter{}, w)};
+            return law_at<Trajectory>(x, y_ref, ColVec<NX, T>(x_ref + target_rows(TargetOwn{}, w)), u_ref, t);
+        } else if constexpr (kTarget) {
+            const auto p = target.shift(target_reference(y_ref), d);
+            return law_at<Trajectory>(x, y_ref, ColVec<NX, T>(x_ref + detail::leading<NX>(p.x)), ColVec<NU, T>(u_ref + p.u), NoFoldedTarget{});
+        } else {
+            return law_at<Trajectory>(x, y_ref, x_ref, u_ref, NoFoldedTarget{});
+        }
+    }
+
+    /** @brief The law about (@p x_a, @p u_a), a folded target @p t with it: the integrators' on @p y_ref, a planned trajectory's (absolute: no point added), or a regulator's. */
+    template<bool Trajectory, typename X, typename F>
+    [[nodiscard]] constexpr ColVec<NU, T> law_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_a, const ColVec<NU, T>& u_a, const F& t) {
+        if constexpr (NI > 0) {
+            return integral_at(x, y_ref, x_a, u_a, t);
+        } else if constexpr (Trajectory) {
+            return reference_law<kFilterPoint>(x, state_reference(x_a), input_reference(u_a), t);
+        } else {
+            return reference_law<true>(x, x_a, u_a, t);
+        }
+    }
+
+    /** @brief The integrators' law on @p y_ref about (@p x_a, @p u_a) and a folded target @p t, the error read on the measurement (a filter) or on the state @p x. */
+    template<typename X, typename F>
+    [[nodiscard]] constexpr ColVec<NU, T> integral_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_a, const ColVec<NU, T>& u_a, const F& t)
+        requires(NI > 0)
+    {
+        if constexpr (kEstimated) {
+            // y was measured under the input the last predict applied: take its feedthrough out.
+            return integral_law<true>(integrated_reference(y_ref), x, x_a, u_a, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied), t);
+        } else {
+            return integral_law<true>(reference_at(integrated_reference(y_ref)), x, x_a, u_a, x, ColVec<NI, T>{}, t);
         }
     }
 
@@ -1554,6 +1696,39 @@ private:
         }
     };
 
+    /** @brief No folded target: the law is about (x*, u*) alone. */
+    struct NoFoldedTarget {};
+
+    /** @brief What a folded target adds to the command at [d; y_ref] (TargetFold). */
+    struct FoldedTarget {
+        ColVec<NU, T>                  u{};     ///< N·[d; y_ref], added to u*
+        ColVec<TargetOuter::rows(), T> outer{}; ///< What of it the demand limit's outer terms ask (no entries where they ask none)
+    };
+
+    /** @brief What a folded target is per unit of, read in place: the measured disturbance d, then y_ref, about the operating point less its value there. */
+    struct TargetInput {
+        const ColVec<NMD, T>* d{};     ///< d (no entries without one)
+        const ColVec<NZT, T>* y_ref{}; ///< y_ref, the target's
+
+        /** @brief Entry @p C of [d; y_ref]. */
+        template<size_t C>
+        [[nodiscard]] constexpr T at() const {
+            if constexpr (C < NMD) {
+                return (*d)(C);
+            } else {
+                return (*y_ref)(C - NMD);
+            }
+        }
+    };
+
+    /** @brief A folded target's store @p m times [d; y_ref]. */
+    template<typename S>
+    [[nodiscard]] static constexpr ColVec<S::rows(), T> target_rows(const S& m, const TargetInput& w) {
+        ColVec<S::rows(), T> out{};
+        detail::store_rows_times<NMD + NZT>(out, m, w, damp::make_index_sequence<S::rows()>{});
+        return out;
+    }
+
     /** @brief The entries of z (@p Z, read in place) at a demand limit held as a member's outer terms, 0 at its other terms: a choice made at run time. */
     template<typename Z>
     struct OuterTerms {
@@ -1584,19 +1759,22 @@ private:
      * ::Dense) takes its outer terms at run time, and k_s and 1/k_s from where K or the limit was set
      * (detail::DemandGains), 0 for an input that does not act. No division and no read of K at an
      * index the compiler does not know.
+     *
+     * About a folded target (TargetFold) @p u_a has the target's gain on [d; y_ref] in it, and
+     * @p target_outer is what of it the outer terms ask (no entries where they ask none).
      */
-    template<bool AboutPoint, size_t NA, typename Z>
-    [[nodiscard]] constexpr ColVec<NU, T> command(const ColVec<NA, T>& u_a, const Z& z) {
+    template<bool AboutPoint, size_t NA, typename Z, size_t NO>
+    [[nodiscard]] constexpr ColVec<NU, T> command(const ColVec<NA, T>& u_a, const Z& z, const ColVec<NO, T>& target_outer) {
         ColVec<NU, T> asked{};
         ColVec<NU, T> u{};
-        command_rows<AboutPoint>(asked, u, u_a, z, damp::make_index_sequence<NU>{});
+        command_rows<AboutPoint>(asked, u, u_a, z, target_outer, damp::make_index_sequence<NU>{});
         return record(asked, u);
     }
 
     /** @brief command()'s inputs @p I. */
-    template<bool AboutPoint, size_t NA, typename Z, size_t... I>
-    constexpr void command_rows(ColVec<NU, T>& asked, ColVec<NU, T>& u, const ColVec<NA, T>& u_a, const Z& z, damp::index_sequence<I...> /*inputs*/) const {
-        (command_row<I, AboutPoint>(asked, u, u_a(I), z), ...);
+    template<bool AboutPoint, size_t NA, typename Z, size_t NO, size_t... I>
+    constexpr void command_rows(ColVec<NU, T>& asked, ColVec<NU, T>& u, const ColVec<NA, T>& u_a, const Z& z, const ColVec<NO, T>& target_outer, damp::index_sequence<I...> /*inputs*/) const {
+        (command_row<I, AboutPoint>(asked, u, u_a(I), z, target_outer), ...);
     }
 
     /** @brief The operating point a measured state reads in its deviation, none otherwise. */
@@ -1609,8 +1787,9 @@ private:
     }
 
     /** @brief command()'s input @p I, at u_a's @p u_a, u_op added where it is about the point (@p AboutPoint). */
-    template<size_t I, bool AboutPoint, typename Z>
-    constexpr void command_row(ColVec<NU, T>& asked, ColVec<NU, T>& u, T u_a_dev, const Z& z) const {
+    template<size_t I, bool AboutPoint, typename Z, size_t NO>
+    constexpr void command_row(ColVec<NU, T>& asked, ColVec<NU, T>& u, T u_a_dev, const Z& z, const ColVec<NO, T>& target_outer) const {
+        static_cast<void>(target_outer);
         T u_a = u_a_dev;
         if constexpr (kPoint && AboutPoint) {
             u_a = detail::more_column_entry<I>(u_a_dev, point_.u); // u_op + δu
@@ -1626,7 +1805,11 @@ private:
         } else {
             const T outer = detail::store_row_times<I, kOuterColumns>(K, z);
             asked(I) = u_a - (detail::store_row_times<I, kInnerColumns>(K, z) + outer);
-            const T demand = -outer * Store::kDemandGains.inv_k_s(I);
+            T asks = -outer;
+            if constexpr (NO > 0) {
+                asks += target_outer(I); // −K_outer·(z − x_t)
+            }
+            const T demand = asks * Store::kDemandGains.inv_k_s(I);
             u(I) = asked(I) + (Store::kDemandGains.k_s(I) * (Demand::lim.saturate(demand) - demand));
         }
     }
@@ -1756,57 +1939,102 @@ private:
      * @brief u = u* − K·z, z = [x − x*; ξ] (Deviation), x the law's state (@p x, its first NXL
      *        entries), x* the plant's @p x_ref, each delay state's reference @p u_ref: about the
      *        operating point (@p AboutPoint: x the law's state as it holds it, the point added to x*
-     *        and u*), or absolute (a measured state, and x* and u* absolute)
+     *        and u*), or absolute (a measured state, and x* and u* absolute); with a folded target
+     *        @p t the rest of its command adds to u*, x_ref already about y_ref
      */
-    template<bool AboutPoint, size_t NS>
-    [[nodiscard]] constexpr ColVec<NU, T> reference_law(const ColVec<NS, T>& x, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
-        return command<AboutPoint>(u_ref, Deviation<NS, AboutPoint>{&x, &x_ref, &u_ref, integrator_state(), point_state()});
+    template<bool AboutPoint, size_t NS, typename F>
+    [[nodiscard]] constexpr ColVec<NU, T> reference_law(const ColVec<NS, T>& x, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const F& t) {
+        const Deviation<NS, AboutPoint> z{&x, &x_ref, &u_ref, integrator_state(), point_state()};
+        if constexpr (damp::is_same_v<F, NoFoldedTarget>) {
+            static_cast<void>(t);
+            return command<AboutPoint>(u_ref, z, ColVec<0, T>{});
+        } else {
+            return command<AboutPoint>(ColVec<NU, T>(u_ref + t.u), z, t.outer);
+        }
     }
 
     /**
-     * @brief The law (reference_law<@p AboutPoint>), then the integrators' error from @p r and the
+     * @brief The law (reference_law<@p AboutPoint>), then the integrators' error from @p y_ref and the
      *        measurement, with the feedthrough @p fed (Ci·D·u) it carries added back
      *
      * About a point each difference of large terms is formed (detail::formed) before the next term
-     * meets it: on the measured state r comes less its value at the point, then Ci·x, absolute, is
-     * taken off it; through a filter r and the reading are both absolute, and their difference is
-     * formed before the feedthrough adds to it. Under fast-math (r + Ci·D·u) − y would otherwise
-     * round the feedthrough at r's resolution every tick: 2.4e-4 at r = 4096 in float.
+     * meets it: on the measured state y_ref comes less its value at the point, then Ci·x, absolute, is
+     * taken off it; through a filter y_ref and the reading are both absolute, and their difference is
+     * formed before the feedthrough adds to it. Under fast-math (y_ref + Ci·D·u) − y would otherwise
+     * round the feedthrough at y_ref's resolution every tick: 2.4e-4 at y_ref = 4096 in float.
      */
-    template<bool AboutPoint, size_t NS, size_t NMeas>
+    template<bool AboutPoint, size_t NS, size_t NMeas, typename F>
     [[nodiscard]] constexpr ColVec<NU, T> integral_law(
-        const ColVec<NI, T>&    r,
+        const ColVec<NI, T>&    y_ref,
         const ColVec<NS, T>&    x,
         const ColVec<NX, T>&    x_ref,
         const ColVec<NU, T>&    u_ref,
         const ColVec<NMeas, T>& meas,
-        const ColVec<NI, T>&    fed
+        const ColVec<NI, T>&    fed,
+        const F&                t
     ) {
-        const ColVec<NU, T> u = reference_law<AboutPoint>(x, x_ref, u_ref);
-        if constexpr (kPointIntegral) {
-            integral.e = ColVec<NI, T>((detail::formed(r) - (integral.Ci * meas)) + fed); // r − r_op, formed
-        } else if constexpr (kPoint) {
-            integral.e = ColVec<NI, T>(detail::formed(ColVec<NI, T>(r - (integral.Ci * meas))) + fed); // r − y, both absolute
-        } else {
-            integral.e = ColVec<NI, T>((r - (integral.Ci * meas)) + fed);
-        }
+        const ColVec<NU, T> u = reference_law<AboutPoint>(x, x_ref, u_ref, t);
+        hold_error(y_ref, meas, fed);
         return u;
     }
 
+    /** @brief The integrators' error from their references @p y_ref and the measurement, held for the next predict (integral_law). */
+    template<size_t NMeas>
+    constexpr void hold_error(const ColVec<NI, T>& y_ref, const ColVec<NMeas, T>& meas, const ColVec<NI, T>& fed)
+        requires(NI > 0)
+    {
+        if constexpr (kPointIntegral) {
+            integral.e = ColVec<NI, T>((detail::formed(y_ref) - (integral.Ci * meas)) + fed); // y_ref − y_op, formed
+        } else if constexpr (kPoint) {
+            integral.e = ColVec<NI, T>(detail::formed(ColVec<NI, T>(y_ref - (integral.Ci * meas))) + fed); // y_ref − y, both absolute
+        } else {
+            integral.e = ColVec<NI, T>((y_ref - (integral.Ci * meas)) + fed);
+        }
+    }
+
+    /** @brief What K multiplies about an anchored filter's target: its stored deviation on the law's model, then ξ (the filter holds d̂ there). */
+    template<typename X>
+    struct AnchoredDeviation {
+        const X*             x{};  ///< The filter's state, at_command()
+        const ColVec<NI, T>* xi{}; ///< ξ
+
+        /** @brief Entry @p C of [x; ξ]. */
+        template<size_t C>
+        [[nodiscard]] constexpr T at() const {
+            if constexpr (C < NXL) {
+                return (*x)(C);
+            } else {
+                return (*xi)(C - NXL);
+            }
+        }
+    };
+
     /**
-     * @brief The estimator anchored on the target for @p r about (x*, u*), then u = u_a − K·(the
-     *        deviation the command meets), read in the estimator
+     * @brief u = u_a − K·(the deviation the command meets), read in the estimator, which its caller
+     *        has anchored on the target for @p y_ref; with integrators ξ beside it and their error held
      *
-     * About a point the anchor is the target's move from it with r − r_op, which the estimator
+     * About a point the anchor is the target's move from it with y_ref − y_op, which the estimator
      * holds as it is (SteadyStateTarget::anchor): K multiplies the deviation from the target
      * itself, not from a target rounded at x_op's resolution. u_a is read absolute, u_op added, so
      * it is the command at the target.
+     *
+     * Beside integrators the target is under d̂ on their outputs too, so a move of d̂ is no error to
+     * them: the deviation from it and ξ are the plain LQI's, and the filter's error drives them
+     * without hearing back. The filter's poles and the LQI's are the loop's, as without the other.
      */
-    [[nodiscard]] constexpr ColVec<NU, T> anchored_law(const ColVec<NZ, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
+    [[nodiscard]] constexpr ColVec<NU, T> anchored_law(const ColVec<NZ, T>& y_ref)
         requires(ND > 0)
     {
-        target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref);
-        return command<false>(estimator.anchor_input(), estimator.at_command());
+        if constexpr (NI > 0) {
+            const ColVec<NI, T> fed(integral.Ci_u * applied_.applied); // the input y was read under: before the command replaces it
+            const auto&         x = estimator.at_command();
+            const ColVec<NU, T> u = command<false>(estimator.anchor_input(), AnchoredDeviation<damp::remove_cvref_t<decltype(x)>>{&x, &integral.xi}, ColVec<0, T>{});
+            hold_error(integrated_reference(y_ref), integral.y, fed);
+            return u;
+        } else {
+            static_cast<void>(y_ref);
+            return command<false>(estimator.anchor_input(), estimator.at_command(), ColVec<0, T>{});
+        }
     }
 
     /**
@@ -1946,7 +2174,7 @@ private:
      * after a set_gains(K) of such a K. With every input held, then, p + c is 0 entry by entry and
      * ξ does not move, exactly, as with one input and one integrator. Written as h·e + (∂u/∂ξ)⁺·c, the same in exact arithmetic, a held tick
      * moved ξ by (I − (∂u/∂ξ)⁺·∂u/∂ξ)·h·e rounded: about cond(∂u/∂ξ)·ε·|h·e|, the same every tick
-     * while r stays out of reach, a drift of 0.014 over 20000 ticks at cond 1000 in float with both
+     * while y_ref stays out of reach, a drift of 0.014 over 20000 ticks at cond 1000 in float with both
      * inputs on their limits. The price is on the free tick: its step is (∂u/∂ξ)⁺·∂u/∂ξ·h·e + N·h·e,
      * h·e to rounding (cond(∂u/∂ξ)·ε of it), no longer exactly; at rest, e = 0, it is 0 exactly.
      *

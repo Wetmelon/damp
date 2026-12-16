@@ -45,11 +45,152 @@
  */
 
 
+#include "damp/backend.hpp"
+#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
+#include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"                  // damp::sqrt, damp::abs, damp::sgn
 
 namespace damp {
+
+namespace design {
+
+/**
+ * @struct ExactDifferentiatorSpec
+ * @brief Sets an exact differentiator from a bound on its signal's second derivative.
+ *
+ * design::exact_differentiator takes it, and RobustExactDifferentiator's gains and set_gains read and
+ * write it.
+ */
+template<typename T = double>
+struct ExactDifferentiatorSpec {
+    T                        second_derivative{};          ///< L, the bound on |f̈|, > 0: an acceleration for a position signal
+    damp::type_identity_t<T> lambda0{static_cast<T>(1.5)}; ///< λ₀, the gain on |e|^½, > 0; left out, 1.5
+    damp::type_identity_t<T> lambda1{static_cast<T>(1.1)}; ///< λ₁, the gain on sign(e), > 0; left out, 1.1
+
+    /** @brief The same spec in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr ExactDifferentiatorSpec<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/** @brief An exact differentiator's design: its spec, its period, and whether and why it failed. RobustExactDifferentiator runs it. */
+template<typename T = double>
+struct [[nodiscard]] ExactDifferentiatorResult {
+    ExactDifferentiatorSpec<T> gains{};                                 ///< L, λ₀ and λ₁
+    T                          Ts{};                                    ///< [s] The sample time
+    bool                       success{false};                          ///< status == DesignStatus::ok
+    DesignStatus               status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same design in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr ExactDifferentiatorResult<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+} // namespace design
+
+namespace detail {
+
+/** @brief A RobustExactDifferentiator's gains and their products: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+template<typename T, bool Checked = false>
+struct DifferentiatorSet {
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+
+    design::ExactDifferentiatorSpec<T> gains{};      ///< L, λ₀ and λ₁
+    T                                  value_gain{}; ///< λ₀·√L·Ts, on |e|^½·sign(e) in z0's step
+    T                                  rate_step{};  ///< λ₁·L·Ts, z1's step against sign(e)
+    T                                  Ts{};         ///< [s] The sample time
+};
+
+/** @brief The gain set of @p spec at the period @p Ts, or nullopt for an L, a λ or a Ts that is not finite and positive, or a product of them that is not in this scalar. */
+template<bool Checked = false, typename T>
+[[nodiscard]] constexpr damp::optional<DifferentiatorSet<T, Checked>> differentiator_set(const design::ExactDifferentiatorSpec<T>& spec, T Ts) {
+    if (!damp::finite_positive(spec.second_derivative) || !damp::finite_positive(spec.lambda0) || !damp::finite_positive(spec.lambda1) || !damp::finite_positive(Ts)) {
+        return damp::nullopt;
+    }
+    const T value_gain = spec.lambda0 * damp::sqrt(spec.second_derivative) * Ts;
+    const T rate_step = spec.lambda1 * spec.second_derivative * Ts;
+    if (!damp::finite_positive(value_gain) || !damp::finite_positive(rate_step)) {
+        return damp::nullopt;
+    }
+    return DifferentiatorSet<T, Checked>{.gains = spec, .value_gain = value_gain, .rate_step = rate_step, .Ts = Ts};
+}
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The differentiator's checks under the designs' own detail: design::exact_differentiator refuses a spec as the runtime's set_gains does. */
+namespace detail {
+
+using ::damp::detail::differentiator_set;
+
+/** @brief The options design::exact_differentiator takes: none. */
+using exact_differentiator_options = option_set<>;
+
+} // namespace detail
+
+/**
+ * @brief Designs an exact differentiator, which gives a signal's derivative without differencing its
+ *        noise.
+ *
+ * Levant's robust exact differentiator, a sliding-mode observer of a signal and its derivative. Give it
+ * a bound L on the signal's second derivative: too small and the estimate lags a fast signal, too
+ * large and it rings at the sample rate. The result runs on RobustExactDifferentiator, `Law<kRes, T>`
+ * or `RobustExactDifferentiator red{res.as<float>()}`.
+ *
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kRate = design::exact_differentiator({.second_derivative = 500.0}, kTs);
+ * static constinit Law<kRate, float> rate;
+ * // each tick: const float omega = rate.step(theta);
+ * @endcode
+ *
+ * @param spec The bound on the second derivative, and the gains λ₀ and λ₁.
+ * @param Ts The sample time [s], finite and positive.
+ * @param opts None: an option does not compile.
+ * @return The design, an @ref ExactDifferentiatorResult with the spec and Ts.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: an L or a gain that is not finite and positive, or one whose step over Ts is 0 or not finite in T.
+ *
+ * @par Algorithm
+ * Levant's first-order differentiator by explicit Euler at Ts:
+ * @f[
+ *   \dot z_0 = -\lambda_0 L^{1/2} |z_0 - f|^{1/2} \operatorname{sign}(z_0 - f) + z_1,\qquad
+ *   \dot z_1 = -\lambda_1 L \operatorname{sign}(z_0 - f).
+ * @f]
+ *
+ * @see "Robust exact differentiation via sliding mode technique" (Levant, 1998), Automatica 34(3),
+ *      https://doi.org/10.1016/S0005-1098(98)00209-2
+ */
+template<typename T, typename... Opts>
+    requires damp::floating_point<T>
+[[nodiscard]] constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferentiatorSpec<T>& spec, T Ts, const Opts&... opts) {
+    detail::exact_differentiator_options::check<Opts...>();
+    (static_cast<void>(opts), ...);
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<ExactDifferentiatorResult<T>>(DesignStatus::invalid_sample_time);
+    }
+    if (!detail::differentiator_set(spec, Ts)) {
+        return detail::refused<ExactDifferentiatorResult<T>>(DesignStatus::invalid_parameter);
+    }
+    ExactDifferentiatorResult<T> out{.gains = spec, .Ts = Ts};
+    return detail::set_status(out, DesignStatus::ok);
+}
+
+} // namespace design
 
 /**
  * @ingroup filters
@@ -61,22 +202,74 @@ namespace damp {
  * sample: one that is not finite, or any on a differentiator that is not valid(), is refused and
  * both estimates hold.
  *
- * @tparam T Scalar type (float or double)
+ * Built from design::exact_differentiator; gains() and set_gains(spec) read and retune it.
+ *
+ * @tparam T     Scalar type (float or double)
+ * @tparam Gains Where the gains live: void, the default, for members, or the constants of a
+ *               `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
  */
-template<typename T = float>
+template<typename T = float, typename Gains = void>
 class RobustExactDifferentiator {
+    using Store = detail::gain_store_t<Gains, detail::DifferentiatorSet<T>>; ///< The gains' storage
+    static constexpr bool kHeld = !Store::constant;                          ///< They are members: set_gains changes them
+
 public:
+    /** @brief A differentiator with no design to run: not valid() until it is assigned one. */
     constexpr RobustExactDifferentiator() = default;
 
+    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr RobustExactDifferentiator(const design::ExactDifferentiatorResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : RobustExactDifferentiator(result.template as<T>()) {}
+
+    /** @brief From its design. A failed one does not compile when constant-evaluated. */
+    constexpr RobustExactDifferentiator(const design::ExactDifferentiatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(design.success, design.status)) {
+        if constexpr (kHeld) {
+            const auto set = detail::differentiator_set<Store::Set::checked>(design.gains, design.Ts);
+            valid_ = detail::design_runs(design.success, design.status, set.has_value()); // not one whose bound or period is 0 in this scalar
+            if (set) {
+                k_.set = *set;
+            }
+        }
+    }
+
+    /** @brief L, λ₀ and λ₁ in force. */
+    [[nodiscard]] constexpr design::ExactDifferentiatorSpec<T> gains() const { return k_->gains; }
+
+    /** @brief [s] The period the design was made for. */
+    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
+
     /**
-     * @brief Configure for second-derivative bound @p L at sample time @p dt.
-     * @param L       Bound on |f̈| (for a position signal, the acceleration bound). Must be > 0.
-     * @param dt      Sample time [s]. Must be > 0.
-     * @param lambda0 First gain (default 1.5). Must be > 0.
-     * @param lambda1 Second gain (default 1.1). Must be > 0.
+     * @brief Retune the differentiator, both estimates kept
+     * @return false, nothing changed, on a differentiator that is not valid() or for a spec
+     *         design::exact_differentiator would refuse
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    constexpr RobustExactDifferentiator(T L, T dt, T lambda0 = static_cast<T>(1.5), T lambda1 = static_cast<T>(1.1))
-        : L_(L), sqrt_L_(damp::sqrt(L)), dt_(dt), lambda0_(lambda0), lambda1_(lambda1), valid_(damp::finite_positive(L) && damp::finite_positive(dt) && damp::finite_positive(lambda0) && damp::finite_positive(lambda1)) {}
+    [[nodiscard]] constexpr bool set_gains(const design::ExactDifferentiatorSpec<T>& spec)
+        requires kHeld
+    {
+        const auto set = detail::differentiator_set<Store::Set::checked>(spec, k_->Ts);
+        if (!valid_ || !set) {
+            return false;
+        }
+        k_.set = *set;
+        return true;
+    }
+
+    /**
+     * @brief Install another design, in any scalar: L, λ₀ and λ₁
+     *
+     * Both estimates stay. It starts a runtime that is not valid(), as one built from the design.
+     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::ExactDifferentiatorResult<U>& result) {
+        return detail::install_redesign(*this, result.template as<T>());
+    }
 
     /**
      * @brief Feed one sample; advance the differentiator one step. A sample that is not finite, or
@@ -94,10 +287,8 @@ public:
         detail::correct_estimate(z0_, [this, f](T& z0) { // the error and the step read one stored z0
             const T e = z0 - f;
             const T sign_e = static_cast<T>(damp::sgn(e));
-            const T z0_dot = (-lambda0_ * sqrt_L_ * damp::sqrt(damp::abs(e)) * sign_e) + z1_;
-            const T z1_dot = -lambda1_ * L_ * sign_e;
-            z0 += dt_ * z0_dot;
-            z1_ += dt_ * z1_dot;
+            z0 += (k_->Ts * z1_) - (k_->value_gain * damp::sqrt(damp::abs(e)) * sign_e);
+            z1_ -= k_->rate_step * sign_e;
         });
         return z1_;
     }
@@ -121,15 +312,29 @@ public:
     }
 
 private:
-    T            L_{T{1}};
-    T            sqrt_L_{T{1}};
-    T            dt_{T{1}};
-    T            lambda0_{static_cast<T>(1.5)};
-    T            lambda1_{static_cast<T>(1.1)};
-    T            z0_{T{0}};
-    T            z1_{T{0}};
-    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
-    bool         valid_{false};
+    [[no_unique_address]] Store                                 k_{};                           ///< L, λ₀, λ₁, the period and their products: members, or no storage on a `constexpr` design's Law<kRes, T>
+    T                                                           z0_{T{0}};                      ///< The signal's estimate
+    T                                                           z1_{T{0}};                      ///< Its derivative's
+    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
+
+/** @brief Deduce the runtime from its design, keeping the result's scalar. */
+template<typename T>
+RobustExactDifferentiator(const design::ExactDifferentiatorResult<T>&) -> RobustExactDifferentiator<T>;
+
+namespace detail {
+
+/** @brief design::exact_differentiator's deploys as RobustExactDifferentiator; ::Tunable's set_gains retunes it, its estimates kept. */
+template<typename U>
+struct law_family<design::ExactDifferentiatorResult<U>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = RobustExactDifferentiator<T, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() { return differentiator_set<true>(Res.gains.template as<T>(), static_cast<T>(Res.Ts)); }
+};
+
+} // namespace detail
 
 } // namespace damp

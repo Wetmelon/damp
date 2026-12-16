@@ -33,11 +33,13 @@
 #include <cstddef>
 #include <type_traits>
 
+#include "chain_law.hpp"
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/action_governor.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/composition.hpp"
+#include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/lqg.hpp"
@@ -203,6 +205,8 @@ inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .lambda 
 inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
+inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                              // a composite (#430) of two PIDs
+inline constexpr auto kChainNested = test::chain(kLeadLag, test::chain(detail::NoPart{}, kPiSlewed, 2.0), 0.5); // and of one within another, its outer part left out
 
 /** @brief A law whose gains set_gains changes at run time: it takes back the gains it reports. */
 template<typename L>
@@ -241,6 +245,9 @@ static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> &&
 static_assert(ram_ordered<kSmith> && retunes_as_its_runtime<kSmith> && !Retunable<Law<kSmith, float>::Tunable>);
 static_assert(Retunable<primary_t<Law<kSmith, float>::Tunable>> && Retunable<primary_t<Law<kSmith, float>::Dense>>);
 static_assert(!Retunable<primary_t<Law<kSmith, float>>>); // the primary's gains are the type's too
+
+static_assert(ram_ordered<kChain> && all_on_contract<kChain>); // a composite is a law as any
+static_assert(ram_ordered<kChainNested> && all_on_contract<kChainNested> && HoldsMoveLimit<Law<kChainNested, float>::Tunable, float>);
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
 // and a PID's Law no gain its design leaves out (T_f = 0, b and c at 1 or 0, T_t = 0).
@@ -377,8 +384,8 @@ static_assert(damp::constructible_from<FixedGainObserver<2, 1, 1, float>, design
 static_assert(StateEstimator<ESO<2, float>, 3, 1, 1, float> && ReportsValidity<ESO<2, float>> && damp::constructible_from<ESO<2, float>, design::ESOResult<2, float>>);
 static_assert(ReportsValidity<DOB<float>> && ReportsUpdateStatus<DOB<float>> && damp::constructible_from<DOB<float>, design::DOBResult<float>>);
 static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
-static_assert(damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDobResult<1, 2, 1, 2, float>>);
-static_assert(ReportsValidity<RLS<2, float>> && ReportsUpdateStatus<RLS<2, float>> && damp::constructible_from<RLS<2, float>, design::RlsResult<2, float>>);
+static_assert(damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDOBResult<1, 2, 1, 2, float>>);
+static_assert(ReportsValidity<RLS<2, float>> && ReportsUpdateStatus<RLS<2, float>> && damp::constructible_from<RLS<2, float>, design::RLSResult<2, float>>);
 static_assert(ReportsValidity<EncoderTracker<float>> && ReportsUpdateStatus<EncoderTracker<float>> && damp::constructible_from<EncoderTracker<float>, design::EncoderTrackerResult<float>>);
 static_assert(ReportsValidity<StateVariableFilter<2, float>> && ReportsUpdateStatus<StateVariableFilter<2, float>>);
 static_assert(damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
@@ -412,14 +419,14 @@ static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&,
 static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
 static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredSignal<float>, 2>&, ColVec<2, float>>);
 static_assert(StepsTo<SinglePhasePLL<float>, float, float> && StepsTo<SinglePhasePLL<float>, float, float, float>);
-static_assert(StepsTo<ThreePhasePLL<float>, float, ColVec<3, float>> && StepsTo<DsogiPll<float>, float, AlphaBeta<float>>);
-static_assert(StepsTo<SogiFll<float>, float, float>);
+static_assert(StepsTo<ThreePhasePLL<float>, float, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, float, AlphaBeta<float>>);
+static_assert(StepsTo<SOGIFLL<float>, float, float>);
 static_assert(StepsTo<ClassicalDOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
 static_assert(StepsTo<RobustExactDifferentiator<float>, float, float>);       // ḟ, by value
 
 // What a tick that is all step did with its sample: the PLLs, the SOGI-FLL and the differentiator.
-static_assert(ReportsUpdateStatus<SinglePhasePLL<float>> && ReportsUpdateStatus<ThreePhasePLL<float>> && ReportsUpdateStatus<DsogiPll<float>>);
-static_assert(ReportsUpdateStatus<SogiFll<float>> && ReportsUpdateStatus<RobustExactDifferentiator<float>>);
+static_assert(ReportsUpdateStatus<SinglePhasePLL<float>> && ReportsUpdateStatus<ThreePhasePLL<float>> && ReportsUpdateStatus<DSOGIPLL<float>>);
+static_assert(ReportsUpdateStatus<SOGIFLL<float>> && ReportsUpdateStatus<RobustExactDifferentiator<float>>);
 
 // The INS aiding helpers are the ESKF's measurement updates: they return nothing, the filter's
 // last_status() says whether the reading was taken.
@@ -444,7 +451,7 @@ static_assert(ReportsValidity<ComplementaryFilter<float>> && ReportsUpdateStatus
 static_assert(ReportsValidity<ComplementaryFilter<float, float>> && ReportsUpdateStatus<ComplementaryFilter<float, float>>);
 static_assert(ReportsValidity<MadgwickFilter<float>> && ReportsUpdateStatus<MadgwickFilter<float>>);
 static_assert(ReportsValidity<MahonyFilter<float>> && ReportsUpdateStatus<MahonyFilter<float>>);
-static_assert(damp::constructible_from<ComplementaryFilter<float>, design::ComplementaryResult<double>> && damp::constructible_from<ComplementaryFilter<float, float>, design::ComplementaryResult<double>>);
+static_assert(damp::constructible_from<ComplementaryFilter<float>, design::ComplementaryResult<double>> && damp::constructible_from<ComplementaryFilter<float, float>, design::ComplementaryResult<double, design::ScalarEstimate>>);
 static_assert(damp::constructible_from<MadgwickFilter<float>, design::MadgwickResult<double>> && damp::constructible_from<MahonyFilter<float>, design::MahonyResult<double>>);
 static_assert(!damp::constructible_from<ComplementaryFilter<float>, float> && !damp::constructible_from<ComplementaryFilter<float, float>, float>);
 static_assert(!damp::constructible_from<MadgwickFilter<float>, float> && !damp::constructible_from<MahonyFilter<float>, float, float>);
@@ -456,8 +463,8 @@ static_assert(ReportsValidity<ESO<2, float>> && ReportsUpdateStatus<ESO<2, float
 // Every estimator design carries success, its status and as<U>().
 static_assert(CarriesStatus<design::KalmanResult<2, 1, 1, double>> && CarriesStatus<design::MHEResult<1, 1, 1, 4, double>> && CarriesStatus<design::ESOResult<2, double>>);
 static_assert(CarriesStatus<design::ESKFResult<6, 3, double>> && CarriesStatus<design::ESKFResult<kInsErrorDim, kInsMeasDim, double>>);
-static_assert(CarriesStatus<design::DOBResult<double>> && CarriesStatus<design::ClassicalDobResult<1, 2, 1, 2, double>>);
-static_assert(CarriesStatus<design::RlsResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
+static_assert(CarriesStatus<design::DOBResult<double>> && CarriesStatus<design::ClassicalDOBResult<1, 2, 1, 2, double>>);
+static_assert(CarriesStatus<design::RLSResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
 static_assert(CarriesStatus<design::ChirpResult<double>> && CarriesStatus<design::ImpulseResult<double>> && CarriesStatus<design::MultiSineResult<3, double>>);
 static_assert(CarriesStatus<design::PRBSResult<double>> && CarriesStatus<design::RampResult<double>> && CarriesStatus<design::StepResult<double>>);
 static_assert(CarriesStatus<design::StepTrainResult<double>> && CarriesStatus<design::SteppedSineResult<3, double>>);
@@ -616,16 +623,21 @@ TEST_SUITE("Runtime contract") {
             CHECK(status == UpdateStatus::refused);
         }
 
-        // MHE reports its QP's status, Refused when there was no design to solve on (#184).
+        // MHE reports its update as every estimator does, and its QP's status beside it, Refused when there was no design to solve on (#184).
+        static_assert(damp::is_same_v<decltype(MHE<1, 1, 1, 4, float>{}.last_status()), UpdateStatus>);
         MHE<1, 1, 1, 4, float> mhe{};
         REQUIRE_FALSE(mhe.valid());
-        REQUIRE(mhe.last_status() == design::QPStatus::Success);
+        REQUIRE(mhe.last_status() == UpdateStatus::ok);
+        CHECK(mhe.last_qp_status() == design::QPStatus::Success);
         mhe.update(ColVec<1, float>{1.0F});
-        CHECK(mhe.last_status() == design::QPStatus::Refused);
+        CHECK(mhe.last_status() == UpdateStatus::refused);
+        CHECK(mhe.last_qp_status() == design::QPStatus::Refused);
         mhe.reset();
-        CHECK(mhe.last_status() == design::QPStatus::Success);
+        CHECK(mhe.last_status() == UpdateStatus::ok);
+        CHECK(mhe.last_qp_status() == design::QPStatus::Success);
         (void)mhe.step(ColVec<1, float>{1.0F}, ColVec<1, float>{0.0F});
-        CHECK(mhe.last_status() == design::QPStatus::Refused);
+        CHECK(mhe.last_status() == UpdateStatus::refused);
+        CHECK(mhe.last_qp_status() == design::QPStatus::Refused);
     }
 
     TEST_CASE_TEMPLATE("ClassicalDOB, StateVariableFilter and DOB refuse a reading that is not finite, and say so", T, float, double) {
@@ -641,6 +653,8 @@ TEST_SUITE("Runtime contract") {
         }
         CHECK(cdob.last_status() == UpdateStatus::ok);
         for (const T bad : {nan, inf}) {
+            (void)cdob.step(T{1}, static_cast<T>(0.5)); // a good one first, so the refusal must write the status
+            REQUIRE(cdob.last_status() == UpdateStatus::ok);
             const T d_hat = cdob.disturbance();
             CHECK(static_cast<double>(cdob.step(bad, static_cast<T>(0.5))) == doctest::Approx(static_cast<double>(static_cast<T>(0.5) - d_hat)).epsilon(4.0 * static_cast<double>(eps<T>())));
             CHECK(cdob.last_status() == UpdateStatus::refused);
@@ -656,13 +670,15 @@ TEST_SUITE("Runtime contract") {
         CHECK(inert.last_status() == UpdateStatus::refused);
 
         // StateVariableFilter: a sample with a NaN in any channel is refused whole, every channel held.
-        StateVariableFilter<2, T> svf{design::state_variable_filter(2.0 * kPi * 20.0, 1e-3)};
+        StateVariableFilter<2, T> svf{design::state_variable_filter({.corner = 20.0}, 1e-3)};
         for (int k = 0; k < 10; ++k) {
             svf.step(ColVec<2, T>{static_cast<T>(k), static_cast<T>(2 * k)});
         }
         CHECK(svf.last_status() == UpdateStatus::ok);
-        const FilteredSignal<T> first = svf[0];
         for (const T bad : {nan, inf}) {
+            svf.step(ColVec<2, T>{T{3}, T{5}}); // a good one first, so the refusal must write the status
+            REQUIRE(svf.last_status() == UpdateStatus::ok);
+            const FilteredSignal<T> first = svf[0];
             svf.step(ColVec<2, T>{T{1}, bad});
             CHECK(svf.last_status() == UpdateStatus::refused);
             CHECK(svf[0].x == first.x);
@@ -723,6 +739,10 @@ TEST_SUITE("Runtime contract") {
         const double adrc = worst_of_three<kAdrc, T>(by_r_y, n);
         const double esc = worst_of_three<kEsc, T>(seeking, n);
         const double smith = worst_of_three<kSmith, T>(by_r_y, n);
+        const double chain = worst_of_three<kChain, T>(by_r_y, n);
+        const double chain_nested = worst_of_three<kChainNested, T>(by_r_y, n);
+        CHECK(chain <= tol);
+        CHECK(chain_nested <= tol);
         CHECK(pid <= tol);
         CHECK(pid_raw <= tol);
         CHECK(ipd <= tol);
@@ -1323,6 +1343,7 @@ constinit Law<kLqgiSpring, float>::Dense    idle_lqgi;
 constinit Law<kMpcDistSpring, float>::Dense idle_mpc;
 constinit CascadePI                         idle_cascade;
 constinit Law<kSmith, float>::Dense         idle_smith;
+constinit Law<kChainNested, float>::Dense   idle_chain;
 
 /** @brief Whether a SISO law default-constructed, @p L, is not valid() and commands 0. */
 template<typename L, typename T>
@@ -1355,6 +1376,8 @@ TEST_SUITE("Runtime contract") {
         CHECK_FALSE(idle_mpc.valid());
         CHECK_FALSE(idle_cascade.valid());
         CHECK_FALSE(idle_smith.valid());
+        CHECK_FALSE(idle_chain.valid());
+        CHECK(idle_chain.step(1.0F, 0.0F) == 0.0F);
     }
 
     TEST_CASE_TEMPLATE("a law default-constructed has no design: not valid(), and its tick commands 0", T, float, double) {
@@ -1401,7 +1424,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(lqgi.step(T{1}, T{1}) == T{0});
         CHECK(lqg_dist.step(T{1}, T{1}) == T{0});
         CHECK(mpc.step(T{1}, T{1}) == T{0});
-        CHECK(mpc.last_status() == design::QPStatus::Refused);
+        CHECK(mpc.last_qp_status() == design::QPStatus::Refused);
         CHECK_FALSE(typename Law<kKalmanSpring, T>::Dense{}.valid());
         CHECK_FALSE(typename Law<kPlacedSpring, T>::Dense{}.valid());
         CHECK_FALSE(typename Law<kEsoChain, T>::Dense{}.valid());

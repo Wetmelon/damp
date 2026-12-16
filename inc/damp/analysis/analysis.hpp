@@ -22,7 +22,8 @@
  * - frequency.hpp — Bode, Nyquist, Nichols, sigma, margins, loop metrics, impedance
  * - norms.hpp — dcgain, H2 / H∞
  * - poles.hpp — poles, damping, pzmap, rlocus
- * - time_response.hpp — step / impulse / lsim / stepinfo
+ * - run_metrics.hpp — step_info, response_info, error_info and command_info on a simulation's run
+ * - time_response.hpp — step / impulse / lsim / step_info / response_info
  *
  * Controllability / observability rank tests live in damp/design/stability.hpp
  * (embeddable). FRF helpers omit contour poles honestly (@ref eval_frf
@@ -34,5 +35,6 @@
 #include "damp/analysis/linspace.hpp"      // IWYU pragma: export
 #include "damp/analysis/norms.hpp"         // IWYU pragma: export
 #include "damp/analysis/poles.hpp"         // IWYU pragma: export
+#include "damp/analysis/run_metrics.hpp"   // IWYU pragma: export
 #include "damp/analysis/sensitivity.hpp"   // IWYU pragma: export
 #include "damp/analysis/time_response.hpp" // IWYU pragma: export

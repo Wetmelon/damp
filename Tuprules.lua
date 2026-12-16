@@ -99,6 +99,17 @@ CLANG_TEST_CXXFLAGS = "-fconstexpr-steps=100000000"
 -- with tools/clang_budget_check.sh, as it does the sketches.
 DEFAULT_BUDGET_TESTS = {"test_linearize_design.cpp"}
 
+-- x86-64-v3 (tests/Tupfile.lua's test_v3, release-checks/lto/): g++'s flags and clang's, on an x86-64
+-- host only. MinGW g++ stores 32-byte AVX values with aligned moves on a stack Windows aligns to 16
+-- bytes (GCC PR 54412), which faults when ASLR misaligns it: the assembler makes them unaligned moves
+-- there (clang's integrated assembler has no such flag and needs none).
+HOST_X86 = tup.getconfig("TUP_ARCH") == "x86_64"
+CLANG_V3_FLAGS = "-march=x86-64-v3"
+V3_FLAGS = CLANG_V3_FLAGS
+if on_windows and not string.find(CXX, "clang", 1, true) then
+    V3_FLAGS = V3_FLAGS .. " -Wa,-muse-unaligned-vector-move"
+end
+
 LDFLAGS = "-O3 -mtune=native -ffunction-sections -fdata-sections -Wl,--gc-sections"
 -- example_drive_governor --live needs Winsock (and joy optional); unused on other exes
 if on_windows then

@@ -8,14 +8,19 @@
 /**
  * @file eigen.hpp
  * @brief Eigenvalues of a real square matrix and its real Schur form: compute_eigenvalues(), by
- *        balancing, Hessenberg reduction and the Francis double-shift QR iteration.
+ *        balancing, Hessenberg reduction and the Francis double-shift QR iteration. Of a symmetric
+ *        (Hermitian) one, real and with orthonormal vectors: symmetric_eigen(), by Jacobi rotations.
  */
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/core.hpp"
+#include "damp/matrix/decomposition.hpp" // full_qr, is_finite_entry, prescale_exponent
+#include "damp/matrix/matrix_traits.hpp"
+#include "damp/matrix/solve.hpp" // lu_solve
 
 namespace damp {
 namespace mat {
@@ -44,29 +49,15 @@ struct [[nodiscard]] EigenResult {
 
     /** @brief True when every eigenvalue deflated, from finite input. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same eigenvalues and Schur vectors in the scalar @p U. */
+    template<typename U>
+    [[nodiscard]] constexpr EigenResult<N, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 namespace detail {
-
-/**
- * @brief Multiply @p x by 2^@p exp.
- *
- * Balancing scales are exact powers of two (LAPACK xGEBAL). Repeated doubling
- * keeps the factor exact inside the exponent range of @c T.
- */
-template<typename T>
-[[nodiscard]] constexpr T scale_by_pow2(T x, int exp) {
-    if (exp > 0) {
-        for (int k = 0; k < exp; ++k) {
-            x *= T{2};
-        }
-    } else if (exp < 0) {
-        for (int k = 0; k < -exp; ++k) {
-            x *= static_cast<T>(0.5);
-        }
-    }
-    return x;
-}
 
 /**
  * @brief One Parlett–Reinsch radix step on a row/column pair.
@@ -1041,17 +1032,11 @@ template<typename T, size_t N>
         return true;
     } else {
         const int sigma = schur_prescale_exponent(H, lo, hi);
-        for (size_t i = lo; sigma != 0 && i <= hi; ++i) {
-            for (size_t j = lo; j <= hi; ++j) {
-                H(i, j) = scale_by_pow2(H(i, j), -sigma);
-            }
-        }
+        scale_entries(H, -sigma, lo, hi + 1);
         hessenberg_reduce(H, Z);
         const bool ok = francis_qr(H, Z, wr, wi, lo, hi);
+        scale_entries(H, sigma, lo, hi + 1);
         for (size_t i = lo; sigma != 0 && i <= hi; ++i) {
-            for (size_t j = lo; j <= hi; ++j) {
-                H(i, j) = scale_by_pow2(H(i, j), sigma);
-            }
             wr[i] = scale_by_pow2(wr[i], sigma);
             wi[i] = scale_by_pow2(wi[i], sigma);
         }
@@ -1114,6 +1099,254 @@ template<size_t N, typename T>
         out.converged = out.converged && damp::isfinite(out.wr[i]) && damp::isfinite(out.wi[i]);
     }
     return out;
+}
+
+/**
+ * @brief Swap two adjacent diagonal blocks of a real Schur form.
+ *
+ * Exchanges the P×P block A immediately above-left of the Q×Q block C at diagonal
+ * offset @p j (so C's eigenvalues end up first), via an orthogonal similarity that
+ * is accumulated into the Schur vectors @p Z. The C-invariant subspace within the
+ * window is @f$ \mathrm{span}\bigl(\bigl[\begin{smallmatrix} X \\ I \end{smallmatrix}\bigr]\bigr) @f$,
+ * where X solves the Sylvester equation A·X − X·C = −B (B the P×Q coupling block);
+ * orthonormalizing it by QR and using it as the leading columns performs the swap.
+ * The Sylvester system is tiny (≤ 4×4 via a Kronecker expansion). P,Q ∈ {1,2}.
+ *
+ * Two 1×1 blocks swap by the Givens rotation whose first column is [b, c − a], which is
+ * unconditionally stable; its norm is damp::hypot, so the swap works at any scale. A swap involving a 2×2 block is computed on a copy of the S×S
+ * window and kept only if it passes Bai and Demmel's two stability tests: the block that
+ * must vanish, rows Q… by columns …Q of GᵀWG, is at most τ (weak), and so is the window
+ * rebuilt from the swapped form with that block zeroed, ‖W − G·W′·Gᵀ‖ (strong), entrywise.
+ * τ = max(10·S·ε·max|W|, smallest normal): forming G·W′·Gᵀ to check it costs about
+ * 2S·ε·max|W| by itself, so a 10·ε threshold would refuse sound swaps on its own rounding.
+ * Nearly equal eigenvalues with a large coupling make X huge and the swap inaccurate; it is
+ * then refused and the form is left as it was. An accepted swap stores the vanished block
+ * as zero and re-standardizes its 2×2 blocks (standardize_schur_block).
+ *
+ * @return false if the Sylvester solve is singular (the blocks share an eigenvalue) or the
+ *         swap fails a stability test; @p Tm and @p Z are then unchanged.
+ * @see Golub & Van Loan §7.6.2
+ * @see "On swapping diagonal blocks in real Schur form" (Bai & Demmel, 1993), §3 (stability tests)
+ */
+template<size_t P, size_t Q, size_t M, typename T>
+constexpr bool swap_schur_blocks(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, size_t j) {
+    constexpr size_t S = P + Q;
+    constexpr size_t PQ = P * Q;
+    if constexpr (S > M) {
+        return false; //! the pair does not fit in M; reorder_schur's run-time dispatch never asks
+    } else if constexpr (P == 1 && Q == 1) {
+        //! [[a, b], [0, c]] → [[c, b], [0, a]] by the rotation with first column ∝ [b, c − a].
+        const T a = Tm(j, j);
+        const T b = Tm(j, j + 1);
+        const T c = Tm(j + 1, j + 1);
+        if (a == c) {
+            return false; //! equal eigenvalues: nothing to order
+        }
+        const T x0 = b;
+        const T x1 = c - a;
+        const T r = damp::hypot(x0, x1);
+        if (!(r > T{0}) || !damp::isfinite(r)) {
+            return false;
+        }
+        const T cs = x0 / r;
+        const T sn = x1 / r;
+        for (size_t k = j; k < M; ++k) {
+            const T r0 = Tm(j, k);
+            const T r1 = Tm(j + 1, k);
+            Tm(j, k) = (cs * r0) + (sn * r1);
+            Tm(j + 1, k) = (cs * r1) - (sn * r0);
+        }
+        for (size_t k = 0; k <= j + 1; ++k) {
+            const T c0 = Tm(k, j);
+            const T c1 = Tm(k, j + 1);
+            Tm(k, j) = (cs * c0) + (sn * c1);
+            Tm(k, j + 1) = (cs * c1) - (sn * c0);
+        }
+        for (size_t k = 0; k < M; ++k) {
+            const T z0 = Z(k, j);
+            const T z1 = Z(k, j + 1);
+            Z(k, j) = (cs * z0) + (sn * z1);
+            Z(k, j + 1) = (cs * z1) - (sn * z0);
+        }
+        Tm(j, j) = c;
+        Tm(j + 1, j + 1) = a;
+        Tm(j + 1, j) = T{0};
+        return true;
+    } else {
+        const Matrix<P, P, T> A = Tm.template block<P, P>(j, j);
+        const Matrix<Q, Q, T> C = Tm.template block<Q, Q>(j + P, j + P);
+        const Matrix<P, Q, T> B = Tm.template block<P, Q>(j, j + P);
+
+        //! Sylvester A·X − X·C = −B via Kronecker: [(I_Q⊗A) − (Cᵀ⊗I_P)]·vec(X) = −vec(B)
+        //! (column-major vec). PQ ≤ 4 — a tiny dense LU solve.
+        Matrix<PQ, PQ, T> K = Matrix<PQ, PQ, T>::zeros();
+        Matrix<PQ, 1, T>  rhs{};
+        for (size_t cc = 0; cc < Q; ++cc) {
+            for (size_t rr = 0; rr < P; ++rr) {
+                const size_t out = rr + (cc * P);
+                rhs(out, 0) = -B(rr, cc);
+                for (size_t k = 0; k < P; ++k) {
+                    K(out, k + (cc * P)) += A(rr, k);
+                }
+                for (size_t k = 0; k < Q; ++k) {
+                    K(out, rr + (k * P)) -= C(k, cc);
+                }
+            }
+        }
+        const auto x_opt = mat::lu_solve(K, rhs);
+        if (!x_opt || !mat::all_of(*x_opt, [](T v) { return damp::isfinite(v); })) {
+            return false;
+        }
+
+        //! Orthonormal basis of the C-invariant subspace [[X];[I_Q]] (S×Q) via QR.
+        Matrix<S, Q, T> Mq{};
+        for (size_t cc = 0; cc < Q; ++cc) {
+            for (size_t rr = 0; rr < P; ++rr) {
+                Mq(rr, cc) = x_opt.value()(rr + (cc * P), 0);
+            }
+            Mq(P + cc, cc) = T{1};
+        }
+        const Matrix<S, S, T> G = mat::full_qr(Mq).Q;
+
+        //! Bai–Demmel: try the swap on the window before touching Tm and Z.
+        const Matrix<S, S, T> W = Tm.template block<S, S>(j, j).to_matrix();
+        T                     wmax = T{0};
+        for (size_t r = 0; r < S; ++r) {
+            for (size_t c = 0; c < S; ++c) {
+                wmax = damp::max(wmax, damp::abs(W(r, c)));
+            }
+        }
+        const T         tau = damp::max(T{10} * static_cast<T>(S) * eps<T>() * wmax, damp::numeric_limits<T>::min());
+        Matrix<S, S, T> Ws = G.transpose() * W * G;
+        for (size_t r = Q; r < S; ++r) {
+            for (size_t c = 0; c < Q; ++c) {
+                if (!(damp::abs(Ws(r, c)) <= tau)) {
+                    return false; //! weak stability: the swapped form is not block upper triangular
+                }
+                Ws(r, c) = T{0};
+            }
+        }
+        const Matrix<S, S, T> back = G * Ws * G.transpose();
+        for (size_t r = 0; r < S; ++r) {
+            for (size_t c = 0; c < S; ++c) {
+                if (!(damp::abs(back(r, c) - W(r, c)) <= tau)) {
+                    return false; //! strong stability: the zeroed form is not similar to the window
+                }
+            }
+        }
+
+        //! Apply the similarity Gᵀ(·)G to the affected rows/columns, and G to Z.
+        const Matrix<S, M, T> row_blk = Tm.template block<S, M>(j, 0).to_matrix();
+        Tm.template block<S, M>(j, 0) = G.transpose() * row_blk;
+        const Matrix<M, S, T> col_blk = Tm.template block<M, S>(0, j).to_matrix();
+        Tm.template block<M, S>(0, j) = col_blk * G;
+        const Matrix<M, S, T> z_blk = Z.template block<M, S>(0, j).to_matrix();
+        Z.template block<M, S>(0, j) = z_blk * G;
+        for (size_t r = Q; r < S; ++r) {
+            for (size_t c = 0; c < Q; ++c) {
+                Tm(j + r, j + c) = T{0};
+            }
+        }
+        if constexpr (Q == 2) {
+            static_cast<void>(standardize_schur_block(Tm, Z, j));
+        }
+        if constexpr (P == 2) {
+            static_cast<void>(standardize_schur_block(Tm, Z, j + Q));
+        }
+        return true;
+    }
+}
+
+/**
+ * @brief True when T(i+1, i) is a genuine Schur subdiagonal, not roundoff.
+ *
+ * Compares against the block's own entries, so the answer does not depend on the units:
+ * the Francis iteration, the 2×2 standardization and the block swap all store a vanished
+ * subdiagonal as an exact zero, and what remains is either zero or part of a 2×2 block.
+ */
+template<size_t M, typename T>
+constexpr bool schur_subdiagonal(const Matrix<M, M, T>& Tm, size_t i) {
+    if (i + 1 >= M) {
+        return false;
+    }
+    const T sub = damp::abs(Tm(i + 1, i));
+    const T scale = damp::abs(Tm(i, i)) + damp::abs(Tm(i + 1, i + 1)) + damp::abs(Tm(i, i + 1));
+    return sub > eps<T>() * scale || (scale == T{0} && sub > T{0});
+}
+
+/**
+ * @brief Reorder a real Schur form so eigenvalues satisfying @p in_front lead.
+ *
+ * First standardizes the form (standardize_schur_block) so every remaining
+ * 2×2 block is a genuine complex pair, then bubbles each block whose eigenvalue satisfies
+ * the predicate to the top-left via adjacent-block swaps, keeping the Schur vectors @p Z
+ * orthogonal. The predicate takes the block's eigenvalue as a damp::complex (the one with
+ * Im λ ≥ 0 for a pair). For the CARE Hamiltonian it selects the stable spectrum (Re λ < 0),
+ * collecting the stabilizing invariant subspace into the leading columns; for a discrete
+ * split it selects |λ| < 1.
+ *
+ * @return Number of eigenvalues (counting a complex pair as two) that actually
+ *         reached the leading block. A swap that fails, or that would reach back
+ *         into the already settled prefix, leaves the block where it is and does
+ *         not count it — the caller must not treat a short prefix as the invariant
+ *         subspace.
+ *
+ * @see LAPACK dtrsen / dtrexc
+ */
+template<size_t M, typename T, typename Pred>
+constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_front) {
+    //! Pass 1: standardize — real 2×2 blocks become two 1×1 blocks.
+    for (size_t i = 0; i + 1 < M;) {
+        if (schur_subdiagonal(Tm, i)) {
+            static_cast<void>(standardize_schur_block(Tm, Z, i));
+            i += schur_subdiagonal(Tm, i) ? size_t{2} : size_t{1};
+        } else {
+            ++i;
+        }
+    }
+
+    //! Pass 2: bubble selected eigenvalues to the front. Invariant: [0, top) holds
+    //! the selected blocks that reached the front; [top, i) holds blocks already
+    //! passed that were not selected.
+    size_t top = 0;
+    size_t i = 0;
+    while (i < M) {
+        const size_t b = schur_subdiagonal(Tm, i) ? 2 : 1;
+        const T      re = (b == 2) ? (static_cast<T>(0.5) * (Tm(i, i) + Tm(i + 1, i + 1))) : Tm(i, i);
+        const T      im = (b == 2) ? sqrt_abs_product(Tm(i, i + 1), Tm(i + 1, i)) : T{0};
+        if (in_front(damp::complex<T>{re, im})) {
+            size_t cur = i;
+            bool   reached = true;
+            while (cur > top) {
+                const size_t pa = (cur >= 2 && schur_subdiagonal(Tm, cur - 2)) ? 2 : 1;
+                const size_t jj = cur - pa;
+                if (jj < top) {
+                    reached = false;
+                    break;
+                }
+                bool ok = true;
+                if (pa == 1 && b == 1) {
+                    ok = swap_schur_blocks<1, 1>(Tm, Z, jj);
+                } else if (pa == 1 && b == 2) {
+                    ok = swap_schur_blocks<1, 2>(Tm, Z, jj);
+                } else if (pa == 2 && b == 1) {
+                    ok = swap_schur_blocks<2, 1>(Tm, Z, jj);
+                } else {
+                    ok = swap_schur_blocks<2, 2>(Tm, Z, jj);
+                }
+                if (!ok) {
+                    reached = false;
+                    break;
+                }
+                cur = jj;
+            }
+            if (reached) {
+                top += b;
+            }
+        }
+        i += b;
+    }
+    return top;
 }
 
 } // namespace detail
@@ -1187,5 +1420,240 @@ template<size_t N, typename T = double>
     }
     return result;
 }
+
+/**
+ * @brief Eigenvalues and eigenvectors of a symmetric (Hermitian) matrix: A = V·diag(λ)·Vᴴ
+ * @tparam N Dimension
+ * @tparam T Element type (float, double or damp::complex of one)
+ */
+template<size_t N, typename T = double>
+struct [[nodiscard]] SymmetricEigenResult {
+    damp::array<scalar_type_t<T>, N> values{};       ///< Eigenvalues, ascending
+    Matrix<N, N, T>                  vectors{};      ///< Orthonormal eigenvectors, column i for values[i]
+    bool                             success{false}; ///< Finite input, and the rotations converged to values that fit in T
+
+    /** @brief True when the eigenvalues were found (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same decomposition in the scalar @p U (real matrices). */
+    template<typename U>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] constexpr SymmetricEigenResult<N, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/**
+ * @brief Eigenvalues of a symmetric (Hermitian) matrix, without the eigenvectors
+ * @tparam N Dimension
+ * @tparam T Element type (float, double or damp::complex of one)
+ */
+template<size_t N, typename T = double>
+struct [[nodiscard]] SymmetricEigenvaluesResult {
+    damp::array<scalar_type_t<T>, N> values{};       ///< Eigenvalues, ascending
+    bool                             success{false}; ///< Finite input, and the rotations converged to values that fit in T
+
+    /** @brief True when the eigenvalues were found (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same eigenvalues in the scalar @p U (real matrices). */
+    template<typename U>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] constexpr SymmetricEigenvaluesResult<N, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+namespace detail {
+
+/**
+ * @brief The tangent of the Jacobi rotation that zeroes a pair's off-diagonal entry, of magnitude
+ *        @p mag, its diagonal entries @p gap apart: the smaller root of t² + 2ζt − 1 = 0, ζ = gap/(2·mag)
+ */
+template<typename T>
+[[nodiscard]] constexpr T jacobi_tangent(T gap, T mag) {
+    const T twice = T{2} * mag;
+    const T zeta_sign = (gap < T{0}) ? T{-1} : T{1};
+    if (damp::abs(gap) <= twice) {
+        const T z = damp::abs(gap) / twice;
+        return zeta_sign / (z + damp::sqrt(T{1} + (z * z)));
+    }
+    const T u = twice / gap; // 1/ζ, signed
+    return u / (T{1} + damp::sqrt(T{1} + (u * u)));
+}
+
+/**
+ * @brief Cyclic Jacobi eigenvalue iteration on a Hermitian matrix, its lower triangle read alone
+ *
+ * Each rotation zeroes one pair a_qp, a_pq. With the phase @f$ \varphi = a_{qp}/|a_{qp}| @f$ taken
+ * into column q, the pair's 2×2 block is real and its rotation the smaller root
+ * @f$ t = \tan\theta @f$ of @f$ t^2 + 2\zeta t - 1 = 0 @f$,
+ * @f$ \zeta = (a_{qq} - a_{pp})/(2|a_{qp}|) @f$, taken from ζ or 1/ζ, whichever is at most 1, so
+ * nothing is squared that could overflow. The diagonal moves by @f$ t\,|a_{qp}| @f$.
+ *
+ * A pair is done when @f$ |a_{qp}| \le \varepsilon\sqrt{|a_{pp} a_{qq}|} @f$ (Demmel & Veselić),
+ * not when it is small beside ‖A‖: a positive definite matrix in mixed units D·H·D then gets each
+ * eigenvalue to a relative accuracy of κ(H)·ε, however large κ(A). Householder tridiagonalization
+ * with the symmetric QR iteration takes about half the operations from 10 states on and as many
+ * at 4, but its error is ε‖A‖: on float covariances over 12 decades it lost three digits or more,
+ * and the sign, of the small eigenvalues.
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §8.5 (Jacobi methods)
+ * @see "Jacobi's method is more accurate than QR" (Demmel & Veselić, 1992), SIAM J. Matrix Anal. Appl. 13(4)
+ */
+template<bool ComputeVectors, size_t N, typename T>
+[[nodiscard]] constexpr damp::conditional_t<ComputeVectors, SymmetricEigenResult<N, T>, SymmetricEigenvaluesResult<N, T>>
+jacobi_eigen(const Matrix<N, N, T>& A) {
+    using real_t = scalar_type_t<T>;
+    constexpr int max_sweeps = 60;
+
+    damp::conditional_t<ComputeVectors, SymmetricEigenResult<N, T>, SymmetricEigenvaluesResult<N, T>> out;
+    // The whole Hermitian matrix, from A's lower triangle.
+    Matrix<N, N, T> W{};
+    bool            finite = true;
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j <= i; ++j) {
+            finite = finite && is_finite_entry(A(i, j));
+            W(i, j) = A(i, j);
+            W(j, i) = damp::conj(A(i, j));
+        }
+    }
+    if (!finite) {
+        return out;
+    }
+    const int e = prescale_exponent(W);
+    scale_entries(W, -e);
+    const auto diag = [&W](size_t i) {
+        if constexpr (damp::is_floating_point_v<T>) {
+            return W(i, i);
+        } else {
+            return W(i, i).real();
+        }
+    };
+    damp::array<real_t, N> d{};
+    for (size_t i = 0; i < N; ++i) {
+        d[i] = diag(i);
+    }
+    Matrix<N, N, T> V{};
+    if constexpr (ComputeVectors) {
+        V = Matrix<N, N, T>::identity();
+    }
+    T* const w = W.data(); // through storage: g++'s constant evaluator counts every call of operator()
+    T* const v = V.data();
+
+    for (int sweep = 0; sweep < max_sweeps && !out.success; ++sweep) {
+        out.success = true;
+        for (size_t p = 0; p < N; ++p) {
+            for (size_t q = p + 1; q < N; ++q) {
+                const T      g = w[(q * N) + p];
+                const real_t mag = damp::abs(g);
+                if (mag <= damp::max(damp::eps<T>() * sqrt_abs_product(d[p], d[q]), damp::numeric_limits<real_t>::min())) {
+                    continue;
+                }
+                out.success = false;
+                const T      phase = g / mag;
+                const real_t t = jacobi_tangent(d[q] - d[p], mag);
+                const real_t c = real_t{1} / damp::sqrt(real_t{1} + (t * t));
+                const real_t s = t * c;
+                const T      ps = phase * T{s};
+                const T      pc = phase * T{c};
+                // Columns p, q ← (c·a_p − s·φ·a_q, s·a_p + c·φ·a_q), and the rows as their conjugates.
+                for (size_t k = 0; k < N; ++k) {
+                    if (k == p || k == q) {
+                        continue;
+                    }
+                    const T akp = w[(k * N) + p];
+                    const T akq = w[(k * N) + q];
+                    const T np = (T{c} * akp) - (ps * akq);
+                    const T nq = (T{s} * akp) + (pc * akq);
+                    w[(k * N) + p] = np;
+                    w[(k * N) + q] = nq;
+                    w[(p * N) + k] = damp::conj(np);
+                    w[(q * N) + k] = damp::conj(nq);
+                }
+                d[p] -= t * mag;
+                d[q] += t * mag;
+                w[(q * N) + p] = T{0};
+                w[(p * N) + q] = T{0};
+                if constexpr (ComputeVectors) {
+                    for (size_t k = 0; k < N; ++k) {
+                        const T vp = v[(k * N) + p];
+                        const T vq = v[(k * N) + q];
+                        v[(k * N) + p] = (T{c} * vp) - (ps * vq);
+                        v[(k * N) + q] = (T{s} * vp) + (pc * vq);
+                    }
+                }
+            }
+        }
+    }
+
+    // Ascending, the vectors with them.
+    damp::array<size_t, N> order{};
+    for (size_t i = 0; i < N; ++i) {
+        size_t at = i;
+        for (; at > 0 && d[order[at - 1]] > d[i]; --at) {
+            order[at] = order[at - 1];
+        }
+        order[at] = i;
+    }
+    for (size_t i = 0; i < N; ++i) {
+        out.values[i] = scale_by_pow2(d[order[i]], e);
+        out.success = out.success && damp::isfinite(out.values[i]);
+        if constexpr (ComputeVectors) {
+            for (size_t k = 0; k < N; ++k) {
+                out.vectors(k, i) = V(k, order[i]);
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace detail
+
+/**
+ * @brief Eigenvalues and orthonormal eigenvectors of a symmetric (Hermitian) matrix.
+ *
+ * Real eigenvalues in ascending order and a unitary V with A = V·diag(λ)·Vᴴ, by cyclic Jacobi
+ * rotations (detail::jacobi_eigen). Repeated eigenvalues keep an orthonormal basis. A positive
+ * definite matrix in mixed units, a covariance or a Gramian, keeps the digits and the sign of its
+ * small eigenvalues, which compute_eigenvalues() loses below ε‖A‖.
+ *
+ * Reads only the lower triangle and assumes the upper mirrors it, as cholesky() and ldlt() do;
+ * mat::is_symmetric_or_hermitian tells whether it does.
+ *
+ * @code
+ * constexpr Matrix J{{2.0, 1.0}, {1.0, 2.0}};
+ * constexpr auto   principal = mat::symmetric_eigen(J); // λ = 1, 3 and their axes
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s [V, D] = eig(A) of a symmetric A.
+ * @warning Iterative (data-dependent sweep count): design-time analysis, not a tick.
+ *
+ * @param A Symmetric or Hermitian matrix
+ * @return SymmetricEigenResult; success is false for a non-finite entry or an eigenvalue past the
+ *         largest finite number
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr SymmetricEigenResult<N, T> symmetric_eigen(const Matrix<N, N, T>& A) {
+    return detail::jacobi_eigen<true>(A);
+}
+
+/**
+ * @brief Eigenvalues of a symmetric (Hermitian) matrix, ascending, without the eigenvectors.
+ *
+ * symmetric_eigen() without accumulating the vectors. A definiteness test alone is cheaper with
+ * cholesky().
+ *
+ * @note Compare with MATLAB®'s eig(A) of a symmetric A.
+ *
+ * @param A Symmetric or Hermitian matrix; only its lower triangle is read
+ * @return SymmetricEigenvaluesResult; success is false for a non-finite entry or an eigenvalue past
+ *         the largest finite number
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr SymmetricEigenvaluesResult<N, T> symmetric_eigenvalues(const Matrix<N, N, T>& A) {
+    return detail::jacobi_eigen<false>(A);
+}
+
 } // namespace mat
 } // namespace damp

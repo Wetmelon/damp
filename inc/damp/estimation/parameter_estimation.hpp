@@ -38,7 +38,7 @@
  * close the loop from estimate to action: detect that the plant has moved,
  * and decide whether a proposed parameter update is safe to apply to whatever
  * consumes it (a retuned gain, `PRController::set_frequency`,
- * `Biquad::set_coefficients`, a controller re-synthesis). Gated updates are
+ * `Biquad::set_gains`, a controller re-synthesis). Gated updates are
  * the default posture; continuous adaptation is the gate held open.
  *
  * Everything here is fixed-size, allocation-free, and constexpr-capable.
@@ -68,6 +68,8 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -82,8 +84,8 @@ namespace design {
 
 /**
  * @struct FirstOrderPlantEstimatorConfig
- * @brief What design::first_order_plant_estimator takes: the RLS's memory and prior, and the
- *        covariance trace its confidence() reads against; Ts is passed beside it
+ * @brief Tunes a first-order plant estimator by its RLS's memory and prior, and the covariance trace
+ *        its confidence() reads against; Ts is passed beside it.
  *
  * `design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, Ts)`.
  *
@@ -91,9 +93,9 @@ namespace design {
  */
 template<typename T = double>
 struct FirstOrderPlantEstimatorConfig {
-    T                        memory{damp::numeric_limits<T>::max()}; ///< The RLS's memory τ [s]: each update weighs the past by e^{−Ts/τ} (> 0; left out: never forgets), as RlsGains::memory
-    damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< The RLS's prior covariance P₀ = p₀·I (> 0; large: a weak prior), as RlsGains::p0
-    damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() reads 0.5 (> 0)
+    T                        memory{damp::numeric_limits<T>::max()}; ///< The RLS's memory τ [s]: each update weighs the past by e^{−Ts/τ} (> 0; left out: never forgets), as RLSGains::memory
+    damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< The RLS's prior covariance P₀ = p₀·I (> 0; large: a weak prior; default 100), as RLSGains::p0
+    damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() reads 0.5 (> 0; default 1e-3)
 };
 
 /**
@@ -102,7 +104,7 @@ struct FirstOrderPlantEstimatorConfig {
  */
 template<typename T = double>
 struct [[nodiscard]] FirstOrderPlantEstimatorResult {
-    RlsResult<2, T> rls{};                                   ///< The RLS on θ = (a, b), its Ts the plant's sample time
+    RLSResult<2, T> rls{};                                   ///< The RLS on θ = (a, b), its Ts the plant's sample time
     T               confidence_scale{static_cast<T>(1e-3)};  ///< Covariance trace at which confidence() reads 0.5
     bool            success{false};                          ///< status == DesignStatus::ok
     DesignStatus    status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -110,7 +112,7 @@ struct [[nodiscard]] FirstOrderPlantEstimatorResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar; refused as its RLS's is (RlsResult::as). */
+    /** @brief The same design in another scalar; refused as its RLS's is (RLSResult::as). */
     template<typename U>
     [[nodiscard]] constexpr FirstOrderPlantEstimatorResult<damp::remove_const_t<U>> as() const {
         static_assert(detail::member_count<FirstOrderPlantEstimatorResult> == 4, "FirstOrderPlantEstimatorResult: a member added here needs a line in as<U>()");
@@ -176,7 +178,7 @@ template<typename T, typename... Opts>
 [[nodiscard]] constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const FirstOrderPlantEstimatorConfig<T>& config, T Ts, const Opts&... opts) {
     using Result = FirstOrderPlantEstimatorResult<T>;
     detail::first_order_plant_estimator_options::check<Opts...>();
-    const auto rls = detail::rls_design<2>(RlsGains<T>{config.memory, config.p0}, Ts, opts...);
+    const auto rls = detail::rls_design<2>(RLSGains<T>{config.memory, config.p0}, Ts, opts...);
     if (!rls.success) {
         return detail::refused<Result>(rls.status);
     }
@@ -188,6 +190,18 @@ template<typename T, typename... Opts>
 }
 
 } // namespace design
+
+namespace detail {
+
+/** @brief A FirstOrderPlantEstimator's own tuning, beside its RLS's: the member it holds, or the constant of a `constexpr` design's Law<kRes, T>. */
+template<typename T, bool Checked = false>
+struct PlantEstimatorGainSet {
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared
+
+    T confidence_scale{static_cast<T>(1e-3)}; ///< The covariance trace at which confidence() reads 0.5
+};
+
+} // namespace detail
 
 /**
  * @brief Online estimator for a first-order plant's gain and time constant, from
@@ -219,10 +233,16 @@ template<typename T, typename... Opts>
  * θ = (a, b).
  *
  * @see design::first_order_plant_estimator, ParameterEstimator (concepts.hpp)
+ * @tparam Gains Where the gains live: void, the default, for members, or the constants of a `constexpr`
+ *               design's Law<kRes, T> (detail::ConstantGainSet)
  */
-template<typename T = float>
+template<typename T = float, typename Gains = void>
     requires damp::is_floating_point_v<T>
 class FirstOrderPlantEstimator {
+    using Store = detail::gain_store_t<Gains, detail::PlantEstimatorGainSet<T>>; ///< The tuning's storage
+    using Estimator = Store::template sub<0, RLS<2, T>>;                         ///< The RLS on θ = (a, b), on the same spelling
+    static constexpr bool kHeld = !Store::constant;                              ///< The gains are members: set_gains and set_limits change them
+
 public:
     /** @brief An estimator with no design to run: not valid() until it is assigned one. */
     constexpr FirstOrderPlantEstimator() = default;
@@ -235,9 +255,9 @@ public:
 
     /** @brief From its design. */
     constexpr FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : rls_(design.success ? RLS<2, T>{design.rls} : RLS<2, T>{}), confidence_scale_(design.confidence_scale), design_ok_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+        : rls_(design.success ? Estimator{design.rls} : Estimator{}), design_ok_(detail::design_runs(design.success, design.status, damp::finite_positive(design.confidence_scale))) {
+        if constexpr (kHeld) {
+            k_.set.confidence_scale = design.confidence_scale;
         }
     }
 
@@ -327,7 +347,7 @@ public:
             return T{0};
         }
         const T trace = rls_.state().covariance(0, 0) + rls_.state().covariance(1, 1);
-        return confidence_scale_ / (confidence_scale_ + trace);
+        return k_->confidence_scale / (k_->confidence_scale + trace);
     }
 
     /** @brief Latest one-step prediction residual (drives ParameterDriftMonitor) */
@@ -336,23 +356,52 @@ public:
     /** @brief What the last update did: taken (or the first sample of a pair stored), or refused. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief The RLS's memory τ and prior p₀ in force (design::RlsGains). */
-    [[nodiscard]] constexpr design::RlsGains<T> gains() const { return rls_.gains(); }
+    /** @brief The RLS's memory τ and prior p₀ in force (design::RLSGains). */
+    [[nodiscard]] constexpr design::RLSGains<T> gains() const { return rls_.gains(); }
 
     /**
      * @brief Retune the RLS's memory τ and prior p₀, as RLS::set_gains: false, nothing changed, for one it refuses.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_gains(const design::RlsGains<T>& g) { return rls_.set_gains(g); }
+    [[nodiscard]] constexpr bool set_gains(const design::RLSGains<T>& g)
+        requires kHeld
+    {
+        return rls_.set_gains(g);
+    }
 
-    /** @brief The box the RLS projects θ = (a, b) into (design::RlsLimits). */
-    [[nodiscard]] constexpr design::RlsLimits<2, T> limits() const { return rls_.limits(); }
+    /**
+     * @brief Install another design, in any scalar: its RLS's, as RLS::set_gains(res), and its confidence scale
+     *
+     * The estimate, its covariance, the box and the sample stored stay. It starts an estimator that has
+     * no design, as one built from it.
+     * @return false, nothing changed, for a failed design, one for another sample time, or one this
+     *         scalar cannot hold
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::FirstOrderPlantEstimatorResult<U>& result) {
+        const auto design = result.template as<T>();
+        if (!design.success || !damp::finite_positive(design.confidence_scale) || !rls_.set_gains(design.rls)) {
+            return false;
+        }
+        k_.set.confidence_scale = design.confidence_scale;
+        design_ok_ = true;
+        return true;
+    }
+
+    /** @brief The box the RLS projects θ = (a, b) into (design::RLSLimits). */
+    [[nodiscard]] constexpr design::RLSLimits<2, T> limits() const { return rls_.limits(); }
 
     /**
      * @brief Move the box on θ = (a, b), as RLS::set_limits: false, nothing changed, for one that is not a box.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::RlsLimits<2, T>& lim) { return rls_.set_limits(lim); }
+    [[nodiscard]] constexpr bool set_limits(const design::RLSLimits<2, T>& lim)
+        requires kHeld
+    {
+        return rls_.set_limits(lim);
+    }
 
     /** @brief Restart: the RLS from the design's θ₀ and p₀·I, and no sample stored. */
     constexpr void reset() {
@@ -367,13 +416,13 @@ private:
     /** @brief Keep an update's outcome for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    RLS<2, T>    rls_{};
-    T            confidence_scale_{static_cast<T>(1e-3)};
-    T            u_prev_{};
-    T            y_prev_{};
-    bool         has_prev_{false};
-    bool         design_ok_{false};              ///< Built from a successful design
-    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last update did
+    [[no_unique_address]] Store                                 k_{};   ///< The confidence scale: a member, or no storage on a `constexpr` design's Law<kRes, T>
+    Estimator                                                   rls_{}; ///< The RLS on θ = (a, b)
+    T                                                           u_prev_{};
+    T                                                           y_prev_{};
+    bool                                                        has_prev_{false};
+    [[no_unique_address]] detail::Validity<Store::Set::checked> design_ok_{false};              ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -549,6 +598,20 @@ template<typename T, typename... Opts>
 
 } // namespace design
 
+namespace detail {
+
+/** @brief A ParameterDriftMonitor's gains and their weights at T_s: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+template<typename T, bool Checked = false>
+struct DriftMonitorGainSet {
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+
+    design::ParameterDriftMonitorSpec<T> gains{}; ///< The time constants and the threshold
+    DriftMonitorRates<T>                 rates{}; ///< Their per-sample weights and the warm-up
+    T                                    Ts{};    ///< [s] The design's period, for set_gains
+};
+
+} // namespace detail
+
 /**
  * @brief Residual-based drift detector, from design::parameter_drift_monitor: has the plant moved
  *        away from the model?
@@ -566,10 +629,15 @@ template<typename T, typename... Opts>
  * A failed design does not compile when constant-evaluated; at run time valid() is false and every
  * update is refused. A residual that is not finite is refused too (last_status()), the averages
  * left as they were.
+ * @tparam Gains Where the gains live: void, the default, for members, or the constants of a `constexpr`
+ *               design's Law<kRes, T> (detail::ConstantGainSet)
  */
-template<typename T = float>
+template<typename T = float, typename Gains = void>
     requires damp::is_floating_point_v<T>
 class ParameterDriftMonitor {
+    using Store = detail::gain_store_t<Gains, detail::DriftMonitorGainSet<T>>; ///< The gains' storage
+    static constexpr bool kHeld = !Store::constant;                            ///< The gains are members: set_gains changes them
+
 public:
     /** @brief A monitor with no design to run: not valid() until it is assigned one. */
     constexpr ParameterDriftMonitor() = default;
@@ -582,12 +650,13 @@ public:
 
     /** @brief From its design. */
     constexpr ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : gains_(design.gains),
-          fast_weight_(design.fast_weight),
-          slow_weight_(design.slow_weight),
-          warmup_(design.warmup),
-          Ts_(design.Ts),
-          valid_(detail::design_runs(design.success, design.status)) {}
+        : valid_(detail::design_runs(design.success, design.status, detail::drift_monitor_rates(design.gains, design.Ts).has_value())) {
+        if constexpr (kHeld) {
+            k_.set.gains = design.gains;
+            k_.set.rates = {.fast = design.fast_weight, .slow = design.slow_weight, .warmup = design.warmup};
+            k_.set.Ts = design.Ts;
+        }
+    }
 
     /** @brief Feed one residual sample: refused (last_status()), nothing changed, on a monitor that is not valid() or a residual that is not finite. drift_detected() reads the outcome. */
     constexpr void update(T residual) {
@@ -596,9 +665,9 @@ public:
             return;
         }
         const T mag = damp::abs(residual);
-        fast_ += fast_weight_ * (mag - fast_);
-        slow_ += slow_weight_ * (mag - slow_);
-        if (samples_ < warmup_) {
+        fast_ += k_->rates.fast * (mag - fast_);
+        slow_ += k_->rates.slow * (mag - slow_);
+        if (samples_ < k_->rates.warmup) {
             ++samples_;
         }
         last_status_ = UpdateStatus::ok;
@@ -621,11 +690,11 @@ public:
      * drift_score() > threshold as a product, fast > threshold·max(slow, ε·fast): no division.
      */
     [[nodiscard]] constexpr bool drift_detected() const {
-        return valid_ && samples_ >= warmup_ && (fast_ > T{0}) && (fast_ > gains_.threshold * damp::max(slow_, eps<T>() * fast_));
+        return valid_ && samples_ >= k_->rates.warmup && (fast_ > T{0}) && (fast_ > k_->gains.threshold * damp::max(slow_, eps<T>() * fast_));
     }
 
     /** @brief The time constants and the threshold it runs. */
-    [[nodiscard]] constexpr design::ParameterDriftMonitorSpec<T> gains() const { return gains_; }
+    [[nodiscard]] constexpr design::ParameterDriftMonitorSpec<T> gains() const { return k_->gains; }
 
     /**
      * @brief Retune the time constants and the threshold: the two weights and the warm-up recomputed
@@ -634,21 +703,34 @@ public:
      *         design::parameter_drift_monitor would refuse
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_gains(const design::ParameterDriftMonitorSpec<T>& g) {
-        const auto rates = detail::drift_monitor_rates(g, Ts_);
+    [[nodiscard]] constexpr bool set_gains(const design::ParameterDriftMonitorSpec<T>& g)
+        requires kHeld
+    {
+        const auto rates = detail::drift_monitor_rates(g, k_->Ts);
         if (!valid_ || !rates) {
             return false;
         }
-        gains_ = g;
-        fast_weight_ = rates->fast;
-        slow_weight_ = rates->slow;
-        warmup_ = rates->warmup;
-        samples_ = (samples_ < warmup_) ? samples_ : warmup_;
+        k_.set.gains = g;
+        k_.set.rates = *rates;
+        samples_ = (samples_ < k_->rates.warmup) ? samples_ : k_->rates.warmup;
         return true;
     }
 
+    /**
+     * @brief Install another design, in any scalar: the time constants and the threshold
+     *
+     * The averages and the samples taken stay. It starts a runtime that is not valid(), as one built from the design.
+     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::ParameterDriftMonitorResult<U>& result) {
+        return detail::install_redesign(*this, result.template as<T>());
+    }
+
     /** @brief [s] The period between updates the design was made for. */
-    [[nodiscard]] constexpr T sample_time() const { return Ts_; }
+    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -665,16 +747,12 @@ public:
     }
 
 private:
-    design::ParameterDriftMonitorSpec<T> gains_{};                       ///< The time constants and the threshold
-    T                                    fast_weight_{};                 ///< 1 − exp(−Ts/fast_time)
-    T                                    slow_weight_{};                 ///< 1 − exp(−Ts/slow_time)
-    size_t                               warmup_{0};                     ///< Samples before drift may be flagged
-    T                                    Ts_{};                          ///< [s] The design's period, for set_gains
-    T                                    fast_{};                        ///< The recent average of |r|
-    T                                    slow_{};                        ///< The baseline average of |r|
-    size_t                               samples_{0};                    ///< Samples taken, up to the warm-up
-    UpdateStatus                         last_status_{UpdateStatus::ok}; ///< What the last update did
-    bool                                 valid_{false};                  ///< Built from a successful design
+    [[no_unique_address]] Store                                 k_{};                           ///< The gains, their weights and the design's period: members, or no storage on a `constexpr` design's Law<kRes, T>
+    T                                                           fast_{};                        ///< The recent average of |r|
+    T                                                           slow_{};                        ///< The baseline average of |r|
+    size_t                                                      samples_{0};                    ///< Samples taken, up to the warm-up
+    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -756,5 +834,43 @@ private:
     ColVec<NPARAM, T> accepted_{};
     bool              has_accepted_{false};
 };
+
+namespace detail {
+
+/** @brief design::first_order_plant_estimator's deploys as FirstOrderPlantEstimator, its RLS (the part) as design::rls's own. */
+template<typename U>
+struct law_family<design::FirstOrderPlantEstimatorResult<U>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = FirstOrderPlantEstimator<T, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        using Set = PlantEstimatorGainSet<T, true>;
+        const T scale = static_cast<T>(Res.confidence_scale);
+        return damp::finite_positive(scale) ? damp::optional<Set>{Set{.confidence_scale = scale}} : damp::nullopt;
+    }
+    /** @brief The RLS's design. */
+    template<size_t I>
+        requires(I == 0)
+    [[nodiscard]] static constexpr auto part(const design::FirstOrderPlantEstimatorResult<U>& res) { return res.rls; }
+};
+
+/** @brief design::parameter_drift_monitor's deploys as ParameterDriftMonitor; ::Tunable's set_gains retunes its times and threshold, its averages kept. */
+template<typename U>
+struct law_family<design::ParameterDriftMonitorResult<U>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = ParameterDriftMonitor<T, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        using Set = DriftMonitorGainSet<T, true>;
+        const auto gains = Res.gains.template as<T>();
+        const T    Ts = static_cast<T>(Res.Ts);
+        const auto rates = drift_monitor_rates(gains, Ts);
+        return rates ? damp::optional<Set>{Set{.gains = gains, .rates = *rates, .Ts = Ts}} : damp::nullopt;
+    }
+};
+
+} // namespace detail
 
 } // namespace damp

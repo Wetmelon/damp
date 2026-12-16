@@ -31,6 +31,8 @@
  * // Option 3: custom platform backend — point at a header that defines it:
  * #define DAMP_MATH_BACKEND_HEADER "my_platform_math.hpp"
  *
+ * // (for TI's C29 Damp has one: "damp/math/c29_backend.hpp", on the CPU's trig instructions)
+ *
  * // ...where my_platform_math.hpp inherits StdMathFallback<T> and overrides only
  * // the functions the platform provides:
  * namespace damp {

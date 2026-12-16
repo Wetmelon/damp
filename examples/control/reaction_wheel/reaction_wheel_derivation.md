@@ -125,10 +125,10 @@ All designs share the plant above and take `motor_limits`, $`|u| \le u_{\max}`$:
 | ------ | ----- | ------ |
 | $`Q`$ | $`\mathrm{diag}(40, 4)`$ | Angle heavily, rate lightly |
 | $`R`$ | $`1`$ | Unit torque penalty |
-| $`Q_I`$ | $`80`$ | LQI/LQGI: integral of $`r - y`$ (`IntegralAction`) |
+| $`Q_I`$ | $`80`$ | LQI/LQGI: integral of $`y_{\mathrm{ref}} - y`$ (`IntegralAction`) |
 | $`Q_{\mathrm{kf}}`$ | $`\mathrm{diag}(0.1, 1)`$ | Process noise density on $`\dot\theta`$, $`\dot\omega`$ (larger on $`\omega`$) |
 | $`R_{\mathrm{kf}}`$ | $`10^{-3}`$ rad² | Variance of each $`\theta`$ reading |
-| MPC $`Q_y`$, $`R_{\Delta u}`$ | $`20`$, $`10^{-7}`$ | $`\theta`$ error; a light weight on the torque's rate, so the plan uses the full torque |
+| MPC $`Q_y`$, $`R_{\Delta u}`$ | $`20`$, $`1.7 \cdot 10^{-10}`$ | $`\theta`$ error; a light weight on the torque's rate, so the plan uses the full torque |
 | MPC disturbance walk | $`10`$ (N·m)²/s | How fast the estimated torque may move |
 
 | Family | Library path | Notes |
@@ -138,7 +138,7 @@ All designs share the plant above and take `motor_limits`, $`|u| \le u_{\max}`$:
 | SMC / STSMC | `design::smc({.lambda, .k, .b0, .phi}, Ts, motor_limits)` / `design::stsmc({.disturbance_bound, .lambda}, Ts, motor_limits)` | Sliding on $`e,\dot e`$ (ST continuous $`u`$) |
 | Placed | `design::state_feedback(plant, Ts, design::Poles{-8.0, -12.0}, motor_limits)` | An LQ law placed at s-plane poles: the discrete gain on the ZOH model |
 | LQR | `design::state_feedback(plant, Ts, lqr_cost, motor_limits)` | The same call, weighted |
-| LQI | `… lqr_cost, integral, motor_limits)` | An integrator on $`r-y`$ |
+| LQI | `… lqr_cost, integral, motor_limits)` | An integrator on $`y_{\mathrm{ref}}-y`$ |
 | LQGI | `… lqr_cost, estimator_noise, integral, motor_limits)` | Separation: a Kalman filter on $`y`$, and the integrator |
 | OF-MPC | `design::mpc<10, 4>(plant, Ts, design::MPCCost{.Qy, .Rdu}, motor_limits, estimator_noise, InputDisturbance{.walk})` | From $`y`$; a constant torque estimated as an input disturbance; the torque limit in the QP |
 

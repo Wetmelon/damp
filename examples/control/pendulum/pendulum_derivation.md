@@ -168,6 +168,8 @@ $`T_s`$ through `sim::simulate_sampled`, for 5 s each:
 
 Both runs fail when the torque leaves $`\pm\tau_{max}`$.
 
+3. **Upright's gains over a grid of angles**, 0 to 1 rad, each held with `set_operating_point` and released 0.1 rad past it. $`K`$ is 19.8 N·m/rad against gravity's 9.8 at most, so one linearization's gains hold every angle (within 1 mrad from 4 s to 5 s) until the torque ends: at release the motor has to beat $`m g \ell \sin(\theta + 0.1)`$, which passes 8 N·m at $`\theta = 0.85`$ rad. The SIL fails if an angle below that leaves the band, or one above it does not.
+
 Tuning tip: raise $`Q_{11}`$ for tighter recovery; raise $`R`$ if the torque saturates.
 
 ---

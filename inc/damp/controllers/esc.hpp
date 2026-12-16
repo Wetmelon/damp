@@ -401,14 +401,15 @@ template<typename T, typename... Opts>
  *
  * @tparam T     Scalar type (float or double)
  * @tparam Gains Where the gains live: void, the default, for members (detail::ESCGainSet, settable), or the
- *               constants of a `constexpr` design's Law<kRes, T> (detail::ConstantESCGains)
+ *               constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
  */
 template<typename T = float, typename Gains = void>
 class ExtremumSeekingController {
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::ESCGainSet<T>, Gains>;                          ///< The gains' storage
-    static constexpr bool                 kHeld = !GainSet::constant;                                                         ///< The gains are members: set_gains changes them
+    using Store = detail::gain_store_t<Gains, detail::ESCGainSet<T>>;                                                         ///< The gains' storage
+    using GainSet = Store::Set;                                                                                               ///< The set it holds: its type says which terms
+    static constexpr bool                 kHeld = !Store::constant;                                                           ///< The gains are members: set_gains changes them
     static constexpr detail::ESCStructure kS = GainSet::structure;                                                            ///< The limits and the low-pass held: all on the runtime, the design's on its Law and ::Tunable
-    using Fixed = detail::fixed_limits_t<GainSet>;                                                                            ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    using Fixed = detail::fixed_limits_t<Store>;                                                                              ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                         ///< The limits are members: set_limits changes them
     static constexpr bool kActuatorLimit = kS.siso.actuator;                                                                  ///< The actuator limit is held: the runtime's, or a design's ActuatorLimits
     static constexpr bool kOperatingLimit = kS.operating_point;                                                               ///< û's limit is held: the runtime's, or a design's OperatingPointLimits
@@ -464,7 +465,7 @@ public:
           gradient_(static_cast<T>(o.gradient_)),
           primed_(o.primed_) {
         valid_ = o.valid_ && admits(o.limits().template as<T>())
-              && take(o.gains().template as<T>(), static_cast<T>(o.k_.direction), static_cast<T>(o.k_.demod_phase), static_cast<T>(o.k_.u_init), static_cast<T>(o.k_.Ts));
+              && take(o.gains().template as<T>(), static_cast<T>(o.k_->direction), static_cast<T>(o.k_->demod_phase), static_cast<T>(o.k_->u_init), static_cast<T>(o.k_->Ts));
     }
 
     /**
@@ -476,7 +477,7 @@ public:
      * exchange for never commanding past the limit; limits().operating_point can keep û a dither
      * amplitude inside.
      */
-    [[nodiscard]] constexpr T input() const { return clamp_input(uhat_ + (k_.dither_amplitude * dither_s_)); }
+    [[nodiscard]] constexpr T input() const { return clamp_input(uhat_ + (k_->dither_amplitude * dither_s_)); }
 
     /**
      * @brief Feed back the measured objective; returns the next input to apply.
@@ -504,21 +505,21 @@ public:
         }
         // High-pass the objective: hp = J − LPF(J), removing the operating-point DC.
         const T hp = objective - hp_state_;
-        hp_state_ += k_.hp_alpha * (objective - hp_state_);
+        hp_state_ += k_->hp_alpha * (objective - hp_state_);
 
         // Demodulate with the dither that produced this objective:
         // sin(φ − d) = sin φ cos d − cos φ sin d.
-        const T demod = (dither_s_ * k_.demod_c) - (dither_c_ * k_.demod_s);
+        const T demod = (dither_s_ * k_->demod_c) - (dither_c_ * k_->demod_s);
         const T raw_grad = hp * demod;
         if constexpr (kS.low_pass) {
-            grad_state_ += k_.lp.alpha * (raw_grad - grad_state_);
+            grad_state_ += k_->lp.alpha * (raw_grad - grad_state_);
             gradient_ = grad_state_;
         } else {
             gradient_ = raw_grad; // no low-pass: the demodulated gradient itself
         }
 
         // Integrate the gradient toward the extremum: ±k·T_s per unit gradient.
-        uhat_ = within(uhat_ + (k_.k_ts * gradient_));
+        uhat_ = within(uhat_ + (k_->k_ts * gradient_));
 
         // Advance the dither phase and form the next perturbed input.
         advance_dither();
@@ -573,10 +574,10 @@ public:
     /** @brief The gains in force: the design's, the high-pass corner resolved, or the last set_gains. */
     [[nodiscard]] constexpr design::ESCGains<T> gains() const {
         return design::ESCGains<T>{
-            .dither_amplitude = k_.dither_amplitude,
-            .dither_omega = k_.dither_omega,
-            .gain = k_.gain,
-            .hp_omega = k_.hp_omega,
+            .dither_amplitude = k_->dither_amplitude,
+            .dither_omega = k_->dither_omega,
+            .gain = k_->gain,
+            .hp_omega = k_->hp_omega,
             .lp_omega = low_pass_corner(),
         };
     }
@@ -604,7 +605,7 @@ public:
     [[nodiscard]] constexpr bool set_gains(const design::ESCGains<T>& g)
         requires kHeld
     {
-        return take(g, k_.direction, k_.demod_phase, k_.u_init, k_.Ts);
+        return take(g, k_->direction, k_->demod_phase, k_->u_init, k_->Ts);
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
@@ -643,14 +644,14 @@ public:
     [[nodiscard]] constexpr T gradient() const { return gradient_; }
 
     /** @brief [s] The tick's sample period T_s. */
-    [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
+    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /** @brief False when default-constructed (no design: its T_s and dither are a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() holds û. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Back to û₀ (inside the limits as they stand), the dither at phase 0 and the filters cleared. */
     constexpr void reset() {
-        uhat_ = within(k_.u_init);
+        uhat_ = within(k_->u_init);
         dither_s_ = T{0};
         dither_c_ = T{1};
         hp_state_ = T{0};
@@ -706,7 +707,7 @@ private:
     /** @brief [rad/s] The gradient low-pass's corner: 0 where the structure holds none. */
     [[nodiscard]] constexpr T low_pass_corner() const {
         if constexpr (kS.low_pass) {
-            return k_.lp.omega;
+            return k_->lp.omega;
         } else {
             return T{0};
         }
@@ -737,7 +738,7 @@ private:
             if (!set) {
                 return false;
             }
-            k_ = *set;
+            k_.set = *set;
             return true;
         } else {
             static_cast<void>(g);
@@ -745,7 +746,7 @@ private:
             static_cast<void>(demod_phase);
             static_cast<void>(u_init);
             static_cast<void>(Ts);
-            return GainSet::ok; // checked once, when the type was formed: no trigonometry at start-up
+            return Store::ok; // checked once, when the type was formed: no trigonometry at start-up
         }
     }
 
@@ -754,14 +755,14 @@ private:
     // no trig and no fmod. φ ← φ + ωTs, then |phasor| is pulled back to 1 with one Newton step of
     // 1/√(s² + c²) (no sqrt; holds the norm at 1 to roundoff indefinitely).
     constexpr void advance_dither() {
-        const T s = (dither_s_ * k_.rot_c) + (dither_c_ * k_.rot_s);
-        const T c = (dither_c_ * k_.rot_c) - (dither_s_ * k_.rot_s);
+        const T s = (dither_s_ * k_->rot_c) + (dither_c_ * k_->rot_s);
+        const T c = (dither_c_ * k_->rot_c) - (dither_s_ * k_->rot_s);
         const T k = (T{3} - ((s * s) + (c * c))) * static_cast<T>(0.5);
         dither_s_ = s * k;
         dither_c_ = c * k;
     }
 
-    [[no_unique_address]] GainSet        k_{};            ///< The gains, T_s and the rotation, filter coefficients and ±k·T_s at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store          k_{};            ///< The gains, T_s and the rotation, filter coefficients and ±k·T_s at it: members, or no storage on a constexpr design's Law<kRes, T>
     [[no_unique_address]] ActuatorLimit  actuator_lim_{}; ///< The actuator limits in force: none where a `constexpr` design leaves them out or they are the type's
     [[no_unique_address]] OperatingLimit op_lim_{};       ///< The operating point's limits in force: none where a `constexpr` design leaves them out or they are the type's
 
@@ -782,60 +783,24 @@ ExtremumSeekingController(const design::ESCResult<T>&) -> ExtremumSeekingControl
 
 namespace detail {
 
-/** @brief Whether @p R is an extremum-seeking design result. */
-template<typename R>
-inline constexpr bool is_esc_result = false;
-
-/** @brief design::esc's result. */
+/**
+ * @brief An extremum-seeking design deploys as ExtremumSeekingController. The structure is the
+ *        design's (ESCStructure): a gradient low-pass at lp_omega = 0 is no filter and no state, and
+ *        a limit the design leaves out no clamp. ::Tunable's set_gains keeps û and the dither's
+ *        phase, and refuses a low-pass corner other than 0 on a design without one.
+ */
 template<typename U>
-inline constexpr bool is_esc_result<design::ESCResult<U>> = true;
-
-/** @brief An extremum-seeking design (design::esc, design::esc_mppt). */
-template<const auto& Res>
-concept esc_design = is_esc_result<design_t<Res>>;
+struct law_family<design::ESCResult<U>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = ExtremumSeekingController<T, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        constexpr auto d = Res.template as<T>();
+        return esc_gain_set<esc_structure(Res)>(d.gains, d.direction, d.demod_phase, d.u_init, d.Ts);
+    }
+};
 
 } // namespace detail
-
-/**
- * @brief Law<kRes, T> of an extremum-seeking design made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
- *
- * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires detail::esc_design<Res>
-struct Law<Res, T> : detail::StartUpLaw<Res, ExtremumSeekingController<T>> {};
-
-/**
- * @brief Law<kRes, T> of a `constexpr` extremum-seeking design: the ExtremumSeekingController,
- *        its gains and limits constants of the type
- *
- * The dither's amplitude and rotation, the demodulation's, the filters' coefficients, ±k·T_s, û₀,
- * T_s and the limits are constants of the type (detail::ConstantESCGains,
- * detail::ConstantSisoLimits), in flash and folded into the tick: no set_gains or set_limits. Its
- * structure is the design's (detail::ESCStructure): a gradient low-pass at lp_omega = 0 is no
- * filter and no state, and a limit the design leaves out (an ActuatorLimits, an OperatingPointLimits)
- * no clamp. A failed design, or one whose gains or T_s its runtime refuses, does not compile
- * wherever the Law is declared. Nothing is assigned to it. Beside it:
- * - `Law<kRes, T>::Tunable`: the same structure with its gains and limits members: set_gains
- *   retunes them at run time, keeping û and the dither's phase, refusing a gain outside its domain
- *   or a low-pass corner other than 0 on a design without one; set_limits moves the limits it
- *   gives and refuses one it left out.
- * - `Law<kRes, T>::Dense`: the ExtremumSeekingController: a member a redesign assigns,
- *   `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires(detail::esc_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, ExtremumSeekingController<T, detail::ConstantESCGains<Res, T>>> {
-    using Tunable = detail::TunableLaw<Res, ExtremumSeekingController<T, detail::ESCGainSet<T, detail::ConstantESCGains<Res, T>::structure>>>; ///< The same structure, its values members: set_gains and set_limits within it
-    using Dense = ExtremumSeekingController<T>;                                                                                                ///< The runtime with members: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
-    static_assert(detail::ConstantESCGains<Res, T>::ok, "Law<kRes, T>: a gain of the extremum-seeking design is outside its domain, or the dither is not resolved at its Ts");
-    static_assert(Res.limits.valid(), "Law<kRes, T>: a limit of the extremum-seeking design is not a box (an end NaN or Inf, or a lower end above its upper one)");
-
-    using detail::ConstantLaw<Res, ExtremumSeekingController<T, detail::ConstantESCGains<Res, T>>>::operator=;
-};
 
 } // namespace damp

@@ -3,13 +3,15 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <cmath>
 #include <cstddef>
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
@@ -318,6 +320,44 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         CHECK(design::state_feedforward(scaled).success);
     }
 
+    TEST_CASE_TEMPLATE("state_feedforward and output_inverse refuse two inputs that act almost alike", T, float, double) {
+        // b₀ and b₁ an angle θ apart: κ(B) = cot(θ/2) ≈ 2/θ, and u* keeps ε/θ. Refused past 1/√ε,
+        // where half its digits are gone. The unit of the second input (k) changes neither verdict.
+        // The outputs x₀ and x₀ + x₁ both read the inputs' common part, so the decoupling matrix has
+        // rows θ apart (y = x would not do: the second output alone then gives u₁ to full accuracy).
+        const double root = std::sqrt(static_cast<double>(damp::eps<T>()));
+        const auto   model = [](double theta, double k) {
+            return StateSpace{
+                .A = Matrix<2, 2, T>::identity() * T(0.5),
+                .B = Matrix<2, 2, T>{{T(1), static_cast<T>(k * std::cos(theta))}, {T(0), static_cast<T>(k * std::sin(theta))}},
+                .C = Matrix<2, 2, T>{{T(1), T(0)}, {T(1), T(1)}},
+                .Ts = T(0.1),
+            };
+        };
+        for (const double k : {1.0, 1e-5, 1e5}) {
+            CAPTURE(k);
+            for (const double theta : {1.0, 0.1, 20.0 * root, 5.0 * root}) {
+                CAPTURE(theta);
+                const auto sys = model(theta, k);
+                const auto ff = design::state_feedforward(sys);
+                REQUIRE(ff.success);
+                CHECK(design::output_inverse<3>(sys).success);
+                // B⁺·B·u for u = (1, −1/k), the difference that cancels.
+                const ColVec<2, double> Bu{static_cast<double>(sys.B(0, 0)) - (static_cast<double>(sys.B(0, 1)) / k), -static_cast<double>(sys.B(1, 1)) / k};
+                for (size_t i = 0; i < 2; ++i) {
+                    const double u = (static_cast<double>(ff.B_pinv(i, 0)) * Bu[0]) + (static_cast<double>(ff.B_pinv(i, 1)) * Bu[1]);
+                    const double expected = (i == 0) ? 1.0 : -1.0 / k;
+                    CHECK(std::fabs(u - expected) <= 8.0 * static_cast<double>(damp::eps<T>()) / theta * std::fabs(expected));
+                }
+            }
+            for (const double theta : {1.5 * root, 0.1 * root}) {
+                CAPTURE(theta);
+                CHECK(design::state_feedforward(model(theta, k)).status == design::DesignStatus::singular);
+                CHECK(design::output_inverse<3>(model(theta, k)).status == design::DesignStatus::singular);
+            }
+        }
+    }
+
     TEST_CASE("output_inverse recovers x and u of a minimum-phase MIMO model, vector relative degree (1, 2)") {
         const auto sys = mimo_minimum_phase();
         const auto t = simulate<80>(sys, 5, 45);
@@ -401,9 +441,9 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         const double tol_x = 1024.0 * kEps;
         const double tol_u = 1024.0 * kEps * (1.0 + max_abs(res.u_zero));
         for (size_t i = 0; i < 3; ++i) {
-            CHECK(damp::abs(res.x_hold(i, 0) - target.target_r(i, 0)) <= tol_x);
+            CHECK(damp::abs(res.x_hold(i, 0) - target.target_y_ref(i, 0)) <= tol_x);
         }
-        CHECK(damp::abs(res.u_hold(0, 0) - target.target_r(3, 0)) <= tol_u);
+        CHECK(damp::abs(res.u_hold(0, 0) - target.target_y_ref(3, 0)) <= tol_u);
 
         // A held reference in float: x* = x_hold·y*, the zero dynamics stay at rest.
         OutputInverse<3, 1, 30, float>    inv{res};
@@ -465,8 +505,8 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         auto continuous = mimo_minimum_phase();
         continuous.Ts = 0.0;
         CHECK(design::output_inverse<3>(continuous).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{0, 2}}).status == design::DesignStatus::bad_weights);
-        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{0, 2}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_output_lists);
     }
 }
 

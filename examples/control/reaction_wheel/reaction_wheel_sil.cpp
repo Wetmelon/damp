@@ -16,8 +16,6 @@
  * reaction_wheel_controller.hpp.
  */
 
-#include <cstddef>
-
 #include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
@@ -82,30 +80,20 @@ template<typename Tick>
     const auto sensors = [](const ColVec<2, double>& x) -> ColVec<2, double> {
         return x; // the roll angle (fused on target) and the gyro's rate
     };
-    const auto law = [&tick](double /*t*/, const ColVec<2, double>& y) -> ColVec<1, double> {
-        return ColVec{static_cast<double>(tick(y.as<float>()))};
-    };
-    RK4<2>          rk4;
-    FixedStepSolver solver(rk4, Ts / 10.0);
-    const auto      sim = simulate_sampled(body, sensors, law, solver, Ts, ColVec{theta0, 0.0}, {0.0, t_end}, 10);
+    const auto            law = [&tick](double /*t*/, const ColVec<2, float>& y) { return tick(y); };
+    const FixedStepSolver solver(RK4<2>{}, Ts / 10.0);
+    const auto            sim = simulate_sampled(body, sensors, law, solver, Ts, ColVec{theta0, 0.0}, {0.0, t_end}, design::LogStride{10});
 
-    Response res{.final_tilt = sim.x.back()(0), .success = sim.success};
-    for (size_t i = 0; i < sim.t.size(); ++i) {
-        const double t = sim.t[i];
-        const double theta = sim.x[i](0);
-        res.torque_peak = damp::max(res.torque_peak, damp::abs(sim.u[i](0)));
-        if (t < t_payload) {
-            res.tilt_peak = damp::max(res.tilt_peak, damp::abs(theta));
-        }
-        if (t >= t_payload - 1.0 && t < t_payload) {
-            res.before_payload = damp::max(res.before_payload, damp::abs(theta));
-        }
-        if (t >= t_end - 1.0) {
-            res.last_second = damp::max(res.last_second, damp::abs(theta));
-        }
-        res.swing = damp::max(res.swing, -theta);
-    }
-    return res;
+    const auto tilt_over = [&sim](double t0, double t1) { return analysis::error_info(sim, 0, {t0, t1}, 0.0).worst; };
+    return {
+        .tilt_peak = tilt_over(0.0, t_payload),
+        .torque_peak = analysis::command_info(sim, 0, {0.0, t_end}).peak,
+        .before_payload = tilt_over(t_payload - 1.0, t_payload),
+        .last_second = tilt_over(t_end - 1.0, t_end),
+        .final_tilt = analysis::error_info(sim, 0, {0.0, t_end}, 0.0).last,
+        .swing = damp::max(-analysis::response_info(sim, 0, {0.0, t_end}, 0.0).min, 0.0),
+        .success = sim.success,
+    };
 }
 
 bool ok = true;

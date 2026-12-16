@@ -62,6 +62,8 @@ template<typename T>
  * against an initial zero buffer). The window's 1/N is formed when the window is set, so a tick
  * multiplies the sum by it: no division in the tick.
  *
+ * It is a primitive with no design: its one setting is the window.
+ *
  * @tparam MaxN Buffer capacity (largest supported window)
  * @tparam T    Scalar type (float or double)
  */
@@ -84,7 +86,7 @@ public:
     }
 
     /** @brief Push one sample, return the current N-sample average. */
-    constexpr T operator()(T x) {
+    constexpr T step(T x) {
         const T old = buffer_[idx_];
         buffer_[idx_] = x;
         idx_ = detail::ring_next(idx_, n_ - 1);

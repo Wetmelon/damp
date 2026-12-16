@@ -429,8 +429,15 @@ struct [[nodiscard]] LinearizationResult {
      * linearize is told how much drift is rest. With a RestTolerance the test is
      * |driftᵢ| ≤ max(128·(NX + NU)·ε·sᵢ, `rest_tolerance.drift[i]`): the tolerance is used as given,
      * as trim's certificate uses it, so a point trim certified with the same tolerance is at rest
-     * here. In float the bound is about 1e-4 of the terms' size, the scalar's own resolution of
-     * them, and a tolerance only widens it.
+     * here.
+     *
+     * This is a guard against a wrong point, not a certificate of accuracy. In float the bound is
+     * about 1e-4 of the terms' size, the scalar's own resolution of them, and a tolerance only
+     * widens it: at a point with a large coordinate a drift inside it can matter to the plant, but
+     * a law in float cannot resolve it either, and a tighter bound would refuse true equilibria for
+     * their rounding. To check finer than float does, linearize the model in double, where the
+     * bound is 1e-13 of the terms, and deploy the design in float (`Law<kRes, float>`). An
+     * application with a drift limit of its own reads `drift`.
      *
      * @return true at rest; false for a drift past that bound, one that is not finite, or a
      *         linearization that did not succeed
@@ -640,11 +647,14 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  *                 origin and no point without one), JacobianStep (ε; ∛eps without one) and
  *                 RestTolerance (the drift and the output taken for rest and 0; the rounding bound
  *                 alone without one), each at most once (another kind does not compile)
- * @return LinearizationResult with A, B, C, D Jacobians, the point and the drift there; refused with
- *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive, a
- *         RestTolerance entry that is negative or not finite, or an operating point with an entry
- *         that is not finite, and DesignStatus::bad_weights when the model's ẋ or its output there,
- *         or a Jacobian entry, is not finite
+ * @return The linearization, a @ref LinearizationResult with the Jacobians A, B, C and D, the point and
+ *         the drift there.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a JacobianStep that is not finite and positive, a RestTolerance entry that is
+ *   negative or not finite, or an operating point with an entry that is not finite.
+ * - `bad_weights`: the model's ẋ or its output at the point, or a Jacobian entry, is not finite.
+ *
  * @note Compare with MATLAB®'s linearize and linmod (matlab::linmod), and with python-control's
  *       linearize, which return the Jacobians at any point and drop f there, and with Drake's
  *       Linearize, which refuses a point where an entry of ẋ passes equilibrium_check_tolerance, one

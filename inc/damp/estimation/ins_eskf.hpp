@@ -281,7 +281,7 @@ template<typename T = double>
     T                    dt
 ) {
     PatternMatrix<kInsTransitionPattern, T> F{};
-    if (!damp::finite_positive(dt)) {
+    if (!detail::period_usable(dt)) {
         return F; // the identity
     }
 
@@ -335,8 +335,20 @@ ins_inject(InsState<T>& x, const ColVec<kInsErrorDim, T>& dx) {
     return G;
 }
 
+namespace detail {
+
+/** @brief Whether an INS can predict on an IMU sample over @p dt: every entry finite and dt not negative. One that is not would stay in the state and the covariance. */
+template<typename T>
+[[nodiscard]] constexpr bool imu_sample_usable(const ImuSample<T>& imu, T dt) {
+    return entries_finite(imu.gyro) && entries_finite(imu.accel) && period_usable(dt);
+}
+
+} // namespace detail
+
 /**
  * @brief Mechanize nominal state and propagate the error covariance
+ *
+ * An IMU sample or a @p dt that is not finite, or a negative @p dt, changes neither.
  *
  * @param eskf  15-state filter (its density Q_c set)
  * @param x     nominal INS state (updated by mechanization)
@@ -354,6 +366,9 @@ constexpr void ins_predict(
     NavFrame                                 frame,
     T                                        g = kStandardGravity<T>
 ) {
+    if (!detail::imu_sample_usable(imu, dt)) {
+        return;
+    }
     const Vec3<T> omega = imu.gyro - x.b_g;
     const Vec3<T> a_b = imu.accel - x.b_a;
     // Jacobian at pre-step orientation (standard first-order practice)
@@ -495,7 +510,8 @@ constexpr void ins_update_zupt(
  * @brief Sparse dual-antenna / yaw heading update (scalar)
  *
  * Innovation is the wrapped heading residual. Jacobian couples into @f$ \delta\theta @f$
- * via the body baseline direction (default body +x).
+ * via the body baseline direction (default body +x). A heading that is not finite is refused, as
+ * every reading is (last_status()); it is checked before the wrap, which may make a number of it.
  *
  * @param eskf       filter
  * @param x          nominal state
@@ -513,6 +529,10 @@ constexpr void ins_update_heading(
     NavFrame                                 frame,
     const Vec3<T>&                           body_axis = Vec3<T>{T{1}, T{0}, T{0}}
 ) {
+    if (!damp::isfinite(psi_meas)) {
+        detail::refuse_update(eskf);
+        return;
+    }
     detail::correct_estimate(x, [&eskf, psi_meas, &R_psi, frame, body_axis](InsState<T>& xhat) {
         const Vec3<T> f = xhat.q.rotate(body_axis);
         const T       psi_pred = detail::heading_from_forward_nav(f, frame);
@@ -537,6 +557,8 @@ constexpr void ins_update_heading(
  * @brief Sparse orientation update from a measured body→nav quaternion
  *
  * Right-multiplicative residual: @f$ \delta\theta = \log(q^{-1} \otimes q_{\mathrm{meas}}) @f$.
+ * A reading that is not finite, or a zero quaternion, which is no attitude, is refused
+ * (last_status()): its logarithm may come out as 0, the residual of an exact match.
  *
  * @param eskf   INS error-state filter (updated in place)
  * @param x      nominal INS state (corrected after a successful update)
@@ -550,6 +572,10 @@ constexpr void ins_update_orientation(
     const Quaternion<T>&                     q_meas,
     const Matrix<3, 3, T>&                   R_att
 ) {
+    if (!damp::finite_positive(q_meas.norm_squared())) { // a NaN or an Inf entry carries into the sum
+        detail::refuse_update(eskf);
+        return;
+    }
     detail::correct_estimate(x, [&eskf, q_meas, &R_att](InsState<T>& xhat) {
         const Quaternion<T>                            dq = (xhat.q.conjugate() * q_meas).normalized();
         const Vec3<T>                                  dth = dq.log();
@@ -619,8 +645,9 @@ constexpr void ins_update_pose_heading(
  * valid() is false for a navigator that cannot run: built from a failed design (which does not
  * compile where the navigator is constant-evaluated), or from a Q_c, a P₀ or a position R that is
  * not a covariance. An invalid navigator changes nothing: predict leaves the nominal state and
- * the covariance where they are, and every aiding update is refused (last_status()). Otherwise
- * last_status() is what the last aiding update did.
+ * the covariance where they are, and every aiding update is refused (last_status()). An IMU sample
+ * or a dt that is not finite, or a negative dt, changes nothing either, and last_status() is refused until the next
+ * aiding update. Otherwise last_status() is what the last aiding update did.
  *
  * @tparam T Scalar type (default float for embedded)
  *
@@ -698,16 +725,18 @@ public:
         x_.b_a = Vec3<T>{other.state().b_a.template as<T>()};
     }
 
-    /** @brief One IMU step: mechanize nominal + propagate covariance. An invalid navigator changes nothing. */
+    /** @brief One IMU step: mechanize nominal + propagate covariance. An invalid navigator, or a sample or dt that is not finite or a negative dt, is refused (last_status()), the state and covariance held. */
     constexpr void predict(const ImuSample<T>& imu, T dt) {
-        if (valid()) {
-            ins_predict(eskf_, x_, imu, dt, frame_, g_);
+        if (!valid() || !detail::imu_sample_usable(imu, dt)) {
+            record(false);
+            return;
         }
+        ins_predict(eskf_, x_, imu, dt, frame_, g_);
     }
 
     /** @brief True when the navigator runs: from a successful design, or a Q_c, P₀ and position R that are covariances. */
     [[nodiscard]] constexpr bool valid() const { return eskf_.valid() && position_noise_valid_; }
-    /** @brief What the last aiding update did: taken, or refused (S not positive definite, a reading that is not finite, or the navigator not valid()). */
+    /** @brief What the last aiding update did: taken, or refused (S not positive definite, a reading that is not finite, or the navigator not valid()); refused too once predict refused its sample or dt, until the next aiding update. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
     constexpr void update_position(
@@ -831,7 +860,7 @@ private:
     template<typename>
     friend class InsNavigator;
 
-    /** @brief Keep an aiding update's outcome for last_status(): refused for any taken while not valid(). */
+    /** @brief Keep a reading's outcome for last_status(): refused for an aiding update while not valid() and for an IMU sample that is not finite. */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     ErrorStateKalmanFilter<kInsErrorDim, T> eskf_{};
@@ -839,7 +868,7 @@ private:
     InsState<T>                             x_{};
     NavFrame                                frame_{NavFrame::NED};
     T                                       g_{kStandardGravity<T>};
-    UpdateStatus                            last_status_{UpdateStatus::ok}; ///< What the last aiding update did
+    UpdateStatus                            last_status_{UpdateStatus::ok}; ///< What the last aiding update did, or refused for an IMU sample since
     bool                                    position_noise_valid_{true};    ///< R_pos_ is a covariance
 };
 

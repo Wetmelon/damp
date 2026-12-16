@@ -26,10 +26,11 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/core.hpp"
-#include "damp/matrix/eigen.hpp" // scale_by_pow2
+#include "damp/matrix/decomposition.hpp" // householder_vector, is_finite_entry, prescale_exponent
 #include "damp/matrix/matrix_traits.hpp"
 
 namespace damp {
@@ -52,6 +53,35 @@ struct [[nodiscard]] SVDResult {
 
     /** @brief True for finite input whose Jacobi sweeps converged to singular values that fit in T. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same decomposition in the scalar @p U (real matrices). */
+    template<typename U>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] constexpr SVDResult<M, N, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/**
+ * @brief Result of a values-only singular value computation.
+ *
+ * Holds the min(M, N) singular values in non-increasing order, skipping the
+ * accumulation of left and right singular vectors U and V.
+ */
+template<size_t M, size_t N, typename T>
+struct [[nodiscard]] SingularValuesResult {
+    damp::array<scalar_type_t<T>, (M < N ? M : N)> singular_values{}; ///< Descending, ≥ 0.
+    bool                                           success{false};    ///< Finite input, the Jacobi sweeps converged, and every σ fits in T.
+
+    /** @brief True for finite input whose Jacobi sweeps converged to singular values that fit in T. */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same singular values in the scalar @p U (real matrices). */
+    template<typename U>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] constexpr SingularValuesResult<M, N, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 namespace detail {
@@ -63,7 +93,10 @@ template<size_t M, size_t N, typename T>
 }
 
 /**
- * @brief One-sided Jacobi SVD of a tall/square matrix A (P×Q, P ≥ Q).
+ * @brief Direct one-sided Jacobi SVD kernel on a P×Q matrix (P ≥ Q).
+ *
+ * When @p ComputeVectors is false, skips accumulating right rotations V and
+ * completing the left unitary factor U, returning SingularValuesResult.
  *
  * Orthogonalizes the columns of A by a sequence of two-sided rotations; the
  * orthogonalized column norms are the singular values, the normalized columns
@@ -93,47 +126,34 @@ template<size_t M, size_t N, typename T>
  * @see "Jacobi's method is more accurate than QR" (Demmel & Veselić, 1992), SIAM J. Matrix Anal. Appl. 13(4)
  * @see "New fast and accurate Jacobi SVD algorithm I" (Drmač & Veselić, 2008), SIAM J. Matrix Anal. Appl. 29(4)
  */
-template<size_t P, size_t Q, typename T>
-[[nodiscard]] constexpr SVDResult<P, Q, T> jacobi_svd_tall(const Matrix<P, Q, T>& A) {
-    static_assert(P >= Q, "jacobi_svd_tall requires P >= Q (transpose wide inputs)");
+template<bool ComputeVectors, size_t P, size_t Q, typename T>
+[[nodiscard]] constexpr damp::conditional_t<ComputeVectors, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>
+jacobi_svd_core(const Matrix<P, Q, T>& A) {
+    static_assert(P >= Q, "jacobi_svd_core requires P >= Q (transpose wide inputs)");
     using real_t = scalar_type_t<T>;
+    using result_t = damp::conditional_t<ComputeVectors, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>;
     const real_t tol = static_cast<real_t>(P) * damp::eps<T>();
     // Below min/eps a column norm has lost relative precision: its direction is noise.
     const real_t tiny = damp::numeric_limits<real_t>::min() / damp::eps<T>();
-    // A column norm can reach √P·max|a|; past this, rescale before taking norms.
-    const real_t big = damp::numeric_limits<real_t>::max() / (real_t{2} * static_cast<real_t>(P));
 
-    real_t amax = real_t{0};
-    for (size_t i = 0; i < P; ++i) {
-        for (size_t j = 0; j < Q; ++j) {
-            amax = damp::max(amax, damp::abs(A(i, j)));
-        }
-    }
-    // Rescale only when needed: up when every entry is below one (none is pushed toward
-    // underflow), down when a norm could overflow. Otherwise a graded A keeps its entries.
-    // W = A/2^e, scaled exactly: no reciprocal of amax, which flushes or overflows near the ends.
-    int e = 0;
-    if (amax > real_t{0} && amax < real_t{1}) {
-        e = detail::binary_exponent(amax); // largest entry of W in [1, 2)
-    } else if (amax > big) {
-        e = detail::binary_exponent(amax) - detail::binary_exponent(big) + 1; // below big
-    }
-    const auto pow2 = [](T x, int k) {
-        if constexpr (damp::is_floating_point_v<T>) {
-            return scale_by_pow2(x, k);
-        } else {
-            return T{scale_by_pow2(x.real(), k), scale_by_pow2(x.imag(), k)};
-        }
-    };
+    const int       e = prescale_exponent(A);
     Matrix<P, Q, T> W = A;
-    if (e != 0) {
-        for (size_t i = 0; i < P; ++i) {
-            for (size_t j = 0; j < Q; ++j) {
-                W(i, j) = pow2(A(i, j), -e);
-            }
-        }
+    scale_entries(W, -e);
+
+    // Fast path for a single column when only singular values are requested.
+    if constexpr (!ComputeVectors && Q == 1) {
+        result_t     out;
+        const real_t n = detail::scaled_norm2<real_t>(P, [&](size_t i) { return damp::abs(W(i, 0)); });
+        const real_t s0 = (n >= tiny) ? scale_by_pow2(n, e) : real_t{0};
+        out.singular_values[0] = s0;
+        out.success = damp::isfinite(s0);
+        return out;
     }
-    Matrix<Q, Q, T> V = Matrix<Q, Q, T>::identity();
+
+    Matrix<Q, Q, T> V{};
+    if constexpr (ComputeVectors) {
+        V = Matrix<Q, Q, T>::identity();
+    }
 
     // Column j of the working matrix is W(:, j)·d[j] with W(:, j) a unit vector (Drmač–Veselić):
     // cosines are plain inner products of unit vectors, with no reciprocal norms that fast-math
@@ -229,11 +249,13 @@ template<size_t P, size_t Q, typename T>
                     }
                     renormalize(p, d[p]);
                     renormalize(q, d[q]);
-                    for (size_t i = 0; i < Q; ++i) {
-                        const T vip = V(i, p);
-                        const T viq = V(i, q);
-                        V(i, p) = (c * vip) + ((ph * T{sn}) * viq);
-                        V(i, q) = (-sn * vip) + (phc * viq);
+                    if constexpr (ComputeVectors) {
+                        for (size_t i = 0; i < Q; ++i) {
+                            const T vip = V(i, p);
+                            const T viq = V(i, q);
+                            V(i, p) = (c * vip) + ((ph * T{sn}) * viq);
+                            V(i, q) = (-sn * vip) + (phc * viq);
+                        }
                     }
                 }
             }
@@ -245,11 +267,13 @@ template<size_t P, size_t Q, typename T>
     }
 
     // Singular values = column norms; economy U = the unit columns.
-    SVDResult<P, Q, T> out;
-    out.singular_V = V;
+    result_t out;
     out.success = converged;
     for (size_t j = 0; j < Q; ++j) {
         out.singular_values[j] = d[j];
+    }
+    if constexpr (ComputeVectors) {
+        out.singular_V = V;
     }
 
     // Sort singular values descending, permuting Ue (= W) and V columns with them.
@@ -262,72 +286,76 @@ template<size_t P, size_t Q, typename T>
         }
         if (best != i) {
             damp::swap(out.singular_values[i], out.singular_values[best]);
-            for (size_t r = 0; r < P; ++r) {
-                damp::swap(W(r, i), W(r, best));
-            }
-            for (size_t r = 0; r < Q; ++r) {
-                damp::swap(out.singular_V(r, i), out.singular_V(r, best));
+            if constexpr (ComputeVectors) {
+                for (size_t r = 0; r < P; ++r) {
+                    damp::swap(W(r, i), W(r, best));
+                }
+                for (size_t r = 0; r < Q; ++r) {
+                    damp::swap(out.singular_V(r, i), out.singular_V(r, best));
+                }
             }
         }
     }
 
-    // Every nonzero column is orthogonal to the others in the relative sense,
-    // so it normalizes into a left singular vector (sorted: zeros trail).
-    // Residue columns (norm below min/eps) were zeroed by renormalize and are not
-    // orthogonal to the others; the completion below supplies their left vectors.
-    size_t rank = 0;
-    for (size_t j = 0; j < Q; ++j) {
-        if (out.singular_values[j] > real_t{0}) {
-            for (size_t i = 0; i < P; ++i) {
-                out.singular_U(i, j) = W(i, j);
+    if constexpr (ComputeVectors) {
+        // Every nonzero column is orthogonal to the others in the relative sense,
+        // so it normalizes into a left singular vector (sorted: zeros trail).
+        // Residue columns (norm below min/eps) were zeroed by renormalize and are not
+        // orthogonal to the others; the completion below supplies their left vectors.
+        size_t rank = 0;
+        for (size_t j = 0; j < Q; ++j) {
+            if (out.singular_values[j] > real_t{0}) {
+                for (size_t i = 0; i < P; ++i) {
+                    out.singular_U(i, j) = W(i, j);
+                }
+                ++rank;
             }
-            ++rank;
         }
-    }
 
-    // Complete U to a full P×P unitary: repeatedly add the standard basis vector
-    // with the largest residual against the columns chosen so far. The leading
-    // `rank` columns (the reliable singular vectors) are kept fixed.
-    for (size_t filled = rank; filled < P; ++filled) {
-        damp::array<T, P> best_v{};
-        real_t            best_norm = real_t{0};
-        for (size_t k = 0; k < P; ++k) {
-            damp::array<T, P> v{};
-            v[k] = T{1};
+        // Complete U to a full P×P unitary: repeatedly add the standard basis vector
+        // with the largest residual against the columns chosen so far. The leading
+        // `rank` columns (the reliable singular vectors) are kept fixed.
+        for (size_t filled = rank; filled < P; ++filled) {
+            damp::array<T, P> best_v{};
+            real_t            best_norm = real_t{0};
+            for (size_t k = 0; k < P; ++k) {
+                damp::array<T, P> v{};
+                v[k] = T{1};
+                for (size_t j = 0; j < filled; ++j) {
+                    T proj = T{0};
+                    for (size_t i = 0; i < P; ++i) {
+                        proj += damp::conj(out.singular_U(i, j)) * v[i];
+                    }
+                    for (size_t i = 0; i < P; ++i) {
+                        v[i] -= proj * out.singular_U(i, j);
+                    }
+                }
+                real_t nrm_sq = real_t{0};
+                for (size_t i = 0; i < P; ++i) {
+                    const real_t a = damp::abs(v[i]);
+                    nrm_sq += a * a;
+                }
+                const real_t nrm = damp::sqrt(nrm_sq);
+                if (nrm > best_norm) {
+                    best_norm = nrm;
+                    best_v = v;
+                }
+            }
+            // One Gram–Schmidt pass leaves the winner ~filled·eps/best_norm off the span it was
+            // projected against; a second pass restores eps ("twice is enough"). Its norm changes
+            // only to second order in that residue.
             for (size_t j = 0; j < filled; ++j) {
                 T proj = T{0};
                 for (size_t i = 0; i < P; ++i) {
-                    proj += damp::conj(out.singular_U(i, j)) * v[i];
+                    proj += damp::conj(out.singular_U(i, j)) * best_v[i];
                 }
                 for (size_t i = 0; i < P; ++i) {
-                    v[i] -= proj * out.singular_U(i, j);
+                    best_v[i] -= proj * out.singular_U(i, j);
                 }
             }
-            real_t nrm_sq = real_t{0};
             for (size_t i = 0; i < P; ++i) {
-                const real_t a = damp::abs(v[i]);
-                nrm_sq += a * a;
+                out.singular_U(i, filled) = best_v[i] / best_norm;
             }
-            const real_t nrm = damp::sqrt(nrm_sq);
-            if (nrm > best_norm) {
-                best_norm = nrm;
-                best_v = v;
-            }
-        }
-        // One Gram–Schmidt pass leaves the winner ~filled·eps/best_norm off the span it was
-        // projected against; a second pass restores eps ("twice is enough"). Its norm changes
-        // only to second order in that residue.
-        for (size_t j = 0; j < filled; ++j) {
-            T proj = T{0};
-            for (size_t i = 0; i < P; ++i) {
-                proj += damp::conj(out.singular_U(i, j)) * best_v[i];
-            }
-            for (size_t i = 0; i < P; ++i) {
-                best_v[i] -= proj * out.singular_U(i, j);
-            }
-        }
-        for (size_t i = 0; i < P; ++i) {
-            out.singular_U(i, filled) = best_v[i] / best_norm;
         }
     }
 
@@ -338,12 +366,193 @@ template<size_t P, size_t Q, typename T>
     return out;
 }
 
+/**
+ * @brief One-sided Jacobi SVD of a tall/square matrix A (P×Q, P ≥ Q) with QR preconditioning.
+ *
+ * A tall matrix (P > Q ≥ 2) is first reduced by Householder QR, @f$ P_r A \Pi = Q_1 R @f$, and
+ * the Jacobi sweeps run on the Q×Q lower triangle @f$ R^H @f$ (Drmač & Veselić, 2008), which
+ * takes fewer sweeps than R: @f$ O(Q^3) @f$ a sweep instead of @f$ O(P Q^2) @f$.
+ *
+ * The small singular values of a graded matrix survive the reduction:
+ * - a reflector acts on each column alone, so its error is relative to that column's norm, and a
+ *   grading of the columns costs nothing;
+ * - a grading of the rows does: an unsorted QR adds roundoff of the largest row to the smallest.
+ *   Rows sorted by their largest entry, with the columns pivoted, make the error relative to each
+ *   row too (Cox & Higham, 1998, Theorem 2.5). Without the sort a 6×4 graded by 10^±8 lost every
+ *   digit of its small singular values in float.
+ *
+ * With @p ComputeVectors, the reflectors applied in reverse to @f$ \mathrm{blkdiag}(U_R, I) @f$
+ * give the full P×P unitary U, with no Gram–Schmidt completion.
+ *
+ * @see "New Fast and Accurate Jacobi SVD Algorithm: I" (Drmač & Veselić, 2008),
+ *      SIAM J. Matrix Anal. Appl. 29(4)
+ * @see "Stability of Householder QR Factorization for Weighted Least Squares Problems"
+ *      (Cox & Higham, 1998), §2
+ */
+template<bool ComputeVectors, size_t P, size_t Q, typename T>
+[[nodiscard]] constexpr damp::conditional_t<ComputeVectors, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>
+jacobi_svd_tall(const Matrix<P, Q, T>& A) {
+    static_assert(P >= Q, "jacobi_svd_tall requires P >= Q (transpose wide inputs)");
+    if constexpr (P == Q || Q < 2) {
+        return jacobi_svd_core<ComputeVectors, P, Q, T>(A);
+    } else {
+        using real_t = scalar_type_t<T>;
+
+        // Row i of W is row rows[i] of A/2^e, largest entry first.
+        const int              e = prescale_exponent(A);
+        damp::array<size_t, P> rows{};
+        damp::array<real_t, P> row_max{};
+        for (size_t i = 0; i < P; ++i) {
+            real_t m = real_t{0};
+            for (size_t j = 0; j < Q; ++j) {
+                m = damp::max(m, damp::abs(A(i, j)));
+            }
+            size_t at = i;
+            for (; at > 0 && row_max[at - 1] < m; --at) {
+                row_max[at] = row_max[at - 1];
+                rows[at] = rows[at - 1];
+            }
+            row_max[at] = m;
+            rows[at] = i;
+        }
+        Matrix<P, Q, T> W{};
+        for (size_t i = 0; i < P; ++i) {
+            for (size_t j = 0; j < Q; ++j) {
+                W(i, j) = A(rows[i], j);
+            }
+        }
+        scale_entries(W, -e);
+
+        // Column j of W is column cols[j] of A.
+        damp::array<size_t, Q> cols{};
+        for (size_t j = 0; j < Q; ++j) {
+            cols[j] = j;
+        }
+        damp::array<damp::array<T, P>, Q> vs{};
+        damp::array<real_t, Q>            betas{};
+        for (size_t k = 0; k < Q; ++k) {
+            size_t piv = k;
+            real_t largest = real_t{0};
+            for (size_t j = k; j < Q; ++j) {
+                const real_t nrm = norm2<real_t>(P - k, [&](size_t i) { return real_t{damp::abs(W(k + i, j))}; });
+                if (nrm > largest) {
+                    largest = nrm;
+                    piv = j;
+                }
+            }
+            if (piv != k) {
+                for (size_t i = 0; i < P; ++i) {
+                    damp::swap(W(i, k), W(i, piv));
+                }
+                damp::swap(cols[k], cols[piv]);
+            }
+            betas[k] = detail::householder_vector(W, k, vs[k]);
+            if (betas[k] != real_t{0}) {
+                detail::apply_householder_left(W, vs[k], betas[k], k, k);
+            }
+        }
+
+        Matrix<Q, Q, T> L{}; // Rᴴ
+        for (size_t i = 0; i < Q; ++i) {
+            for (size_t j = i; j < Q; ++j) {
+                L(j, i) = damp::conj(W(i, j));
+            }
+        }
+        const auto sl = jacobi_svd_core<ComputeVectors, Q, Q, T>(L);
+
+        damp::conditional_t<ComputeVectors, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>> out;
+        out.success = sl.success;
+        for (size_t j = 0; j < Q; ++j) {
+            out.singular_values[j] = scale_by_pow2(sl.singular_values[j], e);
+            out.success = out.success && damp::isfinite(out.singular_values[j]);
+        }
+
+        if constexpr (ComputeVectors) {
+            // Rᴴ = U_L·Σ·V_Lᴴ ⇒ W = Q₁·V_L·Σ·U_Lᴴ, with V and U put back in A's order.
+            Matrix<P, P, T> U{};
+            for (size_t i = 0; i < P; ++i) {
+                U(i, i) = T{1};
+            }
+            for (size_t i = 0; i < Q; ++i) {
+                for (size_t j = 0; j < Q; ++j) {
+                    out.singular_V(cols[i], j) = sl.singular_U(i, j);
+                    U(i, j) = sl.singular_V(i, j);
+                }
+            }
+            for (size_t k = Q; k-- > 0;) {
+                if (betas[k] != real_t{0}) {
+                    detail::apply_householder_left(U, vs[k], betas[k], k, 0);
+                }
+            }
+            for (size_t i = 0; i < P; ++i) {
+                for (size_t j = 0; j < P; ++j) {
+                    out.singular_U(rows[i], j) = U(i, j);
+                }
+            }
+        }
+        return out;
+    }
+}
+
+/** @brief Count singular values above rel_tol·σ_max; returns 0 on failure. */
+template<size_t M, size_t N, typename T>
+[[nodiscard]] constexpr size_t rank_from_values(
+    const damp::array<scalar_type_t<T>, (M < N ? M : N)>& values,
+    bool                                                  success,
+    scalar_type_t<T>                                      rel_tol
+) {
+    if (!success) {
+        return 0;
+    }
+    constexpr size_t       K = (M < N) ? M : N;
+    const scalar_type_t<T> smax = (K > 0) ? values[0] : scalar_type_t<T>{0};
+    const scalar_type_t<T> tol = smax * rel_tol;
+    size_t                 r = 0;
+    for (size_t k = 0; k < K; ++k) {
+        if (values[k] > tol) {
+            ++r;
+        }
+    }
+    return r;
+}
+
 } // namespace detail
+
+/**
+ * @brief Singular values of a matrix without forming the singular vectors U and V.
+ *
+ * Uses the same QR-preconditioned one-sided Jacobi algorithm as svd(), skipping
+ * right-rotation accumulation and left-vector completion. Intended for rank,
+ * spectral norm, and conditioning checks where only the singular values are needed.
+ *
+ * @tparam M Rows
+ * @tparam N Columns
+ * @tparam T Element type (float/double or damp::complex thereof)
+ * @param A Input matrix (any shape)
+ * @return SingularValuesResult with descending singular values; success is false
+ *         for non-finite input, unconverged sweeps, or a singular value above max(T).
+ *
+ * @note Compare with MATLAB®'s svd(A) (single output).
+ */
+template<size_t M, size_t N, typename T>
+[[nodiscard]] constexpr SingularValuesResult<M, N, T> singular_values(const Matrix<M, N, T>& A) {
+    if (!mat::all_of(A, [](const T& v) { return detail::is_finite_entry(v); })) {
+        return SingularValuesResult<M, N, T>{};
+    }
+    if constexpr (M >= N) {
+        return detail::jacobi_svd_tall<false, M, N, T>(A);
+    } else {
+        const auto r = detail::jacobi_svd_tall<false, N, M, T>(A.conjugate_transpose());
+        return SingularValuesResult<M, N, T>{r.singular_values, r.success};
+    }
+}
 
 /**
  * @brief Full singular value decomposition A = U·Σ·Vᴴ (one-sided Jacobi).
  *
- * @tparam M Rows, @tparam N Columns, @tparam T float/double or damp::complex.
+ * @tparam M Rows
+ * @tparam N Columns
+ * @tparam T Element type (float/double or damp::complex thereof)
  * @param A Input matrix (any shape).
  * @return SVDResult with unitary U (M×M), descending singular values, unitary
  *         V (N×N). Wide inputs (M < N) are handled by decomposing Aᴴ internally.
@@ -355,23 +564,16 @@ template<size_t P, size_t Q, typename T>
  */
 template<size_t M, size_t N, typename T>
 [[nodiscard]] constexpr SVDResult<M, N, T> svd(const Matrix<M, N, T>& A) {
-    const bool finite = mat::all_of(A, [](const T& v) {
-        if constexpr (damp::is_floating_point_v<T>) {
-            return damp::isfinite(v);
-        } else {
-            return damp::isfinite(v.real()) && damp::isfinite(v.imag());
-        }
-    });
-    if (!finite) {
+    if (!mat::all_of(A, [](const T& v) { return detail::is_finite_entry(v); })) {
         // The sweeps would zero a NaN column and report plausible singular values. The result
         // stays zero: a quiet_NaN() fill is poison under clang's -ffinite-math-only, and read 0.
         return SVDResult<M, N, T>{};
     }
     if constexpr (M >= N) {
-        return detail::jacobi_svd_tall<M, N, T>(A);
+        return detail::jacobi_svd_tall<true, M, N, T>(A);
     } else {
         // A = (Aᴴ)ᴴ = (Uᵣ·Σ·Vᵣᴴ)ᴴ = Vᵣ·Σ·Uᵣᴴ ⇒ swap the factors.
-        const auto r = detail::jacobi_svd_tall<N, M, T>(A.conjugate_transpose());
+        const auto r = detail::jacobi_svd_tall<true, N, M, T>(A.conjugate_transpose());
         return SVDResult<M, N, T>{r.singular_V, r.singular_values, r.singular_U, r.success};
     }
 }
@@ -388,19 +590,7 @@ template<size_t M, size_t N, typename T>
     const SVDResult<M, N, T>& result,
     scalar_type_t<T>          rel_tol = detail::svd_default_rel_tol<M, N, T>()
 ) {
-    if (!result.success) {
-        return 0;
-    }
-    constexpr size_t       K = (M < N) ? M : N;
-    const scalar_type_t<T> smax = (K > 0) ? result.singular_values[0] : scalar_type_t<T>{0};
-    const scalar_type_t<T> tol = smax * rel_tol;
-    size_t                 r = 0;
-    for (size_t k = 0; k < K; ++k) {
-        if (result.singular_values[k] > tol) {
-            ++r;
-        }
-    }
-    return r;
+    return detail::rank_from_values<M, N, T>(result.singular_values, result.success, rel_tol);
 }
 
 /**
@@ -468,6 +658,13 @@ template<size_t N, typename T>
 struct [[nodiscard]] NullSpace {
     Matrix<N, N, T> vectors{}; ///< Kernel basis = the last `dim` columns.
     size_t          dim = 0;   ///< Nullity (number of basis vectors).
+
+    /** @brief The same basis in the scalar @p U (real matrices). */
+    template<typename U>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] constexpr NullSpace<N, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**

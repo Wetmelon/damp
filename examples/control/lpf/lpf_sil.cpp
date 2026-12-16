@@ -37,7 +37,7 @@ template<typename Filter>
     int              m = 0;
     for (int k = 0; k < n; ++k) {
         const double t = static_cast<double>(k) * Ts;
-        const double y = static_cast<double>(filter(static_cast<float>(damp::sin(w * t))));
+        const double y = static_cast<double>(filter.step(static_cast<float>(damp::sin(w * t))));
         if (k >= n / 2) {
             s += y * damp::sin(w * t);
             c += y * damp::cos(w * t);
@@ -76,7 +76,7 @@ int main() {
     float prev = 0.0f;
     bool  monotone = true;
     for (int i = 0; i < 101; ++i) {
-        const float y = lpf(1.0f);
+        const float y = lpf.step(1.0f);
         if (i % 20 == 0) {
             fmt::print("Step {}: output = {:.4f}\n", i, static_cast<double>(y));
         }

@@ -37,10 +37,11 @@ enum class DesignStatus : uint8_t {
     not_detectable,      ///< (A, C) cannot be detected (estimator designs, through the dual), or a disturbance model's augmented [x; d] cannot
     not_converged,       ///< Iteration cap reached, the Schur form did not isolate the stable subspace, or the result overflowed the range of T (a discretization whose unstable mode grows past it within one period)
     singular,            ///< Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance, a target with no unique steady state
-    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, an output index outside [0, NY), a model or noise entry that is not finite
+    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, a state, input or reference index out of range or listed twice, a model or noise entry that is not finite
     not_placeable,       ///< Pole placement cannot assign the requested spectrum
     invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
     invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping or bandwidth; a limit that is not a box
+    bad_output_lists,    ///< A list of outputs (TrackedOutputs, an .outputs) holds an index outside [0, NY) or one twice, an IntegralAction's or a disturbance model's .outputs lists an output a TrackedOutputs beside it does not, both list the same one, or an IntegralAction lists every tracked output in another order, or an MPC's TrackedOutputs lists every output in another order than the plant's
     not_at_rest,         ///< The plant is a linearization whose point is not an equilibrium of its model, ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would hold a point the plant leaves. design::trim finds a point at rest
     output_offset,       ///< The plant is a linearization about no point (no OperatingPoint, so at the origin) whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about no point reads y as it is and would take that offset for a deviation. OperatingPoint{} names the origin as the point, and its law subtracts it
 };
@@ -156,6 +157,17 @@ inline void invalid_parameter() noexcept {
 }
 
 /**
+ * @brief Refused: a list of outputs is out of range or lists one twice, or the .outputs of an IntegralAction and of a disturbance model do not share out the tracked outputs.
+ *
+ * Beside a TrackedOutputs each of the two lists outputs the TrackedOutputs beside it lists (every output without one), none listed by
+ * both, and an IntegralAction that integrates every tracked output lists them in the
+ * TrackedOutputs' order, or leaves .outputs out.
+ */
+inline void bad_output_lists() noexcept {
+    refuse_failed_design();
+}
+
+/**
  * @brief Refused: the plant is a linearization at a point that is not an equilibrium of its model.
  *
  * ẋ = f(x_op, u_op) is not 0 there (LinearizationResult::drift), and a law or a filter about the
@@ -214,6 +226,9 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
         case design::DesignStatus::invalid_parameter:
             design_refused::invalid_parameter();
             return;
+        case design::DesignStatus::bad_output_lists:
+            design_refused::bad_output_lists();
+            return;
         case design::DesignStatus::not_at_rest:
             design_refused::not_at_rest();
             return;
@@ -237,6 +252,16 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
         refuse_failed_design(status); // constant-evaluated (constinit / constexpr): a failed design does not compile
     }
     return success;
+}
+
+/**
+ * @brief The same for a runtime that holds the design's numbers in its own scalar and storage:
+ *        whether the design succeeded and they were @p taken, checked as the runtime's set_gains
+ *        checks them (a double that overflows a float, more taps than it has room for). Ones that
+ *        were not are refused as invalid_parameter.
+ */
+[[nodiscard]] constexpr bool design_runs(bool success, design::DesignStatus status, bool taken) noexcept {
+    return design_runs(success, status) && design_runs(taken, design::DesignStatus::invalid_parameter);
 }
 
 } // namespace detail

@@ -433,14 +433,14 @@ TEST_SUITE("matlab") {
     TEST_CASE("MATLAB® pade<N> aliases design::pade_delay_*") {
         constexpr double T_delay = 0.05;
         const auto       p1 = matlab::pade<1>(T_delay).tf;
-        const auto       ref1 = design::pade_delay_1st(T_delay).tf;
+        const auto       ref1 = design::pade_delay_1st(design::DelaySpec{.delay = T_delay}).tf;
         CHECK(p1.num[0] == doctest::Approx(ref1.num[0]));
         CHECK(p1.num[1] == doctest::Approx(ref1.num[1]));
         CHECK(p1.den[0] == doctest::Approx(ref1.den[0]));
         CHECK(p1.den[1] == doctest::Approx(ref1.den[1]));
 
         const auto p2 = matlab::pade<2>(T_delay).tf;
-        const auto ref2 = design::pade_delay_2nd(T_delay).tf;
+        const auto ref2 = design::pade_delay_2nd(design::DelaySpec{.delay = T_delay}).tf;
         CHECK(p2.num[0] == doctest::Approx(ref2.num[0]));
         CHECK(p2.num[1] == doctest::Approx(ref2.num[1]));
         CHECK(p2.num[2] == doctest::Approx(ref2.num[2]));
@@ -498,7 +498,7 @@ TEST_SUITE("matlab") {
 
         // design::fir's taps at f_c = Wn/(2·Ts) Hz.
         constexpr double Ts = 1e-3;
-        const auto       hz = design::fir<32>(16, 0.3 / (2.0 * Ts), Ts, design::FirType::Lowpass, design::FirWindow::Hann);
+        const auto       hz = design::fir<32>({.taps = 16, .cutoff = 0.3 / (2.0 * Ts), .window = design::FirWindow::Hann}, Ts);
         const auto       wn = matlab::fir1<32>(15, 0.3, design::FirType::Lowpass, design::FirWindow::Hann);
         REQUIRE(hz.n_taps == wn.n_taps);
         for (size_t i = 0; i < hz.n_taps; ++i) {
@@ -852,7 +852,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
 
         //! A Ci that does not pick one output per row is not an IntegralAction's list.
-        CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_weights);
+        CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_output_lists);
 
         //! The bare gains are the design's, MATLAB®'s shape: [K, S, e] with no sample time.
         const auto dlqr = matlab::dlqr(bare.A, bare.B, Matrix<2, 2>::identity(), R);

@@ -249,6 +249,18 @@ template<const auto& V>
 struct ConstantValues {
     static constexpr const auto& all = V; ///< Every value, for a read at a run-time index
 
+    static_assert(
+        [] {
+            for (const auto& v : V) {
+                if (!damp::isfinite(v)) {
+                    return false;
+                }
+            }
+            return true;
+        }(),
+        "Law<kRes, T>: an entry of a matrix of the design is not finite in the runtime's scalar T."
+    );
+
     /** @brief Value @p K, a constant expression in any build. */
     template<size_t K>
     static constexpr auto entry = V[K];

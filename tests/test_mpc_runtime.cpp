@@ -17,7 +17,6 @@
 #include "damp/design/qp.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
@@ -72,12 +71,12 @@ constexpr ColVec<2> plant_step(const ColVec<2>& x, double u) {
 /// solve that owes nothing to the solver.
 template<size_t NV, size_t NI, typename T>
 struct RecordingSolver {
-    design::WarmStartActiveSetSolver<NV, NI, T> solver{};
-    Matrix<NV, NV, T>                           H{};
-    ColVec<NV, T>                               f{};
-    Matrix<NI, NV, T>                           A{};
-    ColVec<NI, T>                               b{};
-    design::QPResult<NV, NI, T>                 result{};
+    WarmStartActiveSetSolver::On<NV, NI, T> solver{};
+    Matrix<NV, NV, T>                       H{};
+    ColVec<NV, T>                           f{};
+    Matrix<NI, NV, T>                       A{};
+    ColVec<NI, T>                           b{};
+    design::QPResult<NV, NI, T>             result{};
 
     design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H_in, const ColVec<NV, T>& f_in, const Matrix<NI, NV, T>& A_in, const ColVec<NI, T>& b_in, size_t max_iterations
@@ -209,7 +208,7 @@ TEST_CASE("artifact float conversion maps the unbounded sentinels safely") {
     // the float sentinel, not as an overflowed cast.
     static_assert(art_f.mpc.constraints.limits.actuator.upper(0) == std::numeric_limits<float>::max());
     static_assert(art_f.mpc.constraints.limits.actuator.lower(0) == -std::numeric_limits<float>::max());
-    static_assert(art_f.mpc.b_bound(0) == std::numeric_limits<float>::max());
+    static_assert(art_f.mpc.b_bound.upper(0) == std::numeric_limits<float>::max());
 }
 
 TEST_CASE("MPC runtime runs in float") {
@@ -320,7 +319,7 @@ TEST_CASE("horizon advisor falls back to the settling-time overload on integrati
     CHECK(h.control_horizon == 4);
 }
 
-TEST_CASE("to_ss of the LQR-equivalent design is the LQR gain on x and no memory of u_prev") {
+TEST_CASE("unconstrained_law of the LQR-equivalent design is the LQR gain on x and no memory of u_prev") {
     const Matrix Q{{1.0, 0.0}, {0.0, 0.1}};
     const Matrix R{{0.5}};
     const auto   lqr = design::detail::discrete_lqr(double_integrator_full.A, double_integrator_full.B, Q, R);
@@ -333,7 +332,7 @@ TEST_CASE("to_ss of the LQR-equivalent design is the LQR gain on x and no memory
 
     // A regulator: state u_prev, inputs x alone. Δu = −K_x x − K_u u_prev with K_x the LQR gain and
     // K_u = 1, so u = u_prev + Δu = −K_lqr x and the block keeps nothing of u_prev (A_c = C_c = 0).
-    const auto ss = art.to_ss();
+    const auto ss = art.unconstrained_law();
     CHECK(ss.Ts == doctest::Approx(Ts));
     CHECK(ss.A(0, 0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-8));
     CHECK(ss.C(0, 0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-8));
@@ -507,8 +506,8 @@ TEST_CASE("the continuous-plant terminal cost is the cost-to-go of the period co
     const auto            long_h = design::mpc<7, 7>(kDampedMass, 0.1, w, design::DareCost{}, design::TrackedOutputs{});
     REQUIRE(short_h.success);
     REQUIRE(long_h.success);
-    const auto a = short_h.to_ss(); // in [r; x]: the gains on u_prev, on x and, through the target, on r
-    const auto b = long_h.to_ss();
+    const auto a = short_h.unconstrained_law(); // in [r; x]: the gains on u_prev, on x and, through the target, on r
+    const auto b = long_h.unconstrained_law();
     CHECK(a.A(0, 0) == doctest::Approx(b.A(0, 0)).epsilon(1e-8));
     CHECK(a.D(0, 0) == doctest::Approx(b.D(0, 0)).epsilon(1e-8));
     CHECK(a.D(0, 1) == doctest::Approx(b.D(0, 1)).epsilon(1e-8));
@@ -596,13 +595,12 @@ TEST_CASE("one hard output side by designated initializer leaves the other side 
     REQUIRE(art.success);
     MPC        controller{art};
     const auto u = controller.step(ColVec{0.5}, ColVec<2>{}); // y = 0 starts below the soft lower bound
-    CHECK(controller.last_status() == design::QPStatus::Success);
+    CHECK(controller.last_qp_status() == design::QPStatus::Success);
     CHECK(u > 0.0);
-    constexpr size_t r_y_hi = 4 * 3;             // after the Δu and u rows of NC = 3 moves
-    constexpr size_t r_y_lo = r_y_hi + (10 * 1); // after the NP = 10 upper output rows
-    CHECK(art.mpc.A_con(r_y_hi, 3) == 0.0);      // the slack column: the upper side hard
-    CHECK(art.mpc.A_con(r_y_lo, 3) == -1.0);     // the lower side soft
-    CHECK(art.mpc.as<float>().A_con(r_y_lo, 3) == -1.0F);
+    constexpr size_t r_y = 3;                     // after the u rows of NC = 3 moves
+    CHECK(art.mpc.A_con.A(r_y, 3) == 0.0);        // the slack column: the upper side hard
+    CHECK(art.mpc.A_con.lower_last(r_y) == -1.0); // the lower side soft
+    CHECK(art.mpc.as<float>().A_con.lower_last(r_y) == -1.0F);
 }
 
 TEST_CASE("design::mpc refuses NaN or inverted limits, negative softness and indefinite weights") {
@@ -745,7 +743,7 @@ TEST_CASE_TEMPLATE("MPC with soft output bounds, started outside them, solves ev
     //! active normals (qp.hpp).
     const auto art = design::mpc<30, 10>(double_integrator, move_weight(0.01), soft_box, soft_moves, soft_y, design::TrackedOutputs{});
     REQUIRE(art.success);
-    using Recorder = RecordingSolver<11, 101, T>;
+    using Recorder = RecordingSolver<11, 102, T>;
     MPC controller{art.template as<T>(), Recorder{}};
     MPC reference{art}; // in double, from the same state and held input each tick
 
@@ -769,9 +767,9 @@ TEST_CASE_TEMPLATE("MPC with soft output bounds, started outside them, solves ev
     for (size_t k = 0; k < ticks; ++k) {
         const ColVec<2, T> x_read{x.template as<T>()}; // the state as the controller reads it
         const auto         u = controller.step(ColVec<1, T>{T{0}}, x_read);
-        unsolved += (controller.last_status() != design::QPStatus::Success) ? 1U : 0U;
+        unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
         const auto u_ref = reference.step(ColVec{0.0}, ColVec<2>{x_read.template as<double>()});
-        reference_unsolved += (reference.last_status() != design::QPStatus::Success) ? 1U : 0U;
+        reference_unsolved += (reference.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
         worst_move = damp::max(worst_move, damp::abs(static_cast<double>(u) - u_ref));
         reference.back_calculate(ColVec<1>{static_cast<double>(u)});
         worst.take_worst(kkt_residuals(controller.qp_solver()));
@@ -810,11 +808,39 @@ TEST_CASE("float MPC solves with a slack weight 10 times the default") {
         size_t    unsolved = 0;
         for (size_t k = 0; k < 300; ++k) {
             const auto u = controller.step(ColVec{0.0F}, x.as<float>());
-            unsolved += (controller.last_status() != design::QPStatus::Success) ? 1U : 0U;
+            unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
             x = plant_step(x, static_cast<double>(u));
         }
         CHECK(unsolved == 0);
     }
+}
+
+TEST_CASE("float MPC with soft limits in unlike units brakes from outside one, whatever its QP reports") {
+    //! A position in m beside a speed in rpm, one slack for both at the default ECR: in float the
+    //! speed's row hardly reaches the slack and some solves read Infeasible, which with every row soft
+    //! is never so. The command is the plan's, full braking, not the input held at 0.
+    constexpr StateSpace plant{.A = {{0.0, 1e-4}, {0.0, -1.0}}, .B = {{0.0}, {2000.0}}, .C = {{1.0, 0.0}}};
+    const auto           art = design::mpc<20, 5>(
+        plant, 0.01, design::MPCCost{.Qy = 1e4, .Rdu = 0.01}, design::ActuatorLimits{.lower = {-20.0}, .upper = {20.0}},
+        design::StateLimits{.states = {0, 1}, .lower = {-0.01, -3000.0}, .upper = {0.01, 3000.0}}, design::TrackedOutputs{}
+    );
+    REQUIRE(art.success);
+    const StateSpace model = *discretize(plant, 0.01);
+    const auto       peak = [&]<typename T>(T) {
+        MPC       controller{art.template as<T>()};
+        ColVec<2> x{0.0, 4000.0};
+        double    worst = 0.0;
+        for (size_t k = 0; k < 200; ++k) {
+            const auto u = static_cast<double>(controller.step(ColVec{T{0}}, x.as<T>()));
+            if (k == 0) {
+                CHECK(u == doctest::Approx(-20.0));
+            }
+            x = (model.A * x) + (model.B * ColVec{u});
+            worst = damp::max(worst, damp::abs(x(0)));
+        }
+        return worst;
+    };
+    CHECK(peak(0.0F) == doctest::Approx(peak(0.0)).epsilon(0.05));
 }
 
 TEST_CASE_TEMPLATE("MPC rests on a soft output bound the reference lies beyond", T, float, double) {
@@ -835,7 +861,7 @@ TEST_CASE_TEMPLATE("MPC rests on a soft output bound the reference lies beyond",
     for (size_t k = 0; k < 400; ++k) {
         const ColVec<2, T> x_read{x.template as<T>()};
         const auto         u = controller.step(ColVec<1, T>{T{1}}, x_read);
-        unsolved += (controller.last_status() != design::QPStatus::Success) ? 1U : 0U;
+        unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
         const auto u_ref = reference.step(ColVec{1.0}, ColVec<2>{x_read.template as<double>()});
         worst_move = damp::max(worst_move, damp::abs(static_cast<double>(u) - u_ref));
         reference.back_calculate(ColVec<1>{static_cast<double>(u)});
@@ -864,8 +890,8 @@ TEST_CASE_TEMPLATE("MPC under a hard output ceiling below the reference: a solve
     const auto                     run = [](const auto& art) {
         REQUIRE(art.success);
         using A = std::remove_cvref_t<decltype(art.mpc)>;
-        using Recorder = RecordingSolver<A::NZ1, A::NI1, T>;
-        constexpr size_t r_y = (2 * A::NZR) + (2 * A::NZ); // the upper output rows, after Δu's (with the move limit) and u's
+        using Recorder = RecordingSolver<A::NZ1, 2 * A::NI1, T>;
+        constexpr size_t r_y = A::NZR + A::NZ; // the output rows, after Δu's (with the move limit) and u's: their upper sides
         MPC              controller{art.template as<T>(), Recorder{}};
 
         ColVec<2>    x{};
@@ -877,7 +903,7 @@ TEST_CASE_TEMPLATE("MPC under a hard output ceiling below the reference: a solve
         for (size_t k = 0; k < 300; ++k) {
             const ColVec<2, T> x_read{x.template as<T>()};
             const auto         u = controller.step(ColVec<1, T>{T{1}}, x_read);
-            const auto         status = controller.last_status();
+            const auto         status = controller.last_qp_status();
             infeasible += (status == design::QPStatus::Infeasible) ? 1U : 0U;
             stalled += (status == design::QPStatus::MaxIterations || status == design::QPStatus::Degenerate) ? 1U : 0U;
             if (status == design::QPStatus::Success) {

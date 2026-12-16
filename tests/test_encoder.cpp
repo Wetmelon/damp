@@ -18,6 +18,7 @@
 #include "damp/encoder/unwrap.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/split_real.hpp"
+#include "damp/math/turns.hpp"
 #include "damp/matrix/colvec.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -102,6 +103,24 @@ TEST_SUITE("Quadrature encoder & speed") {
         CHECK(unwrap.update(-0.4).value() == doctest::Approx(0.6)); // +0.2 forward across the seam, not −0.8
         CHECK(unwrap.update(0.4).value() == doctest::Approx(0.4));  // −0.2 back across the seam
         CHECK(unwrap.update(0.3).value() == doctest::Approx(0.3));  // plain −0.1, no wrap
+    }
+
+    TEST_CASE("an encoder's count, its unwrapped position and an integrated angle are one angle") {
+        // A 14-bit absolute encoder turning a fifth of a turn a sample, 12 turns
+        PhaseUnwrapper<float> unwrap;
+        MultiTurn<float>      shaft{};
+        constexpr TurnStep    kStep = 3277 * TurnStep::from_count(int64_t{1} << 18);
+        for (int k = 1; k <= 60; ++k) {
+            shaft += kStep;
+            unwrap.update(TurnPhase<float>::from_count((static_cast<uint32_t>(k * 3277) & 0x3fffU) << 18U));
+            CHECK(MultiTurn<float>{unwrap.position()} == shaft); // a 14-bit count is exact in float
+        }
+        const AxisPosition<float> axis{SplitReal<float>{60 * 3277, 0.0F}, 16384};
+        CHECK(axis.periods() == unwrap.position());
+        CHECK(MultiTurn<float>{axis.periods()}.phase() == TurnPhase<float>{axis.phase()});
+        CHECK(AxisPosition<float>{.counts = shaft.split()}.phase() == axis.phase());
+        CHECK(AxisPosition<float>{SplitReal<float>{-5, 0.0F}, 4}.periods() == SplitReal<float>{-1, -0.25F});
+        CHECK(AxisPosition<float>{SplitReal<float>{5, 0.0F}, 0}.periods() == SplitReal<float>{});
     }
 
     TEST_CASE("PhaseUnwrapper takes radians as a fraction of a turn, several turns") {
@@ -359,9 +378,8 @@ TEST_SUITE("EncoderTracker") {
 
         obs.update(SplitReal<double>(0.1), 1e-4);
         REQUIRE(obs.last_status() == UpdateStatus::ok);
-        CHECK(obs.last_status() == UpdateStatus::ok);
         const double w = obs.omega();
-        obs.update(SplitReal<double>(0.2), 0.0); // no time since the last reading
+        obs.update(SplitReal<double>(0.2), -1e-4);
         CHECK(obs.last_status() == UpdateStatus::refused);
         CHECK(obs.omega() == w);
 

@@ -15,9 +15,9 @@ namespace {
 using namespace damp::design;
 
 constexpr MPCCost kMpcCost{
-    .Qy = damp::Matrix{{4.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 50.0, 0.0}, {0.0, 0.0, 0.0, 1.0}},
-    .Rdu = damp::Matrix{{0.01}},
-    .Ru = damp::Matrix{{1.0}},
+    .Qy = damp::Matrix{{4.0, 0.0, 0.0, 0.0}, {0.0, 0.11, 0.0, 0.0}, {0.0, 0.0, 185.0, 0.0}, {0.0, 0.0, 0.0, 1.0}},
+    .Rdu = damp::Matrix{{7e-5}},
+    .Ru = damp::Matrix{{0.007}},
 };
 constexpr auto kMpc = mpc<10, 5>(
     codegen::kBalancer, codegen::kTs, kMpcCost, codegen::kNoise, CustomDisturbance{.Bd = codegen::kLoads, .outputs = {0}, .walk = codegen::kLoadWalk}, InputDelay<3>{codegen::kDelay}, codegen::kTorque,
@@ -26,7 +26,7 @@ constexpr auto kMpc = mpc<10, 5>(
 
 } // namespace
 
-extern "C" float tick__mpc(const float* r, const float* x_ref, const float* u_ref, const float* y) {
+extern "C" float tick__mpc(const float* y_ref, const float* x_ref, const float* u_ref, const float* y) {
     static constinit damp::Law<kMpc, float> law;
-    return law.step(*r, codegen::read4(x_ref), *u_ref, codegen::read4(y));
+    return law.step(*y_ref, codegen::read4(x_ref), *u_ref, codegen::read4(y));
 }

@@ -26,7 +26,7 @@ inline constexpr double Ts = 0.001; // [s] 1 kHz
 
 // The designs run in double at compile time; the sketch and the SIL deploy them in float
 // (LowPass lpf{coeffs1.as<float>()}). Both put the −3 dB corner on fc (prewarped Tustin).
-inline constexpr auto coeffs1 = design::lowpass<1>(fc, Ts); // first order
-inline constexpr auto coeffs2 = design::lowpass<2>(fc, Ts); // second-order Butterworth (ζ = 1/√2)
+inline constexpr auto coeffs1 = design::lowpass<1>({.cutoff = fc}, Ts); // first order
+inline constexpr auto coeffs2 = design::lowpass<2>({.cutoff = fc}, Ts); // second-order Butterworth (ζ = 1/√2)
 
 } // namespace damp::examples_lpf

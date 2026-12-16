@@ -247,7 +247,7 @@ a_m = -R(q)^\top g_n + n_a,
 m_m = R(q)^\top m_n + n_m
 ```
 
-with a constant turn-on bias $`b_g = (0.02, -0.03, 0.05)`$ rad/s, within the design's 1σ, and white noise at the design's numbers: $`n_g`$ of $`\sigma_g/\sqrt{2\Delta t} = 0.021`$ rad/s per sample (the density over the 50 Hz a sample at 100 Hz holds), $`n_a`$ of $`\sigma_a`$, $`n_m`$ of $`\sigma_m`$ (a fixed seed, so the run repeats).
+with a constant turn-on bias $`b_g = (0.02, -0.03, 0.05)`$ rad/s, within the design's 1σ, and white noise at the design's numbers: $`n_g`$ of $`\sigma_g/\sqrt{2\Delta t} = 0.021`$ rad/s per sample (the density over the 50 Hz a sample at 100 Hz holds), $`n_a`$ of $`\sigma_a`$, $`n_m`$ of $`\sigma_m`$ (`sim::RandomSource` with a fixed seed, so the run repeats on every toolchain).
 
 The gyro integrated alone, from the true start, shows why the filter exists: the bias turns it away from the truth by up to $`|b_g|\,t`$, 1.8 rad in 30 s, less what the turns cancel.
 
@@ -269,9 +269,9 @@ Until the filter has learned the bias, the yaw carries it, and the magnetometer 
 | The gyro alone's drift | at least half of $`\lvert b_g\rvert\,t`$ | The scenario's bias has to test the filter |
 
 ```text
-Attitude error: 0.638 rad at the start, 0.0369 at most from 1 s on, 0.0158 at most over the last 10 s at rest (the filter's 1σ: 0.0080)
-Gyro bias: true (0.0200, -0.0300, 0.0500), estimated (0.0203, -0.0301, 0.0504) rad/s, error 0.0005 (filter's 1σ 0.0010)
-The gyro integrated alone drifts 1.538 rad in 30 s (|b_g|·t = 1.849 rad)
+Attitude error: 0.638 rad at the start, 0.0341 at most from 1 s on, 0.0116 at most over the last 10 s at rest (the filter's 1σ: 0.0081)
+Gyro bias: true (0.0200, -0.0300, 0.0500), estimated (0.0205, -0.0305, 0.0505) rad/s, error 0.0008 (filter's 1σ 0.0010)
+The gyro integrated alone drifts 1.540 rad in 30 s (|b_g|·t = 1.849 rad)
 ```
 
 Host plot: `plots/estimation/eskf_3d.html` (Play): world axes, the true body (solid), the filter from its wrong start (dashed), the gyro alone (dotted).

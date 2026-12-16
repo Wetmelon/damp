@@ -5,7 +5,7 @@
 
 /**
  * @file test_mpc_to_ss.cpp
- * @brief MPCResult::to_ss(), the unconstrained MPC as a block on [r; d; x]: the steady-state
+ * @brief MPCResult::unconstrained_law(), the unconstrained MPC as a block on [r; d; x]: the steady-state
  *        target's maps folded into its r and d gains, so the block closed around the plant is the
  *        runtime's loop for every terminal option and with Ru, its poles the ones design::mpc
  *        certified and its DC gain from r the target's.
@@ -23,6 +23,7 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/qp.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"
@@ -49,18 +50,15 @@ constexpr StateSpace<2, 1, 2> kLags{.A = {{-1.0, 0.0}, {1.0, -1.0}}, .B = {{1.0}
 /// A damped mass, the position read, continuous.
 constexpr StateSpace kDampedMass{.A = {{0.0, 1.0}, {-2.0, -0.6}}, .B = {{0.0}, {1.5}}, .C = {{1.0, 0.0}}};
 
-/// Actuator limits wide enough to stay inactive on these runs: they scale u (S_u = 100) and nothing else.
+/// Actuator limits wide enough to stay inactive on these runs: the QP scales u by their range (100), which leaves the law as it was (#255).
 constexpr design::ActuatorLimits kLoose{.lower = {-50.0}, .upper = {50.0}};
 
 /// Move limits as loose: the QP carries their rows, never active.
 constexpr design::ActuatorRateLimits kLooseMoves{.lower = {-20.0 / kTs}, .upper = {20.0 / kTs}}; // 20 a tick
 
-/// The weights act on u / S_u (MPCCost): S_u² puts them on u itself.
-constexpr double kOnU = 100.0 * 100.0;
-
-/// The move weight, and Ru pulling the input toward the target's, on u.
+/// The move weight, and Ru pulling the input toward the target's.
 auto weights() {
-    return design::MPCCost{.Rdu = 0.05 * kOnU, .Ru = 0.2 * kOnU};
+    return design::MPCCost{.Rdu = 0.05, .Ru = 0.2};
 }
 
 /// The runs' length.
@@ -233,7 +231,7 @@ double hessian_condition(const Art& a) {
 /// The runtime's tick left the QP unconstrained: solved, no row ever taken into the active set.
 template<typename Law>
 bool unconstrained(const Law& law) {
-    return law.last_status() == design::QPStatus::Success && law.last_iterations() == 0;
+    return law.last_qp_status() == design::QPStatus::Success && law.last_iterations() == 0;
 }
 
 /**
@@ -328,12 +326,12 @@ double reference(size_t k) {
 
 } // namespace
 
-TEST_SUITE("MPC to_ss") {
+TEST_SUITE("MPC unconstrained law") {
     TEST_CASE("closed around the plant, the block is the runtime's loop with the terminal cost and Ru: the certified poles, unit DC gain from r") {
         const auto res = design::mpc<15, 5>(kDouble, weights(), kLoose, kLooseMoves, design::TrackedOutputs{});
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc); // the ulps two computations of the law agree to
-        const auto   c = res.to_ss();                    // state u_prev, in [r; x], out u
+        const auto   c = res.unconstrained_law();        // state u_prev, in [r; x], out u
         static_assert(std::remove_cvref_t<decltype(c.A)>::rows() == 1 && inputs<decltype(c)> == 3);
         CHECK(c.Ts == kTs);
 
@@ -363,9 +361,64 @@ TEST_SUITE("MPC to_ss") {
         CHECK(same_poles(poles_of(cl.A), certified_poles(res, kDouble.A, kDouble.B), 1e-12));
 
         //! The float design (as<float>()) gives the same block, to κ ulps of float.
-        const auto cf = res.as<float>().to_ss();
+        const auto cf = res.as<float>().unconstrained_law();
         CHECK(within_ulps(cf.A, c.A.as<float>(), static_cast<float>(kappa)));
         CHECK(within_ulps(cf.B, c.B.as<float>(), static_cast<float>(kappa)));
+    }
+
+    TEST_CASE("a limit that never binds leaves the law as it was: the block with and without one (#255)") {
+        //! The QP scales each signal by its limits' range, and the cost stays on the signal itself.
+        constexpr StateSpace         plant{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
+        const design::MPCCost        cost{.Qy = 1.0, .Rdu = 1.0, .Ru = 0.1};
+        const design::TrackedOutputs held{};
+        const auto                   free = design::mpc<10, 3>(plant, cost, held);
+        REQUIRE(free.success);
+        const auto   c = free.unconstrained_law();
+        const double n = hessian_condition(free.mpc); // the ulps two computations of the law agree to
+        const auto   same = [&](const auto& res) {
+            REQUIRE(res.success);
+            const auto b = res.unconstrained_law();
+            CHECK(within_ulps(b.A, c.A, n, 1.0));
+            CHECK(within_ulps(b.D, c.D, n, c.D.norm()));
+            CHECK(within_ulps(res.template as<float>().unconstrained_law().D, c.D.as<float>(), static_cast<float>(n), static_cast<float>(c.D.norm())));
+        };
+        same(design::mpc<10, 3>(plant, cost, held, design::ActuatorLimits{.lower = {0.0}, .upper = {40.0}}));
+        same(design::mpc<10, 3>(plant, cost, held, design::ActuatorLimits{.lower = {-1000.0}, .upper = {1000.0}}));
+        same(design::mpc<10, 3>(plant, cost, held, design::OutputLimits{.outputs = {0}, .lower = {-500.0}, .upper = {500.0}}));
+        same(design::mpc<10, 3>(plant, cost, held, design::StateLimits{.states = {0}, .lower = {-0.01}, .upper = {0.01}}, design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}}));
+
+        //! A TerminalCost's weight too, and the weights per second of a continuous plant.
+        const design::TerminalCost   last{.Qy = 3.0};
+        const design::ActuatorLimits wide{.lower = {-1000.0}, .upper = {1000.0}};
+        const design::OutputLimits   tall{.outputs = {0}, .lower = {-500.0}, .upper = {500.0}};
+        const auto                   bare = design::mpc<20, 3>(kDampedMass, kTs, cost, held, last);
+        const auto                   boxed = design::mpc<20, 3>(kDampedMass, kTs, cost, held, last, wide, tall);
+        REQUIRE(bare.success);
+        REQUIRE(boxed.success);
+        const double m = hessian_condition(bare.mpc);
+        CHECK(within_ulps(boxed.unconstrained_law().D, bare.unconstrained_law().D, 64.0 * m, bare.unconstrained_law().D.norm())); // the period's exponential on scaled and unscaled data
+    }
+
+    TEST_CASE("the slack is in the limited signal's units: a soft limit's range does not change how far it gives (#255)") {
+        //! y held at 2 against a soft limit of 1: the same violation whatever the lower end, which
+        //! sets the range y is scaled by, and last_slack() reports it.
+        constexpr StateSpace plant{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
+        const auto           settle = [&](double lower) {
+            const auto res = design::mpc<10, 3>(plant, design::MPCCost{.Rdu = 0.1, .ecr_weight = 100.0}, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .lower = {lower}, .upper = {1.0}});
+            REQUIRE(res.success);
+            MPC    law{res};
+            double x = 0.0;
+            for (size_t k = 0; k < 300; ++k) {
+                x = (0.9 * x) + (0.1 * law.step(2.0, ColVec{x}));
+                REQUIRE(law.last_qp_status() == design::QPStatus::Success);
+            }
+            CHECK(law.last_slack() == doctest::Approx(x - 1.0).epsilon(1e-6));
+            return x;
+        };
+        const double near = settle(-1.0);
+        CHECK(near > 1.0 + 1e-4);
+        CHECK(settle(-1000.0) == doctest::Approx(near).epsilon(1e-8));
+        CHECK(settle(-damp::numeric_limits<double>::max()) == doctest::Approx(near).epsilon(1e-8)); // unbounded: not scaled
     }
 
     TEST_CASE("without the target, the block in absolute coordinates misses the terminal cost's and Ru's pull: exact only with a TerminalCost and no Ru") {
@@ -374,7 +427,7 @@ TEST_SUITE("MPC to_ss") {
         const auto dare = design::mpc<15, 5>(kDouble, weights(), kLoose, design::TrackedOutputs{});
         REQUIRE(dare.success);
         const auto old_dc = analysis::dcgain(closed<1>(absolute_block(dare.mpc), kDouble.A, kDouble.B, kDouble.C, Matrix<2, 0>{}));
-        const auto new_dc = analysis::dcgain(closed<1>(dare.to_ss(), kDouble.A, kDouble.B, kDouble.C, Matrix<2, 0>{}));
+        const auto new_dc = analysis::dcgain(closed<1>(dare.unconstrained_law(), kDouble.A, kDouble.B, kDouble.C, Matrix<2, 0>{}));
         REQUIRE(old_dc.has_value());
         REQUIRE(new_dc.has_value());
         MESSAGE("DC gain r → y: without the target ", (*old_dc)(0, 0), ", with it ", (*new_dc)(0, 0));
@@ -384,11 +437,11 @@ TEST_SUITE("MPC to_ss") {
         //! A TerminalCost and no Ru: the target is an equilibrium of the plain cost, whose
         //! gradient is then zero there, so the absolute form is the same law: both blocks agree,
         //! a measured d's column too.
-        const auto plain = design::mpc<15, 5>(kDouble, design::MPCCost{.Rdu = 0.05 * kOnU}, kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{}, design::TerminalCost{});
+        const auto plain = design::mpc<15, 5>(kDouble, design::MPCCost{.Rdu = 0.05}, kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{}, design::TerminalCost{});
         REQUIRE(plain.success);
         const double kappa = hessian_condition(plain.mpc); // the ulps two computations of the law agree to
         const auto   a = absolute_block(plain.mpc);
-        const auto   b = plain.to_ss();
+        const auto   b = plain.unconstrained_law();
         static_assert(std::is_same_v<decltype(a), decltype(b)>);
         CHECK(within_ulps(a.A, b.A, kappa));
         CHECK(within_ulps(a.B, b.B, kappa));
@@ -396,10 +449,10 @@ TEST_SUITE("MPC to_ss") {
 
     TEST_CASE("TrackedOutputs on one output of two: r on the held one, the other settling where the target puts it") {
         const auto lags = discretize(kLags, kTs).value();
-        const auto res = design::mpc<20, 5>(lags, design::MPCCost{.Qy = diag(1.0, 10.0), .Rdu = 0.1 * kOnU, .Ru = 0.5 * kOnU}, kLoose, design::TrackedOutputs{{1}});
+        const auto res = design::mpc<20, 5>(lags, design::MPCCost{.Qy = diag(1.0, 10.0), .Rdu = 0.1, .Ru = 0.5}, kLoose, design::TrackedOutputs{{1}});
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc); // the ulps two computations of the law agree to
-        const auto   c = res.to_ss();                    // in [r; x], r on output 1 alone
+        const auto   c = res.unconstrained_law();        // in [r; x], r on output 1 alone
         static_assert(inputs<decltype(c)> == 3);
 
         const auto cl = closed<1>(c, lags.A, lags.B, lags.C, Matrix<2, 0>{});
@@ -424,8 +477,8 @@ TEST_SUITE("MPC to_ss") {
 
         const auto dc = analysis::dcgain(cl);
         REQUIRE(dc.has_value());
-        CHECK(within_ulps((*dc)(1, 0), 1.0, 64.0));                       // the held output at r
-        CHECK(within_ulps((*dc)(0, 0), res.target.target_r(0, 0), 64.0)); // the other at the target's x₁
+        CHECK(within_ulps((*dc)(1, 0), 1.0, 64.0));                           // the held output at r
+        CHECK(within_ulps((*dc)(0, 0), res.target.target_y_ref(0, 0), 64.0)); // the other at the target's x₁
         CHECK(same_poles(poles_of(cl.A), certified_poles(res, lags.A, lags.B), 1e-12));
     }
 
@@ -433,7 +486,7 @@ TEST_SUITE("MPC to_ss") {
         const auto res = design::mpc<15, 5>(kDouble, weights(), kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{});
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc); // the ulps two computations of the law agree to
-        const auto   c = res.to_ss();                    // in [r; d; x]
+        const auto   c = res.unconstrained_law();        // in [r; d; x]
         static_assert(inputs<decltype(c)> == 4);
 
         const auto cl = closed<1>(c, kDouble.A, kDouble.B, kDouble.C, kDouble.B);
@@ -467,7 +520,7 @@ TEST_SUITE("MPC to_ss") {
         //! A regulator under d: no r, the block on [d; x], every output held at 0.
         const auto reg = design::mpc<15, 5>(kDouble, weights(), kLoose, design::MeasuredDisturbance{kDouble.B});
         REQUIRE(reg.success);
-        const auto rc = reg.to_ss();
+        const auto rc = reg.unconstrained_law();
         static_assert(inputs<decltype(rc)> == 3);
         const auto rcl = closed<0>(rc, kDouble.A, kDouble.B, kDouble.C, kDouble.B);
         MPC        regulator{reg};
@@ -500,7 +553,7 @@ TEST_SUITE("MPC to_ss") {
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc);                  // the ulps two computations of the law agree to
         const auto   truth = discretize(kDampedMass, kTs, delay).value(); // [x; v(k−1); v(k−2)]
-        const auto   c = res.to_ss();                                     // in [r; x; v(k−1); v(k−2)]
+        const auto   c = res.unconstrained_law();                         // in [r; x; v(k−1); v(k−2)]
         static_assert(inputs<decltype(c)> == 5);
 
         const auto cl = closed<1>(c, truth.A, truth.B, truth.C, Matrix<4, 0>{});
@@ -535,7 +588,7 @@ TEST_SUITE("MPC to_ss") {
         const auto                      res = design::mpc<15, 5>(kDouble, weights(), kLoose, noise, design::InputDisturbance{.walk = 1e-2});
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc); // the ulps two computations of the law agree to
-        const auto   c = res.to_ss();                    // in [r; d̂; x̂]
+        const auto   c = res.unconstrained_law();        // in [r; d̂; x̂]
         static_assert(inputs<decltype(c)> == 4);
         const Matrix<2, 2> load{{0.0, kDouble.B(0, 0)}, {0.0, kDouble.B(1, 0)}}; // [r; w]: an unmeasured load at the input
 
@@ -602,7 +655,7 @@ TEST_SUITE("MPC to_ss") {
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc);                 // the ulps two computations of the law agree to
         const auto   truth = discretize(kDampedMass, kTs, late).value(); // [x; the readings on their way]
-        const auto   c = res.to_ss();                                    // in [r; d̂; x̂]: the law's model, none of the readings
+        const auto   c = res.unconstrained_law();                        // in [r; d̂; x̂]: the law's model, none of the readings
         static_assert(inputs<decltype(c)> == 4);
         static_assert(std::remove_cvref_t<decltype(res.observer.M)>::rows() == 5);                                       // the filter: x, the two readings, d
         const Matrix<4, 2> load{{0.0, truth.B(0, 0)}, {0.0, truth.B(1, 0)}, {0.0, truth.B(2, 0)}, {0.0, truth.B(3, 0)}}; // [r; w]: a load at the input
@@ -634,10 +687,32 @@ TEST_SUITE("MPC to_ss") {
         feedthrough.D = Matrix<1, 1>{{1e-3}}; // the QP's output has feedthrough: bad_weights
         const auto res = design::mpc<5, 2>(feedthrough, weights(), design::TrackedOutputs{});
         REQUIRE_FALSE(res.success);
-        const auto c = res.to_ss();
+        const auto c = res.unconstrained_law();
         CHECK(c.A == Matrix<1, 1>{});
         CHECK(c.B == Matrix<1, 3>{});
         CHECK(c.C == Matrix<1, 1>{});
         CHECK(c.D == Matrix<1, 3>{});
+    }
+
+    TEST_CASE("a design without its unbounded u rows is the same law, and one that bounds u does not lose them (#494)") {
+        const auto res = design::mpc<15, 5>(kDouble, weights(), design::TrackedOutputs{});
+        REQUIRE(res.success);
+        const auto bare = damp::detail::WithoutUnboundedRows<damp::remove_cvref_t<decltype(res)>>::of(res);
+        CHECK(bare.unconstrained_law().D == res.unconstrained_law().D);
+        CHECK(bare.to_state_space().D == res.to_state_space().D);
+        MPC          law{res};
+        MPC          rowless{bare};
+        MPC          solver_given{bare, ActiveSetSolver{}};
+        ColVec<2>    x{0.1, 0.0};
+        const double u = law.step(1.0, x);
+        CHECK(within_ulps(rowless.step(1.0, x), u, 64.0, 1.0));
+        CHECK(within_ulps(solver_given.step(1.0, x), u, 64.0, 1.0));
+
+        const auto limited = design::mpc<15, 5>(kDouble, weights(), design::TrackedOutputs{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}});
+        REQUIRE(limited.success);
+        const auto refused = damp::detail::WithoutUnboundedRows<damp::remove_cvref_t<decltype(limited)>>::of(limited);
+        CHECK_FALSE(refused.success);
+        CHECK(refused.status == design::DesignStatus::invalid_parameter);
+        CHECK(refused.mpc.status == design::DesignStatus::invalid_parameter);
     }
 }

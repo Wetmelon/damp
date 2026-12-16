@@ -560,4 +560,141 @@ TEST_SUITE("svd scaling") {
         }
         CHECK(mat::svd(Matrix<3, 2, T>{{T{1}, T{2}}, {T{3}, T{4}}, {T{5}, T{6}}}).success);
     }
+
+    TEST_CASE("a row grading keeps its small singular values through the QR step, in float") {
+        // B with its rows scaled by 2^e, out of order: σ over 12 decades. An unsorted Householder
+        // QR adds roundoff of the largest row to the smallest and loses σ₃ and σ₄ entirely.
+        const Matrix<6, 4, double> B{
+            {1.0, 0.5, -0.25, 0.75},
+            {-0.5, 2.0, 1.0, 0.25},
+            {0.25, -1.0, 1.5, 0.5},
+            {2.0, 0.25, 0.5, -1.0},
+            {0.75, 1.0, -0.5, 2.0},
+            {-1.0, 0.5, 0.25, 1.5},
+        };
+        const int           e[6] = {-20, 27, -30, 0, 14, -10};
+        Matrix<6, 4, float> G{};
+        for (size_t i = 0; i < 6; ++i) {
+            for (size_t j = 0; j < 4; ++j) {
+                G(i, j) = static_cast<float>(std::ldexp(B(i, j), e[i]));
+            }
+        }
+        const double expected[4] = {309356577.7788655, 37773.706120679635, 2.294992480549041, 0.0005151732254841141}; // mpmath, 60 digits
+        const auto   full = mat::svd(G);
+        const auto   vals = mat::singular_values(G);
+        const auto   wide = mat::singular_values(G.transpose());
+        REQUIRE(full.success);
+        REQUIRE(vals.success);
+        REQUIRE(wide.success);
+        for (size_t k = 0; k < 4; ++k) {
+            CHECK(std::fabs(static_cast<double>(full.singular_values[k]) - expected[k]) <= 1e-5 * expected[k]);
+            CHECK(std::fabs(static_cast<double>(vals.singular_values[k]) - expected[k]) <= 1e-5 * expected[k]);
+            CHECK(std::fabs(static_cast<double>(wide.singular_values[k]) - expected[k]) <= 1e-5 * expected[k]);
+        }
+    }
+
+    TEST_CASE("singular_values matches svd on tall, wide, square, 1-column, graded, and complex matrices") {
+        // Tall 5x3 matrix (exercises QR preconditioning path).
+        const Matrix<5, 3, double> Tall{
+            {1.0, 2.0, -1.0},
+            {3.0, -1.0, 4.0},
+            {-2.0, 5.0, 1.0},
+            {0.5, 1.5, -2.5},
+            {4.0, 0.0, 3.0},
+        };
+        const auto s_full = mat::svd(Tall);
+        const auto s_vals = mat::singular_values(Tall);
+        REQUIRE(s_full.success);
+        REQUIRE(s_vals.success);
+        CHECK(reconstruction_error(Tall, s_full) < 1e-12);
+        CHECK(unitary_error(s_full.singular_U) < 1e-12);
+        CHECK(unitary_error(s_full.singular_V) < 1e-12);
+        for (size_t k = 0; k < 3; ++k) {
+            CHECK(std::fabs(s_vals.singular_values[k] - s_full.singular_values[k]) <= 8 * kEps * s_full.singular_values[0]);
+        }
+
+        // Wide 3x5 matrix.
+        const auto Wide = Tall.transpose();
+        const auto w_full = mat::svd(Wide);
+        const auto w_vals = mat::singular_values(Wide);
+        REQUIRE(w_full.success);
+        REQUIRE(w_vals.success);
+        CHECK(reconstruction_error(Wide, w_full) < 1e-12);
+        CHECK(unitary_error(w_full.singular_U) < 1e-12);
+        CHECK(unitary_error(w_full.singular_V) < 1e-12);
+        for (size_t k = 0; k < 3; ++k) {
+            CHECK(std::fabs(w_vals.singular_values[k] - s_full.singular_values[k]) <= 8 * kEps * s_full.singular_values[0]);
+        }
+
+        // Single-column fast path (4x1 and 1x4).
+        const Matrix<4, 1, double> col{{3.0}, {4.0}, {0.0}, {12.0}};
+        const auto                 c_vals = mat::singular_values(col);
+        REQUIRE(c_vals.success);
+        CHECK(c_vals.singular_values[0] == doctest::Approx(13.0));
+        const auto r_vals = mat::singular_values(col.transpose());
+        REQUIRE(r_vals.success);
+        CHECK(r_vals.singular_values[0] == doctest::Approx(13.0));
+        CHECK(mat::rank(col) == 1);
+
+        // Tall column-graded 5x3 matrix in float: QR preconditioning preserves Demmel-Veselic relative accuracy.
+        const Matrix<5, 3, double> B{
+            {1.0, 0.3, -0.2},
+            {0.4, 1.1, 0.5},
+            {-0.1, 0.2, 0.9},
+            {0.7, -0.4, 0.3},
+            {-0.5, 0.8, -0.6},
+        };
+        const double         d[3] = {1e18, 1.0, 1e-10};
+        Matrix<5, 3, float>  Gf{};
+        Matrix<5, 3, double> Gd{};
+        for (size_t i = 0; i < 5; ++i) {
+            for (size_t j = 0; j < 3; ++j) {
+                Gf(i, j) = static_cast<float>(B(i, j) * d[j]);
+                Gd(i, j) = static_cast<double>(Gf(i, j));
+            }
+        }
+        const auto sgf = mat::svd(Gf);
+        const auto svf = mat::singular_values(Gf);
+        const auto sgd = mat::svd(Gd);
+        REQUIRE(sgf.success);
+        REQUIRE(svf.success);
+        REQUIRE(sgd.success);
+        for (size_t k = 0; k < 3; ++k) {
+            CHECK(std::fabs(static_cast<double>(sgf.singular_values[k]) - sgd.singular_values[k]) <= 1e-5 * sgd.singular_values[k]);
+            CHECK(std::fabs(static_cast<double>(svf.singular_values[k]) - sgd.singular_values[k]) <= 1e-5 * sgd.singular_values[k]);
+        }
+
+        // Tall complex matrix.
+        using Cd = damp::complex<double>;
+        const Matrix<4, 2, Cd> C{
+            {Cd{1.0, 2.0}, Cd{-1.0, 0.5}},
+            {Cd{0.5, -1.0}, Cd{2.0, 1.0}},
+            {Cd{-2.0, 0.0}, Cd{0.0, -3.0}},
+            {Cd{1.5, 1.5}, Cd{1.0, -1.0}},
+        };
+        const auto sc_full = mat::svd(C);
+        const auto sc_vals = mat::singular_values(C);
+        REQUIRE(sc_full.success);
+        REQUIRE(sc_vals.success);
+        CHECK(reconstruction_error(C, sc_full) < 1e-12);
+        CHECK(unitary_error(sc_full.singular_U) < 1e-12);
+        CHECK(unitary_error(sc_full.singular_V) < 1e-12);
+        for (size_t k = 0; k < 2; ++k) {
+            CHECK(std::fabs(sc_vals.singular_values[k] - sc_full.singular_values[k]) <= 8 * kEps * sc_full.singular_values[0]);
+        }
+
+        // Non-finite input fails singular_values cleanly with zeroed array.
+        const Matrix<4, 2, double> Bad{{1.0, 2.0}, {runtime_nan(), 4.0}, {5.0, 6.0}, {7.0, 8.0}};
+        const auto                 sb = mat::singular_values(Bad);
+        CHECK_FALSE(sb.success);
+        CHECK_FALSE(static_cast<bool>(sb));
+        CHECK((damp::isfinite(sb.singular_values[0]) && sb.singular_values[0] == 0.0));
+
+        // constexpr singular_values on tall matrix.
+        constexpr Matrix<4, 2, double> CTall{{1.0, 0.0}, {0.0, 2.0}, {0.0, 0.0}, {0.0, 0.0}};
+        constexpr auto                 csv = mat::singular_values(CTall);
+        static_assert(csv.success);
+        static_assert(csv.singular_values[0] > 1.99 && csv.singular_values[0] < 2.01);
+        static_assert(csv.singular_values[1] > 0.99 && csv.singular_values[1] < 1.01);
+    }
 }

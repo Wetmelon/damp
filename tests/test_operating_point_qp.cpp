@@ -11,6 +11,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
@@ -131,7 +132,7 @@ void check_measured(Law& law, Hand& hand, int ticks = 160) {
         CHECK(within_ulps(u, u_hand, T{512}, static_cast<T>(kHigh)));
         CHECK(u >= static_cast<T>(kLow));
         CHECK(u <= static_cast<T>(kHigh));
-        CHECK(law.last_status() == hand.last_status());
+        CHECK(law.last_qp_status() == hand.last_qp_status());
         dx = next(dx, u, p);
     }
     CHECK(within_ulps(law.applied(), hand.applied() + p.u(0), T{512}, static_cast<T>(kHigh)));
@@ -249,7 +250,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             CHECK(law.limits().output.upper(0) == 1.6);
             CHECK(law.limits().state.lower(0) == 0.1);
             CHECK(kMpc.limits.actuator.upper(0) == kHigh);
-            CHECK(within_ulps(kMpc.mpc.b_bound, kMpcHand.mpc.b_bound, 4.0, 1.0)); // the QP's rows: the limits less the point
+            CHECK(within_ulps(kMpc.mpc.b_bound.lower, kMpcHand.mpc.b_bound.lower, 4.0, 1.0)); // the QP's rows: the limits less the point
+            CHECK(within_ulps(kMpc.mpc.b_bound.upper, kMpcHand.mpc.b_bound.upper, 4.0, 1.0));
             CHECK(within_ulps(law.operating_point().y, kPoint.y, 1.0));
         }
     }
@@ -495,7 +497,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
 
     TEST_CASE("An MPC design without a point pays nothing for it: no storage, and the type it was") {
         static_assert(!decltype(kMpcHand)::kPoint);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kMpcHand.target)>, design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kMpcHand.target)>, detail::SteadyStateTargetResult<2, 1, 0, 1, double>>);
         static_assert(sizeof(Law<kMpcHand, float>) < sizeof(Law<kMpc, float>)); // the MPC holds its point as members, as its QP
         static_assert(sizeof(Law<kOffsetFreeHand, float>::Dense) < sizeof(Law<kOffsetFree, float>::Dense));
         CHECK(kMpcHand.success);

@@ -409,6 +409,12 @@ struct Quaternion : public Matrix<4, 1, T> {
         return *this;
     }
 
+    /** @brief The same quaternion in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr Quaternion<U> as() const {
+        return Quaternion<U>{*this};
+    }
+
     /** @brief Identity (no rotation). */
     [[nodiscard]] static constexpr Quaternion identity() { return Quaternion{T{1}, T{0}, T{0}, T{0}}; }
 

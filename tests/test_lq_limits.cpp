@@ -61,7 +61,7 @@ constexpr Matrix                     Q{{10.0, 0.0}, {0.0, 1.0}};
 constexpr design::KalmanNoise<2, 1>  kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr design::LQRCost<2, 1>      kFree{.Q = Q, .R = 1.0};
 constexpr design::ActuatorLimits     kBound{.lower = {-kLimit}, .upper = {kLimit}};
-constexpr design::IntegralAction     kIntegral{.Q = 80.0};                                   // on kFree, with kBound or without, the LQI of each
+constexpr design::IntegralAction     kIntegral{.Q = 80.0, .reference_weight = 0.0};          // no feedforward, as the clamps are tested on what the integrators ask; on
 constexpr double                     kStep = 0.002;                                          // a move limit that binds on a step of r, a tick: 0.2 a second
 constexpr design::ActuatorRateLimits kRate{.lower = {-kStep / kTs}, .upper = {kStep / kTs}}; // per second
 
@@ -160,8 +160,8 @@ constexpr StateSpace<2, 2, 2> coupled() {
 }
 constexpr design::LQRCost<2, 2>  kCoupledCost{.Q = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1, 0.0}, {0.0, 0.1}}};
 constexpr design::ActuatorLimits kFirstBound{.lower = {-1.0, -kMax}, .upper = {1.0, kMax}};
-constexpr design::IntegralAction kCoupledIntegral{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}};
-constexpr design::IntegralAction kCoupledTracking{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .tracking_time = 0.05};
+constexpr design::IntegralAction kCoupledIntegral{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .reference_weight = 0.0};
+constexpr design::IntegralAction kCoupledTracking{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .tracking_time = 0.05, .reference_weight = 0.0};
 constexpr auto                   kCoupledHeld = design::state_feedback(coupled(), kTs, kCoupledCost, kFirstBound, kCoupledIntegral);
 constexpr auto                   kCoupledTracked = design::state_feedback(coupled(), kTs, kCoupledCost, kFirstBound, kCoupledTracking);
 static_assert(kCoupledHeld.success && kCoupledTracked.success);
@@ -176,7 +176,7 @@ constexpr StateSpace<3, 3, 3> three_channels() {
 }
 constexpr double kMove = 0.5; // the second input's move a tick
 constexpr auto   kThree = design::state_feedback(
-    three_channels(), kTs, design::LQRCost<3, 3>{.Q = Matrix<3, 3>::identity(), .R = Matrix<3, 3>::identity() * 0.1}, design::IntegralAction{.Q = Matrix<3, 3>::identity() * 10.0},
+    three_channels(), kTs, design::LQRCost<3, 3>{.Q = Matrix<3, 3>::identity(), .R = Matrix<3, 3>::identity() * 0.1}, design::IntegralAction{.Q = Matrix<3, 3>::identity() * 10.0, .reference_weight = 0.0},
     design::ActuatorLimits{.lower = {-1.0, -kMax, -kMax}, .upper = {1.0, kMax, kMax}}, design::ActuatorRateLimits{.lower = {-kMax, -kMove / kTs, -kMax}, .upper = {kMax, kMove / kTs, kMax}}
 );
 static_assert(kThree.success);
@@ -510,9 +510,9 @@ TEST_SUITE("LQ limits") {
 
     TEST_CASE("a DemandLimit among the options: a constexpr design's Law holds it in no storage, and a bad one is refused") {
         static constexpr StateSpace          kMass{.A = Matrix{{0.0, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        static constexpr design::DemandLimit kSpeed{.state = 1, .outer = {0, 2}, .lower = -0.3, .upper = 0.3}; // the position and the integrator ask for the speed
-        static constexpr auto                kBounded = design::state_feedback(kMass, kTs, kFree, kSpeed, design::IntegralAction{.Q = 80.0});
-        static constexpr auto                kPlain = design::state_feedback(kMass, kTs, kFree, kIntegral);
+        static constexpr design::DemandLimit kSpeed{.state = 1, .outer = {0, 2}, .lower = -0.3, .upper = 0.3};                                                         // the position and the integrator ask for the speed
+        static constexpr auto                kBounded = design::state_feedback(kMass, kTs, kFree, kSpeed, design::IntegralAction{.Q = 80.0, .reference_weight = 0.0}); // no feedforward held: its one float would fill padding the sizes below compare
+        static constexpr auto                kPlain = design::state_feedback(kMass, kTs, kFree, design::IntegralAction{.Q = 80.0, .reference_weight = 0.0});
         static_assert(kBounded.success);
         static_assert(sizeof(Law<kBounded, float>) == sizeof(Law<kPlain, float>)); // a constant of the type
         //! ::Tunable holds one only where its design gives it: the limit, and the gain on its state and that
@@ -1404,7 +1404,7 @@ TEST_SUITE("LQ limits") {
         REQUIRE(law.set_limits(mpc_lim));
         CHECK(lqr.control() == 0.1);
         CHECK(law.control() == doctest::Approx(0.1).epsilon(1e-12));
-        CHECK(law.last_status() == design::QPStatus::Success);
+        CHECK(law.last_qp_status() == design::QPStatus::Success);
 
         lq_lim.actuator = {.lower = 0.1, .upper = -0.1};
         mpc_lim.actuator = {.lower = 0.1, .upper = -0.1};

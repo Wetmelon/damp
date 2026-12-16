@@ -230,7 +230,7 @@ TEST_CASE("Kalman design with R=0 (perfect measurements)") {
     CHECK(result.M(0, 1) == doctest::Approx(0.0).epsilon(1e-12));
     CHECK(result.M(1, 0) == doctest::Approx(0.0).epsilon(1e-12));
 
-    // Non-square C with R=0 now works via RDE fallback
+    // Non-square C with R=0 now works through the QZ solver
     StateSpace<2, 1, 1, double, 2, 1> sys1d{};
     sys1d.A = {{0.9, 0.1}, {0.0, 0.8}};
     sys1d.B = {{0.0}, {1.0}};

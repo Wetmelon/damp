@@ -6,13 +6,27 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/composition.hpp"
+#include "damp/controllers/detail/composite.hpp"
+#include "damp/controllers/lqr.hpp"
+#include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/smc.hpp"
+#include "damp/controllers/smith_predictor.hpp"
+#include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/design/status.hpp"
+#include "damp/estimation/rls.hpp"
+#include "damp/filters/differentiator.hpp"
+#include "damp/filters/pll.hpp"
+#include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/systems/discretization.hpp"
+#include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
+#include "chain_law.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
 
@@ -253,5 +267,287 @@ TEST_SUITE("Cascade and SwitchedController") {
         CHECK(cas.limits().actuator.upper(0) == 1.0);
         Cascade<PI, P, double> broken{PI{outer_gains}, P{design::PIDResult<double>{}}};
         CHECK_FALSE(broken.valid());
+    }
+}
+
+// =============================================================================================
+// The machinery every composite law shares (#430, controllers/detail/composite.hpp), on the
+// smallest composite (chain_law.hpp): u = inner(w·r + outer(r, y), y)
+// =============================================================================================
+
+namespace {
+
+using damp::test::Chain;
+using damp::test::chain;
+
+constexpr double kTs = 0.01;
+
+constexpr auto pi_at(double Kp, double Ki, double Ts = kTs) {
+    return design::pid(design::Parallel{.Kp = Kp, .Ki = Ki}, Ts, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
+}
+constexpr auto lqr_at(double R) {
+    return design::state_feedback(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, kTs, design::LQRCost{.Q = 1.0, .R = R});
+}
+
+constexpr auto kOuterPi = pi_at(1.0, 2.0);
+constexpr auto kInnerPi = pi_at(3.0, 4.0);
+constexpr auto kOuterLqr = lqr_at(1.0);
+constexpr auto kPair = chain(kOuterPi, kInnerPi, 0.5);
+constexpr auto kAlone = chain(detail::NoPart{}, kInnerPi, 0.5); // the outer part left out
+constexpr auto kAloneTwice = chain(detail::NoPart{}, kAlone, 0.5);
+constexpr auto kOnLqr = chain(kOuterLqr, kInnerPi, 0.5);
+constexpr auto kOuterMpc = design::mpc<5, 2>(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, kTs, design::MPCCost{});
+constexpr auto kOnMpc = chain(kOuterMpc, kInnerPi, 0.5); // a part whose data stay members, and which bounds no input
+constexpr auto kNested = chain(kOuterPi, kOnLqr, 0.25);  // a composite's part is a composite
+constexpr auto kSmithed = chain(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, kTs, design::InputDelay<12>{0.1}), kInnerPi, 0.5);
+
+constexpr auto kRetuned = chain(pi_at(0.5, 1.0), chain(lqr_at(4.0), pi_at(2.0, 8.0), 0.75), 1.5);
+
+static_assert(kNested.success && kSmithed.success && kRetuned.success);
+
+// Status: the first part's failure, whatever the operator's own check says, then that check's.
+constexpr auto kNoTs = pi_at(1.0, 2.0, -1.0);
+constexpr auto kNoR = lqr_at(-1.0);
+static_assert(kNoTs.status == design::DesignStatus::invalid_sample_time && kNoR.status == design::DesignStatus::bad_weights);
+static_assert(!chain(kNoTs, kNoR, 0.5).success && chain(kNoTs, kNoR, 0.5).status == design::DesignStatus::invalid_sample_time);
+static_assert(chain(kNoR, kNoTs, -1.0).status == design::DesignStatus::bad_weights);
+static_assert(chain(kOuterPi, kNoTs, 0.5).status == design::DesignStatus::invalid_sample_time);
+static_assert(chain(kOuterPi, kInnerPi, -1.0).status == design::DesignStatus::invalid_parameter);
+static_assert(chain(kOuterPi, chain(kOuterLqr, kNoTs, 0.5), 0.5).status == design::DesignStatus::invalid_sample_time); // from two levels down
+
+// Each part is on the composite's spelling, the part's own runtime there.
+template<typename L>
+using outer_of = damp::remove_cvref_t<decltype(damp::declval<L&>().outer())>;
+template<typename L>
+using inner_of = damp::remove_cvref_t<decltype(damp::declval<L&>().inner())>;
+static_assert(damp::is_same_v<inner_of<Law<kPair, float>::Dense>, Law<kInnerPi, float>::Dense>);
+static_assert(damp::is_same_v<outer_of<inner_of<Law<kNested, float>::Dense>>, Law<kOuterLqr, float>::Dense>);
+static_assert(damp::is_same_v<Law<kNested, float>::Dense, decltype(Chain{kNested.as<float>()})>); // what a result alone deduces
+static_assert(damp::is_same_v<outer_of<Law<kOnMpc, float>>, Law<kOuterMpc, float>::Runtime> && damp::is_same_v<outer_of<Law<kOnMpc, float>::Dense>, Law<kOuterMpc, float>::Dense>);
+static_assert(sizeof(outer_of<Law<kOnMpc, float>>) < sizeof(Law<kOuterMpc, float>::Dense)); // no rows for the limit the part leaves out, inside a composite too
+
+// An operator with a clamp of its own has no output part: it holds a limit unless it says otherwise,
+// whatever its first part holds, so a Cascade around it looks for saturation.
+constexpr auto kUnlimitedFirst = chain(design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, kTs), design::pid(design::Parallel{.Kp = 1.0}, kTs), 0.5);
+template<typename Runtime>
+struct store_of;
+template<typename T, typename Store>
+struct store_of<Chain<T, Store>> {
+    using type = Store;
+};
+using UnlimitedStore = store_of<detail::law_runtime<kUnlimitedFirst, double, true>::type>::type;
+using OwnClamp = detail::CompositeCore<double, UnlimitedStore, 2, 2>;
+static_assert(!detail::CompositeCore<double, UnlimitedStore, 2>::holds_actuator_limit && !detail::CompositeCore<double, UnlimitedStore, 2>::holds_move_limit);
+static_assert(OwnClamp::holds_actuator_limit && OwnClamp::holds_move_limit);
+
+// A part left out costs no RAM, and the others what they cost alone; the operator's datum is one scalar where it is a member.
+template<const auto& Res>
+constexpr size_t law_size = sizeof(Law<Res, float>);
+template<const auto& Res>
+constexpr size_t tunable_size = sizeof(typename Law<Res, float>::Tunable);
+static_assert(law_size<kAlone> == law_size<kInnerPi>);
+static_assert(tunable_size<kAlone> == tunable_size<kInnerPi> + sizeof(float));
+static_assert(law_size<kAloneTwice> == law_size<kInnerPi>); // at two levels
+static_assert(law_size<kPair> == law_size<kOuterPi> + law_size<kInnerPi>);
+static_assert(law_size<kNested> == law_size<kOuterPi> + law_size<kOuterLqr> + law_size<kInnerPi>);
+
+// What retunes: nothing on the Law, the whole on ::Tunable and ::Dense, and not where a part has no set_gains.
+template<typename L, typename R>
+concept TakesRedesign = requires(L& l, const R& r) { l.set_gains(r); };
+template<typename L>
+concept SetsLimits = requires(L& l) { l.set_limits(l.limits()); };
+static_assert(!TakesRedesign<Law<kNested, float>, decltype(kNested)> && !SetsLimits<Law<kNested, float>>);
+static_assert(TakesRedesign<Law<kNested, float>::Tunable, decltype(kNested)> && TakesRedesign<Law<kNested, float>::Dense, decltype(kNested)>);
+static_assert(TakesRedesign<Law<kAlone, float>::Tunable, decltype(kAlone)>);
+static_assert(!TakesRedesign<Law<kSmithed, float>::Tunable, decltype(kSmithed)>);
+
+/** @brief The worst difference between two laws' commands over a run, over 1 + |u|. */
+template<typename T, typename A, typename B>
+double worst_apart(A& a, B& b, int n = 300) {
+    double worst = 0.0;
+    for (int k = 0; k < n; ++k) {
+        const T      r = static_cast<T>(0.4 * damp::sin(0.05 * k));
+        const T      y = static_cast<T>(0.2 * damp::sin(0.031 * k));
+        const T      ua = a.step(r, y);
+        const T      ub = b.step(r, y);
+        const double ref = static_cast<double>(ub);
+        worst = damp::max(worst, damp::abs(static_cast<double>(ua) - ref) / (1.0 + damp::abs(ref)));
+    }
+    return worst;
+}
+
+/** @brief The composite wired by hand from its parts' own laws, for comparison. */
+template<typename T>
+struct ByHand {
+    typename Law<kOuterPi, T>::Dense  outer{kOuterPi};
+    typename Law<kOuterLqr, T>::Dense middle{kOuterLqr.as<T>()};
+    typename Law<kInnerPi, T>::Dense  inner{kInnerPi};
+
+    T step(T r, T y) {
+        const T r1 = (static_cast<T>(0.25) * r) + outer.step(r, y);
+        const T r2 = (static_cast<T>(0.5) * r1) + middle.step(ColVec<1, T>{y});
+        return inner.step(r2, y);
+    }
+};
+
+// Estimators as parts, each beside a redesign: the outer part only has to be held and retuned here.
+constexpr auto pll_at(double bandwidth, double leak) {
+    return design::pll({.frequency = 50.0, .bandwidth = bandwidth}, 1e-4, design::SinglePhase{.integrator_leak = leak});
+}
+constexpr auto kOnPll = chain(pll_at(100.0, 0.0), kInnerPi, 0.5);
+constexpr auto kOnFll = chain(design::sogi_fll({.frequency = 50.0}, 1e-4), kInnerPi, 0.5);
+constexpr auto kOnRls = chain(design::rls<2>({.memory = 1.0, .p0 = 100.0}, kTs), kInnerPi, 0.5);
+constexpr auto kOnRate = chain(design::exact_differentiator({.second_derivative = 500.0}, 1e-3), kInnerPi, 0.5);
+
+// Designed when the program starts: nothing of it is constexpr.
+volatile double measured_gain = 3.0;
+const auto      kStartUp = chain(pi_at(1.0, 2.0), chain(lqr_at(1.0), pi_at(measured_gain, 4.0), 0.5), 0.25);
+
+} // namespace
+
+TEST_SUITE("Composite laws") {
+    TEST_CASE_TEMPLATE("a nested composite ticks as its parts wired by hand, on every spelling", T, float, double) {
+        const double                      tol = 256.0 * static_cast<double>(eps<T>());
+        Law<kNested, T>                   constant;
+        typename Law<kNested, T>::Tunable tunable;
+        typename Law<kNested, T>::Dense   dense{kNested.as<T>()};
+        ByHand<T>                         h1;
+        ByHand<T>                         h2;
+        ByHand<T>                         h3;
+        CHECK(worst_apart<T>(constant, h1) <= tol);
+        CHECK(worst_apart<T>(tunable, h2) <= tol);
+        CHECK(worst_apart<T>(dense, h3) <= tol);
+
+        constant.reset(); // every part, two levels down
+        Law<kNested, T> fresh;
+        CHECK(worst_apart<T>(constant, fresh) == 0.0);
+    }
+
+    TEST_CASE("a part that is an MPC without an ActuatorLimits runs without its rows, and as it runs alone") {
+        Law<kOnMpc, float>    law;
+        Law<kOuterMpc, float> outer;
+        Law<kInnerPi, float>  inner;
+        REQUIRE(law.valid());
+        CHECK(law.outer().valid());
+        for (int k = 0; k < 20; ++k) {
+            const float r = 0.4F * damp::sin(0.3F * static_cast<float>(k));
+            const float y = 0.2F * damp::sin(0.2F * static_cast<float>(k));
+            const float ref = (0.5F * r) + outer.step(ColVec{y});
+            CHECK(law.step(r, y) == doctest::Approx(inner.step(ref, y)));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("a composite designed at start-up deploys as its ::Dense", T, float, double) {
+        REQUIRE(kStartUp.success);
+        typename Law<kStartUp, T>::Dense law{kStartUp.as<T>()};
+        ByHand<T>                        hand;
+        CHECK(law.valid());
+        CHECK(worst_apart<T>(law, hand) <= 256.0 * static_cast<double>(eps<T>()));
+
+        const auto refused = chain(pi_at(1.0, 2.0), pi_at(measured_gain, 4.0), -measured_gain); // its parts run; its own check fails
+        Chain      idle{refused.template as<T>()};
+        CHECK(idle.inner().valid());
+        CHECK_FALSE(idle.valid());
+        CHECK(idle.step(T{1}, T{0}) == T{0});
+        const auto broken = chain(pi_at(1.0, 2.0), pi_at(-measured_gain, 4.0, -measured_gain), 0.5); // a part's
+        CHECK(broken.status == design::DesignStatus::invalid_sample_time);
+        CHECK_FALSE(Chain{broken.template as<T>()}.valid());
+    }
+
+    TEST_CASE_TEMPLATE("set_gains(res) installs every part and the operator's data, or nothing", T, float, double) {
+        const auto check = [&](auto law) {
+            const auto untouched = law;
+            const auto unchanged = [&] {
+                auto a = law;
+                auto b = untouched;
+                return worst_apart<T>(a, b) == 0.0 && law.weight() == untouched.weight() && law.outer().gains().Kp == untouched.outer().gains().Kp
+                    && law.inner().weight() == untouched.inner().weight() && law.inner().inner().gains().Kp == untouched.inner().inner().gains().Kp;
+            };
+            const auto with_inner = [&](const auto& inner) { return chain(kRetuned.outer, chain(kRetuned.inner.outer, inner, 0.75), 1.5); };
+
+            CHECK_FALSE(law.set_gains(chain(kRetuned.outer, kRetuned.inner, -1.0))); // the operator's check
+            CHECK(unchanged());
+            CHECK_FALSE(law.set_gains(with_inner(pi_at(2.0, 8.0, -1.0)))); // the last part's design failed
+            CHECK(unchanged());
+            CHECK_FALSE(law.set_gains(with_inner(pi_at(2.0, 8.0, 2.0 * kTs)))); // designed at another period than the part runs at
+            CHECK(unchanged());
+            auto poisoned = kRetuned; // a success whose last part, or whose data, the runtime refuses
+            poisoned.inner.inner.gains.Kp = runtime_nan();
+            CHECK_FALSE(law.set_gains(poisoned));
+            CHECK(unchanged());
+            poisoned = kRetuned;
+            poisoned.weight = runtime_nan();
+            CHECK_FALSE(law.set_gains(poisoned));
+            CHECK(unchanged());
+
+            REQUIRE(law.set_gains(kRetuned));
+            Law<kRetuned, T> fresh;
+            CHECK(worst_apart<T>(law, fresh) <= 256.0 * static_cast<double>(eps<T>()));
+        };
+        check(typename Law<kNested, T>::Tunable{});
+        check(typename Law<kNested, T>::Dense{kNested.as<T>()});
+
+        // A gain the design's structure has no term for: ::Tunable refuses the whole, ::Dense takes it.
+        const auto                        pid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 8.0, .Kd = 0.1}, kTs);
+        const auto                        wider = chain(kRetuned.outer, chain(kRetuned.inner.outer, pid, 0.75), 1.5);
+        typename Law<kNested, T>::Tunable tunable;
+        typename Law<kNested, T>::Dense   dense{kNested.as<T>()};
+        CHECK_FALSE(tunable.set_gains(wider));
+        CHECK(tunable.outer().gains().Kp == T{1});
+        CHECK(dense.set_gains(wider));
+        CHECK(dense.inner().inner().gains().Kd == static_cast<T>(0.1));
+    }
+
+    TEST_CASE_TEMPLATE("a part's accessor retunes that part alone, and the limits are the output part's", T, float, double) {
+        typename Law<kNested, T>::Tunable law;
+        auto                              g = law.inner().inner().gains();
+        g.Kp = T{7};
+        REQUIRE(law.inner().inner().set_gains(g));
+        CHECK(law.inner().inner().gains().Kp == T{7});
+        CHECK(law.outer().gains().Kp == T{1});
+        CHECK(law.weight() == static_cast<T>(0.25));
+
+        auto lim = law.limits();
+        CHECK(lim.actuator.upper(0) == T{2});
+        lim.actuator = {.lower = {T{-1}}, .upper = {T{1}}};
+        REQUIRE(law.set_limits(lim));
+        CHECK(law.inner().inner().limits().actuator.upper(0) == T{1});
+        CHECK(law.outer().limits().actuator.upper(0) == T{2});
+        CHECK(law.step(T{50}, T{0}) == T{1});
+        CHECK(law.last_command() == T{1});
+        lim.actuator.upper(0) = static_cast<T>(runtime_nan());
+        CHECK_FALSE(law.set_limits(lim));
+        CHECK(law.limits().actuator.upper(0) == T{1});
+    }
+
+    TEST_CASE("a composite that holds an estimator takes a whole redesign, at the estimator's own period") {
+        Law<kOnPll, float>::Tunable on_pll;
+        CHECK(on_pll.set_gains(chain(pll_at(200.0, 3.0), kInnerPi, 0.75)));
+        CHECK(on_pll.outer().gains().bandwidth == 200.0f);
+        CHECK(on_pll.outer().input().integrator_leak == 3.0f);
+        CHECK(on_pll.weight() == 0.75f);
+
+        Law<kOnFll, float>::Tunable on_fll;
+        CHECK(on_fll.set_gains(chain(design::sogi_fll({.frequency = 60.0}, 1e-4), kInnerPi, 0.5)));
+        CHECK_FALSE(on_fll.set_gains(chain(design::sogi_fll({.frequency = 55.0}, 2e-4), kInnerPi, 0.5)));
+        CHECK(on_fll.outer().gains().frequency == 60.0f);
+
+        Law<kOnRls, float>::Tunable on_rls;
+        CHECK(on_rls.set_gains(chain(design::rls<2>({.memory = 2.0, .p0 = 100.0}, kTs), kInnerPi, 0.5)));
+        CHECK_FALSE(on_rls.set_gains(chain(design::rls<2>({.memory = 3.0, .p0 = 100.0}, 2.0 * kTs), kInnerPi, 0.5)));
+        CHECK(on_rls.outer().gains().memory == 2.0f);
+
+        Law<kOnRate, float>::Tunable on_rate;
+        CHECK(on_rate.set_gains(chain(design::exact_differentiator({.second_derivative = 100.0}, 1e-3), kInnerPi, 0.5)));
+        CHECK_FALSE(on_rate.set_gains(chain(design::exact_differentiator({.second_derivative = 50.0}, 2e-3), kInnerPi, 0.5)));
+        CHECK(on_rate.outer().gains().second_derivative == 100.0f);
+    }
+
+    TEST_CASE_TEMPLATE("a composite hands over through its parts", T, float, double) {
+        typename Law<kNested, T>::Tunable law;
+        const T                           r = static_cast<T>(0.3);
+        const T                           y = static_cast<T>(0.1);
+        law.track(static_cast<T>(0.6), r, y);
+        CHECK(static_cast<double>(law.step(r, y)) == doctest::Approx(0.6).epsilon(1e-5));
     }
 }

@@ -14,7 +14,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/detail/smith_model.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/design/pid_design.hpp"
@@ -65,14 +64,14 @@ struct FopdtPlant {
         fo.a = std::exp(-Ts / tau);
         fo.b = K * (1.0 - fo.a);
         d = static_cast<size_t>((L / Ts) + 0.5);
-        delay.init(d);
+        REQUIRE(delay.set_delay(d));
         reset();
     }
 
     double step(double u) {
         // Delay-free FO steps on u; measurement is delayed output
         const double y_undelayed = fo.step(u);
-        return delay(y_undelayed);
+        return delay.step(y_undelayed);
     }
 
     void reset() {
@@ -128,11 +127,11 @@ struct LegacySmith {
     double                  b{0.0};
     double                  x{0.0};
 
-    LegacySmith(const Primary& c, double a_, double b_, size_t d) : primary(c), a(a_), b(b_) { delay.init(d); }
+    LegacySmith(const Primary& c, double a_, double b_, size_t d) : primary(c), a(a_), b(b_) { REQUIRE(delay.set_delay(d)); }
 
     double step(double r, double y) {
         const double y_hat = x;
-        const double y_delayed = delay(y_hat);
+        const double y_delayed = delay.step(y_hat);
         const double u = primary.step(r, y + y_hat - y_delayed);
         x = (a * x) + (b * u);
         return u;
@@ -500,12 +499,12 @@ TEST_SUITE("Smith Predictor") {
         static_assert(u2 > 0.0);
     }
 
-    TEST_CASE("to_tf recovers SIMC primary; plant_tf is K/(τs+1)") {
+    TEST_CASE("primary_pid() is the SIMC primary; plant_tf is K/(τs+1)") {
         constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 2.0, .tau = 5.0}, 0.1, design::InputDelay<16>{1.0}, design::SIMC{.tau_c = 2.0});
         REQUIRE(sp.success);
         const auto C = design::pid(design::FOPDT{.K = 2.0, .L = 0.0, .tau = 5.0}, 0.1, design::SIMC{.tau_c = 2.0}).gains;
-        const auto tf = sp.to_tf();
-        const auto cref = C.to_tf();
+        const auto tf = sp.primary_pid().to_continuous_transfer_function();
+        const auto cref = C.to_continuous_transfer_function();
         CHECK(tf.num[1] == doctest::Approx(cref.num[1])); // Kp
         CHECK(tf.num[2] == doctest::Approx(cref.num[2])); // Ki
         CHECK(tf.den[1] == doctest::Approx(cref.den[1]));
@@ -513,8 +512,6 @@ TEST_SUITE("Smith Predictor") {
         CHECK(Ghat.num[0] == doctest::Approx(2.0));
         CHECK(Ghat.den[0] == doctest::Approx(5.0)); // τ
         CHECK(Ghat.den[1] == doctest::Approx(1.0));
-        REQUIRE(sp.to_ss().has_value());
-        CHECK(sp.to_ss()->D(0, 0) == doctest::Approx(C.to_ss()->D(0, 0)));
     }
 
     TEST_CASE("smith designs carry a failed primary's status and refuse a delay that is not finite") {
@@ -605,8 +602,8 @@ TEST_SUITE("Smith Predictor") {
     TEST_CASE("Law of a Smith predictor design: N deduced, a failed design refused where it is declared") {
         static constexpr auto       kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
         Law<kSmith, float>::Tunable law;
-        static_assert(std::is_base_of_v<detail::smith_runtime<kSmith, float>::of_mode, Law<kSmith, float>::Tunable>); // SIMC's PI, on the structure its gains need
-        static_assert(std::is_same_v<Law<kSmith, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);    // a full PID primary
+        static_assert(std::is_base_of_v<detail::law_runtime<kSmith, float, false>::type, Law<kSmith, float>::Tunable>); // SIMC's PI, on the structure its gains need
+        static_assert(std::is_same_v<Law<kSmith, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);      // a full PID primary
         SmithPredictor<12, float> held{kSmith};
         for (int k = 0; k < 30; ++k) {
             const float a = law.step(1.0f, 0.0f);
@@ -631,11 +628,11 @@ TEST_SUITE("Smith Law") {
         //! The structure is the design's: 12 delay states and SIMC's PI as the primary, as that PI's own
         //! Law runs it (b = 1 and T_t = 0 no member). ::Dense takes a full PID primary, which any
         //! Smith design of 12 states fits.
-        static_assert(std::is_base_of_v<SmithPredictor<12, float, detail::pid_runtime<kLate.pid, float>::members, detail::SmithGainSet<float, true>>, Smith>);
+        static_assert(std::is_base_of_v<SmithPredictor<12, float, detail::law_runtime<detail::law_part<kLate, 0>, float, false>::type, detail::TunableGainSet<kLate, float>>, Smith>);
         static_assert(std::is_same_v<Law<kLate, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);
         static_assert(sizeof(Smith) < sizeof(Law<kLate, float>::Dense)); // no derivative memory or gains
         using Primary = damp::remove_cvref_t<decltype(damp::declval<Smith&>().primary())>;
-        static_assert(std::is_same_v<Primary, detail::pid_runtime<kLate.pid, float>::members> && Retunable<Primary>);
+        static_assert(std::is_same_v<Primary, detail::law_runtime<detail::law_part<kLate, 0>, float, false>::type> && Retunable<Primary>);
         static_assert(sizeof(Primary) < sizeof(PIController<float>));
 
         static constinit Smith                     law;

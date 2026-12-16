@@ -10,7 +10,8 @@
  * @file estimate.hpp
  * @brief EstimateFence: the one fence a filter's measurement update takes, so that its innovation
  *        and its correction read one stored estimate (correct_estimate() for an update written as a
- *        callable), and entries_finite(), the innovation's finite test
+ *        callable), entries_finite(), the innovation's finite test, and period_usable(), the measured
+ *        period's
  */
 
 #include "damp/backend.hpp"
@@ -106,6 +107,8 @@ inline void fence_in_register(S& v) {
  * in line as FixedGainObserver's is again; Clang holds there with none. The case stays in that
  * test, which make builds for x86-64-v3, but the code around it has since changed so that g++ 14
  * and 15 no longer carry x̂ twice there without a fence: it shows the fence harmless, not needed.
+ * Nor does any other loop tried (#333). What fails without the fence is checks/fence/fence.cpp, one
+ * update of each runtime below, whose generated code `make` reads for the asm (tools/fence_check.py).
  * Constant evaluation is unaffected.
  *
  * The update runs in the function that holds the guard, not in a callable: a callable that the
@@ -129,8 +132,8 @@ inline void fence_in_register(S& v) {
  * | ESKFOrientationFilter (eskf_apply_field) | the nominal q |
  * | ins_update_position, _velocity, _heading, _orientation (InsNavigator) | the nominal InsState |
  * | ComplementaryFilter on a quaternion, MadgwickFilter, MahonyFilter | q |
- * | SinglePhasePLL, ThreePhasePLL, DsogiPll | θ̂ |
- * | SOGI, MSTOGI (the PLLs' quadrature generators), SogiFll | the resonator state x |
+ * | SinglePhasePLL, ThreePhasePLL, DSOGIPLL | θ̂ |
+ * | SOGI, MSTOGI (the PLLs' quadrature generators), SOGIFLL | the resonator state x |
  * | EncoderTracker::update, RobustExactDifferentiator::step | the position estimate, z₀ |
  * | RLS::update (FirstOrderPlantEstimator) | θ |
  *
@@ -225,12 +228,16 @@ constexpr auto correct_estimate(V& xhat, const Correct& correct) {
  *        numbers (a reference less its value at an operating point), which fast-math would
  *        otherwise regroup with the small term next to it
  *
- * `δx̂ − (r − r_op)` is free to become `(δx̂ + r_op) − r` under -fassociative-math, and the sum
- * rounds δx̂ at r_op's resolution: at r_op = 4096 in float, 2.4e-4 where δx̂ carried 1e-9. The
+ * `δx̂ − (y_ref − y_op)` is free to become `(δx̂ + y_op) − y_ref` under -fassociative-math, and the sum
+ * rounds δx̂ at y_op's resolution: at y_op = 4096 in float, 2.4e-4 where δx̂ carried 1e-9. The
  * fence is EstimateFence's, in the same form per compiler: under Clang an empty asm that takes the
  * value, or each entry of a vector, in a floating-point register, no instruction, or the value in
  * memory where the target has no such register; under g++ the value in memory, one store and its
  * reload, where a register fence per entry costs g++ more (see EstimateFence).
+ *
+ * Without an FPU the memory form costs little too: on a soft-float Cortex-M3 at GCC -O2 a point adds
+ * 25 instructions to checks/codegen's LQG tick (825) and 47 to its MPC's (4064), the point's own
+ * arithmetic included, against 26 and 37 on a Cortex-M33 (#402).
  *
  * @tparam V A float or double, a vector of them, or any other type (in memory)
  * @return @p v
@@ -303,6 +310,19 @@ template<size_t N, typename T>
         }
         return (carries & kTop) == Bits{0};
     }
+}
+
+/**
+ * @brief Whether a filter or an estimator can run over a measured period @p dt [s]: finite and not
+ *        negative
+ *
+ * The one rule of every tick that takes a measured period and does not divide by it. A period of 0
+ * (two samples with one time stamp) is taken and moves nothing in time; any other that fails is
+ * refused, the estimate held, and last_status() says so.
+ */
+template<typename T>
+[[nodiscard]] constexpr bool period_usable(T dt) {
+    return damp::finite_non_negative(dt);
 }
 
 } // namespace damp::detail

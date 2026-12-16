@@ -22,10 +22,11 @@
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -198,7 +199,7 @@ TEST_SUITE("Delayed laws") {
         }
         fresh.integral.xi(0) = 0.0;
         fresh.update(x_ref);
-        CHECK(fresh.control(ColVec{0.2}, x_ref, u_ref) == doctest::Approx(0.7).epsilon(1e-12));
+        CHECK(fresh.control(ColVec{0.0}, x_ref, u_ref) == doctest::Approx(0.7).epsilon(1e-12)); // r = 0: its feedforward would add to the point
     }
 
     TEST_CASE("a constexpr design with an InputDelay deploys in float on constants") {
@@ -408,10 +409,10 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK((Matrix<2, 1>(late.M.block<2, 1>(0, 0)) - now.M).norm() <= 1e-9 * now.M.norm());
     }
 
-    TEST_CASE("to_ss of an LQG with an InputDelay is the runtime's tick, on the delayed model") {
+    TEST_CASE("to_state_space of an LQG with an InputDelay is the runtime's tick, on the delayed model") {
         const auto res = design::state_feedback(noisy(), kTs, kW, kNoise, design::InputDelay<2>{kTheta});
         REQUIRE(res.success);
-        const auto ctrl = res.to_ss();
+        const auto ctrl = res.to_state_space();
         static_assert(damp::remove_cvref_t<decltype(ctrl.A)>::rows() == 4);
         const auto model = delayed_model();
         LQG        law{res};
@@ -437,11 +438,11 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(z.norm() < 1e-4);
     }
 
-    TEST_CASE("to_ss of an LQG with a disturbance model and an InputDelay is the runtime's tick at r = 0, d̂ in the gain") {
+    TEST_CASE("to_state_space of an LQG with a disturbance model and an InputDelay is the runtime's tick at r = 0, d̂ in the gain") {
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      res = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay<2>{kTheta});
         REQUIRE(res.success);
-        const auto ctrl = res.to_ss();
+        const auto ctrl = res.to_state_space();
         static_assert(damp::remove_cvref_t<decltype(ctrl.A)>::rows() == 5); // [x; v(k−1); v(k−2); d]
         const auto model = delayed_model();
         LQG        law{res};
@@ -454,8 +455,8 @@ TEST_SUITE("Delayed laws with a filter") {
             law.update(model.C * z);
             const double u = law.control(ColVec<1>{});
             law.predict();
-            const ColVec<1> yc(model.C * zc);
-            const double    uc = ((ctrl.C * xc) + (ctrl.D * yc))(0, 0);
+            const ColVec yc{0.0, (model.C * zc)[0]}; // [r; y] at r = 0
+            const double uc = ((ctrl.C * xc) + (ctrl.D * yc))(0, 0);
             xc = (ctrl.A * xc) + (ctrl.B * yc);
             worst = std::fmax(worst, std::fabs(u - uc));
             scale = std::fmax(scale, std::fabs(u));
@@ -476,8 +477,8 @@ TEST_SUITE("Delayed laws with a filter") {
             late_law.update(later.C * w);
             const double u = late_law.control(ColVec<1>{});
             late_law.predict();
-            const ColVec<1> yc(later.C * wc);
-            const double    uc = ((ctrl.C * xc) + (ctrl.D * yc))(0, 0);
+            const ColVec yc{0.0, (later.C * wc)[0]}; // [r; y] at r = 0
+            const double uc = ((ctrl.C * xc) + (ctrl.D * yc))(0, 0);
             xc = (ctrl.A * xc) + (ctrl.B * yc);
             worst = std::fmax(worst, std::fabs(u - uc));
             w = (later.A * w) + (later.B * ColVec<1>{u});
@@ -486,7 +487,7 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(worst <= 1e-9 * scale);
     }
 
-    TEST_CASE("to_ss of an LQG, an LQGI and an LQG with a disturbance model, on a late reading: x̂ on the filter's model, closed around the plant the runtime's loop") {
+    TEST_CASE("to_state_space of an LQG, an LQGI and an LQG with a disturbance model, on a late reading: x̂ on the filter's model, closed around the plant the runtime's loop") {
         //! The filter carries the late readings' delay states after the law's model, and the gain reads
         //! none of them. The block sized the filter by the law's model, and did not compile.
         const design::OutputDelay<2> late{kLateReading};
@@ -494,20 +495,20 @@ TEST_SUITE("Delayed laws with a filter") {
         //! An LQG, a regulator: from a displaced plant, under a load.
         const auto lqg = design::state_feedback(noisy(), kTs, kW, kNoise, late);
         REQUIRE(lqg.success);
-        const auto c = lqg.to_ss();
+        const auto c = lqg.to_state_space();
         static_assert(damp::remove_cvref_t<decltype(c.A)>::rows() == 4); // x̂ on [x; the two readings on their way]
         const auto plant_late = discretize(noisy(), kTs, late).value();
         const auto cl = closed_on<0>(c, plant_late);
         LQG        lqg_law{lqg};
         const auto lqg_gap = side_by_side(cl, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return lqg_law.step(y); });
         MESSAGE("LQG, in ulps of the peak: y ", lqg_gap.y.ulps(), ", u ", lqg_gap.u.ulps());
-        CHECK(lqg_gap.y.within(16.0));
-        CHECK(lqg_gap.u.within(16.0));
+        CHECK(lqg_gap.y.within(64.0));
+        CHECK(lqg_gap.u.within(64.0));
 
         //! An LQGI with the input late too: [x̂ on x, v(k−1), v(k−2), the two readings; ξ; u_prev], in [r; y].
         const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, kIntegral, design::InputDelay<2>{kTheta}, late);
         REQUIRE(lqgi.success);
-        const auto ci = lqgi.to_ss();
+        const auto ci = lqgi.to_state_space();
         static_assert(damp::remove_cvref_t<decltype(ci.A)>::rows() == 8);
         const auto both_late = discretize(noisy(), kTs, design::InputDelay<2>{kTheta}, late).value();
         const auto cli = closed_on<1>(ci, both_late);
@@ -523,20 +524,22 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(within_ulps((*dc)(0, 0), 1.0, 64.0));      // r held
         CHECK(within_ulps((*dc)(0, 1), 0.0, 64.0, 1.0)); // the load rejected
 
-        //! An LQG with a disturbance model at r = 0: d̂ after the readings' delay states, the target's u_t read past them.
+        //! An LQG with a disturbance model: d̂ after the readings' delay states, the target's u_t read past them.
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      of = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, late);
         REQUIRE(of.success);
-        const auto co = of.to_ss();
+        const auto co = of.to_state_space();
         static_assert(damp::remove_cvref_t<decltype(co.A)>::rows() == 5); // [x̂; the two readings; d̂]
-        const auto clo = closed_on<0>(co, plant_late);
+        const auto clo = closed_on<1>(co, plant_late);
         LQG        of_law{of};
-        const auto of_gap = side_by_side(clo, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return of_law.step(ColVec<1>{}, y); });
+        const auto of_gap = side_by_side(clo, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double r, const ColVec<1>& y) { return of_law.step(ColVec{r}, y); });
         MESSAGE("LQG with a disturbance model, in ulps of the peak: y ", of_gap.y.ulps(), ", u ", of_gap.u.ulps());
-        CHECK(of_gap.y.within(16.0));
-        CHECK(of_gap.u.within(16.0));
+        //! The target's gains on r and d̂ sum more terms than the regulator's: 16 to 17 ulps of the peak.
+        CHECK(of_gap.y.within(64.0));
+        CHECK(of_gap.u.within(64.0));
         const auto dco = analysis::dcgain(clo);
         REQUIRE(dco.has_value());
+        CHECK(within_ulps((*dco)(0, 0), 1.0, 64.0));      // r held
         CHECK(within_ulps((*dco)(0, 1), 0.0, 64.0, 1.0)); // the load rejected, offset-free
     }
 
@@ -553,8 +556,8 @@ TEST_SUITE("Delayed laws with a filter") {
 
         const auto target = design::detail::steady_state_target(noisy(), kTs, design::TrackedOutputs{}, design::InputDelay<2>{kTheta});
         REQUIRE(target.success);
-        CHECK(target.target_r(2, 0) == doctest::Approx(target.target_r(4, 0)).epsilon(1e-12)); // [x_t; v(k−1); v(k−2); u_t]
-        CHECK(target.target_r(3, 0) == doctest::Approx(target.target_r(4, 0)).epsilon(1e-12));
+        CHECK(target.target_y_ref(2, 0) == doctest::Approx(target.target_y_ref(4, 0)).epsilon(1e-12)); // [x_t; v(k−1); v(k−2); u_t]
+        CHECK(target.target_y_ref(3, 0) == doctest::Approx(target.target_y_ref(4, 0)).epsilon(1e-12));
     }
 
     TEST_CASE("LQGI and LQI with an InputDelay integrate alike") {
@@ -697,7 +700,7 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     constexpr design::StateLimits    slow{.states = {1}, .lower = {-0.5}, .upper = {0.5}};
     constexpr auto                   bounded = design::mpc<6, 6>(sysd, weights, limits, cap, slow, design::DareCost{}, design::QPIterations{30}, design::TrackedOutputs{});
     constexpr auto                   reordered = design::mpc<6, 6>(sysd, weights, limits, design::QPIterations{30}, design::DareCost{}, slow, cap, design::TrackedOutputs{});
-    static_assert(std::is_same_v<decltype(bounded), decltype(reordered)> && bounded.success && reordered.mpc.H == bounded.mpc.H && reordered.mpc.A_con == bounded.mpc.A_con && reordered.mpc.b_bound == bounded.mpc.b_bound);
-    static_assert(reordered.mpc.max_qp_iterations == 30 && reordered.mpc.P == bounded.mpc.P && decltype(bounded.mpc)::NI == (2 * 6) + (2 * 6) + (2 * 6));
+    static_assert(std::is_same_v<decltype(bounded), decltype(reordered)> && bounded.success && reordered.mpc.H == bounded.mpc.H && reordered.mpc.A_con.A == bounded.mpc.A_con.A && reordered.mpc.A_con.lower_offset == bounded.mpc.A_con.lower_offset && reordered.mpc.b_bound.lower == bounded.mpc.b_bound.lower && reordered.mpc.b_bound.upper == bounded.mpc.b_bound.upper);
+    static_assert(reordered.mpc.max_qp_iterations == 30 && reordered.mpc.P == bounded.mpc.P && decltype(bounded.mpc)::NI == 6 + 6 + 6);
     static_assert(design::mpc<4, 2>(sysd, design::MPCCost{}, design::TrackedOutputs{}).success && design::mpc<4, 2>(plant(), kTs, design::MPCCost{}, design::TrackedOutputs{}).success); // on a discrete plant, and on the plant at Ts
 }

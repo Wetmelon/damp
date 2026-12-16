@@ -143,7 +143,7 @@ TEST_SUITE("FixedGainObserver") {
     }
 
     TEST_CASE("multi-output observer places a repeated pole beside a complex pair") {
-        // Dual of a 4-state, 2-input placement: the complex KNV path refused the repeat at −2.
+        // Dual of a 4-state, 2-input placement: with a pair beside the repeat at −2.
         constexpr Matrix          A{{0.0, 0.0, 0.0, 1.0}, {1.0, 0.0, 0.0, 2.0}, {0.0, 1.0, 0.0, 3.0}, {0.0, 0.0, 1.0, 4.0}};
         constexpr Matrix          C{{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 1.0}};
         const StateSpace<4, 1, 2> sys{.A = A, .C = C, .Ts = 1.0}; // z-plane, the placement's spectrum anywhere
@@ -353,7 +353,7 @@ TEST_SUITE("FixedGainObserver") {
     TEST_CASE("a slow pole requested for a mode the plant forgets: the gain it demands, or not_placeable") {
         // A = diag(0.9, λ), C = [1 1]: det((I − M C) A) = 0.9 λ (1 − C M) must equal 0.5 · 0.4, so
         // C M ≈ −0.2 / (0.9 λ). No bounded gain moves the fast mode's current-form pole away from 0.
-        // The KNV placement on (A, C A) starts refusing between λ = 1e-12 and 1e-13 (its rank test
+        // The placement on (A, C A) starts refusing between λ = 1e-12 and 1e-13 (its rank test
         // on the eigenvectors is 64·NX·ε relative); λ = 1e-12 sits at that edge, so the two cases
         // below are taken clear of it on either side.
         constexpr Matrix C{{1.0, 1.0}};

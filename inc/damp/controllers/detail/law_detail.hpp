@@ -42,9 +42,9 @@ enum class OffSlot : uint8_t {
     tracking_share,        ///< StateFeedbackCore's back-calculation share, min(Ts/T_t, 1) (NI = 0, or a constant of the type on a `constexpr` design's Law)
     demand_gains,          ///< StateFeedbackCore's DemandGains (a design without a DemandLimit, or a constant of the type on a `constexpr` design's Law)
     design_tracking_time,  ///< StateFeedbackResult::tracking_time (NI = 0)
-    held_outputs,          ///< MPC's map from the reference to the target's outputs (every output held: r is the QP's reference; none for a regulator)
+    held_outputs,          ///< MPC's map from the reference to the target's outputs (every output held: y_ref is the QP's reference; none for a regulator)
     mpc_target,            ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
-    mpc_target_r,          ///< MPC's target per unit r (a regulator: no r)
+    mpc_target_r,          ///< MPC's target per unit y_ref (a regulator: no y_ref)
     held_measured,         ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
     actuator_rate,         ///< A law's move limit (no ActuatorRateLimits): StateFeedbackCore's, the MPC's move box
     held_command,          ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no ActuatorRateLimits, or a record kept)
@@ -82,24 +82,32 @@ enum class OffSlot : uint8_t {
     esc_low_pass_state,    ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
     smith_stale,           ///< SmithGainSet's gain on the command before the switch (a delay of whole samples)
     mpc_output_scales,     ///< MPC's reciprocals of the output scales (a regulator: no reference to scale)
-    mpc_held_gradient,     ///< MPC's gradient term of a held reference (fewer outputs held than read: none)
     filter_point,          ///< ObserverResult::operating_point (a design about no point)
     observer_point,        ///< FixedGainObserver's operating point (a design about no point)
     kalman_point,          ///< KalmanFilter's operating point (a design about no point)
     design_point,          ///< StateFeedbackResult::operating_point (a design about no point)
     design_point_map,      ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
+    design_integrated,     ///< StateFeedbackResult::integrated_entries (no integrators, or one per reference)
+    law_integrated,        ///< StateFeedbackCore's entries of y_ref the integrators read (no integrators, or one per reference)
     law_point,             ///< StateFeedbackCore's operating point (a design about no point)
     law_point_x,           ///< StateFeedbackCore's x_op (a filter holds it)
-    law_point_r,           ///< StateFeedbackCore's r at the point (a reference with no offset there)
-    law_point_map,         ///< StateFeedbackCore's map of y for r at the point (none to move: a `constexpr` design's Law)
+    law_point_z,           ///< StateFeedbackCore's feedforward reference at the point (no integrators beside a target)
+    law_point_r,           ///< StateFeedbackCore's y_ref at the point (a reference with no offset there)
+    law_point_map,         ///< StateFeedbackCore's map of y for y_ref at the point (none to move: a `constexpr` design's Law)
     target_offset,         ///< A steady-state target's [x_t; u_t] at the operating point (a target about no point)
-    target_reference,      ///< A steady-state target's r at the operating point (no point, no r, or no disturbance to anchor a filter under)
+    target_reference,      ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no disturbance to anchor a filter under)
     inverse_offset,        ///< A model inverse's offset about an operating point (an inverse about no point): StateFeedforward's u*, OutputInverse's x*
     inverse_tracked,       ///< OutputInverseResult::tracked_outputs (an inverse about no point)
     inverse_input_offset,  ///< OutputInverse's u* at y* = 0 about an operating point (an inverse about no point)
     mpc_point,             ///< MPCResult::operating_point and MPC's (a design about no point)
-    mpc_point_map,         ///< MPCResult::reference_map and MPC's (no point, or a regulator: no r)
+    mpc_point_map,         ///< MPCResult::reference_map and MPC's (no point, or a regulator: no y_ref)
     mhe_point,             ///< MHEResult::operating_point and MHE's (a design about no point)
+    mhe_hessian,           ///< MHE's Hessian (the default solver, which runs on the factor of its blocks)
+    estimate_limit,        ///< A scalar estimator's box on its estimate (DOBGainSet, ClassicalDOBGainSet, RLSGainSet: a design without one)
+    biquad_input,          ///< Biquad's x[n−2] (a `constexpr` design's Law whose b₂ is 0)
+    biquad_output,         ///< Biquad's y[n−2] (a `constexpr` design's Law whose a₂ is 0)
+    sogi_washout,          ///< QuadratureGenerator's washout state (a generator that keeps the DC offset)
+    mahony_integral,       ///< MahonyFilter's integral of the error (a design with Ki = 0)
     demand_box,            ///< StateFeedbackCore's demand limit less the operating point (no point, or a constant of the type on a `constexpr` design's Law)
 };
 
@@ -209,6 +217,35 @@ struct Validity<true> {
     /** @brief True. */
     constexpr operator bool() const { return true; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
 };
+
+/**
+ * @brief set_gains(res) of a runtime that set_gains(g) retunes: the gains of @p design, in the
+ *        runtime's scalar, with its memory and its limits kept
+ *
+ * A runtime that is not valid() has neither to keep: it starts on the design, as one built from it.
+ * @return false, nothing changed, for a failed design, one set_gains(g) refuses, or one for another
+ *         sample_time() than a running one's, where the design has a period
+ */
+template<typename Runtime, typename Result>
+[[nodiscard]] constexpr bool install_redesign(Runtime& runtime, const Result& design) {
+    if (!design.success) {
+        return false;
+    }
+    if (!runtime.valid()) {
+        const Runtime started{design};
+        if (!started.valid()) {
+            return false;
+        }
+        runtime = started;
+        return true;
+    }
+    if constexpr (requires { design.Ts; }) {
+        if (design.Ts != runtime.sample_time()) {
+            return false;
+        }
+    }
+    return runtime.set_gains(design.gains);
+}
 
 /**
  * @brief The initial value of a maybe<…> member `M`: @p value where it is present (M is the
@@ -431,21 +468,21 @@ template<size_t NXE, size_t NUK, size_t NID, size_t NX, size_t NU, size_t NY, ty
 
 /**
  * @brief The offset of a steady-state target about the operating point @p op: [x_t; u_t] at d = 0
- *        and r at the point, @p map·y_op, which makes target_d·d + target_r·r + offset absolute with r
+ *        and y_ref at the point, @p map·y_op, which makes target_d·d + target_y_ref·y_ref + offset absolute with y_ref
  *        in y's units. The point on the target's model (filter_point, @p NID input delay states per
- *        input) less @p target_r·map·y_op, @p map the outputs r holds (none: the point itself).
+ *        input) less @p target_y_ref·map·y_op, @p map the outputs y_ref holds (none: the point itself).
  *        design::detail::steady_state_target's and design::state_feedback's, and set_operating_point's at
  *        run time.
  */
 template<size_t NID, size_t NS, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr ColVec<NS, T> target_offset(const Matrix<NS, NZ, T>& target_r, const Matrix<NZ, NY, T>& map, const design::OperatingPoint<NX, NU, NY, T>& op) {
+[[nodiscard]] constexpr ColVec<NS, T> target_offset(const Matrix<NS, NZ, T>& target_y_ref, const Matrix<NZ, NY, T>& map, const design::OperatingPoint<NX, NU, NY, T>& op) {
     static_assert(NS >= NU, "The target is [x_t; u_t].");
     const auto    on_model = filter_point<NS - NU, NU, NID>(op);
     ColVec<NS, T> offset = stacked(on_model.x, on_model.u);
     if constexpr (NZ > 0) {
-        offset -= target_r * ColVec<NZ, T>(map * op.y);
+        offset -= target_y_ref * ColVec<NZ, T>(map * op.y);
     } else {
-        static_cast<void>(target_r);
+        static_cast<void>(target_y_ref);
         static_cast<void>(map);
     }
     return offset;
@@ -488,9 +525,29 @@ using ::damp::detail::target_offset;
 
 namespace detail {
 
+/** @brief The design of type @p D known by its type alone, as an object to name where a family takes a design: what a design made at start-up gives, whose values no type can hold. */
+template<typename D>
+struct DesignType {};
+
+/** @brief The one object of it. */
+template<typename D>
+inline constexpr DesignType<D> design_type{};
+
+/** @brief The type of a design object: its own. */
+template<typename R>
+struct design_type_of {
+    using type = R; ///< The type
+};
+
+/** @brief A DesignType's: the design it stands for. */
+template<typename D>
+struct design_type_of<DesignType<D>> {
+    using type = D; ///< The type
+};
+
 /** @brief The type of the design @p Res that a Law runs, without its const: the result type its runtime is looked up by. */
 template<const auto& Res>
-using design_t = damp::remove_cvref_t<decltype(Res)>;
+using design_t = design_type_of<damp::remove_cvref_t<decltype(Res)>>::type;
 
 /** @brief Whether a design's numbers can be part of a type: it is `constexpr`, not initialized at start-up. */
 template<const auto& Res>
@@ -519,13 +576,15 @@ template<bool Success, design::DesignStatus Status, bool Discrete = true>
     } else if constexpr (Status == singular) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::singular: B, R + B'SB or an innovation covariance is rank-deficient, or the target has no unique steady state.");
     } else if constexpr (Status == bad_weights) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q is not positive semidefinite or R positive definite, an output index is out of range, or a model or noise entry is not finite.");
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q is not positive semidefinite or R positive definite, or a model or noise entry is not finite.");
     } else if constexpr (Status == not_placeable) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_placeable: pole placement cannot assign the poles given.");
     } else if constexpr (Status == invalid_sample_time) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_sample_time: Ts is 0 or not finite, given with a discrete plant, or missing where the design needs one. A continuous plant's design takes one, design::fn(plant, kTs, ...); a discrete plant's takes none.");
     } else if constexpr (Status == invalid_parameter) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_parameter: a scalar input is outside its domain, or a limit is not a box.");
+    } else if constexpr (Status == bad_output_lists) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_output_lists: a TrackedOutputs or an .outputs lists an output the plant does not have, or one twice, an IntegralAction's or a disturbance model's .outputs lists an output the TrackedOutputs does not, or both list the same one. Each lists its own share of the tracked outputs: TrackedOutputs{{0, 1}}, IntegralAction{.Q = ..., .outputs = {0}}, InputDisturbance{{1}}. An IntegralAction on every tracked output follows the TrackedOutputs' order, or leaves .outputs out.");
     } else if constexpr (Status == not_at_rest) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_at_rest: its plant is a linearization at a point where the model does not rest, f(x_op, u_op) is not 0 (LinearizationResult::drift), and a law about it would hold a point the plant leaves. Linearize at the point design::trim finds, design::linearize(f, h, design::trim(f, h, ...).operating_point). Where terms of f that cancel at the point round past the bound, give linearize the drift you take for rest, design::RestTolerance{.drift = {...}}.");
     } else if constexpr (Status == output_offset) {
@@ -562,8 +621,35 @@ template<const auto& Res>
         return true;
     } else if constexpr (requires { Res.Ts; }) {
         return constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>();
+    } else if constexpr (requires { Res.sys.Ts; }) { // a filter's, whose model holds it
+        return constant_design_runs<Res.success, Res.status, (Res.sys.Ts > 0)>();
     } else {
         return constant_design_runs<Res.success, Res.status>();
+    }
+}
+
+/**
+ * @brief The design @p D without the rows of the limits it leaves out, `of(res)`: specialized by the
+ *        results whose Law holds no row for them (an MPC's and an MHE's). One that bounds what the
+ *        rows hold is refused, so a limit never leaves with its rows.
+ */
+template<typename D>
+struct WithoutUnboundedRows;
+
+/**
+ * @brief The design @p res as its runtime @p Base takes it: itself, in the runtime's scalar @p T
+ *        where that is what it is built from (an MPC), or that without the rows of the limits it
+ *        leaves out, where the runtime holds none (an MPC's or an MHE's Law)
+ */
+template<typename Base, typename T, typename D>
+[[nodiscard]] constexpr decltype(auto) design_for(const D& res) {
+    if constexpr (damp::is_constructible_v<Base, const D&>) {
+        return (res);
+    } else if constexpr (damp::is_constructible_v<Base, decltype(res.template as<T>())>) {
+        return res.template as<T>();
+    } else {
+        const auto scaled = res.template as<T>();
+        return WithoutUnboundedRows<damp::remove_cvref_t<decltype(scaled)>>::of(scaled);
     }
 }
 
@@ -571,18 +657,17 @@ template<const auto& Res>
  * @brief Law<kRes, T> of a `constexpr` design, its base: @p Base, the family's runtime reading its
  *        gains and limits from constants of the type, built from @p Res, with nothing assigned to it
  *
- * @p Base takes its gains from the family's constant gain source (detail::ConstantPIDGains,
- * ConstantPRGains, …, and for the matrix families the design's nonzeros as constants,
- * detail::ConstantGains, ConstantObserver, ConstantEso: detail::ConstantMasked): they take no RAM,
- * sit in flash and fold into the tick, and its set_gains is absent because there is nothing to set.
- * So are its limits, read with limits() and with no set_limits (an MPC's, whose QP data are
- * members, excepted). Its memory is members. The design's checks are Law<kRes, T>'s own, which
- * derives from it, so a failed design does not compile.
+ * @p Base reads its gains from the family's store on constants (ConstantGainSet, or for the matrix
+ * families the design's nonzeros, ConstantMasked): they take no RAM, sit in flash and fold into the
+ * tick, and its set_gains is absent because there is nothing to set. So are its limits, read with
+ * limits() and with no set_limits (an MPC's, whose QP data are members, excepted). Its memory is
+ * members. The design's checks are Law<kRes, T>'s own, which derives from it, so a failed design
+ * does not compile.
  */
-template<const auto& Res, typename Base>
+template<const auto& Res, typename Base, typename T>
 struct ConstantLaw : Base {
     /** @brief The design's law: its gains and limits the type's, its memory members. */
-    constexpr ConstantLaw() : Base{Res} {}
+    constexpr ConstantLaw() : Base{design_for<Base, T>(Res)} {}
 
     /** @brief There is nothing to replace: the gains and the limits are in the type. */
     template<typename Other>
@@ -591,7 +676,7 @@ struct ConstantLaw : Base {
         static_assert(
             sizeof(Other) == 0,
             "This Law<kRes, T> holds its gains and limits as constants of the type, so there is nothing to replace. Law<kRes, T>::Tunable holds them as members and "
-            "retunes them with set_gains and set_limits; a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};"
+            "retunes them with set_gains and set_limits (an MPC's filter through its estimator); a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};"
         );
         static_cast<void>(other);
         return *this;
@@ -631,12 +716,13 @@ struct StartUpLaw {
  * @p Base holds what its design has (the terms, the nonzeros, the limits it gives) as members:
  * set_gains and set_limits retune them within that structure, and refuse a gain or a limit that
  * needs what the design left out. The design's checks are those of Law<kRes, T>, which naming
- * `Law<kRes, T>::Tunable` instantiates first, so a failed design does not compile.
+ * `Law<kRes, T>::Tunable` instantiates first, so a failed design does not compile. @p Extras are
+ * the family's names beside the runtime's (law_extras).
  */
-template<const auto& Res, typename Base>
-struct TunableLaw : Base {
+template<const auto& Res, typename Base, typename T, typename Extras>
+struct TunableLaw : Base, Extras {
     /** @brief The design's law: its structure the type's, its gains, limits and memory members. */
-    constexpr TunableLaw() : Base{Res} {}
+    constexpr TunableLaw() : Base{design_for<Base, T>(Res)} {}
 
     /** @brief Nothing replaces the design's structure: new gains are a set_gains, new limits a set_limits. */
     template<typename Other>
@@ -644,7 +730,7 @@ struct TunableLaw : Base {
     constexpr TunableLaw& operator=(const Other& other) {
         static_assert(
             sizeof(Other) == 0,
-            "This is Law<kRes, T>::Tunable, on the design's structure: retune it with set_gains and set_limits, which keep it. A member a redesign assigns, or one "
+            "This is Law<kRes, T>::Tunable, on the design's structure: retune it with set_gains and set_limits (an MPC's filter through its estimator), which keep it. A member a redesign assigns, or one "
             "that needs a term, a nonzero or a limit the design does not have, is Law<kRes, T>::Dense law{kRes.as<T>()};"
         );
         static_cast<void>(other);

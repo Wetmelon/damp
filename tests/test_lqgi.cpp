@@ -121,14 +121,14 @@ TEST_SUITE("LQGI") {
         CHECK(controller.integral.xi[0] == doctest::Approx(0.0));
     }
 
-    TEST_CASE("LQGIResult::to_ss compensator tracks a reference") {
+    TEST_CASE("LQGIResult::to_state_space compensator tracks a reference") {
         // Validates the [r; y] -> u realization (steady-state L) by closing the loop.
         const auto sys = make_plant();
         const auto result = design::state_feedback(sys, kW, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}, kIntegral);
         REQUIRE(result.success);
 
-        const auto ss = result.to_ss();            // [x̂⁻; xi; u_prev], in [r; y], out u
-        CHECK(ss.D(0, 0) == doctest::Approx(0.0)); // no direct term from r
+        const auto ss = result.to_state_space();                             // [x̂⁻; xi; u_prev], in [r; y], out u
+        CHECK(ss.D(0, 0) == doctest::Approx(result.reference_gain()(0, 0))); // r's feedforward
         CHECK(ss.Ts == doctest::Approx(sys.Ts));
 
         auto         runtime = LQGI{result};
@@ -180,7 +180,7 @@ TEST_SUITE("LQGI") {
         CHECK(res.K(0, 2) == doctest::Approx(lqi_only.K(0, 2)));
 
         // The compensator realization takes [r (NI); y (NY)] and matches the runtime.
-        const auto   ss = res.to_ss();
+        const auto   ss = res.to_state_space();
         LQGI         runtime{res.as<float>()};
         ColVec<4>    xc{}; // NX + NI + NU
         ColVec<2>    xp{};
@@ -200,7 +200,7 @@ TEST_SUITE("LQGI") {
 
         const auto bad = design::state_feedback(sys2, kW, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, design::IntegralAction{.Q = kIntegral.Q, .outputs = {5}});
         CHECK_FALSE(bad.success);
-        CHECK(bad.status == design::DesignStatus::bad_weights);
+        CHECK(bad.status == design::DesignStatus::bad_output_lists);
     }
 
     TEST_CASE("predict holds the integrator against the clamp") {
@@ -316,10 +316,10 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         CHECK(damp::abs(x[1]) < 1e-4);
     }
 
-    TEST_CASE("to_ss realizes the Ts-form runtime, integrator step included") {
+    TEST_CASE("to_state_space realizes the Ts-form runtime, integrator step included") {
         const auto result = design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kNoise, kContinuousIntegral);
         REQUIRE(result.success);
-        const auto   ss = result.to_ss();
+        const auto   ss = result.to_state_space();
         auto         runtime = LQGI{result};
         const auto&  sys = result.observer.sys;
         ColVec<4>    xc{};
@@ -347,12 +347,12 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         CHECK(twice.observer.status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(make_continuous_plant(), 0.0, kContinuousWeights, kNoise, kContinuousIntegral).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(make_continuous_plant(), -kTs, kContinuousWeights, kNoise, kContinuousIntegral).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kNoise, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {2}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kNoise, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {2}}).status == design::DesignStatus::bad_output_lists);
     }
 }
 
 TEST_SUITE("LQGI on a plant with feedthrough") {
-    TEST_CASE("the design and the runtime integrate the same output: y holds r, and to_ss realizes the runtime") {
+    TEST_CASE("the design and the runtime integrate the same output: y holds r, and to_state_space realizes the runtime") {
         // ẋ = −x + u, y = x + D·u; the reading at k carries the input held over the period before it.
         for (const double D : {0.5, -2.0}) {
             const double                      a = damp::exp(-0.1);
@@ -370,7 +370,7 @@ TEST_SUITE("LQGI on a plant with feedthrough") {
                 REQUIRE(res.success);
                 auto      law = LQGI{res};
                 auto      runtime = LQGI{res};
-                auto      ss = res.to_ss();
+                auto      ss = res.to_state_space();
                 double    x = 0.0;
                 double    u_prev = 0.0;
                 double    y = 0.0;

@@ -592,7 +592,29 @@ TEST_SUITE("constexpr_math") {
             }
         }
         CHECK(damp::wrap(1.0, 2.0, 2.0) == 2.0);
+        CHECK(damp::wrap(1.0F, 0.0F, 1e-40F) == 0.0F); // no reciprocal for a subnormal width
         static_assert(damp::wrap_pi(1e9F) >= -pi && damp::wrap_pi(1e9F) < pi);
+    }
+
+    TEST_CASE("damp::wrap returns a value inside the interval as it is, to the last float before each end") {
+        const auto inside = [](float min, float max) {
+            float x = min;
+            for (int i = 0; i < 100; ++i) {
+                CHECK(damp::wrap(x, min, max) == x);
+                x = std::nextafter(x, max);
+            }
+            x = std::nextafter(max, min);
+            for (int i = 0; i < 100; ++i) {
+                CHECK(damp::wrap(x, min, max) == x);
+                x = std::nextafter(x, min);
+            }
+        };
+        constexpr float pi = std::numbers::pi_v<float>;
+        inside(-pi, pi);
+        inside(0.0F, 2.0F * pi);
+        inside(-180.0F, 180.0F);
+        inside(0.0F, 0.7F);
+        inside(100.0F, 100.7F);
     }
 
     TEST_CASE("damp::wrap_pi is wrap(θ, −π, π)") {

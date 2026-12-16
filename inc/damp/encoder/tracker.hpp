@@ -19,6 +19,8 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -106,6 +108,27 @@ template<typename T>
     return damp::finite_positive(x) && ((T{4} - (T{4} * x)) - (x * x)) > T{0};
 }
 
+/** @brief An EncoderTracker's loop: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+template<typename T, bool Checked = false>
+struct TrackerGainSet {
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+
+    T    bandwidth{};        ///< [rad/s] ω_bw
+    T    kp{};               ///< The speed loop's proportional gain, 2ω_bw
+    T    ki{};               ///< Its integral gain, ω_bw²
+    T    Ts{};               ///< [s] The design's reading period, for set_gains
+    bool interpolate{false}; ///< position() returns the loop's estimate
+};
+
+/** @brief The loop at @p bandwidth with a reading every @p Ts, or nullopt for an ω_bw that is not finite and positive or where it is unstable (tracker_loop_stable). */
+template<bool Checked = false, typename T>
+[[nodiscard]] constexpr damp::optional<TrackerGainSet<T, Checked>> tracker_gain_set(T bandwidth, T Ts, bool interpolate) {
+    if (!damp::finite_positive(bandwidth) || !tracker_loop_stable(bandwidth, Ts)) {
+        return damp::nullopt;
+    }
+    return TrackerGainSet<T, Checked>{.bandwidth = bandwidth, .kp = T{2} * bandwidth, .ki = bandwidth * bandwidth, .Ts = Ts, .interpolate = interpolate};
+}
+
 } // namespace detail
 
 namespace design {
@@ -133,7 +156,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * The gains are @f$k_p = 2\omega_{bw}@f$ and @f$k_i = \omega_{bw}^2@f$, critically damped: the
  * loop is type 2 (no lag at constant speed) and the speed estimate is the shaft speed through
  * @f$\omega_{bw}^2/(s + \omega_{bw})^2@f$, a delay of about @f$2/\omega_{bw}@f$. Run once per
- * reading at @p Ts, the loop is stable while @f$\omega_{bw} T_s < 2\sqrt{2} - 2 \approx 0.83@f$;
+ * reading at `Ts`, the loop is stable while @f$\omega_{bw} T_s < 2\sqrt{2} - 2 \approx 0.83@f$;
  * at most motor::max_loop_bandwidth(Ts) = 0.5/Ts keeps it well damped.
  *
  * @code
@@ -226,17 +249,22 @@ template<typename T, typename... Opts>
  *
  * | Member | What it is |
  * | --- | --- |
- * | predict(dt) | advance by dt without a reading (every control tick) |
- * | update(counts, dt) | one reading: refused, nothing changed, on a failed design, a reading that is not finite or a dt that is not finite and positive (last_status() says so) |
+ * | predict(dt) | advance by dt without a reading (every control tick): refused, nothing changed, on a failed design or a dt that is not finite or is negative (last_status() says so) |
+ * | update(counts, dt) | one reading: refused, nothing changed, on a failed design, a reading that is not finite or a dt that is not finite or is negative (last_status() says so) |
  * | gains(), set_gains(spec) | the bandwidth in force (design::EncoderTrackerSpec), kₚ and kᵢ recomputed |
  *
  * A failed design does not compile when constant-evaluated, the error naming its status; at run
  * time valid() is false and every update is refused.
  *
- * @tparam T Scalar type.
+ * @tparam T     Scalar type.
+ * @tparam Gains Where the loop's gains live: void, the default, for members, or the constants of a
+ *               `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
  */
-template<typename T = float>
+template<typename T = float, typename Gains = void>
 class EncoderTracker {
+    using Store = detail::gain_store_t<Gains, detail::TrackerGainSet<T>>; ///< The gains' storage
+    static constexpr bool kHeld = !Store::constant;                       ///< The gains are members: set_gains changes them
+
 public:
     /** @brief A tracker with no design to run: not valid() until it is assigned one. */
     constexpr EncoderTracker() = default;
@@ -249,18 +277,17 @@ public:
 
     /** @brief From its design. */
     constexpr EncoderTracker(const design::EncoderTrackerResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : gains_(design.gains),
-          kp_(design.kp),
-          ki_(design.ki),
-          Ts_(design.Ts),
-          meas_(design.x0(0)),
+        : meas_(design.x0(0)),
           est_(meas_),
           omega_(design.x0(1)),
-          interpolate_(design.interpolate_position),
-          valid_(detail::design_runs(design.success, design.status)) {}
+          valid_(detail::design_runs(design.success, design.status, detail::tracker_gain_set(design.gains.bandwidth, design.Ts, design.interpolate_position).has_value())) {
+        if constexpr (kHeld) {
+            k_.set = {.bandwidth = design.gains.bandwidth, .kp = design.kp, .ki = design.ki, .Ts = design.Ts, .interpolate = design.interpolate_position};
+        }
+    }
 
     /** @brief The loop's bandwidth ω_bw in force. */
-    [[nodiscard]] constexpr design::EncoderTrackerSpec<T> gains() const { return gains_; }
+    [[nodiscard]] constexpr design::EncoderTrackerSpec<T> gains() const { return {.bandwidth = k_->bandwidth}; }
 
     /**
      * @brief Retune the loop's bandwidth: kₚ = 2ω_bw, kᵢ = ω_bw², the state kept
@@ -268,18 +295,45 @@ public:
      *         would refuse at the design's Ts
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerSpec<T>& spec) {
-        if (!valid_ || !damp::finite_positive(spec.bandwidth) || !detail::tracker_loop_stable(spec.bandwidth, Ts_)) {
+    [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerSpec<T>& spec)
+        requires kHeld
+    {
+        const auto set = detail::tracker_gain_set<Store::Set::checked>(spec.bandwidth, k_->Ts, k_->interpolate);
+        if (!valid_ || !set) {
             return false;
         }
-        gains_ = spec;
-        kp_ = T{2} * spec.bandwidth;
-        ki_ = spec.bandwidth * spec.bandwidth;
+        k_.set = *set;
         return true;
     }
 
-    /** @brief Advance time by @p dt [s] without a reading (cheap; run every control tick). */
+    /**
+     * @brief Install another design, in any scalar: the bandwidth, and whether position() interpolates
+     *
+     * The position and the speed stay. It starts a runtime that is not valid(), as one built from the design.
+     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerResult<U>& result) {
+        if (!detail::install_redesign(*this, result.template as<T>())) {
+            return false;
+        }
+        k_.set.interpolate = result.interpolate_position;
+        return true;
+    }
+
+    /**
+     * @brief Advance time by @p dt [s] without a reading (cheap; run every control tick)
+     *
+     * Refused, nothing changed, on a tracker that is not valid() or for a dt that is not finite or is
+     * negative; last_status() says so until the next update.
+     */
     constexpr void predict(T dt) {
+        if (!valid_ || !detail::period_usable(dt)) {
+            record(false);
+            return;
+        }
         est_ += omega_ * dt;
         since_ += dt;
     }
@@ -289,17 +343,18 @@ public:
      *        and the correction read one stored estimate (detail::correct_estimate).
      *
      * Refused (last_status()), nothing changed, on a failed design, a reading that is not finite
-     * or a dt that is not finite and positive.
+     * or a dt that is not finite or is negative. At a dt of 0 the reading is taken as the position
+     * and corrects nothing.
      */
     constexpr void update(const SplitReal<T>& pos_meas, T dt) {
-        if (!valid_ || !damp::isfinite(pos_meas.frac) || !damp::finite_positive(dt)) {
+        if (!valid_ || !damp::isfinite(pos_meas.frac) || !detail::period_usable(dt)) {
             record(false);
             return;
         }
         detail::correct_estimate(est_, [this, pos_meas, dt](SplitReal<T>& est) {
             const T delta = pos_meas - est;
-            est += kp_ * delta * dt;
-            omega_ += ki_ * delta * dt;
+            est += k_->kp * delta * dt;
+            omega_ += k_->ki * delta * dt;
         });
         meas_ = pos_meas;
         since_ = T{0};
@@ -308,7 +363,7 @@ public:
 
     /** @return [counts] the last reading extrapolated by ω since it was taken, or the loop's estimate when interpolating */
     [[nodiscard]] constexpr SplitReal<T> position() const {
-        if (interpolate_) {
+        if (k_->interpolate) {
             return est_;
         }
         return meas_ + (omega_ * since_);
@@ -330,31 +385,41 @@ public:
     }
 
     /** @brief [s] The period between readings the design was certified at. */
-    [[nodiscard]] constexpr T sample_time() const { return Ts_; }
+    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief What the last update did: taken, or refused (nothing changed). */
+    /** @brief What the last update did: taken, or refused (nothing changed); refused too once predict refused its dt, until the next update. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
-    /** @brief Keep an update's outcome for last_status(). */
+    /** @brief Keep an update's outcome, or a predict's refusal, for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    design::EncoderTrackerSpec<T> gains_{};                       ///< ω_bw
-    T                             kp_{};                          ///< velocity-loop proportional gain = 2·bandwidth
-    T                             ki_{};                          ///< velocity-loop integral gain = bandwidth²
-    T                             Ts_{};                          ///< [s] The design's reading period, for set_gains
-    SplitReal<T>                  meas_{};                        ///< [counts] last reading
-    SplitReal<T>                  est_{};                         ///< [counts] velocity loop's internal position estimate
-    T                             omega_{T{0}};                   ///< [counts/s] smoothed speed
-    T                             since_{T{0}};                   ///< [s] time since the last reading
-    bool                          interpolate_{false};            ///< position() returns est_
-    bool                          valid_{false};                  ///< Built from a successful design
-    UpdateStatus                  last_status_{UpdateStatus::ok}; ///< What the last update did
+    [[no_unique_address]] Store                                 k_{};                           ///< ω_bw, kₚ, kᵢ, the design's period and whether position() interpolates: members, or no storage on a `constexpr` design's Law<kRes, T>
+    SplitReal<T>                                                meas_{};                        ///< [counts] last reading
+    SplitReal<T>                                                est_{};                         ///< [counts] velocity loop's internal position estimate
+    T                                                           omega_{T{0}};                   ///< [counts/s] smoothed speed
+    T                                                           since_{T{0}};                   ///< [s] time since the last reading
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<typename T>
 EncoderTracker(const design::EncoderTrackerResult<T>&) -> EncoderTracker<T>;
+
+namespace detail {
+
+/** @brief An encoder tracker's design deploys as EncoderTracker; ::Tunable's set_gains retunes the loop's bandwidth, the state kept. */
+template<typename U>
+struct law_family<design::EncoderTrackerResult<U>> : gain_set_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = EncoderTracker<T, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() { return tracker_gain_set<true>(static_cast<T>(Res.gains.bandwidth), static_cast<T>(Res.Ts), Res.interpolate_position); }
+};
+
+} // namespace detail
 
 } // namespace damp

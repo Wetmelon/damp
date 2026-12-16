@@ -127,8 +127,8 @@ TEST_CASE("default mpc: the DARE terminal cost, no terminal rows, NI is the box 
     CHECK(art.status == design::DesignStatus::ok);
     CHECK(art.mpc.n_terminal == 0);
     CHECK(art.mpc.terminal == design::detail::MPCTerminal::dare_cost);
-    CHECK(std::remove_cvref_t<decltype(art.mpc)>::NI == 2 * 4); // u rows; Δu has none without an ActuatorRateLimits, the outputs none without an OutputLimits
-    CHECK(std::remove_cvref_t<decltype(design::mpc<8, 4>(double_integrator, design::MPCCost{}, position_box(false), design::TrackedOutputs{}).mpc)>::NI == (2 * 4) + (2 * 8));
+    CHECK(std::remove_cvref_t<decltype(art.mpc)>::NI == 4); // u rows; Δu has none without an ActuatorRateLimits, the outputs none without an OutputLimits
+    CHECK(std::remove_cvref_t<decltype(design::mpc<8, 4>(double_integrator, design::MPCCost{}, position_box(false), design::TrackedOutputs{}).mpc)>::NI == 4 + 8);
     CHECK(art.mpc.P(0, 0) > 0.0);
     CHECK(art.mpc.K_terminal(0, 0) > 0.0);
 
@@ -239,7 +239,7 @@ TEST_CASE("unconstrained DARE terminal reproduces the LQR law") {
         const double u_lqr = -((lqr.K(0, 0) * x(0)) + (lqr.K(0, 1) * x(1)));
         CHECK(u_mpc == doctest::Approx(u_lqr).epsilon(1e-6));
         CHECK(u_mpc == doctest::Approx(regulator.step(x)).epsilon(1e-6));
-        CHECK(controller.last_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == design::QPStatus::Success);
         CHECK(damp::isfinite(controller.last_cost()));
         const double V = (x(0) * ((lqr.S(0, 0) * x(0)) + (lqr.S(0, 1) * x(1)))) + (x(1) * ((lqr.S(1, 0) * x(0)) + (lqr.S(1, 1) * x(1))));
         if (k > 0) {
@@ -268,7 +268,7 @@ TEST_CASE("short-horizon SIL is infeasible without the set and recursively feasi
         ColVec<2> x = x0;
         for (size_t k = 0; k < 40; ++k) {
             const auto u = controller.step(r, x);
-            if (controller.last_status() == design::QPStatus::Infeasible) {
+            if (controller.last_qp_status() == design::QPStatus::Infeasible) {
                 saw_infeasible = true;
                 break;
             }
@@ -286,7 +286,7 @@ TEST_CASE("short-horizon SIL is infeasible without the set and recursively feasi
     ColVec<2> x = x0;
     for (size_t k = 0; k < 80; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(controller.last_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == design::QPStatus::Success);
         CHECK(u <= 1.0 + 1e-9);
         CHECK(u >= -1.0 - 1e-9);
         x = plant_step(x, u);
@@ -297,19 +297,20 @@ TEST_CASE("short-horizon SIL is infeasible without the set and recursively feasi
 
 TEST_CASE("DareCost and InvariantSet are the terminal ingredients MPCConstraints' terminal mode gave") {
     //! The numbers MPCConstraints{.terminal = MPCTerminal::dare_cost} and {.terminal = invariant_set,
-    //! .terminal_target_margin} gave on these designs before the options replaced them.
+    //! .terminal_target_margin} gave on these designs before the options replaced them. P and H are
+    //! those numbers times 4: the cost was then on each signal over its limits' range, 2 on both (#255).
     const auto weights = move_weight(0.01);
     const auto dare = design::mpc<10, 10>(double_integrator, weights, kUnitInput, position_box(false), design::DareCost{}, design::TrackedOutputs{});
     REQUIRE(dare.success);
     CHECK(dare.mpc.terminal == design::detail::MPCTerminal::dare_cost);
     CHECK(dare.mpc.n_terminal == 0);
-    CHECK(dare.mpc.P(0, 0) == doctest::Approx(1.0965552578151061).epsilon(1e-10));
-    CHECK(dare.mpc.P(1, 1) == doctest::Approx(0.056434107620236471).epsilon(1e-10));
-    CHECK(dare.mpc.P(2, 2) == doctest::Approx(0.0060475875124775674).epsilon(1e-10));
+    CHECK(dare.mpc.P(0, 0) == doctest::Approx(4.0 * 1.0965552578151061).epsilon(1e-10));
+    CHECK(dare.mpc.P(1, 1) == doctest::Approx(4.0 * 0.056434107620236471).epsilon(1e-10));
+    CHECK(dare.mpc.P(2, 2) == doctest::Approx(4.0 * 0.0060475875124775674).epsilon(1e-10));
     CHECK(dare.mpc.K_terminal(0, 0) == doctest::Approx(3.1434107620236484).epsilon(1e-10));
     CHECK(dare.mpc.K_terminal(0, 1) == doctest::Approx(1.3787694394278474).epsilon(1e-10));
     CHECK(dare.mpc.K_terminal(0, 2) == doctest::Approx(0.6047587512477568).epsilon(1e-10));
-    CHECK(dare.mpc.H(0, 0) == doctest::Approx(5.1646379276333167).epsilon(1e-10));
+    CHECK(dare.mpc.H(0, 0) == doctest::Approx(4.0 * 5.1646379276333167).epsilon(1e-10));
     {
         MPC    law{dare};
         ColVec x{0.5, 0.8};
@@ -346,7 +347,7 @@ TEST_CASE("DareCost and InvariantSet are the terminal ingredients MPCConstraints
         ColVec x{0.5, 0.8};
         for (size_t k = 0; k <= 10; ++k) {
             const auto u = law.step(ColVec{0.9}, x);
-            REQUIRE(law.last_status() == design::QPStatus::Success);
+            REQUIRE(law.last_qp_status() == design::QPStatus::Success);
             if (k == 0) {
                 CHECK(u == doctest::Approx(-0.2058527959246389).epsilon(1e-8));
             }
@@ -434,7 +435,7 @@ TEST_CASE("float conversion keeps terminal rows and the float tick stays in budg
     const ColVec r{0.9F};
     for (size_t k = 0; k < 40; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(controller.last_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == design::QPStatus::Success);
         CHECK(controller.last_iterations() <= art_f.mpc.max_qp_iterations);
         x = ColVec<2, float>{
             x(0) + (0.1F * x(1)) + (0.005F * u),
@@ -532,7 +533,7 @@ TEST_CASE("MaxIterations with an invariant_set holds unless the iterate is prima
     REQUIRE(art_ok.mpc.n_terminal > 0);
     MPC        ok{art_ok};
     const auto u_ok = ok.step(r, x0);
-    CHECK(ok.last_status() == design::QPStatus::Success);
+    CHECK(ok.last_qp_status() == design::QPStatus::Success);
     CHECK(u_ok >= -1.0);
     CHECK(u_ok <= 1.0);
 
@@ -542,13 +543,13 @@ TEST_CASE("MaxIterations with an invariant_set holds unless the iterate is prima
     const auto u0 = controller.step(r, x0);
     CHECK(u0 >= -1.0);
     CHECK(u0 <= 1.0);
-    if (controller.last_status() != design::QPStatus::Success) {
+    if (controller.last_qp_status() != design::QPStatus::Success) {
         CHECK(u0 == doctest::Approx(0.0));
     }
     const auto u1 = controller.step(r, plant_step(x0, u0));
     CHECK(u1 >= -1.0);
     CHECK(u1 <= 1.0);
-    if (controller.last_status() != design::QPStatus::Success) {
+    if (controller.last_qp_status() != design::QPStatus::Success) {
         CHECK(u1 == doctest::Approx(u0));
     }
 }
@@ -575,7 +576,7 @@ TEST_CASE("with an InvariantSet set_limits refuses a change of the QP's limits: 
     CHECK(law.set_limits(law.limits()));
     for (size_t k = 0; k < 30; ++k) {
         const auto u = law.step(r, x);
-        CHECK(law.last_status() == design::QPStatus::Success);
+        CHECK(law.last_qp_status() == design::QPStatus::Success);
         CHECK(twin.step(r, x) == doctest::Approx(u).epsilon(1e-12));
         x = plant_step(x, u);
     }

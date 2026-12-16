@@ -620,10 +620,10 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         CHECK(ctrl.gains().b0 == -2.0);
     }
 
-    TEST_CASE("1st-order to_tf is (Kp β2 + (Kp β1 + β2)s) / (b0 s (s + β1 + Kp))") {
+    TEST_CASE("1st-order to_continuous_transfer_function is (Kp β2 + (Kp β1 + β2)s) / (b0 s (s + β1 + Kp))") {
         constexpr auto r = design::adrc<1>({.wc = 8.0, .wo = 40.0, .b0 = 2.0}, 1e-3);
         static_assert(r.success);
-        const auto   tf = r.to_tf();
+        const auto   tf = r.to_continuous_transfer_function();
         const double Kp = r.Kp;
         const double b0 = r.gains.b0;
         const double b1 = r.beta[0];
@@ -636,11 +636,11 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         CHECK(tf.num[1] == doctest::Approx(((Kp * b1) + b2) / b0));
     }
 
-    TEST_CASE("to_ss matches to_tf FRF; 2-DOF y-channel is −C") {
+    TEST_CASE("to_continuous_state_space matches to_continuous_transfer_function FRF; 2-DOF y-channel is −C") {
         constexpr auto              r = design::adrc<2>({.wc = 12.0, .wo = 60.0, .b0 = 1.5}, 1e-3);
-        const auto                  C = r.to_ss();
-        const auto                  tf = r.to_tf();
-        const auto                  full = r.to_ss_2dof();
+        const auto                  C = r.to_continuous_state_space();
+        const auto                  tf = r.to_continuous_transfer_function();
+        const auto                  full = r.to_continuous_state_space_2dof();
         const damp::complex<double> s{0.0, 7.0};
         const auto                  Gc = *eval_frf(C, s);
         const auto                  Gy = *eval_frf(full, s);
@@ -660,10 +660,10 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         CHECK(Gc(0, 0).imag() == doctest::Approx(H.imag()).epsilon(1e-8));
     }
 
-    TEST_CASE("failed ADRC to_ss / to_tf are zero") {
+    TEST_CASE("a failed ADRC gives zero systems") {
         constexpr auto bad = design::adrc<1>({.wc = 0.0, .wo = 10.0, .b0 = 1.0}, 1e-3);
         CHECK_FALSE(bad.success);
-        const auto ss = bad.to_ss();
+        const auto ss = bad.to_continuous_state_space();
         CHECK(ss.A(0, 0) == 0.0);
         CHECK(ss.B(0, 0) == 0.0);
         CHECK(ss.C(0, 0) == 0.0);

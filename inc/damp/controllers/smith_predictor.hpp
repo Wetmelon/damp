@@ -134,20 +134,65 @@ struct [[nodiscard]] SmithPredictorResult {
     /**
      * @brief The continuous primary C(s): the packed PID's gains
      *
-     * The delay is not in this rational map (Smith hides θ from C). Failed
-     * designs, and a result whose Ts is not finite and positive, return a zero PID.
+     * The delay is not in this rational map (Smith hides θ from C): C(s) is
+     * `primary_pid().to_continuous_transfer_function()`. Failed designs, and a result whose Ts is
+     * not finite and positive, return a zero PID.
      */
     [[nodiscard]] constexpr PIDGains<T> primary_pid() const { return (success && damp::finite_positive(Ts)) ? pid.gains : PIDGains<T>{}; }
 
-    /** @brief Delay-free primary transfer function (the packed PID's). */
-    [[nodiscard]] constexpr TransferFunction<3, 3, T> to_tf() const { return primary_pid().to_tf(); }
-
     /**
-     * @brief Delay-free primary state-space (same map as PIDGains::to_ss)
+     * @brief The law as a discrete state-space block from [r; y] to u, what design::close_loop and the
+     *        margins close on the plant
      *
-     * @return The realization, or nullopt when the primary has a derivative without a filter
+     * The runtime's tick with the packed PID as the primary, which reads y + ŷ − ŷ_d. States: the PID's
+     * two (PIDResult::to_state_space), the model's ŷ, the delayed model's ŷ_d, then the last N commands,
+     * the newest first. The limits are not part of it. A failed design is the zero system.
      */
-    [[nodiscard]] constexpr damp::optional<StateSpace<2, 1, 1, T>> to_ss() const { return primary_pid().to_ss(); }
+    [[nodiscard]] constexpr StateSpace<N + 4, 2, 1, T> to_state_space() const {
+        constexpr size_t        NX = N + 4;
+        StateSpace<NX, 2, 1, T> out{.Ts = Ts};
+        if (!success) {
+            return out;
+        }
+        const auto C = pid.to_state_space();
+        for (size_t i = 0; i < 2; ++i) {
+            for (size_t j = 0; j < 2; ++j) {
+                out.A(i, j) = C.A(i, j);
+                out.B(i, j) = C.B(i, j);
+            }
+            out.A(i, 2) = C.B(i, 1);
+            out.A(i, 3) = -C.B(i, 1);
+            out.C(0, i) = C.C(0, i);
+        }
+        out.C(0, 2) = C.D(0, 1);
+        out.C(0, 3) = -C.D(0, 1);
+        out.D = C.D;
+        //! Row i takes gain·u_{k−d}: this tick's command, or the one d ticks back among the last N.
+        const auto feed = [&out](size_t i, size_t d, T gain) {
+            if (d > N) {
+                return;
+            }
+            if (d > 0) {
+                out.A(i, 3 + d) += gain;
+                return;
+            }
+            for (size_t j = 0; j < NX; ++j) {
+                out.A(i, j) += gain * out.C(0, j);
+            }
+            for (size_t j = 0; j < 2; ++j) {
+                out.B(i, j) += gain * out.D(0, j);
+            }
+        };
+        out.A(2, 2) = a;
+        feed(2, 0, b);
+        out.A(3, 3) = a;
+        feed(3, delay_samples, b_fresh);
+        feed(3, delay_samples + 1, b_stale);
+        for (size_t i = 0; i < N; ++i) {
+            feed(4 + i, i, T{1});
+        }
+        return out;
+    }
 
     /** @brief Delay-free FO model Ĝ(s) = K / (τ s + 1). */
     [[nodiscard]] constexpr TransferFunction<1, 2, T> plant_tf() const {
@@ -375,7 +420,7 @@ template<typename T, size_t N, typename S>
  *                  PIController for the FOPDT/SIMC process path. Use
  *                  PIDController (full PID), ADRC, SMC, etc. when needed.
  * @tparam Gains    Where the model lives: void, the default, for members (detail::SmithGainSet), or the
- *                  constants of a `constexpr` design's Law<kRes, T> (detail::ConstantSmithGains)
+ *                  constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
  *
  * @see design::smith_predictor
  * @see SisoLaw
@@ -385,13 +430,14 @@ template<size_t N, typename T = float, typename Primary = PIController<T>, typen
     requires SisoLaw<Primary, T>
 class SmithPredictor {
     static_assert(N >= 1, "SmithPredictor holds at least one delay state, as InputDelay<N> does.");
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::SmithGainSet<T>, Gains>; ///< The model's storage
-    static constexpr bool kHeld = !GainSet::constant;                                                  ///< The model is members
+    using Store = detail::gain_store_t<Gains, detail::SmithGainSet<T>>; ///< The model's storage
+    using GainSet = Store::Set;                                         ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                     ///< The model is members
 
     Primary                                                  primary_{};
     damp::array<T, N + 1>                                    ring_{};          ///< The last N + 1 commands, the newest at head_
     size_t                                                   head_{0};         ///< Slot of the newest command
-    [[no_unique_address]] GainSet                            k_{};             ///< The model's pole, gains and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                              k_{};             ///< The model's pole, gains and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>
     T                                                        y_hat_{T{0}};     ///< ŷ: the delay-free model's output
     T                                                        y_delayed_{T{0}}; ///< ŷ_d: the delayed model's output, what the measurement matches when the model is exact
     T                                                        u_cmd_{T{0}};     ///< The command the last step() returned, or the input track() recorded
@@ -401,11 +447,11 @@ class SmithPredictor {
     constexpr void advance(T u) {
         head_ = detail::ring_next(head_, N);
         ring_[head_] = u;
-        y_hat_ = (k_.a * y_hat_) + (k_.b * u);
-        T delayed = (k_.a * y_delayed_) + (k_.b_fresh * ring_[detail::ring_back(head_, k_.delay_samples, N)]);
+        y_hat_ = (k_->a * y_hat_) + (k_->b * u);
+        T delayed = (k_->a * y_delayed_) + (k_->b_fresh * ring_[detail::ring_back(head_, k_->delay_samples, N)]);
         if constexpr (GainSet::stale) { // a delay of whole samples on a `constexpr` design's Law: no term
-            if (k_.delay_samples < N) {
-                delayed += k_.b_stale * ring_[detail::ring_back(head_, k_.delay_samples + 1, N)];
+            if (k_->delay_samples < N) {
+                delayed += k_->b_stale * ring_[detail::ring_back(head_, k_->delay_samples + 1, N)];
             }
         }
         y_delayed_ = delayed;
@@ -422,7 +468,7 @@ class SmithPredictor {
             return false;
         }
         if constexpr (kHeld) {
-            k_ = *set;
+            k_.set = *set;
         }
         return true;
     }
@@ -550,9 +596,9 @@ public:
             return;
         }
         const T excess = u_sat - ring_[head_];
-        y_hat_ += k_.b * excess;
-        if (k_.delay_samples == 0) {
-            y_delayed_ += k_.b_fresh * excess; // no whole sample of delay: the delayed model has already stepped on this command
+        y_hat_ += k_->b * excess;
+        if (k_->delay_samples == 0) {
+            y_delayed_ += k_->b_fresh * excess; // no whole sample of delay: the delayed model has already stepped on this command
         }
         ring_[head_] = u_sat;
         primary_.back_calculate(u_sat, u_ff);
@@ -613,9 +659,9 @@ public:
     /** @brief ŷ_d: the delayed model's output, what the measurement matches when the model is exact. */
     [[nodiscard]] constexpr T delayed_model_output() const { return y_delayed_; }
     /** @brief Discrete FO pole a. */
-    [[nodiscard]] constexpr T model_pole() const { return k_.a; }
+    [[nodiscard]] constexpr T model_pole() const { return k_->a; }
     /** @brief The delay-free model's gain b = K(1 − a). */
-    [[nodiscard]] constexpr T model_gain() const { return k_.b; }
+    [[nodiscard]] constexpr T model_gain() const { return k_->b; }
 
     /** @brief The delayed model's gains: on u_{k−d} and on u_{k−d−1}. */
     struct DelayedGains {
@@ -626,13 +672,13 @@ public:
     /** @brief The delayed model's gains on u_{k−d} and u_{k−d−1}. */
     [[nodiscard]] constexpr DelayedGains model_gains() const {
         if constexpr (GainSet::stale) {
-            return {k_.b_fresh, k_.b_stale};
+            return {k_->b_fresh, k_->b_stale};
         } else {
-            return {k_.b_fresh, T{0}};
+            return {k_->b_fresh, T{0}};
         }
     }
     /** @brief Delay d in whole samples. */
-    [[nodiscard]] constexpr size_t delay_samples() const { return k_.delay_samples; }
+    [[nodiscard]] constexpr size_t delay_samples() const { return k_->delay_samples; }
     /** @brief The commands in flight: the last N + 1, the newest at ring_head(). */
     [[nodiscard]] constexpr const damp::array<T, N + 1>& commands_in_flight() const { return ring_; }
     /** @brief The slot of the newest command in flight. */
@@ -653,94 +699,40 @@ SmithPredictor(const Primary&, const design::SmithPredictorResult<T, N>&) -> Smi
 
 namespace detail {
 
-/** @brief Whether @p R is a Smith predictor design result. */
-template<typename R>
-inline constexpr bool is_smith_result = false;
-
-/** @brief design::smith_predictor's result. */
-template<typename U, size_t N>
-inline constexpr bool is_smith_result<design::SmithPredictorResult<U, N>> = true;
-
-/** @brief The delay states of a Smith predictor design. */
-template<typename R>
-inline constexpr size_t smith_delay_states = 0;
-
-/** @brief design::smith_predictor's: its InputDelay's N. */
-template<typename U, size_t N>
-inline constexpr size_t smith_delay_states<design::SmithPredictorResult<U, N>> = N;
-
-/** @brief A Smith predictor design (design::smith_predictor). */
-template<const auto& Res>
-concept smith_design = is_smith_result<design_t<Res>>;
-
-} // namespace detail
-
 /**
- * @brief Law<kRes, T> of a Smith predictor design made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
- *
- * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ * @brief A Smith predictor design deploys as SmithPredictor of its delay states, its primary (the
+ *        part) its PID's own runtime: on the Law and ::Tunable the narrowest mode and the terms its
+ *        gains need, on ::Dense the full PID. A delay of whole samples has no term on the command
+ *        before the switch, and on the Law the tick reads the ring at a constant offset.
+ *        ::Tunable retunes the primary with `primary().set_gains(g)`.
  */
-template<const auto& Res, typename T>
-    requires detail::smith_design<Res>
-struct Law<Res, T> : detail::StartUpLaw<Res, SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>>> {};
-
-namespace detail {
-
-/**
- * @brief The runtimes of a `constexpr` Smith predictor design: its PID in the narrowest mode and
- *        the structure its gains need (pid_runtime of the result's `pid`), with members
- *        (Law<kRes, T>) or on constants (with the model's ConstantSmithGains:
- *        Law<kRes, T>), and the full one
- */
-template<const auto& Res, typename T>
-struct smith_runtime {
-    static constexpr size_t N = smith_delay_states<design_t<Res>>;                                             ///< The delay states
-    using Primary = pid_runtime<Res.pid, T>;                                                                   ///< The primary's mode and structure
-    using PrimaryGains = Primary::Gains;                                                                       ///< The primary's gains, the type's
-    using ModelGains = ConstantSmithGains<Res, T, N>;                                                          ///< The model, the type's
-    using on_constants = SmithPredictor<N, T, typename Primary::constants, ModelGains>;                        ///< The model and the primary's gains on constants
-    using of_mode = SmithPredictor<N, T, typename Primary::members, SmithGainSet<T, true, ModelGains::stale>>; ///< The primary of the design's mode and structure, the model (its stale gain where the delay is not whole samples) and the gains members
-    using type = SmithPredictor<N, T, PIDController<T>>;                                                       ///< The full PID primary, which any Smith design of N delay states fits
+template<typename U, size_t N>
+struct law_family<design::SmithPredictorResult<U, N>> : gain_set_family {
+    /** @brief The primary's design. */
+    template<size_t I>
+        requires(I == 0)
+    [[nodiscard]] static constexpr auto part(const design::SmithPredictorResult<U, N>& res) { return res.pid; }
+    /** @brief The primary beside a model on @p Gains: on the same spelling. */
+    template<const auto& Res, typename T, typename Gains>
+    struct primary {
+        using type = Gains::template sub<0, PIDController<T>>; ///< The design's PID on its structure
+    };
+    /** @brief Beside a model on its own members: the full PID, which any Smith design of N delay states fits. */
+    template<const auto& Res, typename T>
+    struct primary<Res, T, void> {
+        using type = PIDController<T>; ///< Every term held
+    };
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = SmithPredictor<N, T, typename primary<Res, T, Gains>::type, Gains>; ///< The runtime on a gain store
+    /** @brief The design's set. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        constexpr auto d = Res.template as<T>();
+        return smith_gain_set<N, true, (d.b_stale != T{0})>(d.a, d.b, d.b_fresh, d.b_stale, d.delay_samples);
+    }
 };
 
 } // namespace detail
-
-/**
- * @brief Law<kRes, T> of a `constexpr` Smith predictor design: the SmithPredictor whose primary is
- *        the design's PID in the narrowest mode its gains need, the model, the gains and the limits
- *        constants of the type
- *
- * The structure is the design's: its delay states and its PID's mode, as that PID's own Law<kRes,
- * T> runs it (SIMC's PI is a PIController), and a delay of whole samples has no term on the
- * command before the switch (b_stale = 0: no code and no RAM). The model's pole, gains and whole
- * samples of delay, and the primary's gains and limits, are constants of the type
- * (detail::ConstantSmithGains, detail::ConstantPIDGains on the result's `pid`), so the tick reads
- * the ring at a constant offset and folds the PID's coefficients. The commands in flight, both
- * models' outputs and the primary's memory are members. A failed design, or one whose model or PID
- * its runtime refuses, does not compile wherever the Law is declared. Nothing is assigned to it.
- * Beside it:
- * - `Law<kRes, T>::Tunable`: the same law with the model and the primary's gains and limits
- *   members, the primary's retuned within its mode with `primary().set_gains(g)` and its limits
- *   moved with set_limits.
- * - `Law<kRes, T>::Dense`: the SmithPredictor of the design's delay states with the full
- *   PIDController as its primary, which any such design fits: a primary that gains a term, a
- *   member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`. It is built from either
- *   spelling, its state carried over.
- */
-template<const auto& Res, typename T>
-    requires(detail::smith_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::smith_runtime<Res, T>::on_constants> {
-    using Tunable = detail::TunableLaw<Res, typename detail::smith_runtime<Res, T>::of_mode>; ///< The same structure, its values members: set_gains and set_limits within it
-    using Dense = detail::smith_runtime<Res, T>::type;                                        ///< The full PID primary: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
-    static_assert(detail::smith_runtime<Res, T>::PrimaryGains::ok, "Law<kRes, T>: a gain of the Smith predictor's PID is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
-    static_assert(detail::smith_runtime<Res, T>::ModelGains::ok, "Law<kRes, T>: the Smith predictor's model is not finite, has b = 0, or does not fit its delay states");
-
-    using detail::ConstantLaw<Res, typename detail::smith_runtime<Res, T>::on_constants>::operator=;
-};
 
 } // namespace damp
 

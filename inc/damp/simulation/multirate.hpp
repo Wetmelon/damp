@@ -7,7 +7,7 @@
 
 /**
  * @file multirate.hpp
- * @brief Multi-rate closed-loop simulation harness (Phase 1 / roadmap #18)
+ * @brief Multi-rate closed-loop simulation harness
  *
  * Host-only (`std::vector` result storage) — not embeddable.
  *
@@ -24,6 +24,8 @@
  * - The plant is continuous: a fine-step ODE solver advances it between base
  *   ticks with the held plant input (ZOH from the fastest law that drives @c u).
  * - All rate crossings are sample-and-hold: slower→faster and control→plant.
+ * - The options are simulate_sampled's, after the time span: design::InputDelay on the plant's input,
+ *   design::TickJitter on the base ticks and design::LogStride.
  *
  * Order at base tick @c k (time @c t = t0 + k·Ts_base):
  * 1. Sample plant output @c y = output(x).
@@ -44,7 +46,7 @@
  * };
  * RK4<2> rk4;
  * FixedStepSolver plant_solver(rk4, 1e-5);
- * auto tr = simulate_two_rate<2, 1, 1, 1>(
+ * auto tr = simulate_two_rate(
  *     plant, output, outer, 10, inner, 1, plant_solver, 1e-4, x0, {0.0, 1.0});
  * @endcode
  *
@@ -53,12 +55,13 @@
  *      multirate sampling chapter
  */
 
-#include <concepts>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/simulation/recorder.hpp"
 #include "damp/simulation/simulate.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -75,144 +78,44 @@ namespace damp::sim {
 }
 
 /**
- * @brief Configuration for multi-rate closed-loop runs
- */
-template<typename T = double>
-struct MultiRateConfig {
-    T           Ts_base{};         ///< Fastest discrete period [s] (must be > 0)
-    std::size_t log_stride{1};     ///< Keep every N-th fine sample within a base period
-    std::size_t max_base_ticks{0}; ///< 0 = unlimited; otherwise stop after this many base ticks
-};
-
-namespace detail {
-
-/** @brief y = output(x, u) for an output map that reads the held input, else output(x). */
-template<size_t NX, size_t NU, typename T, typename Output>
-[[nodiscard]] constexpr auto measure(Output& output, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
-    if constexpr (std::invocable<Output&, const ColVec<NX, T>&, const ColVec<NU, T>&>) {
-        return output(x, u);
-    } else {
-        return output(x);
-    }
-}
-
-} // namespace detail
-
-/**
  * @brief Result of a two-rate cascade simulation
  *
- * Extends the plant trajectory with the held outer reference @c r at each
+ * A SimulationResult, its ticks the base ticks, with the held outer reference @c r at each
  * logged sample (ZOH of the outer law between its firing instants).
  */
 template<size_t NX, size_t NU, size_t NY, size_t NR, typename T = double>
-struct [[nodiscard]] TwoRateSimulationResult {
-    std::vector<T>             t{};                ///< Time points
-    std::vector<ColVec<NX, T>> x{};                ///< State history
-    std::vector<ColVec<NY, T>> y{};                ///< Output history
-    std::vector<ColVec<NU, T>> u{};                ///< Held plant input
+struct [[nodiscard]] TwoRateSimulationResult : SimulationResult<NX, NU, NY, T> {
     std::vector<ColVec<NR, T>> r{};                ///< Held outer → inner reference
-    bool                       success{true};      ///< false when the run stopped before tf: max_base_ticks, invalid input (Ts_base ≤ 0, an empty span, a zero divisor) or a failed solver segment
     std::size_t                base_tick_count{0}; ///< Base ticks executed
 };
 
 /**
- * @brief Multi-rate closed-loop simulation with @ref MultiRateConfig
+ * @brief Multi-rate closed-loop simulation: one control step per base tick, which schedules its own laws
  *
  * At each base tick @c k the callable
  * @c u = control_step(k, t, y) runs once; @c u is held while @p fine_solver
- * integrates the continuous plant over the next @c Ts_base. Implement multi-rate
+ * integrates the continuous plant over the next @p Ts_base. Implement multi-rate
  * scheduling inside @p control_step with @ref fires_at (or free-form logic).
  *
  * @tparam Plant        (ColVec\<NX\> x, ColVec\<NU\> u) (a Dynamics) or (T t, ColVec\<NX\> x, ColVec\<NU\> u) → ColVec\<NX\>  (dx/dt)
  * @tparam Output       (ColVec\<NX\> x) → ColVec\<NY\>
- * @tparam ControlStep  (std::size_t k, T t, ColVec\<NY\> y) → ColVec\<NU\>
+ * @tparam ControlStep  (std::size_t k, T t, ColVec\<NY\> y), and a Recorder& after them if it records, → ColVec\<NU\> or, for one input, a number
  * @tparam Solver       FixedStepSolver (plant sub-step)
+ *
+ * @param plant        Continuous plant dx/dt = f(x, u) (a Dynamics) or f(t, x, u)
+ * @param output       Measurement map y = g(x)
+ * @param control_step The laws that fire at base tick k
+ * @param fine_solver  Fixed-step continuous solver
+ * @param Ts_base      Base (fastest) discrete period [s]
+ * @param x0           Initial plant state
+ * @param t_span       Integration interval {t0, tf}
+ * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter and design::LogStride
  *
  * @see simulate_sampled — equivalent when control_step ignores @c k and runs every tick
  */
 template<
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    typename T,
-    typename Plant,
-    typename Output,
-    typename ControlStep,
-    typename Solver>
-[[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_multirate(
-    Plant&&                 plant,
-    Output&&                output,
-    ControlStep&&           control_step,
-    const Solver&           fine_solver,
-    const ColVec<NX, T>&    x0,
-    const damp::pair<T, T>& t_span,
-    MultiRateConfig<T>      config
-) {
-    SimulationResult<NX, NU, NY, T> sim{};
-    if (!damp::finite_positive(config.Ts_base) || !damp::isfinite(t_span.first) || !damp::isfinite(t_span.second) || !(t_span.second > t_span.first)) {
-        sim.success = false;
-        return sim;
-    }
-
-    ColVec<NX, T>     x = x0;
-    const T           t0 = t_span.first;
-    const T           tf = t_span.second;
-    const std::size_t stride = (config.log_stride == 0) ? 1 : config.log_stride;
-    // Base tick k at t0 + k·Ts_base (no running-sum drift, no sliver tick at tf).
-    const std::size_t n_ticks = detail::step_count(t0, tf, config.Ts_base);
-    const auto        rhs = detail::timed_plant<NX, NU, T>(plant);
-
-    for (std::size_t k = 0; k < n_ticks; ++k) {
-        if (config.max_base_ticks != 0 && k >= config.max_base_ticks) {
-            sim.success = false;
-            break;
-        }
-
-        const T             t = detail::grid_time(t0, tf, config.Ts_base, k, n_ticks);
-        const T             t_next = detail::grid_time(t0, tf, config.Ts_base, k + 1, n_ticks);
-        const ColVec<NY, T> y = output(x);
-        const ColVec<NU, T> u = control_step(k, t, y);
-
-        if (sim.t.empty()) {
-            sim.t.push_back(t);
-            sim.x.push_back(x);
-            sim.y.push_back(y);
-            sim.u.push_back(u);
-        }
-
-        const auto f = [&](T tt, const ColVec<NX, T>& xx) { return rhs(tt, xx, u); };
-        const auto seg = fine_solver.solve(f, x, {t, t_next});
-        for (size_t j = 1; j < seg.size(); ++j) {
-            const bool keep = (j % stride == 0) || (j + 1 == seg.size());
-            if (!keep) {
-                continue;
-            }
-            sim.t.push_back(seg.t[j]);
-            sim.x.push_back(seg.x[j]);
-            sim.y.push_back(output(seg.x[j]));
-            sim.u.push_back(u);
-        }
-        x = seg.x.back();
-        if (!seg.success) {
-            sim.success = false; // the segment stopped short of t_next
-            break;
-        }
-    }
-    return sim;
-}
-
-/**
- * @brief Multi-rate closed-loop simulation (Ts_base + log_stride convenience)
- */
-template<
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    typename T,
-    typename Plant,
-    typename Output,
-    typename ControlStep,
-    typename Solver>
+    size_t NX, typename T, typename Plant, typename Output, typename ControlStep, typename Solver, size_t NY = detail::result_rows<Output, ColVec<NX, T>>(),
+    size_t NU = detail::tick_rows<T, ControlStep, std::size_t, T, ColVec<NY, T>>, typename... Opts>
 [[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_multirate(
     Plant&&                 plant,
     Output&&                output,
@@ -221,22 +124,64 @@ template<
     T                       Ts_base,
     const ColVec<NX, T>&    x0,
     const damp::pair<T, T>& t_span,
-    std::size_t             log_stride = 1
+    const Opts&... opts
 ) {
-    MultiRateConfig<T> cfg{.Ts_base = Ts_base, .log_stride = log_stride};
-    return simulate_multirate<NX, NU, NY, T>(
-        damp::forward<Plant>(plant),
-        damp::forward<Output>(output),
-        damp::forward<ControlStep>(control_step),
-        fine_solver,
-        x0,
-        t_span,
-        cfg
-    );
+    SimulationResult<NX, NU, NY, T> sim{};
+    Recorder                        recorder;
+    const auto                      tick = [&](const std::size_t& k, const T& t, const ColVec<NY, T>& y) {
+        recorder.at(static_cast<double>(t));
+        return detail::to_command<NU, T>(detail::call_tick<T>(control_step, recorder, k, t, y));
+    };
+    detail::run_sampled(sim, plant, output, tick, fine_solver, Ts_base, x0, t_span, [] {}, opts...);
+    sim.signals = recorder.take();
+    return sim;
 }
 
+namespace detail {
+
+/** @brief simulate_two_rate with its sizes known, for an output map g(x) or g(x, u). */
+template<size_t NU, size_t NY, size_t NR, size_t NX, typename T, typename Plant, typename Output, typename Outer, typename Inner, typename Solver, typename... Opts>
+[[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> run_two_rate(
+    Plant&                  plant,
+    Output&                 output,
+    Outer&                  outer,
+    std::size_t             outer_div,
+    Inner&                  inner,
+    std::size_t             inner_div,
+    const Solver&           fine_solver,
+    T                       Ts_base,
+    const ColVec<NX, T>&    x0,
+    const damp::pair<T, T>& t_span,
+    const Opts&... opts
+) {
+    TwoRateSimulationResult<NX, NU, NY, NR, T> sim{};
+    if (outer_div == 0 || inner_div == 0) {
+        sim.success = false;
+        return sim;
+    }
+    Recorder      recorder;
+    ColVec<NR, T> r{};
+    ColVec<NU, T> u{};
+    // Slow → fast: outer reference first, then inner plant command.
+    const auto tick = [&](std::size_t k, const T& t, const ColVec<NY, T>& y) {
+        recorder.at(static_cast<double>(t));
+        if (fires_at(k, outer_div)) {
+            r = to_command<NR, T>(call_tick<T>(outer, recorder, t, y));
+        }
+        if (fires_at(k, inner_div)) {
+            u = to_command<NU, T>(call_tick<T>(inner, recorder, t, std::as_const(r), y));
+        }
+        return u;
+    };
+    sim.base_tick_count = run_sampled<NX, NU, NY, T>(sim, plant, output, tick, fine_solver, Ts_base, x0, t_span, [&] { sim.r.push_back(r); }, opts...);
+    sim.signals = recorder.take();
+    return sim;
+}
+
+} // namespace detail
+
 /**
- * @brief Two-rate cascade with @ref MultiRateConfig
+ * @brief Two-rate cascade: outer reference law + inner plant-input law
  *
  * Outer fires every @p outer_div base ticks and produces a held reference
  * @c r for the inner law. Inner fires every @p inner_div base ticks and
@@ -248,100 +193,8 @@ template<
  * The outer task only observes plant state on its own firing grid — the
  * inter-sample evolution is invisible to it (transport delay / hold).
  *
- * @tparam NR     Dimension of the outer → inner reference
- * @tparam Outer  (T t, ColVec\<NY\> y) → ColVec\<NR\>
- * @tparam Inner  (T t, ColVec\<NR\> r, ColVec\<NY\> y) → ColVec\<NU\>
- */
-template<
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    size_t NR,
-    typename T,
-    typename Plant,
-    typename Output,
-    typename Outer,
-    typename Inner,
-    typename Solver>
-[[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate(
-    Plant&&                 plant,
-    Output&&                output,
-    Outer&&                 outer,
-    std::size_t             outer_div,
-    Inner&&                 inner,
-    std::size_t             inner_div,
-    const Solver&           fine_solver,
-    const ColVec<NX, T>&    x0,
-    const damp::pair<T, T>& t_span,
-    MultiRateConfig<T>      config
-) {
-    TwoRateSimulationResult<NX, NU, NY, NR, T> sim{};
-    if (!damp::finite_positive(config.Ts_base) || !damp::isfinite(t_span.first) || !damp::isfinite(t_span.second) || !(t_span.second > t_span.first) || outer_div == 0 || inner_div == 0) {
-        sim.success = false;
-        return sim;
-    }
-
-    ColVec<NX, T>     x = x0;
-    ColVec<NR, T>     r{};
-    ColVec<NU, T>     u{};
-    const T           t0 = t_span.first;
-    const T           tf = t_span.second;
-    const std::size_t stride = (config.log_stride == 0) ? 1 : config.log_stride;
-    const std::size_t n_ticks = detail::step_count(t0, tf, config.Ts_base);
-    const auto        rhs = detail::timed_plant<NX, NU, T>(plant);
-    std::size_t       k = 0;
-
-    for (; k < n_ticks; ++k) {
-        if (config.max_base_ticks != 0 && k >= config.max_base_ticks) {
-            sim.success = false;
-            break;
-        }
-
-        const T             t = detail::grid_time(t0, tf, config.Ts_base, k, n_ticks);
-        const T             t_next = detail::grid_time(t0, tf, config.Ts_base, k + 1, n_ticks);
-        const ColVec<NY, T> y = detail::measure<NX, NU, T>(output, x, u); // u held from the previous tick
-
-        // Slow → fast: outer reference first, then inner plant command.
-        if (fires_at(k, outer_div)) {
-            r = outer(t, y);
-        }
-        if (fires_at(k, inner_div)) {
-            u = inner(t, r, y);
-        }
-
-        if (sim.t.empty()) {
-            sim.t.push_back(t);
-            sim.x.push_back(x);
-            sim.y.push_back(detail::measure<NX, NU, T>(output, x, u));
-            sim.u.push_back(u);
-            sim.r.push_back(r);
-        }
-
-        const auto f = [&](T tt, const ColVec<NX, T>& xx) { return rhs(tt, xx, u); };
-        const auto seg = fine_solver.solve(f, x, {t, t_next});
-        for (size_t j = 1; j < seg.size(); ++j) {
-            const bool keep = (j % stride == 0) || (j + 1 == seg.size());
-            if (!keep) {
-                continue;
-            }
-            sim.t.push_back(seg.t[j]);
-            sim.x.push_back(seg.x[j]);
-            sim.y.push_back(detail::measure<NX, NU, T>(output, seg.x[j], u));
-            sim.u.push_back(u);
-            sim.r.push_back(r);
-        }
-        x = seg.x.back();
-        if (!seg.success) {
-            sim.success = false; // the segment stopped short of t_next
-            break;
-        }
-    }
-    sim.base_tick_count = k;
-    return sim;
-}
-
-/**
- * @brief Two-rate cascade: outer reference law + inner plant-input law
+ * @tparam Outer  (T t, ColVec\<NY\> y) → ColVec\<NR\> or, for one reference, a number
+ * @tparam Inner  (T t, ColVec\<NR\> r, ColVec\<NY\> y) → ColVec\<NU\> or, for one input, a number; either law may take a Recorder& last
  *
  * @param plant        Continuous plant dx/dt = f(x, u) (a Dynamics) or f(t, x, u)
  * @param output       Measurement map y = g(x)
@@ -353,19 +206,11 @@ template<
  * @param Ts_base      Base (fastest) discrete period [s]
  * @param x0           Initial plant state
  * @param t_span       Integration interval {t0, tf}
- * @param log_stride   Record every N-th fine sample within a base period (default 1)
+ * @param opts         simulate_sampled's options: design::InputDelay (on u), design::TickJitter (on the base ticks) and design::LogStride
  */
 template<
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    size_t NR,
-    typename T,
-    typename Plant,
-    typename Output,
-    typename Outer,
-    typename Inner,
-    typename Solver>
+    size_t NX, typename T, typename Plant, typename Output, typename Outer, typename Inner, typename Solver, size_t NY = detail::result_rows<Output, ColVec<NX, T>>(),
+    size_t NR = detail::tick_rows<T, Outer, T, ColVec<NY, T>>, size_t NU = detail::tick_rows<T, Inner, T, ColVec<NR, T>, ColVec<NY, T>>, typename... Opts>
 [[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate(
     Plant&&                 plant,
     Output&&                output,
@@ -377,21 +222,9 @@ template<
     T                       Ts_base,
     const ColVec<NX, T>&    x0,
     const damp::pair<T, T>& t_span,
-    std::size_t             log_stride = 1
+    const Opts&... opts
 ) {
-    MultiRateConfig<T> cfg{.Ts_base = Ts_base, .log_stride = log_stride};
-    return simulate_two_rate<NX, NU, NY, NR, T>(
-        damp::forward<Plant>(plant),
-        damp::forward<Output>(output),
-        damp::forward<Outer>(outer),
-        outer_div,
-        damp::forward<Inner>(inner),
-        inner_div,
-        fine_solver,
-        x0,
-        t_span,
-        cfg
-    );
+    return detail::run_two_rate<NU, NY, NR>(plant, output, outer, outer_div, inner, inner_div, fine_solver, Ts_base, x0, t_span, opts...);
 }
 
 /**
@@ -400,18 +233,11 @@ template<
  * Plant RHS is @c Ax + Bu. The laws sample y = Cx + D·u with the input held from the
  * previous base tick (zero before the first), as simulate_lti_siso; recorded samples use
  * the input held over their period, so every logged (y, u) pair satisfies y = Cx + Du.
+ * The other arguments and the options are simulate_two_rate's.
  */
 template<
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    size_t NR,
-    size_t NW,
-    size_t NV,
-    typename T,
-    typename Outer,
-    typename Inner,
-    typename Solver>
+    size_t NX, size_t NU, size_t NY, size_t NW, size_t NV, typename T, typename Outer, typename Inner, typename Solver,
+    size_t NR = detail::tick_rows<T, Outer, T, ColVec<NY, T>>, typename... Opts>
 [[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate_lti(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     Outer&&                                  outer,
@@ -422,26 +248,13 @@ template<
     T                                        Ts_base,
     const ColVec<NX, T>&                     x0,
     const damp::pair<T, T>&                  t_span,
-    std::size_t                              log_stride = 1
+    const Opts&... opts
 ) {
-    auto plant = [&](T /*t*/, const ColVec<NX, T>& x, const ColVec<NU, T>& u) -> ColVec<NX, T> {
+    const auto plant = [&](T /*t*/, const ColVec<NX, T>& x, const ColVec<NU, T>& u) -> ColVec<NX, T> {
         return sys.A * x + sys.B * u;
     };
-    auto output = [&](const ColVec<NX, T>& x, const ColVec<NU, T>& u) -> ColVec<NY, T> { return sys.C * x + sys.D * u; };
-
-    return simulate_two_rate<NX, NU, NY, NR, T>(
-        plant,
-        output,
-        damp::forward<Outer>(outer),
-        outer_div,
-        damp::forward<Inner>(inner),
-        inner_div,
-        fine_solver,
-        Ts_base,
-        x0,
-        t_span,
-        log_stride
-    );
+    const auto output = [&](const ColVec<NX, T>& x, const ColVec<NU, T>& u) -> ColVec<NY, T> { return sys.C * x + sys.D * u; };
+    return detail::run_two_rate<NU, NY, NR>(plant, output, outer, outer_div, inner, inner_div, fine_solver, Ts_base, x0, t_span, opts...);
 }
 
 } // namespace damp::sim

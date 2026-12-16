@@ -7,7 +7,7 @@
 
 /**
  * @file time_response.hpp
- * @brief Step / impulse / lsim and stepinfo / lsiminfo (host-only)
+ * @brief Step / impulse / lsim, and the measures of a response: step_info and response_info (host-only)
  *
  * Host tooling: result storage uses @c std::vector. Not part of the embeddable
  * @c control.hpp surface — pull via @c workbench.hpp or this header directly.
@@ -370,47 +370,85 @@ template<size_t Nnum, size_t Nden, typename T>
 // Response Characteristics
 // ============================================================================
 
+namespace detail {
+
+/** @brief The first sample of @p y that is not finite, or their count. The measures report a response with one as the worst there is, since a comparison skips a NaN. */
+template<typename T>
+[[nodiscard]] std::size_t first_not_finite(const std::vector<T>& y) {
+    std::size_t k = 0;
+    while (k < y.size() && damp::isfinite(y[k])) {
+        ++k;
+    }
+    return k;
+}
+
+} // namespace detail
+
+/** @brief The band a response settles into, about its final value, in the measures that take one: `{.fraction = 0.05}`. */
+template<typename T = double>
+struct SettlingBand {
+    T fraction{static_cast<T>(0.02)}; ///< Its half-width, a fraction of the change (step_info) or of the peak error (response_info) (default 0.02: ±2 %)
+};
+
 /**
  * @brief Step-response characteristics of a single output signal
  *
  * Sample-resolution metrics (no sub-sample interpolation) measured against the
- * initial value y(0) and the supplied steady-state value. MATLAB® equivalent:
- * `stepinfo`.
+ * initial value y(0) and the supplied steady-state value.
  */
 template<typename T = double>
 struct StepInfo {
     bool risen{false};    ///< true if the response reached 90% of the change (rise_time valid)
     T    rise_time{};     ///< Time to go from 10% to 90% of the total change (0 unless risen)
-    T    settling_time{}; ///< Last time the response stays within the settling band of yfinal
+    T    settling_time{}; ///< Last time the response stays within the settling band of y_final
     T    settling_min{};  ///< Minimum value once the response first enters the settling band
     T    settling_max{};  ///< Maximum value once the response first enters the settling band
-    T    overshoot{};     ///< Percent overshoot beyond yfinal (0 if none)
+    T    overshoot{};     ///< Percent overshoot beyond y_final (0 if none)
     T    undershoot{};    ///< Percent undershoot below the initial value (0 if none)
     T    peak{};          ///< Peak absolute value of the response
     T    peak_time{};     ///< Time of the peak absolute value
 };
 
+namespace detail {
+
+/** @brief The StepInfo of a response that diverged at @p at, in a window ending at @p end: no measure of it passes a limit. */
+template<typename T>
+[[nodiscard]] constexpr StepInfo<T> diverged_step(T end, T at) {
+    constexpr T worst = damp::numeric_limits<T>::max();
+    return {.settling_time = end, .settling_min = -worst, .settling_max = worst, .overshoot = worst, .undershoot = worst, .peak = worst, .peak_time = at};
+}
+
+} // namespace detail
+
 /**
  * @brief Compute step-response characteristics from an output/time signal
  *
- * @param y           Output samples
- * @param t           Matching time samples (same length as y; else empty result)
- * @param yfinal      Steady-state value the response settles to
- * @param settle_frac Settling band as a fraction of |yfinal - y0| (default 0.02 → ±2%)
+ * A response with a sample that is not finite has diverged: not risen, its overshoot, undershoot and
+ * peak the scalar's largest value, its settling time the last sample's.
+ *
+ * @param y       Output samples
+ * @param t       Matching time samples (same length as y; else empty result)
+ * @param y_final Steady-state value the response settles to
+ * @param band    Settling band, its fraction of |y_final − y0| (default ±2 %)
+ *
+ * @note Compare with MATLAB®'s stepinfo(y, t, yfinal): matlab::stepinfo.
  */
 template<typename T = double>
-[[nodiscard]] StepInfo<T> stepinfo(
-    const std::vector<T>& y,
-    const std::vector<T>& t,
-    T                     yfinal,
-    T                     settle_frac = T(0.02)
+[[nodiscard]] StepInfo<T> step_info(
+    const std::vector<T>&                         y,
+    const std::vector<T>&                         t,
+    damp::type_identity_t<T>                      y_final,
+    const damp::type_identity_t<SettlingBand<T>>& band = {}
 ) {
     StepInfo<T> info;
     if (y.empty() || (t.size() != y.size())) {
         return info;
     }
+    if (const std::size_t bad = detail::first_not_finite(y); bad < y.size()) {
+        return detail::diverged_step(t.back(), t[bad]);
+    }
     const T y0 = y.front();
-    const T span = yfinal - y0;
+    const T span = y_final - y0;
     const T aspan = damp::abs(span);
 
     // Rise time: first crossing of 10% then 90% of the total change.
@@ -436,20 +474,20 @@ template<typename T = double>
     info.risen = got_hi;
     info.rise_time = got_hi ? (t_hi - t_lo) : T(0);
 
-    // Settling time: last instant the response is outside the ±settle_frac band.
-    const T band = settle_frac * aspan;
+    // Settling time: last instant the response is outside the settling band.
+    const T width = band.fraction * aspan;
     info.settling_time = t.front();
     for (size_t k = 0; k < y.size(); ++k) {
-        if (damp::abs(y[k] - yfinal) > band) {
+        if (damp::abs(y[k] - y_final) > width) {
             info.settling_time = (k + 1 < t.size()) ? t[k + 1] : t[k];
         }
     }
     // settling_min/max: extremes after first entering the band.
-    info.settling_min = yfinal;
-    info.settling_max = yfinal;
+    info.settling_min = y_final;
+    info.settling_max = y_final;
     bool entered = false;
     for (size_t k = 0; k < y.size(); ++k) {
-        if (!entered && damp::abs(y[k] - yfinal) <= band) {
+        if (!entered && damp::abs(y[k] - y_final) <= width) {
             entered = true;
             info.settling_min = y[k];
             info.settling_max = y[k];
@@ -474,7 +512,7 @@ template<typename T = double>
         ymin = damp::min(ymin, y[k]);
     }
     if (aspan > T(0)) {
-        const T over = (span >= T(0)) ? (ymax - yfinal) : (yfinal - ymin);
+        const T over = (span >= T(0)) ? (ymax - y_final) : (y_final - ymin);
         const T under = (span >= T(0)) ? (y0 - ymin) : (ymax - y0);
         info.overshoot = damp::max(T(0), over / aspan * T(100));
         info.undershoot = damp::max(T(0), under / aspan * T(100));
@@ -483,14 +521,16 @@ template<typename T = double>
 }
 
 /**
- * @brief Step-response characteristics of a SISO system (MATLAB® `stepinfo(sys)`)
+ * @brief Step-response characteristics of a SISO system
  *
  * Runs `step(sys, time)` and summarizes the single output. The steady-state
  * value is taken as the last sample. For MIMO systems, extract the desired
  * `y[k](i, j)` channel and call the signal overload.
+ *
+ * @note Compare with MATLAB®'s stepinfo(sys): matlab::stepinfo.
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] StepInfo<T> stepinfo(
+[[nodiscard]] StepInfo<T> step_info(
     const StateSpace<NX, 1, 1, T, NW, NV>& sys,
     const std::vector<T>&                  time
 ) {
@@ -500,18 +540,18 @@ template<size_t NX, size_t NW, size_t NV, typename T>
     for (const auto& yk : resp.y) {
         y.push_back(yk(0, 0));
     }
-    return stepinfo(y, resp.t, y.empty() ? T(0) : y.back());
+    return step_info(y, resp.t, y.empty() ? T(0) : y.back());
 }
 
 /**
  * @brief Transient characteristics of an arbitrary response signal
  *
- * Like `stepinfo` but makes no step assumption: reports settling relative to a
- * given final value plus the signal's extremes. MATLAB® equivalent: `lsiminfo`.
+ * Like StepInfo but makes no step assumption: reports settling relative to a
+ * given final value plus the signal's extremes.
  */
 template<typename T = double>
-struct LsimInfo {
-    T settling_time{}; ///< Last time the response leaves the settling band of yfinal
+struct ResponseInfo {
+    T settling_time{}; ///< Last time the response leaves the settling band of y_final
     T settling_min{};  ///< Minimum after first entering the band
     T settling_max{};  ///< Maximum after first entering the band
     T min{};           ///< Global minimum of the signal
@@ -520,33 +560,51 @@ struct LsimInfo {
     T max_time{};      ///< Time of the global maximum
 };
 
+namespace detail {
+
+/** @brief The ResponseInfo of a signal that diverged at @p at, in a window ending at @p end. */
+template<typename T>
+[[nodiscard]] constexpr ResponseInfo<T> diverged_response(T end, T at) {
+    constexpr T worst = damp::numeric_limits<T>::max();
+    return {.settling_time = end, .settling_min = -worst, .settling_max = worst, .min = -worst, .max = worst, .min_time = at, .max_time = at};
+}
+
+} // namespace detail
+
 /**
  * @brief Compute transient characteristics from an output/time signal
  *
- * @param y           Output samples
- * @param t           Matching time samples (same length as y; else empty result)
- * @param yfinal      Reference value for the settling band
- * @param settle_frac Settling band as a fraction of the peak error max|y − yfinal|
- *                    (default 0.02)
+ * A signal with a sample that is not finite has diverged: its extremes are the scalar's, its settling
+ * time the last sample's.
+ *
+ * @param y       Output samples
+ * @param t       Matching time samples (same length as y; else empty result)
+ * @param y_final The value it settles to
+ * @param band    Settling band, its fraction of the peak error max|y − y_final| (default 2 %)
+ *
+ * @note Compare with MATLAB®'s lsiminfo(y, t, yfinal): matlab::lsiminfo.
  */
 template<typename T = double>
-[[nodiscard]] LsimInfo<T> lsiminfo(
-    const std::vector<T>& y,
-    const std::vector<T>& t,
-    T                     yfinal,
-    T                     settle_frac = T(0.02)
+[[nodiscard]] ResponseInfo<T> response_info(
+    const std::vector<T>&                         y,
+    const std::vector<T>&                         t,
+    damp::type_identity_t<T>                      y_final,
+    const damp::type_identity_t<SettlingBand<T>>& band = {}
 ) {
-    LsimInfo<T> info;
+    ResponseInfo<T> info;
     if (y.empty() || (t.size() != y.size())) {
         return info;
     }
-    // Band relative to the peak error max|y − yfinal| (MATLAB® lsiminfo), so a
-    // regulation response decaying to yfinal = 0 still has a finite band.
+    if (const std::size_t bad = detail::first_not_finite(y); bad < y.size()) {
+        return detail::diverged_response(t.back(), t[bad]);
+    }
+    // Band relative to the peak error max|y − y_final| (MATLAB® lsiminfo), so a
+    // regulation response decaying to y_final = 0 still has a finite band.
     T peak_err = T{0};
     for (const T yk : y) {
-        peak_err = damp::max(peak_err, damp::abs(yk - yfinal));
+        peak_err = damp::max(peak_err, damp::abs(yk - y_final));
     }
-    const T band = settle_frac * peak_err;
+    const T width = band.fraction * peak_err;
 
     info.min = y.front();
     info.max = y.front();
@@ -562,16 +620,16 @@ template<typename T = double>
             info.max = y[k];
             info.max_time = t[k];
         }
-        if (damp::abs(y[k] - yfinal) > band) {
+        if (damp::abs(y[k] - y_final) > width) {
             info.settling_time = (k + 1 < t.size()) ? t[k + 1] : t[k];
         }
     }
 
-    info.settling_min = yfinal;
-    info.settling_max = yfinal;
+    info.settling_min = y_final;
+    info.settling_max = y_final;
     bool entered = false;
     for (size_t k = 0; k < y.size(); ++k) {
-        if (!entered && damp::abs(y[k] - yfinal) <= band) {
+        if (!entered && damp::abs(y[k] - y_final) <= width) {
             entered = true;
             info.settling_min = y[k];
             info.settling_max = y[k];

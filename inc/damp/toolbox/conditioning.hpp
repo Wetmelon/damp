@@ -18,7 +18,7 @@
  * Forward deadband/expo live on the stick path (reject noise). inverse
  * deadband lives on the actuator command after the online motion planner
  * (valve overlap, stiction) — not on the stick. Friction feedforward
- * (a Stribeck model added to the command) is in the motion pack, not yet public.
+ * (a Stribeck or LuGre model added to the command) is in systems/friction.hpp.
  *
  * @see toolbox/scaling.hpp for stateless range/affine calibration helpers.
  * @see filters/filters.hpp for the linear filter runtimes.

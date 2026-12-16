@@ -16,15 +16,17 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -108,7 +110,7 @@ static_assert(kScalarLoadInALambda(0.0f) && kScalarLoadInALambda(0.0));
 /// Whether two targets hold the same maps of d and r.
 template<typename A, typename B>
 bool same_target(const A& a, const B& b) {
-    return same_map(a.target_d, b.target_d) && same_map(a.target_r, b.target_r);
+    return same_map(a.target_d, b.target_d) && same_map(a.target_y_ref, b.target_y_ref);
 }
 
 } // namespace
@@ -125,7 +127,7 @@ TEST_SUITE("MeasuredDisturbance") {
         //! The target is the MPC's: steady_state_target's under d, on the same held output.
         const auto same = design::detail::steady_state_target(*kLags, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
         CHECK(same_map(md.target.target_d, same.target_d));
-        CHECK(same_map(md.target.target_r, same.target_r));
+        CHECK(same_map(md.target.target_y_ref, same.target_y_ref));
         const auto mpc = design::mpc<20, 5>(*kLags, both_weighed(), design::MeasuredDisturbance{kLoadOnX2}, design::TrackedOutputs{{1}});
         REQUIRE(mpc.success);
         CHECK(same_map(md.target.target_d, mpc.target.target_d));
@@ -140,7 +142,7 @@ TEST_SUITE("MeasuredDisturbance") {
             xb = lags_step(xb, blind.step(0.7, xb), w);
         }
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
-        const double u_t = (md.target.target_r(2, 0) * 0.7) + (md.target.target_d(2, 0) * w);
+        const double u_t = (md.target.target_y_ref(2, 0) * 0.7) + (md.target.target_d(2, 0) * w);
         // step's reading isn't kept: control() reads update()'s
         law.update(x);
         CHECK(law.control(0.7, ColVec<1>{w}) == doctest::Approx(u_t).epsilon(1e-9)); // the steady input is the target's
@@ -151,7 +153,7 @@ TEST_SUITE("MeasuredDisturbance") {
         //! One reading, x₂: the regulator's target holds it at 0 under the load.
         const auto md = design::state_feedback(kSecond, kWeights, design::MeasuredDisturbance{kLoadOnX2});
         REQUIRE(md.success);
-        static_assert(std::is_same_v<decltype(md.target.target_r), Matrix<3, 0>>); // no r
+        static_assert(std::is_same_v<decltype(md.target.target_y_ref), Matrix<3, 0>>); // no r
         LQR       law{md};
         LQR       blind{design::state_feedback(kSecond, kWeights)};
         ColVec<2> x{};
@@ -288,7 +290,7 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(ms.success);
         static_assert(std::is_same_v<decltype(of.target.target_d), Matrix<3, 2>>); // [d̂; d]
         CHECK(same_map(of.target.target_d.block<3, 1>(0, 1).to_matrix(), ms.target.target_d));
-        CHECK(same_map(of.target.target_r, ms.target.target_r));
+        CHECK(same_map(of.target.target_y_ref, ms.target.target_y_ref));
 
         MPC filtered{of};
         MPC measured{ms};
@@ -362,7 +364,7 @@ TEST_SUITE("MeasuredDisturbance") {
             //! By hand: predict with the input and the d the plant held, update, then the law about the target under d.
             obs.predict(ColVec<2>{u_prev, d_prev});
             obs.update(x);
-            const ColVec<3> t = (md.target.target_r * ColVec<1>{r}) + (md.target.target_d * d);
+            const ColVec<3> t = (md.target.target_y_ref * ColVec<1>{r}) + (md.target.target_d * d);
             const ColVec<2> dev{obs.state()(0) - t(0), obs.state()(1) - t(1)};
             CHECK(u == doctest::Approx(t(2) - (md.K * dev)(0)).epsilon(1e-12));
             u_prev = u;
@@ -397,7 +399,7 @@ TEST_SUITE("MeasuredDisturbance") {
         }
     }
 
-    TEST_CASE("to_ss is the law at d = 0, its filter on the plant's inputs: the block of the design without it") {
+    TEST_CASE("to_state_space is the law at d = 0, its filter on the plant's inputs: the block of the design without it") {
         const auto                      lqg = design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
         const auto                      lqg_plain = design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}});
         const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk};
@@ -406,15 +408,15 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto                      lqgi = design::state_feedback(kNoisyLags, kWeights, kNoise, design::IntegralAction{.Q = 10.0, .outputs = {1}}, design::MeasuredDisturbance{kLoadOnX2});
         const auto                      lqgi_plain = design::state_feedback(kNoisyLags, kWeights, kNoise, design::IntegralAction{.Q = 10.0, .outputs = {1}});
         REQUIRE((lqg.success && of.success && lqgi.success));
-        const auto a = lqg.to_ss();
-        const auto b = lqg_plain.to_ss();
+        const auto a = lqg.to_state_space();
+        const auto b = lqg_plain.to_state_space();
         CHECK((same_map(a.A, b.A) && same_map(a.B, b.B) && same_map(a.C, b.C) && same_map(a.D, b.D)));
-        const auto c = of.to_ss();
-        const auto e = of_plain.to_ss();
+        const auto c = of.to_state_space();
+        const auto e = of_plain.to_state_space();
         CHECK(same_map(c.A, e.A));
         CHECK(same_map(c.C, e.C));
-        const auto g = lqgi.to_ss();
-        const auto h = lqgi_plain.to_ss();
+        const auto g = lqgi.to_state_space();
+        const auto h = lqgi_plain.to_state_space();
         CHECK((same_map(g.A, h.A) && same_map(g.B, h.B) && same_map(g.C, h.C) && same_map(g.D, h.D)));
     }
 
@@ -508,10 +510,10 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("a law without a MeasuredDisturbance is the one it was: its type and its filter's inputs") {
         const auto lqr = design::state_feedback(*kLags, kWeights);
         const auto lqrt = design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}});
-        const auto lqi = design::state_feedback(*kLags, kWeights, design::IntegralAction{.Q = Matrix<2, 2>::identity()});
+        const auto lqi = design::state_feedback(*kLags, kWeights, design::IntegralAction{.Q = 10.0, .outputs = {1}});
         const auto lqg = design::state_feedback(kNoisyLags, kWeights, kNoise);
         const auto lqgt = design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}});
-        const auto lqgi = design::state_feedback(kNoisyLags, kWeights, kNoise, design::IntegralAction{.Q = Matrix<2, 2>::identity()});
+        const auto lqgi = design::state_feedback(kNoisyLags, kWeights, kNoise, design::IntegralAction{.Q = 10.0, .outputs = {1}});
         const auto lqg_dist = design::state_feedback(kNoisyLags, kWeights, kNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk});
         const auto mpc = design::mpc<10, 4>(*kLags, design::MPCCost{}, design::TrackedOutputs{{1}});
         const auto mpcm = design::mpc<10, 4>(*kLags, design::MPCCost{}, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
@@ -520,9 +522,9 @@ TEST_SUITE("MeasuredDisturbance") {
         static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<2, 1, double>>);
         static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<2, 1, 2, double, FixedGainObserver<2, 1, 2, double>>>); // no input column for d
         static_assert(std::is_same_v<decltype(lqg_dist.observer), design::KalmanResult<3, 1, 2, double, 3, 2, 1>>);
-        static_assert(std::is_same_v<decltype(LQI{lqi}), LQI<2, 1, 2, double, 2>>);
+        static_assert(std::is_same_v<decltype(LQI{lqi}), LQI<2, 1, 1, double, 2>>);
         static_assert(std::is_same_v<decltype(LQG{lqgt}), LQG<2, 1, 2, double, FixedGainObserver<2, 1, 2, double>, 1>>);
-        static_assert(std::is_same_v<decltype(LQGI{lqgi}), LQGI<2, 1, 2, 2, double, FixedGainObserver<2, 1, 2, double>>>);
+        static_assert(std::is_same_v<decltype(LQGI{lqgi}), LQGI<2, 1, 2, 1, double, FixedGainObserver<2, 1, 2, double>>>);
         static_assert(decltype(MPC{mpc})::NM == 0 && decltype(MPC{mpcm})::NM == 1 && decltype(MPC{mpc_dist})::NM == 0);
         //! A measured d on a measured state adds the target's map of it and nothing to keep between ticks.
         const auto lqrm = design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
@@ -538,12 +540,12 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(tg.success);
         REQUIRE(lqr.success);
         REQUIRE(mpc.success);
-        static_assert(std::is_same_v<decltype(tg), const design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
+        static_assert(std::is_same_v<decltype(tg), const detail::SteadyStateTargetResult<2, 1, 0, 1, double>>);
         static_assert(std::is_same_v<decltype(tg), const decltype(lqr.target)>); // the laws' own target
         static_assert(std::is_same_v<decltype(tg), const decltype(mpc.target)>);
         CHECK(same_target(tg, lqr.target));
         CHECK(same_target(tg, mpc.target));
-        CHECK(tg.target_r(1, 0) == doctest::Approx(1.0).epsilon(1e-12)); // x₂ at r: the listed output
+        CHECK(tg.target_y_ref(1, 0) == doctest::Approx(1.0).epsilon(1e-12)); // x₂ at r: the listed output
 
         //! Under a measured d: d's column after the disturbance model's (none), r's map the same.
         const auto tgm = design::detail::steady_state_target(*kLags, held, load);
@@ -556,7 +558,7 @@ TEST_SUITE("MeasuredDisturbance") {
         static_assert(std::is_same_v<decltype(tgm), const decltype(mpcm.target)>);
         CHECK(same_target(tgm, lqrm.target));
         CHECK(same_target(tgm, mpcm.target));
-        CHECK(same_map(tgm.target_r, tg.target_r));
+        CHECK(same_map(tgm.target_y_ref, tg.target_y_ref));
 
         //! TrackedOutputs{}, every output, on a plant with no more outputs than inputs: the list of
         //! all of them, and the LQR's and the MPC's with TrackedOutputs{}.
@@ -567,14 +569,14 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(same_target(every, design::mpc<10, 4>(kSecond, design::MPCCost{}, design::TrackedOutputs{}).target));
 
         //! The steady state it gives under d is the one both laws hold, and their command there.
-        const SteadyStateTarget target{tgm};
-        const double            r = 0.7;
-        const double            w = 0.4;
-        const auto              p = target.equilibrium(ColVec<1>{r}, ColVec<1>{w});
-        LQR                     law{lqrm};
-        MPC                     ctl{mpcm};
-        ColVec<2>               x{};
-        ColVec<2>               xm{};
+        const detail::SteadyStateTarget target{tgm};
+        const double                    r = 0.7;
+        const double                    w = 0.4;
+        const auto                      p = target.equilibrium(ColVec<1>{r}, ColVec<1>{w});
+        LQR                             law{lqrm};
+        MPC                             ctl{mpcm};
+        ColVec<2>                       x{};
+        ColVec<2>                       xm{};
         for (size_t k = 0; k < 400; ++k) {
             x = lags_step(x, law.step(r, ColVec<1>{w}, x), w);
             xm = lags_step(xm, ctl.step(r, ColVec<1>{w}, xm), w);
@@ -605,9 +607,9 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(same_map(measured, design::detail::steady_state_target(*kLags, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}}).target_d));
 
         //! The LQG settles at its steady state under [d̂; d], d̂ the part not measured.
-        const SteadyStateTarget target{tg};
-        LQG                     law{of};
-        ColVec<2>               x{};
+        const detail::SteadyStateTarget target{tg};
+        LQG                             law{of};
+        ColVec<2>                       x{};
         for (size_t k = 0; k < 800; ++k) {
             x = lags_step(x, law.step(0.7, ColVec{0.4}, x), 0.55);
         }
@@ -715,7 +717,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(same_target(ofm_tg, own));
         CHECK(same_target(ofm_tg, ofm.target));
 
-        //! An LQI's pack: under a measured d its target holds the outputs it integrates at 0, here x₂ of the two, so its
+        //! An LQI's pack: its target holds the outputs it integrates at r, under a measured d too, here x₂ of the two, so its
         //! IntegralAction moves the target as a TrackedOutputs would and is read, not ignored. Without it the plant's two
         //! outputs are more than its one input: steady_state_target(kLagsC, kTs, load, late) does not compile.
         const design::IntegralAction action{.Q = 10.0, .tracking_time = 0.1, .outputs = {1}};
@@ -726,31 +728,31 @@ TEST_SUITE("MeasuredDisturbance") {
         static_assert(std::is_same_v<decltype(lqi_tg), const decltype(lqi.target)>);
         CHECK(same_target(lqi_tg, lqi.target));
         CHECK(same_map(lqi_tg.target_d, design::detail::steady_state_target(kLagsC, kTs, design::TrackedOutputs{{1}}, load, late).target_d)); // x₂ held at r = 0 under d
-        CHECK(design::detail::steady_state_target(kLagsC, kTs, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_weights);
-        CHECK(design::state_feedback(kLagsC, kTs, kWeights, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(kLagsC, kTs, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::state_feedback(kLagsC, kTs, kWeights, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_output_lists);
     }
 
-    TEST_CASE("steady_state_target refuses what the designs refuse: an option twice, a TrackedOutputs beside a disturbance model, a bad list, a non-finite B_d") {
+    TEST_CASE("steady_state_target refuses what the designs refuse: an option twice, a disturbance model beside integrators, a bad list, a non-finite B_d") {
         using M = design::MeasuredDisturbance<2, 1>;
         using Held = design::TrackedOutputs<1>;
         using Targets = design::detail::steady_state_target_kinds;
         static_assert(Targets::known<M, Held, design::InputDelay<>, design::OutputDelay<>>);
         static_assert(!Targets::unique<M, M> && !Targets::unique<Held, Held>);
         static_assert(!design::detail::state_feedback_options::unique<M, M> && !design::detail::mpc_options::unique<M, M> && !design::detail::observer_options::unique<M, M>);
-        //! The held outputs in one place, in every design that holds r: a disturbance model's .outputs, or a TrackedOutputs without one (one_of).
-        static_assert(!Targets::apart<design::InputDisturbance<1>, Held> && !design::detail::mpc_options::apart<design::InputDisturbance<1>, Held>);
-        static_assert(!Targets::apart<Held, design::CustomDisturbance<2, 0, 1, 1>, M> && !design::detail::state_feedback_options::apart<Held, design::CustomDisturbance<2, 0, 1, 1>, M>);
+        //! A disturbance model follows a TrackedOutputs beside it, in every design that holds r.
+        static_assert(Targets::apart<design::InputDisturbance<>, Held> && design::detail::mpc_options::apart<design::InputDisturbance<>, Held>);
+        static_assert(Targets::apart<Held, design::CustomDisturbance<2, 0, 1, 0>, M> && design::detail::state_feedback_options::apart<Held, design::CustomDisturbance<2, 0, 1, 0>, M>);
         static_assert(Targets::apart<Held, M, design::InputDelay<>> && Targets::apart<design::detail::Absent, Held>); // Absent stands for no model: beside a TrackedOutputs
         static_assert(design::detail::state_feedback_options::apart<design::detail::Absent, Held> && design::detail::mpc_options::apart<design::detail::Absent, Held>);
         static_assert(!Targets::unique<design::InputDisturbance<1>, design::detail::Absent>); // a model and none: still two of one kind
         //! Absent given is the default left out: the same target, and an LQR without a filter.
-        CHECK(design::detail::steady_state_target(*kLags, design::detail::Absent{}, design::TrackedOutputs{{0}}).target_r == design::detail::steady_state_target(*kLags, design::TrackedOutputs{{0}}).target_r);
+        CHECK(design::detail::steady_state_target(*kLags, design::detail::Absent{}, design::TrackedOutputs{{0}}).target_y_ref == design::detail::steady_state_target(*kLags, design::TrackedOutputs{{0}}).target_y_ref);
 
         //! An output out of range or listed twice, as the LQR refuses it.
-        CHECK(design::detail::steady_state_target(*kLags, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(*kLags, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_output_lists);
         constexpr StateSpace<2, 2, 2> two{.A = kLagsC.A, .B = Matrix<2, 2>::identity(), .C = Matrix<2, 2>::identity()}; // two listed: two inputs
-        CHECK(design::detail::steady_state_target(two, kTs, design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_weights);
-        CHECK(design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(two, kTs, design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_output_lists);
 
         Matrix<2, 1> bad = kLoadOnX2;
         bad(1, 0) = runtime_nan();
@@ -775,16 +777,16 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto c = design::detail::steady_state_target(kLagsC, kTs, design::InputDisturbance{{1}}, design::InputDelay<2>{0.15});
         const auto e = design::detail::steady_state_target(kLagsC, kTs, design::InputDisturbance{{1}}, design::InputDelay{0.05}, design::OutputDelay{0.04});
         const auto f = design::detail::steady_state_target(kSecondC, kTs, design::TrackedOutputs{});
-        static_assert(std::is_same_v<decltype(a), const design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
-        static_assert(std::is_same_v<decltype(b), const design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
-        static_assert(std::is_same_v<decltype(c), const design::SteadyStateTargetResult<4, 1, 1, 1, double>>);
-        static_assert(std::is_same_v<decltype(e), const design::SteadyStateTargetResult<5, 1, 1, 1, double>>);
-        static_assert(std::is_same_v<decltype(f), const design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
-        static_assert(std::is_same_v<decltype(SteadyStateTarget{a}), SteadyStateTarget<2, 1, 0, 1, double>>);
+        static_assert(std::is_same_v<decltype(a), const detail::SteadyStateTargetResult<2, 1, 0, 1, double>>);
+        static_assert(std::is_same_v<decltype(b), const detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(c), const detail::SteadyStateTargetResult<4, 1, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(e), const detail::SteadyStateTargetResult<5, 1, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(f), const detail::SteadyStateTargetResult<2, 1, 0, 1, double>>);
+        static_assert(std::is_same_v<decltype(detail::SteadyStateTarget{a}), detail::SteadyStateTarget<2, 1, 0, 1, double>>);
         //! A TrackedOutputs sizes r's map by its list, and a MeasuredDisturbance adds d's NM columns after the disturbance model's.
-        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(kLagsC, kTs, design::TrackedOutputs{{1}})), design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
-        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(kSecond, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadOnX2})), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
-        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(kSecond, design::MeasuredDisturbance{kLoadOnX2})), design::SteadyStateTargetResult<2, 1, 1, 0, double>>); // the regulator's: no r
-        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(*kLags, design::InputDisturbance{{1}}, design::MeasuredDisturbance{kLoadOnX2})), design::SteadyStateTargetResult<2, 1, 2, 1, double>>);
+        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(kLagsC, kTs, design::TrackedOutputs{{1}})), detail::SteadyStateTargetResult<2, 1, 0, 1, double>>);
+        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(kSecond, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadOnX2})), detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(kSecond, design::MeasuredDisturbance{kLoadOnX2})), detail::SteadyStateTargetResult<2, 1, 1, 0, double>>); // the regulator's: no r
+        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(*kLags, design::InputDisturbance{{1}}, design::MeasuredDisturbance{kLoadOnX2})), detail::SteadyStateTargetResult<2, 1, 2, 1, double>>);
     }
 }

@@ -108,10 +108,8 @@ consteval bool check_gain_spec_size() {
  * the placement kernel (design::detail::place) maps them; z-plane on a discrete plant; s-plane for the continuous
  * gain of a continuous plant without Ts (analysis, as the LQ design's CARE). The delay states hold
  * the commands still on their way, and the gain empties them (deadbeat): N·NU poles at 0 on top of
- * the list. Placement is design::detail::place_on's on the law's (A, B): KNV, the Jordan construction and
- * Ackermann's gain for one input, certified against the request. With one input the gain is unique
- * and takes any delay; with several, a pole is placed at most NU times, so N ≥ 2 delay states per
- * input (a deadbeat chain, which is defective) is refused with not_placeable.
+ * the list, as chains for N ≥ 2. Placement is design::detail::place_on's on the law's (A, B),
+ * certified against the request.
  *
  * A given gain is the law's K on that model, in its domain, every column (the delay states' and
  * the integrators' included), checked by design::detail::given_gain_on: every entry finite, and
@@ -142,7 +140,7 @@ template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, 
         if constexpr (kGiven) {
             return given_gain_on(law.A, law.B, spec.K, law.Ts);
         } else {
-            return place_on(law, with_deadbeat<NID * NU, D>(spec.poles, Ts));
+            return place_on(law, with_deadbeat<NID * NU, D>(spec, Ts));
         }
     };
     if constexpr (kGiven) {

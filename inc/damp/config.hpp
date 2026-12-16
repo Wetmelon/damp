@@ -29,6 +29,7 @@
  *     DAMP_MATH_BACKEND_DAMP          runtime float math → damp/math/trig.hpp
  *     DAMP_MATH_BACKEND_FREESTANDING  constexpr series at run time, no \<cmath\> (series_backend.hpp)
  *     DAMP_MATH_BACKEND_HEADER "h"   include "h", which defines MathBackend\<T\>
+ *                                    ("damp/math/c29_backend.hpp": the trig instructions of TI's C29)
  *     (none set → the std:: math backend; several set → HEADER, then FREESTANDING, then DAMP)
  *
  *   A target without libm sets DAMP_BACKEND_ETL and DAMP_MATH_BACKEND_FREESTANDING: the

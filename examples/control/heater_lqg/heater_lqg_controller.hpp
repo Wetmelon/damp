@@ -21,12 +21,13 @@
 namespace damp::examples_heater_lqg {
 
 // Nameplate
-inline constexpr double kGain = 6.0;     // [°C/W] steady rise per watt
-inline constexpr double kTau = 30.0;     // [s] block time constant
-inline constexpr double kDeadTime = 5.0; // [s] heater → thermistor
-inline constexpr double kPmax = 40.0;    // [W]
-inline constexpr double kAmbient = 25.0; // [°C] assumed; the disturbance estimate absorbs the error
-inline constexpr double kTs = 5.0;       // [s] control period: the dead time, so it is one sample
+inline constexpr double kGain = 6.0;      // [°C/W] steady rise per watt
+inline constexpr double kTau = 30.0;      // [s] block time constant
+inline constexpr double kDeadTime = 5.0;  // [s] heater → thermistor
+inline constexpr double kPmax = 40.0;     // [W]
+inline constexpr double kAmbient = 25.0;  // [°C] assumed; the disturbance estimate absorbs the error
+inline constexpr double kTs = 5.0;        // [s] control period: the dead time, so it is one sample
+inline constexpr double kSensorStd = 0.1; // [°C] the thermistor's noise per reading, 1σ
 
 // Plant: the block, first order in degrees above ambient, τ ẋ = −x + K P
 inline constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};
@@ -48,7 +49,7 @@ inline constexpr auto kLaw = design::state_feedback(
     kPlant,
     kTs,
     design::LQRCost{.Q = 1.0, .R = 0.2},
-    design::KalmanNoise{.Q = 0.01, .R = 0.01},
+    design::KalmanNoise{.Q = 0.01, .R = kSensorStd * kSensorStd},
     design::InputDisturbance{.walk = 0.05},
     design::InputDelay{kDeadTime},
     design::ActuatorLimits{.lower = {0.0}, .upper = {kPmax}}

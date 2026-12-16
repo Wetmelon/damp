@@ -71,6 +71,7 @@ docs/site/     # the user docs' template; make site writes docs/site/build/
 targets/       # the board builds, make targets
 cmake/         # the CMake package config
 clang-tests/   # make clang-tests' build
+release-checks/ # builds too slow for make, which make release-check runs
 libs/          # the submodules the tests and examples use
 ```
 
@@ -82,9 +83,13 @@ Each layer's internals live in that namespace's `detail`, and a lower layer's `d
 
 ```bash
 make                # format, the test runners, every example built and run, every check below
+make t T="test_svd test_qp" # build and run the named suites of tests/ only, the loop while editing
+make doctor         # each tool the checks use: found or not, its version, what it covers
+make ci             # make without the formatting and the examples
 make clang-tests    # the test runners built with clang 19+ too
 make site           # the user docs (needs MrDocs and markdown-it-py)
 make codegen-budget # rewrite checks/codegen/budget.txt after a tick moves on purpose
+make release-check  # before a release: all of make and clang-tests, and the checks too slow for them
 make targets        # the board builds
 ```
 
@@ -93,10 +98,13 @@ make targets        # the board builds
 What `make` checks, beyond the tests:
 
 - **The contract** (`tests/test_contract.cpp`): every SISO runtime's limits, memory against its clamp and a `back_calculate`, `set_limits` refusing a non-box, `gains()`/`set_gains()`.
-- **The codegen budget** (`checks/codegen/`): a reference tick per family, compiled with GCC at -O2, -O3 and -Os and two clangs, for Cortex-M33, M4F and M7. A tick that grows more than 2%, or gains a VDIV, a VSQRT or a library call, fails.
+- **The codegen budget** (`checks/codegen/`): a reference tick per family, compiled with GCC at -O2, -O3 and -Os and two clangs, for Cortex-M33, M4F and M7. A tick that grows more than 2%, or gains a VDIV, a VSQRT or a library call, fails. `make codegen-release-check` adds the slower builds (`release-checks/codegen/`): the ticks about an operating point on every compiler and core, a soft-float Cortex-M3, and TI's compilers for a Cortex-R5F and a C29.
+- **The estimate fence** (`checks/fence/`): the generated code of every filter update holds the fence that keeps its innovation and its correction on one estimate under fast-math.
 - **Pay for use**, **no standard headers**, **a design shared by two files under `-flto`**, **the option matrices** against the headers, **the `detail` layering**, and the examples' SILs within their bands.
 
-A check whose tool is missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA) skips itself and passes, and `make` names it on its last lines: a pass covers only what ran.
+A check whose tool is missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA) skips itself and passes, and `make` names it on its last lines: a pass covers only what ran. `make STRICT=1` fails on a skip instead, and `make doctor` says which tools are missing and which `tup.config` key names each.
+
+What `make release-check` adds, each also a target of its own and each skip a failure: `clang-tests`, the codegen budget's slower builds (`codegen-release-check`), the filters' suites linked with `-flto` (`lto-check`), the fast trig's accuracy and size per compiler (`tools/trig_report.py`), and the test runners with g++ and clang at every level from -O1 to -Oz, with and without `-ffast-math` (`flag-matrix`).
 
 ## Contributing
 

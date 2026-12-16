@@ -15,20 +15,22 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_cost.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/detail/sampled_model.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp" // filter_design
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -89,7 +91,7 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
             return refused<Result>(DesignStatus::bad_weights); // an unweighted integrator: a mode at z = 1 the cost does not see
         }
         // Forward-Euler integrator xi += h·e (MATLAB®'s discrete lqi): xi ≈ ∫e dt, so its cost
-        // means the same on either route. The runtime integrates e = r − Ci·(C·x + D·u), u the
+        // means the same on either route. The runtime integrates e = y_ref − Ci·(C·x + D·u), u the
         // input applied over the period, and so does this model on both routes.
         const auto              im = integral_model(m.law.A, m.law.B, m.law.C, m.law.D, Ci, h);
         LQRCost<NX + NI, NU, T> cd = stacked_weights(w, integ.Q);
@@ -194,30 +196,113 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
 /**
  * @brief The target of an LQ law with a measured disturbance, on the model of @p sys with @p delay,
  *        design::detail::steady_state_target's with the same options (held_target): under [d̂; d] holding
- *        at r the outputs its disturbance model or TrackedOutputs @p spec lists, else the steady
- *        state under d that holds at 0 the integrated outputs @p Ci (an LQI's, NI > 0, whose
- *        integrators then hold r) or every output (a regulator), with no map of r. Either holds
+ *        at y_ref the outputs its disturbance model, IntegralAction or TrackedOutputs @p spec lists, else
+ *        the steady state under d that holds every output at 0 (a regulator), with no map of y_ref. Either holds
  *        at most NU outputs (check_held_outputs): a regulator on a plant with more outputs than
- *        inputs does not compile under a measured d, and lists the ones it holds at r = 0.
+ *        inputs does not compile under a measured d, and lists the ones it holds at y_ref = 0.
  *
  * The law is u = u_t − K·(x − x_t) about it: for a d held constant, as the MPC holds it over its
  * horizon, that is the LQ law in the deviation from the steady state under d, so no term beyond
  * the target is optimal. @p model is that model, sampled_model(sys, Ts, D, delay).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, size_t NI, size_t NM, typename Delay>
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, size_t NM, typename Delay, size_t NS>
 [[nodiscard]] constexpr held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T> measured_target(
     const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
     T                                                                        Ts,
     const Spec&                                                              spec,
-    const Matrix<NI, NY, T>&                                                 Ci,
     const damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>>&   Bm,
     const Delay&                                                             delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& model
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& model,
+    const Matrix<NS, NY, T>&                                                 corrected
 ) {
     if (!Bm) {
         return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::bad_weights); // a non-finite B_d
     }
-    return held_target<D>(sys, Ts, spec, delay, *Bm, Ci, &model);
+    return held_target<D>(sys, Ts, spec, delay, *Bm, &model, corrected);
+}
+
+/**
+ * @brief What the integrators alone bring the loop to: the steady state [x; u] of @p model under the
+ *        gain @p K, per unit reference of each integrated output @p Ci·y, with no feedforward
+ *
+ * There u = −Kₓ·x − Kᵢ·ξ and Ci·y is the reference, so with @f$ A_c = A - B K_x @f$ and
+ * @f$ C_c = C_i (C - D K_x) @f$
+ * @f[
+ *   \begin{bmatrix} A_c - I & -B K_i \\ C_c & -C_i D K_i \end{bmatrix}
+ *   \begin{bmatrix} x \\ \xi \end{bmatrix} = \begin{bmatrix} 0 \\ I \end{bmatrix}.
+ * @f]
+ * The gain reads no delay state of a late reading, which come after the law's states.
+ *
+ * @return nullopt where the loop has no such steady state (a pole at 1)
+ */
+template<size_t NXF, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NK, size_t NI>
+[[nodiscard]] constexpr damp::optional<Matrix<NXF + NU, NI, T>> integrators_steady_state(const StateSpace<NXF, NU, NY, T, NW, NV>& model, const Matrix<NU, NK, T>& K, const Matrix<NI, NY, T>& Ci) {
+    constexpr size_t   NXL = NK - NI;
+    Matrix<NU, NXF, T> Kx{};
+    Kx.template block<NU, NXL>(0, 0) = K.template block<NU, NXL>(0, 0);
+    const Matrix<NU, NI, T>   Ki = K.template block<NU, NI>(0, NXL);
+    const Matrix<NXF, NXF, T> Ac = model.A - (model.B * Kx);
+    const Matrix<NI, NXF, T>  Cc = Ci * Matrix<NY, NXF, T>(model.C - (model.D * Kx));
+    const Matrix<NXF, NI, T>  Bi = -(model.B * Ki);
+    const Matrix<NI, NI, T>   Di = -(Ci * Matrix<NY, NI, T>(model.D * Ki));
+    Matrix<NXF + NI, NI, T>   rhs{};
+    rhs.template block<NI, NI>(NXF, 0) = Matrix<NI, NI, T>::identity();
+    const auto z = mat::solve(target_system(Ac, Bi, Cc, Di), rhs);
+    if (!z) {
+        return damp::nullopt;
+    }
+    const Matrix<NXF, NI, T> x = z.value().template block<NXF, NI>(0, 0);
+    const Matrix<NI, NI, T>  xi = z.value().template block<NI, NI>(NXF, 0);
+    Matrix<NXF + NU, NI, T>  out{};
+    out.template block<NXF, NI>(0, 0) = x;
+    out.template block<NU, NI>(NXF, 0) = -((Kx * x) + (Ki * xi));
+    return out;
+}
+
+/**
+ * @brief @p target with the share 1 − @p weight of the integrated references' feedforward left to the
+ *        integrators (IntegralAction::reference_weight), @p integrated the entry of y_ref
+ *        each integrator reads: folded into target_y_ref, so the tick runs no product for it
+ *
+ * With every tracked output integrated the feedforward is the weight times the whole one. With some of
+ * them, the integrators can supply only what their own gain Kᵢ drives, one direction of u per
+ * integrator. So what is taken off is that share of the steady state they reach alone
+ * (integrators_steady_state: the gain @p K on @p model, the integrated outputs @p Ci). The integrators
+ * supply it exactly, and every output settles where it does at weight 1.
+ *
+ * @return Refused with DesignStatus::invalid_parameter for a weight that is not finite, and with
+ *         singular for a loop the integrators bring to no steady state
+ */
+template<size_t NXF, size_t NU, size_t ND, size_t NZ, typename T, size_t NY, size_t NW, size_t NV, size_t NK, size_t NI>
+[[nodiscard]] constexpr SteadyStateTargetResult<NXF, NU, ND, NZ, T> integrators_share(
+    SteadyStateTargetResult<NXF, NU, ND, NZ, T> target,
+    const damp::array<size_t, NI>&              integrated,
+    T                                           weight,
+    const StateSpace<NXF, NU, NY, T, NW, NV>&   model,
+    const Matrix<NU, NK, T>&                    K,
+    const Matrix<NI, NY, T>&                    Ci
+) {
+    using Result = SteadyStateTargetResult<NXF, NU, ND, NZ, T>;
+    if (!target.success) {
+        return target;
+    }
+    if (!damp::isfinite(weight)) {
+        return refused<Result>(DesignStatus::invalid_parameter);
+    }
+    if constexpr (NI == NZ) {
+        target.target_y_ref = target.target_y_ref * weight;
+    } else if (weight != T{1}) {
+        const auto alone = integrators_steady_state(model, K, Ci);
+        if (!alone) {
+            return refused<Result>(DesignStatus::singular);
+        }
+        for (size_t i = 0; i < NI; ++i) {
+            for (size_t k = 0; k < NXF + NU; ++k) {
+                target.target_y_ref(k, integrated[i]) -= (T{1} - weight) * (*alone)(k, i);
+            }
+        }
+    }
+    return target;
 }
 
 /**
@@ -271,18 +356,19 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  *        (@p D plant) or sampled at @p Ts, with the delay states of @p delay, and the filter's d̂
  *        within @p disturbance_limits (a DisturbanceLimits; Unset for none), about the operating
  *        point @p point (point_of's: an OperatingPoint, or NoPoint). Absent stands for a
- *        disturbance model and a track left out. The result's type is worked out first and filled once.
+ *        disturbance model and a track left out, and @p share says which tracked outputs the
+ *        integrators and d̂ act on (offset_free_share). The result's type is worked out first and filled once.
  *
  * The point does not move the gain, the filter or the target's maps, which are the deviation
  * model's: the result carries it, the filter's on its own model (with_operating_point), the
  * target's offset that makes it absolute (target_at_point, as design::detail::steady_state_target's), and
- * r's map of y there (reference_map: the held outputs, or the integrated ones on a measured state).
+ * y_ref's map of y there (reference_map: the held outputs, or the integrated ones on a measured state).
  * @return The result; status the first failure: the gain's, the limits', the filter's, the target's,
  *         then invalid_parameter for a point with an entry that is not finite
  */
 template<
     Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, typename Filter, typename OffsetFree, typename Track, size_t NM,
-    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point>
+    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share>
 [[nodiscard]] constexpr auto designed(
     const StateSpace<NX, NU, NY, T, NW, NV>&          sys,
     T                                                 Ts,
@@ -297,10 +383,11 @@ template<
     const LawGain&                                    gain,
     const Fade&                                       handover,
     const DisturbanceBox&                             disturbance_limits,
-    const Point&                                      point
+    const Point&                                      point,
+    const Share&                                      share
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;
-    constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // r is the target's
+    constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // y_ref is the target's
     constexpr bool kTarget = kHeld || (NM > 0);                                                   // a measured d moves every law's target
     const auto     spec = target_spec_of(offset_free, track);
     const auto     m = sampled_model(sys, Ts, D, delay);               // the law's, the filter's and the target's model, sampled once
@@ -334,17 +421,28 @@ template<
     }
     const auto held = [&] {
         if constexpr (NZ > 0) {
-            return held_selector<NY, T>(spec); // the outputs r holds, as a map of y
+            return held_selector<NY, T>(spec); // the outputs y_ref holds, as a map of y
         } else {
             return Matrix<0, NY, T>{};
         }
     }();
+    status = (status == DesignStatus::ok) ? share.status : status;
+    if constexpr (Result::kSelected) {
+        out.integrated_entries = share.integrated;
+    }
     if constexpr (kTarget) {
         const auto target = [&] {
-            if constexpr (NM == 0) {
-                return target_design<D>(sys, Ts, spec, delay, Matrix<NX + delay_states<Delay, NU, NY>, 0, T>{}, &m);
+            const auto whole = [&] {
+                if constexpr (NM == 0) {
+                    return target_design<D>(sys, Ts, spec, delay, Matrix<NX + delay_states<Delay, NU, NY>, 0, T>{}, &m, share.corrected);
+                } else {
+                    return measured_target<D>(sys, Ts, spec, Bm, delay, m, share.corrected);
+                }
+            }();
+            if constexpr (NI > 0) {
+                return out.success ? integrators_share(whole, share.integrated, integ.reference_weight, m.law, out.K, integ.Ci) : whole;
             } else {
-                return measured_target<D>(sys, Ts, spec, integ.Ci, Bm, delay, m);
+                return whole;
             }
         }();
         if constexpr (has_point<Point>) {
@@ -358,10 +456,8 @@ template<
     }
     if constexpr (has_point<Point>) {
         out.operating_point = point;
-        if constexpr (Result::kPointReference && NI > 0) {
-            out.reference_map = integ.Ci; // integrators on the measured state: r − y, y the model's there
-        } else if constexpr (Result::kPointReference) {
-            out.reference_map = held; // the target's held outputs
+        if constexpr (Result::kPointReference) {
+            out.reference_map = held; // the target's held outputs, which the integrators integrate, all or some (integrated_entries)
         }
         status = (status == DesignStatus::ok && !point_finite(point)) ? DesignStatus::invalid_parameter : status;
     } else {

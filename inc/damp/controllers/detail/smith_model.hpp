@@ -25,7 +25,7 @@ namespace detail {
 
 /**
  * @brief A SmithPredictor's model: its pole, its gains and the delay's whole samples, the members
- *        a SmithPredictor holds or the constants of a `constexpr` design's Law<kRes, T> (ConstantSmithGains)
+ *        a SmithPredictor holds or the constants of a `constexpr` design's Law<kRes, T>
  *
  * @tparam Checked A `constexpr` design's, checked where its Law is declared
  * @tparam Stale   Whether it holds the gain on the command before the switch: the runtime does; a
@@ -34,7 +34,6 @@ namespace detail {
  */
 template<typename T, bool Checked = false, bool Stale = true>
 struct SmithGainSet {
-    static constexpr bool constant = false;  ///< Members of the runtime
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
     static constexpr bool stale = Stale;     ///< The gain on u_{k−d−1} is held
 
@@ -63,35 +62,6 @@ template<size_t N, bool Checked = false, bool Stale = true, typename T>
     }
     return set;
 }
-
-/**
- * @brief A `constexpr` Smith predictor design's model as constants of the type: what a
- *        SmithPredictor reads in place of its model members, in the runtime's scalar
- *
- * Each member is static, so Law<kRes, T> stores none of them: the pole, the gains and the delay's
- * whole samples sit in flash and fold into the tick, which reads the ring at a constant offset.
- *
- * @tparam Res design::smith_predictor's result, `constexpr`
- * @tparam T   The runtime's scalar
- * @tparam N   The runtime's delay states
- */
-template<const auto& Res, typename T, size_t N>
-struct ConstantSmithGains {
-    static constexpr bool constant = true;                ///< The model is the type's
-    static constexpr bool checked = true;                 ///< Checked where the Law is declared: valid() is true
-    static constexpr auto design = Res.template as<T>();  ///< The design, in the runtime's scalar
-    static constexpr bool stale = design.b_stale != T{0}; ///< The delay is not a whole number of samples: the gain on u_{k−d−1} is a term
-
-    static constexpr auto opt = smith_gain_set<N, true, stale>(design.a, design.b, design.b_fresh, design.b_stale, design.delay_samples); ///< The model, if it runs in N delay states
-    static constexpr bool ok = opt.has_value();                                                                                           ///< The model runs
-    static constexpr auto set = ok ? *opt : SmithGainSet<T, true, stale>{};                                                               ///< The model
-
-    static constexpr T      a = set.a;                         ///< e^{−T_s/τ}
-    static constexpr T      b = set.b;                         ///< The delay-free model's gain on u_k
-    static constexpr T      b_fresh = set.b_fresh;             ///< The delayed model's gain on u_{k−d}
-    static constexpr auto   b_stale = set.b_stale;             ///< Its gain on u_{k−d−1} (empty for a delay of whole samples)
-    static constexpr size_t delay_samples = set.delay_samples; ///< d, the delay's whole periods
-};
 
 } // namespace detail
 

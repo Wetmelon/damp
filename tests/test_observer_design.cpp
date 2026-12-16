@@ -16,6 +16,7 @@
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
@@ -162,7 +163,7 @@ TEST_SUITE("design::observer: the placed filter") {
 
         //! Without options: the placement on the ZOH model (place_filter_gain), its poles mapped to z.
         const auto plain = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0});
-        const auto bare = design::detail::place_filter_gain(kCartD.A, kCartD.C, design::detail::poles_s_to_z(damp::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs));
+        const auto bare = design::detail::place_filter_gain(kCartD.A, kCartD.C, design::detail::PlacedPoles<2, double>{.poles = design::detail::poles_s_to_z(damp::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs)});
         REQUIRE(plain.success);
         REQUIRE(bare.success);
         CHECK((plain.M - bare.M).norm() <= 1e-12 * bare.M.norm());
@@ -173,7 +174,7 @@ TEST_SUITE("design::observer: the placed filter") {
 
         //! A discrete plant: z-plane poles, the same placement on it.
         const auto discrete = design::observer(kCartD, design::ObserverPoles{0.6, 0.65});
-        const auto discrete_bare = design::detail::place_filter_gain(kCartD.A, kCartD.C, damp::array<Cplx, 2>{Cplx{0.6, 0.0}, Cplx{0.65, 0.0}});
+        const auto discrete_bare = design::detail::place_filter_gain(kCartD.A, kCartD.C, design::detail::PlacedPoles<2, double>{.poles = {Cplx{0.6, 0.0}, Cplx{0.65, 0.0}}});
         REQUIRE(discrete.success);
         CHECK((discrete.M - discrete_bare.M).norm() <= 1e-12 * discrete_bare.M.norm());
         CHECK(discrete.sys.Ts == kTs);
@@ -196,7 +197,7 @@ TEST_SUITE("design::observer: the placed filter") {
         REQUIRE(biased.success);
         CHECK(has_spectrum(error_dynamics(biased), {Cplx{0.6, 0.0}, Cplx{0.65, 0.0}, Cplx{0.7, 0.0}}, 1e-8)); // M reaches 475 on modes near z = 1: the placement's rounding
 
-        //! Two readings, KNV: the multi-output placement.
+        //! Two readings: the multi-output placement.
         const auto two = design::observer(kTwoInput, kTs, design::ObserverPoles{-20.0, -25.0, -30.0});
         REQUIRE(two.success);
         CHECK(has_spectrum(error_dynamics(two), to_z(std::array<Cplx, 3>{Cplx{-20.0, 0.0}, Cplx{-25.0, 0.0}, Cplx{-30.0, 0.0}}, kTs), 1e-12));
@@ -514,8 +515,8 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         const auto target_poles = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{}, design::ObserverPoles{-30.0, -35.0});
         const auto target_alone = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{});
         CHECK(target.success);
-        CHECK((target.target_r - target_alone.target_r).norm() <= 1e-12 * target_alone.target_r.norm());
-        CHECK((target_poles.target_r - target_alone.target_r).norm() <= 1e-12 * target_alone.target_r.norm());
+        CHECK((target.target_y_ref - target_alone.target_y_ref).norm() <= 1e-12 * target_alone.target_y_ref.norm());
+        CHECK((target_poles.target_y_ref - target_alone.target_y_ref).norm() <= 1e-12 * target_alone.target_y_ref.norm());
 
         //! An unstable gain refuses the law, as a refused filter does.
         CHECK(design::state_feedback(kCart, kTs, kWeights, design::ObserverGain{.M = Matrix<2, 1>{}}).status == design::DesignStatus::not_stabilizable);

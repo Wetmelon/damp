@@ -1,0 +1,450 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+// IWYU pragma: private
+
+/**
+ * @file composite.hpp
+ * @brief What every composite law shares: a design result made of parts' results, the runtime that
+ *        holds each part on its own store, and its registration as a Law (detail::composite_family)
+ *
+ * A composite is a family whose one set of scalars is the operator's own checked data (a weight, a
+ * clamp's box; NoOperatorData for none) and whose held laws are its parts, so it deploys through
+ * law_family.hpp as every family does, and a composite is a part as any law is. An operator writes:
+ *
+ * - its result, an aggregate of the parts' results and its data, with `parts`, their number,
+ *   `part<I>()`, a reference to the I-th, `success`, `status` and `as<U>()` (composite_result).
+ *   Its design call ends in set_composite_status(result, own), own its own check's status.
+ * - its data's set, `Set<T, Checked>`, with `checked`, and `of(result)`, an optional of the set from a result of
+ *   any scalar, empty where a value leaves its domain in T.
+ * - its runtime, `class Op : public CompositeCore<T, Store, N>`, with the tick, `track`,
+ *   `back_calculate` and accessors named for its parts, each `decltype(auto)` on part<I>(). The
+ *   core has the rest. A deduction guide names dense_composite_store_t, for `Op law{res}`.
+ * - its law_family, derived from composite_family: `runtime`, on composite_store_t, and `gain_set`
+ *   where it has data.
+ */
+
+#include "damp/backend.hpp"
+#include "damp/concepts.hpp"
+#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/law_family.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
+#include "damp/design/status.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief A composite's design: its parts' results by index, their number, and its own status. */
+template<typename R>
+concept composite_result = requires(const R& res) {
+    R::parts;
+    res.template part<0>();
+    res.success;
+    res.status;
+};
+
+/** @brief The type of the @p I-th part's design in the composite result @p R. */
+template<typename R, size_t I>
+using part_design_t = damp::remove_cvref_t<decltype(damp::declval<const R&>().template part<I>())>;
+
+/** @brief A part the design leaves out: its result and its runtime at once, empty, so it takes no RAM and no code. */
+struct NoPart {
+    static constexpr bool                 success = true;                    ///< There is nothing to fail
+    static constexpr design::DesignStatus status = design::DesignStatus::ok; ///< Ok
+
+    /** @brief Itself: it holds no scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr NoPart as() const {
+        return {};
+    }
+};
+
+/** @brief A part left out runs as itself, on every spelling. */
+template<>
+struct law_family<NoPart> {
+    template<const auto& Res, typename T>
+    using dense = NoPart; ///< Nothing
+    template<const auto& Res, typename T>
+    using tunable = NoPart; ///< Nothing
+    template<const auto& Res, typename T>
+    using constant = NoPart; ///< Nothing
+};
+
+/**
+ * @brief Set the status of the composite @p result: its first part's failure, in the order of its
+ *        parts, or else @p own, the operator's own check's
+ */
+template<composite_result R>
+constexpr R& set_composite_status(R& result, design::DesignStatus own) {
+    design::DesignStatus status = design::DesignStatus::ok;
+    [&]<size_t... I>(damp::index_sequence<I...> /*parts*/) {
+        ((status = (status == design::DesignStatus::ok && !result.template part<I>().success) ? result.template part<I>().status : status), ...);
+    }(damp::make_index_sequence<R::parts>{});
+    return set_status(result, status == design::DesignStatus::ok ? own : status);
+}
+
+/** @brief The set of an operator with no data of its own. */
+template<typename T, bool Checked = false>
+struct NoOperatorData {
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared
+
+    /** @brief Nothing to take from @p result. */
+    template<typename R>
+    [[nodiscard]] static constexpr damp::optional<NoOperatorData> of(const R& /*result*/) {
+        return NoOperatorData{};
+    }
+};
+
+/** @brief The @p I-th type of a pack. */
+template<size_t I, typename First, typename... Rest>
+struct nth_type {
+    using type = nth_type<I - 1, Rest...>::type; ///< The type
+};
+
+/** @brief The first. */
+template<typename First, typename... Rest>
+struct nth_type<0, First, Rest...> {
+    using type = First; ///< The type
+};
+
+/** @brief A composite's ::Dense store: the operator's data @p Set as a member, and each part on its own family's ::Dense, @p Parts. */
+template<typename Set, typename... Parts>
+struct DenseParts : MemberGainSet<Set> {
+    template<size_t I, typename Member>
+    using sub = nth_type<I, Parts...>::type; ///< The I-th part's runtime
+};
+
+/** @brief The @p I-th part's ::Dense runtime in the composite design @p Res: of the part itself, or of its type where @p Res is made at start-up. */
+template<const auto& Res, size_t I, typename T>
+struct dense_part {
+    using type = law_dense<design_type<part_design_t<design_t<Res>, I>>, T>::type; ///< The runtime
+};
+
+/** @brief Of a `constexpr` composite: the part, whose values may size its runtime (a repetitive law's buffer). */
+template<const auto& Res, size_t I, typename T>
+    requires constant_design<Res>
+struct dense_part<Res, I, T> {
+    using type = law_dense<law_part<Res, I>, T>::type; ///< The runtime
+};
+
+/** @brief A composite runtime's store on the gain store @p Gains: itself, a `constexpr` design's. */
+template<const auto& Res, typename T, typename Gains, typename Set, typename Index = damp::make_index_sequence<design_t<Res>::parts>>
+struct composite_store {
+    using type = Gains; ///< The store
+};
+
+/** @brief On no gain store, ::Dense: DenseParts. */
+template<const auto& Res, typename T, typename Set, size_t... I>
+struct composite_store<Res, T, void, Set, damp::index_sequence<I...>> {
+    using type = DenseParts<Set, typename dense_part<Res, I, T>::type...>; ///< The store
+};
+
+/** @brief The store a composite's runtime takes for the design @p Res on @p Gains, its data's set on ::Dense @p Set. */
+template<const auto& Res, typename T, typename Gains, typename Set = NoOperatorData<T>>
+using composite_store_t = composite_store<Res, T, Gains, Set>::type;
+
+/** @brief The ::Dense store of any composite result of type @p R: what its runtime's deduction guide names. */
+template<typename R, typename T, typename Set = NoOperatorData<T>>
+using dense_composite_store_t = composite_store_t<design_type<R>, T, void, Set>;
+
+/** @brief The base of a composite's law_family: its parts, and no data of the operator's unless the family's own gain_set gives it. */
+struct composite_family : gain_set_family {
+    /** @brief The @p I-th part's design. */
+    template<size_t I, composite_result R>
+        requires(I < R::parts)
+    [[nodiscard]] static constexpr auto part(const R& res) {
+        return res.template part<I>();
+    }
+    /** @brief The operator's set: none. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        return NoOperatorData<T, true>::of(Res);
+    }
+};
+
+/** @brief A part whose set_gains takes a redesign of type @p D whole (an LQ law, an observer, a filter, a composite), or that has none to take. */
+template<typename P, typename D>
+concept takes_design = damp::is_same_v<P, NoPart> || requires(P& law, const D& design) { law.set_gains(design); };
+
+/**
+ * @brief A part whose set_gains takes the gains of a redesign of type @p D, its coefficients formed
+ *        at the period it runs at: it reports that period, to compare with the redesign's, where
+ *        the design has one
+ */
+template<typename P, typename D, typename T>
+concept takes_design_gains = requires(P& law, const D& design) { law.set_gains(design.template as<T>().gains); } && (!requires(const D& design) { design.Ts; } || requires(const P& law) { law.sample_time(); });
+
+/** @brief A part a redesign of type @p D retunes. */
+template<typename P, typename D, typename T>
+concept retuned_by = takes_design<P, D> || takes_design_gains<P, D, T>;
+
+/** @brief Install the gains of @p design in the part @p law as its family does: false, nothing changed, for a design that failed, one the law refuses, or one at another period than a law that keeps its own. */
+template<typename T, typename P, typename D>
+    requires retuned_by<P, D, T>
+[[nodiscard]] constexpr bool retune_part(P& law, const D& design) {
+    if (!design.success) {
+        return false;
+    }
+    if constexpr (damp::is_same_v<P, NoPart>) {
+        return true;
+    } else if constexpr (takes_design<P, D>) {
+        return law.set_gains(design);
+    } else {
+        const auto redesign = design.template as<T>();
+        if constexpr (requires { redesign.Ts; }) {
+            if (redesign.Ts != law.sample_time()) {
+                return false;
+            }
+        }
+        return law.set_gains(redesign.gains);
+    }
+}
+
+/**
+ * @brief Whether the runtime @p P holds nothing: NoPart, or a law without memory on a `constexpr`
+ *        design's constants (a static gain)
+ */
+template<typename P>
+inline constexpr bool holds_nothing = damp::is_empty_v<P>;
+
+/** @brief One part of a composite, a base of its core told apart by the composite's @p Store and its index @p I, so parts of one type, at any level, are different bases. */
+template<typename Store, size_t I, typename P>
+struct PartSlot {
+    P part{}; ///< The part
+
+    constexpr PartSlot() = default;
+    /** @brief The part from its design: in the design's scalar where @p P takes it, else in @p T. */
+    template<typename T, typename D>
+    constexpr PartSlot(T /*scalar*/, const D& design) : part{design_for<P, T>(design)} {}
+
+    /** @brief The part. */
+    [[nodiscard]] constexpr P& get() { return part; }
+    /** @brief The part. */
+    [[nodiscard]] constexpr const P& get() const { return part; }
+};
+
+/**
+ * @brief A part that holds nothing: not stored, and made where it is used
+ *
+ * `[[no_unique_address]]` alone would not do: two subobjects of one type need two addresses, and
+ * the empty members the laws share (Validity<true>, an Off) would move an empty part past the
+ * others and cost a word.
+ */
+template<typename Store, size_t I, typename P>
+    requires holds_nothing<P>
+struct PartSlot<Store, I, P> {
+    constexpr PartSlot() = default;
+    /** @brief Its design is in its type. */
+    template<typename T, typename D>
+    constexpr PartSlot(T /*scalar*/, const D& /*design*/) {}
+
+    /** @brief The part. */
+    [[nodiscard]] constexpr P get() const { return P{}; }
+};
+
+/**
+ * @brief What every composite's runtime has beside its tick: its parts, each on its own store, the
+ *        operator's data and the contract that does not depend on the operator
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | `part<I>()` | the I-th part, which keeps its own family's accessors and retuning rules |
+ * | `valid()` | the composite's design ran and every part runs |
+ * | `reset()` | every part's; an operator with memory resets it too |
+ * | `limits()`, `set_limits(lim)` | the output part's, with its move limit, its period and last_command() |
+ * | `set_gains(res)` | a redesign of every part and the operator's data, all or nothing |
+ *
+ * An operator with a clamp of its own (a sum, a filter on the command) has no output part, @p Output
+ * = N, and gives limits(), set_limits() and last_command() itself. A tick commands 0 on a composite that is
+ * not valid().
+ *
+ * @tparam T      Scalar type
+ * @tparam Store  The composite's store: composite_store_t
+ * @tparam N      The number of parts
+ * @tparam Output The part whose command is the composite's: the last, or N for none
+ */
+template<typename T, typename Store, size_t N, size_t Output = N - 1, typename Index = damp::make_index_sequence<N>>
+class CompositeCore;
+
+/** @brief The core over its parts' indices. */
+template<typename T, typename Store, size_t N, size_t Output, size_t... I>
+class CompositeCore<T, Store, N, Output, damp::index_sequence<I...>> : PartSlot<Store, I, typename Store::template sub<I, void>>... {
+    template<size_t J>
+    using Part = Store::template sub<J, void>; ///< The J-th part's runtime
+
+    static constexpr bool kHeld = !Store::constant; ///< The operator's data are members, and the parts retune
+    static constexpr bool kOutput = Output < N;     ///< One part's command is the composite's
+
+    /** @brief The output part's type; the first's where there is none, which no member then names. */
+    using OutputPart = Part<(kOutput ? Output : 0)>;
+
+public:
+    constexpr CompositeCore() = default;
+
+    /**
+     * @brief From a composite's design, in any scalar: each part from its own, and the operator's data
+     *
+     * A failed design does not compile under constant evaluation; at run time the composite is left
+     * not valid().
+     */
+    template<composite_result R>
+        requires(R::parts == N)
+    constexpr explicit CompositeCore(const R& result)
+        : PartSlot<Store, I, Part<I>>(T{0}, result.template part<I>())..., valid_(result.success) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+        }
+        if constexpr (kHeld) {
+            if (result.success && !install(result)) {
+                valid_ = false;
+                if (damp::is_constant_evaluated()) {
+                    detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // the operator's data leave their domain in T
+                }
+            }
+        }
+    }
+
+    /** @brief The @p J-th part: a reference, or by value one that holds nothing (an accessor returns decltype(auto)). */
+    template<size_t J>
+    [[nodiscard]] constexpr decltype(auto) part() {
+        return static_cast<PartSlot<Store, J, Part<J>>&>(*this).get();
+    }
+    /** @brief The @p J-th part, read only. */
+    template<size_t J>
+    [[nodiscard]] constexpr decltype(auto) part() const {
+        return static_cast<const PartSlot<Store, J, Part<J>>&>(*this).get();
+    }
+
+    /** @brief Whether the composite's design succeeded and every part runs, one without a valid() counted as running; false when default-constructed (no design). */
+    [[nodiscard]] constexpr bool valid() const { return valid_ && (detail::runs(part<I>()) && ...); }
+
+    /** @brief Reset every part. */
+    constexpr void reset() {
+        const auto reset_one = [](auto&& law) {
+            if constexpr (requires { law.reset(); }) {
+                law.reset();
+            }
+        };
+        (reset_one(part<I>()), ...);
+    }
+
+    /**
+     * @brief Install a redesign of the composite: every part's gains as its family's set_gains takes
+     *        them, and the operator's data, or nothing
+     *
+     * A part whose set_gains takes its whole design (an LQ law, an observer, a filter, a composite)
+     * gets it; any other gets its gains, at the period it runs at. The limits (set_limits) and the
+     * memory stay, as on each part's set_gains.
+     *
+     * Refused (false, nothing changed) for a failed design, one that a part refuses (on a
+     * `constexpr` design's ::Tunable, one that needs a term or a nonzero its design left out), or
+     * one at another period for a part that keeps its own. Every part is set on a copy first, which
+     * replaces this one's once all of them took, so the call needs the parts' size in stack. Absent on a
+     * `constexpr` design's Law, and where a part has no set_gains (a repetitive or a Smith
+     * predictor's: retune through the part).
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<composite_result R>
+        requires(kHeld && R::parts == N && (retuned_by<Part<I>, part_design_t<R, I>, T> && ...))
+    [[nodiscard]] constexpr bool set_gains(const R& result) {
+        if (!result.success) {
+            return false;
+        }
+        CompositeCore redesigned{*this};
+        if (!(redesigned.template retune<I>(result) && ...) || !redesigned.install(result)) {
+            return false;
+        }
+        redesigned.valid_ = true;
+        *this = redesigned;
+        return true;
+    }
+
+    /** @brief The output part's limits: the composite's command is its. */
+    [[nodiscard]] constexpr auto limits() const
+        requires(kOutput && ReadsLimits<OutputPart>)
+    {
+        return part<Output>().limits();
+    }
+
+    /**
+     * @brief Set the output part's limits at run time; refused (false, nothing changed) as it refuses them.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename Limits>
+        requires(kOutput && requires(OutputPart& law, const Limits& lim) { law.set_limits(lim); })
+    [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
+        return part<Output>().set_limits(lim);
+    }
+
+    /** @brief The output part's last command, or the input its last track() recorded. */
+    [[nodiscard]] constexpr auto last_command() const
+        requires(kOutput && requires(const OutputPart& law) { law.last_command(); })
+    {
+        return part<Output>().last_command();
+    }
+
+    /** @brief [s] The output part's sample period: what its move limit, a rate, moves over. */
+    [[nodiscard]] constexpr T sample_time() const
+        requires(kOutput && requires(const OutputPart& law) { law.sample_time(); })
+    {
+        return part<Output>().sample_time();
+    }
+
+    /** @brief The output part's limits on one tick's move, formed where the limit was set. */
+    [[nodiscard]] constexpr auto actuator_move() const
+        requires(kOutput && requires(const OutputPart& law) { law.actuator_move(); })
+    {
+        return part<Output>().actuator_move();
+    }
+
+    /** @brief Whether the composite holds a limit on its command: its output part's, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (detail::holds_actuator_limit_v). */
+    static constexpr bool holds_actuator_limit = !kOutput || detail::holds_actuator_limit_v<OutputPart>;
+
+    /** @brief Whether the composite holds a limit on its command's move: its output part's, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (detail::holds_move_limit_v). */
+    static constexpr bool holds_move_limit = !kOutput || detail::holds_move_limit_v<OutputPart>;
+
+protected:
+    /** @brief The operator's data: members, or constants of a `constexpr` design's Law. */
+    [[nodiscard]] constexpr const typename Store::Set& data() const { return *k_.operator->(); }
+
+private:
+    /** @brief retune_part of the @p J-th part from @p result's. */
+    template<size_t J, typename R>
+    [[nodiscard]] constexpr bool retune(const R& result) {
+        auto&& law = part<J>();
+        return detail::retune_part<T>(law, result.template part<J>());
+    }
+
+    /** @brief Store the operator's data from @p result: false, nothing changed, where they leave their domain in T. */
+    template<typename R>
+    [[nodiscard]] constexpr bool install(const R& result) {
+        const auto set = Store::Set::of(result);
+        if (!set) {
+            return false;
+        }
+        k_.set = *set;
+        return true;
+    }
+
+    /** @brief The flag of a `constexpr` design, always true: Validity<true> as a type of this core's own, as a part's beside it would cost a word (PartSlot). */
+    struct Checked {
+        constexpr explicit Checked(bool /*runs*/) {}
+        constexpr Checked& operator=(bool /*runs*/) { return *this; }
+        constexpr          operator bool() const { return true; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
+    };
+    using Valid = damp::conditional_t<Store::Set::checked, Checked, Validity<false>>; ///< The flag's type
+
+    [[no_unique_address]] Store k_{};          ///< The operator's data
+    [[no_unique_address]] Valid valid_{false}; ///< The composite's design succeeded; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+};
+
+} // namespace detail
+
+namespace design::detail {
+using ::damp::detail::set_composite_status;
+} // namespace design::detail
+
+} // namespace damp

@@ -1,0 +1,68 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// One measurement update of each runtime that corrects an estimate with an innovation formed from it
+// (the users detail::EstimateFence lists), for tools/fence_check.py: the generated code of each has to
+// hold the fence (#174, #333). No loop on today's compilers diverges without it, so this, and no
+// test, fails when a change drops it. A new runtime that fences its estimate adds its tick here.
+
+#include "damp/encoder/tracker.hpp"
+#include "damp/estimation/ekf.hpp"
+#include "damp/estimation/eskf.hpp"
+#include "damp/estimation/eso.hpp"
+#include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/ins_eskf.hpp"
+#include "damp/estimation/kalman.hpp"
+#include "damp/estimation/mhe.hpp"
+#include "damp/estimation/rls.hpp"
+#include "damp/estimation/sensor_fusion.hpp"
+#include "damp/estimation/ukf.hpp"
+#include "damp/filters/differentiator.hpp"
+#include "damp/filters/pll.hpp"
+#include "damp/filters/sogi.hpp"
+
+using namespace damp;
+
+namespace {
+
+struct Pendulum {
+    constexpr ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const { return {x[1], (-9.81f * x[0]) + u[0]}; }
+};
+
+struct Angle {
+    constexpr ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
+};
+
+constexpr StateSpace kTank{.A = Matrix{{0.9}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}, .Ts = 0.1};
+constexpr auto       kMhe = design::mhe<4>(
+    kTank, design::KalmanNoise{.Q = Matrix{{1e-3}}, .R = Matrix{{2.5e-3}}}, design::RecursiveArrival{}
+);
+
+} // namespace
+
+extern "C" {
+
+void tick__observer(FixedGainObserver<4, 1, 1, float>& f, const ColVec<1, float>& y) { f.update(y); }
+void tick__kalman(KalmanFilter<4, 1, 1, float>& f, const ColVec<1, float>& y) { f.update(y); }
+void tick__ekf(ExtendedKalmanFilter<Pendulum, float>& f, const ColVec<1, float>& y, const Matrix<1, 1, float>& R) { f.update(Angle{}, y, R); }
+void tick__ukf(UnscentedKalmanFilter<Pendulum, float>& f, const ColVec<1, float>& y, const Matrix<1, 1, float>& R) { f.update(Angle{}, y, R); }
+void tick__eso(ESO<2, float>& f, const ColVec<1, float>& y) { f.update(y); }
+void tick__mhe(Law<kMhe, float>& f, const ColVec<1, float>& y) { f.update(y); }
+void tick__eskf(ErrorStateKalmanFilter<6, float>& f, const ColVec<1, float>& nu, const Matrix<1, 6, float>& H, const Matrix<1, 1, float>& R) { f.update_innovation(nu, H, R); }
+void tick__eskf_orientation(ESKFOrientationFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt) { f.step(a, w, m, dt); }
+void tick__ins_position(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R, const Vec3<float>& lever) { ins_update_position(f, x, p, R, lever); }
+void tick__ins_velocity(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& v, const Matrix<3, 3, float>& R) { ins_update_velocity(f, x, v, R); }
+void tick__complementary(ComplementaryFilter<float, Quaternion<float>>& f, const Vec3<float>& a, const Vec3<float>& w, float dt) { f.step(a, w, dt); }
+void tick__madgwick(MadgwickFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt) { f.step(a, w, m, dt); }
+void tick__mahony(MahonyFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt) { f.step(a, w, m, dt); }
+void tick__pll_single(SinglePhasePLL<float>& f, float v) { f.step(v); }
+void tick__pll_three(ThreePhasePLL<float>& f, const ColVec<3, float>& v) { f.step(v); }
+void tick__pll_dsogi(DSOGIPLL<float>& f, const AlphaBeta<float>& v) { f.step(v); }
+void tick__sogi_fll(SOGIFLL<float>& f, float v) { f.step(v); }
+void tick__encoder(EncoderTracker<float>& f, const SplitReal<float>& y, float dt) { f.update(y, dt); }
+void tick__differentiator(RobustExactDifferentiator<float>& f, float v) { f.step(v); }
+void tick__rls(RLS<2, float>& f, const ColVec<2, float>& phi, float y) { f.update(phi, y); }
+
+} // extern "C"

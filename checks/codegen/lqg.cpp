@@ -23,7 +23,7 @@ constexpr auto kLqg = state_feedback(
 
 } // namespace
 
-extern "C" float tick__lqg(const float* r, const float* x_ref, const float* u_ref, const float* y) {
+extern "C" float tick__lqg(const float* y_ref, const float* x_ref, const float* u_ref, const float* y) {
     static constinit damp::Law<kLqg, float> law;
-    return law.step(*r, codegen::read4(x_ref), *u_ref, codegen::read4(y));
+    return law.step(*y_ref, codegen::read4(x_ref), *u_ref, codegen::read4(y));
 }

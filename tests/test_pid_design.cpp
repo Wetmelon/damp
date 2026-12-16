@@ -453,10 +453,10 @@ TEST_SUITE("PID Design - LoopShape") {
         CHECK(from_tf.gains.Kd == doctest::Approx(from_ss.gains.Kd).epsilon(1e-12));
     }
 
-    TEST_CASE("PIDGains to_tf_ff equals to_tf when b=c=1") {
+    TEST_CASE("PIDGains to_continuous_transfer_function_ff equals to_continuous_transfer_function when b=c=1") {
         constexpr auto r = design::PIDGains{.Kp = 2.0, .Ki = 3.0, .Kd = 0.5, .Tf = 0.1};
-        const auto     fb = r.to_tf();
-        const auto     ff = r.to_tf_ff();
+        const auto     fb = r.to_continuous_transfer_function();
+        const auto     ff = r.to_continuous_transfer_function_ff();
         for (size_t i = 0; i < 3; ++i) {
             CHECK(ff.num[i] == doctest::Approx(fb.num[i]));
             CHECK(ff.den[i] == doctest::Approx(fb.den[i]));
@@ -486,8 +486,8 @@ TEST_SUITE("PID Design - LoopShape") {
         CHECK_FALSE(matlab::pidtune(kLag3, 3.0).has_value()); // the PID needs Kp < 0 at ωc = 3: refused
     }
 
-    TEST_CASE("PIDGains::to_ss realizes Kp + Ki/s + Kd s/(1 + Tf s)") {
-        constexpr auto pi = design::PIDGains{.Kp = 2.0, .Ki = 4.0, .Kd = 0.0}.to_ss();
+    TEST_CASE("PIDGains::to_continuous_state_space realizes Kp + Ki/s + Kd s/(1 + Tf s)") {
+        constexpr auto pi = design::PIDGains{.Kp = 2.0, .Ki = 4.0, .Kd = 0.0}.to_continuous_state_space();
         static_assert(pi.has_value());
         static_assert(pi->A(0, 0) == 0.0);
         static_assert(pi->B(0, 0) == 1.0);
@@ -500,10 +500,10 @@ TEST_SUITE("PID Design - LoopShape") {
                                         });
         CHECK(L.A.rows() == 3);
 
-        // The filtered derivative used to be dropped: C(jω) must match to_tf at every ω.
+        // The filtered derivative used to be dropped: C(jω) must match to_continuous_transfer_function at every ω.
         design::PIDGains<double> gains{.Kp = 2.0, .Ki = 4.0, .Kd = 0.5};
         gains.Tf = 0.05;
-        const auto C = gains.to_ss();
+        const auto C = gains.to_continuous_state_space();
         REQUIRE(C.has_value());
         for (const double w : {0.1, 1.0, 10.0, 100.0}) {
             const auto ss = (*eval_frf(*C, damp::complex<double>{0.0, w}))(0, 0);
@@ -512,7 +512,7 @@ TEST_SUITE("PID Design - LoopShape") {
             CHECK(ss.imag() == doctest::Approx(tf.imag()).epsilon(1e-12));
         }
         // An unfiltered derivative is not proper.
-        CHECK_FALSE(design::PIDGains{.Kp = 2.0, .Ki = 4.0, .Kd = 0.5}.to_ss().has_value());
+        CHECK_FALSE(design::PIDGains{.Kp = 2.0, .Ki = 4.0, .Kd = 0.5}.to_continuous_state_space().has_value());
     }
 }
 
@@ -1061,9 +1061,9 @@ TEST_SUITE("PID Design - Gains you have") {
         CHECK(controller.i_term() == doctest::Approx(static_cast<float>(6.0 * Ts)).epsilon(1e-4));
     }
 
-    TEST_CASE("PIDGains::to_tf yields Kp + Ki/s + Kd*s/(1+Tf*s)") {
+    TEST_CASE("PIDGains::to_continuous_transfer_function yields Kp + Ki/s + Kd*s/(1+Tf*s)") {
         // Ideal PID (Tf = 0): C(s) = (Kd s^2 + Kp s + Ki)/s, highest power first.
-        constexpr auto tf = design::pid(design::Parallel{.Kp = 2.0, .Ki = 3.0, .Kd = 0.5}, kTs).gains.to_tf();
+        constexpr auto tf = design::pid(design::Parallel{.Kp = 2.0, .Ki = 3.0, .Kd = 0.5}, kTs).gains.to_continuous_transfer_function();
         CHECK(tf.num[0] == doctest::Approx(0.5)); // Kd
         CHECK(tf.num[1] == doctest::Approx(2.0)); // Kp
         CHECK(tf.num[2] == doctest::Approx(3.0)); // Ki
@@ -1072,7 +1072,7 @@ TEST_SUITE("PID Design - Gains you have") {
         CHECK(tf.den[2] == doctest::Approx(0.0));
 
         // Filtered (Tf > 0): num = {Kp*Tf + Kd, Kp + Ki*Tf, Ki}, den = {Tf, 1, 0}.
-        constexpr auto tff = design::PIDGains{.Kp = 2.0, .Ki = 3.0, .Kd = 0.5, .Tf = 0.1}.to_tf();
+        constexpr auto tff = design::PIDGains{.Kp = 2.0, .Ki = 3.0, .Kd = 0.5, .Tf = 0.1}.to_continuous_transfer_function();
         CHECK(tff.den[0] == doctest::Approx(0.1));
         CHECK(tff.num[1] == doctest::Approx(2.0 + (3.0 * 0.1)));
         CHECK(tff.num[0] == doctest::Approx((2.0 * 0.1) + 0.5));

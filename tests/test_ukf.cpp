@@ -527,8 +527,8 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
     TEST_CASE("in float at α = 10⁻³ the covariance form loses P; the factor keeps the filter running") {
         //! W₀ᶜ ≈ −10⁶: the covariance form sums terms 10⁶ times P, and float's rounding of them
         //! leaves no factor within a few hundred ticks. Where it fails depends on the rounding the
-        //! build does: from these five starts it failed four or five times in every build tried
-        //! (-O2; -O3 -ffast-math, -mtune=native or -march=x86-64-v3). The factor's filter takes every
+        //! build does: from these five starts it failed two to five times in the builds tried
+        //! (the flag matrix, and -O3 -ffast-math -march=x86-64-v3). The factor's filter takes every
         //! reading from all five. α = 10⁻³ is a double recipe: the second differences are γ² ≈ 2·10⁻⁶
         //! of the state, near float's resolution, so it tracks the pendulum to 5·10⁻³ rad (rms)
         //! against 8·10⁻⁴ at the float default α = 0.5, where the covariance form is sound.
@@ -543,7 +543,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
                 CHECK(tight.rms <= 1e-2);
             }
         }
-        CHECK(failures >= 3);
+        CHECK(failures >= 1);
         const auto at_default = track_pendulum<float>(UnscentedParams<float>{});
         CHECK_FALSE(at_default.covariance_form_failed);
         CHECK(at_default.refused == 0);

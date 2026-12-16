@@ -35,6 +35,6 @@ static void write_filtered(float /*y*/) {}
 void setup() {}
 
 void loop() {
-    write_filtered(lpf(read_sample()));
+    write_filtered(lpf.step(read_sample()));
     delay(static_cast<int>(Ts * 1000.0));
 }

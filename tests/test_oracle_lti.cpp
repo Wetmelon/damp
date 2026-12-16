@@ -3,7 +3,8 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Oracle conformance: lyap / dlyap, discretization, the SISO conversions, invariant zeros and place
+// Oracle conformance: lyap / dlyap, discretization, the SISO conversions, invariant zeros, the
+// stable inversion and place
 // (checks in oracle_checks.hpp, cases in oracle_cases.hpp).
 
 #include "oracle_cases.hpp"
@@ -36,6 +37,10 @@ TEST_SUITE("Oracle conformance") {
     TEST_CASE("transmission_zeros matches the exact SISO zeros and the MIMO zeros of the system pencil") {
         run_cases<oracle::ss2tf_cases>([]<typename C, typename T>() { check_ss2tf_tzero<C, T>(); });
         run_cases<oracle::tzero_cases>([]<typename C, typename T>() { check_tzero<C, T>(); });
+    }
+    TEST_CASE("output_inverse follows the exact stable inversion of the hard cases") {
+        run_cases<oracle::inverse_cases>([]<typename C, typename T>() { check_inverse<C, T>(); });
+        run_cases<oracle::inverse_fail_cases>([]<typename C, typename T>() { check_inverse_fails<C, T>(); });
     }
     TEST_CASE("tf2ss realizes the transfer function's Markov parameters") {
         run_cases<oracle::tf2ss_cases>([]<typename C, typename T>() { check_tf2ss<C, T>(); });

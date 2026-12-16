@@ -59,7 +59,6 @@ template<typename T>
  */
 template<typename T, bool Layer = true, SisoShape Shape = SisoShape{}>
 struct SMCGainSet {
-    static constexpr bool      constant = false;       ///< Members of the runtime, settable
     static constexpr bool      boundary_layer = Layer; ///< The boundary layer is held
     static constexpr SisoShape siso = Shape;           ///< The command's limits held, and whether the design was checked
 
@@ -97,35 +96,6 @@ template<bool Layer = true, SisoShape Shape = SisoShape{}, typename T>
 }
 
 /**
- * @brief A `constexpr` SMC design's gains as constants of the type: what an SMCController reads
- *        in place of its gain members, in the runtime's scalar
- *
- * Each member is static, so Law<kRes, T> stores none of them: they sit in flash and fold into the
- * tick. The boundary layer is held as the design gives it, none at φ = 0. A result whose gains are
- * refused has no set, which Law<kRes, T>'s static_assert reports.
- */
-template<const auto& Res, typename T>
-struct ConstantSMCGains {
-    static constexpr bool      constant = true;                                                                    ///< The gains are the type's: set_gains is absent
-    static constexpr bool      boundary_layer = Res.gains.phi != damp::remove_cvref_t<decltype(Res.gains.phi)>{0}; ///< The design has a boundary layer
-    static constexpr SisoShape siso = siso_shape_of(Res.limits);                                                   ///< The limits the design gives, checked
-    using Limits = ConstantSisoLimits<Res, T>;                                                                     ///< The limits are the type's too: set_limits is absent
-
-    static constexpr auto design = Res.template as<T>();                                                                                         ///< The design, in the runtime's scalar
-    static constexpr auto opt = smc_gain_set<boundary_layer>(design.gains.lambda, design.gains.k, design.gains.b0, design.gains.phi, design.Ts); ///< The gains at the design's T_s, if they are in their domain
-    static constexpr bool ok = opt.has_value();                                                                                                  ///< The gains are in their domain at T_s
-    static constexpr auto set = ok ? *opt : SMCGainSet<T, boundary_layer>{};                                                                     ///< The gains at the design's T_s
-
-    static constexpr T    lambda = set.lambda; ///< [1/s] Sliding-surface slope λ
-    static constexpr T    k = set.k;           ///< Switching gain
-    static constexpr T    b0 = set.b0;         ///< Input gain b₀
-    static constexpr T    Ts = set.Ts;         ///< [s] The tick's period
-    static constexpr T    relay = set.relay;   ///< k/b₀
-    static constexpr T    inv_ts = set.inv_ts; ///< 1/T_s
-    static constexpr auto layer = set.layer;   ///< φ and 1/φ (none: the hard relay)
-};
-
-/**
  * @brief An STSMCController's gains, its fixed sample period and the coefficients at it: the
  *        members an STSMCController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *
@@ -137,7 +107,6 @@ struct ConstantSMCGains {
  */
 template<typename T, bool Linear = true, bool Smoothed = true, SisoShape Shape = SisoShape{}>
 struct STSMCGainSet {
-    static constexpr bool      constant = false;    ///< Members of the runtime, settable
     static constexpr bool      linear = Linear;     ///< k_lin is held
     static constexpr bool      smoothed = Smoothed; ///< φ is held
     static constexpr SisoShape siso = Shape;        ///< The command's limits held, and whether the design was checked
@@ -177,35 +146,6 @@ template<bool Linear = true, bool Smoothed = true, SisoShape Shape = SisoShape{}
     }
     return set;
 }
-
-/**
- * @brief A `constexpr` super-twisting design's gains as constants of the type: what an
- *        STSMCController reads in place of its gain members, in the runtime's scalar, k_lin and φ
- *        held as the design gives them (none at 0)
- */
-template<const auto& Res, typename T>
-struct ConstantSTSMCGains {
-    using U = damp::remove_cvref_t<decltype(Res.gains.phi)>; ///< The design's scalar
-
-    static constexpr bool      constant = true;                  ///< The gains are the type's: set_gains is absent
-    static constexpr bool      linear = Res.gains.k_lin != U{0}; ///< The design runs the generalized algorithm
-    static constexpr bool      smoothed = Res.gains.phi != U{0}; ///< The design smooths the sign
-    static constexpr SisoShape siso = siso_shape_of(Res.limits); ///< The limits the design gives, checked
-    using Limits = ConstantSisoLimits<Res, T>;                   ///< The limits are the type's too: set_limits is absent
-
-    static constexpr auto design = Res.template as<T>();                                                                                                                  ///< The design, in the runtime's scalar
-    static constexpr auto opt = stsmc_gain_set<linear, smoothed>(design.gains.k1, design.gains.k2, design.gains.lambda, design.gains.k_lin, design.gains.phi, design.Ts); ///< The gains at the design's T_s, if they are in their domain
-    static constexpr bool ok = opt.has_value();                                                                                                                           ///< The gains are in their domain at T_s
-    static constexpr auto set = ok ? *opt : STSMCGainSet<T, linear, smoothed>{};                                                                                          ///< The gains at the design's T_s
-
-    static constexpr T    k1 = set.k1;         ///< Gain on |s|^½·sign(s)
-    static constexpr T    k2 = set.k2;         ///< Integral gain on sign(s)
-    static constexpr T    lambda = set.lambda; ///< [1/s] Slope of the (r, y) form's surface
-    static constexpr T    Ts = set.Ts;         ///< [s] The tick's period
-    static constexpr T    inv_ts = set.inv_ts; ///< 1/T_s
-    static constexpr auto k_lin = set.k_lin;   ///< Generalized-STA linear gain (none: the classic algorithm)
-    static constexpr auto layer = set.layer;   ///< Half-width φ of the smoothed sign and 1/φ (none: the true sign)
-};
 
 } // namespace damp::detail
 

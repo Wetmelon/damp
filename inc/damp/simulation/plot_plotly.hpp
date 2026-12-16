@@ -31,9 +31,11 @@
  * @endcode
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <ios>
 #include <optional>
 #include <plotlypp/figure.hpp>
@@ -49,7 +51,10 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/simulation/recorder.hpp"
 #include "damp/simulation/simulate.hpp"
+#include "damp/simulation/sweep.hpp"
+#include "damp/simulation/trace_export.hpp"
 
 namespace damp {
 namespace plot {
@@ -331,83 +336,214 @@ inline constexpr double panel_x_right = 1.0;
     return kColors[index % n];
 }
 
+/** @brief What @ref plot_simulation names and draws beside the runs' own traces. */
+struct SimulationPlotOpts {
+    sim::SignalNames         names{};      ///< The states', outputs' and inputs' names (default x0, y0, u0, …); one name in a panel is its axis title
+    bool                     states{true}; ///< Draw the states' panel
+    std::vector<std::string> on_outputs{}; ///< Recorded signals drawn with the outputs: a setpoint
+    std::vector<std::string> on_inputs{};  ///< Recorded signals drawn with the inputs: a command before its clamp
+};
+
+namespace detail {
+
+/** @brief A panel of a simulation's figure, while it is filled. */
+struct SimulationPanel {
+    std::string title{};  ///< Its y axis' title
+    std::size_t lines{0}; ///< The lines it has, which pick the next one's color
+};
+
+/** @brief A simulation's figure: its panels, top to bottom, and the lines added to them. */
+class SimulationFigure {
+public:
+    /** @brief A new panel at the bottom, titled by the one name in @p names when the panel has one channel, else @p title. */
+    std::size_t add_panel(const std::string& title, const std::vector<std::string>& names = {}, std::size_t channels = 0) {
+        panels_.push_back({.title = (channels == 1 && names.size() == 1) ? names.front() : title});
+        return panels_.size() - 1;
+    }
+
+    /** @brief A line on panel @p panel; @p held draws a value held until the next. */
+    void line(std::size_t panel, const std::vector<double>& t, const std::vector<double>& y, const std::string& name, bool held, bool dashed = false) {
+        using plotlypp::Scatter;
+        const int row = static_cast<int>(panel) + 1;
+        auto      trace = Scatter().x(t).y(y).mode({Scatter::Mode::Lines}).name(name).legend(panel_legend_id(row));
+        trace.line([&](auto& ln) {
+            ln.color(panel_color(panels_[panel].lines));
+            if (held) {
+                ln.shape(Scatter::Line::Shape::Hv);
+            }
+            if (dashed) {
+                ln.dash("dash");
+            }
+        });
+        if (row > 1) {
+            trace.xaxis("x" + std::to_string(row)).yaxis("y" + std::to_string(row));
+        }
+        fig_.addTrace(damp::move(trace));
+        ++panels_[panel].lines;
+    }
+
+    /** @brief The figure: the panels stacked on one time axis, a legend each. */
+    [[nodiscard]] plotlypp::Figure finish(const std::string& title) {
+        using plotlypp::Layout;
+        constexpr double gap = 0.07;
+        const auto       n = static_cast<double>(panels_.size());
+        const double     band = (1.0 - (gap * (n - 1.0))) / n;
+        auto             layout = Layout().title([&](auto& tt) { tt.text(title); }).height(panels_.size() > 2 ? 900 : 800);
+        for (std::size_t i = 0; i < panels_.size(); ++i) {
+            const int    row = static_cast<int>(i) + 1;
+            const double top = 1.0 - (static_cast<double>(i) * (band + gap));
+            auto         x = Layout::Xaxis().domain(panel_x_domain()).anchor((row == 1) ? "y" : "y" + std::to_string(row));
+            if (row > 1) {
+                x.matches("x");
+            }
+            if (i + 1 == panels_.size()) {
+                x.title([](auto& tt) { tt.text("Time (s)"); });
+            } else {
+                x.showticklabels(false);
+            }
+            layout.xaxis(row, damp::move(x));
+            layout.yaxis(row, Layout::Yaxis().title([&](auto& tt) { tt.text(panels_[i].title); }).domain({damp::max(top - band, 0.0), top}));
+            layout.legend(row, panel_legend(top));
+        }
+        fig_.setLayout(damp::move(layout));
+        return damp::move(fig_);
+    }
+
+private:
+    plotlypp::Figure             fig_{};
+    std::vector<SimulationPanel> panels_{};
+};
+
+/** @brief The plant received on input @p i something other than the command of the tick before: the run has an InputDelay. */
+template<typename Run>
+[[nodiscard]] bool command_differs(const Run& run, std::size_t i) {
+    const auto command = sim::detail::held_on(run.t, run.t_tick, sim::detail::channel<double>(run.command, i));
+    for (std::size_t k = 0; !run.t_tick.empty() && k < run.u.size(); ++k) {
+        if (run.t[k] > run.t_tick.front() && command[k] != static_cast<double>(run.u[k][i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief @p run 's recorded signal is the first run's too: the same name, times and values, so one line shows both (a setpoint). */
+[[nodiscard]] inline bool recorded_in(const std::vector<sim::Signal>& signals, const sim::Signal& signal) {
+    for (const auto& s : signals) {
+        if (s.name == signal.name && s.t == signal.t && s.value == signal.value) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace detail
+
 /**
- * @brief Plot simulation results with subplots for states, outputs, and inputs
+ * @brief Plot simulation runs, overlaid, with subplots for states, outputs, inputs and recorded signals
  *
- * Creates a 3-row subplot: states on top, outputs in middle, control inputs on
- * bottom. X-axes match (linked zoom); each row has its own legend.
+ * Rows from the top: the states (unless opts.states is false), the outputs, the inputs, and the
+ * signals the ticks recorded that @p opts places on no other row. X-axes match (linked zoom); each
+ * row has its own legend. An input is the one the plant received; where an InputDelay sets the law's
+ * command apart from it, the command is drawn dashed beside it. Lines are named "signal, run".
+ * A recorded signal every run shares, a setpoint, is drawn once.
  *
- * @param sim   SimulationResult from simulate() or simulate_state_feedback()
+ * @code
+ * auto fig = plot::plot_simulation({sim::Case{"with the limit", a}, sim::Case{"without", b}}, "LQI", {.names = {.u = {"F [N]"}}});
+ * @endcode
+ *
+ * @param runs  The runs, each with its name: a list of sim::Case, or a sim::Sweep's cases
  * @param title Plot title
- * @return plotlypp::Figure ready for .show() or .writeHtml()
+ * @param opts  Names, and which recorded signals go with the outputs and the inputs
+ * @return plotlypp::Figure ready for plot::write_html
  */
 template<size_t NX, size_t NU, size_t NY, typename T>
-plotlypp::Figure plot_simulation(
-    const sim::SimulationResult<NX, NU, NY, T>& sim,
-    const std::string&                          title = "Simulation"
+[[nodiscard]] plotlypp::Figure plot_simulation(
+    const std::vector<sim::Case<sim::SimulationResult<NX, NU, NY, T>>>& runs,
+    const std::string&                                                  title = "Simulation",
+    const SimulationPlotOpts&                                           opts = {}
 ) {
-    using namespace plotlypp;
+    const auto named = [&](std::string signal, const std::string& run) { return run.empty() ? signal : signal + ", " + run; };
+    const auto lists = [](const std::vector<std::string>& names, const std::string& name) {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    detail::SimulationFigure fig;
 
-    auto   t = to_double_vector(sim.t);
-    Figure fig;
+    const auto draw = [&](std::size_t panel, const std::vector<std::string>& names, const char* letter, std::size_t channels, auto trace) {
+        for (const auto& run : runs) {
+            for (std::size_t i = 0; i < channels; ++i) {
+                fig.line(panel, to_double_vector(run.value.t), extract_channel(run.value.*trace, i), named(sim::detail::signal_name(names, letter, i), run.name), false);
+            }
+        }
+    };
+    const auto draw_recorded = [&](std::size_t panel, const auto& wanted) {
+        for (std::size_t k = 0; k < runs.size(); ++k) {
+            for (const auto& s : runs[k].value.signals) {
+                bool everywhere = true; // in every run as it is here: one line, without a run's name
+                for (const auto& other : runs) {
+                    everywhere = everywhere && detail::recorded_in(other.value.signals, s);
+                }
+                if (wanted(s.name) && !(everywhere && k > 0)) {
+                    fig.line(panel, s.t, s.value, everywhere ? s.name : named(s.name, runs[k].name), true);
+                }
+            }
+        }
+    };
+    using Run = sim::SimulationResult<NX, NU, NY, T>;
 
-    // States subplot (row 1) — color index restarts per panel
-    for (size_t i = 0; i < NX; ++i) {
-        auto trace = Scatter()
-                         .x(t)
-                         .y(extract_channel(sim.x, i))
-                         .mode({Scatter::Mode::Lines})
-                         .name("x" + std::to_string(i))
-                         .legend(panel_legend_id(1))
-                         .line([i](auto& ln) { ln.color(panel_color(i)); });
-        fig.addTrace(damp::move(trace));
+    if (opts.states) {
+        draw(fig.add_panel("States", opts.names.x, NX), opts.names.x, "x", NX, &Run::x);
     }
+    const std::size_t outputs = fig.add_panel("Outputs", opts.names.y, NY);
+    draw(outputs, opts.names.y, "y", NY, &Run::y);
+    draw_recorded(outputs, [&](const std::string& name) { return lists(opts.on_outputs, name); });
 
-    // Outputs subplot (row 2)
-    for (size_t i = 0; i < NY; ++i) {
-        auto trace = Scatter()
-                         .x(t)
-                         .y(extract_channel(sim.y, i))
-                         .mode({Scatter::Mode::Lines})
-                         .name("y" + std::to_string(i))
-                         .xaxis("x2")
-                         .yaxis("y2")
-                         .legend(panel_legend_id(2))
-                         .line([i](auto& ln) { ln.color(panel_color(i)); });
-        fig.addTrace(damp::move(trace));
+    const std::size_t inputs = fig.add_panel("Inputs", opts.names.u, NU);
+    draw(inputs, opts.names.u, "u", NU, &Run::u);
+    for (const auto& run : runs) {
+        for (std::size_t i = 0; i < NU; ++i) {
+            if (detail::command_differs(run.value, i)) {
+                fig.line(inputs, to_double_vector(run.value.t_tick), extract_channel(run.value.command, i), named(sim::detail::signal_name(opts.names.u, "u", i) + " (command)", run.name), true, true);
+            }
+        }
     }
+    draw_recorded(inputs, [&](const std::string& name) { return lists(opts.on_inputs, name); });
 
-    // Inputs subplot (row 3)
-    for (size_t i = 0; i < NU; ++i) {
-        auto trace = Scatter()
-                         .x(t)
-                         .y(extract_channel(sim.u, i))
-                         .mode({Scatter::Mode::Lines})
-                         .name("u" + std::to_string(i))
-                         .xaxis("x3")
-                         .yaxis("y3")
-                         .legend(panel_legend_id(3))
-                         .line([i](auto& ln) { ln.color(panel_color(i)); });
-        fig.addTrace(damp::move(trace));
+    const auto own_row = [&](const std::string& name) { return !lists(opts.on_outputs, name) && !lists(opts.on_inputs, name); };
+    bool       any = false;
+    for (const auto& run : runs) {
+        any = any || std::any_of(run.value.signals.begin(), run.value.signals.end(), [&](const auto& s) { return own_row(s.name); });
     }
+    if (any) {
+        draw_recorded(fig.add_panel("Recorded"), own_row);
+    }
+    return fig.finish(title);
+}
 
-    // Stacked domains (top → bottom) with gaps; legends sit at each band top.
-    const auto xd = panel_x_domain();
-    auto       layout = Layout()
-                            .title([&](auto& tt) { tt.text(title); })
-                            .xaxis(Layout::Xaxis().domain(xd).showticklabels(false).anchor("y"))
-                            .yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("States"); }).domain({0.70, 1.0}))
-                            .xaxis(2, Layout::Xaxis().domain(xd).matches("x").showticklabels(false).anchor("y2"))
-                            .yaxis(2, Layout::Yaxis().title([](auto& tt) { tt.text("Outputs"); }).domain({0.37, 0.63}))
-                            .xaxis(3, Layout::Xaxis().domain(xd).matches("x").title([](auto& tt) { tt.text("Time (s)"); }).anchor("y3"))
-                            .yaxis(3, Layout::Yaxis().title([](auto& tt) { tt.text("Inputs"); }).domain({0.0, 0.30}))
-                            .legend(panel_legend(1.0))
-                            .legend(2, panel_legend(0.63))
-                            .legend(3, panel_legend(0.30))
-                            .height(900);
+/** @brief Plot runs written as a list in the call, `{sim::Case{"a", a}, sim::Case{"b", b}}`. */
+template<size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] plotlypp::Figure plot_simulation(
+    std::initializer_list<sim::Case<sim::SimulationResult<NX, NU, NY, T>>> runs,
+    const std::string&                                                     title = "Simulation",
+    const SimulationPlotOpts&                                              opts = {}
+) {
+    return plot_simulation(std::vector<sim::Case<sim::SimulationResult<NX, NU, NY, T>>>(runs), title, opts);
+}
 
-    fig.setLayout(damp::move(layout));
-    return fig;
+/**
+ * @brief Plot one simulation, with subplots for its states, outputs, inputs and recorded signals
+ *
+ * @param run   SimulationResult from any of the simulate functions
+ * @param title Plot title
+ * @param opts  Names, and which recorded signals go with the outputs and the inputs
+ * @return plotlypp::Figure ready for plot::write_html
+ */
+template<size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] plotlypp::Figure plot_simulation(
+    const sim::SimulationResult<NX, NU, NY, T>& run,
+    const std::string&                          title = "Simulation",
+    const SimulationPlotOpts&                   opts = {}
+) {
+    return plot_simulation({sim::Case<sim::SimulationResult<NX, NU, NY, T>>{.name = {}, .value = run}}, title, opts);
 }
 
 /**

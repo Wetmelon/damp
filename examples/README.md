@@ -53,7 +53,7 @@ SIL validates the same objects that flash:
 1. Deploy header owns the nameplate, the model the design reads (a `constexpr` function the
    design evaluates at compile time, which costs the firmware nothing), and the design.
 2. Sketch includes the deploy header, deploys the design as `static constinit Law<kRes, float>`
-   (a family with no `Law`, an ESKF, INS, tracker or RLS, as its runtime from the result,
+   (a family with no `Law`, an ESKF or INS, as its runtime from the result,
    `static constinit EncoderTracker tracker{kTracker.as<float>()}`, its sizes deduced),
    and calls the law's own tick (`law.step(…)`) in a thin `setup`/`loop` with mock I/O. No
    wrapper that only forwards to the tick; a header function earns its place at a boundary
@@ -64,7 +64,12 @@ SIL validates the same objects that flash:
    copy or a re-derived cascade for the sim. It checks what it prints: nonzero exit with
    `FAIL:` and the claim when a result leaves its band.
 4. Plant may differ from the design model; document both in `*_derivation.md` when they do.
-5. Boundary is the sensor/actuator cast (double plant ↔ float law).
+5. Boundary is the sensor/actuator cast (double plant ↔ float law). The simulation makes it: a tick
+   takes the reading as a `ColVec<NY, float>` and returns the law's command as it is.
+6. What a board adds goes in the simulation's arguments: `design::InputDelay{θ}` between a reading and
+   its command, `design::TickJitter`, and `sim::noisy` and `sim::quantize` on the readings.
+7. Measures come from `analysis::step_info`, `response_info`, `error_info` and `command_info` on the run,
+   not from a loop over its trace. `command_info` is what shows a command that chatters.
 
 Anti-pattern: `*_sil.cpp` re-derives `Kp`/`Ki` without calling the header tick.
 Reference layout: `control/cart_pole/`.

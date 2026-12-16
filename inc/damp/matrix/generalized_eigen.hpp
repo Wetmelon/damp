@@ -43,7 +43,8 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/core.hpp"
-#include "damp/matrix/eigen.hpp" // scale_by_pow2
+#include "damp/matrix/decomposition.hpp" // full_qr, scale_entries
+#include "damp/matrix/solve.hpp"         // lu_solve
 
 namespace damp {
 namespace mat {
@@ -169,6 +170,33 @@ constexpr void reflect_cols3(Matrix<N, N, T>& M, const Reflector3<T>& h, size_t 
 }
 
 /**
+ * @brief What a QZ step transforms beside its window [l, h]
+ *
+ * The eigenvalues need the window alone. The generalized Schur form needs every row transform on
+ * the columns right of the window too, every column transform on the rows above it, and the column
+ * transforms accumulated in Z.
+ */
+template<size_t N, typename T>
+struct QzReach {
+    size_t           top{0};     ///< First row a column transform reaches
+    size_t           right{0};   ///< One past the last column a row transform reaches
+    Matrix<N, N, T>* z{nullptr}; ///< Right Schur vectors, or null for the eigenvalues alone
+
+    /** @brief The reach over the window [l, h] of an n×n pencil. */
+    [[nodiscard]] static constexpr QzReach of(size_t l, size_t h, size_t n, Matrix<N, N, T>* z) {
+        return (z != nullptr) ? QzReach{0, n, z} : QzReach{l, h + 1, nullptr};
+    }
+};
+
+/** @brief rotate_cols on every row of @p z, or nothing without it. */
+template<size_t N, typename T>
+constexpr void accumulate(Matrix<N, N, T>* z, size_t j, const PlaneRotation<T>& g) {
+    if (z != nullptr) {
+        rotate_cols(*z, j, 0, N, g);
+    }
+}
+
+/**
  * @brief Reduce the leading n×n block of the pencil (A, B) to Hessenberg–triangular form
  *
  * B = QR by Householder reflections (Qᵀ applied to A), then for each column of A the entries
@@ -178,7 +206,7 @@ constexpr void reflect_cols3(Matrix<N, N, T>& M, const Reflector3<T>& h, size_t 
  * @see "Matrix Computations" (Golub & Van Loan, 2013), Algorithm 7.7.1
  */
 template<size_t N, typename T>
-constexpr void hessenberg_triangular(Matrix<N, N, T>& A, Matrix<N, N, T>& B, size_t n) {
+constexpr void hessenberg_triangular(Matrix<N, N, T>& A, Matrix<N, N, T>& B, size_t n, Matrix<N, N, T>* z = nullptr) {
     damp::array<T, N> u{};
     for (size_t j = 0; j + 1 < n; ++j) {
         T scale = T{0};
@@ -227,6 +255,7 @@ constexpr void hessenberg_triangular(Matrix<N, N, T>& A, Matrix<N, N, T>& B, siz
                 const auto col = rotation_onto_first(B(i, i), B(i, i - 1));
                 rotate_cols(B, i - 1, 0, i + 1, col);
                 rotate_cols(A, i - 1, 0, n, col);
+                accumulate(z, i - 1, col);
                 B(i, i - 1) = T{0};
             }
         }
@@ -327,30 +356,31 @@ template<typename T>
  * A row rotation on rows k, k+1 zeroes B(k+1, k+1); the entry it fills in at A(k+1, k−1) is
  * removed by a column rotation on columns k−1, k, which also restores B(k−1, k−1), the zero the
  * step before started from. At the bottom a column rotation zeroes A(h, h−1) and restores
- * B(h−1, h−1), leaving the eigenvalue (A(h, h), 0) split off. The rotations act on the window
- * [l, h] only.
+ * B(h−1, h−1), leaving the eigenvalue (A(h, h), 0) split off.
  *
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.7.5 (deflation of a zero bᵢᵢ)
  */
 template<size_t N, typename T>
-constexpr void chase_infinite_eigenvalue(Matrix<N, N, T>& A, Matrix<N, N, T>& B, size_t l, size_t h, size_t j) {
+constexpr void chase_infinite_eigenvalue(Matrix<N, N, T>& A, Matrix<N, N, T>& B, size_t l, size_t h, size_t j, const QzReach<N, T>& reach) {
     B(j, j) = T{0};
     for (size_t k = j; k < h; ++k) {
         const auto row = rotation_onto_first(B(k, k + 1), B(k + 1, k + 1));
-        rotate_rows(B, k, k + 1, h + 1, row);
-        rotate_rows(A, k, (k > l) ? k - 1 : l, h + 1, row);
+        rotate_rows(B, k, k + 1, reach.right, row);
+        rotate_rows(A, k, (k > l) ? k - 1 : l, reach.right, row);
         B(k + 1, k + 1) = T{0};
         if (k > l) {
             const auto col = rotation_onto_first(A(k + 1, k), A(k + 1, k - 1));
-            rotate_cols(A, k - 1, l, k + 2, col);
-            rotate_cols(B, k - 1, l, k + 1, col);
+            rotate_cols(A, k - 1, reach.top, k + 2, col);
+            rotate_cols(B, k - 1, reach.top, k + 1, col);
+            accumulate(reach.z, k - 1, col);
             A(k + 1, k - 1) = T{0};
         }
     }
     if (h > l) {
         const auto col = rotation_onto_first(A(h, h), A(h, h - 1));
-        rotate_cols(A, h - 1, l, h + 1, col);
-        rotate_cols(B, h - 1, l, h + 1, col);
+        rotate_cols(A, h - 1, reach.top, h + 1, col);
+        rotate_cols(B, h - 1, reach.top, h + 1, col);
+        accumulate(reach.z, h - 1, col);
         A(h, h - 1) = T{0};
     }
 }
@@ -368,7 +398,7 @@ constexpr void chase_infinite_eigenvalue(Matrix<N, N, T>& A, Matrix<N, N, T>& B,
  * @see "Matrix Computations" (Golub & Van Loan, 2013), Algorithm 7.7.2
  */
 template<size_t N, typename T>
-constexpr void qz_sweep(Matrix<N, N, T>& A, Matrix<N, N, T>& B, size_t l, size_t h, bool exceptional) {
+constexpr void qz_sweep(Matrix<N, N, T>& A, Matrix<N, N, T>& B, size_t l, size_t h, bool exceptional, const QzReach<N, T>& reach) {
     // Leading entries of M = A·B⁻¹.
     const T m00 = A(l, l) / B(l, l);
     const T m10 = A(l + 1, l) / B(l, l);
@@ -402,30 +432,35 @@ constexpr void qz_sweep(Matrix<N, N, T>& A, Matrix<N, N, T>& B, size_t l, size_t
             z = A(k + 2, k - 1);
         }
         const auto q = reflector3(x, y, z, 0);
-        reflect_rows3(A, q, k, (k > l) ? k - 1 : l, h + 1);
-        reflect_rows3(B, q, k, k, h + 1);
+        reflect_rows3(A, q, k, (k > l) ? k - 1 : l, reach.right);
+        reflect_rows3(B, q, k, k, reach.right);
         if (k > l) {
             A(k + 1, k - 1) = T{0};
             A(k + 2, k - 1) = T{0};
         }
         const size_t a_rows = (k + 4 < h + 1) ? k + 4 : h + 1;
         const auto   z1 = reflector3(B(k + 2, k), B(k + 2, k + 1), B(k + 2, k + 2), 2);
-        reflect_cols3(A, z1, k, l, a_rows);
-        reflect_cols3(B, z1, k, l, k + 3);
+        reflect_cols3(A, z1, k, reach.top, a_rows);
+        reflect_cols3(B, z1, k, reach.top, k + 3);
+        if (reach.z != nullptr) {
+            reflect_cols3(*reach.z, z1, k, 0, N);
+        }
         B(k + 2, k) = T{0};
         B(k + 2, k + 1) = T{0};
         const auto z2 = rotation_onto_first(B(k + 1, k + 1), B(k + 1, k));
-        rotate_cols(A, k, l, a_rows, z2);
-        rotate_cols(B, k, l, k + 2, z2);
+        rotate_cols(A, k, reach.top, a_rows, z2);
+        rotate_cols(B, k, reach.top, k + 2, z2);
+        accumulate(reach.z, k, z2);
         B(k + 1, k) = T{0};
     }
     const auto q = rotation_onto_first(A(h - 1, h - 2), A(h, h - 2));
-    rotate_rows(A, h - 1, h - 2, h + 1, q);
-    rotate_rows(B, h - 1, h - 1, h + 1, q);
+    rotate_rows(A, h - 1, h - 2, reach.right, q);
+    rotate_rows(B, h - 1, h - 1, reach.right, q);
     A(h, h - 2) = T{0};
     const auto z2 = rotation_onto_first(B(h, h), B(h, h - 1));
-    rotate_cols(A, h - 1, l, h + 1, z2);
-    rotate_cols(B, h - 1, l, h + 1, z2);
+    rotate_cols(A, h - 1, reach.top, h + 1, z2);
+    rotate_cols(B, h - 1, reach.top, h + 1, z2);
+    accumulate(reach.z, h - 1, z2);
     B(h, h - 1) = T{0};
 }
 
@@ -445,14 +480,46 @@ constexpr int scale_to_unit_max(Matrix<N, N, T>& M, size_t n) {
         }
     }
     const int e = detail::binary_exponent(m_max);
-    if (e != 0) {
-        for (size_t i = 0; i < n; ++i) {
-            for (size_t j = 0; j < n; ++j) {
-                M(i, j) = scale_by_pow2(M(i, j), -e);
-            }
-        }
-    }
+    scale_entries(M, -e, 0, n);
     return e;
+}
+
+/**
+ * @brief Make x = (x₀, x₁) the first column of the pair (j, j+1), and triangularize both 2×2 blocks
+ *
+ * x spans a right deflating subspace of the 2×2 pencil, A₂x ∥ B₂x. A column rotation brings it to
+ * column j and a row rotation, taken from the longer of A₂x and B₂x, zeroes both entries under the
+ * diagonal there. Both transforms are rotations, so the step is backward stable at any x.
+ */
+template<size_t N, typename T>
+constexpr void deflate_to_front(Matrix<N, N, T>& A, Matrix<N, N, T>& B, Matrix<N, N, T>& Z, size_t j, T x0, T x1) {
+    const auto turn = rotation_onto_first(x0, -x1);
+    rotate_cols(A, j, 0, j + 2, turn);
+    rotate_cols(B, j, 0, j + 2, turn);
+    rotate_cols(Z, j, 0, N, turn);
+    const bool from_a = damp::max(damp::abs(A(j, j)), damp::abs(A(j + 1, j))) > damp::max(damp::abs(B(j, j)), damp::abs(B(j + 1, j)));
+    const auto row = from_a ? rotation_onto_first(A(j, j), A(j + 1, j)) : rotation_onto_first(B(j, j), B(j + 1, j));
+    rotate_rows(A, j, j, N, row);
+    rotate_rows(B, j, j, N, row);
+    A(j + 1, j) = T{0};
+    B(j + 1, j) = T{0};
+}
+
+/** @brief Split the 2×2 block at j, B upper triangular, with the real eigenvalue λ into two 1×1 blocks. */
+template<size_t N, typename T>
+constexpr void split_real_pair(Matrix<N, N, T>& A, Matrix<N, N, T>& B, Matrix<N, N, T>& Z, size_t j, T lambda) {
+    //! x is orthogonal to the longer row of αB₂ − βA₂, (α, β) ∝ (λ, 1) with max(|α|, |β|) = 1.
+    const T beta = T{1} / damp::max(T{1}, damp::abs(lambda));
+    const T alpha = damp::clamp(lambda, T{-1}, T{1});
+    const T m00 = (beta * A(j, j)) - (alpha * B(j, j));
+    const T m01 = (beta * A(j, j + 1)) - (alpha * B(j, j + 1));
+    const T m10 = beta * A(j + 1, j);
+    const T m11 = (beta * A(j + 1, j + 1)) - (alpha * B(j + 1, j + 1));
+    if (damp::max(damp::abs(m00), damp::abs(m01)) > damp::max(damp::abs(m10), damp::abs(m11))) {
+        deflate_to_front(A, B, Z, j, m01, -m00);
+    } else {
+        deflate_to_front(A, B, Z, j, m11, -m10);
+    }
 }
 
 /**
@@ -462,9 +529,13 @@ constexpr int scale_to_unit_max(Matrix<N, N, T>& M, size_t n) {
  * A deflates when it is at most ε(|a_{k−1,k−1}| + |a_kk|) (ε‖A‖_F when both are zero); a
  * diagonal entry of B at most n·ε·‖B‖_F is an infinite eigenvalue (chase_infinite_eigenvalue).
  * A converged 1×1 block gives a_hh/b_hh, a 2×2 block pencil_2x2_eigenvalues. Every tenth sweep
- * on the same eigenvalue is exceptional, and 30n + 30 sweeps in total bound the work. Only the
- * window is transformed, since the eigenvalues are all that is kept.
+ * on the same eigenvalue is exceptional, and 30n + 30 sweeps in total bound the work. Without
+ * @p z only the window is transformed and the eigenvalues are all that is kept. With it, A and B
+ * end as the generalized real Schur form QᵀAZ, QᵀBZ (generalized_schur()): a 2×2 block with real
+ * eigenvalues is split, so each one left is a complex pair, and every entry below the form is an
+ * exact zero.
  *
+ * @param z Right Schur vectors, accumulated onto what it holds, or null
  * @param lambda Eigenvalue at each position, valid where @p finite is set
  * @param finite Whether the eigenvalue at each position is finite
  * @return true if every eigenvalue deflated within the budget
@@ -475,9 +546,10 @@ constexpr bool qz_eigenvalues(
     Matrix<N, N, T>&                  B,
     size_t                            n,
     damp::array<damp::complex<T>, N>& lambda,
-    damp::array<bool, N>&             finite
+    damp::array<bool, N>&             finite,
+    Matrix<N, N, T>*                  z = nullptr
 ) {
-    hessenberg_triangular(A, B, n);
+    hessenberg_triangular(A, B, n, z);
     const T      a_norm = A.norm();
     const T      b_tol = static_cast<T>(n) * eps<T>() * B.norm();
     const size_t max_its = (30 * n) + 30;
@@ -504,8 +576,9 @@ constexpr bool qz_eigenvalues(
                 zero_at = j;
             }
         }
+        const auto reach = QzReach<N, T>::of(l, h, n, z);
         if (zero_at < n) {
-            chase_infinite_eigenvalue(A, B, l, h, zero_at);
+            chase_infinite_eigenvalue(A, B, l, h, zero_at, reach);
             finite[h] = false;
             active = h;
             its_here = 0;
@@ -518,6 +591,9 @@ constexpr bool qz_eigenvalues(
             const auto pair = pencil_2x2_eigenvalues(A(l, l), A(l, h), A(h, l), A(h, h), B(l, l), B(l, h), B(h, h));
             lambda[l] = pair.first;
             lambda[h] = pair.second;
+            if (z != nullptr && pair.first.imag() == T{0}) {
+                split_real_pair(A, B, *z, l, pair.first.real());
+            }
             finite[l] = true;
             finite[h] = true;
             active = l;
@@ -528,7 +604,7 @@ constexpr bool qz_eigenvalues(
             }
             ++its;
             ++its_here;
-            qz_sweep(A, B, l, h, its_here % 10 == 0);
+            qz_sweep(A, B, l, h, its_here % 10 == 0, reach);
         }
     }
     return true;
@@ -580,6 +656,221 @@ constexpr bool pencil_eigenvalues(
         }
     }
     return converged && representable;
+}
+
+/**
+ * @brief Generalized real Schur form of a pencil: QᵀAZ = S, QᵀBZ = P, each up to a power of two
+ *
+ * S is upper quasi-triangular, its 2×2 blocks complex pairs, and P upper triangular; an infinite
+ * eigenvalue has a zero on P's diagonal. Q is not kept: a right deflating subspace is leading
+ * columns of Z.
+ */
+template<size_t N, typename T>
+struct GeneralizedSchur {
+    Matrix<N, N, T> S{};              ///< QᵀAZ/2^a, its largest entry of order one
+    Matrix<N, N, T> P{};              ///< QᵀBZ/2^b, its largest entry of order one
+    Matrix<N, N, T> Z{};              ///< Right Schur vectors, orthogonal
+    int             exponent{0};      ///< a − b: an eigenvalue of the pencil is 2^(a−b)·sᵢᵢ/pᵢᵢ
+    bool            converged{false}; ///< Every eigenvalue deflated within the budget, from finite input
+};
+
+/**
+ * @brief The generalized real Schur form of A − λB by QZ (qz_eigenvalues() with its vectors)
+ * @see "An Algorithm for Generalized Matrix Eigenvalue Problems" (Moler & Stewart, 1973)
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr GeneralizedSchur<N, T> generalized_schur(const Matrix<N, N, T>& A, const Matrix<N, N, T>& B) {
+    static_assert(N >= 2, "generalized_schur: a 1×1 pencil is its own form");
+    GeneralizedSchur<N, T> out{.S = A, .P = B, .Z = Matrix<N, N, T>::identity()};
+    const auto             finite_entry = [](T v) { return damp::isfinite(v); };
+    if (!mat::all_of(A, finite_entry) || !mat::all_of(B, finite_entry)) {
+        return out;
+    }
+    const int e_a = scale_to_unit_max(out.S, N);
+    const int e_b = scale_to_unit_max(out.P, N);
+    out.exponent = e_a - e_b;
+    damp::array<damp::complex<T>, N> lambda{};
+    damp::array<bool, N>             finite{};
+    out.converged = qz_eigenvalues(out.S, out.P, N, lambda, finite, &out.Z);
+    return out;
+}
+
+/** @brief Bases of a pair of deflating subspaces of a W×W pencil, L dimensions each: A·right and B·right lie in left's span. */
+template<size_t W, size_t L, typename T>
+struct DeflatingSubspaces {
+    Matrix<W, L, T> right{}; ///< The right one
+    Matrix<W, L, T> left{};  ///< The left one
+};
+
+/**
+ * @brief The deflating subspaces of the second diagonal block, L×L, of a block upper triangular
+ *        pencil (A, B) whose first is K×K: [R; I] and [X; I] (swap_generalized_blocks)
+ * @return nullopt when the blocks share an eigenvalue
+ */
+template<size_t K, size_t L, typename T>
+[[nodiscard]] constexpr damp::optional<DeflatingSubspaces<K + L, L, T>> second_block_subspaces(const Matrix<K + L, K + L, T>& A, const Matrix<K + L, K + L, T>& B) {
+    constexpr size_t          KL = K * L;
+    Matrix<2 * KL, 2 * KL, T> M{};
+    Matrix<2 * KL, 1, T>      rhs{};
+    for (size_t c = 0; c < L; ++c) {
+        for (size_t r = 0; r < K; ++r) {
+            const size_t eq = r + (c * K);
+            rhs(eq, 0) = -A(r, K + c);
+            rhs(KL + eq, 0) = -B(r, K + c);
+            for (size_t k = 0; k < K; ++k) {
+                M(eq, k + (c * K)) = A(r, k);
+                M(KL + eq, k + (c * K)) = B(r, k);
+            }
+            for (size_t k = 0; k < L; ++k) {
+                M(eq, KL + r + (k * K)) = -A(K + k, K + c);
+                M(KL + eq, KL + r + (k * K)) = -B(K + k, K + c);
+            }
+        }
+    }
+    const auto sol = mat::lu_solve(M, rhs);
+    if (!sol || !mat::all_of(*sol, [](T v) { return damp::isfinite(v); })) {
+        return damp::nullopt;
+    }
+    DeflatingSubspaces<K + L, L, T> out{};
+    for (size_t c = 0; c < L; ++c) {
+        for (size_t r = 0; r < K; ++r) {
+            out.right(r, c) = (*sol)(r + (c * K), 0);
+            out.left(r, c) = (*sol)(KL + r + (c * K), 0);
+        }
+        out.right(K + c, c) = T{1};
+        out.left(K + c, c) = T{1};
+    }
+    return out;
+}
+
+/**
+ * @brief Swap the adjacent diagonal blocks of sizes K and L at j of a generalized real Schur form
+ *
+ * With the blocks (A₁₁, B₁₁), (A₂₂, B₂₂) and their coupling (A₁₂, B₁₂), the second block's right
+ * deflating subspace in the window is spanned by [R; I] and its left one by [X; I], where
+ * @f[ A_{11} R - X A_{22} = -A_{12},\quad B_{11} R - X B_{22} = -B_{12} @f]
+ * (a linear system of at most eight unknowns). Orthonormal bases that start with the two subspaces
+ * exchange the blocks. Two 1×1 blocks take a rotation each side instead (deflate_to_front), which
+ * no conditioning can spoil.
+ *
+ * The exchange is tried on a copy of the window and refused when a block that must vanish is above
+ * @p tau: close eigenvalues with a large coupling make R and X huge. Both bases are orthogonal to
+ * ε, so what is zeroed is the whole backward error of the exchange.
+ *
+ * @return false, with nothing changed, for blocks that share an eigenvalue or a refused exchange
+ * @see "Computing Eigenspaces with Specified Eigenvalues of a Regular Matrix Pair (A, B) and
+ *      Condition Estimation: Theory, Algorithms and Software" (Kågström & Poromaa, 1996), §2
+ */
+template<size_t K, size_t L, size_t N, typename T>
+constexpr bool swap_generalized_blocks(GeneralizedSchur<N, T>& f, size_t j, T tau) {
+    constexpr size_t W = K + L;
+    if constexpr (W > N) {
+        return false; //! the pair does not fit in N; the run-time dispatch never asks
+    } else if constexpr (K == 1 && L == 1) {
+        const T a = f.S(j + 1, j + 1);
+        const T b = f.P(j + 1, j + 1);
+        // (bS − aP)x = 0 on the window: only its first row is nonzero.
+        const T m0 = (b * f.S(j, j)) - (a * f.P(j, j));
+        const T m1 = (b * f.S(j, j + 1)) - (a * f.P(j, j + 1));
+        if (m0 == T{0}) {
+            return false; //! equal eigenvalues: nothing to order
+        }
+        deflate_to_front(f.S, f.P, f.Z, j, m1, -m0);
+        return true;
+    } else {
+        const Matrix<W, W, T> A = f.S.template block<W, W>(j, j).to_matrix();
+        const Matrix<W, W, T> B = f.P.template block<W, W>(j, j).to_matrix();
+        const auto            second = second_block_subspaces<K, L>(A, B);
+        if (!second) {
+            return false;
+        }
+        const Matrix<W, W, T> Zw = mat::full_qr(second->right).Q;
+        const Matrix<W, W, T> Qt = mat::full_qr(second->left).Q.transpose();
+        const Matrix<W, W, T> As = Qt * A * Zw;
+        const Matrix<W, W, T> Bs = Qt * B * Zw;
+        for (size_t r = L; r < W; ++r) {
+            for (size_t c = 0; c < L; ++c) {
+                if (!(damp::max(damp::abs(As(r, c)), damp::abs(Bs(r, c))) <= tau)) {
+                    return false;
+                }
+            }
+        }
+
+        const auto exchange = [&](Matrix<N, N, T>& pencil) {
+            const Matrix<W, N, T> rows = pencil.template block<W, N>(j, 0).to_matrix();
+            pencil.template block<W, N>(j, 0) = Qt * rows;
+            const Matrix<N, W, T> cols = pencil.template block<N, W>(0, j).to_matrix();
+            pencil.template block<N, W>(0, j) = cols * Zw;
+            for (size_t r = L; r < W; ++r) {
+                for (size_t c = 0; c < L; ++c) {
+                    pencil(j + r, j + c) = T{0};
+                }
+            }
+        };
+        exchange(f.S);
+        exchange(f.P);
+        const Matrix<N, W, T> z_cols = f.Z.template block<N, W>(0, j).to_matrix();
+        f.Z.template block<N, W>(0, j) = z_cols * Zw;
+
+        //! P is full on each 2×2 block now: a column rotation makes it triangular again.
+        const auto triangularize = [&](size_t at) {
+            const auto col = rotation_onto_first(f.P(at + 1, at + 1), f.P(at + 1, at));
+            rotate_cols(f.P, at, 0, at + 2, col);
+            rotate_cols(f.S, at, 0, at + 2, col);
+            rotate_cols(f.Z, at, 0, N, col);
+            f.P(at + 1, at) = T{0};
+        };
+        if constexpr (L == 2) {
+            triangularize(j);
+        }
+        if constexpr (K == 2) {
+            triangularize(j + L);
+        }
+        return true;
+    }
+}
+
+/**
+ * @brief Reorder a generalized real Schur form so the eigenvalues inside the unit circle lead
+ *
+ * Each block with |λ| < 1 is exchanged upward past the blocks before it that are not. The test is
+ * |det S₂| < |det P₂| on a block, in the pencil's own scale, so an infinite eigenvalue needs no special case. The exchange of
+ * two blocks is refused past 10·W·ε of the pencil's scale (swap_generalized_blocks()), the order of
+ * QZ's own backward error.
+ *
+ * @return How many eigenvalues reached the front, a complex pair counting as two. A block an
+ *         exchange was refused for is not counted: a count short of the number inside the circle
+ *         means their subspace was not isolated.
+ */
+template<size_t N, typename T>
+constexpr size_t order_inside_unit_circle(GeneralizedSchur<N, T>& f) {
+    const auto pair_at = [&f](size_t i) { return i + 1 < N && f.S(i + 1, i) != T{0}; };
+    const T    scale = damp::max(f.S.norm(), f.P.norm());
+    const T    tau = T{40} * eps<T>() * scale; // 10·W·ε, W ≤ 4
+    size_t     top = 0;
+    size_t     i = 0;
+    while (i < N) {
+        const size_t size = pair_at(i) ? 2 : 1;
+        const T      num = (size == 2) ? ((f.S(i, i) * f.S(i + 1, i + 1)) - (f.S(i, i + 1) * f.S(i + 1, i))) : f.S(i, i);
+        const T      den = (size == 2) ? (f.P(i, i) * f.P(i + 1, i + 1)) : f.P(i, i);
+        if (damp::abs(scale_by_pow2(num, static_cast<int>(size) * f.exponent)) < damp::abs(den)) {
+            size_t at = i;
+            bool   moved = true;
+            while (moved && at > top) {
+                const size_t above = (at >= top + 2 && pair_at(at - 2)) ? 2 : 1;
+                const size_t to = at - above;
+                if (above == 1) {
+                    moved = (size == 1) ? swap_generalized_blocks<1, 1>(f, to, tau) : swap_generalized_blocks<1, 2>(f, to, tau);
+                } else {
+                    moved = (size == 1) ? swap_generalized_blocks<2, 1>(f, to, tau) : swap_generalized_blocks<2, 2>(f, to, tau);
+                }
+                at = moved ? to : at;
+            }
+            top += moved ? size : 0;
+        }
+        i += size;
+    }
+    return top;
 }
 
 } // namespace detail

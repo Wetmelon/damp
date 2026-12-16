@@ -9,11 +9,12 @@
  * @file law.hpp
  * @brief Law<kRes, T>: the runtime a design result deploys as, named by the result
  *
- * Each runtime's header specializes it for the results it runs, and exports this header; it exports
- * the parts those specializations share (detail/law_detail.hpp).
+ * Law is written once, here. Each runtime's header registers the results it runs
+ * (detail::law_family, detail/law_family.hpp) and exports this header.
  */
 
 #include "damp/controllers/detail/law_detail.hpp" // IWYU pragma: export
+#include "damp/controllers/detail/law_family.hpp" // IWYU pragma: export
 
 namespace damp {
 
@@ -62,7 +63,9 @@ namespace damp {
  * it is constructed, with a message naming `::Dense` (detail::StartUpLaw): such a design deploys as
  * the family's runtime on dense members, `Law<kRes, T>::Dense law{kRes.as<T>()};`, which a runtime
  * of the same shape assigned replaces. A repetitive design's buffer is its period, so a start-up one
- * names the buffer its ::Dense runs on in its call, design::repetitive<MaxPeriod>(spec, Ts).
+ * names the buffer its ::Dense runs on in its call, design::repetitive<MaxPeriod>(spec, Ts). A
+ * start-up design::mhe's Law is not refused: an MHE's data are members on every spelling, so it is
+ * the ::Dense itself.
  *
  * @code
  * inline constexpr auto kRes = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = Rn});
@@ -99,9 +102,10 @@ namespace damp {
  *   set_gains(res).
  * - MPC (controllers/mpc.hpp): its QP data is dense, members that set_limits rewrites on every
  *   spelling, and its filter, when it has one, is on the design's nonzeros, constants on the Law
- *   and members on ::Tunable, retuned through `law.estimator`. An MPC on the measured state has no
- *   structure to fold: its Law and ::Tunable are its ::Dense.
- * - design::mhe's MHE (estimation/mhe.hpp): its QP data in members, its Law the runtime.
+ *   and members on ::Tunable, retuned through `law.estimator`. A Law or
+ *   ::Tunable has u rows in its QP only where the design bounds u.
+ * - design::mhe's MHE (estimation/mhe.hpp): its QP data in members, with rows on d̂ only where the
+ *   design bounds it. Its ::Tunable is its Law.
  *
  * Each SISO law's structure, when kRes is `constexpr`: PIDController (controllers/pid.hpp:
  * design::pid, the narrowest mode its gains need and the terms they hold: K_p, b, c, T_f and T_t
@@ -118,17 +122,91 @@ namespace damp {
  * leaves them at 0. On the Law the gains, T_s, the coefficients the tick computes from them and the
  * limits fold into it.
  *
- * The other families, the ESKFs and INS, RLS, the orientation filters, the DOBs, the PLLs, the
- * encoder tracker and the relay test, have no Law: each deploys as its runtime built from the
- * result (`EncoderTracker<float> tracker{kRes.as<float>()};`), and a Law of one does not compile
- * and says so.
+ * The scalar estimators, their gains and limits constants of the type as a SISO law's are:
+ * - design::pll's PLL (filters/pll.hpp), of the input its design names: the phase loop, its loop
+ *   filter's PI and its band, which set_limits(lim) moves.
+ * - design::encoder_tracker's EncoderTracker (encoder/tracker.hpp).
+ * - design::sogi_fll's SOGIFLL (filters/sogi.hpp), and set_limits(lim) for its band;
+ *   design::exact_differentiator's RobustExactDifferentiator (filters/differentiator.hpp).
+ * - design::dob's DOB and design::classical_dob's ClassicalDOB (estimation/dob.hpp): a box on d̂ the
+ *   design leaves out is none.
+ * - design::madgwick's, design::mahony's and design::complementary's filters
+ *   (estimation/sensor_fusion.hpp). A Mahony filter at Kᵢ = 0 holds no integral.
+ * - design::rls's RLS (estimation/rls.hpp), design::first_order_plant_estimator's and
+ *   design::parameter_drift_monitor's (estimation/parameter_estimation.hpp): θ, P and the averages
+ *   are memory, members on every spelling.
+ * Each retunes with set_gains(g), its spec or gains, and takes a redesign with set_gains(res).
+ *
+ * - The filter designs (filters/): FirstOrderSection, Biquad, BiquadCascade, LowPass and FirFilter,
+ *   their coefficients constants, a FIR's delay line the design's own taps; set_gains(res).
+ *
+ * The ESKFs and INS, whose noise and gates are no gain, and the relay test, an experiment, have no
+ * Law: each deploys as its runtime built from the result
+ * (`ErrorStateKalmanFilter<9, float> eskf{kRes.as<float>()};`), and a Law of one does not compile and
+ * says so. Nor has design::state_variable_filter's: its StateVariableFilter runs the one design on
+ * as many signals as the caller names, which the design does not hold.
  *
  * @tparam Res The design result
  * @tparam T   The runtime scalar
  */
 template<const auto& Res, typename T>
 struct Law {
-    static_assert(sizeof(T) == 0, "Law<kRes, T>: kRes is not a design with a Law. An ESKF's, INS's, RLS's, orientation filter's, DOB's, PLL's, encoder tracker's or relay test's deploys as its runtime built from the result: EncoderTracker<float> tracker{kRes.as<float>()};. A law's or a filter's design has a Law with its runtime's header, which damp/control.hpp includes.");
+    static_assert(sizeof(T) == 0, "Law<kRes, T>: kRes is not a design with a Law. An ESKF's, INS's or relay test's deploys as its runtime built from the result: ErrorStateKalmanFilter<9, float> eskf{kRes.as<float>()};. A law's or a filter's design has a Law with its runtime's header, which damp/control.hpp includes.");
+};
+
+/**
+ * @brief Law<kRes, T> of a design made at start-up: refused where it is constructed, with a message
+ *        that names `Law<kRes, T>::Dense`, the runtime it runs as
+ *
+ * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ */
+template<const auto& Res, typename T>
+    requires detail::law_design<Res, T>
+struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::law_dense<Res, T>::type>, detail::law_extras<Res, T>::type {};
+
+/**
+ * @brief Law<kRes, T> of a `constexpr` design: its family's runtime on the design's structure, its
+ *        gains and limits constants of the type, in flash and folded into the tick
+ *
+ * What the structure is, and what set_gains and set_limits retune on `::Tunable`, is the family's
+ * (detail::law_family). A failed or continuous design, one with a gain outside its domain in T or
+ * with a limit that is not a box, does not compile wherever the Law is declared, and the error says
+ * which. Nothing is assigned to it.
+ */
+template<const auto& Res, typename T>
+    requires(detail::law_design<Res, T> && detail::constant_design<Res> && !detail::member_law_design<Res>)
+struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, true>::type, T>, detail::law_extras<Res, T>::type {
+    using Tunable = detail::TunableLaw<Res, typename detail::law_runtime<Res, T, false>::type, T, typename detail::law_extras<Res, T>::type>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = detail::law_dense<Res, T>::type;                                                                                            ///< The runtime on dense members, every term held: the type of a member a redesign assigns
+
+    static_assert(detail::law_runs<Res, T>()); // the error names what does not run
+
+    using detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, true>::type, T>::operator=;
+};
+
+/**
+ * @brief Law<kRes, T> of a design whose data stay members on every spelling (an MPC on the measured
+ *        state, an MHE): its runtime, which one of the same type assigned replaces. A failed
+ *        `constexpr` design does not compile, and the error names its status.
+ *
+ * Its QP data are members that set_limits rewrites, so its ::Tunable is this Law. Its one structure
+ * is its limits: a `constexpr` design that leaves out the limit on u (an MPC's ActuatorLimits) or on
+ * d̂ (an MHE's DisturbanceLimits) gives a Law without its rows, whose set_limits refuses to add it
+ * and which is then not its ::Dense.
+ */
+template<const auto& Res, typename T>
+    requires(detail::law_design<Res, T> && detail::member_law_design<Res>)
+struct Law<Res, T> : detail::law_runtime<Res, T, false>::type {
+    using Runtime = detail::law_runtime<Res, T, false>::type; ///< The runtime it is: ::Dense, or that without the rows of a limit the design leaves out
+    using Dense = detail::law_dense<Res, T>::type;            ///< The runtime the design runs as, every limit's rows held
+    using Tunable = Law;                                      ///< The Law itself: its data are members, which set_limits rewrites
+    static_assert(detail::member_law_runs<Res>());            // a failed constexpr design does not compile: the error names its status
+
+    /** @brief The design's law. */
+    constexpr Law() : Runtime{detail::design_for<Runtime, T>(Res)} {}
+
+    using Runtime::operator=;
 };
 
 } // namespace damp
