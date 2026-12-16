@@ -15,6 +15,7 @@
 #include "damp/design/stability.hpp"
 #include "damp/filters/iir_design.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matlab.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
@@ -158,17 +159,17 @@ TEST_CASE("TF step empty when companion realization fails") {
     CHECK(analysis::impulse(bad, t).t.empty());
 }
 
-TEST_CASE("stepinfo on a first-order system: no overshoot, known rise/settling") {
+TEST_CASE("step_info on a first-order system: no overshoot, known rise/settling") {
     // 1/(s+1): y=1-e^{-t}. Rise(10-90%)=ln(9)≈2.197, settle(2%)=ln(50)≈3.912.
     TransferFunction<1, 2, double> tf{{1.0}, {1.0, 1.0}};
-    const auto                     info = analysis::stepinfo(*tf.to_state_space(), analysis::linspace(0.0, 10.0, 2001));
+    const auto                     info = analysis::step_info(*tf.to_state_space(), analysis::linspace(0.0, 10.0, 2001));
 
     CHECK(info.overshoot == doctest::Approx(0.0).epsilon(1e-6));
     CHECK(info.rise_time == doctest::Approx(2.197).epsilon(2e-2));
     CHECK(info.settling_time == doctest::Approx(3.912).epsilon(2e-2));
 }
 
-TEST_CASE("stepinfo on an underdamped 2nd-order system matches the overshoot formula") {
+TEST_CASE("step_info on an underdamped 2nd-order system matches the overshoot formula") {
     // 1/(s^2+s+1): wn=1, zeta=0.5 → overshoot = exp(-pi*zeta/sqrt(1-zeta^2))*100 ≈ 16.3%.
     TransferFunction<1, 3, double> tf{{1.0}, {1.0, 1.0, 1.0}};
     const auto                     y = analysis::step(*tf.to_state_space(), analysis::linspace(0.0, 20.0, 4001));
@@ -177,14 +178,16 @@ TEST_CASE("stepinfo on an underdamped 2nd-order system matches the overshoot for
     for (const auto& yk : y.y) {
         sig.push_back(yk(0, 0));
     }
-    const auto info = analysis::stepinfo(sig, t, sig.back());
+    const auto info = analysis::step_info(sig, t, sig.back());
+    CHECK(matlab::stepinfo(sig, t, sig.back()).settling_time == info.settling_time);
+    CHECK(matlab::stepinfo(sig, t, sig.back(), 0.05).settling_time == analysis::step_info(sig, t, sig.back(), {.fraction = 0.05}).settling_time);
 
     const double expected_os = std::exp(-std::numbers::pi_v<double> * 0.5 / std::sqrt(1.0 - 0.25)) * 100.0;
     CHECK(info.overshoot == doctest::Approx(expected_os).epsilon(2e-2));
     CHECK(info.peak > 1.0); // overshoots past the steady-state value of 1
 }
 
-TEST_CASE("lsiminfo reports extremes and settling of a signal") {
+TEST_CASE("response_info reports extremes and settling of a signal") {
     // 1/(s+1) step: min at t=0 (=0), max →1, settles within 2% at ln(50)≈3.912.
     TransferFunction<1, 2, double> tf{{1.0}, {1.0, 1.0}};
     const auto                     resp = analysis::step(*tf.to_state_space(), analysis::linspace(0.0, 10.0, 2001));
@@ -194,7 +197,7 @@ TEST_CASE("lsiminfo reports extremes and settling of a signal") {
         sig.push_back(yk(0, 0));
     }
     REQUIRE_FALSE(sig.empty());
-    const auto info = analysis::lsiminfo(sig, t, sig.back());
+    const auto info = analysis::response_info(sig, t, sig.back());
 
     CHECK(info.min == doctest::Approx(0.0).epsilon(1e-9));
     CHECK(info.min_time == doctest::Approx(0.0).epsilon(1e-9));
@@ -311,7 +314,7 @@ TEST_SUITE("Stability Analysis") {
     }
 
     TEST_CASE("stability_margin of a system with no states reads no eigenvalue") {
-        // A static gain (LQRResult::to_ss) has no poles: no eigenvalue to start the search from.
+        // A static gain (LQRResult::to_state_space) has no poles: no eigenvalue to start the search from.
         const StateSpace<0, 1, 1> continuous{};
         CHECK(stability::stability_margin(continuous) == std::numeric_limits<double>::max());
         const StateSpace<0, 1, 1> discrete{.Ts = 0.1};
@@ -341,7 +344,7 @@ TEST_SUITE("Stability Analysis") {
 }
 
 TEST_CASE("pzmap ignores leading-zero padding of a TF numerator") {
-    const auto pz = analysis::pzmap(design::lowpass_2nd<double>(1.0).tf);
+    const auto pz = analysis::pzmap(design::lowpass_2nd<double>(design::SecondOrderSpec{.cutoff = 1.0}).tf);
     CHECK(pz.zeros.empty());
     REQUIRE(pz.poles.size() == 2);
     CHECK(pz.poles[0].abs() == doctest::Approx(2.0 * pi));
@@ -377,21 +380,99 @@ TEST_CASE("Non-uniform time grids are rejected") {
     CHECK(analysis::step(tff, analysis::linspace(0.0f, 100.0f, 100001)).t.size() == 100001);
 }
 
-TEST_CASE("stepinfo flags a response that never reaches 90%") {
+TEST_CASE("step_info flags a response that never reaches 90%") {
     const std::vector<double> t{0.0, 1.0, 2.0, 3.0};
     const std::vector<double> y{0.0, 0.2, 0.5, 0.6};
-    const auto                info = analysis::stepinfo(y, t, 1.0);
+    const auto                info = analysis::step_info(y, t, 1.0);
     CHECK_FALSE(info.risen);
     CHECK(info.rise_time == doctest::Approx(0.0));
-    CHECK(analysis::stepinfo(y, std::vector<double>{0.0, 1.0}, 1.0).peak == doctest::Approx(0.0));
+    CHECK(analysis::step_info(y, std::vector<double>{0.0, 1.0}, 1.0).peak == doctest::Approx(0.0));
 }
 
-TEST_CASE("lsiminfo settles a decay to zero") {
+TEST_CASE("response_info settles a decay to zero") {
     std::vector<double> t, y;
     for (int k = 0; k <= 1000; ++k) {
         t.push_back(k * 0.01);
         y.push_back(std::exp(-k * 0.01));
     }
-    const auto info = analysis::lsiminfo(y, t, 0.0);
+    const auto info = analysis::response_info(y, t, 0.0);
+    CHECK(matlab::lsiminfo(y, t, 0.0).settling_time == info.settling_time);
+    CHECK(matlab::lsiminfo(y, t, 0.0, 0.1).settling_time == analysis::response_info(y, t, 0.0, {.fraction = 0.1}).settling_time);
     CHECK(info.settling_time == doctest::Approx(std::log(50.0)).epsilon(1e-2));
+}
+
+TEST_CASE("the measures of a run read a channel over a window, its times from the window's start") {
+    // y₀ steps to 1 − e^{−t} at t = 0 and, from 10 s, to 2 − e^{−(t−10)}; y₁ is not looked at; x₀ = −y₀
+    analysis::LsimResult<1, 2> run;
+    for (int k = 0; k <= 2000; ++k) {
+        const double t = k * 0.01;
+        const double y = (t < 10.0) ? 1.0 - std::exp(-t) : 2.0 - std::exp(-(t - 10.0));
+        run.t.push_back(t);
+        run.y.push_back(ColVec{y, 99.0});
+        run.x.push_back(ColVec{-y});
+    }
+    const auto second = analysis::step_info(run, 0, {10.0, 20.0}, 2.0);
+    CHECK(second.settling_time == doctest::Approx(std::log(50.0)).epsilon(1e-2));
+    CHECK(second.rise_time == doctest::Approx(std::log(9.0)).epsilon(1e-2));
+    CHECK(second.overshoot == 0.0);
+    CHECK(analysis::step_info(run, 0, {10.0, 20.0}, 2.0, {.fraction = 0.1}).settling_time == doctest::Approx(std::log(10.0)).epsilon(1e-2));
+    CHECK(analysis::step_info(run, analysis::StateIndex{0}, {10.0, 20.0}, -2.0).settling_time == second.settling_time);
+    CHECK(analysis::response_info(run, 0, {0.0, 5.0}, 1.0).max == doctest::Approx(1.0 - std::exp(-5.0)));
+
+    // The error e^{−t} from 1 at 10 s: back within 0.1 at ln 10, ∫|e| = 1 and ∫e² = 1/2
+    const auto error = analysis::error_info(run, 0, {10.0, 20.0}, 2.0, {.error = 0.1});
+    CHECK(error.worst == doctest::Approx(1.0));
+    CHECK(error.worst_time == 0.0);
+    CHECK(error.recovered);
+    CHECK(error.recovery_time == doctest::Approx(std::log(10.0)).epsilon(1e-2));
+    CHECK(error.integral == doctest::Approx(1.0).epsilon(1e-2));
+    CHECK(error.rms == doctest::Approx(std::sqrt(0.5 / 10.0)).epsilon(1e-2));
+    CHECK(error.last == doctest::Approx(-std::exp(-10.0)));
+    CHECK_FALSE(analysis::error_info(run, 0, {10.0, 11.0}, 2.0, {.error = 0.1}).recovered);
+    CHECK(analysis::error_info(run, 0, {50.0, 60.0}, 2.0).worst == 0.0); // no sample there
+    const auto leaves = [](const std::vector<double>& errors) {          // a sample a second over 6 s, the band 0.5
+        analysis::LsimResult<1, 1> at;
+        for (const double e : errors) {
+            at.t.push_back(static_cast<double>(at.t.size()));
+            at.y.push_back(ColVec{e});
+        }
+        return analysis::error_info(at, 0, {0.0, 6.0}, 0.0, {.error = 0.5});
+    };
+    CHECK(leaves({0.0, 5.0, 0.0, 0.0, 0.0, 0.0}).recovery_time == 2.0);
+    CHECK(leaves({0.0, 5.0, 0.0, 5.0, 5.0, 5.0}).recovery_time == 6.0); // out again at the end
+    CHECK(leaves({5.0, 5.0}).recovery_time == 6.0);
+    CHECK(leaves({0.0, 0.0}).recovery_time == 0.0);
+    CHECK(leaves({}).recovery_time == 6.0);
+    const auto jump = [] { // two samples at one time, before and after an event
+        analysis::LsimResult<1, 1> at;
+        at.t = {1.0, 1.0};
+        at.y = {ColVec{0.0}, ColVec{3.0}};
+        return analysis::error_info(at, 0, {0.0, 2.0}, 0.0);
+    }();
+    CHECK(damp::isfinite(jump.rms)); // no time passes
+    CHECK(jump.rms == 0.0);
+    CHECK(jump.worst == 3.0);
+}
+
+TEST_CASE("command_info counts a command's travel, reversals and time on its limits") {
+    // A command per second, held: onto the upper limit, off it and back, then down to the lower one
+    struct Run {
+        std::vector<double>    t{0.0, 7.0};
+        std::vector<ColVec<1>> u{ColVec{0.0}, ColVec{0.0}};
+        std::vector<double>    t_tick{0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+        std::vector<ColVec<1>> command{ColVec{0.0}, ColVec{1.0}, ColVec{1.0}, ColVec{0.5}, ColVec{1.0}, ColVec{-1.0}, ColVec{-1.0}};
+    };
+    const auto info = analysis::command_info(Run{}, 0, {0.0, 7.0}, {.lower = -1.0, .upper = 1.0});
+    CHECK(info.peak == 1.0);
+    CHECK(info.min == -1.0);
+    CHECK(info.travel == doctest::Approx(1.0 + 0.5 + 0.5 + 2.0));
+    CHECK(info.reversals == 3);
+    CHECK(info.landings == 2); // a move from one limit to the other stays on a limit
+    CHECK(info.time_at_upper == doctest::Approx(3.0));
+    CHECK(info.time_at_lower == doctest::Approx(2.0));
+    CHECK(analysis::command_info(Run{}, 0, {1.0, 2.0}).reversals == 0);
+    // A float law's limit of 3.3 is under the double's
+    Run near;
+    near.command.assign(7, ColVec{static_cast<double>(3.3f)});
+    CHECK(analysis::command_info(near, 0, {0.0, 7.0}, {.lower = -3.3, .upper = 3.3}).time_at_upper == doctest::Approx(7.0));
 }

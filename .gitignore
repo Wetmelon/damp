@@ -27,6 +27,7 @@ tup.config
 tests/plots/
 examples/plots/**/*.html
 examples/plots/**/*.npy
+examples/plots/**/*.csv
 examples/plots/js/
 
 # --- HTML --------------------------------------------------------------------
