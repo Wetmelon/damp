@@ -25,6 +25,8 @@
 #include "damp/systems/state_space.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 
@@ -1167,5 +1169,198 @@ TEST_SUITE("reorder_schur at any scale") {
 
     TEST_CASE("double, from 1e-300 to 1e300") {
         check_reorder_scales<double>({1e-300, 1e-160, 1.0, 1e160, 1e300});
+    }
+}
+
+// The integral of a cost or of process noise over one period, ∫₀^Ts e^{Fᵀτ} S e^{Fτ} dτ, and e^{F·Ts}
+// beside it. The inputs are dyadic, so one reference serves float and double: the series of a much
+// smaller step, doubled, in 70-digit decimal arithmetic (SciPy's quad_vec agrees to its own 1e-13).
+TEST_SUITE("van_loan: the integral and the exponential by their series") {
+    using design::detail::van_loan;
+    using design::detail::van_loan_integral;
+    using test::runtime_inf;
+    using test::runtime_nan;
+    using test::within_ulps;
+
+    TEST_CASE("the series' cap: the first count whose remainder is under ε/2 of ‖W‖") {
+        static_assert(design::detail::van_loan_terms<float>() == 10);
+        static_assert(design::detail::van_loan_terms<double>() == 17);
+    }
+
+    TEST_CASE_TEMPLATE("a dense F, over several doublings", T, float, double) {
+        const auto F = Matrix{{-0.5, 1.0, 0.25}, {-2.0, -0.25, 1.0}, {0.5, 0.0, -1.0}}.as<T>();
+        const auto S = Matrix{{2.0, 0.5, 0.0}, {0.5, 1.0, -0.25}, {0.0, -0.25, 4.0}}.as<T>();
+        const auto r = van_loan(F, S, T{1.5});
+        REQUIRE(r.has_value());
+        const Matrix W{{1.5401623560507887, 0.010222469126770294, 0.31909016491666964}, {0.010222469126770294, 1.2303568103845244, 0.64990499386337131}, {0.31909016491666964, 0.64990499386337131, 2.3674527239487748}};
+        const Matrix Phi{{-0.24536559801780491, 0.40212677065973235, 0.36614408962346129}, {-0.640799758575755, -0.18569735103879925, 0.075219205172313022}, {0.078473048272083928, 0.16345378274370967, 0.32997648468494978}};
+        CHECK(within_ulps(r->W, W.as<T>()));
+        CHECK(within_ulps(r->Phi, Phi.as<T>()));
+    }
+
+    TEST_CASE_TEMPLATE("slow modes beside a fast stable one keep every digit", T, float, double) {
+        // A motor's electrical pole, 4096 1/s, under a 31 ms period. Nine doublings of e^{Fh} itself
+        // would cost the slow modes 2⁹·ε.
+        const auto F = Matrix{{0.0, 1.0, 0.0}, {0.0, -0.5, 8.0}, {0.0, -16.0, -4096.0}}.as<T>();
+        const auto S = diag(1.0, 0.25, 0.0625).template as<T>();
+        const auto r = van_loan(F, S, T{0.03125});
+        REQUIRE(r.has_value());
+        const Matrix W{{0.03125, 0.00048559397784591284, 9.3376198976305475e-07}, {0.00048559397784591284, 0.0076944152828056292, 1.488086314349005e-05}, {9.3376198976305475e-07, 1.488086314349005e-05, 7.6583456319307148e-06}};
+        const Matrix Phi{{1.0, 0.030992262819240834, 6.0062712697830597e-05}, {0.0, 0.98354286518721434, 0.0019212313436125614}, {0.0, -0.0038424626872251228, -7.5057834413281674e-06}};
+        CHECK(within_ulps(r->W, W.as<T>()));
+        CHECK(within_ulps(r->Phi, Phi.as<T>()));
+        CHECK(within_ulps(r->W(1, 1), static_cast<T>(W(1, 1)), T{16}));
+        CHECK(within_ulps(r->W(2, 2), static_cast<T>(W(2, 2)), T{16}));
+    }
+
+    TEST_CASE_TEMPLATE("an unstable F", T, float, double) {
+        const auto r = van_loan(Matrix{{0.0, 1.0}, {16.0, 0.5}}.as<T>(), diag(1.0, 0.5).template as<T>(), T{0.5});
+        REQUIRE(r.has_value());
+        CHECK(within_ulps(r->W, Matrix{{16.408518283684405, 4.7145254218863686}, {4.7145254218863686, 1.4213835517659981}}.as<T>()));
+        CHECK(within_ulps(r->Phi, Matrix{{4.0217966715375075, 1.0296008215913919}, {16.47361314546227, 4.5365970823332038}}.as<T>()));
+    }
+
+    TEST_CASE_TEMPLATE("a nilpotent F keeps every entry, at any period", T, float, double) {
+        // Three integrators under white noise on the last: Wᵢⱼ is a power of Ts from 1 to 5, 10²⁰ and
+        // more apart at the short period. A stop on the norm of a term would leave the small ones 0.
+        const Matrix<3, 3, T> F{{T{0}, T{0}, T{0}}, {T{1}, T{0}, T{0}}, {T{0}, T{1}, T{0}}}; // Aᵀ
+        const auto            S = diag(0.0, 0.0, 1.0).template as<T>();
+        for (const T h : {T{0.5}, T{0.0078125}, T{7.62939453125e-06}}) {
+            CAPTURE(h);
+            const auto r = van_loan(F, S, h);
+            REQUIRE(r.has_value());
+            const T h2 = h * h;
+            CHECK(within_ulps(r->W(0, 0), h2 * h2 * h / T{20}));
+            CHECK(within_ulps(r->W(0, 1), h2 * h2 / T{8}));
+            CHECK(within_ulps(r->W(0, 2), h2 * h / T{6}));
+            CHECK(within_ulps(r->W(1, 1), h2 * h / T{3}));
+            CHECK(within_ulps(r->W(1, 2), h2 / T{2}));
+            CHECK(within_ulps(r->W(2, 2), h));
+            CHECK(within_ulps(r->Phi(2, 0), h2 / T{2}));
+            CHECK(within_ulps(r->Phi(1, 0), h));
+            CHECK(r->Phi(0, 1) == T{0});
+        }
+    }
+
+    TEST_CASE_TEMPLATE("F = 0 and S = 0", T, float, double) {
+        const auto S = Matrix{{2.0, 0.5}, {0.5, 1.0}}.as<T>();
+        const auto held = van_loan(Matrix<2, 2, T>{}, S, T{0.25});
+        REQUIRE(held.has_value());
+        CHECK(within_ulps(held->W, Matrix<2, 2, T>(S * T{0.25}), T{1}));
+        CHECK(held->Phi == Matrix<2, 2, T>::identity());
+
+        const auto free = van_loan(Matrix{{0.0, 1.0}, {16.0, 0.5}}.as<T>(), Matrix<2, 2, T>{}, T{0.5});
+        REQUIRE(free.has_value());
+        CHECK(free->W == Matrix<2, 2, T>{});
+        CHECK(within_ulps(free->Phi(0, 0), static_cast<T>(4.0217966715375075)));
+    }
+
+    TEST_CASE_TEMPLATE("one state: W = (e^{2fTs} − 1)/(2f)", T, float, double) {
+        for (const double f : {-64.0, -1.0, 0.0009765625, 2.0}) {
+            CAPTURE(f);
+            const auto r = van_loan(Matrix<1, 1, T>{{static_cast<T>(f)}}, Matrix<1, 1, T>{{T{3}}}, T{0.5});
+            REQUIRE(r.has_value());
+            CHECK(within_ulps(r->W(0, 0), static_cast<T>(3.0 * std::expm1(f) / (2.0 * f)), T{16}));
+            CHECK(within_ulps(r->Phi(0, 0), static_cast<T>(std::exp(0.5 * f)), T{4}, T{1}));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("S at any scale, and its symmetric part alone", T, float, double) {
+        const auto F = Matrix{{0.0, 1.0}, {-4.0, -0.5}}.as<T>();
+        const auto S = Matrix{{2.0, 0.5}, {0.5, 1.0}}.as<T>();
+        const auto W = van_loan_integral(F, S, T{1}).value();
+        const T    big = damp::is_same_v<T, float> ? static_cast<T>(1.2676506002282294e30) : static_cast<T>(1.0715086071862673e301); // 2¹⁰⁰, 2¹⁰⁰⁰
+        for (const T c : {big, T{1} / big}) {
+            const auto scaled = van_loan_integral(F, Matrix<2, 2, T>(S * c), T{1});
+            REQUIRE(scaled.has_value());
+            CHECK(within_ulps(Matrix<2, 2, T>(*scaled * (T{1} / c)), W));
+        }
+        const auto skewed = van_loan_integral(F, Matrix{{2.0, 0.75}, {0.25, 1.0}}.as<T>(), T{1});
+        REQUIRE(skewed.has_value());
+        CHECK(within_ulps(*skewed, W));
+        CHECK((*skewed)(0, 1) == (*skewed)(1, 0));
+    }
+
+    TEST_CASE_TEMPLATE("an overflow over the period or a non-finite input is refused", T, float, double) {
+        volatile T rate = T{1000};
+        const auto I = Matrix<2, 2, T>::identity();
+        const auto fast = Matrix<2, 2, T>(I * static_cast<T>(rate));
+        CHECK_FALSE(van_loan(fast, I, T{1}).has_value());
+        CHECK_FALSE(van_loan(fast, Matrix<2, 2, T>{}, T{1}).has_value()); // S = 0, but e^{F·Ts} overflows
+        CHECK(van_loan(Matrix<2, 2, T>(fast * T{-1}), I, T{1}).has_value());
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+            Matrix<2, 2, T> M = I;
+            M(0, 1) = bad;
+            CHECK_FALSE(van_loan(M, I, T{1}).has_value());
+            CHECK_FALSE(van_loan(I, M, T{1}).has_value());
+            CHECK_FALSE(van_loan(I, I, bad).has_value());
+        }
+    }
+
+    TEST_CASE("constant evaluation, whose products skip zeros, agrees with run time") {
+        constexpr auto F = Matrix{{0.0, 1.0, 0.0}, {0.0, -0.5, 8.0}, {0.0, -16.0, -4096.0}}.as<float>();
+        constexpr auto S = diag(1.0, 0.25, 0.0625).as<float>();
+        constexpr auto at_compile_time = van_loan(F, S, 0.03125f).value();
+        volatile float Ts = 0.03125f;
+        const auto     at_run_time = van_loan(F, S, static_cast<float>(Ts)).value();
+        CHECK(within_ulps(at_compile_time.W, at_run_time.W));
+        CHECK(within_ulps(at_compile_time.Phi, at_run_time.Phi));
+    }
+}
+
+namespace {
+/** @brief Every pole of @p got beside one of @p want, to 64 ulps of @p scale (the closed loop's norm). */
+template<size_t N, typename T>
+void check_poles(const damp::array<damp::complex<T>, N>& got, const damp::array<damp::complex<T>, N>& want, T scale) {
+    damp::array<bool, N> used{};
+    for (size_t i = 0; i < N; ++i) {
+        size_t best = N;
+        for (size_t j = 0; j < N; ++j) {
+            if (!used[j] && (best == N || (got[i] - want[j]).abs() < (got[i] - want[best]).abs())) {
+                best = j;
+            }
+        }
+        used[best] = true;
+        CAPTURE(i);
+        CHECK((got[i] - want[best]).abs() <= T{64} * eps<T>() * scale);
+    }
+}
+} // namespace
+
+TEST_SUITE("the poles a design reports are its closed loop's") {
+    // discrete_lqr and continuous_lqr report the eigenvalues their certificate computed, of A − BK with
+    // the residual's K; closed_loop_poles computes them again from the K the result ships.
+
+    TEST_CASE_TEMPLATE("discrete and continuous LQR, and a placed gain", T, float, double) {
+        const auto A = Matrix{{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, -0.98, 0.0}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 20.6, 0.0}}.as<T>();
+        const auto B = Matrix{{0.0}, {1.0}, {0.0}, {-2.0}}.as<T>();
+        const auto Q = diag(10.0, 1.0, 100.0, 1.0).template as<T>();
+        const auto R = Matrix{{1.0}}.as<T>();
+
+        const auto c = design::detail::continuous_lqr(A, B, Q, R);
+        REQUIRE(c.success);
+        check_poles(c.e, stability::closed_loop_poles(A, B, c.K), Matrix<4, 4, T>(A - (B * c.K)).norm());
+
+        const StateSpace plant{.A = A, .B = B, .C = Matrix<1, 4, T>{{T{1}, T{0}, T{0}, T{0}}}};
+        const auto       sampled = discretize(plant, static_cast<T>(0.02)).value();
+        const auto       d = design::detail::discrete_lqr(sampled.A, sampled.B, Q, R);
+        REQUIRE(d.success);
+        check_poles(d.e, stability::closed_loop_poles(sampled.A, sampled.B, d.K), Matrix<4, 4, T>(sampled.A - (sampled.B * d.K)).norm());
+
+        const auto p = design::detail::place_on(plant, damp::array<damp::complex<T>, 4>{T{-2}, T{-3}, T{-4}, T{-5}});
+        REQUIRE(p.success);
+        check_poles(p.e, stability::closed_loop_poles(A, B, p.K), Matrix<4, 4, T>(A - (B * p.K)).norm());
+    }
+
+    TEST_CASE_TEMPLATE("a filter's late reading leaves its delay states' poles at 0 to roundoff", T, float, double) {
+        // eig(A − L C) is the same spectrum, but splits the pair at 0 by √ε.
+        const StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}.as<T>(), .B = Matrix{{0.0}, {1.0}}.as<T>(), .C = Matrix{{1.0, 0.0}}.as<T>()};
+        const auto       kf = design::kalman(plant, static_cast<T>(0.01), design::KalmanNoise{.Q = diag(0.0, 0.01).template as<T>(), .R = static_cast<T>(1e-6)}, design::OutputDelay<2>{static_cast<T>(0.015)});
+        REQUIRE(kf.success);
+        size_t at_zero = 0;
+        for (const auto& z : kf.e) {
+            at_zero += (z.abs() <= T{64} * eps<T>()) ? size_t{1} : size_t{0};
+        }
+        CHECK(at_zero == 2);
     }
 }

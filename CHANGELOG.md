@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Changed
+
+- `constexpr` designs on a continuous plant need fewer compile-time operations, 29% fewer for the largest MPC measured. A cost or a noise density sampled over a fast stable mode now keeps the slow modes' digits ([#452](https://github.com/Wetmelon/damp/issues/452)).
+
 ## [0.5.2] — 2026-12-14
 
 API names and headers, with the designs' math unchanged. Three changes break: `matrix.hpp` is the matrix type without the linear algebra, `InputLimits` is `ActuatorLimits`, and three setters return whether they took the value.

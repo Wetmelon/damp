@@ -108,26 +108,26 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
 - Compile-time budget: a `constexpr` design counts against the compiler's constant-evaluation budget.
   - g++ 14's `-fconstexpr-ops-limit` defaults to 2^25 (33,554,432) operations, and clang's `-fconstexpr-steps` to 2^20 (1,048,576) steps.
   - Clang counts about 8 times fewer steps than g++ counts operations for the same design.
-  - Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 4.4 M operations on g++, and `make` checks each sketch against clang's default, and `tests/test_linearize_design.cpp` too, an LQG of that shape on a compile-time `design::linearize`.
+  - Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 3.3 M operations on g++, and `make` checks each sketch against clang's default, and `tests/test_linearize_design.cpp` too, an LQG of that shape on a compile-time `design::linearize`.
   - A design past a default needs the flag raised to the next power of two above its count.
   - Damp's own build sets `-fconstexpr-ops-limit=67108864` (2^26) on g++, and `-fconstexpr-steps=100000000` for its tests on clang.
-  - Measured with g++ 14.2 and clang 23 with `-ffast-math`, the smallest budget that compiles each design (#107, #419):
+  - Measured with g++ 14.2 and clang 23 with `-ffast-math`, the smallest budget that compiles each design (#107, #419, #452):
 
   | Design | g++ operations | clang steps |
   | --- | --- | --- |
   | PID by SIMC on an FOPDT | < 0.26 M | < 0.26 M |
-  | LQR, 2 states | 0.56 M | < 0.26 M |
-  | MHE, 4 states, a window of 10 | 2.9 M | 0.34 M |
-  | LQG, 4 states, 2 readings | 4.5 M | 0.57 M |
-  | LQG with an `InputDisturbance` and `InputDelay<3>`: 8 filter states | 17 M | 2.1 M |
-  | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DareCost`: 9 filter states | 26 M | 3.1 M |
-  | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs and 40 QP iterations | 33 M | 3.8 M |
+  | LQR, 2 states | 0.41 M | < 0.26 M |
+  | MHE, 4 states, a window of 10 | 2.6 M | 0.31 M |
+  | LQG, 4 states, 2 readings | 3.5 M | 0.44 M |
+  | LQG with an `InputDisturbance` and `InputDelay<3>`: 8 filter states | 15 M | 1.7 M |
+  | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DareCost`: 9 filter states | 21 M | 2.4 M |
+  | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs and 40 QP iterations | 24 M | 2.8 M |
   | `mpc<8, 8>` with `InvariantSet<128>`, 2 states | 130 M | 19 M |
 
-  - On g++ every design above fits the default but the last: the MPC with a disturbance model fits it with 4 readings too, with about 1% to spare.
+  - On g++ every design above fits the default but the last: the MPC with a disturbance model fits it with 4 readings too, with about 29% to spare.
   - The cost grows with the size of the model a design works on, the plant with its delay and disturbance states.
-  - The Van Loan exponentials that discretize a continuous cost or noise work on a matrix twice that size. The DARE iterates on matrices of the model's size, one LU factorization a step.
-  - In the MPC with a disturbance model and 2 readings, the filter's design is done by about 11 M operations, on the model the MPC samples once for it and the QP; the MPC's period cost and terminal DARE take most of the rest.
+  - The integral that discretizes a continuous cost or noise is a series of products on the model with its held inputs, most of whose entries are zero, which constant evaluation skips. The DARE iterates on full matrices of the model's size, one LU factorization a step.
+  - In the MPC with a disturbance model and 2 readings, the filter's design is done by about 10 M operations, on the model the MPC samples once for it and the QP; the MPC's period cost and terminal DARE take most of the rest.
   - An `InvariantSet` dominates its design: it solves a QP per candidate row.
 - GCC older than 13.3, below the floor:
   - GCC 11 and 12 do not deduce a law through `LQR`, `LQI`, `LQG` or `LQGI` (`LQG law{res}`). `Law<kRes, T>` and `StateFeedback law{res}` deduce.
@@ -219,14 +219,14 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
 
 | Call | 2 states | 4 states | 8 states | 12 states |
 | ---- | -------- | -------- | -------- | --------- |
-| `discretize(sys, Ts)` | 1.7 KB | 4.2 KB | 12.2 KB | 24.9 KB |
-| `design::state_feedback(sys, Ts, config)` | 5.6 KB | 15.1 KB | 47.2 KB | 97.7 KB |
-| `design::kalman(sys, Ts, noise)` | 2.8 KB | 9.6 KB | 37.7 KB | 83.7 KB |
-| `mat::expm(A)` | 0.6 KB | 2.4 KB | 8.1 KB | 17.8 KB |
+| `discretize(sys, Ts)` | 1.4 KB | 3.9 KB | 11.5 KB | 23.6 KB |
+| `design::state_feedback(sys, Ts, config)` | 2.1 KB | 5.8 KB | 18.6 KB | 38.6 KB |
+| `design::kalman(sys, Ts, noise)` | 2.0 KB | 6.6 KB | 22.6 KB | 48.6 KB |
+| `mat::expm(A)` | 0.5 KB | 2.0 KB | 7.6 KB | 16.7 KB |
 | `mat::solve(A, b)` | 0.3 KB | 0.8 KB | 2.1 KB | 4.5 KB |
 | `KalmanFilter::update(y)` | 0.2 KB | 0.8 KB | 1.8 KB | 3.7 KB |
 | `KalmanFilter::predict(u)` | under 0.1 KB | 0.3 KB | 0.8 KB | 1.8 KB |
 
-- The sampled designs take most of theirs in the matrix exponential of the Van Loan block, 2·(NX + NU) rows for `state_feedback` and 2·NX for `kalman`.
+- The sampled designs take most of theirs in the Riccati solution's certificate, the rank test of a pole near the stability boundary: a complex NX × 2·NX singular value decomposition.
 - `KalmanFilter::update` holds about six NX×NX temporaries.
 - A fixed-gain law or observer (`LQR`, `LQG`, `FixedGainObserver`) holds vectors only.

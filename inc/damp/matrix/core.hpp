@@ -1526,6 +1526,55 @@ template<MatrixLike Mat, MatrixLike Sym>
     return result;
 }
 
+namespace mat::detail {
+
+/**
+ * @brief A·B where the product is known to be symmetric: its lower triangle, mirrored
+ *
+ * About half of A·B's multiplies, and symmetric to the last bit. For a congruence M X Mᵀ,
+ * quadratic_form takes M and X. This one is for a product whose factors are already at hand, such
+ * as the doubling's Aₖᵀ·(Hₖ Wₖ⁻¹Aₖ). A product that is not symmetric gives its lower triangle's mirror
+ * image. The entries are summed as operator*'s are, in the same two orders: a dot product each at
+ * run time, and a row at a time past the zeros of A under constant evaluation.
+ */
+template<size_t N, size_t K, typename T>
+[[nodiscard]] constexpr Matrix<N, N, T> symmetric_product(const Matrix<N, K, T>& a, const Matrix<K, N, T>& b) {
+    Matrix<N, N, T> result{};
+    const T* const  ap = a.data();
+    const T* const  bp = b.data();
+    T* const        rp = result.data();
+    for (size_t i = 0; i < N; ++i) {
+        const T* const arow = ap + (i * K);
+        T* const       rrow = rp + (i * N);
+        if (!damp::is_constant_evaluated()) {
+            for (size_t j = 0; j <= i; ++j) {
+                T acc{};
+                for (size_t k = 0; k < K; ++k) {
+                    acc += arow[k] * bp[(k * N) + j];
+                }
+                rrow[j] = acc;
+            }
+        } else {
+            for (size_t k = 0; k < K; ++k) {
+                const T aik = arow[k];
+                if (aik == T{0}) {
+                    continue;
+                }
+                const T* const brow = bp + (k * N);
+                for (size_t j = 0; j <= i; ++j) {
+                    rrow[j] += aik * brow[j];
+                }
+            }
+        }
+        for (size_t j = 0; j < i; ++j) {
+            rp[(j * N) + i] = rrow[j];
+        }
+    }
+    return result;
+}
+
+} // namespace mat::detail
+
 /**
  * @brief Unary negation for any MatrixLike type
  */

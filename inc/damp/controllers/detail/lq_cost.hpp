@@ -17,7 +17,6 @@
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/math/math.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/delay_split.hpp"
 #include "damp/systems/state_space.hpp"
@@ -223,17 +222,15 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size
                 M(NE + NU + i, NL + j) = CiD(i, j);
             }
         }
-        const auto W = van_loan_integral(A_aug, S, h);
-        const auto E = mat::expm(Matrix<NA, NA, T>(A_aug * h));
-        if (!W || !E) {
+        const auto over = van_loan(A_aug, S, h); // the stretch's motion and its cost
+        if (!over) {
             return damp::nullopt;
         }
-        const Matrix<NQ, NA, T> Mt = M.t();
-        total = total + ((Mt * *W) * M);
-        start = E->template block<NE, NA>(0, 0) * M;
+        total = total + mat::detail::symmetric_product(Matrix<NQ, NA, T>(M.t()), Matrix<NA, NQ, T>(over->W * M));
+        start = over->Phi.template block<NE, NA>(0, 0) * M;
     }
-    total.template block<NU, NU>(NL, NL) = total.template block<NU, NU>(NL, NL) + (w.R * Ts);
-    total = (total + total.t()) * static_cast<T>(0.5);
+    const Matrix<NU, NU, T> Rd = (w.R + w.R.t()) * (Ts * T{0.5});
+    total.template block<NU, NU>(NL, NL) = total.template block<NU, NU>(NL, NL) + Rd;
     if (!mat::all_of(total, [](T v) { return damp::isfinite(v); })) {
         return damp::nullopt;
     }

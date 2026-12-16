@@ -28,7 +28,6 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/eigen.hpp"
-#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
@@ -43,8 +42,9 @@ using mat::detail::scale_by_pow2;
 /** @brief A Riccati solution and why it failed: X is meaningful only when status is ok. */
 template<size_t NX, typename T>
 struct [[nodiscard]] RiccatiSolution {
-    Matrix<NX, NX, T>    X{};                                         ///< Stabilizing solution (status ok)
-    design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, or the cause class of the failure
+    Matrix<NX, NX, T>                 X{};                                         ///< Stabilizing solution (status ok)
+    damp::array<damp::complex<T>, NX> e{};                                         ///< Closed-loop poles eig(A − BK) the certificate read (status ok)
+    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, or the cause class of the failure
 };
 
 /** @brief The residual of a Riccati equation at X, the gain and closed loop it implies, and its relative size. */
@@ -277,8 +277,7 @@ template<size_t NX, size_t NU, typename T = double>
     //!   Converges quadratically: Hk → X for any stabilizable/detectable pair.
 
     Matrix<NX, NX, T> Ak = A_eff;
-    Matrix<NX, NX, T> Gk = B * R_inv_Bt_opt.value();
-    Gk = (Gk + Gk.t()) * T{0.5};
+    Matrix<NX, NX, T> Gk = mat::detail::symmetric_product(B, R_inv_Bt_opt.value());
     Matrix<NX, NX, T> Hk = Q_eff;
 
     const T   tol = default_tol<T>(); // relative: 1e-6f / 1e-12 of ‖X‖, so a covariance in m² converges like one in counts²
@@ -303,8 +302,9 @@ template<size_t NX, size_t NU, typename T = double>
         const Matrix<NX, NX, T>  AkT = Ak.t();
 
         const Matrix Ak_next = Ak * WinvA;
-        const Matrix Gk_next = Gk + ((Ak * WinvG) * AkT);
-        const Matrix Hk_next = Hk + ((AkT * Hk) * WinvA);
+        //! Wk⁻¹Gk and Hk Wk⁻¹ are symmetric, so both updates are: half of each last product.
+        const Matrix Gk_next = Gk + mat::detail::symmetric_product(Matrix<NX, NX, T>(Ak * WinvG), AkT);
+        const Matrix Hk_next = Hk + mat::detail::symmetric_product(AkT, Matrix<NX, NX, T>(Hk * WinvA));
 
         const T diff = (Hk_next - Hk).norm();
         Ak = Ak_next;
@@ -935,18 +935,20 @@ template<size_t NX, size_t NU, typename T>
  * Where compute_eigenvalues isolates a pole by a permutation that pole is exact, and its
  * scaling of the rest agrees with D whenever nothing is isolated.
  *
+ * @param ev The eigenvalues of @p Acl, which the solve computes once, for this test and for its
+ *           result's poles
  * @see "Controllability and observability conditions of linear autonomous systems" (Hautus, 1969)
  */
 template<bool Discrete, size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool closed_loop_certified(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NU, T>& B,
-    const Matrix<NX, NX, T>& Q,
-    const Matrix<NU, NU, T>& R,
-    const Matrix<NX, NU, T>& N,
-    const Matrix<NX, NX, T>& Acl
+    const Matrix<NX, NX, T>&       A,
+    const Matrix<NX, NU, T>&       B,
+    const Matrix<NX, NX, T>&       Q,
+    const Matrix<NU, NU, T>&       R,
+    const Matrix<NX, NU, T>&       N,
+    const Matrix<NX, NX, T>&       Acl,
+    const mat::EigenResult<NX, T>& ev
 ) {
-    const auto ev = mat::compute_eigenvalues(Acl);
     if (!ev.success) {
         return false;
     }
@@ -1041,11 +1043,10 @@ template<size_t NX, size_t NU, typename T = double>
         out.status = DesignStatus::bad_weights; // R singular
         return out;
     }
-    //! G and Q_eff are symmetric only to roundoff as products; symmetrized, H is Hamiltonian
-    //! to the last bit and Laub's symmetry test reads only the solve's error.
-    const Matrix<NX, NX, T> G_prod = B * Rinv_Bt_opt.value();
+    //! G and Q_eff are symmetric only to roundoff as products; made exactly symmetric, H is
+    //! Hamiltonian to the last bit and Laub's symmetry test reads only the solve's error.
+    const Matrix<NX, NX, T> G = mat::detail::symmetric_product(B, Rinv_Bt_opt.value());
     const Matrix<NX, NX, T> Q_fold = Q - N * Rinv_Nt_opt.value();
-    const Matrix<NX, NX, T> G = (G_prod + G_prod.t()) * T{0.5};
     const Matrix<NX, NX, T> A_eff = A - B * Rinv_Nt_opt.value();
     const Matrix<NX, NX, T> Q_eff = (Q_fold + Q_fold.t()) * T{0.5};
 
@@ -1094,11 +1095,13 @@ template<size_t NX, size_t NU, typename T = double>
     if (!riccati_residual_certified(sol.r)) {
         return out; // not_converged
     }
-    if (!closed_loop_certified<false>(A, B, Q, R, N, sol.r.Acl)) {
+    const auto poles = mat::compute_eigenvalues(sol.r.Acl);
+    if (!closed_loop_certified<false>(A, B, Q, R, N, sol.r.Acl, poles)) {
         out.status = DesignStatus::not_stabilizable;
         return out;
     }
     out.X = sol.X;
+    out.e = poles.values;
     out.status = DesignStatus::ok;
     return out;
 }
@@ -1267,10 +1270,12 @@ template<size_t NX, size_t NU, typename T>
     if (!riccati_residual_certified(sol.r)) {
         return failed(DesignStatus::not_converged);
     }
-    if (!closed_loop_certified<true>(A, B, Q, R, N, sol.r.Acl)) {
+    const auto poles = mat::compute_eigenvalues(sol.r.Acl);
+    if (!closed_loop_certified<true>(A, B, Q, R, N, sol.r.Acl, poles)) {
         return failed(DesignStatus::not_stabilizable);
     }
     out.X = sol.X;
+    out.e = poles.values;
     out.status = DesignStatus::ok;
     return out;
 }
@@ -1451,23 +1456,99 @@ using ::damp::detail::schur_subdiagonal;
 using ::damp::detail::solve_care;
 using ::damp::detail::solve_dare;
 
+/** @brief A linear system's motion over one period and the integral of a weight along it (van_loan). */
+template<size_t N, typename T>
+struct VanLoan {
+    Matrix<N, N, T> Phi{}; ///< e^{F·Ts}
+    Matrix<N, N, T> W{};   ///< ∫₀^Ts e^{Fᵀτ} S e^{Fτ} dτ, symmetric to the last bit
+};
+
 /**
- * @brief ∫₀^Ts e^{Fᵀτ} S e^{Fτ} dτ (Van Loan), by scaling and squaring on the pair (e^{Fh}, W(h)).
+ * @brief The terms past the first after which van_loan's series is converged to ε/2, whatever F and S
+ *
+ * With ‖F‖h ≤ ½ term k of W(h) is at most ‖Sh‖/(k + 1)!, so what follows term K is under
+ * 1.1·‖Sh‖/(K + 2)!, and ‖W(h)‖ is at least (3 − e)·‖Sh‖: the series cut at K is off by less than
+ * 4/(K + 2)! of ‖W(h)‖. K is the first count that puts that under ε/2: 10 in float, 17 in double.
+ * The terms of e^{Fh} − I, at most ‖Fh‖/(2ᵏ(k + 1)!), fall faster.
+ */
+template<typename T>
+[[nodiscard]] constexpr int van_loan_terms() {
+    int terms = 0;
+    T   bound = T{2}; // 4/(terms + 2)!
+    while (bound > eps<T>() * T{0.5}) {
+        ++terms;
+        bound /= static_cast<T>(terms + 2);
+    }
+    return terms;
+}
+
+/**
+ * @brief True when adding @p term again would leave every entry of @p sum as it is: |termᵢⱼ| ≤ ¼ε·|sumᵢⱼ|
+ *
+ * Entry by entry, not by norm: at a short period a chain of integrators has entries of W many
+ * orders of magnitude apart (Ts⁵/20 beside Ts for three), and a test on the norm would stop before
+ * the small ones have a term at all.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool series_settled(const Matrix<N, N, T>& term, const Matrix<N, N, T>& sum) {
+    const T* const tp = term.data();
+    const T* const sp = sum.data();
+    for (size_t i = 0; i < N * N; ++i) {
+        if (!(damp::abs(tp[i]) <= damp::abs(sp[i]) * (eps<T>() * T{0.25}))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief e^{F·Ts} and ∫₀^Ts e^{Fᵀτ} S e^{Fτ} dτ (Van Loan), by the series of the pair (e^{Fh} − I, W(h)), then doubled
  *
  * The integral of a cost (F = Ā, S = Q̄) or of process noise (F = Aᵀ, S = G Q_c Gᵀ) over one
  * period. A single exponential of @f$ [-F^\top\; S;\, 0\; F]\,T_s @f$ gives
  * @f$ W = M_{22}^\top M_{12} @f$, but a fast stable mode makes @f$ e^{-F^\top T_s} @f$ grow
  * like @f$ e^{|\lambda| T_s} @f$, so @f$ M_{12} @f$ is that large and the product carries an
  * absolute error of @f$ \varepsilon\, e^{|\lambda| T_s} \|S\| @f$ (from |λ|·Ts ≈ 35 in
- * double, 15 in float). The block is taken instead at @f$ h = T_s/2^s @f$ with
+ * double, 15 in float). The pair is taken instead at @f$ h = T_s/2^s @f$ with
  * @f$ \|F\|_F h \le 1/2 @f$, where nothing cancels, and doubled s times:
  * @f$ W(2h) = W(h) + e^{F^\top h} W(h) e^{F h} @f$, @f$ e^{2Fh} = (e^{Fh})^2 @f$.
  *
- * @return W (symmetric), or damp::nullopt on a non-finite entry or result
+ * The doubling runs on @f$ Y = e^{Fh} - I @f$,
+ * @f[
+ *   W \leftarrow 2W + Y^\top W + W Y + Y^\top W Y, \quad Y \leftarrow 2Y + Y^2,
+ * @f]
+ * because a fast mode makes h so short that a slow mode's entry of @f$ e^{Fh} @f$ is 1 to within a
+ * few ε: squared, the rounding of that entry doubles every time, to @f$ 2^s \varepsilon @f$, while Y
+ * holds the slow mode to its own relative precision.
+ *
+ * At h both come from their Taylor series, on N × N matrices rather than the block's 2N × 2N. The
+ * integrand is @f$ e^{\mathcal{L}\tau} S @f$ with @f$ \mathcal{L}(X) = F^\top X + X F @f$, so
+ * @f[
+ *   W(h) = \sum_{k \ge 0} T_k, \quad T_0 = S h, \quad
+ *   T_k = \frac{h}{k + 1} \left( F^\top T_{k-1} + T_{k-1} F \right),
+ * @f]
+ * and one product gives both halves of a term, the second the first's transpose. The sum ends at the
+ * first term too small to change an entry of either sum (series_settled()): at once for F = 0, and
+ * with every term there is for a nilpotent F, a chain of integrators. A later term has nothing to
+ * add then, short of a cancellation inside the sum: an entry's next term is made of the entries'
+ * last ones. Where an entry does cancel, the sum runs to van_loan_terms(), by which it has converged
+ * in norm for every F and S, so no input leaves it unconverged.
+ *
+ * Limits. The error is a few ε of ‖W‖, with a fast stable mode beside slow ones too. A
+ * strongly non-normal F (couplings far above its eigenvalues, as with states in very different units)
+ * has an ill-conditioned exponential and loses digits with it.
+ *
+ * @param F  The motion's matrix, ż = F z
+ * @param S  The weight; only its symmetric part counts
+ * @param Ts The period [s]
+ * @return e^{F·Ts} and W, or damp::nullopt on a non-finite entry or result (an unstable mode that
+ *         overflows over the period)
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), §3
+ * @see "Nineteen Dubious Ways to Compute the Exponential of a Matrix, Twenty-Five Years Later"
+ *      (Moler & Van Loan, 2003), §3 (the series and its truncation, scaling and squaring)
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> van_loan_integral(const Matrix<N, N, T>& F, const Matrix<N, N, T>& S, T Ts) {
+[[nodiscard]] constexpr damp::optional<VanLoan<N, T>> van_loan(const Matrix<N, N, T>& F, const Matrix<N, N, T>& S, T Ts) {
     T a = F.norm() * damp::abs(Ts);
     if (!damp::isfinite(a)) {
         return damp::nullopt;
@@ -1481,25 +1562,76 @@ template<size_t N, typename T>
         h *= T{0.5};
         ++s;
     }
-    Matrix<2 * N, 2 * N, T> Z{};
-    Z.template block<N, N>(0, 0) = F.t() * (-h);
-    Z.template block<N, N>(0, N) = S * h;
-    Z.template block<N, N>(N, N) = F * h;
-    const auto E = mat::expm(Z);
-    if (!E) {
-        return damp::nullopt;
+    // Rescale an extreme S by an exact power of two so its series terms neither flush to zero
+    // under FTZ/DAZ nor overflow during squaring; normal S pays only the max-entry scan.
+    T smax = T{0};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            const T v = damp::abs(S(i, j));
+            if (!damp::isfinite(v)) {
+                return damp::nullopt;
+            }
+            if (v > smax) {
+                smax = v;
+            }
+        }
     }
-    Matrix<N, N, T> Phi = E->template block<N, N>(N, N);
-    Matrix<N, N, T> W = Phi.t() * E->template block<N, N>(0, N);
+    constexpr T kScaleLo = damp::numeric_limits<T>::min() / (eps<T>() * eps<T>());
+    constexpr T kScaleHi = damp::numeric_limits<T>::max() * eps<T>();
+    const int   s_exp = (smax > T{0} && (smax < kScaleLo || smax > kScaleHi)) ? mat::detail::binary_exponent(smax) : 0;
+    const auto  scaled_S = [&](size_t i, size_t j) { return (s_exp != 0) ? mat::detail::scale_by_pow2(S(i, j), -s_exp) : S(i, j); };
+
+    const Matrix<N, N, T> Fh = F * h;
+    const Matrix<N, N, T> Fht = Fh.t();
+    Matrix<N, N, T>       Y = Fh; // e^{Fh} − I
+    Matrix<N, N, T>       W{};
+    const T               half_h = h * T{0.5};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            W(i, j) = (scaled_S(i, j) + scaled_S(j, i)) * half_h;
+        }
+    }
+    Matrix<N, N, T> dY = Y;
+    Matrix<N, N, T> dW = W;
+    constexpr int   kTerms = van_loan_terms<T>();
+    for (int k = 1; k <= kTerms; ++k) {
+        const Matrix<N, N, T> FtW = Fht * dW;
+        dW = (FtW + FtW.t()) * (T{1} / static_cast<T>(k + 1));
+        dY = (Fh * dY) * (T{1} / static_cast<T>(k + 1));
+        W = W + dW;
+        Y = Y + dY;
+        if (series_settled(dY, Y) && series_settled(dW, W)) {
+            break;
+        }
+    }
     for (int k = 0; k < s; ++k) {
-        W = W + ((Phi.t() * W) * Phi);
-        Phi = Phi * Phi;
+        const Matrix<N, N, T> YtW = Y.t() * W;
+        W = (W * T{2}) + (YtW + YtW.t()) + mat::detail::symmetric_product(YtW, Y);
+        Y = (Y * T{2}) + (Y * Y);
     }
-    W = (W + W.t()) * T{0.5};
-    if (!mat::all_of(W, [](T v) { return damp::isfinite(v); })) {
+    if (s_exp != 0) {
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                W(i, j) = mat::detail::scale_by_pow2(W(i, j), s_exp);
+            }
+        }
+    }
+    const VanLoan<N, T> out{.Phi = Matrix<N, N, T>::identity() + Y, .W = W};
+    const auto          finite = [](T v) { return damp::isfinite(v); };
+    if (!mat::all_of(out.W, finite) || !mat::all_of(out.Phi, finite)) {
         return damp::nullopt; // an unstable mode overflowed over the period
     }
-    return W;
+    return out;
+}
+
+/** @brief ∫₀^Ts e^{Fᵀτ} S e^{Fτ} dτ alone (van_loan): a cost (F = Ā, S = Q̄) or process noise (F = Aᵀ, S = G Q_c Gᵀ) over one period. */
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> van_loan_integral(const Matrix<N, N, T>& F, const Matrix<N, N, T>& S, T Ts) {
+    const auto pair = van_loan(F, S, Ts);
+    if (!pair) {
+        return damp::nullopt;
+    }
+    return pair->W;
 }
 
 } // namespace detail
@@ -1591,10 +1723,10 @@ struct [[nodiscard]] LQRResult {
  *     = \begin{bmatrix} M_{11} & M_{12} \\ 0 & M_{22} \end{bmatrix}, \quad
  *   \begin{bmatrix} Q_d & N_d \\ N_d^\top & R_d \end{bmatrix} = M_{22}^\top M_{12}.
  * @f]
- * The exponential is taken over a fraction of the period short enough that the product does
- * not cancel, then doubled up to @f$ T_s @f$ (detail::van_loan_integral()), so a model that
- * keeps a fast stable mode (an electrical pole under a slowly sampled outer loop) gets its
- * weights to working precision.
+ * They are computed without that exponential, whose product cancels on a fast stable mode: by the
+ * integral's own series over a fraction of the period, then doubled up to @f$ T_s @f$
+ * (detail::van_loan()), so a model that keeps such a mode (an electrical pole under a slowly
+ * sampled outer loop) gets its weights to working precision.
  *
  * @note This is the cost-discretization step of MATLAB®'s lqrd(A, B, Q, R, Ts).
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978),
@@ -1729,7 +1861,7 @@ template<size_t NX, size_t NU, typename T = double>
     }
     out.K = K.value();
     out.S = sol.X;
-    out.e = stability::closed_loop_poles(A, B, out.K);
+    out.e = sol.e;
     return set_status(out, DesignStatus::ok);
 }
 
@@ -1786,7 +1918,7 @@ template<size_t NX, size_t NU, typename T = double>
     }
     out.K = K.value();
     out.S = sol.X;
-    out.e = stability::closed_loop_poles(A, B, out.K);
+    out.e = sol.e;
     return set_status(out, DesignStatus::ok);
 }
 
