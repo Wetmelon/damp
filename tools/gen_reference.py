@@ -50,7 +50,7 @@ COPIED = re.compile(r"@(?:copydoc|copybrief|overload)\b")
 # duplication — they get one file-level section instead. math.hpp (the public
 # dispatcher) and complex.hpp stay in the scalar-math tables.
 BACKEND_FILES = {"trig.hpp", "math_backend.hpp", "damp_backend.hpp",
-                 "series_backend.hpp", "std_fallback.hpp", "constexpr_math.hpp"}
+                 "fast_backend.hpp", "c29_backend.hpp", "series_backend.hpp", "std_fallback.hpp", "constexpr_math.hpp"}
 
 
 def doxygen_math_to_md(t):
@@ -120,7 +120,7 @@ def decl(code):
             return None  # file-level / namespace brief, not a public entity
         # Consume template parameter headers (possibly line-wrapped) and requires-
         # clauses whole: their `class X` / `requires(...)` tokens would otherwise be
-        # picked up as the entity name (DsogiPll's Resonator param, "requires" fns).
+        # picked up as the entity name (a `template<typename> class` param, "requires" fns).
         if tmpl_depth > 0 or s.startswith("template"):
             tmpl_depth = max(0, tmpl_depth + s.count("<") - s.count(">"))
             continue
@@ -327,7 +327,7 @@ out.append("\nInternal, compile-time-selected implementations of the `damp::` sc
 out.append("| File | Role |")
 out.append("| ---- | ---- |")
 for name in ("math_backend.hpp", "std_fallback.hpp", "damp_backend.hpp",
-             "series_backend.hpp", "constexpr_math.hpp", "trig.hpp"):
+             "fast_backend.hpp", "c29_backend.hpp", "series_backend.hpp", "constexpr_math.hpp", "trig.hpp"):
     f = ROOT / "math" / name
     role = brief_text(f.read_text(encoding="utf-8", errors="replace")[:1500])
     if not role:

@@ -17,11 +17,10 @@
  * Open plots/estimation/eskf_3d.html → Play.
  */
 
-#include <random>
 #include <vector>
 
 #include "animate_3d.hpp"
-#include "damp/control.hpp"
+#include "damp/workbench.hpp"
 #include "eskf_estimator.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
@@ -72,10 +71,9 @@ int main() {
 
     // White noise at the design's 1σ: the gyro's one-sided density over the band a sample at kTs holds,
     // 1/(2 kTs), and each reading's σ
-    std::mt19937                     rng{2026};
-    std::normal_distribution<double> unit{0.0, 1.0};
-    const auto                       white = [&](double sigma) { return Vec3{sigma * unit(rng), sigma * unit(rng), sigma * unit(rng)}; };
-    const double                     gyro_std = damp::sqrt(damp::reading_variance(kGyroDensity, 0.5 / kTs));
+    sim::RandomSource rng{2026}; // the same stream on every toolchain
+    const auto        white = [&](double sigma) { return rng.normal(Vec3{sigma, sigma, sigma}); };
+    const double      gyro_std = damp::sqrt(damp::reading_variance(kGyroDensity, 0.5 / kTs));
 
     const Vec3<float> gravity = gravity_nav<float>(NavFrame::ENU);
     const Vec3<float> field = kField.as<float>();

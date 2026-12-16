@@ -97,6 +97,7 @@ local plot_outputs = {
     },
     heater_lqg_sil = {
         'plots/control/heater_lqg.html',
+        'plots/control/heater_lqg.csv',
     },
     heater_mpc_sil = {
         'plots/control/heater_mpc.html',

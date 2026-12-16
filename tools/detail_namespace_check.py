@@ -18,8 +18,8 @@ This script reads every header under inc/damp, follows its namespaces, and fails
     (damp::design, damp::mat, damp::sim, ...: any damp::X that has a damp::X::detail), except a
     using-declaration at namespace scope directly in that side's detail;
   - `damp::detail::` anywhere else in damp, where `detail::` already means damp::detail;
-  - `design::detail::` outside damp::design: a design internal a runtime calls is shared, so it
-    lives in damp::detail and design::detail names it;
+  - `design::detail::` in a runtime: a design internal a runtime calls is shared, so it lives in
+    damp::detail and design::detail names it (the host layers above the designs may call it);
   - the same name brought into one side's detail by two using-declarations (one place per name);
   - another side's `X::detail::` (mat::detail, stability::detail, design::detail, ...) spelled from
     a side that is not above it in LAYERS: a lower layer's detail is called from the layers above
@@ -59,8 +59,8 @@ LAYERS = {
     "damp::design": 2,  # the designs, beside the runtimes
     "damp::analysis": 3,  # host analysis over both
     "damp::sim": 3,  # host simulation
-    "damp::plot": 3,  # host plots
-    "damp::matlab": 4,  # the aliases, over everything
+    "damp::plot": 4,  # host plots, over the analysis and the simulation they draw
+    "damp::matlab": 5,  # the aliases, over everything
 }
 
 # Comments, string and character literals, which may hold braces or a spelling themselves.
@@ -170,7 +170,7 @@ def main() -> int:
             continue
         side = side_of(namespace, sides)
         if kind == "design":
-            if side != "damp::design":
+            if side != "damp::design" and LAYERS.get(side or "damp", 0) <= LAYERS["damp::design"]:
                 failures.append(f"{where}: design::detail:: in {namespace}: a design internal this side calls too is "
                                 "shared: define it in damp::detail and name it in design::detail with a using-declaration")
             continue

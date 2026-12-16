@@ -11,12 +11,14 @@ A DC motor's speed from its drive voltage, fitted by a bump test as a first-orde
 
 | Symbol | Code | Value | Meaning |
 | ------ | ---- | ----- | ------- |
-| $`K`$ | `K` | $`20`$ rad/s per V | Static gain: the speed a volt holds |
-| $`\tau`$ | `tau` | $`0.2`$ s | Time constant: the rotor's inertia against its back-EMF |
-| $`L`$ | `L` | $`0.02`$ s | Apparent dead time: the driver and the speed estimate |
-| $`V_{max}`$ | `v_max` | $`12`$ V | The supply: the driver's limit either way |
+| $`K`$ | `Motor::K` | $`20`$ rad/s per V | Static gain: the speed a volt holds |
+| $`\tau`$ | `Motor::tau` | $`0.2`$ s | Time constant: the rotor's inertia against its back-EMF |
+| $`L`$ | `Motor::L` | $`0.02`$ s | Apparent dead time: the driver and the speed estimate |
+| $`V_{max}`$ | `Motor::v_max` | $`12`$ V | The supply: the driver's limit either way |
 | $`T_s`$ | `Ts` | $`0.01`$ s | Control period (100 Hz) |
-| $`\tau_c`$ | `tau_c` | $`0.05`$ s | SIMC's closed-loop time constant |
+| $`\tau_c`$ | `closed_loop_time` | $`0.05`$ s | SIMC's closed-loop time constant |
+
+These are the first row of `kMotors`, the table of hardware variants, and `speed_pi` is the design of the row `kVariant` names. Each row gets its own gains, `speed_pi_of<V>`, from the same call, with $`\tau_c = 2.5 L`$ (`closed_loop_time`).
 
 Replace $`K`$, $`\tau`$ and $`L`$ with your own bump test's: step the voltage, read the speed, and fit the curve (the dead time is where it starts to move, $`\tau`$ the time from there to 63 % of the change, $`K`$ the change over the voltage step).
 
@@ -28,13 +30,13 @@ Replace $`K`$, $`\tau`$ and $`L`$ with your own bump test's: step the voltage, r
 P(s) = \frac{K\,e^{-Ls}}{\tau s + 1}
 ```
 
-`design::FOPDT{.K = K, .L = L, .tau = tau}`. The SIL integrates the same model: $`\tau\dot y = K u(t - L) - y`$.
+`design::FOPDT{.K = m.K, .L = m.L, .tau = m.tau}` for a row `m`. The SIL integrates the same model: $`\tau\dot y = K u(t - L) - y`$.
 
 ---
 
 ## SIMC
 
-`design::pid(motor, Ts, design::SIMC{.tau_c = tau_c}, design::ActuatorLimits{.lower = {-v_max}, .upper = {v_max}})`:
+`speed_pi_for(m)` is `design::pid` on that model at `Ts` with `design::SIMC{.tau_c = closed_loop_time(m)}` and `design::ActuatorLimits{.lower = {-m.v_max}, .upper = {m.v_max}}`:
 
 ```math
 K_p = \frac{\tau}{K(\tau_c + L)}, \qquad
@@ -58,12 +60,23 @@ The law clamps the voltage into the `ActuatorLimits` and holds its integral whil
 
 ## SIL
 
-[`pid_sil.cpp`](pid_sil.cpp) integrates the model with RK4 at 1 kHz under `sim::simulate_sampled`; every 10 ms the sketch's `Law<speed_pi, float>` reads the speed, and its voltage reaches the motor two periods ($`L`$) later. Two steps:
+[`pid_sil.cpp`](pid_sil.cpp) integrates the model with RK4 at 1 kHz under `sim::simulate_sampled`; every 10 ms the sketch's `Law<speed_pi, float>` reads the speed, and its voltage reaches the motor $`L`$ later, the simulation's `design::InputDelay<4>{m.L}`. Two steps:
 
 1. **0 → 50 rad/s.** $`K_p \cdot 50 = 7`$ V, inside the supply: the linear response. It reaches 63 % at 67 ms and does not overshoot. The SIL checks 63 % within two periods of $`L + \tau_c`$ (the sample and the hold add up to one each) and under 5 % overshoot.
 2. **50 → 200 rad/s at 1 s.** $`K_p \cdot 150 = 21`$ V asked of 12 V, 10 V to hold. The law holds 12 V, the motor slews toward $`K V_{max} = 240`$ rad/s, and the integral holds at the first step's 2.5 V: no windup, no overshoot. When the law leaves the clamp the integral is still short of 10 V, an offset at the motor's input that this loop recovers at the motor's own $`\tau`$ (the cancelled pole), so the last 2 % takes 0.7 s. The SIL checks the voltage reaches its limit and stays inside it, under 5 % overshoot, and 2 % settling before the full-voltage slew ($`\tau \ln\frac{K V_{max} - 50}{K V_{max} - 200} = 0.31`$ s) plus $`L`$ plus $`\tau \ln 50`$, the time the loop takes to bring an input offset of the whole step to 2 %.
 
 It fails `make` when any of those leaves its band, or when the speed misses 200 rad/s by 0.1 % at 3 s.
+
+Then the same law on the 8 corners of the motor's tolerances (`sim::corners`: $`K`$ ±20 %, $`\tau`$ ±30 %, $`L`$ ±50 %), a step to 50 rad/s each. `sim::sweep` keeps each corner's response and names the worst:
+
+| Worst of the 8 | Value | Corner | Band |
+| -------------- | ----- | ------ | ---- |
+| Overshoot | 28 % | $`K`$ +20 %, $`\tau`$ −30 %, $`L`$ +50 % | 35 % |
+| 2 % settling | 0.55 s | $`K`$ −20 %, $`\tau`$ +30 %, $`L`$ +50 % | $`\tau \ln 50 = 0.78`$ s, the motor on its own |
+
+At the first, the crossover rises to $`\frac{1.2}{0.7}/(\tau_c + L) = 24`$ rad/s, where $`1.5 L`$ and the hold's half period leave about 40° of phase margin.
+
+Last, each row of `kMotors` under its own law: every one reaches 63 % at its own $`L + \tau_c`$. The 12 V motor's law on the 24 V motor has not settled after 1 s, where that motor's own law takes 0.06 s.
 
 Faster recovery: `design::AntiWindup{.tracking_time = tau}` tracks the integral toward the clamped voltage while the clamp holds (back-calculation with $`T_t = T_i`$), and the second step settles in 0.35 s. A smaller $`T_i`$ does it for load steps too: SIMC picks $`4(\tau_c + L)`$ when that is shorter than $`\tau`$.
 
@@ -85,8 +98,8 @@ write_voltage(law.step(speed_target, read_speed()));
 | File | Role |
 | ---- | ---- |
 | [`pid_derivation.md`](pid_derivation.md) | This note |
-| [`pid_controller.hpp`](pid_controller.hpp) | Nameplate, the FOPDT, the SIMC design |
+| [`pid_controller.hpp`](pid_controller.hpp) | The variants' nameplates, the FOPDT, the SIMC design |
 | [`pid_sketch.cpp`](pid_sketch.cpp) | Flashable sketch: the speed in, the voltage out |
-| [`pid_sil.cpp`](pid_sil.cpp) | The FOPDT under the sketch's law, checked |
+| [`pid_sil.cpp`](pid_sil.cpp) | The FOPDT under the sketch's law, its tolerance corners and the variants, checked |
 
 Related examples with plants: [`../cart_pole/`](../cart_pole/), [`../lqi/`](../lqi/), [`../adrc/`](../adrc/).

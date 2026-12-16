@@ -19,11 +19,10 @@
 
 #include <array>
 #include <cstddef>
-#include <random>
 #include <vector>
 
 #include "animate_3d.hpp"
-#include "damp/control.hpp"
+#include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
 #include "ins_navigator_estimator.hpp"
@@ -72,13 +71,12 @@ int main() {
 
     // White noise at the design's numbers: the IMU's one-sided densities over the band a sample at kTs
     // holds, 1/(2 kTs), and each fix's 1σ
-    std::mt19937                     rng{2026};
-    std::normal_distribution<double> unit{0.0, 1.0};
-    const auto                       white = [&](double sigma) { return Vec3{sigma * unit(rng), sigma * unit(rng), sigma * unit(rng)}; };
-    const double                     gyro_std = damp::sqrt(damp::reading_variance(kGyroDensity, 0.5 / kTs));
-    const double                     accel_std = damp::sqrt(damp::reading_variance(kAccelDensity, 0.5 / kTs));
-    const Vec3<double>               g_n = gravity_nav(kFrame);
-    const float                      heading_variance = static_cast<float>(kHeadingStd * kHeadingStd);
+    sim::RandomSource  rng{2026}; // the same stream on every toolchain
+    const auto         white = [&](double sigma) { return rng.normal(Vec3{sigma, sigma, sigma}); };
+    const double       gyro_std = damp::sqrt(damp::reading_variance(kGyroDensity, 0.5 / kTs));
+    const double       accel_std = damp::sqrt(damp::reading_variance(kAccelDensity, 0.5 / kTs));
+    const Vec3<double> g_n = gravity_nav(kFrame);
+    const float        heading_variance = static_cast<float>(kHeadingStd * kHeadingStd);
 
     InsState<double> truth{};    // the vehicle
     InsState<double> free_run{}; // the same IMU mechanized open loop, with no fixes
@@ -120,7 +118,7 @@ int main() {
             nav.predict(ImuSample<float>{.gyro = imu.gyro.as<float>(), .accel = imu.accel.as<float>()}, static_cast<float>(kTs));
             if (k % fix_every == 0) {
                 const Vec3<double> gps = truth.p + white(kPositionStd);
-                const double       heading = ins_heading(truth, kFrame) + (kHeadingStd * unit(rng));
+                const double       heading = ins_heading(truth, kFrame) + rng.normal(kHeadingStd);
                 nav.update_position(gps.as<float>());
                 nav.update_heading(static_cast<float>(heading), heading_variance);
                 if (t >= t_settled) {

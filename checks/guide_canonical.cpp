@@ -41,8 +41,8 @@ static constinit Law<kRes, float> law;
 
 int main() {
     const ColVec x{0.0f, 0.0f}; // position, speed from sensors
-    const ColVec r{1.0f};       // where the mass should be
+    const ColVec y_ref{1.0f};   // where the mass should be
 
     // One tick: the force, clamped into the ActuatorLimits, the integrator held while the clamp is against it
-    write_force(law.step(r, x));
+    write_force(law.step(y_ref, x));
 }

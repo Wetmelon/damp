@@ -1,0 +1,28 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// Reference tick (#402): lqg.cpp's law about an operating point, 2 m from the origin, its readings,
+// references and command absolute. Its rows less lqg's are what a point costs.
+
+#include "balancer.hpp"
+#include "damp/controllers/lqg.hpp"
+#include "damp/controllers/state_feedback.hpp"
+#include "damp/toolbox/bounds.hpp"
+
+namespace {
+
+using namespace damp::design;
+
+constexpr auto kLqg = state_feedback(
+    codegen::kBalancer, codegen::kTs, codegen::kCost, codegen::kNoise, CustomDisturbance{.Bd = codegen::kLoads, .outputs = {0}, .walk = codegen::kLoadWalk}, InputDelay<3>{codegen::kDelay},
+    DemandLimit{.state = 2, .outer = {0, 1}, .lower = -0.26, .upper = 0.26}, codegen::kTorque, codegen::kPoint
+);
+
+} // namespace
+
+extern "C" float tick__lqg_point(const float* y_ref, const float* x_ref, const float* u_ref, const float* y) {
+    static constinit damp::Law<kLqg, float> law;
+    return law.step(*y_ref, codegen::read4(x_ref), *u_ref, codegen::read4(y));
+}

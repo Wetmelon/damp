@@ -9,53 +9,24 @@
 -- Cortex-M4F (FPv4, single precision) and a Cortex-M7 (FPv5, double precision). Each compiler is
 -- skipped (and passes) when it is missing, as the asm dumps are: tools/arm_asm_dump.sh.
 --
--- tup.config names the clang compilers (both optional):
+-- The compilers, the cores and the rule are in rules.lua, which release-checks/codegen/ shares: make
+-- codegen-release-check adds the point ticks' other builds, a soft-float one and TI's compilers.
+--
+-- tup.config names the compilers (all optional):
 --   CONFIG_CODEGEN_CLANG19=C:/Tools/LLVM-19.1.0/bin/clang++   default clang++-19 on PATH
 --   CONFIG_CODEGEN_CLANG=clang++                              default clang++ on PATH
 if tup.getconfig("DAMP_SELF_BUILD") ~= "y" then
     return
 end
 
-local includes = '-I.. -I../../inc -isystem../../libs -isystem../../libs/etl/include'
+tup.include('rules.lua')
 
--- The ticks are built as firmware is: fast-math, no exceptions or RTTI, a section per function.
-local common = '-std=c++20 -ffast-math -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffunction-sections -fdata-sections'
-
-local cores = {
-    { name = 'm33', flags = '-mcpu=cortex-m33 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16' },
-    { name = 'm4f', flags = '-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16' },
-    { name = 'm7', flags = '-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16' },
-}
-
-local function config_or(key, default)
-    local value = tup.getconfig(key)
-    if value == '' then
-        return default
-    end
-    return value
-end
-
--- The constexpr budgets: the MPC's design (51 rows on a 9-state model) takes 2^28 of GCC's
--- operations, four times the tests', and fits clang's under the tests' -fconstexpr-steps.
-local gcc_flags = WARNINGS_COMMON .. ' ' .. WARNINGS_GCC .. ' -fconstexpr-ops-limit=268435456'
-local clang_flags = CLANG_WARNINGS .. ' ' .. CXXFLAGS_CLANG .. CLANG_TEST_CXXFLAGS
-
-local compilers = {
-    { role = 'gcc', driver = '', levels = { 'O2', 'O3', 'Os' }, flags = gcc_flags },
-    { role = 'clang19', driver = '--cxx "' .. config_or('CODEGEN_CLANG19', 'clang++-19') .. '" ', levels = { 'O2' }, flags = clang_flags },
-    { role = 'clang', driver = '--cxx "' .. config_or('CODEGEN_CLANG', 'clang++') .. '" ', levels = { 'O2' }, flags = clang_flags },
-}
-
-for _, compiler in ipairs(compilers) do
-    for _, level in ipairs(compiler.levels) do
-        for _, core in ipairs(cores) do
-            local build = 'build/' .. compiler.role .. '-' .. level .. '-' .. core.name
-            tup.foreach_rule(
-                '*.cpp',
-                'sh ../../tools/arm_asm_dump.sh ' .. compiler.driver .. '--mangled %f %o -' .. level .. ' ' .. core.flags
-                    .. ' ' .. common .. ' ' .. compiler.flags .. ' ' .. includes,
-                { build .. '/%B.asm', '^' .. build .. '/.*\\.(o|rsp)$' }
-            )
+for _, source in ipairs(tup.glob('*.cpp')) do
+    for _, build in ipairs(CODEGEN_MATRIX) do
+        for _, core in ipairs(CODEGEN_CORES) do
+            if codegen_every_make(source, build, core) then
+                codegen_rule(source, build.compiler, build.level, core, '../..')
+            end
         end
     end
 end

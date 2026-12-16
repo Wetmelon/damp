@@ -17,7 +17,7 @@ design's own blocks → the nonlinear plant under the float law.
 | $`T_s`$ | `kTs` | $`0.001`$ s | 1 kHz sample |
 | $`u_{max}`$ | `u_max` | $`1`$ | The actuator's limit |
 | $`x_{\mathrm{op}}`$, $`u_{\mathrm{op}}`$ | `origin` | $`[0,\,0]^\top`$, $`0`$ | Linearization point |
-| $`r`$ | `reference` | $`0.5`$ rad | Setpoint (sketch and SIL) |
+| $`y_{\mathrm{ref}}`$ | `reference` | $`0.5`$ rad | Setpoint (sketch and SIL) |
 | $`x_0`$ | | $`[0,\,0]^\top`$ | SIL initial state |
 | horizon | | $`[0,\,10]`$ s | Simulation |
 
@@ -73,7 +73,7 @@ C
 D = 0
 ```
 
-The design is at the origin while the SIL holds $`r = 0.5`$: there the nonlinear plant needs
+The design is at the origin while the SIL holds $`y_{\mathrm{ref}} = 0.5`$: there the nonlinear plant needs
 $`u_{\mathrm{eq}} = (2/1.5)\sin 0.5 = 0.6392`$, where the linear model says $`(2/1.5)\cdot 0.5 = 0.6667`$.
 The integrator supplies the difference.
 
@@ -98,17 +98,17 @@ R = 0.25
 - `KalmanNoise`: the process noise is the model's error on $`\dot x_2`$, a density of $`10^{-2}`$
   (the sine it linearizes away, an actuator not quite as modeled), none on $`\dot x_1`$; the angle's
   variance as read is $`(1\ \text{mrad})^2 = 10^{-6}`$.
-- `IntegralAction{.Q = 80.0}`: an integrator on $`r - y`$, which holds the angle at $`r`$ on the
-  nonlinear plant. (An LQGI holds r through its integrator; `TrackedOutputs` is for a law without one.)
+- `IntegralAction{.Q = 80.0}`: an integrator on $`y_{\mathrm{ref}} - y`$, which holds the angle at $`y_{\mathrm{ref}}`$ on the
+  nonlinear plant. (The law also feeds y_ref forward; the integrator carries what the model misses.)
 - `ActuatorLimits`: the command is clamped to $`\pm u_{max}`$; the filter runs on the clamped command
   and the integrator holds while the clamp is against it.
 
 Deploy: `static constinit Law<kLqgi, float> law;` in the sketch and the SIL, the design's gains,
-filter, integrator and limits constants of the type; one tick is `law.step(r, y)`.
+filter, integrator and limits constants of the type; one tick is `law.step(y_ref, y)`.
 
 ## Margins (host)
 
-`kLqgi.to_ss()` is the law as a discrete block from $`[r;\,y]`$ to $`u`$. Its $`y \to u`$ channel
+`kLqgi.to_state_space()` is the law as a discrete block from $`[y_{\mathrm{ref}};\,y]`$ to $`u`$. Its $`y \to u`$ channel
 $`K_y`$ (`select(…, 0, 1)`), negated, after the plant the design discretized (`kLqgi.observer.sys`),
 is the loop broken at the plant's input, $`L = -K_y P`$ under unity negative feedback.
 `analysis::loop_response` and `summarize_loop_response` give its gain and phase margins,
@@ -127,8 +127,8 @@ retune (a slower filter, say) that loses them.
 ## SIL
 
 The SIL integrates `plant_nonlinear` with RK4 at 1 ms and ticks the sketch's float law at
-$`T_s`$ through `sim::simulate_sampled`, from rest at the origin to $`r = 0.5`$, for 10 s. The
-command peaks at 0.87, inside its limit. From 8 s to 10 s the angle is within 0.1 mrad of $`r`$
+$`T_s`$ through `sim::simulate_sampled`, from rest at the origin to $`y_{\mathrm{ref}} = 0.5`$, for 10 s. The
+command peaks at 0.87, inside its limit. From 8 s to 10 s the angle is within 0.1 mrad of $`y_{\mathrm{ref}}`$
 (3 µrad: in float the integrator's step $`T_s e`$ falls under half an ulp of its state once $`e`$
 is a few µrad, where it stops) and the command within 0.001 of $`u_{\mathrm{eq}}`$, not the linear
 model's 0.6667.

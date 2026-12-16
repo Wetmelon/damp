@@ -6,7 +6,7 @@ The fewest lines that design and step an LQG with a disturbance model on a plant
 
 ## The law
 
-Take the horizon away from the MPC and what is left is an LQG with a disturbance model: an LQR on the same model with the same cost, the same disturbance-augmented Kalman filter, and a steady-state target computed from the estimated heat loss $`\hat w`$ so that $`y \to r`$ under it (run as `LQG`). It is the law the MPC applies whenever no constraint is active.
+Take the horizon away from the MPC and what is left is an LQG with a disturbance model: an LQR on the same model with the same cost, the same disturbance-augmented Kalman filter, and a steady-state target computed from the estimated heat loss $`\hat w`$ so that $`y \to y_{\mathrm{ref}}`$ under it (run as `LQG`). It is the law the MPC applies whenever no constraint is active.
 
 ```cpp
 constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};  // the block, per second
@@ -33,7 +33,7 @@ The control period is the dead time, 5 s, so one delay state holds it. A longer 
 
 ## What the SIL shows
 
-The block, `kPlant` in degrees above the true room, integrated with RK4 every 0.1 s under `sim::simulate_sampled`, with its true 5 s transport delay, a room 3 °C colder than the controller assumes, and a 5 W part-cooling fan from 240 s. The sketch's `Law<kLaw, float>` ticks every 5 s. Cold start to 210 °C.
+The block, `kPlant` in degrees above the true room, integrated with RK4 every 0.1 s under `sim::simulate_sampled`, with its true 5 s transport delay (`design::InputDelay{kDeadTime}`, given to the simulation as to the design), a room 3 °C colder than the controller assumes, and a 5 W part-cooling fan from 240 s. The sketch's `Law<kLaw, float>` ticks every 5 s. Cold start to 210 °C.
 
 | Heat-up overshoot | Worst error after the fan | Last-minute error under the fan | Power |
 | --- | --- | --- | --- |
@@ -43,10 +43,14 @@ The heat-up holds the heater at 40 W for the first 45 s and ends without oversho
 
 The SIL fails if the heat-up does not reach full power, if the power leaves 0 … 40 W, on an overshoot above 0.1 °C (the thermistor's σ), on a dip under the fan more than 0.5 °C past the 8.5 °C no law can prevent, or on an offset above 0.1 °C in the last minute.
 
+A second run reads the thermistor through `sim::noisy` with the σ the design's `KalmanNoise` states, `kSensorStd` = 0.1 °C. Over the two minutes before the fan the block stays within 0.2 °C rms of the setpoint and the power moves 0.47 W a tick on average. Deadbeat on the raw reading would answer 0.1 °C with $`0.1 / (K(1 - e^{-T_s/\tau})) = 0.11`$ W; the law corrects the temperature it predicts past the dead time and the heat loss it estimates from the same innovation, about four times that. The SIL fails outside 0.1 … 0.7 W a tick: a change that trusts the readings more shows there before it shows in the temperature.
+
+`plots/control/heater_lqg.csv` has that run's trace, every signal at every integration step.
+
 ---
 
 ## Forking it
 
 - Put the fitted $`K`$, $`\tau`$, $`\theta`$ and $`T_s`$ in the nameplate; the design takes the dead time in seconds, `InputDelay{kDeadTime}`, as long as it is at most `kTs`; past that, `InputDelay<N>` holds up to `N * kTs`. The law's type follows.
 - The weights and the noise are per second, so a different `kTs` keeps them. R trades speed for gentleness; at this period, below about 0.17 the loop starts to ring.
-- A trajectory to track rather than a setpoint to hold is the `step({}, x_ref, u_ref, y)` form: `x_ref` is the block temperature along it, `u_ref` the power (the delay state's reference too), and `r = {}` because the reference point carries the trajectory.
+- A trajectory to track rather than a setpoint to hold is the `step({}, x_ref, u_ref, y)` form: `x_ref` is the block temperature along it, `u_ref` the power (the delay state's reference too), and `y_ref = {}` because the reference point carries the trajectory.

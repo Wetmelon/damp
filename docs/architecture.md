@@ -31,6 +31,7 @@ How Damp's public API is shaped: the design calls, the ticks, the limits, the er
     - [The test](#the-test)
     - [Moving the point](#moving-the-point)
     - [A point that is not at rest](#a-point-that-is-not-at-rest)
+  - [Closed inner loops](#closed-inner-loops)
   - [Errors](#errors)
   - [The three spellings of a law](#the-three-spellings-of-a-law)
 
@@ -60,11 +61,11 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 - The spec after a plant (and `Ts`) names its type, one of the kinds its slot takes, with no default; bare braces do not compile, and the refusal names the kinds.
   - Each design lists its slot's kinds once, `using fn_spec = spec_set<kind::…>;`, beside its `option_set`, and bare braces reach the slot as `detail::Unspelled`, its default, which the check refuses.
   - A design with no plant whose spec comes first, before `Ts` (`dob`, `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, …), takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`.
-- `state_feedback`'s spec is `LQRCost{.Q, .R, .N}`, the cost of the LQ gain, `Poles{…}` for the gain placed there, or `Gain{.K}` for one given.
+- `state_feedback`'s spec is `LQRCost{.Q, .R, .N}`, the cost of the LQ gain, `Poles{…}` for the gain placed there (`JordanPoles{.blocks, .objective, .objective_weight}` with the Jordan structure and the objective given), or `Gain{.K}` for one given.
 - A filter design's spec is its gain's, `observer(plant, kTs, spec)`:
   - `KalmanNoise{.Q, .R}` is a noise, and gives the Kalman gain.
   - `kalman(plant, kTs, noise)` is the same call, and `mhe` takes the noise too.
-  - `ObserverPoles{p, …}` are the error poles.
+  - `ObserverPoles{p, …}` are the error poles, `ObserverJordanPoles{.blocks, …}` the same with the structure given.
   - `ObserverGain{.M}` is a gain given.
 - `mpc`'s spec is its cost, `MPCCost{.Qy, .Rdu, .Ru}`, each weight left out its default.
 - A spec takes its sizes and scalar from its fields, and the design converts the scalar to the plant's, as it converts an option's.
@@ -79,7 +80,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 - The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `ActuatorLimits`, `ActuatorRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
 - A call takes at most one option of each kind, in any order, and refuses anything else at compile time.
 - A design lists the kinds it takes once in its header, `using fn_options = option_set<kind::…>;`.
-  - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (an `IntegralAction` beside a `TrackedOutputs`, two filter specs).
+  - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (two filter specs).
   - Its call checks that list, and its refusal names it.
   - `tests/test_option_table.cpp` pins it.
   - `make` checks the matrices of [design_calls.md](design_calls.md) against it, and `make option-table` rewrites them.
@@ -99,19 +100,25 @@ What the gain does not depend on is an option, not part of the cost.
 - An MPC's QP budget is a `QPIterations`.
 - An MPC's input target is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
 - An option carries its own numbers, so the cost is the same with or without it:
-  - `IntegralAction{.Q, .limits, .tracking_time, .outputs}` carries the integrators' cost and limits.
+  - `IntegralAction{.Q, .limits, .tracking_time, .reference_weight, .outputs}` carries the integrators' cost and limits, and the share of y_ref they leave to the feedforward.
   - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
   - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
   - `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` carry the delays.
 
 ### The reference and the target
 
-- Both families hold r through one target, the design's `res.target`.
-- The target holds the outputs a disturbance model's `.outputs` lists.
-- Without a disturbance model, it holds the outputs a `TrackedOutputs` lists, and every output when the one given lists none.
+- Both families hold y_ref through one target, the design's `res.target`.
+- The target holds the outputs a `TrackedOutputs` lists, y_ref in that order.
+- An `IntegralAction` and a disturbance model beside it act on those outputs: every one, or the ones each lists in its own `.outputs`.
+  - Given both, each lists its own and no output is in both. An output neither lists is tracked in feedforward alone.
+  - d̂ moves the target to hold the modelled and the integrated outputs, so it reaches the integrators as no error and the loop's poles are the filter's and the LQI's.
+  - The counts are checked at compile time. The indices are values, so one that is not tracked or that both list is `DesignStatus::bad_output_lists`.
+- Without a `TrackedOutputs`, the tracked outputs are the ones the `IntegralAction` or the disturbance model lists, every output where it lists none. With both, every output is tracked, in y's order.
+- The target is feedforward: u = u* − K·(x − x*). Integrators and a disturbance model add to it and take out what the model misses.
+- An `IntegralAction`'s `reference_weight` scales the feedforward, 1 by default. It is folded into the target's map at design time. At 0 the integrators hold y_ref alone (MATLAB®'s `lqi`), and a `constexpr` design's `Law` holds nothing for it. Where only some of the tracked outputs are integrated, what it leaves out is the share those integrators can supply, so every output still settles at y_ref. It is a field of the `IntegralAction` because only integrators take out the offset a weight other than 1 leaves.
 - A target holds at most one output per input.
-- With neither, the law is a regulator and takes no r, and an MPC runs as an LQR.
-- An MPC's QP weighs every plant output: the held ones toward r, the others toward the target's values.
+- With none of these, the law is a regulator and takes no y_ref, and an MPC runs as an LQR.
+- An MPC's QP weighs every plant output: the held ones toward y_ref, the others toward the target's values.
 - It bounds the outputs an `OutputLimits` lists.
 
 ### Which law the options pick
@@ -127,7 +134,7 @@ What the gain does not depend on is an option, not part of the cost.
 
 - Each takes `LQRCost`, `Poles` or `Gain` as its spec, with the same result and runtime.
 - `mpc` runs as one runtime, `MPC`, on the measured state or through a filter (a `KalmanNoise`, `ObserverPoles` or `ObserverGain`).
-- With a filter and a disturbance model, an LQG or an MPC estimates d and holds r without offset: the same name, and no alias of its own ([#271](https://github.com/Wetmelon/damp/issues/271)).
+- With a filter and a disturbance model, an LQG or an MPC estimates d and holds y_ref without offset: the same name, and no alias of its own ([#271](https://github.com/Wetmelon/damp/issues/271)).
 - A `MeasuredDisturbance` adds to any of them.
   - An LQI or an LQGI then takes at most one integrator per input.
   - The target is the steady state under d.
@@ -251,18 +258,18 @@ No design can check the kind of a number given to it.
 | Takes | control | step | track |
 | --- | --- | --- | --- |
 | Nothing: the regulator | `control()` | `step(m)` | `track(u, m)` |
-| A reference | `control(r)` | `step(r, m)` | `track(u, r, m)` |
+| A reference | `control(y_ref)` | `step(y_ref, m)` | `track(u, y_ref, m)` |
 | A measured disturbance | `control(d)` | `step(d, m)` | `track(u, d, m)` |
-| Both | `control(r, d)` | `step(r, d, m)` | `track(u, r, d, m)` |
+| Both | `control(y_ref, d)` | `step(y_ref, d, m)` | `track(u, y_ref, d, m)` |
 
-- A law takes r when it holds outputs at a reference, and d when its design has a `MeasuredDisturbance`.
-- Each form also takes a planned trajectory after r, `control(r, x_ref, u_ref)` and so on.
-  - Without r it is absolute: x* and u* themselves.
-  - Beside r it adds to the target's steady state.
+- A law takes y_ref when it holds outputs at a reference, and d when its design has a `MeasuredDisturbance`.
+- Each form also takes a planned trajectory after y_ref, `control(y_ref, x_ref, u_ref)` and so on.
+  - Without y_ref it is absolute: x* and u* themselves.
+  - Beside y_ref it adds to the target's steady state.
 - The forms of one law differ in their number of arguments, so a call names one.
 - A law with one input returns its command as a number, as a SISO law does: `float u = law.step(r, x);`.
   - `applied()` reads a number too, and u, u_ref and `back_calculate` take one.
-  - A one-entry r, d or m takes a number, as a `ColVec<1>` does.
+  - A one-entry y_ref, d or m takes a number, as a `ColVec<1>` does.
   - With more inputs the command is a `ColVec<NU, T>`.
 
 ### Handing over
@@ -298,6 +305,10 @@ No design can check the kind of a number given to it.
   - The concepts are `ReadsLimits` and `HoldsLimits`.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
 - Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`.
+- A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
+  - `PRController::set_frequency(w0)` moves the resonance alone, to a PLL's frequency for example, and `gains()` reads it back;
+  - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)` and `set_covariance(P)` replace a reading's noise, its gate and the error covariance. A covariance that is not one leaves the filter not `valid()`.
+- A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel` and `HarmonicAnalyzer`. `set_delay(…)` sets a `Delay`, `set_window(n)` a window. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
 - `Cascade` and `SmithPredictor` forward to the law they hold, and `SwitchedController` sets every law's.
 
 ### The limits structs
@@ -312,10 +323,10 @@ A law's limits struct starts with `actuator`, and a design result holds the same
 | PR's | Also `resonant`, its resonant sum in u's units, from `AntiWindup` |
 | ESC's | `actuator`, `operating_point` (from `OperatingPointLimits`) |
 | `MHELimits` | `state`, the bounds of the states its `StateLimits` lists, and `disturbance`, those of d̂ with a disturbance model, hard rows of the window |
-| `RlsLimits` | `parameters`, the box its `ParameterLimits` gives |
+| `RLSLimits` | `parameters`, the box its `ParameterLimits` gives |
 
-- The MHE reads and sets its limits the same way; `design::mhe` takes `kalman`'s disturbance models.
-- An RLS (`design::rls`) reads and sets its `RlsLimits` too, and retunes its memory τ with `gains()` and `set_gains(g)`.
+- The MHE reads and sets its limits the same way; `design::mhe` takes `kalman`'s disturbance models, and a `DisturbanceLimits` on d̂.
+- An RLS (`design::rls`) reads and sets its `RLSLimits` too, and retunes its memory τ with `gains()` and `set_gains(g)`.
 
 ### The clamp and the law's memory
 
@@ -347,7 +358,7 @@ A law's limits struct starts with `actuator`, and a design result holds the same
 A design about an operating point takes a linearization as the plant, or a `design::OperatingPoint{.x, .u, .y}` option. Its gain, its filter and its target's maps are the deviation model's. Its runtime works in deviations inside, and the user sees none of them.
 
 - Everything a user passes in or reads out is absolute. A deviation is internal, under an internal name.
-- A law takes x or y, r and a planned trajectory in absolute units and returns u, within the limits its design was given.
+- A law takes x or y, y_ref and a planned trajectory in absolute units and returns u, within the limits its design was given.
 - An estimator takes the absolute reading and input, and `state()`, `step()` and every estimate are the estimate itself: at rest at x_op, `state()` is x_op.
 - A limit is absolute in the design's options, in `limits()` and in `set_limits(lim)`.
 - `set_operating_point(op)` takes the plant's point on every runtime, the type the design took, and `operating_point()` returns it. A runtime that holds no y_op returns .x and .u alone: an LQ law on a measured state, and the model inverses.
@@ -361,22 +372,22 @@ A design about an operating point takes a linearization as the plant, or a `desi
 | A measured state x | absolute | x as given; the law reads x − x_op entry by entry in K's product |
 | A filter's estimate | `state()`, `step()`, `state_estimate()`: absolute, x_op added on the call | δx̂ = x̂ − x_op, less the anchor too with a disturbance model, read in place as `at_command()` |
 | A reading y, an input u | absolute | y − y_op and u − u_op, formed once per tick |
-| A reference r | in y's units | r − r_op, formed once, where a target or the integrators read an offset |
+| A reference y_ref | in y's units | y_ref − y_op, formed once, where a target or the integrators read an offset |
 | A planned trajectory (x*, u*) | absolute | less the point, where the state is a filter's deviation |
 | The command, `applied()` | absolute | absolute: u_op + δu is formed once, as the command |
 | `ActuatorLimits`, an MPC's `OutputLimits` and `StateLimits`, an MHE's `StateLimits`, a `DemandLimit` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
-| A disturbance estimate d̂, a move limit, x_ref and u_ref beside r | a difference, with no point in it | the same |
-| A target's steady state | `equilibrium(r, d)`: absolute, the offset added | nothing absolute: the tick takes its move from the point, `shift(r − r_op, d)` |
+| A disturbance estimate d̂, a move limit, x_ref and u_ref beside y_ref | a difference, with no point in it | the same |
+| A target's steady state | `equilibrium(y_ref, d)`: absolute, the offset added | nothing absolute: the tick takes its move from the point, `shift(y_ref − y_op, d)` |
 | A disturbance model's anchor | `anchor_state()`, `anchor_input()`: absolute, the point added on the call | its move from the point, as `SteadyStateTarget::anchor` hands it over |
-| An MPC's `Preview` and input target | in y's units at each step; `input_target()` absolute | the preview less r_op at each step, and the input target less u_op at each move, formed once |
+| An MPC's `Preview` and input target | in y's units at each step; `input_target()` absolute | the preview less y_op at each step, and the input target less u_op at each move, formed once |
 | An MHE's readings, inputs, `reset(x0)`, `state()` and `window_state(k)` | absolute | a window of deviations: each reading, input and seed less the point, formed once, and the point added to what is read out |
 | A model inverse's y*, x* and u* | absolute | the point alone: the maps run on y* − y_op (`OutputInverse`) or x* − x_op (`StateFeedforward`), and x_op and u_op are added to what they give |
 | The operating point | the plant's x, u and y | on the runtime's model: u_op in each input delay state, y_op in each late reading's |
 
 - The stored deviation has one internal name, `at_command()`. A law reads it in place: an LQ law's K multiplies it, and an MPC's QP starts from it.
 - No tick takes an estimate to absolute units and back. x_op + δx̂ rounds δx̂ at x_op's resolution, and K multiplies what is left.
-- No tick forms a target absolute and takes the point off it again. An LQ law's and an MPC's target is its move from the point, target_d·d + target_r·(r − r_op) (`SteadyStateTarget::shift`). The absolute form, target_r·r + offset, rounds that move at x_op's resolution wherever the target is off the state's float grid, at any optimization level.
-- A disturbance model's anchor is that move too. `SteadyStateTarget::anchor(estimator, r)` takes r in y's units, forms r − r_op (the target holds r_op, its `reference`), and hands the filter the move as it is (`FixedGainObserver::anchor_from_point`). The law's gain multiplies the filter's deviation from the target itself. A target and an observer composed by hand get the same where the hand law's gain multiplies `at_command()`. `state()` less `anchor_state()` does not: each is read out absolute, rounded at x_op's resolution.
+- No tick forms a target absolute and takes the point off it again. An LQ law's and an MPC's target is its move from the point, target_d·d + target_y_ref·(y_ref − y_op) (`SteadyStateTarget::shift`). The absolute form, target_y_ref·y_ref + offset, rounds that move at x_op's resolution wherever the target is off the state's float grid, at any optimization level.
+- A disturbance model's anchor is that move too. `SteadyStateTarget::anchor(estimator, y_ref)` takes y_ref in y's units, forms y_ref − y_op (the target holds y_op, its `reference`), and hands the filter the move as it is (`FixedGainObserver::anchor_from_point`). The law's gain multiplies the filter's deviation from the target itself. A target and an observer composed by hand get the same where the hand law's gain multiplies `at_command()`. `state()` less `anchor_state()` does not: each is read out absolute, rounded at x_op's resolution.
 - `FixedGainObserver::anchor(x_t, u_t)` still takes an anchor absolute, for a target of your own. It carries the point's rounding: in float at x_op = 4096 the anchor is held to 2.4e-4.
 - A map that would multiply a value of the point's size runs on the difference. `StateFeedforward` forms x* − x_op before B⁺(A − I) multiplies it, and `OutputInverse` forms y* − y_op before X_h and U_h do. B⁺(A − I)·x* and B⁺(A − I)·x_op taken apart each round at the point's size.
 - `step()` and `state()` return by value where the stored state is a deviation (a point, or a disturbance model's anchor), and by const reference otherwise.
@@ -402,7 +413,7 @@ e = y - (y_{op} + C\,\delta\hat{x}),
 and the sum in brackets rounds C δx̂ at y_op's resolution. In float at y_op = 4096 that is 2.4e-4 on every tick, where C δx̂ carried 1e-8, and the gain feeds it back into the estimate. g++ did this at `-O3 -ffast-math` on an LQG with a disturbance model, which was 0.5 off on a command near 2, and with `-march=x86-64-v3` on the recursive Kalman filter, 6.8e-4 off on an estimate of order 1.
 
 - Each difference from the point goes through `detail::formed` (`estimation/detail/estimate.hpp`): an empty `asm` that takes the value in a register, with no instruction, which the compiler cannot regroup across.
-- That covers y − y_op, u − u_op, r − r_op, a `Preview` less r_op at each step, a trajectory less the point, an input target less u_op, an anchor given absolute less the point, and y − C·x_op for a reading with a C of its own.
+- That covers y − y_op, u − u_op, y_ref − y_op, a `Preview` less y_op at each step, a trajectory less the point, an input target less u_op, an anchor given absolute less the point, and y − C·x_op for a reading with a C of its own.
 - The fence does not help where an absolute value was formed first. That is a rounding at any optimization level, and the cure is not to form it: see the target, the anchor and the inverses above.
 - A sum with the point is not a cancellation: an estimate read out, the command. It needs no fence.
 - The point costs no precision beyond the reading's own: a float reading near y_op already carries half an ulp of y_op.
@@ -414,7 +425,7 @@ Every law and estimator about a point is checked against the hand-offset design:
 
 - `tests/test_operating_point_design.cpp` holds the LQ laws and the filters, `tests/test_operating_point_qp.cpp` the MPC, `tests/test_operating_point_mhe.cpp` the MHE, and `tests/test_operating_point_inverse.cpp` the model inverses and linearizations.
 - The far-point tests run in float at x_op = 4096 and compare to a few ulps.
-- A far-point test needs a target off the state's float grid to catch a target or an anchor formed absolute. A reading y = x puts the target for r on the grid, and the rounding is exactly 0. The tests gear the reading, y = 0.3·x.
+- A far-point test needs a target off the state's float grid to catch a target or an anchor formed absolute. A reading y = x puts the target for y_ref on the grid, and the rounding is exactly 0. The tests gear the reading, y = 0.3·x.
 - Every reading, input and reference goes through `handed_over()`, a volatile, as a sensor's would.
 - A test that forms y_op + δy where the compiler sees it gives fast-math the δy back for free. It then shows a precision no firmware gets and hides the regrouping, or it regroups the hand design's arithmetic and invents a difference.
 - The runner builds at `-O3 -ffast-math`. A change to a difference from the point is also checked at `-O2` and at `-O3 -ffast-math -march=x86-64-v3`, where multiply-adds fuse.
@@ -422,7 +433,7 @@ Every law and estimator about a point is checked against the hand-offset design:
 ### Moving the point
 
 - `set_operating_point(op)` takes the plant's `design::OperatingPoint`, any scalar, on every runtime that holds its point in members (`::Dense` and `::Tunable`).
-- `.x` and `.u` left out are 0. `.y` left out does not compile on a runtime that reads it: a filter's readings, r in y's units, output limits.
+- `.x` and `.u` left out are 0. `.y` left out does not compile on a runtime that reads it: a filter's readings, y_ref in y's units, output limits.
 - A runtime whose model holds more than the plant places the point on it: u_op in each input delay state, y_op in each late reading's state, 0 for a measured disturbance's input (`detail::filter_point`).
 - The estimate, the limits and the memory stay where they are. A target's offset moves with the point.
 - A point with an entry that is not finite is refused: false, nothing changed.
@@ -447,6 +458,19 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 - A `StateSpace` with an `OperatingPoint` option has no model to ask. The caller states that the StateSpace is the deviation's model about that point, and the design takes it.
 - A linearization without an `OperatingPoint` is at the origin and about no point (`LinearizationResult::about_point`, #396): a design on it is the plain design on its Jacobians, and its `::Tunable` and `::Dense` hold no point. It still refuses an origin that is not at rest, and one where the output y = h(0, 0) is not 0 (`LinearizationResult::reads_zero`, the same bound on y as on the drift, and a `RestTolerance`'s `.output` as on the drift its `.drift`), an offset a law about no point would not subtract, with `DesignStatus::output_offset`. `OperatingPoint{}` names the origin as the point.
 
+## Closed inner loops
+
+- A linear law's result has `to_state_space()`: its discrete tick as a block from [r; y] to u, with no limit active. y is what the law reads, the model's state on a measured state. An estimator's is from [u; y] to its estimate, and a digital filter's from its input to its output.
+- The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, lead-lag and ADRC; a Smith predictor's is its `primary_pid()`'s.
+- A failed design's block is the zero system.
+- `design::close_loop(plant, inner, opts...)` closes the inner law on its plant and returns a `ClosedLoopModel`, a `PlantModel` the outer design takes as a discrete plant, in its form without `Ts` (#431).
+  - `DrivenReferences` names the inner references the outer command drives, `MeasuredOutputs` the plant outputs the outer law reads, and `InnerTicks` how many inner ticks an outer one takes.
+  - `TrackedOutputs` names the output a single-loop inner law reads and holds at its r.
+  - The resampling is exact for a command held over the inner ticks, Φ = Aᴺ and Γ = Σ Aᵏ B.
+- The inner loop has to be stable on the part of the plant its law reads. A mode it does not read, the position outside a speed loop, stays for the outer law. `design::pid` on the model certifies the modes its own reading shows, and refuses one it does not show only where it grows.
+- A reading is taken before the tick's command, so a feedthrough is of the command before it. `close_loop` refuses one on an output either law reads, and `design::pid` on a discrete plant counts it one tick late.
+- About an operating point the model's point has the inner references' values as its `.u`, so an outer LQ law or MPC commands absolute references.
+
 ## Errors
 
 - A refusal is reported through `optional`, `bool success`, `DesignStatus`, `valid()` or a compile-time constraint.
@@ -456,13 +480,13 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 
 ## The three spellings of a law
 
-A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but the MHE (a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153)), const by default:
+A `constexpr` design deploys as `Law<kRes, T>` in three spellings, const by default:
 
 - `Law<kRes, T>` takes its structure from the design and holds its values as constants of the type.
   - The structure is which terms exist, the sizes, which matrix entries are exactly 0, and which options and limits the design gives.
   - The values are the gains and the limits.
   - It has no `set_gains` or `set_limits`.
-  - An MPC keeps its QP data and limits in members ([#227](https://github.com/Wetmelon/damp/issues/227)).
+  - An MPC and an MHE keep their QP data and limits in members, with rows in the QP for the limits the design gave ([#227](https://github.com/Wetmelon/damp/issues/227)): the u rows of an MPC need an `ActuatorLimits`, an MHE's on d̂ a `DisturbanceLimits`.
 - `Law<kRes, T>::Tunable` has the same structure, with its values as members.
   - `set_gains` and `set_limits` retune them within that structure.
   - They refuse a gain that needs a term or a nonzero the design does not have, and a limit it left out.
@@ -488,8 +512,9 @@ The masked product:
 - Every product with a matrix of a `constexpr` design's `Law` goes through one masked product, `detail::sparse_mul` (`matrix/pattern_matrix.hpp`), the product of the matrix on its `SparsityPattern` (`PatternMatrix`) with a vector.
 - It is expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags.
 - Some stores are dense on purpose:
-  - An MPC's QP data, in members ([#227](https://github.com/Wetmelon/damp/issues/227)).
+  - An MPC's and an MHE's QP data, in members.
   - A `KalmanFilter`'s covariance, on a `PatternMatrix`.
   - An LQ `::Tunable`'s back-calculation map `Unwind`, which `set_gains` recomputes.
-  - The MHE, whose `Law` is its runtime with members.
-- A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>` and `detail::ConstantMasked<kM>`.
+- A new runtime with a matrix gets the three stores through it: dense members, and one store template whose matrices are `detail::OnDesign<kM, Constant>`, the nonzeros as members (`detail::MaskedOf`) or as constants of the type (`detail::ConstantMasked`).
+- `Law<kRes, T>` is one pair of templates for every family. A family registers the runtime its result runs as on each store, `detail::law_family` (`controllers/detail/law_family.hpp`). A law that holds another (an ADRC's ESO, a Smith predictor's PID) takes its type from its own store, `Store::template sub<I, Dense>`: the part's own runtime on the same spelling. A composite law does too (`controllers/detail/composite.hpp`): its one set is the operator's own data, and `CompositeCore` holds its parts and gives what every composite shares, an all-or-nothing `set_gains(res)` among it.
+

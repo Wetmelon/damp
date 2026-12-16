@@ -33,9 +33,16 @@ tree.
 
 ```bash
 make                   # format + compiledb + build + run tests
+make t T="test_svd"    # build and run the named suites of tests/ only, in seconds; ARGS='-tc="Matrix*"' goes to doctest
 make tests             # build tests, then run
-make clang-tests       # build the three test runners with clang too, then run (about 70 s)
+make doctor            # each tool the checks use: found or not, its version, what it covers, its tup.config key
+make ci                # make without the formatting and the examples
+make release-check     # before a release: make, clang-tests and every check below, each skip a failure
+make clang-tests       # build the test runners with clang too, then run (about 70 s)
 make codegen-budget    # rewrite checks/codegen/budget.txt from the reference ticks' build
+make codegen-release-check  # the codegen budget's slower builds (release-checks/codegen/)
+make lto-check         # the filters' suites linked with -flto, g++ and clang (release-checks/lto/)
+make flag-matrix       # the test runners at -O1 to -Oz, with and without fast-math, g++ and clang (release-checks/flags/)
 tup --quiet tests      # compile tests only
 tup --quiet compiledb  # refresh compile_commands.json, no full rebuild
 ./tests/build/test_runner.exe -ts="Matrix Functions"              # one suite (tests/build/test_runner on Unix)
@@ -44,10 +51,10 @@ tup --quiet compiledb  # refresh compile_commands.json, no full rebuild
 
 **Final check: always run `make`.** Before reporting work as done, run plain
 `make` and confirm it exits 0. It is the only command that covers everything:
-formatting, the test runner, both backend runners, examples (built *and* run),
+formatting, the test runner, the backend runners, examples (built *and* run),
 the embedded/freestanding/workbench/no-C++-headers contract checks, the
-runtime-includes check (`law.hpp` reaches no eigensolver, SVD, matrix function or
-discretization), the option matrices of `docs/design_calls.md` against the
+runtime-includes check (`law.hpp` and the LQ and MPC runtime cores reach no
+eigensolver, matrix function or discretization), the option matrices of `docs/design_calls.md` against the
 headers and the codegen budget. It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
 don't conflict on them, and `make refs` regenerates them on `main` after merges.
 `tup tests`, `test_runner`, or a hand-built subset are for iterating, not a
@@ -57,9 +64,10 @@ also wants `make clang-tests`, which builds the runners with clang
 (`clang-tests/`, skipped without clang++ 19+ on PATH). A check whose tool is
 missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA, g++ 13.3) passes
 without running, and `make` names it on its last lines: a pass covers only
-what ran.
+what ran. `make STRICT=1` fails on a skip instead, and `make release-check`
+always does: run it before tagging, not per change. There is no CI.
 
-**Codegen budget** (`checks/codegen/`, #307): a reference tick per family (PID, LQI, an LQG and an MPC with a disturbance model, a Kalman and an ESKF update, a biquad, a FIR), each an `extern "C"` function in its own file, compiled with `arm-none-eabi-g++` at -O2, -O3 and -Os and with clang 19 and the newest clang at -O2, for a Cortex-M33, M4F and M7. `make` fails when a tick's static instruction count or `cycle_guesser.py` estimate grows more than 2% past `checks/codegen/budget.txt`, when it gains a VDIV, a VSQRT or a library call, or when it calls a soft-float routine. A change that moves a tick on purpose runs `make codegen-budget` and commits the table with it; a conflict in the table is resolved the same way. A compiler that is missing, or of another version than the table's, is skipped and named on `make`'s last lines; `CONFIG_CODEGEN_CLANG19` and `CONFIG_CODEGEN_CLANG` in `tup.config` name the two clangs.
+**Codegen budget** (`checks/codegen/`, #307): a reference tick per family (PID, LQR, LQI, an LQG and an MPC with a disturbance model, a Kalman and an ESKF update, a biquad, a FIR), each an `extern "C"` function in its own file, compiled with `arm-none-eabi-g++` at -O2, -O3 and -Os and with clang 19 and the newest clang at -O2, for a Cortex-M33, M4F and M7. `make` fails when a tick's static instruction count or `cycle_guesser.py` estimate grows more than 2% past `checks/codegen/budget.txt`, when it gains a VDIV, a VSQRT or a library call, or when it calls a soft-float routine. A change that moves a tick on purpose runs `make codegen-budget` and commits the table with it; a conflict in the table is resolved the same way. A compiler that is missing, or of another version than the table's, is skipped and named on `make`'s last lines; `CONFIG_CODEGEN_CLANG19` and `CONFIG_CODEGEN_CLANG` in `tup.config` name the two clangs. `make codegen-release-check` compares the rows `make` leaves out: the ticks about an operating point but for one build, a soft-float Cortex-M3, and TI's compilers for a Cortex-R5F and a C29 (`CONFIG_TI_ARM_CLANG`, `CONFIG_TI_C29_CLANG`).
 
 **Windows: run `make` from PowerShell or cmd, not Git Bash.** Git Bash puts MSYS `sh` first on PATH, whose tools write `*-pipe-nt-*` files that tup rejects ("was written to, but is not in .tup/db") and whose coreutils go missing inside tup jobs (`basename: command not found`). From PowerShell, `sh` is `C:\Tools\binutils\bin\sh.exe` (busybox), which works.
 
@@ -119,7 +127,10 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
   - gains a user retunes go through `gains()` / `set_gains(g)`.
 - A move limit is multiplied by the period where the limit or the period is set, never on a fixed-rate tick.
 - An option a design leaves out costs its `Law` no code and no RAM: `checks/pay_for_use.cpp` fails `make` where it costs code, and the tests, comparing sizes as relations and never byte counts, where it costs RAM (#274).
-- Every product with a matrix of a `constexpr` design's `Law` goes through `detail::sparse_mul`. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
+- Every product with a matrix of a `constexpr` design's `Law` goes through `detail::sparse_mul`. A new runtime with a matrix gets the three stores through it: dense members, and one `Store<Res, T, Constant>` template whose matrices are `detail::OnDesign<kM, Constant>` (the nonzeros as members or as constants of the type).
+- `Law` is written once, in `controllers/law.hpp`. A family registers its result with a `detail::law_family` specialization and writes no `Law` of its own (`controllers/detail/law_family.hpp`):
+  - a family of matrices names its runtime on each store, `dense`, `tunable` and `constant`;
+  - a family of scalar gains derives from `detail::gain_set_family` and gives `runtime<Res, T, Gains>` and the checked `gain_set<Res, T>()` on the design's structure, which its runtime reads through the store, `k_->Kp`.
 
 ### Operating points
 
@@ -130,14 +141,14 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - out: the command, `applied()`, `state()`, `step()`'s return and every estimate;
   - limits: in the design's options, `limits()` and `set_limits(lim)` alike. One the tick reads as a deviation is shifted where the limit or the point is set (`detail::bounds_less`, `detail::demand_box_about`), never on the tick.
 - `set_operating_point(op)` takes the plant's point, the `design::OperatingPoint` the design took, on every runtime:
-  - `.x` and `.u` left out are 0, and `.y` left out does not compile on a runtime that reads it (a filter's readings, r in y's units, output limits);
+  - `.x` and `.u` left out are 0, and `.y` left out does not compile on a runtime that reads it (a filter's readings, y_ref in y's units, output limits);
   - a runtime whose model holds more than the plant (delay states, a measured disturbance's input) places the point on it itself (`detail::filter_point`), and `operating_point()` returns the plant's point. A filter's type names the plant its point is of (`detail::PointPlant`, the last parameter of `design::ObserverResult`), so a point of another size does not compile;
   - the estimate and the limits stay where they are, and a point with an entry that is not finite is refused (false, nothing changed);
   - a model inverse's type names its plant (`detail::InversePlant`), and its point is placed as its design places it; `set_gains(res)` also installs a redesign's point.
 - The stored deviation has one internal name, `at_command()`, which a law reads in place. No tick takes an estimate to absolute units and back: the point is added only where a value is read out.
-- A difference from the point (y − y_op, u − u_op, r − r_op, x_ref − x_op) is formed once and goes through `detail::formed` before anything is subtracted from it or multiplies it. A sum with the point is not a cancellation and needs no fence.
+- A difference from the point (y − y_op, u − u_op, y_ref − y_op, x_ref − x_op) is formed once and goes through `detail::formed` before anything is subtracted from it or multiplies it. A sum with the point is not a cancellation and needs no fence.
 - Nothing is formed absolute and then taken back to a deviation, with or without fast-math:
-  - a target is its move from the point, `SteadyStateTarget::shift` with r − r_op, never `target_r·r + offset` less the point;
+  - a target is its move from the point, `SteadyStateTarget::shift` with y_ref − y_op, never `target_r·y_ref + offset` less the point;
   - a disturbance model's anchor is that move, which the filter holds as it is (`SteadyStateTarget::anchor`, `FixedGainObserver::anchor_from_point`);
   - a map that would multiply a value of the point's size runs on the difference: a model inverse's B⁺(A − I) on x* − x_op, its X_h and U_h on y* − y_op.
 - A law or a filter about a point holds it as a rest point, so a design on a linearization refuses a point that is not one (`DesignStatus::not_at_rest`):
@@ -183,12 +194,12 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - A lower layer's `detail` may be called from the layers above it, never from beside or below, and `design::detail` never from a runtime.
   - `make` checks it, and `tools/detail_namespace_check.py` spells out every rule and the layers' order.
 - **Headers:** a name users spell is in a public header, and `detail/` holds `detail::` only.
-  - A public header exports (`// IWYU pragma: export`) what its users name to call and deploy it: `Law` (`controllers/law.hpp`, through the header that specializes it), its configs and results, and the option types only its designs take (`KalmanNoise`, the disturbance models).
+  - A public header exports (`// IWYU pragma: export`) what its users name to call and deploy it: `Law` (`controllers/law.hpp`, through the header that registers the design), its configs and results, and the option types only its designs take (`KalmanNoise`, the disturbance models).
   - Vocabulary types (`Matrix`, `StateSpace`, `Bounds`, `InputDelay`) are the user's own includes, or come with `control.hpp`, which exports every public header, `backend.hpp` and `math/math.hpp`.
   - A part of an umbrella (`matrix/core.hpp`, …) says `// IWYU pragma: private, include "damp/matrix/matrix.hpp"`, and every `detail/` header says `// IWYU pragma: private`.
   - `matrix/matrix.hpp` is the matrix type: its nine parts (`core`, `colvec`, `rowvec`, `block`, `views`, `concat`, `const_matrix`, `pattern_matrix`, `matrix_traits`) are private to it. The linear algebra is six public modules (`decomposition`, `solve`, `eigen`, `svd`, `functions`, `generalized_eigen`), which `matrix/linalg.hpp` exports with `matrix.hpp`. A library header that calls linear algebra includes the module it calls, not `linalg.hpp`, which only `control.hpp` exports: a runtime header that needs a solve then reaches no eigensolver.
   - A private header's exports stop at it, so a public header exports the public ones its users name itself (`lqr.hpp` exports `law.hpp`).
-  - The examples include `control.hpp` (`workbench.hpp` in a SIL that simulates), and by name only the headers outside it (`motor/`, `kinematics/`, `plot_plotly.hpp`). A `detail/` include that `make fix_includes` adds to an example is a missing export.
+  - The examples include `control.hpp` (`workbench.hpp` in a SIL that simulates), and by name only the headers outside it (`motor/`, `trajectory/`, `kinematics/`, `power/`, `thermal/`, `plot_plotly.hpp`). A `detail/` include that `make fix_includes` adds to an example is a missing export.
 
 ### Docs (Doxygen)
 
@@ -271,7 +282,7 @@ a guard builds its NaN from bits at run time (through a volatile), as
 
 The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands (`damp::test::within_ulps`, `tests/ulps.hpp`). Check a change with `-march=x86-64-v3` on the host.
 
-A runtime that corrects its estimate with an innovation formed from it (a filter's measurement update, a PLL's phase detector, a quadrature generator's error, a tracker's or RLS's residual) runs it through `detail::correct_estimate` (`estimation/detail/estimate.hpp`), which forms the innovation and adds the correction on one stored x̂; its Doxygen lists the users. Under fast-math the compiler may otherwise carry x̂ twice, correct one copy from the other's innovation, and leave the second to the open-loop model: on an unstable plant it diverges (#174).
+A runtime that corrects its estimate with an innovation formed from it (a filter's measurement update, a PLL's phase detector, a quadrature generator's error, a tracker's or RLS's residual) runs it through `detail::correct_estimate` (`estimation/detail/estimate.hpp`), which forms the innovation and adds the correction on one stored x̂; its Doxygen lists the users. Under fast-math the compiler may otherwise carry x̂ twice, correct one copy from the other's innovation, and leave the second to the open-loop model: on an unstable plant it diverges (#174). No test of behavior catches a missing fence, so `make` looks for it in the generated code (`tools/fence_check.py`): a new such runtime adds its update to `checks/fence/fence.cpp`.
 
 ### Safety profile
 

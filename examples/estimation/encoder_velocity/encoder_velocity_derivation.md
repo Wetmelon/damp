@@ -78,7 +78,7 @@ Zero lag; high quantization noise at low speed.
 
 ### 2. The finite difference low-passed
 
-The library's first-order low-pass, `LowPass<1, float>{f_c, Ts}`, at $`f_c = 1/(2\pi\tau)`$, on $`v_{\mathrm{fd}}`$.
+The library's first-order low-pass, `design::lowpass<1>({.cutoff = f_c}, Ts)`, at $`f_c = 1/(2\pi\tau)`$, on $`v_{\mathrm{fd}}`$.
 
 ### 3. `EncoderTracker`, the one the sketch deploys
 
@@ -108,7 +108,7 @@ a delay of about $`2/\omega_{bw}`$ and no error at a constant speed.
 
 ### 4. Levant robust exact differentiator
 
-Library type `RobustExactDifferentiator`. Bound $`L = 2\,A\,\omega^2 N_c`$ in counts/s², twice the motion's peak acceleration.
+`design::exact_differentiator({.second_derivative = L}, Ts)`, run by `RobustExactDifferentiator`. Bound $`L = 2\,A\,\omega^2 N_c`$ in counts/s², twice the motion's peak acceleration.
 
 ---
 
@@ -167,4 +167,4 @@ Levant's differentiator gets there model-free, with no bandwidth to tune, just a
 | [`encoder_velocity_sketch.cpp`](encoder_velocity_sketch.cpp) | Flashable sketch: counts in, the shaft's angle and speed out |
 | [`encoder_velocity_sil.cpp`](encoder_velocity_sil.cpp) | The tracker against the three others, checked and plotted |
 | `inc/damp/encoder/tracker.hpp` | `design::encoder_tracker`, `EncoderTracker` |
-| `inc/damp/filters/differentiator.hpp` | `RobustExactDifferentiator` |
+| `inc/damp/filters/differentiator.hpp` | `design::exact_differentiator`, `RobustExactDifferentiator` |
