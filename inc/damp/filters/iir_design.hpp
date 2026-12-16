@@ -78,8 +78,8 @@ SecondOrderSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> Second
  * @struct ResonanceSpec
  * @brief Sets the center and quality factor of a notch, a band-pass or an all-pass.
  *
- * The −3 dB bandwidth of a notch or a band-pass is center/Q, a sampled one's for a center well below
- * Nyquist: the bilinear transform narrows it, to three quarters of that at a fifth of the sample rate.
+ * The −3 dB bandwidth of a notch or a band-pass is center/Q, sampled or not. A sampled one needs it
+ * below Nyquist, as it needs the center.
  */
 template<typename T = double>
 struct ResonanceSpec {
@@ -324,6 +324,24 @@ template<typename T>
     return omega / damp::tan(omega * Ts / T{2});
 }
 
+/**
+ * @brief α = tan(π·bw·Ts) of a sampled resonance of −3 dB bandwidth bw = center/Q, on the denominator
+ *        1 + α, −2cosω₀, 1 − α: nullopt where the center or the bandwidth is not inside (0, Nyquist)
+ *
+ * The two half-power frequencies of such a section are 2·atan(α) apart [rad/sample] wherever the center
+ * is, so this α gives the bandwidth exactly. The cookbook's α = sin ω₀ / (2Q) gives it only far below
+ * Nyquist, and a quarter less at a fifth of the sample rate.
+ *
+ * @see "Discrete-Time Signal Processing" (Oppenheim and Schafer, 3rd ed., 2010), §7.1.2, the bilinear map
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<T> resonance_alpha(const ResonanceSpec<T>& spec, T Ts) {
+    if (!valid_cutoff(spec.center, Ts) || !valid_Q(spec.Q) || !valid_cutoff(spec.center / spec.Q, Ts)) {
+        return damp::nullopt;
+    }
+    return damp::tan(damp::numbers::pi_v<T> * (spec.center / spec.Q) * Ts);
+}
+
 // Biquad (second-order IIR) designs from the RBJ audio-EQ cookbook formulas: the discrete
 // notch, band-pass and second-order high-pass, and the EQ section at the end.
 //
@@ -390,7 +408,7 @@ template<typename T = double>
  *
  * @param spec The cutoff
  * @param Ts Sample time [s] (must be > 0)
- * @return FirstOrderSectionResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if @p fc / @p Ts invalid
+ * @return FirstOrderSectionResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if @p fc / @p Ts invalid, or fc so far below the sample rate that 1 + a1 rounds to 0 in T
  * @note Compare with MATLAB®'s butter(1, 2*fc*Ts).
  */
 template<typename T = float>
@@ -408,7 +426,10 @@ template<typename T = float>
     const T denom = omega_c + k;
 
     const T a1 = (omega_c - k) / denom;
-    const T dc_sum = T{1} + a1; // = b0 + b1 for H(1) = 1
+    const T dc_sum = detail::dc_denominator(a1, T{0}); // = b0 + b1 for H(1) = 1
+    if (!damp::finite_positive(dc_sum)) {
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_parameter);
+    }
     return FirstOrderSectionResult<T>{
         .b0 = dc_sum / T{2},
         .b1 = dc_sum / T{2},
@@ -514,9 +535,14 @@ template<typename T = double>
  * @p fc so the digital response at fc equals the analog one (−3 dB for the
  * Butterworth Q = 1/√2). Equivalent to the RBJ cookbook low-pass.
  *
+ * Far below the sample rate 1 + a1 + a2 ≈ (2π·fc·Ts)² is what is left of terms of size 2, and in
+ * float it rounds away below about fc·Ts = 1e-4: such a design is refused. A little above that, a
+ * section designed in double and deployed in float is off at DC (15 % at 1e-4), so design it in float,
+ * or use @ref lowpass, which keeps its DC gain through the cast.
+ *
  * @param spec The cutoff and Q
  * @param Ts Sample time [s] (> 0)
- * @return BiquadResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if arguments invalid
+ * @return BiquadResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if arguments invalid, or 1 + a1 + a2 is not positive in T
  */
 template<typename T = float>
 [[nodiscard]] constexpr BiquadResult<T> lowpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
@@ -546,7 +572,10 @@ template<typename T = float>
     // taps from that sum makes unity DC gain hold *by construction*, so it survives
     // -ffast-math reassociation in downstream builds instead of depending on the raw
     // bilinear numerator/denominator terms cancelling exactly.
-    const T dc_sum = T{1} + a1 + a2;
+    const T dc_sum = detail::dc_denominator(a1, a2);
+    if (!damp::finite_positive(dc_sum)) {
+        return detail::refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    }
     return BiquadResult<T>{
         .b0 = dc_sum / T{4},
         .b1 = dc_sum / T{2},
@@ -650,24 +679,26 @@ template<typename T = double>
 /**
  * @brief Second-order band-pass filter (constant 0 dB peak gain).
  *
- * Passes a band around f0 (gain → 1 at f0), rejecting DC and high frequencies.
+ * Passes a band around f0 (gain → 1 at f0), rejecting DC and high frequencies. Its −3 dB bandwidth
+ * is f0/Q at any center:
  *
+ *     H(z) = α(1 − z⁻²) / ((1 + α) − 2cosω₀ z⁻¹ + (1 − α) z⁻²),
+ *     ω₀ = 2π·f0·Ts,  α = tan(π·f0·Ts/Q)
+ *
+ * @note Compare with MATLAB®'s iirpeak(w0, bw).
  * @param spec The center frequency and Q
  * @param Ts Sample time [s]
- * @return BiquadResult\<T\> normalized biquad coefficients
+ * @return BiquadResult\<T\> normalized biquad coefficients; refused (invalid_parameter / invalid_sample_time) where the center or f0/Q is not inside (0, Nyquist)
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
 [[nodiscard]] constexpr BiquadResult<T> bandpass(const ResonanceSpec<T>& spec, T Ts) {
-    const T f0 = spec.center;
-    const T Q = spec.Q;
-    if (!detail::valid_cutoff(f0, Ts) || !detail::valid_Q(Q)) {
+    const auto alpha = detail::resonance_alpha(spec, Ts);
+    if (!alpha) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const T w0 = T{2} * damp::numbers::pi_v<T> * f0 * Ts;
-    const auto [s, c] = damp::sincos(w0);
-    const T alpha = s / (T{2} * Q);
-    return detail::normalize_biquad<T>(alpha, T{0}, -alpha, T{1} + alpha, T{-2} * c, T{1} - alpha, Ts);
+    const T c = damp::cos(T{2} * damp::numbers::pi_v<T> * spec.center * Ts);
+    return detail::normalize_biquad<T>(*alpha, T{0}, -*alpha, T{1} + *alpha, T{-2} * c, T{1} - *alpha, Ts);
 }
 
 // ---- Notch (band-reject) ---------------------------------------------------
@@ -705,28 +736,25 @@ template<typename T = double>
  * @brief Second-order band-reject (notch) filter.
  *
  * Rejects a narrow band around f0 (gain → 0 at f0) while passing the rest
- * (gain → 1). Transfer function:
+ * (gain → 1). Its −3 dB bandwidth is f0/Q at any center. Transfer function:
  *
  *     H(z) = (1 − 2cosω₀ z⁻¹ + z⁻²) / ((1 + α) − 2cosω₀ z⁻¹ + (1 − α) z⁻²),
- *     ω₀ = 2π·f0·Ts,  α = sinω₀ / (2Q)
+ *     ω₀ = 2π·f0·Ts,  α = tan(π·f0·Ts/Q)
  *
  * @note Compare with MATLAB®'s iirnotch(w0, bw).
  * @param spec The center frequency and Q
  * @param Ts Sample time [s]
- * @return BiquadResult\<T\> normalized biquad coefficients
+ * @return BiquadResult\<T\> normalized biquad coefficients; refused (invalid_parameter / invalid_sample_time) where the center or f0/Q is not inside (0, Nyquist)
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
 [[nodiscard]] constexpr BiquadResult<T> notch(const ResonanceSpec<T>& spec, T Ts) {
-    const T f0 = spec.center;
-    const T Q = spec.Q;
-    if (!detail::valid_cutoff(f0, Ts) || !detail::valid_Q(Q)) {
+    const auto alpha = detail::resonance_alpha(spec, Ts);
+    if (!alpha) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const T w0 = T{2} * damp::numbers::pi_v<T> * f0 * Ts;
-    const auto [s, c] = damp::sincos(w0);
-    const T alpha = s / (T{2} * Q);
-    return detail::normalize_biquad<T>(T{1}, T{-2} * c, T{1}, T{1} + alpha, T{-2} * c, T{1} - alpha, Ts);
+    const T c = damp::cos(T{2} * damp::numbers::pi_v<T> * spec.center * Ts);
+    return detail::normalize_biquad<T>(T{1}, T{-2} * c, T{1}, T{1} + *alpha, T{-2} * c, T{1} - *alpha, Ts);
 }
 
 // ---- All-pass --------------------------------------------------------------

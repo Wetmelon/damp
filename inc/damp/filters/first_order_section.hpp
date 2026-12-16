@@ -22,6 +22,34 @@
 namespace damp {
 namespace design {
 
+namespace detail {
+
+/**
+ * @brief 1 + a1 + a2, a section's denominator at DC, as the sum the section's own taps hold: (1 + a2) first, its terms of one size
+ *
+ * Fenced, so -ffast-math does not cancel it against what a1 and a2 were formed from: it is 0 where the
+ * rounded taps have lost the poles next to z = 1, and a low-pass scaled by it would output 0 (#503).
+ */
+template<typename T>
+[[nodiscard]] constexpr T dc_denominator(T a1, T a2) {
+    return assoc_barrier(T{1} + assoc_barrier(a2)) + assoc_barrier(a1);
+}
+
+/**
+ * @brief Whether a section keeps its poles next to z = 1 when its taps round from T to U: 1 + a1 + a2 is off by less than half
+ *
+ * The sum is the DC gain's denominator, so past that a low-pass's gain is off by a third or more. One
+ * that T does not resolve itself, as a pole on z = 1 has, is not judged.
+ */
+template<typename U, typename T>
+[[nodiscard]] constexpr bool keeps_slow_poles(T a1, T a2) {
+    const T dc = dc_denominator(a1, a2);
+    const T rounded = static_cast<T>(dc_denominator(static_cast<U>(a1), static_cast<U>(a2)));
+    return !(dc > T{8} * eps<T>()) || (damp::abs(rounded - dc) < dc / T{2});
+}
+
+} // namespace detail
+
 /**
  * @brief DSP coefficients for first-order IIR filter
  */
@@ -38,12 +66,16 @@ struct [[nodiscard]] FirstOrderSectionResult {
 
     /**
      * @brief Convert coefficients to different scalar type
+     *
+     * Refused (invalid_parameter) where U loses a pole next to z = 1, as a low-pass's far below the sample
+     * rate: 1 + a1 is off by half or more.
+     *
      * @tparam U Target scalar type
      * @return FirstOrderSectionResult\<U\> with converted coefficients
      */
     template<typename U>
     [[nodiscard]] constexpr FirstOrderSectionResult<U> as() const {
-        return detail::convert<T, U>(*this);
+        return (success && !detail::keeps_slow_poles<U>(a1, T{0})) ? detail::refused<FirstOrderSectionResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
     }
 
     /**

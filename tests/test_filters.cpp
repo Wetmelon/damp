@@ -589,6 +589,40 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(z_nyq.b0 == doctest::Approx(0.0));
     }
 
+    TEST_CASE("a float low-pass section whose poles round onto z = 1 is refused, designed or cast, not ok with an output of 0 (#503)") {
+        constexpr float  ts = 1e-4F;
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, int n) {
+            float y = 0.0F;
+            for (int k = 0; k < n; ++k) {
+                y = filter.step(1.0F);
+            }
+            return y;
+        };
+        for (const float ratio : {3e-5F, 1e-5F, 1e-6F}) { // fc/fs
+            CAPTURE(ratio);
+            CHECK(design::lowpass_2nd({.cutoff = ratio / ts}, ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lowpass_sections<4>({.cutoff = ratio / ts}, ts).status == design::DesignStatus::invalid_parameter);
+        }
+        CHECK(design::lowpass_1st({.cutoff = 1e-9F / ts}, ts).status == design::DesignStatus::invalid_parameter);
+        for (const double ratio : {1e-5, 1e-6}) {
+            CAPTURE(ratio);
+            const auto wide = design::lowpass_2nd({.cutoff = ratio / tsd}, tsd);
+            REQUIRE(wide.success);
+            CHECK(wide.as<float>().status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lowpass_sections<2>({.cutoff = ratio / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
+        }
+        CHECK(design::lowpass_1st({.cutoff = 1e-9 / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
+
+        //! What works stays: fc = fs/10⁴ designed in float, and a section with no DC gain or a pole on the circle.
+        const auto slow = design::lowpass_2nd({.cutoff = 1e-4F / ts}, ts);
+        REQUIRE(slow.success);
+        CHECK(settled(Biquad<float>{slow}, 200000) == doctest::Approx(1.0).epsilon(0.01));
+        CHECK(design::highpass_2nd({.cutoff = 10.0}, tsd).as<float>().success);
+        const design::BiquadResult<double> integrator{.b0 = 1.0, .a1 = -1.0, .Ts = tsd};
+        CHECK(integrator.as<float>().success);
+    }
+
     TEST_CASE("lowpass_2nd refuses Q = 0 with invalid_parameter and zero coeffs") {
         const auto z = design::lowpass_2nd<double>({.cutoff = 10.0, .Q = 0.0}, 0.001);
         CHECK_FALSE(z.success);

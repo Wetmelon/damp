@@ -65,6 +65,38 @@ TEST_SUITE("Biquad Designs") {
         CHECK(biquad_mag(c, 400.0, Ts) < 0.3);                                // rejects HF side
     }
 
+    TEST_CASE("a sampled notch and band-pass are center/Q wide at −3 dB, at any center (#504)") {
+        //! The cookbook's α = sin ω₀/(2Q) was 1.6 % narrow at fs/20, 24 % at fs/5 and 77 % at 2·fs/5.
+        for (const double f0 : {0.5, 50.0, 200.0, 400.0, 480.0}) {
+            for (const double Q : {1.0, 5.0, 50.0}) {
+                CAPTURE(f0);
+                CAPTURE(Q);
+                const auto n = design::notch({.center = f0, .Q = Q}, Ts);
+                const auto b = design::bandpass({.center = f0, .Q = Q}, Ts);
+                REQUIRE(n.success);
+                REQUIRE(b.success);
+                //! The edges, from tan(ω/2): their product is tan²(ω₀/2)'s for a bilinear section, and they are center/Q apart.
+                const double pi_ts = damp::numbers::pi_v<double> * Ts;
+                const double spread = std::tan(pi_ts * f0 / Q);
+                const double lead = (1.0 + std::pow(std::tan(pi_ts * f0), 2)) * spread;
+                const double lower = std::atan2(2.0 * std::pow(std::tan(pi_ts * f0), 2), lead + std::sqrt((lead * lead) + (4.0 * std::pow(std::tan(pi_ts * f0), 2)))) / pi_ts;
+                for (const double edge : {lower, lower + (f0 / Q)}) {
+                    if (edge < 0.5 / Ts) {
+                        CHECK(biquad_mag(n, edge, Ts) == doctest::Approx(damp::numbers::inv_sqrt2_v<double>).epsilon(1e-6));
+                        CHECK(biquad_mag(b, edge, Ts) == doctest::Approx(damp::numbers::inv_sqrt2_v<double>).epsilon(1e-6));
+                    }
+                }
+            }
+        }
+        // SciPy 1.17: iirnotch(400, 5, fs=1000)
+        const auto c = design::notch({.center = 400.0, .Q = 5.0}, Ts);
+        CHECK(c.b0 == doctest::Approx(0.7956991757).epsilon(1e-6));
+        CHECK(c.a2 == doctest::Approx(0.5913983514).epsilon(1e-6));
+        // A bandwidth past Nyquist is no bandwidth.
+        CHECK(design::notch({.center = 400.0, .Q = 0.8}, Ts).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::bandpass({.center = 400.0, .Q = 0.8}, Ts).status == design::DesignStatus::invalid_parameter);
+    }
+
     TEST_CASE("highpass blocks DC and passes high frequencies") {
         const auto c = design::highpass_2nd<double>({.cutoff = 100.0, .Q = damp::numbers::inv_sqrt2_v<double>}, Ts);
         CHECK(biquad_mag(c, 0.0, Ts) == doctest::Approx(0.0).epsilon(1e-9)); // exact zero at DC

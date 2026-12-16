@@ -18,6 +18,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/filters/first_order_section.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
@@ -41,12 +42,16 @@ struct [[nodiscard]] BiquadResult {
 
     /**
      * @brief Convert coefficients to different scalar type
+     *
+     * Refused (invalid_parameter) where U loses the poles next to z = 1, as a low-pass's far below the
+     * sample rate: 1 + a1 + a2 is off by half or more.
+     *
      * @tparam U Target scalar type
      * @return BiquadResult\<U\> with converted coefficients
      */
     template<typename U>
     [[nodiscard]] constexpr BiquadResult<U> as() const {
-        return detail::convert<T, U>(*this);
+        return (success && !detail::keeps_slow_poles<U>(a1, a2)) ? detail::refused<BiquadResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
     }
 
     /**
@@ -89,10 +94,16 @@ struct [[nodiscard]] SecondOrderSectionsResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same sections in scalar U. */
+    /** @brief The same sections in scalar U; refused where U loses the poles of one (BiquadResult::as). */
     template<typename U>
     [[nodiscard]] constexpr SecondOrderSectionsResult<NS, U> as() const {
-        return detail::convert<T, U>(*this);
+        const SecondOrderSectionsResult<NS, U> out = detail::convert<T, U>(*this);
+        for (const auto& section : out.sections) {
+            if (success && !section.success) {
+                return detail::refused<SecondOrderSectionsResult<NS, U>>(section.status);
+            }
+        }
+        return out;
     }
 
     /** @brief The filter as a discrete state-space block: the sections in series, two states each. */
