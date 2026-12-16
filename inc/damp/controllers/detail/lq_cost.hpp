@@ -25,7 +25,7 @@ namespace damp {
 namespace design {
 namespace detail {
 
-/** @brief The discrete model of [x; xi] under the regulator (r = 0): xi[k+1] = xi[k] − h·Ci·(C·x[k] + Dy·u[k]). */
+/** @brief The discrete model of [x; xi] under the regulator (y_ref = 0): xi[k+1] = xi[k] − h·Ci·(C·x[k] + Dy·u[k]). */
 template<size_t NX, size_t NU, size_t NI, typename T>
 struct IntegralModel {
     Matrix<NX + NI, NX + NI, T> A{}; ///< [A 0; −h·Ci·C I]

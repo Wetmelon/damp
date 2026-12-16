@@ -737,7 +737,7 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(tg.target_d(0, 0) == doctest::Approx(-0.5).epsilon(1e-12));
         CHECK(std::abs(tg.target_d(2, 0)) < 1e-12);
         CHECK(std::abs(tg.target_d(3, 0)) < 1e-12);
-        CHECK(tg.target_r(2, 0) == doctest::Approx(1.0).epsilon(1e-12));
+        CHECK(tg.target_y_ref(2, 0) == doctest::Approx(1.0).epsilon(1e-12));
     }
 
     TEST_CASE("after a step in an estimated d, an LQG with a disturbance model on a late reading predicts every reading exactly, and its d̂ settles at d") {

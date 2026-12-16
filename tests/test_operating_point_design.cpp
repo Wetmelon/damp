@@ -22,11 +22,13 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/controllers/steady_state_target.hpp"
 #include "damp/design/actuator_limits.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -95,6 +97,31 @@ constexpr auto                        kLqrPushHand = design::state_feedback(kCar
 static_assert(kKfAbout.success && kKfPlain.success && kTgAbout.success && kTgPlain.success && kKfP.success && kKf.success && kLqgReg.success && kLqgRegHand.success && kLqrPush.success && kLqrPushHand.success);
 
 // A point far from 0 against the loop's resolution in float: x_op = 4096, where a float resolves 4.9e-4.
+// A motor driving a load through a shaft: the current, the motor's speed, the shaft's torque and the load's
+// speed, which r is. Its steady state moves every state and the voltage with r, and only the speeds by r itself.
+constexpr StateSpace kServo{
+    .A = Matrix{{-200.0, -20.0, 0.0, 0.0}, {100.0, -1.0, -500.0, 0.0}, {0.0, 40.0, 0.0, -40.0}, {0.0, 0.0, 100.0, -2.0}},
+    .B = Matrix{{400.0}, {0.0}, {0.0}, {0.0}},
+    .C = Matrix{{0.0, 0.0, 0.0, 1.0}},
+};
+constexpr design::LQRCost        kServoCost{.Q = Matrix{{0.1, 0.0, 0.0, 0.0}, {0.0, 0.1, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 10.0}}, .R = 1.0};
+constexpr design::OperatingPoint kServoFar{.x = {4096.0, 4096.0, 4096.0, 4096.0}, .u = {2.0}, .y = {4096.0}};
+constexpr design::DemandLimit    kServoDemand{.state = 0, .outer = {2, 3, 4}, .lower = -0.5, .upper = 0.5};         // a deviation's
+constexpr design::DemandLimit    kServoDemandFar{.state = 0, .outer = {2, 3, 4}, .lower = 4095.5, .upper = 4096.5}; // the same, absolute
+constexpr auto                   kServoLqrFar = design::state_feedback(kServo, kTs, kServoCost, design::TrackedOutputs{}, kServoFar);
+constexpr auto                   kServoLqrHand = design::state_feedback(kServo, kTs, kServoCost, design::TrackedOutputs{});
+constexpr auto                   kServoLqiFar = design::state_feedback(kServo, kTs, kServoCost, design::IntegralAction{.Q = 50.0}, kServoDemandFar, kServoFar);
+constexpr auto                   kServoLqiHand = design::state_feedback(kServo, kTs, kServoCost, design::IntegralAction{.Q = 50.0}, kServoDemand);
+
+// The same servo's regulators under a load torque measured: the steady state under it moves the current, the shaft's torque and the voltage.
+constexpr design::MeasuredDisturbance kServoPush{.Bd = Matrix{{0.0}, {0.0}, {0.0}, {1.0}}};
+constexpr design::KalmanNoise         kServoNoise{.Q = Matrix<4, 4>::identity() * 1e-2, .R = 1e-4};
+constexpr auto                        kServoPushLqrFar = design::state_feedback(kServo, kTs, kServoCost, kServoPush, kServoFar);
+constexpr auto                        kServoPushLqrHand = design::state_feedback(kServo, kTs, kServoCost, kServoPush);
+constexpr auto                        kServoPushLqgFar = design::state_feedback(kServo, kTs, kServoCost, kServoNoise, kServoPush, kServoFar);
+constexpr auto                        kServoPushLqgHand = design::state_feedback(kServo, kTs, kServoCost, kServoNoise, kServoPush);
+static_assert(kServoPushLqrFar.success && kServoPushLqrHand.success && kServoPushLqgFar.success && kServoPushLqgHand.success);
+
 constexpr design::OperatingPoint kFar{.x = {4096.0, 0.0}, .u = {2.0}, .y = {4096.0}};
 constexpr auto                   kLqgFar = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, kFar);
 constexpr auto                   kLqgFarHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}});
@@ -1086,8 +1113,90 @@ TEST_SUITE("Operating point designs") {
         );
     }
 
+    TEST_CASE("A target folded into a gain on r is the move from a point far from 0, under fast-math too: an LQR and an LQI with a DemandLimit, float, the Law and ::Dense (#391)") {
+        const auto check = [](auto& law, auto& hand) {
+            const ColVec<4, float> x_op = kServoFar.x.as<float>();
+            const float            u_op = static_cast<float>(kServoFar.u(0));
+            for (int k = 0; k < 300; ++k) {
+                const float            wave = damp::sin(0.21f * static_cast<float>(k));
+                const float            r = handed_over(4096.0f + (0.3f * static_cast<float>((k / 40) % 3)));
+                const ColVec<4, float> x{handed_over(4096.0f + (0.4f * wave)), handed_over(4096.0f + (0.3f * damp::cos(0.17f * static_cast<float>(k)))), handed_over(4096.0f - (0.05f * wave)), handed_over(4096.0f + (0.2f * wave))};
+                ColVec<4, float>       dx{};
+                for (size_t i = 0; i < 4; ++i) {
+                    dx(i) = handed_over(x(i) - x_op(i));
+                }
+                const float u = law.step(r, x);
+                const float u_hand = hand.step(handed_over(r - 4096.0f), dx) + u_op;
+                CHECK(within_ulps(u, u_hand, 16.0f, 4.0f)); // an ulp of x_op, 4.9e-4, times K would be 1e3 of these
+            }
+        };
+        {
+            Law<kServoLqrFar, float>  law;
+            Law<kServoLqrHand, float> hand;
+            check(law, hand);
+        }
+        {
+            Law<kServoLqrFar, float>::Dense  law{kServoLqrFar.as<float>()};
+            Law<kServoLqrHand, float>::Dense hand{kServoLqrHand.as<float>()};
+            check(law, hand);
+        }
+        {
+            Law<kServoLqiFar, float>  law;
+            Law<kServoLqiHand, float> hand;
+            check(law, hand);
+        }
+        Law<kServoLqiFar, float>::Dense  law{kServoLqiFar.as<float>()};
+        Law<kServoLqiHand, float>::Dense hand{kServoLqiHand.as<float>()};
+        check(law, hand);
+    }
+
+    TEST_CASE("A planned trajectory under a measured disturbance at a point far from 0: the target's move under d meets it as a deviation, a regulator on a filter and on the state, float, the Law and ::Dense (#494)") {
+        const ColVec<4, float> x_op = kServoFar.x.as<float>();
+        const float            u_op = static_cast<float>(kServoFar.u(0));
+        const auto             run = [&](auto& law, auto& hand, const auto& reading, const auto& deviation) {
+            for (int k = 0; k < 300; ++k) {
+                const float            wave = damp::sin(0.21f * static_cast<float>(k));
+                const ColVec<1, float> d{handed_over(0.37f * static_cast<float>((k / 40) % 3))};
+                ColVec<4, float>       x{};
+                ColVec<4, float>       dx{};
+                ColVec<4, float>       x_ref{};
+                ColVec<4, float>       dx_ref{};
+                for (size_t i = 0; i < 4; ++i) {
+                    x(i) = handed_over(4096.0f + (0.1f * wave * static_cast<float>(i + 1)));
+                    dx(i) = handed_over(x(i) - x_op(i));
+                    x_ref(i) = handed_over(4096.0f + (0.25f * static_cast<float>(k % 3)));
+                    dx_ref(i) = handed_over(x_ref(i) - x_op(i));
+                }
+                const ColVec<1, float> u_ref{handed_over(2.125f)};
+                const float            u = law.step(x_ref, u_ref, d, reading(x));
+                const float            u_hand = hand.step(dx_ref, ColVec{handed_over(u_ref(0) - u_op)}, d, deviation(dx)) + u_op;
+                CHECK(within_ulps(u, u_hand, 64.0f, 4.0f));
+            }
+        };
+        const auto state = [](const ColVec<4, float>& x) { return x; };
+        const auto speed = [](const ColVec<4, float>& x) { return ColVec{x(3)}; };
+        {
+            Law<kServoPushLqgFar, float>  law;
+            Law<kServoPushLqgHand, float> hand;
+            run(law, hand, speed, speed);
+        }
+        {
+            Law<kServoPushLqgFar, float>::Dense  law{kServoPushLqgFar.as<float>()};
+            Law<kServoPushLqgHand, float>::Dense hand{kServoPushLqgHand.as<float>()};
+            run(law, hand, speed, speed);
+        }
+        {
+            Law<kServoPushLqrFar, float>  law;
+            Law<kServoPushLqrHand, float> hand;
+            run(law, hand, state, state);
+        }
+        Law<kServoPushLqrFar, float>::Dense  law{kServoPushLqrFar.as<float>()};
+        Law<kServoPushLqrHand, float>::Dense hand{kServoPushLqrHand.as<float>()};
+        run(law, hand, state, state);
+    }
+
     TEST_CASE("A disturbance model's anchor at a point far from 0 is the target's move from the point: a target off the state's float grid, each spelling in float") {
-        // y = 0.3·x: the target for r is x_t = r/0.3. Formed absolute, target_r·r + offset, it rounds at x_op's resolution, 2.4e-4,
+        // y = 0.3·x: the target for r is x_t = r/0.3. Formed absolute, target_y_ref·r + offset, it rounds at x_op's resolution, 2.4e-4,
         // and K multiplies the filter's deviation from it: 4000 ulps of u_op off on these weights, at any optimization level.
         const float y_op = static_cast<float>(kFarGeared.y(0));
         const float r = handed_over(y_op + 0.075f);

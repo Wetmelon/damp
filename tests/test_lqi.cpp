@@ -14,7 +14,9 @@
 #include "damp/controllers/detail/lq_cost.hpp"
 #include "damp/controllers/lqgi.hpp"
 #include "damp/controllers/lqi.hpp"
+#include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/close_loop.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -77,8 +79,8 @@ TEST_SUITE("LQI") {
             const ColVec<1> rf{refs[k]};
 
             const ColVec<3> x_aug{states[k][0], states[k][1], xi[0]};
-            const ColVec<1> ub = -(b.K * x_aug);        // manual
-            const ColVec<1> ua = a.step(rf, states[k]); // owns xi: integrates last tick's error, then the law
+            const ColVec<1> ub = (r.reference_gain() * rf) - (b.K * x_aug); // manual: the feedforward, then the gain
+            const ColVec<1> ua = a.step(rf, states[k]);                     // owns xi: integrates last tick's error, then the law
             CHECK(ua[0] == doctest::Approx(ub[0]).epsilon(1e-12));
             CHECK(a.integral.xi[0] == doctest::Approx(xi[0]).epsilon(1e-12));
 
@@ -106,12 +108,12 @@ TEST_SUITE("LQI") {
         CHECK(ctrl.integral.xi[0] == doctest::Approx(0.0));
     }
 
-    TEST_CASE("LQIResult::to_ss realizes the runtime, and closed around the plant has the design's poles") {
+    TEST_CASE("LQIResult::to_state_space realizes the runtime, and closed around the plant has the design's poles") {
         const auto sys = make_plant();
         const auto res = design_lqi();
         REQUIRE(res.success);
 
-        const auto ss = res.to_ss(); // state xi, in [r; x], out u
+        const auto ss = res.to_state_space(); // state xi, in [r; x], out u
         CHECK(ss.Ts == doctest::Approx(sys.Ts));
         auto      runtime = LQI{res};
         ColVec<1> xc{};
@@ -186,17 +188,14 @@ TEST_SUITE("LQI") {
 
         // An index past the last output is an inconsistent design input.
         constexpr auto bad = design::state_feedback(sys2, w, design::IntegralAction{.Q = 500.0, .outputs = {2}});
-        static_assert(!bad.success && bad.status == design::DesignStatus::bad_weights);
+        static_assert(!bad.success && bad.status == design::DesignStatus::bad_output_lists);
         // A zero Q on the integrators: they are modes at z = 1 the cost does not see (the DARE
         // would give Kᵢ = 0 and closed-loop poles on the unit circle).
-        constexpr auto unweighted = design::state_feedback(sys2, design::LQRCost{.Q = w.Q, .R = w.R}, design::IntegralAction{.Q = Matrix<2, 2>{}});
+        constexpr auto unweighted = design::state_feedback(sys2, design::LQRCost{.Q = w.Q, .R = w.R}, design::IntegralAction{.Q = 0.0, .outputs = {0}});
         static_assert(!unweighted.success && unweighted.status == design::DesignStatus::bad_weights);
-        // Integrating both outputs of a single-input plant cannot be held apart: not stabilizable.
-        const auto both = design::state_feedback(sys2, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = Matrix<2, 2>::identity(), .outputs = {0, 1}});
-        CHECK_FALSE(both.success);
-        auto idle = LQI{both};
+        auto idle = LQI{bad};
         idle.update(ColVec<2>{});
-        CHECK(idle.control(ColVec{1.0, 1.0}) == 0.0); // failed design: zero output
+        CHECK(idle.control(ColVec{1.0}) == 0.0); // failed design: zero output
     }
 
     TEST_CASE("control / predict hold the integrator while the actuator is clamped") {
@@ -333,7 +332,7 @@ TEST_SUITE("LQI status") {
         CHECK(ok.as<float>().Ts == 0.1f);
 
         constexpr auto bad_index = design::state_feedback(make_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}});
-        static_assert(!bad_index.success && bad_index.status == design::DesignStatus::bad_weights);
+        static_assert(!bad_index.success && bad_index.status == design::DesignStatus::bad_output_lists);
     }
 }
 
@@ -457,8 +456,8 @@ TEST_SUITE("LQI sampled-data (continuous plant, Ts)") {
         }
         CHECK(x[0] == doctest::Approx(1.0).epsilon(1e-4));
         CHECK(damp::abs(x[1]) < 1e-4);
-        //! xi = ∫e dt, so the integral term carries the disturbance: Ki·xi = −0.5 − Kx·x.
-        CHECK(static_cast<double>(law.integral.xi[0]) * res.K(0, 2) == doctest::Approx(0.5 - res.K(0, 0)).epsilon(1e-3));
+        //! xi = ∫e dt, so the integral term carries the disturbance alone, the feedforward the reference: −Ki·xi = −0.5.
+        CHECK(static_cast<double>(law.integral.xi[0]) * res.K(0, 2) == doctest::Approx(0.5).epsilon(1e-3));
     }
 
     TEST_CASE("Ts form: selectors, and the rows that refuse") {
@@ -466,7 +465,7 @@ TEST_SUITE("LQI sampled-data (continuous plant, Ts)") {
         constexpr auto by_index = design::state_feedback(plant, 1e-3, continuous_weights(), design::IntegralAction{.Q = continuous_integral().Q, .outputs = {0}});
         constexpr auto every = design::state_feedback(plant, 1e-3, continuous_weights(), continuous_integral()); // Ci = I on the one output
         static_assert(by_index.success && every.success && by_index.K == every.K);
-        static_assert(design::state_feedback(plant, 1e-3, continuous_weights(), design::IntegralAction{.Q = continuous_integral().Q, .outputs = {1}}).status == design::DesignStatus::bad_weights);
+        static_assert(design::state_feedback(plant, 1e-3, continuous_weights(), design::IntegralAction{.Q = continuous_integral().Q, .outputs = {1}}).status == design::DesignStatus::bad_output_lists);
         CHECK(design::state_feedback(plant.as<float>(), 1e-3f, design::LQRCost{.Q = continuous_weights().Q.as<float>(), .R = 1.0f}, design::IntegralAction{.Q = static_cast<float>(continuous_integral().Q)}).success);
 
         //! The discrete-plant form integrates with forward Euler at the plant's Ts, as MATLAB®'s lqi does.
@@ -564,8 +563,8 @@ TEST_SUITE("LQI on a plant with feedthrough") {
                 const auto res = sampled ? design::state_feedback(feedthrough_plant(D, 0.0), 0.1, w, ia) : design::state_feedback(plant, w, ia);
                 REQUIRE(res.success);
                 REQUIRE(res.is_stable());
-                // Plant + to_ss at r = 0: [x; ξ]⁺ with u = C_c ξ + D_c·[r; x].
-                const auto   c = res.to_ss();
+                // Plant + to_state_space at r = 0: [x; ξ]⁺ with u = C_c ξ + D_c·[r; x].
+                const auto   c = res.to_state_space();
                 Matrix<2, 2> Acl{};
                 Acl(0, 0) = plant.A(0, 0) + (plant.B(0, 0) * c.D(0, 1));
                 Acl(0, 1) = plant.B(0, 0) * c.C(0, 0);
@@ -683,9 +682,17 @@ static_assert(damp::is_same_v<decltype(kOne), const design::TrackedOutputs<1>> &
 constexpr design::TrackedOutputs kTwo{0, 2};
 static_assert(kTwo.outputs[0] == 0 && kTwo.outputs[1] == 2 && damp::is_same_v<decltype(design::TrackedOutputs{kTwo}), design::TrackedOutputs<2>>); // a copy is a copy
 static_assert(damp::is_same_v<decltype(design::TrackedOutputs{.outputs = {1}}), design::TrackedOutputs<1>> && damp::is_same_v<decltype(design::TrackedOutputs{}), design::TrackedOutputs<0>>);
-constexpr design::InputDisturbance kHeldTwo{0, 2};
+constexpr design::InputDisturbance kHeldTwo{{0, 2}};
 static_assert(damp::is_same_v<decltype(kHeldTwo), const design::InputDisturbance<2>> && kHeldTwo.outputs[1] == 2);
-static_assert(damp::is_same_v<decltype(design::OutputDisturbance{1}), design::OutputDisturbance<1>> && damp::is_same_v<decltype(design::PlantDisturbance{0, 1}), design::PlantDisturbance<2>>);
+
+//! One pair of braces on a disturbance model, tested in a requirement: clang's -Wmissing-braces warns on that spelling itself.
+template<size_t... I>
+concept BareListDeduces = requires {
+    requires damp::is_same_v<decltype(design::InputDisturbance{I...}), design::InputDisturbance<sizeof...(I)>>;
+    requires damp::is_same_v<decltype(design::OutputDisturbance{I...}), design::OutputDisturbance<sizeof...(I)>>;
+    requires damp::is_same_v<decltype(design::PlantDisturbance{I...}), design::PlantDisturbance<sizeof...(I)>>;
+};
+static_assert(BareListDeduces<1> && BareListDeduces<0, 2>);
 static_assert(damp::is_same_v<decltype(design::InputDisturbance{{0, 2}}), design::InputDisturbance<2>> && damp::is_same_v<decltype(design::OutputDisturbance{{1}}), design::OutputDisturbance<1>>);
 
 template<typename T>
@@ -696,7 +703,7 @@ constexpr bool weights_and_lists_deduce_in_a_template() {
     constexpr design::LQRCost          matrix{.Q = diag(T{10}, T{1}), .R = T{0.5}, .N = {{T{0}}, {T{0}}}};
     constexpr design::TrackedOutputs   tracked{0, 2};
     constexpr design::TrackedOutputs   braced{{0, 2}};
-    constexpr design::InputDisturbance held{1};
+    constexpr design::InputDisturbance held{{1}};
     constexpr design::LQRCost          lone{.R = kQ2}; // a lone weight sizes both
     return damp::is_same_v<decltype(outside), const design::LQRCost<2, 1>> && damp::is_same_v<decltype(literal), const design::LQRCost<1, 1>> && damp::is_same_v<decltype(scalars), const design::LQRCost<1, 1, T>> && damp::is_same_v<decltype(matrix), const design::LQRCost<2, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(braced), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(held), const design::InputDisturbance<1>> && damp::is_same_v<decltype(lone), const design::LQRCost<2, 2>> && tracked.outputs[1] == 2;
 }
@@ -775,4 +782,485 @@ TEST_CASE("a lone R sizes Q too: the cost of a plant with as many states as inpu
     CHECK(spelled.K.norm() <= 1e-12);
     //! Q alone leaves R zero, which no design takes.
     CHECK(design::state_feedback(plant, design::LQRCost{.Q = Matrix<2, 2>::identity()}).status == design::DesignStatus::bad_weights);
+}
+
+// The reference's feedforward beside the integrators (#391): IntegralAction::reference_weight.
+namespace {
+
+/** @brief The motor's speed (a pole at 1 rad/s) and its angle: two outputs, one input, the angle tracked. */
+constexpr StateSpace kServo{.A = Matrix{{-1.0, 0.0}, {1.0, 0.0}}, .B = ColVec{1.0, 0.0}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+constexpr double     kTsServo = 0.02;
+constexpr auto       kServoCost = design::LQRCost{.Q = Matrix{{1.0, 0.0}, {0.0, 20.0}}, .R = 1.0};
+
+consteval auto servo(double weight) {
+    return design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction{.Q = 10.0, .reference_weight = weight, .outputs = {1}});
+}
+
+/** @brief The angle after @p n ticks of @p law at r = 1 with a load @p d on the input. */
+template<typename T, typename Law>
+double settle(Law& law, int n, double d) {
+    const auto plant = discretize(kServo, kTsServo).sys;
+    ColVec<2>  x{};
+    for (int k = 0; k < n; ++k) {
+        const T u = law.step(ColVec<1, T>{T{1}}, ColVec<2, T>(x.as<T>()));
+        x = plant.A * x + plant.B * ColVec<1>{static_cast<double>(u) + d};
+    }
+    return x(1);
+}
+
+} // namespace
+
+TEST_SUITE("LQI reference feedforward") {
+    TEST_CASE_TEMPLATE("the first command is the weight's share of the feedforward, and any weight is offset-free", T, double, float) {
+        const T tol = T{16} * eps<T>();
+        for (const double w : {0.0, 0.4, 1.0}) {
+            CAPTURE(w);
+            const auto res = design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}).as<T>();
+            REQUIRE(res.success);
+            LQI        law{res};
+            const T    full = res.K(0, 1); // the plant integrates: x_t = [0; r], u_t = 0, so N = K_theta
+            const auto u = law.step(ColVec<1, T>{T{1}}, ColVec<2, T>{});
+            CHECK(damp::abs(u - static_cast<T>(w) * full) <= tol * full);
+            LQI run{res};
+            CHECK(settle<T>(run, 2000, 0.5) == doctest::Approx(1.0).epsilon(1e-3)); // the load is the integrators'
+        }
+    }
+
+    TEST_CASE("without a load the default reaches y_ref with nothing left in the integrators but the transient") {
+        const auto   res = servo(1.0);
+        const auto   lqi = servo(0.0);
+        LQI          law{res};
+        LQI          alone{lqi};
+        const double y = settle<double>(law, 60, 0.0); // 1.2 s
+        const double y0 = settle<double>(alone, 60, 0.0);
+        CHECK(damp::abs(1.0 - y) < 0.5 * damp::abs(1.0 - y0));
+        CHECK(res.K(0, 1) == lqi.K(0, 1)); // the loop is the same
+        CHECK(settle<double>(law, 2000, 0.0) == doctest::Approx(1.0).epsilon(1e-9));
+    }
+
+    TEST_CASE_TEMPLATE("weight 0 is u = -K [x; xi], MATLAB's lqi, tick for tick", T, double, float) {
+        const auto   res = servo(0.0).as<T>();
+        LQI          law{res};
+        const auto   plant = discretize(kServo, kTsServo).sys.template as<T>();
+        ColVec<2, T> x{};
+        T            xi{0};
+        for (int k = 0; k < 200; ++k) {
+            const auto u = law.step(ColVec<1, T>{T{1}}, x);
+            const T    by_hand = -((res.K(0, 0) * x(0)) + (res.K(0, 1) * x(1)) + (res.K(0, 2) * xi));
+            REQUIRE(damp::abs(u - by_hand) <= T{32} * eps<T>() * (damp::abs(res.K(0, 0) * x(0)) + damp::abs(res.K(0, 1) * x(1)) + damp::abs(res.K(0, 2) * xi) + T{1}));
+            xi += static_cast<T>(kTsServo) * (T{1} - x(1));
+            x = plant.A * x + plant.B * ColVec<1, T>{u};
+        }
+    }
+
+    TEST_CASE("the tracked outputs are listed in a TrackedOutputs or in the IntegralAction, the same law") {
+        constexpr auto a = servo(1.0);
+        constexpr auto b = design::state_feedback(kServo, kTsServo, kServoCost, design::TrackedOutputs{{1}}, design::IntegralAction{.Q = 10.0});
+        static_assert(b.success);
+        CHECK(a.K == b.K);
+        CHECK(a.target.target_y_ref == b.target.target_y_ref);
+        CHECK(a.integral.Ci == b.integral.Ci);
+    }
+
+    TEST_CASE("to_state_space steps the command by the feedforward") {
+        for (const double w : {0.0, 0.4, 1.0}) {
+            const auto res = design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction{.Q = 10.0, .reference_weight = w, .outputs = {1}});
+            const auto ss = res.to_state_space();
+            LQI        law{res};
+            const auto plant = discretize(kServo, kTsServo).sys;
+            ColVec<2>  x{0.1, -0.2};
+            ColVec<1>  xc{};
+            for (int k = 0; k < 50; ++k) {
+                const ColVec<3> in{1.0, x(0), x(1)};
+                const double    u = law.step(ColVec{1.0}, x);
+                REQUIRE(damp::abs(u - (ss.C * xc + ss.D * in)(0)) <= 1e-12);
+                xc = ss.A * xc + ss.B * in;
+                x = plant.A * x + plant.B * ColVec{u};
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("about a far operating point the law is the hand-offset one", T, double, float) {
+        constexpr double kFarX = 4096.0;
+        constexpr auto   op = design::OperatingPoint{.x = {0.0, kFarX}, .u = {0.0}, .y = {0.0, kFarX}};
+        for (const double w : {0.4, 1.0}) {
+            const auto    about = design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}, op).template as<T>();
+            const auto    hand = design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}).template as<T>();
+            const auto    filtered = design::state_feedback(kServo, kTsServo, kServoCost, design::ObserverPoles{0.5, 0.55}, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}, op).template as<T>();
+            const auto    filtered_hand = design::state_feedback(kServo, kTsServo, kServoCost, design::ObserverPoles{0.5, 0.55}, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}).template as<T>();
+            StateFeedback law{about};
+            StateFeedback dev{hand};
+            StateFeedback flaw{filtered};
+            StateFeedback fdev{filtered_hand};
+            for (int k = 0; k < 100; ++k) {
+                volatile T         y = static_cast<T>(kFarX) + static_cast<T>(k) / T{128}; // exact in float, as a sensor hands it over
+                volatile T         r = static_cast<T>(kFarX) + T{1};
+                const T            dy = static_cast<T>(k) / T{128};
+                const auto         tol = T{64} * eps<T>() * T{100};
+                const ColVec<2, T> m{T{0.25}, y};
+                const ColVec<2, T> dm{T{0.25}, dy};
+                REQUIRE(damp::abs(law.step(ColVec<1, T>{r}, m) - dev.step(ColVec<1, T>{T{1}}, dm)) <= tol);
+                REQUIRE(damp::abs(flaw.step(ColVec<1, T>{r}, m) - fdev.step(ColVec<1, T>{T{1}}, dm)) <= tol);
+            }
+            // the point moves with set_operating_point: the same commands about the new one
+            StateFeedback moved{about};
+            StateFeedback still{hand};
+            REQUIRE(moved.set_operating_point(design::OperatingPoint{.x = {0.0, 512.0}, .u = {0.0}, .y = {0.0, 512.0}}));
+            CHECK(damp::abs(moved.step(ColVec<1, T>{T{513}}, ColVec<2, T>{T{0}, T{512}}) - still.step(ColVec<1, T>{T{1}}, ColVec<2, T>{})) <= T{64} * eps<T>() * T{100});
+        }
+    }
+
+    TEST_CASE("a weight the design fixes costs a Law no RAM, and 0 none on its Tunable either") {
+        static constexpr auto one = servo(1.0);
+        static constexpr auto zero = servo(0.0);
+        static constexpr auto half = servo(0.5);
+        static_assert(sizeof(Law<one, float>) == sizeof(Law<zero, float>));
+        static_assert(sizeof(Law<half, float>) == sizeof(Law<zero, float>));
+        static_assert(sizeof(Law<zero, float>::Tunable) < sizeof(Law<one, float>::Tunable));
+        Law<half, float>          law{};
+        LQI                       dense{half.as<float>()};
+        Law<zero, float>::Tunable tunable{};
+        CHECK(law.step(ColVec{1.0F}, ColVec{0.0F, 0.0F}) == doctest::Approx(dense.step(ColVec{1.0F}, ColVec{0.0F, 0.0F})));
+        CHECK_FALSE(tunable.set_gains(one)); // the Law holds no feedforward to take it into
+        CHECK(tunable.set_gains(zero));
+    }
+
+    TEST_CASE("a weight that is not finite is refused") {
+        for (const double bad : {damp::test::runtime_inf(), damp::test::runtime_nan()}) {
+            const auto res = design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction{.Q = 10.0, .reference_weight = bad, .outputs = {1}});
+            CHECK(res.status == design::DesignStatus::invalid_parameter);
+        }
+    }
+
+    TEST_CASE_TEMPLATE("an InputDisturbance follows a TrackedOutputs on a tall plant, and reaches y_ref under a load", T, double, float) {
+        const auto res = design::state_feedback(
+                             kServo, kTsServo, kServoCost, design::KalmanNoise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1e-4}}, .R = Matrix{{1e-4, 0.0}, {0.0, 1e-4}}}, design::TrackedOutputs{{1}},
+                             design::InputDisturbance{.walk = Matrix{{1e-1}}}
+        ).template as<T>();
+        REQUIRE(res.success);
+        StateFeedback law{res};
+        CHECK(settle<T>(law, 2000, 0.5) == doctest::Approx(1.0).epsilon(1e-3));
+    }
+}
+
+// Integrators on some of the tracked outputs, alone and beside a disturbance model on others (#391)
+
+namespace {
+
+constexpr double kTsPair = 0.05;
+
+/** @brief Two coupled lags, each input on both, output 0 with a feedthrough. */
+constexpr StateSpace kPair{
+    .A = Matrix{{-1.0, 0.2}, {0.1, -0.5}},
+    .B = Matrix{{1.0, 0.3}, {0.2, 0.8}},
+    .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+    .D = Matrix{{0.05, 0.0}, {0.0, 0.0}},
+};
+constexpr design::LQRCost          kPairCost{.Q = Matrix{{4.0, 0.0}, {0.0, 4.0}}, .R = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+constexpr design::KalmanNoise      kPairNoise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-3, 0.0}, {0.0, 1e-3}}};
+constexpr design::InputDisturbance kPairLoad{.outputs = {1}, .walk = Matrix{{0.1, 0.0}, {0.0, 0.1}}};
+
+constexpr auto paired(const auto&... opts) {
+    return design::state_feedback(kPair, kTsPair, kPairCost, opts...);
+}
+
+/** @brief The outputs @p law settles at for @p r with @p load on the inputs; it reads y through a filter, else x. */
+template<typename T, typename L>
+ColVec<2, T> settled(L& law, const ColVec<2, T>& r, const ColVec<2, T>& load, int ticks = 1500) {
+    const auto   plant = discretize(kPair, kTsPair).sys.template as<T>();
+    ColVec<2, T> x{};
+    ColVec<2, T> u{};
+    for (int k = 0; k < ticks; ++k) {
+        const ColVec<2, T> y = plant.C * x + plant.D * (u + load);
+        if constexpr (requires { law.state_estimate(); }) {
+            u = law.step(r, y);
+        } else {
+            u = law.step(r, x);
+        }
+        x = plant.A * x + plant.B * (u + load);
+    }
+    return ColVec<2, T>(plant.C * x + plant.D * (u + load));
+}
+
+constexpr auto kFirstIntegrated = paired(design::TrackedOutputs{{0, 1}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .outputs = {0}});
+constexpr auto kFirstIntegratedFiltered = paired(kPairNoise, design::TrackedOutputs{{0, 1}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .outputs = {0}});
+constexpr auto kShared = paired(kPairNoise, design::TrackedOutputs{{0, 1}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .outputs = {0}}, kPairLoad);
+static_assert(kFirstIntegrated.success && kFirstIntegratedFiltered.success && kShared.success);
+
+/** @brief The fixed, tunable and dense laws of @p kRes run one tick, its to_state_space()'s. */
+template<const auto& kRes, typename T>
+void runs_one_law() {
+    Law<kRes, T>                   fixed{};
+    typename Law<kRes, T>::Tunable tunable{};
+    typename Law<kRes, T>::Dense   dense{kRes};
+    StateFeedback                  wide{kRes};
+    const auto                     ss = kRes.to_state_space();
+    auto                           xc = ColVec<decltype(ss.A)::rows()>{};
+    for (int k = 0; k < 60; ++k) {
+        const ColVec<2, T> r{T{1}, (k < 30) ? T{0.5} : T{-0.5}};
+        const ColVec<2, T> m{static_cast<T>(k) / T{128}, T{0.25}};
+        const auto         u = fixed.step(r, m);
+        const auto         v = wide.step(r.template as<double>(), m.template as<double>());
+        const ColVec<4>    in{double(r(0)), double(r(1)), double(m(0)), double(m(1))};
+        const ColVec<2>    w = ss.C * xc + ss.D * in;
+        xc = ss.A * xc + ss.B * in;
+        REQUIRE((u - tunable.step(r, m)).norm() <= T{512} * eps<T>());
+        REQUIRE((u - dense.step(r, m)).norm() <= T{512} * eps<T>());
+        REQUIRE((v - w).norm() <= 1e-11);
+    }
+}
+
+} // namespace
+
+TEST_SUITE("Integrators on a share of the tracked outputs") {
+    TEST_CASE_TEMPLATE("the integrated output loses its offset under a load, the one in feedforward alone keeps it", T, double, float) {
+        const T            tol = damp::is_same_v<T, float> ? static_cast<T>(2e-5) : static_cast<T>(1e-9);
+        const ColVec<2, T> r{T{1}, T{-0.5}};
+        const ColVec<2, T> load{T{0}, T{0.5}};
+        const auto         check = [&](const auto& res) {
+            StateFeedback free{res.template as<T>()};
+            const auto    y0 = settled<T>(free, r, {});
+            CHECK(damp::abs(y0(0) - r(0)) <= tol);
+            CHECK(damp::abs(y0(1) - r(1)) <= tol);
+            StateFeedback loaded{res.template as<T>()};
+            const auto    y = settled<T>(loaded, r, load);
+            CHECK(damp::abs(y(0) - r(0)) <= tol);
+            CHECK(damp::abs(y(1) - r(1)) > T{0.0625});
+        };
+        check(kFirstIntegrated);
+        check(kFirstIntegratedFiltered);
+    }
+
+    TEST_CASE_TEMPLATE("beside a disturbance model on the other output, neither keeps an offset", T, double, float) {
+        const T            tol = damp::is_same_v<T, float> ? static_cast<T>(2e-5) : static_cast<T>(1e-9);
+        const ColVec<2, T> r{T{1}, T{-0.5}};
+        Law<kShared, T>    law{};
+        for (const auto& load : {ColVec<2, T>{T{0}, T{0.5}}, ColVec<2, T>{T{-0.75}, T{0.5}}}) {
+            const auto y = settled<T>(law, r, load);
+            CHECK(damp::abs(y(0) - r(0)) <= tol);
+            CHECK(damp::abs(y(1) - r(1)) <= tol);
+            CHECK(damp::abs(law.disturbance_estimate()(0) - load(0)) <= T{10} * tol); // d̂ takes the load, the integrators nothing
+            law = Law<kShared, T>{};
+        }
+        // the loop closes, its poles inside the unit circle (a reading with D = 0: close_loop takes no feedthrough)
+        StateSpace strict = kPair;
+        strict.D = {};
+        CHECK(design::close_loop(strict, design::state_feedback(strict, kTsPair, kPairCost, kPairNoise, design::TrackedOutputs{{0, 1}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .outputs = {0}}, kPairLoad)).success);
+        // a plant that is not the model: the integrators take what the model misses on theirs
+        const auto   wrong = discretize(kPair, kTsPair).sys.template as<T>();
+        ColVec<2, T> x{};
+        ColVec<2, T> u{};
+        for (int k = 0; k < 3000; ++k) {
+            u = law.step(r, ColVec<2, T>(wrong.C * x + wrong.D * u));
+            x = wrong.A * x + wrong.B * ColVec<2, T>{u(0) * T{0.75}, u(1) * T{1.25}};
+        }
+        CHECK(damp::abs((wrong.C * x + wrong.D * u)(0) - r(0)) <= T{10} * tol);
+    }
+
+    TEST_CASE_TEMPLATE("every tracked output settles at y_ref at any weight, the ones not integrated too", T, double, float) {
+        //! One integrator supplies the withheld feedforward along its own gain only: taken off in another
+        //! direction, it moved the output tracked in feedforward alone (1.71 for y_ref = 1 at weight 0).
+        const T            tol = damp::is_same_v<T, float> ? static_cast<T>(2e-5) : static_cast<T>(1e-9);
+        const ColVec<2, T> r{T{1}, T{-0.5}};
+        const auto         check = [&](const auto& res, const ColVec<2, T>& load) {
+            REQUIRE(res.success);
+            StateFeedback law{res.template as<T>()};
+            const auto    y = settled<T>(law, r, load);
+            CHECK(damp::abs(y(0) - r(0)) <= tol);
+            CHECK(damp::abs(y(1) - r(1)) <= tol);
+        };
+        const design::TrackedOutputs both{{0, 1}};
+        for (const double w : {0.0, 0.5, 1.0}) {
+            CAPTURE(w);
+            for (const size_t i : {size_t{0}, size_t{1}}) {
+                CAPTURE(i);
+                const design::IntegralAction<double, double, 1> one{.Q = 5.0, .reference_weight = w, .outputs = {i}};
+                check(paired(both, one), {});
+                check(paired(kPairNoise, both, one), {});
+                check(paired(kPairNoise, design::InputDelay<1>{0.03}, both, one), {});
+                check(paired(kPairNoise, design::OutputDelay<1>{0.02}, both, one), {});
+            }
+            const design::IntegralAction<double, double, 1> first{.Q = 5.0, .reference_weight = w, .outputs = {0}};
+            check(paired(kPairNoise, both, first, kPairLoad), {T{0.25}, T{0.5}});
+            const design::IntegralAction every{.Q = Matrix{{5.0, 0.0}, {0.0, 5.0}}, .reference_weight = w};
+            check(paired(every), {T{0}, T{0.5}}); // no load through D, which a measured state does not show
+        }
+    }
+
+    TEST_CASE("the weight is the share of the feedforward the integrators do not supply") {
+        constexpr auto at = [](double w) {
+            return paired(design::TrackedOutputs{{1, 0}}, design::IntegralAction{.Q = 5.0, .reference_weight = w, .outputs = {0}});
+        };
+        constexpr auto none = at(0.0);
+        constexpr auto half = at(0.5);
+        constexpr auto whole = at(1.0);
+        static_assert(none.success && half.success && whole.success);
+        const ColVec Ki{whole.K(0, 2), whole.K(1, 2)};
+        const auto   N0 = none.reference_gain();
+        const auto   N = whole.reference_gain();
+        for (size_t i = 0; i < 4; ++i) {
+            CHECK(none.target.target_y_ref(i, 0) == whole.target.target_y_ref(i, 0)); // output 1, first in y_ref: whole
+            CHECK(half.target.target_y_ref(i, 0) == whole.target.target_y_ref(i, 0));
+            CHECK(half.target.target_y_ref(i, 1) == doctest::Approx(0.5 * (none.target.target_y_ref(i, 1) + whole.target.target_y_ref(i, 1))));
+        }
+        CHECK(damp::abs(((N(0, 1) - N0(0, 1)) * Ki(1)) - ((N(1, 1) - N0(1, 1)) * Ki(0))) <= 1e-12);                   // what is taken off is along K_i
+        CHECK(damp::abs(none.target.target_y_ref(0, 1) + (kPair.D(0, 0) * none.target.target_y_ref(2, 1))) <= 1e-12); // at 0 the target leaves output 0 to the integrators
+
+        // every tracked output integrated: the weight scales the whole map
+        const design::IntegralAction quarter{.Q = Matrix{{5.0, 0.0}, {0.0, 5.0}}, .reference_weight = 0.25};
+        const design::IntegralAction full{.Q = Matrix{{5.0, 0.0}, {0.0, 5.0}}};
+        CHECK(paired(quarter).target.target_y_ref == paired(full).target.target_y_ref * 0.25);
+    }
+
+    TEST_CASE("a disturbance model on one tracked output of two leaves the other in feedforward alone, on an LQG and an MPC") {
+        const auto   lqg = paired(kPairNoise, design::TrackedOutputs{{0, 1}}, kPairLoad);
+        LQG          law{lqg};
+        const ColVec r{1.0, -0.5};
+        const ColVec load{0.6, 0.5};
+        const auto   y = settled<double>(law, r, load);
+        CHECK(damp::abs(y(1) - r(1)) <= 1e-9);
+        CHECK(damp::abs(y(0) - r(0)) > 0.02);
+        const auto target = design::detail::steady_state_target(kPair, kTsPair, design::TrackedOutputs{{0, 1}}, kPairLoad);
+        CHECK(target.target_d == lqg.target.target_d);
+        CHECK(target.target_y_ref == lqg.target.target_y_ref);
+        StateSpace strict = kPair;
+        strict.D = {};
+        const auto mpc = design::mpc<10, 3>(strict, kTsPair, design::MPCCost{.Rdu = Matrix{{0.1, 0.0}, {0.0, 0.1}}}, kPairNoise, design::TrackedOutputs{{0, 1}}, kPairLoad);
+        const auto alone = design::detail::steady_state_target(strict, kTsPair, design::TrackedOutputs{{0, 1}}, kPairLoad);
+        REQUIRE(mpc.success);
+        CHECK((mpc.target.target_d - alone.target_d).norm() <= 1e-12);
+    }
+
+    TEST_CASE_TEMPLATE("the three stores run one law, and to_state_space is its tick", T, double, float) {
+        static constexpr auto a = kFirstIntegrated;
+        static constexpr auto b = kFirstIntegratedFiltered;
+        static constexpr auto c = kShared;
+        runs_one_law<a, T>();
+        runs_one_law<b, T>();
+        runs_one_law<c, T>();
+        static constexpr auto late = paired(kPairNoise, design::InputDelay<1>{0.03}, design::OutputDelay<1>{0.02}, design::TrackedOutputs{{1, 0}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .outputs = {0}}, kPairLoad);
+        static_assert(late.success);
+        runs_one_law<late, T>(); // ξ after the input's delay states in K, d̂ after the readings' in the filter
+        static constexpr auto one = paired(design::IntegralAction<double, double, 1>{.Q = 5.0, .outputs = {0}});
+        static_assert(sizeof(Law<a, float>) == sizeof(Law<one, float>)); // a reference in feedforward alone holds nothing
+    }
+
+    TEST_CASE("under a measured disturbance every tracked output holds r, and the estimate and the integrators take the rest") {
+        constexpr Matrix Bd{{0.5}, {1.0}};
+        const ColVec     r{1.0, -0.5};
+        const ColVec     load{0.2, 0.3};
+        const ColVec     d{0.8};
+        const auto       run = [&](const auto& res, const ColVec<2>& u_load) {
+            REQUIRE(res.success);
+            StateFeedback law{res};
+            const auto    plant = discretize(kPair, kTsPair).sys;
+            const auto    channel = discretize(StateSpace{.A = kPair.A, .B = Bd, .C = kPair.C, .D = Matrix<2, 1>{}}, kTsPair).sys;
+            ColVec<2>     x{};
+            ColVec<2>     u{};
+            for (int k = 0; k < 2000; ++k) {
+                u = law.step(r, d, ColVec<2>(plant.C * x + plant.D * (u + u_load)));
+                x = plant.A * x + plant.B * (u + u_load) + channel.B * d;
+            }
+            return ColVec<2>(ColVec<2>(plant.C * x + plant.D * (u + u_load)) - r);
+        };
+        const design::MeasuredDisturbance known{.Bd = Bd};
+        const design::IntegralAction      first{.Q = 5.0, .outputs = {0}};
+        CHECK(run(paired(kPairNoise, known, design::TrackedOutputs{{0, 1}}, first), {}).norm() <= 1e-9);
+        CHECK(run(paired(kPairNoise, known, design::TrackedOutputs{{0, 1}}, first, kPairLoad), load).norm() <= 1e-9);
+    }
+
+    TEST_CASE("against a clamp the integrators hold, recover and hand over") {
+        const design::ActuatorLimits box{.lower = {-1.5, -1.5}, .upper = {1.5, 1.5}};
+        const auto                   run = [&](const auto& res) {
+            StateFeedback law{res};
+            static_cast<void>(settled<double>(law, ColVec{5.0, 0.5}, {}, 800)); // out of reach
+            CHECK(damp::abs(law.integral.xi(0)) < 5.0);
+            const auto y = settled<double>(law, ColVec{0.8, 0.2}, {}, 1500);
+            CHECK(y(0) == doctest::Approx(0.8).epsilon(1e-6));
+            for (int k = 0; k < 20; ++k) {
+                law.track(ColVec{0.5, 0.1}, ColVec{0.8, 0.2}, ColVec{0.7, 0.2});
+            }
+            static_cast<void>(law.step(ColVec{0.8, 0.2}, ColVec{0.7, 0.2}));
+            law.back_calculate(ColVec{0.2, 0.1});
+            law.predict();
+            CHECK(law.applied()(0) == 0.2);
+        };
+        run(paired(box, design::TrackedOutputs{{0, 1}}, design::IntegralAction{.Q = 5.0, .outputs = {0}}));
+        run(paired(box, design::TrackedOutputs{{0, 1}}, design::IntegralAction{.Q = 5.0, .tracking_time = 0.1, .outputs = {0}}));
+        run(paired(box, kPairNoise, design::TrackedOutputs{{0, 1}}, design::IntegralAction{.Q = 5.0, .outputs = {0}}, kPairLoad));
+    }
+
+    TEST_CASE("set_gains(res) installs a redesign on the other output") {
+        LQI        law{kFirstIntegrated};
+        const auto other = paired(design::TrackedOutputs{{0, 1}}, design::IntegralAction{.Q = 5.0, .outputs = {1}});
+        REQUIRE(law.set_gains(other));
+        const auto y = settled<double>(law, ColVec{1.0, -0.5}, ColVec{0.5, 0.5});
+        CHECK(y(1) == doctest::Approx(-0.5));
+        CHECK(damp::abs(y(0) - 1.0) > 0.05);
+        auto past = other; // an entry past y_ref, edited by hand: refused, nothing read past it
+        past.integrated_entries[0] = 2;
+        CHECK_FALSE(law.set_gains(past));
+    }
+
+    TEST_CASE_TEMPLATE("about a far operating point the law is the hand-offset one", T, double, float) {
+        constexpr double kFarX = 4096.0;
+        constexpr auto   op = design::OperatingPoint{.x = {kFarX, -kFarX}, .u = {2.0, 1.0}, .y = {kFarX, -kFarX}};
+        constexpr auto   moved_op = design::OperatingPoint{.x = {512.0, 256.0}, .u = {1.0, 0.5}, .y = {512.0, 256.0}};
+        StateSpace       strict = kPair;
+        strict.D = {}; // y_op = x_op
+        const auto design = [&](const auto&... opts) {
+            return design::state_feedback(strict, kTsPair, kPairCost, design::TrackedOutputs{{1, 0}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .reference_weight = 0.5, .outputs = {0}}, opts...).template as<T>();
+        };
+        const auto compare = [&](auto law, auto hand, const auto& p) {
+            const T tol = T{64} * eps<T>() * T{16};
+            for (int k = 0; k < 100; ++k) {
+                volatile T         m0 = static_cast<T>(p.x(0)) + static_cast<T>(k) / T{128}; // exact in float, as a sensor hands it over
+                volatile T         m1 = static_cast<T>(p.x(1)) + T{0.25};
+                volatile T         r0 = static_cast<T>(p.y(1)) + T{0.5};
+                volatile T         r1 = static_cast<T>(p.y(0)) + T{1};
+                const ColVec<2, T> u = law.step(ColVec<2, T>{r0, r1}, ColVec<2, T>{m0, m1});
+                const ColVec<2, T> du = hand.step(ColVec<2, T>{T{0.5}, T{1}}, ColVec<2, T>{static_cast<T>(k) / T{128}, T{0.25}});
+                REQUIRE(damp::abs((u(0) - static_cast<T>(p.u(0))) - du(0)) <= tol);
+                REQUIRE(damp::abs((u(1) - static_cast<T>(p.u(1))) - du(1)) <= tol);
+            }
+        };
+        const auto both = [&](const auto&... opts) {
+            StateFeedback law{design(op, opts...)};
+            StateFeedback hand{design(opts...)};
+            REQUIRE((law.valid() && hand.valid()));
+            compare(law, hand, op);
+            REQUIRE(law.set_operating_point(moved_op));
+            law.reset();
+            if constexpr (requires { law.estimator.reset(ColVec<2, T>{}); }) {
+                law.estimator.reset(moved_op.x.template as<T>());
+            }
+            compare(law, hand, moved_op);
+        };
+        both();
+        both(design::ObserverPoles{0.5, 0.55});
+        both(kPairNoise, kPairLoad);
+    }
+
+    TEST_CASE("the shares of the tracked outputs are checked") {
+        using enum design::DesignStatus;
+        constexpr auto status = [](size_t integrated, size_t modelled) {
+            return paired(kPairNoise, design::TrackedOutputs{{0, 1}}, design::IntegralAction{.Q = 5.0, .outputs = {integrated}}, design::InputDisturbance{.outputs = {modelled}, .walk = kPairLoad.walk}).status;
+        };
+        static_assert(status(0, 1) == ok && status(1, 0) == ok);
+        static_assert(status(0, 0) == bad_output_lists); // both
+        CHECK(status(1, 1) == bad_output_lists);
+        CHECK(status(2, 1) == bad_output_lists); // out of range, as on any list
+        CHECK(status(0, 5) == bad_output_lists);
+        static_assert(paired(design::TrackedOutputs{{1}}, design::IntegralAction{.Q = 5.0, .outputs = {0}}).status == bad_output_lists); // not tracked
+        CHECK(paired(kPairNoise, design::TrackedOutputs{{0}}, design::InputDisturbance{.outputs = {1}, .walk = kPairLoad.walk}).status == bad_output_lists);
+        constexpr design::IntegralAction swapped{.Q = Matrix{{5.0, 0.0}, {0.0, 5.0}}, .outputs = {1, 0}};
+        CHECK(paired(design::TrackedOutputs{{0, 1}}, swapped).status == bad_output_lists); // every one, in another order than r's
+        CHECK(paired(design::TrackedOutputs{{1, 0}}, swapped).success);
+        CHECK(paired(swapped).success); // alone, its list is r's order
+        // without a TrackedOutputs the two share every output, r in y's order
+        constexpr auto every = paired(kPairNoise, design::IntegralAction{.Q = 5.0, .outputs = {0}}, kPairLoad);
+        CHECK(every.K == kShared.K);
+        CHECK(every.target.target_y_ref == kShared.target.target_y_ref);
+        CHECK(every.integrated_entries[0] == kShared.integrated_entries[0]);
+    }
 }

@@ -69,9 +69,9 @@
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
-#include "damp/filters/biquad.hpp"
 #include "damp/filters/fir.hpp"
 #include "damp/filters/pade.hpp"
+#include "damp/filters/second_order_sections.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -186,7 +186,7 @@ template<size_t Nz, size_t Np, typename T = double>
  * @p b and @p a are as MATLAB® takes them, ascending powers of z⁻¹ (b(1) + b(2)z⁻¹ + …), the
  * shorter one padded with trailing zeros: MATLAB® tf2sos([1 3 3 1]/6, [3 0 1 0]/3) is
  * matlab::tf2sos({1.0 / 6, 0.5, 0.5, 1.0 / 6}, {1.0, 0.0, 1.0 / 3, 0.0}). Run the result with
- * BiquadCascade.
+ * BiquadCascade. MATLAB®'s vectors name no sample time, so the result's Ts is 1: one sample.
  *
  * @note Compare with MATLAB®'s sos = tf2sos(b, a): order 'up', the gain in the first section.
  * @see design::second_order_sections
@@ -201,7 +201,7 @@ template<size_t NB, size_t NA, typename T = double>
     for (size_t i = 0; i < NA; ++i) {
         sys.den[i] = a[i];
     }
-    return design::second_order_sections(sys);
+    return design::second_order_sections(sys, T{1});
 }
 
 /**
@@ -229,20 +229,20 @@ template<typename TB, size_t NB, typename TA, size_t NA>
  * MATLAB®'s convention for design::fir: the order, not the taps, and the cutoff over Nyquist,
  * 2·f_c·Ts, not in Hz. A Highpass of odd order takes the next even one when it fits MaxTaps, as
  * MATLAB® does (one fewer otherwise). The taps are scaled to unit gain at the passband centre,
- * MATLAB®'s default 'scale'.
+ * MATLAB®'s default 'scale'. Wn names no sample time, so the result's Ts is 1: one sample.
  *
  * @note Compare with MATLAB®'s b = fir1(n, Wn, ftype, window), its window one of
  *       design::FirWindow (Hamming, MATLAB®'s default).
- * @return design::fir's FirDesignResult, refused as it is
+ * @return design::fir's FirResult, refused as it is
  */
 template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr design::FirDesignResult<MaxTaps, T> fir1(
+[[nodiscard]] constexpr design::FirResult<MaxTaps, T> fir1(
     size_t            n,
     T                 Wn,
     design::FirType   type = design::FirType::Lowpass,
     design::FirWindow window = design::FirWindow::Hamming
 ) {
-    return design::detail::fir_cycles<MaxTaps, T>(n + 1, Wn / T{2}, type, window);
+    return design::detail::fir_cycles<MaxTaps, T>(n + 1, Wn / T{2}, type, window, T{1});
 }
 
 /**
@@ -251,24 +251,24 @@ template<size_t MaxTaps, typename T = double>
  * @note Compare with MATLAB®'s b = fir1(n, [w1 w2], ftype, window).
  */
 template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr design::FirDesignResult<MaxTaps, T> fir1(
+[[nodiscard]] constexpr design::FirResult<MaxTaps, T> fir1(
     size_t            n,
     T                 Wn_lo,
     T                 Wn_hi,
     design::FirType   type = design::FirType::Bandpass,
     design::FirWindow window = design::FirWindow::Hamming
 ) {
-    return design::detail::fir_cycles<MaxTaps, T>(n + 1, Wn_lo / T{2}, Wn_hi / T{2}, type, window);
+    return design::detail::fir_cycles<MaxTaps, T>(n + 1, Wn_lo / T{2}, Wn_hi / T{2}, type, window, T{1});
 }
 
 /**
- * @brief MATLAB®-style zero-pole-gain → second-order sections, H(z) = k·Π(z − zᵢ)/Π(z − pⱼ).
+ * @brief MATLAB®-style zero-pole-gain → second-order sections, H(z) = k·Π(z − zᵢ)/Π(z − pⱼ), at a Ts of 1 as tf2sos.
  * @note Compare with MATLAB®'s sos = zp2sos(z, p, k).
  * @see design::second_order_sections
  */
 template<size_t Nz, size_t Np, typename T = double>
 [[nodiscard]] constexpr auto zp2sos(const damp::array<damp::complex<T>, Nz>& z, const damp::array<damp::complex<T>, Np>& p, T k) {
-    return design::second_order_sections(ZPK<Nz, Np, T>{z, p, k});
+    return design::second_order_sections(ZPK<Nz, Np, T>{z, p, k}, T{1});
 }
 
 /**
@@ -844,6 +844,21 @@ template<size_t NX, typename T>
     return poles;
 }
 
+/** @brief Whether a pole repeats more than @p most times, to design::detail::same_eigenvalue's tolerance. */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr bool repeats_past(const damp::array<damp::complex<T>, NX>& poles, size_t most) {
+    for (size_t i = 0; i < NX; ++i) {
+        size_t times = 0;
+        for (size_t j = 0; j < NX; ++j) {
+            times += design::detail::same_eigenvalue(poles[j], poles[i]) ? 1U : 0U;
+        }
+        if (times > most) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** @brief Whether MATLAB®'s Q on [x; xi] splits into the plant's and the integrators' blocks: its x–xi blocks are zero (design::state_feedback weighs the two apart). */
 template<size_t NX, size_t NI, typename T>
 [[nodiscard]] constexpr bool integral_weight_splits(const Matrix<NX + NI, NX + NI, T>& Q_aug) {
@@ -862,7 +877,7 @@ template<size_t NX, size_t NI, typename T>
  *        IntegralAction on the outputs @p outputs lists, Q_aug on [x; xi] split into the plant's
  *        weight and the integrators' .Q, and the @p filter given (a KalmanNoise: lqgtrack; none:
  *        lqi). Refused with bad_weights for x–xi cross weights, which design::state_feedback has no
- *        place for, and without @p outputs (a Ci that is not a selector).
+ *        place for, and with bad_output_lists without @p outputs (a Ci that is not a selector).
  */
 template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Filter>
 [[nodiscard]] constexpr auto integral_design(
@@ -872,12 +887,12 @@ template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
     const damp::optional<damp::array<size_t, NI>>& outputs,
     const Filter&... filter
 ) {
-    design::IntegralAction<Matrix<NI, NI, T>, T, NI> action{.Q = Q_aug.template block<NI, NI>(NX, NX)};
+    design::IntegralAction<Matrix<NI, NI, T>, T, NI> action{.Q = Q_aug.template block<NI, NI>(NX, NX), .reference_weight = T{0}}; // MATLAB's lqi: the integrators alone
     for (size_t i = 0; i < NI; ++i) {
-        action.outputs[i] = outputs ? (*outputs)[i] : NY; // none: out of range, refused below as well
+        action.outputs[i] = outputs ? (*outputs)[i] : NY; // none: out of range, which the design refuses
     }
     auto res = design::state_feedback(sys, design::LQRCost<NX, NU, T>{.Q = Q_aug.template block<NX, NX>(0, 0), .R = R}, action, filter...);
-    if (!outputs || !integral_weight_splits<NX, NI>(Q_aug)) {
+    if (outputs && !integral_weight_splits<NX, NI>(Q_aug)) {
         res = ::damp::detail::refused<decltype(res)>(design::DesignStatus::bad_weights);
     }
     return res;
@@ -980,10 +995,13 @@ template<size_t NX, size_t NU, typename T = double>
 /**
  * @brief Robust multi-input pole placement (MATLAB®'s place)
  *
- * Forwards to the placement kernel, design::detail::place: Kautsky–Nichols–Van Dooren robust eigenvalue assignment,
- * spending the multi-input freedom to minimize eigenvector conditioning. design::state_feedback's
- * Poles{…} and design::observer's poles go through the same kernel. The eigenvalues are read as
- * continuous, as for acker.
+ * Forwards to the placement kernel, design::detail::place, which spends the freedom of several
+ * inputs on a lower condition number of the eigenvectors. design::state_feedback's Poles{…} and
+ * design::observer's poles go through the same kernel. The eigenvalues are read as continuous, as
+ * for acker.
+ *
+ * As in MATLAB®, a pole repeated more than rank(B) times is refused (not_placeable), with one input
+ * any repeat: acker places that one, and design::state_feedback's Poles{…} a repeat of any length.
  *
  * @param A State matrix
  * @param B Input matrix
@@ -998,7 +1016,11 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NX, NU, T>& B,
     const auto&              p
 ) {
-    return design::detail::place(detail::place_plant(A, B), detail::place_poles<NX, T>(p));
+    const auto poles = detail::place_poles<NX, T>(p);
+    if (design::detail::finite_poles(poles) && detail::repeats_past(poles, NU)) { // rank(B) < NU is refused by the kernel
+        return design::detail::refused<design::PlaceResult<NX, NU, T>>(design::DesignStatus::not_placeable);
+    }
+    return design::detail::place(detail::place_plant(A, B), poles);
 }
 
 /**
@@ -1182,7 +1204,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * and the IntegralAction's .Q. Cross weights between x and xi are refused with
  * DesignStatus::bad_weights, as design::state_feedback weighs the two apart. Integrates every
  * output. To integrate a subset, add an index list, `lqi(sys, Q, R, {0, 3})`, or an NI×NY selector
- * Ci, one 1 per row and zeros elsewhere (another Ci is refused with bad_weights). The integrators
+ * Ci, one 1 per row and zeros elsewhere (another Ci is refused with bad_output_lists). The integrators
  * are unbounded and hold against a clamp (tracking_time 0), as design::state_feedback's
  * IntegralAction{.Q} without limits: a law with them is that call.
  *
@@ -1403,14 +1425,62 @@ using analysis::impulse;
 using analysis::initial;
 using analysis::linspace;
 using analysis::lsim;
-using analysis::lsiminfo;
 using analysis::nichols;
 using analysis::nyquist;
 using analysis::pzmap;
 using analysis::rlocus;
 using analysis::sigma;
 using analysis::step;
-using analysis::stepinfo;
+
+/**
+ * @brief Step-response characteristics of a signal: analysis::step_info
+ *
+ * @param y         Output samples
+ * @param t         Matching time samples
+ * @param yfinal    Steady-state value the response settles to
+ * @param threshold The settling band, a fraction of |yfinal − y(0)| (default 0.02)
+ *
+ * @note Compare with MATLAB®'s S = stepinfo(y, t, yfinal, 'SettlingTimeThreshold', threshold).
+ */
+template<typename T>
+[[nodiscard]] analysis::StepInfo<T> stepinfo(
+    const std::vector<T>&    y,
+    const std::vector<T>&    t,
+    damp::type_identity_t<T> yfinal,
+    damp::type_identity_t<T> threshold = static_cast<T>(0.02)
+) {
+    return analysis::step_info(y, t, yfinal, {.fraction = threshold});
+}
+
+/**
+ * @brief Step-response characteristics of a SISO system over @p time: analysis::step_info
+ *
+ * @note Compare with MATLAB®'s S = stepinfo(sys).
+ */
+template<size_t NX, size_t NW, size_t NV, typename T>
+[[nodiscard]] analysis::StepInfo<T> stepinfo(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& time) {
+    return analysis::step_info(sys, time);
+}
+
+/**
+ * @brief Transient characteristics of a signal: analysis::response_info
+ *
+ * @param y         Output samples
+ * @param t         Matching time samples
+ * @param yfinal    The value it settles to
+ * @param threshold The settling band, a fraction of the peak error max|y − yfinal| (default 0.02)
+ *
+ * @note Compare with MATLAB®'s S = lsiminfo(y, t, yfinal, 'SettlingTimeThreshold', threshold).
+ */
+template<typename T>
+[[nodiscard]] analysis::ResponseInfo<T> lsiminfo(
+    const std::vector<T>&    y,
+    const std::vector<T>&    t,
+    damp::type_identity_t<T> yfinal,
+    damp::type_identity_t<T> threshold = static_cast<T>(0.02)
+) {
+    return analysis::response_info(y, t, yfinal, {.fraction = threshold});
+}
 
 /**
  * @brief @p n points from 10ᵃ to 10ᵇ, logarithmically spaced (decade exponents, as MATLAB®'s)
@@ -1581,7 +1651,7 @@ template<size_t Nnum, size_t Nden, typename T = double>
  *
  * Forwards to design::pade_delay_1st / design::pade_delay_2nd. The order is a template
  * argument because the transfer function's size depends on it; a sampled delay is
- * design::pade_delay_1st(T, Ts) / design::pade_delay_2nd(T, Ts), or matlab::c2d.
+ * design::pade_delay_1st({.delay = T}, Ts) / design::pade_delay_2nd({.delay = T}, Ts), or matlab::c2d.
  *
  * @note Compare with MATLAB®'s sys = pade(T, N), spelled matlab::pade<N>(T).
  * @see design::pade_delay_1st, design::pade_delay_2nd
@@ -1590,9 +1660,9 @@ template<size_t N, typename T = double>
     requires(N == 1 || N == 2)
 [[nodiscard]] constexpr auto pade(T T_delay) {
     if constexpr (N == 1) {
-        return design::pade_delay_1st(T_delay);
+        return design::pade_delay_1st(design::DelaySpec{.delay = T_delay});
     } else {
-        return design::pade_delay_2nd(T_delay);
+        return design::pade_delay_2nd(design::DelaySpec{.delay = T_delay});
     }
 }
 

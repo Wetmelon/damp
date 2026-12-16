@@ -12,8 +12,8 @@
  * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, KalmanNoise{.Q, .R}[, TrackedOutputs{{i, …}} or a disturbance model][, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGResult → LQG. With an InputDelay the filter carries the inputs still on their way.
  * step(y) is predict, update(y), control. The low-latency tick is update(y), control(),
- * back_calculate, predict. With tracked outputs or a disturbance model: control(r), step(r, y). With
- * feedforward from a planned trajectory: control([r,] x_ref, u_ref), step([r,] x_ref, u_ref, y).
+ * back_calculate, predict. With tracked outputs or a disturbance model: control(y_ref), step(y_ref, y). With
+ * feedforward from a planned trajectory: control([y_ref,] x_ref, u_ref), step([y_ref,] x_ref, u_ref, y).
  * While another source drives the plant, track(u, …) takes step's place: the filter runs on u.
  */
 
@@ -25,6 +25,7 @@
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
 #include "damp/design/disturbance.hpp"                 // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                  // IWYU pragma: export
+#include "damp/estimation/observer.hpp"                // IWYU pragma: export
 
 namespace damp {
 
@@ -43,19 +44,19 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * Runs design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain). The estimator is a FixedGainObserver with the filter's fixed gain (design::observer's)
  * (`estimator`). The tick is step(y), or update(y), control(), back_calculate, predict()
  * (predict moves the filter): the regulator. A design with
- * TrackedOutputs holds those outputs at r through its steady-state target: control(r),
- * step(r, y). Feedforward from a planned trajectory (x_ref, u_ref) adds to it:
- * control([r,] x_ref, u_ref), step([r,] x_ref, u_ref, y). The command is clamped into the
+ * TrackedOutputs holds those outputs at y_ref through its steady-state target: control(y_ref),
+ * step(y_ref, y). Feedforward from a planned trajectory (x_ref, u_ref) adds to it:
+ * control([y_ref,] x_ref, u_ref), step([y_ref,] x_ref, u_ref, y). The command is clamped into the
  * design's ActuatorLimits, and its move into an ActuatorRateLimits (unbounded by default; limits() reads
  * them and set_limits() moves them at run time), and predict() moves the observer with it,
  * or with the input back_calculate(u_sat) recorded for a stage that clamps after the law.
  *
  * A design with a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance or
- * CustomDisturbance) holds r without offset under a constant load. Its filter is on [x; d] and
- * holds deviations from the target, which holds the controlled outputs at r under the disturbance
- * estimate d̂, about the reference point (x*, u*): step(r, y), or update(y), control(r),
- * back_calculate, predict(), with x* = 0 and u* = 0, and control(r, x_ref, u_ref) or
- * step(r, x_ref, u_ref, y) with a planned trajectory. predict() moves the filter with the clamped
+ * CustomDisturbance) holds y_ref without offset under a constant load. Its filter is on [x; d] and
+ * holds deviations from the target, which holds the controlled outputs at y_ref under the disturbance
+ * estimate d̂, about the reference point (x*, u*): step(y_ref, y), or update(y), control(y_ref),
+ * back_calculate, predict(), with x* = 0 and u* = 0, and control(y_ref, x_ref, u_ref) or
+ * step(y_ref, x_ref, u_ref, y) with a planned trajectory. predict() moves the filter with the clamped
  * command, so the clamp is not taken for a disturbance. update() clamps d̂ into
  * StateFeedbackLimits::disturbance (a DisturbanceLimits among the design's options; unbounded by
  * default), in d's units: the most of a load the law leans against, as the integrators' limits on
@@ -71,12 +72,12 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * A design with a MeasuredDisturbance (NM > 0) takes d each tick, after the reference and its
  * feedforward: the target under it, as on LQR (the regulator holding every output at 0), and the
  * filter's known input after u, so the estimate does not read the load as a model error:
- * control([r,] d), step([r,] d, y), control([r,] x_ref, u_ref, d), step([r,] x_ref, u_ref, d, y).
- * Beside a disturbance model the target holds r under [d̂; d], so d̂ estimates only the part of a
+ * control([y_ref,] d), step([y_ref,] d, y), control([y_ref,] x_ref, u_ref, d), step([y_ref,] x_ref, u_ref, d, y).
+ * Beside a disturbance model the target holds y_ref under [d̂; d], so d̂ estimates only the part of a
  * load d does not measure.
  *
  * While another source drives the plant (an operator, another law), track(u, …) takes the place of
- * each step(…), its arguments step's with the input applied first: track(u, y), track(u, r, y),
+ * each step(…), its arguments step's with the input applied first: track(u, y), track(u, y_ref, y),
  * track(u, x_ref, u_ref, y), track(u, d, y), …. The filter predicts with u (and the measured d), so
  * its estimate is current at the handover, and with a disturbance model d̂ learns the load the
  * other source holds against: at a steady state the target's input is then u and the first step
@@ -92,7 +93,7 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * @tparam NY    Measured outputs
  * @tparam T     Scalar
  * @tparam Est   The filter: a FixedGainObserver on the law's model, on [x; d] with a disturbance model
- * @tparam NZ    Outputs held at r: the size of r (0: none, the regulator)
+ * @tparam NZ    Outputs held at y_ref: the size of y_ref (0: none, the regulator)
  * @tparam Store Where the matrices live (detail::HeldGains: members)
  * @tparam NID   Input delay states per input of the filter's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)

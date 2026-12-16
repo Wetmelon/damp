@@ -336,7 +336,7 @@ static_assert(std::is_same_v<decltype(StateFeedback{kLqr.as<float>()}), LQR<2, 1
 static_assert(std::is_same_v<decltype(StateFeedback{kLqg.as<float>()}), LQG<2, 1, 1, float, FixedGainObserver<2, 1, 1, float>>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqr.K}), LQR<2, 1, double>> && std::is_same_v<decltype(LQR{kLqr.K}), LQR<2, 1, double>>);
 static_assert(std::is_same_v<LQR<2, 1, double>, StateFeedback<2, 1, double>>);
-static_assert(std::is_same_v<LQI<2, 1, 1, double, 1>, StateFeedback<2, 1, double, 1, 1>>);
+static_assert(std::is_same_v<LQI<2, 1, 1, double, 1>, StateFeedback<2, 1, double, 1, 1, NoEstimator, 1>>);
 
 // Each name takes its own kind's design and refuses every other's; StateFeedback takes them all.
 static_assert(only<Res<kLqr>>(kLQR) && only<Res<kLqrTrack>>(kLQR) && only<Res<kLqrDelayed>>(kLQR) && only<Res<kLqrMeasured>>(kLQR));
@@ -352,7 +352,7 @@ static_assert(!feedback_takes<design::LQRResult<2, 1>> && !lqr_takes<design::LQR
 
 // Named with its arguments, an alias does not form without its filter, or without integrators.
 static_assert(forms_lqg<PlantFilter> && forms_lqg<DelayFilter> && forms_lqg<LoadFilter> && !forms_lqg<NoEstimator>);
-static_assert(forms_lqgi<PlantFilter> && !forms_lqgi<NoEstimator> && !forms_lqgi<LoadFilter>); // a filter on [x; d] is an LQG's: no integrators beside it
+static_assert(forms_lqgi<PlantFilter> && forms_lqgi<LoadFilter> && !forms_lqgi<NoEstimator>); // a disturbance model goes beside the integrators
 static_assert(forms_lqi<1> && !forms_lqi<0> && forms_lqgi_with<1> && !forms_lqgi_with<0>);
 
 // Law<kRes, T> runs the same type: its ::Dense is the deduced law, each kind's name.
@@ -370,8 +370,8 @@ static_assert(std::is_same_v<Law<kLqgi, double>::Dense, decltype(LQGI{kLqgi})>);
 static_assert(std::is_same_v<Law<kLqgiMeasured, double>::Dense, decltype(LQGI{kLqgiMeasured})>);
 static_assert(std::is_same_v<Law<kLqgDist, double>::Dense, decltype(LQG{kLqgDist})>);
 static_assert(std::is_same_v<Law<kLqgDistDelayed, double>::Dense, decltype(LQG{kLqgDistDelayed})>);
-static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::MaskedGains<kLqr, float>>, Law<kLqr, float>::Tunable>); // on the design's nonzeros, as members
-static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::ConstantGains<kLqr, float>>, Law<kLqr, float>>);        // on the design's constants
+static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::LqStore<kLqr, float, false>>, Law<kLqr, float>::Tunable>); // on the design's nonzeros, as members
+static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::LqStore<kLqr, float, true>>, Law<kLqr, float>>);           // on the design's constants
 
 // What the law has follows from its design: a data member it does not carry is an empty type, a function does not compile.
 template<typename L>
@@ -422,9 +422,9 @@ using LqgDistMeasured = decltype(LQG{kLqgDistMeasured});
 static_assert(!has_state_estimate<Lqr> && !has_applied<Lqr> && !has_integrators<Lqr> && !has_target<Lqr> && !has_estimator<Lqr> && !has_tracking_time<Lqr>);
 static_assert(has_target<LqrTrack> && has_target<LqrMeasured> && !has_integrators<LqrTrack> && !has_applied<LqrTrack>);
 static_assert(has_applied<LqrDelayed> && !has_last_command<LqrDelayed> && !has_state_estimate<LqrDelayed>); // it keeps the inputs still on their way
-static_assert(has_integrators<Lqi> && has_tracking_time<Lqi> && has_applied<Lqi> && !has_last_command<Lqi> && !has_state_estimate<Lqi> && !has_target<Lqi> && has_target<LqiMeasured>);
+static_assert(has_integrators<Lqi> && has_tracking_time<Lqi> && has_applied<Lqi> && !has_last_command<Lqi> && !has_state_estimate<Lqi> && has_target<Lqi> && has_target<LqiMeasured>);
 static_assert(has_state_estimate<Lqg> && has_estimator<Lqg> && !has_disturbance_estimate<Lqg> && !has_integrators<Lqg> && !has_target<Lqg> && has_target<LqgTrack>);
-static_assert(has_state_estimate<Lqgi> && has_integrators<Lqgi> && !has_disturbance_estimate<Lqgi> && !has_target<Lqgi>);
+static_assert(has_state_estimate<Lqgi> && has_integrators<Lqgi> && !has_disturbance_estimate<Lqgi> && has_target<Lqgi>);
 static_assert(has_state_estimate<LqgDist> && has_disturbance_estimate<LqgDist> && has_target<LqgDist> && !has_integrators<LqgDist> && !has_tracking_time<LqgDist>);
 static_assert(limits_sized<Lqr, 0, 0, 0> && limits_sized<LqrRate, 0, 0, 1> && limits_sized<Lqi, 1, 0, 0> && limits_sized<Lqgi, 1, 0, 0> && limits_sized<LqgDist, 0, 1, 0>);
 

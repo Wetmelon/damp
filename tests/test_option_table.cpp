@@ -39,11 +39,13 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/actuator_limits.hpp"
+#include "damp/design/close_loop.hpp"
+#include "damp/design/detail/target_design.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/design/trim.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
@@ -53,8 +55,12 @@
 #include "damp/estimation/parameter_estimation.hpp"
 #include "damp/estimation/relay_autotune.hpp"
 #include "damp/estimation/rls.hpp"
+#include "damp/estimation/sensor_fusion.hpp"
+#include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
+#include "damp/filters/sogi.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/simulation/sampled_options.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "ulps.hpp"
@@ -111,9 +117,9 @@ inline constexpr bool one_group = (Set::template excludes<First, Rest> && ...) &
 template<typename Set, typename Last>
 inline constexpr bool one_group<Set, Last> = Set::template takes<Last>;
 
-/** @brief How r is held: integrators, a target or an estimated d. */
+/** @brief r is held by a target, with integrators, an estimated d, or each on its own outputs. */
 template<typename Set>
-inline constexpr bool holds_r_one_way = one_group<Set, kind::IntegralAction, kind::TrackedOutputs, kind::Disturbance>;
+inline constexpr bool shares_r = Set::template takes<kind::IntegralAction> && Set::template takes<kind::Disturbance> && !Set::template excludes<kind::IntegralAction, kind::Disturbance> && !Set::template excludes<kind::TrackedOutputs, kind::IntegralAction> && !Set::template excludes<kind::TrackedOutputs, kind::Disturbance>;
 
 /** @brief One filter spec. */
 template<typename Set>
@@ -183,9 +189,9 @@ static_assert(takes_all<detail::steady_state_target_kinds, detail::state_feedbac
 static_assert(takes_all<detail::steady_state_target_kinds, detail::mpc_options>);
 static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_kinds>); // and refuses nothing more: a law's pack fits its target
 static_assert(groups_within<detail::mpc_options, detail::steady_state_target_kinds>);
-static_assert(holds_r_one_way<detail::state_feedback_options> && one_filter<detail::state_feedback_options>);
-static_assert(holds_r_one_way<detail::steady_state_target_kinds> && one_filter<detail::steady_state_target_kinds>);
-static_assert(one_group<detail::mpc_options, kind::TrackedOutputs, kind::Disturbance> && one_filter<detail::mpc_options>); // no IntegralAction: an MPC holds r with a target or a disturbance model
+static_assert(shares_r<detail::state_feedback_options> && one_filter<detail::state_feedback_options>);
+static_assert(shares_r<detail::steady_state_target_kinds> && one_filter<detail::steady_state_target_kinds>);
+static_assert(!detail::mpc_options::excludes<kind::TrackedOutputs, kind::Disturbance> && one_filter<detail::mpc_options>); // no IntegralAction: an MPC tracks r through its target, a disturbance model beside it
 static_assert(!detail::state_feedback_options::excludes<kind::IntegralAction, kind::KalmanNoise> && !detail::state_feedback_options::excludes<kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(!detail::state_feedback_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a measured d beside an estimated one
 static_assert(takes_exactly<
@@ -208,6 +214,19 @@ static_assert(takes_exactly<
               kind::OperatingPoint>);
 
 // ---------------------------------------------------------------------------------------------
+// Closed inner loops
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<
+              detail::close_loop_options,
+              kind::DrivenReferences,
+              kind::MeasuredOutputs,
+              kind::InnerTicks,
+              kind::TrackedOutputs, // the outputs a single-loop inner law reads
+              kind::InputDelay,
+              kind::OutputDelay>);
+
+// ---------------------------------------------------------------------------------------------
 // Model inverses
 // ---------------------------------------------------------------------------------------------
 
@@ -224,6 +243,7 @@ static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>);
 static_assert(takes_exactly<
               detail::mhe_options,
               kind::StateLimits,
+              kind::DisturbanceLimits,
               kind::QPIterations,
               kind::InputDelay,
               kind::OutputDelay,
@@ -236,7 +256,10 @@ static_assert(takes_exactly<detail::dob_options, kind::DisturbanceLimits, kind::
 static_assert(takes_exactly<detail::classical_dob_options, kind::DisturbanceLimits>);
 static_assert(takes_exactly<detail::encoder_tracker_options, kind::InitialEstimate, kind::InterpolatePosition>);
 static_assert(takes_exactly<detail::relay_test_options, kind::ActuatorLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>);
-static_assert(takes_exactly<detail::pll_options, kind::ActuatorLimits>); // SinglePhasePLL, ThreePhasePLL, DsogiPll: the bound on the frequency offset
+static_assert(takes_exactly<detail::pll_options, kind::FrequencyLimits, kind::PLLInput>); // the band it tracks in, and SinglePhase, ThreePhase or PositiveSequence
+static_assert(takes_exactly<detail::sogi_fll_options, kind::FrequencyLimits>);            // the band it tracks in
+static_assert(takes_exactly<detail::exact_differentiator_options>);
+static_assert(takes_exactly<detail::complementary_options, kind::ComplementaryEstimate>);
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
@@ -255,6 +278,12 @@ static_assert(takes_exactly<
               kind::StateDerivative,
               kind::JacobianStep,
               kind::RestTolerance>);
+
+// ---------------------------------------------------------------------------------------------
+// Sampled simulations
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<detail::simulate_sampled_options, kind::InputDelay, kind::TickJitter, kind::LogStride>); // and the multirate simulations
 
 // ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed
@@ -277,17 +306,16 @@ static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind:
 static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>);
 static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
 static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);
-static_assert(std::is_same_v<detail::classical_dob_spec, detail::spec_set<kind::ClassicalDobSpec>>);
-static_assert(std::is_same_v<detail::pll_spec, detail::spec_set<kind::PLLSpec>>); // after f_nom and Ts
+static_assert(std::is_same_v<detail::classical_dob_spec, detail::spec_set<kind::ClassicalDOBSpec>>);
 static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
 static_assert(detail::observer_spec::takes<KalmanNoise<2, 1>> && detail::observer_spec::takes<ObserverPoles<2>> && detail::observer_spec::takes<ObserverGain<2, 1>>);
-static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::classical_dob_spec::takes<ClassicalDobSpec<>> && detail::pll_spec::takes<PLLSpec<>>);
+static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::classical_dob_spec::takes<ClassicalDOBSpec<>>);
 static_assert(!detail::state_feedback_spec::takes<detail::Unspelled> && !detail::observer_spec::takes<detail::Unspelled> && !detail::kalman_spec::takes<detail::Unspelled>);
-static_assert(!detail::mpc_spec::takes<detail::Unspelled> && !detail::classical_dob_spec::takes<detail::Unspelled> && !detail::pll_spec::takes<detail::Unspelled>);
+static_assert(!detail::mpc_spec::takes<detail::Unspelled> && !detail::classical_dob_spec::takes<detail::Unspelled>);
 static_assert(!detail::state_feedback_spec::takes<KalmanNoise<2, 1>> && !detail::state_feedback_spec::takes<MPCCost<>> && !detail::observer_spec::takes<LQRCost<2, 1>>);
-static_assert(!detail::kalman_spec::takes<ObserverPoles<2>> && !detail::mpc_spec::takes<LQRCost<2, 1>> && !detail::pll_spec::takes<ActuatorLimits<1>>);
+static_assert(!detail::kalman_spec::takes<ObserverPoles<2>> && !detail::mpc_spec::takes<LQRCost<2, 1>>);
 static_assert(!detail::state_feedback_options::takes<kind::GainSpec> && !detail::mpc_options::takes<kind::MPCCost>);
-static_assert(!detail::classical_dob_options::takes<kind::ClassicalDobSpec> && !detail::pll_options::takes<kind::PLLSpec>);
+static_assert(!detail::classical_dob_options::takes<kind::ClassicalDOBSpec>);
 
 namespace {
 
@@ -300,19 +328,22 @@ constexpr double kQ = 2.0; // a constant declared outside the templates below
  */
 template<typename T>
 constexpr bool specs_deduce_in_a_template() {
-    constexpr LQRCost          lq{.Q = kQ, .R = 0.5};
-    constexpr LQRCost          lone{.R = damp::diag(T{1}, T{2})};
-    constexpr Poles            poles{T{-1}, T{-2}};
-    constexpr Gain             gain{.K = kQ};
-    constexpr KalmanNoise      noise{.Q = kQ, .R = 0.5};
-    constexpr ObserverPoles    filter_poles{T{-1}};
-    constexpr ObserverGain     filter_gain{.M = kQ};
-    constexpr ClassicalDobSpec q_filter{.q_bandwidth = T{200}};
-    constexpr PLLSpec          loop{.bandwidth = T{60}, .damping = 0.75};
-    constexpr TerminalCost     terminal{.Qy = kQ};
+    constexpr LQRCost             lq{.Q = kQ, .R = 0.5};
+    constexpr LQRCost             lone{.R = damp::diag(T{1}, T{2})};
+    constexpr Poles               poles{T{-1}, T{-2}};
+    constexpr JordanPoles         chained{.blocks = {JordanBlock{T{-1}, 2}, JordanBlock{T{-2}}}, .objective_weight = T{1}};
+    constexpr Gain                gain{.K = kQ};
+    constexpr KalmanNoise         noise{.Q = kQ, .R = 0.5};
+    constexpr ObserverPoles       filter_poles{T{-1}};
+    constexpr ObserverJordanPoles filter_chain{.blocks = {JordanBlock{T{-1}, 2}}};
+    constexpr ObserverGain        filter_gain{.M = kQ};
+    constexpr ClassicalDOBSpec    q_filter{.q_bandwidth = T{200}};
+    constexpr PLLSpec             loop{.frequency = T{50}, .bandwidth = 60.0, .damping = 0.75};
+    constexpr TerminalCost        terminal{.Qy = kQ};
     return std::is_same_v<decltype(lq), const LQRCost<1, 1>> && std::is_same_v<decltype(lone), const LQRCost<2, 2, T>> && std::is_same_v<decltype(poles), const Poles<2, T>>
+        && std::is_same_v<decltype(chained), const JordanPoles<2, T>> && std::is_same_v<decltype(filter_chain), const ObserverJordanPoles<1, T>>
         && std::is_same_v<decltype(gain), const Gain<1, 1>> && std::is_same_v<decltype(noise), const KalmanNoise<1, 1>> && std::is_same_v<decltype(filter_poles), const ObserverPoles<1, T>>
-        && std::is_same_v<decltype(filter_gain), const ObserverGain<1, 1>> && std::is_same_v<decltype(q_filter), const ClassicalDobSpec<T>> && std::is_same_v<decltype(loop), const PLLSpec<T>>
+        && std::is_same_v<decltype(filter_gain), const ObserverGain<1, 1>> && std::is_same_v<decltype(q_filter), const ClassicalDOBSpec<T>> && std::is_same_v<decltype(loop), const PLLSpec<T>>
         && std::is_same_v<decltype(terminal), const TerminalCost<double>>;
 }
 static_assert(specs_deduce_in_a_template<float>() && specs_deduce_in_a_template<double>());
@@ -355,7 +386,7 @@ TEST_SUITE("Design options") {
         REQUIRE(kf.success);
         CHECK(within_ulps(kf.M, kalman(kPlantC, kTs, noise_f).M, 64.0));
         CHECK(within_ulps(kf.M, observer(kPlantC, kTs, noise_f).M, 64.0));
-        CHECK(within_ulps(mhe<4>(kPlant, noise).H, mhe<4>(kPlant, noise_f).H, 64.0));
+        CHECK(within_ulps(mhe<4>(kPlant, noise).hessian(), mhe<4>(kPlant, noise_f).hessian(), 64.0));
         CHECK(within_ulps(state_feedback(kPlantC, kTs, LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.5}, noise_f).observer.M, kf.M, 64.0));
         const auto placed_filter = observer(kPlant, ObserverPoles{0.25, 0.5});
         REQUIRE(placed_filter.success);
@@ -368,16 +399,10 @@ TEST_SUITE("Design options") {
         REQUIRE(mpc_d.success);
         CHECK(within_ulps(mpc_d.mpc.H, mpc_f.mpc.H, 64.0));
         //! The single-scalar specs.
-        const auto dob = classical_dob<1>(kLag, 1e-3, ClassicalDobSpec{.q_bandwidth = 256.0});
-        const auto dob_f = classical_dob<1>(kLag, 1e-3, ClassicalDobSpec{.q_bandwidth = 256.0f});
+        const auto dob = classical_dob<1>(kLag, 1e-3, ClassicalDOBSpec{.q_bandwidth = 256.0});
+        const auto dob_f = classical_dob<1>(kLag, 1e-3, ClassicalDOBSpec{.q_bandwidth = 256.0f});
         static_assert(std::is_same_v<decltype(dob), decltype(dob_f)>);
         REQUIRE(dob.success);
         CHECK(within_ulps(dob.q_step, dob_f.q_step, 64.0));
-        const auto pll_d = pll(50.0, 1e-4, PLLSpec{.bandwidth = 64.0, .damping = 0.75});
-        const auto pll_f = pll(50.0, 1e-4, PLLSpec{.bandwidth = 64.0f, .damping = 0.75f});
-        static_assert(std::is_same_v<decltype(pll_d), decltype(pll_f)>);
-        REQUIRE(pll_d.success);
-        CHECK(pll_f.gains.bandwidth == pll_d.gains.bandwidth);
-        CHECK(pll_f.gains.damping == pll_d.gains.damping);
     }
 }

@@ -10,7 +10,7 @@
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/math.hpp"
@@ -250,7 +250,7 @@ TEST_SUITE("LQG") {
         CHECK(xhat[1] == doctest::Approx(result.observer.M(1, 0) * 1.0));
     }
 
-    TEST_CASE("LQGResult::to_ss matches step and regulates") {
+    TEST_CASE("LQGResult::to_state_space matches step and regulates") {
         // Current-estimator realization: one ss step equals LQG::step, and the
         // closed loop regulates a displaced plant.
         const auto sys = make_plant();
@@ -260,7 +260,7 @@ TEST_SUITE("LQG") {
         );
         REQUIRE(result.success);
 
-        const auto ss = result.to_ss();
+        const auto ss = result.to_state_space();
         const auto direct = -(result.K * result.observer.M);
         CHECK(ss.D(0, 0) == doctest::Approx(direct(0, 0)));
         CHECK(ss.Ts == doctest::Approx(sys.Ts));

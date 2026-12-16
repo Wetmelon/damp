@@ -106,21 +106,27 @@ TEST_SUITE("Handover") {
             CHECK(probe(law, r)(0) == doctest::Approx(u).epsilon(1e-12)); // control at this state returns u
             x = advance(x, u);
         }
-        const double xi = law.integral.xi(0);
         CHECK(law.step(r, x) == doctest::Approx(u).epsilon(1e-12));
 
-        //! r moved at the handover: the first command is still u (ξ integrates the error the track
+        //! r moved at the handover: the first command is u and the feedforward of r's move.
+        const ColVec<1> r_new{u + 0.3};
+        law.track(ColVec<1>{u}, r, x);
+        LQI stepped = law;
+        CHECK(stepped.step(r_new, x) == doctest::Approx(u + (res.reference_gain()(0, 0) * 0.3)).epsilon(1e-9));
+
+        //! At a reference weight of 0 the first command is still u (ξ integrates the error the track
         //! held, zero), and the next moves by the integrators' step of the new error, not a jump.
-        LQI moved{res};
+        auto action = kIntegral;
+        action.reference_weight = 0.0;
+        LQI moved{design::state_feedback(plant(), kTs, kWeights, action)};
         x = ColVec<2>{u, 0.0};
         for (int k = 0; k < 50; ++k) {
             moved.track(ColVec<1>{u}, r, x);
             x = advance(x, u);
         }
-        const ColVec<1> r_new{u + 0.3};
         const ColVec<1> u1 = moved.step(r_new, x);
         CHECK(u1(0) == doctest::Approx(u).epsilon(1e-12));
-        CHECK(moved.integral.xi(0) == doctest::Approx(xi).epsilon(1e-12));
+        CHECK(-res.K(0, 2) * moved.integral.xi(0) - (res.K(0, 0) * u) == doctest::Approx(u).epsilon(1e-9)); // ξ carries r's share too
         x = advance(x, u1(0));
         const double    y = (kSampled.C * x)(0, 0);
         const double    xi_before = moved.integral.xi(0);

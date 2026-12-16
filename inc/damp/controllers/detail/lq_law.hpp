@@ -8,10 +8,10 @@
 
 /**
  * @file lq_law.hpp
- * @brief Law<kRes, T> of an LQ design: the StateFeedback of the design's kind, on the nonzeros of
- *        a `constexpr` design's matrices (members, or constants of the type) or on dense members
+ * @brief The store of an LQ design's Law<kRes, T> and its ::Tunable: the nonzeros of a `constexpr`
+ *        design's matrices, constants of the type or members
  *
- * state_feedback_runtime.hpp specializes detail::lq_runtime for the designs StateFeedback runs.
+ * state_feedback_runtime.hpp registers the designs StateFeedback runs (detail::law_family).
  */
 
 #include "damp/backend.hpp"
@@ -24,29 +24,6 @@
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
-
-namespace detail {
-
-/** @brief The runtime an LQ design runs as, in the scalar @p T (specialized by state_feedback_runtime.hpp). */
-template<typename R, typename T>
-struct lq_runtime {};
-
-/** @brief An LQ design: a result that has a runtime in lq_runtime. */
-template<const auto& Res, typename T>
-concept lq_design = requires { typename lq_runtime<detail::design_t<Res>, T>::type; };
-
-} // namespace detail
-
-/**
- * @brief Law<kRes, T> of an LQ design made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
- *
- * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires detail::lq_design<Res, T>
-struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::lq_runtime<detail::design_t<Res>, T>::type> {};
 
 namespace detail {
 
@@ -70,6 +47,99 @@ struct ConstDemand {
     /** @brief The limit as a runtime that holds its matrices holds it, absolute: what limits() reports. */
     [[nodiscard]] static constexpr auto terms() {
         return D;
+    }
+};
+
+/** @brief Whether @p m has an entry that is not 0. */
+template<size_t R, size_t C, typename T>
+[[nodiscard]] constexpr bool holds_any(const Matrix<R, C, T>& m) {
+    for (size_t i = 0; i < R; ++i) {
+        for (size_t j = 0; j < C; ++j) {
+            if (m(i, j) != T{0}) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief A steady-state target folded for u = u_t − K·(x − x_t), whose input w = [d; y_ref] then costs
+ *        one gain: u = N·w − K·(x − S·w), with S the entries of x_t that are w's own (exactly ±1)
+ *        and N = T_u + K·(T_x − S)
+ *
+ * S stays in the deviation: a held output that is a state has x_t = y_ref there, and x − y_ref is formed
+ * before K multiplies it, where K·x − N·y_ref would round at K·y_ref's resolution. It costs the one
+ * addition N's entry would. Any other entry of x_t is a product that rounds at K·x_t's
+ * resolution either way.
+ */
+template<size_t NX, size_t NU, size_t NW, typename T>
+struct TargetFold {
+    Matrix<NX, NW, T> own{};   ///< S: x_t's entries on the plant's states that are w's own
+    Matrix<NU, NW, T> gain{};  ///< N = T_u + K·(T_x − S)
+    Matrix<NU, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a demand limit's outer terms: what of N they ask
+};
+
+/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with @p demand's outer terms. */
+template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t ND, typename T>
+[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<ND, T>& demand) {
+    static_assert(NT >= NXL + NU, "The target is on the law's model, then u.");
+    constexpr size_t               NX = ND - (NK - NXL); // K's columns past the terms' are the delay states
+    TargetFold<NX, NU, NM + NZ, T> f{};
+    for (size_t w = 0; w < NM + NZ; ++w) {
+        const auto entry = [&](size_t i) { return (w < NM) ? Td(i, w) : Tr(i, w - NM); };
+        for (size_t j = 0; j < NU; ++j) {
+            f.gain(j, w) = entry(NT - NU + j);
+        }
+        for (size_t i = 0; i < NXL; ++i) {
+            const T x_t = entry(i);
+            if (i < NX && (x_t == T{1} || x_t == T{-1})) {
+                f.own(i, w) = x_t;
+                continue;
+            }
+            for (size_t j = 0; j < NU; ++j) {
+                f.gain(j, w) += K(j, i) * x_t;
+                if (i < NX && demand.state < ND && demand.outer(i)) {
+                    f.outer(j, w) += K(j, i) * x_t;
+                }
+            }
+        }
+    }
+    return f;
+}
+
+/** @brief The entries @p E lists of a reference @p m, or those rows of a map to it, in E's order, each at a constant index. */
+template<const auto& E, size_t R, size_t C, typename T, size_t... I>
+[[nodiscard]] constexpr Matrix<E.size(), C, T> listed_rows(const Matrix<R, C, T>& m, damp::index_sequence<I...> /*entries*/) {
+    Matrix<E.size(), C, T> out{};
+    for (size_t j = 0; j < C; ++j) {
+        ((out(I, j) = m(damp::integral_constant<size_t, E[I]>::value, j)), ...);
+    }
+    return out;
+}
+
+/** @brief The entry of y_ref each integrator reads, of a `constexpr` design's list @p E: constants of the type. */
+template<const auto& E>
+struct IntegratedEntries {
+    /** @brief Whether a redesign's list @p entries is this one: the tick's reads are the type's. */
+    template<size_t N>
+    [[nodiscard]] static constexpr bool fits(const damp::array<size_t, N>& entries, size_t /*references*/) {
+        for (size_t i = 0; i < N; ++i) {
+            if (entries[i] != E[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** @brief Nothing to take: the design's list is the type's. */
+    template<size_t N>
+    constexpr void take(const damp::array<size_t, N>& /*entries*/) {}
+
+    /** @brief The integrators' entries of a reference, or rows of a map to it, @p m. */
+    template<size_t R, size_t C, typename T>
+    [[nodiscard]] constexpr auto of(const Matrix<R, C, T>& m) const {
+        return listed_rows<E>(m, damp::make_index_sequence<E.size()>{});
     }
 };
 
@@ -99,6 +169,13 @@ struct LqMatrices {
             return Matrix<0, 0, T>{};
         }
     }(); ///< Their feedthrough
+    static constexpr auto kIntegratedEntries = [] {
+        if constexpr (Design::kSelected) {
+            return design.integrated_entries;
+        } else {
+            return damp::array<size_t, 0>{};
+        }
+    }(); ///< The entry of y_ref each integrator reads (empty with one per reference)
     static constexpr auto kUnwind = [] {
         if constexpr (Design::kIntegral) {
             return design.integral.unwind;
@@ -122,11 +199,28 @@ struct LqMatrices {
     }(); ///< The target per unit d̂
     static constexpr auto kTargetR = [] {
         if constexpr (Design::kTarget) {
-            return design.target.target_r;
+            return design.target.target_y_ref;
         } else {
             return Matrix<0, 0, T>{};
         }
-    }(); ///< The target per unit r
+    }(); ///< The target per unit y_ref
+    static constexpr bool kFeedforward = holds_any(kTargetR); ///< y_ref moves the target: false where the design fixes the integrators' reference weight at 0
+    static constexpr auto kTargetFold = [] {
+        if constexpr (Design::kTarget && Design::ND == 0) {
+            return target_fold<Design::NXL>(kK, design.target.target_d, design.target.target_y_ref, design.limits.demand);
+        } else {
+            return TargetFold<0, 0, 0, T>{};
+        }
+    }(); ///< The target's maps folded for a law no filter reads the target of (TargetFold; empty otherwise)
+    static constexpr auto kTargetOwn = kTargetFold.own;   ///< The target's entries that are y_ref or d itself
+    static constexpr auto kTargetGain = kTargetFold.gain; ///< The rest of the target, as a gain on [d; y_ref]
+    static constexpr auto kTargetOuter = [] {
+        if constexpr (holds_any(kTargetFold.outer)) {
+            return kTargetFold.outer;
+        } else {
+            return Matrix<0, decltype(kTargetFold.outer)::cols(), T>{};
+        }
+    }(); ///< What of that gain a demand limit's outer terms ask (empty where nothing)
     static constexpr auto kTargetOffset = [] {
         if constexpr (Design::kTarget && Design::kPoint) {
             return Matrix<decltype(kTargetD)::rows(), 1, T>(design.target.offset);
@@ -140,7 +234,7 @@ struct LqMatrices {
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< r at the operating point, where the target anchors a filter (SteadyStateTargetResult::reference; empty otherwise)
+    }(); ///< y_ref at the operating point, where the target anchors a filter (SteadyStateTargetResult::reference; empty otherwise)
     static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
     static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
     static constexpr auto kDemandBox = [] {
@@ -197,163 +291,99 @@ struct LqMatrices {
         }
     }(); ///< The operating point's u
     static constexpr auto kPointR = [] {
-        if constexpr (Design::kPointReference && Design::kIntegral) {
-            return Matrix<Design::NR, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, design.integral.Ci_x, design.integral.Ci_u));
-        } else if constexpr (Design::kPointReference && Design::ND == 0) {
-            return Matrix<Design::NR, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, Matrix<0, Design::NXL, T>{}, Matrix<0, Design::kInputs, T>{}));
+        if constexpr (Design::kPointReference && Design::kIntegral && !Design::kEstimated) {
+            const auto map = [] {
+                if constexpr (Design::kSelected) {
+                    return IntegratedEntries<kIntegratedEntries>{}.of(design.reference_map);
+                } else {
+                    return design.reference_map;
+                }
+            }();
+            return Matrix<decltype(map)::rows(), 1, T>(point_reference<Design::kInputDelays>(map, design.operating_point, design.integral.Ci_x, design.integral.Ci_u));
+        } else if constexpr (Design::kPointReference && !Design::kIntegral && Design::ND == 0) {
+            return Matrix<Design::kReferences, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, Matrix<0, Design::NXL, T>{}, Matrix<0, Design::kInputs, T>{}));
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< The reference at the point (point_reference): what a law takes off r, the integrators' on the measured state or a target's (none with a disturbance model, whose target holds it for its anchor: kTargetReference)
+    }(); ///< The reference at the point (point_reference): what a law takes off y_ref, the integrators' on the measured state or a target's (none with a disturbance model, whose target holds it for its anchor: kTargetReference)
+    static constexpr auto kPointZ = [] {
+        if constexpr (Design::kPointReference && Design::kIntegral) {
+            return Matrix<Design::kReferences, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, Matrix<0, Design::NXL, T>{}, Matrix<0, Design::kInputs, T>{}));
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< The feedforward's reference at the point, beside integrators
 };
 
 /**
- * @brief The store of a `constexpr` LQ design's Law<kRes, T>::Tunable: the nonzeros of each matrix its
- *        tick multiplies by, as members, every product masked by the design's zeros
+ * @brief The store of a `constexpr` LQ design's law on its nonzeros: the entries that are not
+ *        exactly 0 of each matrix its tick multiplies by, constants of the type in Law<kRes, T>,
+ *        members in its ::Tunable, every product masked by the design's zeros (detail::sparse_mul)
  *
- * K, the integrated outputs and their feedthrough, and the target's maps hold the entries that
- * are not exactly 0 in the design, so a term the design does not have is no code and no storage.
- * set_gains replaces their values within that structure. The back-calculation map is dense: a new
- * K's pseudo-inverse need not keep the design's zeros. The projector on the integrators' directions
- * no input sees is on the design's structure: none, since every design's ∂u/∂ξ has full column rank,
- * so a set_gains whose K loses that rank is refused. The limits the design gives are members, as
- * on the dense runtime, and set_limits moves them; one it leaves out (an ActuatorLimits, an
- * IntegralAction's limits, a DisturbanceLimits, a DemandLimit) is no code and no storage, and
- * set_limits refuses to add it.
+ * K, the integrated outputs and their feedthrough, and the target's maps hold no entry that is
+ * exactly 0 in the design, so a term the design does not have (a delay state's column, a decoupled
+ * axis) is no code and no storage under any floating-point flags. A limit it leaves out (an
+ * ActuatorLimits, an IntegralAction's limits, a DisturbanceLimits, a DemandLimit) is none either.
+ *
+ * As constants nothing of it takes RAM, and an entry of exactly 1 needs no multiply. As members,
+ * set_gains replaces the values within the structure and set_limits moves the limits the design
+ * gives. There the back-calculation map is dense: a new K's pseudo-inverse need not keep the
+ * design's zeros. The projector on the integrators' directions no input sees stays on the
+ * design's structure: none, since every design's ∂u/∂ξ has full column rank, so a set_gains whose K
+ * loses that rank is refused.
+ *
+ * @tparam Constant The matrices and limits are constants of the type
  */
-template<const auto& Res, typename T>
-struct MaskedGains : LqMatrices<Res, T> {
+template<const auto& Res, typename T, bool Constant>
+struct LqStore : LqMatrices<Res, T> {
     using Matrices = LqMatrices<Res, T>;                                       ///< The design's matrices
-    static constexpr bool constant = false;                                    ///< The values are members
+    static constexpr bool constant = Constant;                                 ///< The matrices are constants of the type
     static constexpr bool checked = true;                                      ///< The design was checked where the Law is declared: valid() is true
+    static constexpr bool feedforward = Matrices::kFeedforward;                ///< The target takes y_ref
     static constexpr bool actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
     static constexpr bool integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
     static constexpr bool disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
 
     template<size_t, size_t, typename>
-    using K = MaskedOf<Matrices::kK>; ///< The gain
+    using K = OnDesign<Matrices::kK, Constant>; ///< The gain
     template<size_t, size_t, typename>
-    using Ci = MaskedOf<Matrices::kCi>; ///< The integrated outputs
+    using Ci = OnDesign<Matrices::kCi, Constant>; ///< The integrated outputs
     template<size_t, size_t, typename>
-    using Ci_u = MaskedOf<Matrices::kCiu>; ///< Their feedthrough
+    using Ci_u = OnDesign<Matrices::kCiu, Constant>; ///< Their feedthrough
+    template<size_t>
+    using Entries = IntegratedEntries<Matrices::kIntegratedEntries>; ///< The entry of y_ref each integrator reads: the design's, as constants
     template<size_t R, size_t C, typename U>
-    using Unwind = Matrix<R, C, U>; ///< What back-calculation moves the integrators by: dense, set_gains(K) recomputes it
+    using Unwind = damp::conditional_t<Constant, ConstantMasked<Matrices::kUnwind>, Matrix<R, C, U>>; ///< What back-calculation moves the integrators by: dense as members, set_gains(K) recomputes it
     template<size_t, size_t, typename>
-    using Unseen = MaskedOf<Matrices::kUnseen>; ///< The integrators' directions no input sees: on the design's structure (none at full column rank), set_gains(K) recomputes it within it
+    using Unseen = OnDesign<Matrices::kUnseen, Constant>; ///< The integrators' directions no input sees: none at full column rank
     template<size_t, size_t, typename>
-    using TargetD = MaskedOf<Matrices::kTargetD>; ///< The target per unit d̂
+    using TargetD = OnDesign<Matrices::kTargetD, Constant>; ///< The target per unit d̂
     template<size_t, size_t, typename>
-    using TargetR = MaskedOf<Matrices::kTargetR>; ///< The target per unit r
-    template<size_t N, typename U>
-    using TargetOffset = ColVec<N, U>; ///< The target's offset about the point: a member, which set_operating_point moves
-    template<size_t N, typename U>
-    using Demand = damp::conditional_t<Matrices::kDemand.state == detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand, Matrices::kDemandBox>, detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
-    template<size_t N, typename U>
-    using PointX = ColVec<N, U>; ///< The operating point's x: a member, which set_operating_point moves
-    template<size_t N, typename U>
-    using PointU = ColVec<N, U>; ///< The operating point's u
-    template<size_t N, typename U>
-    using PointR = ColVec<N, U>; ///< The reference at the point (point_reference): the integrators' on the measured state, or a target's
-    template<size_t R, size_t C, typename U>
-    using PointMap = Matrix<R, C, U>; ///< The reference's map of y
-};
-
-/**
- * @brief The store of a `constexpr` LQ design's Law<kRes, T>: the same structure, the
- *        nonzeros constants of the type
- *
- * Nothing of it takes RAM: every product reads the design's nonzeros as literals and has no term
- * for its zeros (detail::sparse_mul), and an entry of exactly 1 needs no multiply. The limits are
- * the design's too, constants of the type, and the law has no set_limits.
- */
-template<const auto& Res, typename T>
-struct ConstantGains : LqMatrices<Res, T> {
-    using Matrices = LqMatrices<Res, T>;                                       ///< The design's matrices
-    static constexpr bool constant = true;                                     ///< The matrices are constants of the type
-    static constexpr bool checked = true;                                      ///< The design was checked where the Law is declared: valid() is true
-    static constexpr bool actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
-    static constexpr bool integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
-    static constexpr bool disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
-
-    template<size_t, size_t, typename>
-    using K = ConstantMasked<Matrices::kK>; ///< The gain
-    template<size_t, size_t, typename>
-    using Ci = ConstantMasked<Matrices::kCi>; ///< The integrated outputs
-    template<size_t, size_t, typename>
-    using Ci_u = ConstantMasked<Matrices::kCiu>; ///< Their feedthrough
-    template<size_t, size_t, typename>
-    using Unwind = ConstantMasked<Matrices::kUnwind>; ///< What back-calculation moves the integrators by
-    template<size_t, size_t, typename>
-    using Unseen = ConstantMasked<Matrices::kUnseen>; ///< The integrators' directions no input sees: no code at full column rank
-    template<size_t, size_t, typename>
-    using TargetD = ConstantMasked<Matrices::kTargetD>; ///< The target per unit d̂
-    template<size_t, size_t, typename>
-    using TargetR = ConstantMasked<Matrices::kTargetR>; ///< The target per unit r
-    /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it anchors a filter, r at the point, constants of the type, an entry at 0 no code. */
-    struct TargetPoint {
+    using TargetR = OnDesign<Matrices::kTargetR, Constant>;     ///< The target per unit y_ref
+    using TargetOwn = ConstantMasked<Matrices::kTargetOwn>;     ///< A folded target's entries that are y_ref or d itself (TargetFold), on constants
+    using TargetGain = ConstantMasked<Matrices::kTargetGain>;   ///< The rest of a folded target, a gain on [d; y_ref]
+    using TargetOuter = ConstantMasked<Matrices::kTargetOuter>; ///< What of that gain a demand limit's outer terms ask
+    /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it anchors a filter, y_ref at the point, constants of the type, an entry at 0 no code. */
+    struct TargetPointStore {
         using Offset = ConstantMasked<Matrices::kTargetOffset>;       ///< The target's offset about the point
-        using Reference = ConstantMasked<Matrices::kTargetReference>; ///< The target's r at the point
+        using Reference = ConstantMasked<Matrices::kTargetReference>; ///< The target's y_ref at the point
     };
-    template<size_t, typename>
-    using TargetOffset = TargetPoint; ///< The target's offset about the point and its r there: constants of the type
-    template<size_t, typename>
-    using Demand = ConstDemand<Matrices::kDemand, Matrices::kDemandBox>; ///< The limit on what the outer terms ask of a state
-    template<size_t, typename>
-    using PointX = ConstantMasked<Matrices::kPointX>; ///< The operating point's x: constants of the type, an entry at 0 no code
-    template<size_t, typename>
-    using PointU = ConstantMasked<Matrices::kPointU>; ///< The operating point's u
-    template<size_t, typename>
-    using PointR = ConstantMasked<Matrices::kPointR>; ///< The reference at the point (point_reference): constants of the type
+    template<size_t N, typename U>
+    using TargetOffset = damp::conditional_t<Constant, TargetPointStore, ColVec<N, U>>; ///< The target's offset about the point, and on constants its y_ref there: a member set_operating_point moves
+    template<size_t N, typename U>
+    using Demand = damp::conditional_t<Constant || Matrices::kDemand.state == DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand, Matrices::kDemandBox>, DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member on ::Tunable where the design gives one, else a constant (off)
+    template<size_t N, typename U>
+    using PointX = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointX>, ColVec<N, U>>; ///< The operating point's x: constants, an entry at 0 no code, or a member set_operating_point moves
+    template<size_t N, typename U>
+    using PointU = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointU>, ColVec<N, U>>; ///< The operating point's u
+    template<size_t N, typename U>
+    using PointR = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointR>, ColVec<N, U>>; ///< The reference at the point (point_reference): the integrators' on the measured state, or a target's
+    template<size_t N, typename U>
+    using PointZ = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointZ>, ColVec<N, U>>; ///< The feedforward's reference at the point, beside integrators
     template<size_t R, size_t C, typename U>
-    using PointMap = Matrix<R, C, U>; ///< Unused: nothing moves the point of a Law<kRes, T>
-};
-
-/** @brief The filters of a `constexpr` design's Law and its ::Tunable: none for a measured state. */
-template<const auto& Res, typename T, typename R = detail::design_t<Res>>
-struct law_estimators {
-    using masked = NoEstimator;   ///< Law<kRes, T>::Tunable's
-    using constant = NoEstimator; ///< Law<kRes, T>'s
-};
-
-/** @brief A design with a filter, any kind, runs its FixedGainObserver on the design's nonzeros: NUK inputs, u and then a measured disturbance's. */
-template<const auto& Res, typename T, size_t NX, size_t NU, typename U, size_t NI, size_t NY, size_t NXK, size_t NUK, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
-struct law_estimators<Res, T, design::StateFeedbackResult<NX, NU, U, NI, NY, design::ObserverResult<NXK, NUK, NY, U, NW, NV, ND, Spec, OP>, NZ, NID, NM, NDU, HO, NYP>> {
-    using masked = FixedGainObserver<NXK, NUK, NY, T, ND, MaskedObserver<Res, T, NXK - ND>>;     ///< Law<kRes, T>::Tunable's: the nonzeros as members
-    using constant = FixedGainObserver<NXK, NUK, NY, T, ND, ConstantObserver<Res, T, NXK - ND>>; ///< Law<kRes, T>'s: the nonzeros as constants of the type
+    using PointMap = Matrix<R, C, U>; ///< The reference's map of y, which moves y_ref at the point (nothing moves it on constants)
 };
 
 } // namespace detail
-
-/**
- * @brief Law<kRes, T> of a `constexpr` LQ design: the StateFeedback of its kind on the nonzeros of
- *        the design's matrices, those and its limits constants of the type
- *
- * The structure is the design's: K, the integrated outputs, the target's maps and the filter's
- * model and gain hold the entries that are not exactly 0, and every product is masked by them
- * (detail::sparse_mul), so a zero is no code and no storage under any floating-point flags (a
- * delay state's column, a decoupled axis, a plant with an integrator, a measurement of a single
- * state). The nonzeros and the limits are constants of the type (detail::ConstantGains), in flash
- * and folded into the tick: no RAM for them and no set_gains or set_limits. A failed or
- * continuous design does not compile wherever the Law is declared, and nothing is assigned to it.
- *
- * Two spellings sit beside it:
- * - `Law<kRes, T>::Tunable`: the same structure with the values members (detail::MaskedGains):
- *   set_gains(K) retunes the gain and set_gains(res) installs a redesign of the same shape, each
- *   refused (false, nothing changed) when it needs a nonzero where the design has an exact 0, or an
- *   entry that is not finite; set_limits moves the limits the design gives.
- * - `Law<kRes, T>::Dense`: the StateFeedback on dense members, which any design of the same shape
- *   fits: a retune that needs a new nonzero, a member a redesign assigns,
- *   `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- */
-template<const auto& Res, typename T>
-    requires(detail::lq_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::lq_runtime<detail::design_t<Res>, T>::template on_store<typename detail::law_estimators<Res, T>::constant, detail::ConstantGains<Res, T>>> {
-    using Tunable = detail::TunableLaw<Res, typename detail::lq_runtime<detail::design_t<Res>, T>::template on_store<typename detail::law_estimators<Res, T>::masked, detail::MaskedGains<Res, T>>>; ///< The same structure, its values members: set_gains and set_limits within it
-    using Dense = detail::lq_runtime<detail::design_t<Res>, T>::type;                                                                                                                                ///< The runtime on dense members: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>()); // a failed or continuous design does not compile: the error names its status
-
-    using detail::ConstantLaw<Res, typename detail::lq_runtime<detail::design_t<Res>, T>::template on_store<typename detail::law_estimators<Res, T>::constant, detail::ConstantGains<Res, T>>>::operator=;
-};
 
 } // namespace damp

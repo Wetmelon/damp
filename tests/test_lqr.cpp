@@ -13,7 +13,7 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/tracked_outputs.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matlab.hpp"
 #include "damp/matrix/eigen.hpp"
@@ -139,9 +139,9 @@ TEST_CASE("design::state_feedback with TrackedOutputs holds the tracked output a
     static_assert(std::is_same_v<decltype(law), LQR<2, 1, float, 2, 1>>);
 
     // The target: x* = Nₓ·r = [r, 0], u* = Nᵤ·r = 4r (the spring's force at x = r).
-    CHECK(res.target.target_r(0, 0) == doctest::Approx(1.0));
-    CHECK(res.target.target_r(1, 0) == doctest::Approx(0.0).epsilon(1e-12));
-    CHECK(res.target.target_r(2, 0) == doctest::Approx(4.0));
+    CHECK(res.target.target_y_ref(0, 0) == doctest::Approx(1.0));
+    CHECK(res.target.target_y_ref(1, 0) == doctest::Approx(0.0).epsilon(1e-12));
+    CHECK(res.target.target_y_ref(2, 0) == doctest::Approx(4.0));
 
     auto         sys = spring_plant();
     LQR          tracking{res};
@@ -168,7 +168,7 @@ TEST_CASE("design::state_feedback with TrackedOutputs refuses an output it canno
     CHECK(res.status == design::DesignStatus::singular);
     // An output out of range.
     const auto bad = design::state_feedback(spring_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{2}});
-    CHECK(bad.status == design::DesignStatus::bad_weights);
+    CHECK(bad.status == design::DesignStatus::bad_output_lists);
 }
 
 TEST_CASE("design::state_feedback with TrackedOutputs refuses an output no steady state holds, with more inputs than outputs") {
@@ -196,7 +196,7 @@ TEST_CASE("design::state_feedback with TrackedOutputs refuses an output no stead
     CHECK(x[0] == doctest::Approx(1.0).epsilon(1e-9));
 }
 
-TEST_CASE("LQRResult::to_ss closed around the plant has the design's poles") {
+TEST_CASE("LQRResult::to_state_space closed around the plant has the design's poles") {
     // The plant reports its state, the law's input; unity positive feedback closes u = −Kx.
     const StateSpace sys{
         .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
@@ -207,7 +207,7 @@ TEST_CASE("LQRResult::to_ss closed around the plant has the design's poles") {
     const auto res = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1});
     REQUIRE(res.success);
 
-    const auto ss = res.to_ss();
+    const auto ss = res.to_state_space();
     CHECK(ss.D(0, 1) == doctest::Approx(-res.K(0, 1)));
     CHECK(ss.Ts == doctest::Approx(sys.Ts));
 

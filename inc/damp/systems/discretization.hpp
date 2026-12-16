@@ -957,6 +957,15 @@ using ::damp::detail::discretize_zoh_impl;
 
 } // namespace design::detail
 
+/** @brief The sampled simulations split an InputDelay as the designs do. */
+namespace sim::detail {
+
+using ::damp::detail::channel_delay_splits;
+using ::damp::detail::channel_delays;
+using ::damp::detail::DelaySplit;
+
+} // namespace sim::detail
+
 /**
  * @brief Discretize with an input delay of up to N samples: NX + N·NU states, whatever the delay.
  *
