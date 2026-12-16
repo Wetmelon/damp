@@ -72,7 +72,7 @@ ETL reads this file itself, so these apply even if a file includes `<etl/...>` b
 
 Use the profile rather than `-DDAMP_BACKEND_ETL`: every file in the program must agree on the backend, and Damp warns when it sees a backend macro but no profile. Without a C++ header on the toolchain, `DAMP_MATH_BACKEND_DAMP` and the default math backend are out, because they need `<cmath>`: use `DAMP_MATH_BACKEND_FREESTANDING` or your own `DAMP_MATH_BACKEND_HEADER`. The host-only `damp/workbench.hpp` still needs the standard library. [Known limitations](known_limitations.md) has what is tested.
 
-On TI's C29, `#define DAMP_MATH_BACKEND_HEADER "damp/math/c29_backend.hpp"` runs `sin`, `cos`, `sincos`, `sincos_turns`, `atan`, `atan2` and `sqrt` in float on the CPU's trig instructions. They work in turns, so `sincos_turns` is the shortest call. TI publishes no error bound for them and Damp has not measured one on a board, so check them against your error budget. Any other compiler gets the `DAMP_MATH_BACKEND_DAMP` functions from the same line, so a host SIL can share the profile. Build with `-ffast-math` there: without it c29clang turns every float division, in Damp's ticks and in your code, into a call to `__divsf3`, where fast-math gives one `DIVF` instruction. `DIVF` multiplies by an estimate of the reciprocal (SPRUJG0, §2.1.3), and TI gives no error bound for it. TI's startup code sets the CPU's float rounding bit, `ESTS.RNDF32`, and c29clang does not set it again in an `RTINT` handler; check on your board that it is still set there, where the control tick usually runs.
+On TI's C29, `#define DAMP_MATH_BACKEND_HEADER "damp/math/c29_backend.hpp"` runs float `sin`, `cos`, `tan`, `sincos`, `sincos_turns`, `asin`, `acos`, `atan`, `atan2`, `sqrt`, `abs`, `log`, `log10`, `exp`, `floor`, `ceil` and `fmod` on the CPU's trig and fast-math instructions. The trig ones work in turns, so `sincos_turns` is the shortest call. TI publishes no error bound for them and Damp has not measured one on a board, so check them against your error budget. Any other compiler gets the `DAMP_MATH_BACKEND_DAMP` functions from the same line, so a host SIL can share the profile. Build with `-ffast-math` there, or at least `-fapprox-func`: without either, c29clang turns every float division, in Damp's ticks and in your code, into a call to `__divsf3`, where they give one `DIVF` instruction. `DIVF` multiplies by an estimate of the reciprocal (SPRUJG0, §2.1.3), and TI gives no error bound for it. TI's startup code sets the CPU's float rounding bit, `ESTS.RNDF32`, and c29clang does not set it again in an `RTINT` handler; check on your board that it is still set there, where the control tick usually runs.
 
 ## Canonical path
 
@@ -324,7 +324,7 @@ On the input:
 
 On the measurement:
 
-- `design::kalman(plant, Ts, noise, design::OutputDelay<N>{θ})` takes it, and so do `observer` (the gain placed or given too), `mhe` (its window estimates the delay states), `state_feedback` with a filter (LQG, LQGI) and `mpc` (an `MPC` through its filter).
+- `design::kalman(plant, Ts, noise, design::OutputDelay<N>{θ})` takes it, and so do `observer` (the gain placed or given too), `mhe` (its window reads each late reading at the state it was taken at), `state_feedback` with a filter (LQG, LQGI) and `mpc` (an `MPC` through its filter).
 - The reading that arrives now was taken θ ago.
 - The filter holds the readings on their way in N delay states per output, and estimates the current state.
 - The gain or the QP reads none of the delay states.

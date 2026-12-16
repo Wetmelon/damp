@@ -643,15 +643,15 @@ constexpr T deg2rad(T deg) {
  * @brief Wrap @p x into the half-open interval [min, max) (period max − min).
  *
  * Round-to-nearest reduction about the interval midpoint: `x − range·nearbyint((x
- * − mid)/range)`. For the common angle case `wrap(θ, −π, π)` this is the cheap
+ * − mid)·(1/range))`. For the common angle case `wrap(θ, −π, π)` this is the cheap
  * phase-reduction kernel — when the bounds are compile-time constants (e.g. ±π)
- * the inlined form folds to one multiply by a constant reciprocal plus one
- * round-to-nearest, with no runtime divide.
+ * the reciprocal is one too, with or without -ffast-math, so the inlined form is one
+ * multiply by it plus one round-to-nearest, with no runtime divide.
  *
  * Once ulp(x) approaches the period (|x| ≳ range/ε) the product above no longer
  * holds the remainder; the result then falls back to the exact remainder of x
  * and stays in [min, max), but x itself no longer resolves the angle. An empty
- * interval (max ≤ min), or one whose width is not finite, returns min.
+ * interval (max ≤ min), or one whose width is not finite or is subnormal, returns min.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -659,11 +659,12 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 constexpr T wrap(T x, T min, T max) noexcept {
     const T range = max - min;
-    if (!damp::finite_positive(range)) {
+    if (!damp::isfinite(range) || !(range >= damp::numeric_limits<T>::min())) {
         return min;
     }
     const T midpoint = min + (range / T{2});
-    T       y = x - (range * damp::nearbyint((x - midpoint) / range));
+    const T per_range = T{1} / range; // a constant where the bounds are: without fast-math the compiler keeps a division as one
+    T       y = x - (range * damp::nearbyint((x - midpoint) * per_range));
 
     // Rounding ties or floating error can land on max or just outside [min, max).
     // Fold once more so the result is half-open.

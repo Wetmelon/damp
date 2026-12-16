@@ -42,6 +42,14 @@ expect() {
     fi
 }
 
+# expect_no_divide <function>: it calls no software divide, which c29clang makes of every / without fast-math
+expect_no_divide() {
+    if body "$1" | grep -w '__divsf3' >&2; then
+        echo "c29-trig-check FAILED: $1 divides in software ($flags)" >&2
+        exit 1
+    fi
+}
+
 # With fast-math, as firmware is built, and without: the compiler turns other <cmath> calls into its
 # own fast routines with it, fmodf into an inexact one.
 for flags in -O2 "-O2 -ffast-math"; do
@@ -61,6 +69,8 @@ for flags in -O2 "-O2 -ffast-math"; do
     expect one_floor FRACF
     expect one_ceil FRACF
     expect one_fmod DIVF FRACF
+    expect_no_divide one_wrap_pi
+    expect_no_divide one_wrap_turn
 done
 
 echo "ok" >"$OUT"

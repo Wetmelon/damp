@@ -22,6 +22,11 @@
  * serves the firmware and its host SIL. Constant evaluation never comes here: a constexpr design
  * gets the same gains as anywhere.
  *
+ * @par Division
+ * c29clang 2.2.2 makes a plain float / a call to a software divide, __divsf3, and with -fapprox-func
+ * or -ffast-math one DIVF: build control ticks with one of them. damp::wrap divides by nothing where
+ * its bounds are constants, whatever the flags.
+ *
  * @par Remainder
  * fmod is exact, as the C library's is. __builtin_c29_fast_fmodf is not: it takes the fraction of x/y,
  * so once that quotient rounds it can be a whole y off or have the wrong sign, which is where

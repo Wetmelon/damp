@@ -74,5 +74,7 @@ void one_floor(float* out, float x) { *out = damp::floor(x); }
 void one_ceil(float* out, float x) { *out = damp::ceil(x); }
 // The backend's own, flattened: it is too long to inline by itself, and the check reads this body
 [[gnu::flatten]] void one_fmod(float* out, float x, float y) { *out = damp::MathBackend<float>::fmod(x, y); }
+void one_wrap_pi(float* out, float x) { *out = damp::wrap_pi(x); }
+void one_wrap_turn(float* out, float x) { *out = damp::wrap(x, 0.0f, 0.7f); }
 
 } // extern "C"
