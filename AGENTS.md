@@ -148,7 +148,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 - The stored deviation has one internal name, `at_command()`, which a law reads in place. No tick takes an estimate to absolute units and back: the point is added only where a value is read out.
 - A difference from the point (y − y_op, u − u_op, y_ref − y_op, x_ref − x_op) is formed once and goes through `detail::formed` before anything is subtracted from it or multiplies it. A sum with the point is not a cancellation and needs no fence.
 - Nothing is formed absolute and then taken back to a deviation, with or without fast-math:
-  - a target is its move from the point, `SteadyStateTarget::shift` with y_ref − y_op, never `target_r·y_ref + offset` less the point;
+  - a target is its move from the point, `SteadyStateTarget::shift` with y_ref − y_op, never `target_y_ref·y_ref + offset` less the point;
   - a disturbance model's anchor is that move, which the filter holds as it is (`SteadyStateTarget::anchor`, `FixedGainObserver::anchor_from_point`);
   - a map that would multiply a value of the point's size runs on the difference: a model inverse's B⁺(A − I) on x* − x_op, its X_h and U_h on y* − y_op.
 - A law or a filter about a point holds it as a rest point, so a design on a linearization refuses a point that is not one (`DesignStatus::not_at_rest`):
@@ -199,7 +199,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - A part of an umbrella (`matrix/core.hpp`, …) says `// IWYU pragma: private, include "damp/matrix/matrix.hpp"`, and every `detail/` header says `// IWYU pragma: private`.
   - `matrix/matrix.hpp` is the matrix type: its nine parts (`core`, `colvec`, `rowvec`, `block`, `views`, `concat`, `const_matrix`, `pattern_matrix`, `matrix_traits`) are private to it. The linear algebra is six public modules (`decomposition`, `solve`, `eigen`, `svd`, `functions`, `generalized_eigen`), which `matrix/linalg.hpp` exports with `matrix.hpp`. A library header that calls linear algebra includes the module it calls, not `linalg.hpp`, which only `control.hpp` exports: a runtime header that needs a solve then reaches no eigensolver.
   - A private header's exports stop at it, so a public header exports the public ones its users name itself (`lqr.hpp` exports `law.hpp`).
-  - The examples include `control.hpp` (`workbench.hpp` in a SIL that simulates), and by name only the headers outside it (`motor/`, `trajectory/`, `kinematics/`, `power/`, `thermal/`, `plot_plotly.hpp`). A `detail/` include that `make fix_includes` adds to an example is a missing export.
+  - The examples include `control.hpp` (`workbench.hpp` in a SIL that simulates), and by name only the headers outside it (`motor/`, `trajectory/`, `kinematics/`, `plot_plotly.hpp`). A `detail/` include that `make fix_includes` adds to an example is a missing export.
 
 ### Docs (Doxygen)
 

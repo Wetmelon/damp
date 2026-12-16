@@ -706,6 +706,27 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(design::lowpass<3>({.cutoff = 0.1f}, 1e-3f).status == design::DesignStatus::invalid_parameter);
         CHECK(design::lowpass<4>({.cutoff = 1.0}, 1e-3).success); // double holds these poles
         CHECK(design::lowpass<4>({.cutoff = 499.0}, 1e-3).success);
+
+        //! Nor does one designed in double deploy in float there: it ran, and diverged.
+        constexpr auto low = design::lowpass<4>({.cutoff = 1.0}, 1e-3);
+        CHECK(low.as<float>().status == design::DesignStatus::invalid_parameter);
+        CHECK_FALSE(LowPass<4, float>{low}.valid());
+        LowPass<4, float> held{design::lowpass<4>({.cutoff = 50.0}, 1e-3)};
+        CHECK_FALSE(held.set_gains(low));
+        CHECK(held.valid());
+
+        //! Where float holds the poles, the numerator keeps unit DC gain on the rounded ones: 1.31 as cast.
+        const auto f4 = design::lowpass<4>({.cutoff = 5.0}, 1e-3).as<float>();
+        REQUIRE(f4.success);
+        double num = 0.0;
+        double den = 1.0;
+        for (const float b : f4.b) {
+            num += static_cast<double>(b);
+        }
+        for (const float a : f4.a) {
+            den += static_cast<double>(a);
+        }
+        CHECK(num / den == doctest::Approx(1.0).epsilon(1e-5));
     }
 
     TEST_CASE("Padé delays refuse T_delay = 0 or non-finite as invalid_parameter") {

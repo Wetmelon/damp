@@ -153,8 +153,8 @@ struct TurnPhase {
  * @brief Sine and cosine of a TurnPhase, {sin(2πθ), cos(2πθ)}
  *
  * The quadrant is the count's top bits and the remainder an integer, so the reduction is exact and
- * needs no floating-point rounding step. Accuracy as sincos_turns(T), and exactly 0 and ±1 at each
- * quarter turn. A platform with trig hardware overrides MathBackend\<T\>::sincos_phase.
+ * needs no floating-point rounding step. The remainder's rounding to T adds to sincos_turns(T)'s error:
+ * 8.8e-8 in float, against its 7.2e-8. Exactly 0 and ±1 at each quarter turn. A platform with trig hardware overrides MathBackend\<T\>::sincos_phase.
  */
 template<typename T>
 constexpr damp::pair<T, T> sincos_turns(TurnPhase<T> phase) {

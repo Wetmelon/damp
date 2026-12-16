@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "damp/analysis/run_metrics.hpp"
+#include "damp/analysis/time_response.hpp"
 #include "damp/backend.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/pid.hpp"
@@ -555,6 +557,35 @@ TEST_CASE("an output map of your own with a map and a sigma is measured whole") 
     const auto tick = [](double, const ColVec<1>&) { return 0.0; };
     const auto sim = simulate_sampled(kOscillatorRhs, Scaled{}, tick, FixedStepSolver(RK4<2>{}, 0.001), kPeriod, ColVec{1.0, 0.0}, {0.0, 0.1});
     CHECK(sim.y.back()(0) == 6.0 * sim.x.back()(0));
+}
+
+TEST_CASE("a plant that escapes fails its run, and measures as the worst there is") {
+    //! x' = x² from 1 leaves every range at 1 s. The run ended in NaN as a success, and a NaN passes every comparison.
+    const auto escape = [](const ColVec<1>& x, const ColVec<1>&) { return ColVec<1>{x(0) * x(0)}; };
+    const auto tick = [](double, const ColVec<1>&) { return 0.0; };
+    const auto run = simulate_sampled(escape, [](const ColVec<1>& x) { return x; }, tick, FixedStepSolver(RK4<1>{}, 0.01), 0.1, ColVec{1.0}, {0.0, 4.0});
+    CHECK_FALSE(run.success);
+    CHECK(damp::isfinite(run.x.back()(0))); // it ends at the last good state
+    CHECK(run.t.back() < 1.5);
+
+    constexpr double worst = damp::numeric_limits<double>::max();
+    const auto       step = analysis::step_info(run, 0, {0.0, 4.0}, 1.0);
+    CHECK_FALSE(step.risen);
+    CHECK(step.overshoot == worst);
+    CHECK(step.settling_time == 4.0);
+    const auto error = analysis::error_info(run, 0, {0.0, 4.0}, 1.0, {.error = 0.1});
+    CHECK_FALSE(error.recovered);
+    CHECK(error.worst == worst);
+    CHECK(error.recovery_time == 4.0);
+    CHECK(analysis::response_info(run, 0, {0.0, 4.0}, 1.0).max == worst);
+    CHECK(analysis::error_info(run, 0, {0.0, 0.5}, 1.0).worst == doctest::Approx(1.0).epsilon(1e-3)); // before the escape: 1/(1 − t) − 1
+
+    //! A signal of your own with a NaN in it reads the same.
+    const std::vector<double> t{0.0, 1.0, 2.0, 3.0};
+    const std::vector<double> y{0.0, 1.0, damp::test::runtime_nan<double>(), 1.0};
+    CHECK(analysis::step_info(y, t, 1.0).overshoot == worst);
+    CHECK(analysis::step_info(y, t, 1.0).peak_time == 2.0);
+    CHECK(analysis::response_info(y, t, 1.0).max_time == 2.0);
 }
 
 TEST_CASE("a solver of your own that fails with no samples ends the run, not in undefined behavior") {

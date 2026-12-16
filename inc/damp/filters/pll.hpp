@@ -228,13 +228,13 @@ template<typename T>
 [[nodiscard]] constexpr T highest_pll_frequency(const design::SinglePhase<T>& input, T Ts) {
     const T    share = input.integrator_leak * Ts;                                                                                                 // a tick bleeds the integral toward 0 and not past it: a leak from 0 to 1/Ts
     const bool bleeds = damp::finite_non_negative(input.integrator_leak) && damp::finite_non_negative(share) && share <= T{1} + (T{2} * eps<T>()); // 1/Ts rounds in float
-    return (bleeds && damp::finite_positive(input.sogi_gain)) ? highest_resonator_frequency(input.sogi_gain, Ts) : T{0};
+    return (bleeds && damp::finite_positive(input.sogi_gain)) ? highest_resonator_frequency<true>(input.sogi_gain, Ts) : T{0};
 }
 
 /** @brief The same behind two quadrature generators. */
 template<typename T>
 [[nodiscard]] constexpr T highest_pll_frequency(const design::PositiveSequence<T>& input, T Ts) {
-    return damp::finite_positive(input.sogi_gain) ? highest_resonator_frequency(input.sogi_gain, Ts) : T{0};
+    return damp::finite_positive(input.sogi_gain) ? highest_resonator_frequency<true>(input.sogi_gain, Ts) : T{0};
 }
 
 /** @brief Whether a PLL on @p input takes a DC offset out of the quadrature: what its reject_dc says, where it has one. */
@@ -432,14 +432,14 @@ protected:
 public:
     constexpr PLLLoop() = default;
 
-    /** @brief From its design, at its nominal frequency. */
+    /** @brief From its design, at its nominal frequency clamped into the band, as reset() starts it. */
     constexpr explicit PLLLoop(const design::PLLResult<T, Input>& design)
-        : frequency_(design.gains.frequency),
-          loop_(design.loop_filter),
+        : loop_(design.loop_filter),
           valid_(design_runs(design.success, design.status) && pll_offset_box(design.gains, design.limits, design.input, design.Ts).has_value()) { // not one this scalar cannot hold
         if constexpr (kHeld) {
             k_.set = {.gains = design.gains, .limits = design.limits, .input = design.input};
         }
+        frequency_ = start_frequency();
     }
 
     /** @brief The nominal frequency f [Hz], and the phase loop's natural frequency ω_n [rad/s] and damping ζ in force. */
@@ -548,7 +548,7 @@ protected:
     constexpr void restart() {
         loop_.reset();
         phase_ = T{0};
-        frequency_ = k_->gains.frequency;
+        frequency_ = start_frequency();
         last_status_ = UpdateStatus::ok;
     }
 
@@ -582,6 +582,12 @@ protected:
 
 private:
     using LoopFilter = Store::template sub<0, PIController<T>>; ///< The PI, on the PLL's spelling
+
+    /** @brief Where the PLL starts: the nominal frequency, or the end of the band it lies below. */
+    [[nodiscard]] constexpr T start_frequency() const {
+        const auto offset = loop_.limits().actuator; // the band less nominal
+        return k_->gains.frequency + damp::clamp(T{0}, offset.lower(0), offset.upper(0));
+    }
 
     /** @brief @p theta advanced by f̂ over @p Ts into [0, 2π): a step moves it by less than a turn, so one conditional 2π wraps it (wrap_once). */
     constexpr void advance_phase(T& theta, T Ts) const {

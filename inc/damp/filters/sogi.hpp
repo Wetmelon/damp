@@ -306,7 +306,7 @@ public:
      * finite, or a negative Ts.
      *
      * @param in Input sample
-     * @param at The center frequency f₀ [Hz] and the damping gain α this tick: `{.frequency = f, .gain = a}`, α √2 when left out (stable while α < cot(π f₀ Ts))
+     * @param at The center frequency f₀ [Hz] and the damping gain α this tick: `{.frequency = f, .gain = a}`, α √2 when left out (stable while α < cot(π f₀ Ts), and an MSTOGI's washout while π f₀ Ts < 1)
      * @param Ts Time since the last sample [s]
      */
     [[nodiscard]] constexpr damp::pair<T, T> step(T in, const design::SOGISpec<T>& at, T Ts) {
@@ -374,7 +374,7 @@ class SOGI : public detail::LiveQuadratureGenerator<T, false> {};
  *
  * This removes the per-sample exp() from the hot path while preserving DC
  * rejection behavior for practical sample rates (w0*Ts << 1). The resonator loop
- * is the one of @ref SOGI, stable while alpha < cot(w0*Ts / 2).
+ * is the one of @ref SOGI, stable while alpha < cot(w0*Ts / 2), and the washout while w0*Ts < 2.
  *
  * @see design::mstogi() for the discrete design model and transfer functions
  * @see Rodríguez et al., IECON 2008, https://doi.org/10.1109/IECON.2008.4757983
@@ -474,11 +474,13 @@ template<typename T>
 /**
  * @brief The highest frequency [Hz] a quadrature generator of damping gain @p gain is run at over
  *        @p Ts: 90 % of its stability bound, since the damping is fed back from the sample before and
- *        the resonator is stable for ω·Ts < 2·atan(1/k)
+ *        the resonator is stable for ω·Ts < 2·atan(1/k), and a washout (@p Washout), stepped by
+ *        forward Euler, for ω·Ts < 2
  */
-template<typename T>
+template<bool Washout, typename T>
 [[nodiscard]] constexpr T highest_resonator_frequency(T gain, T Ts) {
-    return static_cast<T>(0.9) * damp::atan(T{1} / gain) / (damp::numbers::pi_v<T> * Ts);
+    const T half_turn = damp::atan(T{1} / gain); // ω·Ts/2 at the bound
+    return static_cast<T>(0.9) * (Washout ? damp::min(half_turn, T{1}) : half_turn) / (damp::numbers::pi_v<T> * Ts);
 }
 
 /** @brief A SOGIFLL's gains, its band and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
@@ -502,7 +504,7 @@ template<bool Checked = false, typename T>
     if (!damp::finite_positive(Ts) || !damp::finite_positive(spec.gain) || !damp::finite_non_negative(spec.fll_gain)) {
         return damp::nullopt;
     }
-    const auto band = tracked_band(limits, spec.frequency, highest_resonator_frequency(spec.gain, Ts));
+    const auto band = tracked_band(limits, spec.frequency, highest_resonator_frequency<false>(spec.gain, Ts));
     if (!band) {
         return damp::nullopt;
     }

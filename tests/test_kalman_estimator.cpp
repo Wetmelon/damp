@@ -237,8 +237,8 @@ static_assert(damp::is_same_v<decltype(design::OutputDisturbance{.walk = diag(1.
 static_assert(damp::is_same_v<decltype(design::OutputDisturbance{.outputs = {0, 2}, .walk = kQn2}), design::OutputDisturbance<2, 2>>);
 static_assert(damp::is_same_v<decltype(design::PlantDisturbance{.walk = 1.0f}), design::PlantDisturbance<0, 1, float>>);
 static_assert(damp::is_same_v<decltype(design::PlantDisturbance{{0}, 1.0}), design::PlantDisturbance<1, 1>>);
-//! The lists alone deduce as they did, no walk given.
-static_assert(damp::is_same_v<decltype(design::InputDisturbance{0, 2}), design::InputDisturbance<2>> && damp::is_same_v<decltype(design::OutputDisturbance{{1}}), design::OutputDisturbance<1>>);
+//! The lists alone deduce as they did, no walk given. test_lqi.cpp has them in one pair of braces.
+static_assert(damp::is_same_v<decltype(design::InputDisturbance{{0, 2}}), design::InputDisturbance<2>> && damp::is_same_v<decltype(design::OutputDisturbance{{1}}), design::OutputDisturbance<1>>);
 //! A CustomDisturbance: B_d, then C_d, the outputs and the walk, each or none; a scalar walk in any form.
 constexpr Matrix<2, 1> kBd{{0.0}, {1.0}};
 constexpr Matrix<1, 1> kCd{{0.5}};

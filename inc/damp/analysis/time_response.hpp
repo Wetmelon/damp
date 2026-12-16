@@ -370,6 +370,20 @@ template<size_t Nnum, size_t Nden, typename T>
 // Response Characteristics
 // ============================================================================
 
+namespace detail {
+
+/** @brief The first sample of @p y that is not finite, or their count. The measures report a response with one as the worst there is, since a comparison skips a NaN. */
+template<typename T>
+[[nodiscard]] std::size_t first_not_finite(const std::vector<T>& y) {
+    std::size_t k = 0;
+    while (k < y.size() && damp::isfinite(y[k])) {
+        ++k;
+    }
+    return k;
+}
+
+} // namespace detail
+
 /** @brief The band a response settles into, about its final value, in the measures that take one: `{.fraction = 0.05}`. */
 template<typename T = double>
 struct SettlingBand {
@@ -395,8 +409,22 @@ struct StepInfo {
     T    peak_time{};     ///< Time of the peak absolute value
 };
 
+namespace detail {
+
+/** @brief The StepInfo of a response that diverged at @p at, in a window ending at @p end: no measure of it passes a limit. */
+template<typename T>
+[[nodiscard]] constexpr StepInfo<T> diverged_step(T end, T at) {
+    constexpr T worst = damp::numeric_limits<T>::max();
+    return {.settling_time = end, .settling_min = -worst, .settling_max = worst, .overshoot = worst, .undershoot = worst, .peak = worst, .peak_time = at};
+}
+
+} // namespace detail
+
 /**
  * @brief Compute step-response characteristics from an output/time signal
+ *
+ * A response with a sample that is not finite has diverged: not risen, its overshoot, undershoot and
+ * peak the scalar's largest value, its settling time the last sample's.
  *
  * @param y       Output samples
  * @param t       Matching time samples (same length as y; else empty result)
@@ -415,6 +443,9 @@ template<typename T = double>
     StepInfo<T> info;
     if (y.empty() || (t.size() != y.size())) {
         return info;
+    }
+    if (const std::size_t bad = detail::first_not_finite(y); bad < y.size()) {
+        return detail::diverged_step(t.back(), t[bad]);
     }
     const T y0 = y.front();
     const T span = y_final - y0;
@@ -529,8 +560,22 @@ struct ResponseInfo {
     T max_time{};      ///< Time of the global maximum
 };
 
+namespace detail {
+
+/** @brief The ResponseInfo of a signal that diverged at @p at, in a window ending at @p end. */
+template<typename T>
+[[nodiscard]] constexpr ResponseInfo<T> diverged_response(T end, T at) {
+    constexpr T worst = damp::numeric_limits<T>::max();
+    return {.settling_time = end, .settling_min = -worst, .settling_max = worst, .min = -worst, .max = worst, .min_time = at, .max_time = at};
+}
+
+} // namespace detail
+
 /**
  * @brief Compute transient characteristics from an output/time signal
+ *
+ * A signal with a sample that is not finite has diverged: its extremes are the scalar's, its settling
+ * time the last sample's.
  *
  * @param y       Output samples
  * @param t       Matching time samples (same length as y; else empty result)
@@ -549,6 +594,9 @@ template<typename T = double>
     ResponseInfo<T> info;
     if (y.empty() || (t.size() != y.size())) {
         return info;
+    }
+    if (const std::size_t bad = detail::first_not_finite(y); bad < y.size()) {
+        return detail::diverged_response(t.back(), t[bad]);
     }
     // Band relative to the peak error max|y − y_final| (MATLAB® lsiminfo), so a
     // regulation response decaying to y_final = 0 still has a finite band.

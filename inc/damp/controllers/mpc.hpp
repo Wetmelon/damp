@@ -183,14 +183,13 @@
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/law.hpp"                  // IWYU pragma: export
 #include "damp/controllers/mpc_types.hpp"            // IWYU pragma: export
-#include "damp/controllers/qp_solvers.hpp"           // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"           // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
-#include "damp/design/qp_types.hpp"        // IWYU pragma: export
+#include "damp/design/qp.hpp"              // IWYU pragma: export
 #include "damp/design/state_limits.hpp"    // IWYU pragma: export
 #include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/estimation/fixed_gain_observer.hpp"
@@ -485,7 +484,7 @@ namespace design {
  *      2003), AIChE Journal 49(2)
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
  *      Morari, 2009), Automatica 45(9)
- * @see damp::MPC, damp::SteadyStateTarget, design::observer and design::kalman
+ * @see damp::MPC, design::observer and design::kalman
  */
 template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Cost>)

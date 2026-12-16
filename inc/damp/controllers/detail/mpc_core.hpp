@@ -99,16 +99,18 @@ struct FreeMove {
  * reset(), so the first move is from 0 unless back_calculate recorded another.
  *
  * A solve that does not converge. last_qp_status() is the only report of it: the tick returns a
- * command either way. A MaxIterations or Degenerate iterate is applied when the outputs are soft
- * (the default). It is the active set's minimizer over the limits it had taken in when it
- * stopped: the plan of a QP with the others left out, whose first move the boxes then clamp.
+ * command either way. A MaxIterations, Degenerate or Infeasible iterate is applied when the outputs
+ * are soft (the default). It is the active set's minimizer over the limits it had taken in when it
+ * stopped: the plan of a QP with the others left out, whose first move the boxes then clamp. With
+ * every output and state row soft the QP always has a solution, so there Infeasible is single
+ * precision's, of a row that hardly reaches the slack (design::OutputLimits).
  * Holding the input instead is the worse fallback on a loop that has to move. On a double
  * integrator brought back from outside its soft limits (NP = 30, NC = 10) with a budget of 12
  * iterations where a tick needs up to 17, the applied iterates settle the loop at 1.4 times the
  * converged Σy², and holding leaves the input where the last solved tick put it: the output
  * runs away. If any output or state ECR is 0 or a terminal set is present, the iterate is applied only
- * when it is primal feasible; otherwise the tick holds the last applied input, as Infeasible
- * does. Holding the input does not make the predicted outputs or a terminal set feasible, and
+ * when it is primal feasible; otherwise the tick holds the last applied input.
+ * Holding the input does not make the predicted outputs or a terminal set feasible, and
  * a hard limit the plan rides at full input can read Infeasible in single precision, the
  * rounded state lying past what the input can still reach (2 of 300 ticks braking onto a hard
  * ceiling).
@@ -1268,7 +1270,7 @@ private:
             last_cost_ = qp.objective;
 
             bool take = qp.status == design::QPStatus::Success;
-            if (!take && (qp.status == design::QPStatus::MaxIterations || qp.status == design::QPStatus::Degenerate)) {
+            if (!take && (qp.status == design::QPStatus::MaxIterations || qp.status == design::QPStatus::Degenerate || qp.status == design::QPStatus::Infeasible)) {
                 take = !hard_output_or_terminal() || qp_primal_feasible(qp.x, b);
             }
             ColVec<NU, T> du{};

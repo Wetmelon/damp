@@ -738,6 +738,11 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
     (void)est.step(y, {});
     CHECK(est.state()(0) >= T{0});
 
+    //! Nor one edited onto the result.
+    auto edited = art;
+    edited.limits.state = inverted.state;
+    CHECK_FALSE(MHE{edited}.valid());
+
     //! The floor moved to −0.03, above where the readings pull the level (−0.06): it holds there.
     auto lower = before;
     lower.state.lower(0) = static_cast<T>(-0.03);

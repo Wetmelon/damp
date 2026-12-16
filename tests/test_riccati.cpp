@@ -324,6 +324,29 @@ TEST_SUITE("Riccati Solvers") {
         CHECK(damp::isfinite(P_opt.value()(0, 0)));
         CHECK(damp::isfinite(P_opt.value()(1, 1)));
     }
+
+    //! An inverted pendulum with its control dear: X is about R/‖B‖², up to 10¹⁶ times Q. The input's
+    //! unit, its scale on B, and a cross term change nothing.
+    TEST_CASE("float DARE on an unstable plant with a large R matches double") {
+        const Matrix<2, 2> A{{1.0005, 0.01}, {0.1, 1.0005}};
+        const Matrix<2, 2> Q = Matrix<2, 2>::identity();
+        for (const double b : {1.0, 1e-2}) {
+            const Matrix<2, 1> B{{5e-5 * b}, {1e-2 * b}};
+            for (const double n : {0.0, 0.5}) {
+                const Matrix<2, 1> N{{n}, {0.0}};
+                for (double r = 1.0; r < 1e13; r *= 10.0) {
+                    CAPTURE(b);
+                    CAPTURE(n);
+                    CAPTURE(r);
+                    const auto X = dare(A, B, Q, Matrix{{r}}, N);
+                    const auto Xf = dare(A.as<float>(), B.as<float>(), Q.as<float>(), Matrix{{static_cast<float>(r)}}, N.as<float>());
+                    REQUIRE(X.has_value());
+                    REQUIRE(Xf.has_value());
+                    CHECK((Xf->as<double>() - *X).norm() <= 1e-4 * X->norm());
+                }
+            }
+        }
+    }
 }
 
 TEST_SUITE("DARE: Cross-Term N Support") {

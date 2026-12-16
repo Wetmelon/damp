@@ -562,9 +562,12 @@ constexpr sincos_result<T> sincos(T x) {
     }
 }
 
+// The two tables name their size: in constant evaluation clang 19 reads a variable template's array of
+// deduced bound as one of unknown bound, and refuses it.
+
 /** @brief sin(2πr) = r·P(u), u = r², |r| ≤ 1/8 turn: minimax, the float fit on its own rounded coefficients (absolute error 5e-9, double 3.3e-18) */
 template<typename T>
-inline constexpr T sin_turns_coeffs[] = {
+inline constexpr T sin_turns_coeffs[7] = {
     static_cast<T>(0x1.921fb54442d18p+2),
     static_cast<T>(-0x1.4abbce625be41p+5),
     static_cast<T>(0x1.466bc67758700p+6),
@@ -583,7 +586,7 @@ inline constexpr float sin_turns_coeffs<float>[] = {
 
 /** @brief cos(2πr) = 1 + u·Q(u), u = r², |r| ≤ 1/8 turn: minimax, the float fit on its own rounded coefficients (absolute error 4e-10, double 3.3e-20) */
 template<typename T>
-inline constexpr T cos_turns_coeffs[] = {
+inline constexpr T cos_turns_coeffs[7] = {
     static_cast<T>(-0x1.3bd3cc9be45dep+4),
     static_cast<T>(0x1.03c1f081b5ab0p+6),
     static_cast<T>(-0x1.55d3c7e3c95bcp+6),

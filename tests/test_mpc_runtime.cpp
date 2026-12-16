@@ -815,6 +815,34 @@ TEST_CASE("float MPC solves with a slack weight 10 times the default") {
     }
 }
 
+TEST_CASE("float MPC with soft limits in unlike units brakes from outside one, whatever its QP reports") {
+    //! A position in m beside a speed in rpm, one slack for both at the default ECR: in float the
+    //! speed's row hardly reaches the slack and some solves read Infeasible, which with every row soft
+    //! is never so. The command is the plan's, full braking, not the input held at 0.
+    constexpr StateSpace plant{.A = {{0.0, 1e-4}, {0.0, -1.0}}, .B = {{0.0}, {2000.0}}, .C = {{1.0, 0.0}}};
+    const auto           art = design::mpc<20, 5>(
+        plant, 0.01, design::MPCCost{.Qy = 1e4, .Rdu = 0.01}, design::ActuatorLimits{.lower = {-20.0}, .upper = {20.0}},
+        design::StateLimits{.states = {0, 1}, .lower = {-0.01, -3000.0}, .upper = {0.01, 3000.0}}, design::TrackedOutputs{}
+    );
+    REQUIRE(art.success);
+    const StateSpace model = *discretize(plant, 0.01);
+    const auto       peak = [&]<typename T>(T) {
+        MPC       controller{art.template as<T>()};
+        ColVec<2> x{0.0, 4000.0};
+        double    worst = 0.0;
+        for (size_t k = 0; k < 200; ++k) {
+            const auto u = static_cast<double>(controller.step(ColVec{T{0}}, x.as<T>()));
+            if (k == 0) {
+                CHECK(u == doctest::Approx(-20.0));
+            }
+            x = (model.A * x) + (model.B * ColVec{u});
+            worst = damp::max(worst, damp::abs(x(0)));
+        }
+        return worst;
+    };
+    CHECK(peak(0.0F) == doctest::Approx(peak(0.0)).epsilon(0.05));
+}
+
 TEST_CASE_TEMPLATE("MPC rests on a soft output bound the reference lies beyond", T, float, double) {
     //! r = 1 above the soft ceiling y ≤ 0.5: the output settles on the ceiling plus the slack the
     //! cost buys, 30·0.5/(30 + ρ) = 1.5·10⁻⁴, with soft rows active on every tick from then on.

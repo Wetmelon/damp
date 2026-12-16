@@ -509,8 +509,10 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
         }
         // No step decreases the merit, or the one taken is below rounding: an equation within its
         // tolerance but not its rounding (a staircase's step) can pull every step its way and leave
-        // the others short, so hold it and finish them. Otherwise x and u stay, and so do J and s.
-        if ((!accepted || stalled) && !holding && held_back(r, s, problem.tolerance)) {
+        // the others short, so hold it and finish them. Near the edge of a step it can also keep each
+        // step helping a little up to the cap, so half the steps spent says the same. Otherwise x and
+        // u stay, and so do J and s.
+        if ((!accepted || stalled || k >= kTrimIterations / 2) && !holding && held_back(r, s, problem.tolerance)) {
             holding = true;
             stalled = false;
             mu = kMu0;

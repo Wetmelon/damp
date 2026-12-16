@@ -103,15 +103,13 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp"        // IWYU pragma: export
-#include "damp/controllers/qp_solvers.hpp" // IWYU pragma: export
+#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
-#include "damp/design/qp.hpp"
-#include "damp/design/qp_types.hpp"     // IWYU pragma: export
+#include "damp/design/qp.hpp"           // IWYU pragma: export
 #include "damp/design/state_limits.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -1526,8 +1524,8 @@ public:
      *        time valid() is false and step() holds the last estimate, skipping the QP (last_status() refused).
      *        @p solver is the QP's solver, for another than the default or one with settings.
      */
-    constexpr MHE(const Result& result, const Solver& solver = Solver{}) // NOLINT(google-explicit-constructor): assign-from-design
-        : art(result), qp_(sized(solver)), Ma_(result.M_a), S_(result.arrival_factor), arrival_scale_(detail::reading_noise_scale(result.reading_factor)), valid_(result.success) {
+    constexpr MHE(const Result& result, const Solver& solver = Solver{})                                                                                                                                                                                // NOLINT(google-explicit-constructor): assign-from-design
+        : art(result), qp_(sized(solver)), Ma_(result.M_a), S_(result.arrival_factor), arrival_scale_(detail::reading_noise_scale(result.reading_factor)), valid_(result.success && result.limits.state.valid() && result.limits.disturbance.valid()) { // limits edited on the result are tested as set_limits tests them
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -1667,8 +1665,11 @@ public:
             return;
         }
         const ColVec<NUW, T> uw = window_input(u_held_);
+        const bool           at_seed = empty_ > NH && !moved_; // the first sample, no predict before it: the seed is the state now, its delay states too (start)
         slide(reading_deviation(y), uw);
-        v_ = shifted(v_, u_held_);
+        if (!at_seed) {
+            v_ = shifted(v_, u_held_);
+        }
         const auto qp = solve_window();
         last_qp_status_ = qp.status;
         last_iterations_ = qp.iterations;
@@ -1684,6 +1685,7 @@ public:
         } else {
             // Only here is the prediction read: A ĉ + B [u; d; v] from the last estimate, which
             // neither the slide nor the solve has moved.
+            last_slack_ = T{0}; // no solve, no limit relaxed
             const ColVec<NXW, T> prediction = predicted(uw);
             for (size_t v = 0; v + NXW < NV; ++v) {
                 z(v) = z(v + NXW); // the window moves on, the prediction its last state

@@ -15,6 +15,7 @@
 #include "damp/math/math.hpp"
 #include "damp/math/split_real.hpp"
 #include "damp/math/turns.hpp"
+#define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
 

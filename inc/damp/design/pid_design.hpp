@@ -862,7 +862,7 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  * @par Errors
  * - `invalid_sample_time`: a continuous plant, which takes a Ts.
  * - `bad_weights`: an entry of the plant is not finite.
- * - `invalid_parameter`: a LoopShape ωc at or above the Nyquist frequency π/Ts.
+ * - `invalid_parameter`: a LoopShape ωc above 0.99 of the Nyquist frequency π/Ts.
  * - `not_stabilizable`: the loop LoopShape fits is not stable on the modes the plant's output shows,
  *   or a mode it does not show grows. One that only integrates is not refused, such as a motor's
  *   angle behind a closed current loop whose outer law reads the speed.

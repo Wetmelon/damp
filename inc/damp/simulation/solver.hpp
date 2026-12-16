@@ -89,7 +89,7 @@ struct [[nodiscard]] SolveResult {
     std::vector<T>             t; ///< Time points
     std::vector<ColVec<NX, T>> x; ///< State vectors at each time point
 
-    bool   success = true; ///< false on invalid input (h ≤ 0, tf < t0) or adaptive-control failure
+    bool   success = true; ///< false on invalid input (h ≤ 0, tf < t0), adaptive-control failure, or a state that stops being finite: the result ends at the last good one
     size_t nfev = 0;       ///< Number of integrator evolve() calls (accepted + rejected + event location)
     size_t n_accepted = 0; ///< Accepted steps (adaptive solvers only)
     size_t n_rejected = 0; ///< Rejected steps (adaptive solvers only)
@@ -193,8 +193,8 @@ public:
             }
             IntegrationResult<NX, T> step_result = integrator_.evolve(f, x, t, t_next - t);
             ++result.nfev;
-            if (!step_result.success) {
-                result.success = false; // implicit stage not converged or singular: stop at the last good state
+            if (!step_result.success || !mat::all_of(step_result.x, [](T v) { return damp::isfinite(v); })) {
+                result.success = false; // implicit stage not converged or singular, or the plant diverged: stop at the last good state
                 break;
             }
 

@@ -296,7 +296,8 @@ An `IntegralAction` tracks y_ref in feedforward too, through the model's steady 
 | `LQI<NX, NU, NI, T, NY>` and `LQGI<…>` spelled out | the same names; as a `StateFeedback<…>`, NZ is NI |
 | A `StateFeedbackResult` with integrators spelled out, NZ = 0 | NZ = NI: let it deduce |
 | More integrators than inputs: a failed design | does not compile |
-| `#include "damp/design/steady_state_target.hpp"` | `"damp/design/tracked_outputs.hpp"` for `TrackedOutputs` (`SteadyStateTarget` is now internal in `controllers/detail/`) |
+| `SteadyStateTarget target{res.target}` | internal: the law holds and runs its target, and `res.target` has the maps |
+| `#include "damp/design/steady_state_target.hpp"` | `"damp/design/tracked_outputs.hpp"` for `TrackedOutputs` |
 | An output listed out of range or twice (`TrackedOutputs`, a disturbance model, an `IntegralAction`, `Measures`), or an MPC's full list out of order: `DesignStatus::bad_weights` | `DesignStatus::bad_output_lists` |
 | `res.target.target_r`, `law.target.target_r` | `res.target.target_y_ref`, `law.target.target_y_ref` |
 | The outputs listed in the disturbance model, `InputDisturbance{.outputs = {0}, .walk = q}` | the same, or `TrackedOutputs{{0}}, InputDisturbance{.walk = q}` |

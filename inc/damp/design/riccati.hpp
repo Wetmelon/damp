@@ -1115,12 +1115,38 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
 
 /** @brief DARE solver selection for dare(). */
 enum class DareMethod : uint8_t {
-    Auto, ///< SDA when R > 0, QZ when R is singular or SDA fails
+    Auto, ///< SDA when R > 0, QZ when R is singular or SDA fails, then Newton steps from the solution for Q = 0
     SDA,  ///< Structure-preserving doubling: needs R > 0
     QZ,   ///< Ordered generalized Schur form of the extended symplectic pencil: R ≥ 0
 };
 
 namespace detail {
+
+/**
+ * @brief The stabilizing solution of the DARE with the state unweighted (Q = 0, N folded into A), where Hewer's iteration can start.
+ *
+ * Its gain stabilizes the same (A, B), so riccati_newton_polish() goes from it to the solution for
+ * any Q. It serves a control so dear that X, about R/‖B‖², dwarfs Q: the basis QZ solves for then
+ * has entries of both sizes, and float loses the small ones. With Q = 0 the solution scales with R,
+ * so it is solved with R near ‖B‖² and scaled back, by powers of two.
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> dare_unweighted_state(
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NX, NX, T>& Q,
+    const Matrix<NU, NU, T>& R,
+    const Matrix<NX, NU, T>& N
+) {
+    const int         k = mat::detail::binary_exponent(diag_max(R)) - (2 * mat::detail::binary_exponent(B.norm()));
+    Matrix<NU, NU, T> R_unit = R;
+    mat::detail::scale_entries(R_unit, -k);
+    auto X = dare_qz(cost_pair(A, B, Q, R, N).A, B, Matrix<NX, NX, T>{}, R_unit, Matrix<NX, NU, T>{});
+    if (X) {
+        mat::detail::scale_entries(*X, k);
+    }
+    return X;
+}
 
 /**
  * @brief dare() with the reason it failed: bad_weights, not_stabilizable or not_converged.
@@ -1141,6 +1167,8 @@ namespace detail {
  * pencil: on six states and two inputs it took under half the constant evaluation QZ did, and the
  * compiler's budget is what limits a constexpr design, so it goes first. QZ never divides by R, so
  * it takes a singular or very small one, and an unstable A with Q = 0, where SDA stops at X = 0.
+ * Neither holds an X far above Q in float, an unstable plant's under a large R, which Hewer's
+ * iteration reaches from dare_unweighted_state().
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr RiccatiSolution<NX, T> solve_dare(
@@ -1190,6 +1218,9 @@ template<size_t NX, size_t NU, typename T>
     //! pair (an unstabilizable one has no answer).
     if (out.status != DesignStatus::ok && use_sda && method == DareMethod::Auto && !stability::detail::uncontrollable_unstable_mode<true>(A, B, false)) {
         out.status = certify(dare_qz(A, B, Q, R, N));
+        if (out.status != DesignStatus::ok && certify(dare_unweighted_state(A, B, Q, R, N)) == DesignStatus::ok) {
+            out.status = DesignStatus::ok;
+        }
     }
     if (out.status != DesignStatus::ok) {
         out.status = riccati_failure<true>(A, B, Q, R, N, r_is_pd ? out.status : DesignStatus::bad_weights);
@@ -1226,7 +1257,8 @@ template<size_t NX, size_t NU, typename T>
  *
  * Either method's answer is Newton-polished (riccati_newton_polish(), Hewer's iteration) to the
  * n·ε rounding floor of the residual. With Auto, an SDA whose answer does not certify on a
- * stabilizable pair (a tiny R, or Q = 0 with an unstable A) is retried with QZ.
+ * stabilizable pair (a tiny R, or Q = 0 with an unstable A) is retried with QZ, and where QZ's does
+ * not either (in float, a large R on an unstable plant) with Hewer's iteration from the solution for Q = 0.
  *
  * The result is certified: the relative residual must be at most 32·n·ε times its
  * rounding floor (riccati_residual_certified()), and A − BK must be Schur stable with no

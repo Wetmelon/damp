@@ -178,6 +178,16 @@ TEST_SUITE("PID handover") {
         CHECK(fresh.step(1.0, 0.4) == doctest::Approx(2.0 * 0.6));
     }
 
+    TEST_CASE("PD: a handover leaves nothing behind on any store, ::Dense with its unused I included") {
+        static constexpr auto   kPD = design::pid(design::Parallel{.Kp = 1.0, .Kd = 0.05}, 0.01, design::DerivativeFilter{.Tf = 0.03});
+        Law<kPD, double>        law;
+        Law<kPD, double>::Dense dense{kPD};
+        law.track(5.0, 0.0, 0.0);
+        dense.track(5.0, 0.0, 0.0);
+        CHECK(dense.step(0.0, 0.0) == law.step(0.0, 0.0)); // 5 for good, with no Kᵢ to unwind it
+        CHECK(dense.step(0.0, 0.0) == 0.0);
+    }
+
     TEST_CASE("PID: the track preload respects the integral limits") {
         constexpr float      Ts = 0.01f;
         PIDController<float> pid{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .Kd = 0.0f}, Ts, {.integral = {.lower = -2.0f, .upper = 2.0f}})};

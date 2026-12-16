@@ -16,11 +16,15 @@
  * @endcode
  *
  * In float, sin, cos, tan, sincos, sincos_turns, sincos_phase, asin, acos, atan, atan2, sqrt, abs,
- * exp, log, log10, floor, ceil and fmod run on PUSINF, PUCOSF, PUATANF, QUADF, DIVF, SQRTF, ABSF,
+ * exp, log, log10, floor and ceil run on PUSINF, PUCOSF, PUATANF, QUADF, DIVF, SQRTF, ABSF,
  * LOG2F, IEXP2F and FRACF (zero library calls). Everything else, and double (aside from ABSF under
  * -mfpu=f64), is DAMP_MATH_BACKEND_DAMP's. So is all of it on another compiler, so one profile
  * serves the firmware and its host SIL. Constant evaluation never comes here: a constexpr design
  * gets the same gains as anywhere.
+ *
+ * fmod stays the library's, which is exact. The compiler's fast one takes the fraction of x/y, so once
+ * that quotient rounds it can be a whole y off or have the wrong sign, and damp::wrap relies on it
+ * exactly there.
  *
  * @par Angles
  * The instructions work in turns, so sincos_turns is the direct call and an angle in radians costs
@@ -108,7 +112,6 @@ struct MathBackend<float> : FastMathBackend<float> {
 
     static float floor(float x) { return __builtin_c29_fast_floorf(x); }
     static float ceil(float x) { return __builtin_c29_fast_ceilf(x); }
-    static float fmod(float x, float y) { return __builtin_c29_fast_fmodf(x, y); }
 
 private:
     static constexpr float kTurnsPerRadian = 0.5f * damp::numbers::inv_pi_v<float>;

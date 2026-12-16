@@ -1440,7 +1440,9 @@ using analysis::step;
  * @param yfinal    Steady-state value the response settles to
  * @param threshold The settling band, a fraction of |yfinal − y(0)| (default 0.02)
  *
- * @note Compare with MATLAB®'s S = stepinfo(y, t, yfinal, 'SettlingTimeThreshold', threshold).
+ * @note Compare with MATLAB®'s S = stepinfo(y, t, yfinal, y(1), 'SettlingTimeThreshold', threshold):
+ *       the change is measured from y(0), where MATLAB® takes 0 unless given yinit, and the settling
+ *       minimum and maximum count from the first sample inside the band, MATLAB®'s from 90 % of the change.
  */
 template<typename T>
 [[nodiscard]] analysis::StepInfo<T> stepinfo(

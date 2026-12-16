@@ -128,8 +128,8 @@ retune (a slower filter, say) that loses them.
 
 The SIL integrates `plant_nonlinear` with RK4 at 1 ms and ticks the sketch's float law at
 $`T_s`$ through `sim::simulate_sampled`, from rest at the origin to $`y_{\mathrm{ref}} = 0.5`$, for 10 s. The
-command peaks at 0.87, inside its limit. From 8 s to 10 s the angle is within 0.1 mrad of $`y_{\mathrm{ref}}`$
-(3 µrad: in float the integrator's step $`T_s e`$ falls under half an ulp of its state once $`e`$
+feedforward of the step asks for more than the limit, so the command starts on it, 1.0. From 8 s to 10 s the angle is within 0.1 mrad of $`y_{\mathrm{ref}}`$
+(1 µrad: in float the integrator's step $`T_s e`$ falls under half an ulp of its state once $`e`$
 is a few µrad, where it stops) and the command within 0.001 of $`u_{\mathrm{eq}}`$, not the linear
 model's 0.6667.
 

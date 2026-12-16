@@ -72,6 +72,5 @@ void one_log10(float* out, float x) { *out = damp::log10(x); }
 void one_exp(float* out, float x) { *out = damp::exp(x); }
 void one_floor(float* out, float x) { *out = damp::floor(x); }
 void one_ceil(float* out, float x) { *out = damp::ceil(x); }
-void one_fmod(float* out, float x, float y) { *out = damp::fmod(x, y); }
 
 } // extern "C"

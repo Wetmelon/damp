@@ -11,6 +11,7 @@
 #include <cmath>
 #include <type_traits>
 
+#include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
@@ -252,6 +253,28 @@ TEST_SUITE("Trim") {
                         CHECK(met.status == DesignStatus::not_converged);
                     }
                 }
+            }
+        }
+    }
+
+    TEST_CASE("an output held just past the edge of its stair: the steps that only creep do not spend the trim") {
+        //! ẋ = (v + u/10, u − sin p − v/2) and an output in stairs of q, its target a thousandth of a stair
+        //! off one. The output's residual kept each step helping a little, and one trim in ten ran out of them.
+        const auto f = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec<2>{x(1) + (0.1 * u(0)), u(0) - damp::sin(x(0)) - (0.5 * x(1))}; };
+        for (const double q : {0.0625, 0.03125, 0.015625}) {
+            const auto h = [q](const ColVec<2>& x, const ColVec<1>& /*u*/) { return ColVec<1>{q * damp::floor(((x(0) + (0.3 * x(0) * x(0) * x(0))) / q) + 0.5)}; };
+            for (int stair = -40; stair <= 40; ++stair) {
+                CAPTURE(q);
+                CAPTURE(stair);
+                const double target = (static_cast<double>(stair) + 0.001) * q;
+                const auto   met = design::trim(
+                    f, h, design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}, .y = {target}}, design::JacobianStep<double>{0.05},
+                    design::RestTolerance{.drift = {}, .output = {0.45 * q}}
+                );
+                REQUIRE(met.success);
+                CHECK(damp::abs(met.operating_point.y(0) - target) <= 0.45 * q);
+                const auto drift = f(met.operating_point.x, met.operating_point.u);
+                CHECK(damp::max(damp::abs(drift(0)), damp::abs(drift(1))) <= 1e-13);
             }
         }
     }

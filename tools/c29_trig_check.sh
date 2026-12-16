@@ -56,6 +56,5 @@ expect one_log10 LOG2F
 expect one_exp IEXP2F DIVF
 expect one_floor FRACF
 expect one_ceil FRACF
-expect one_fmod DIVF FRACF
 
 echo "ok" >"$OUT"

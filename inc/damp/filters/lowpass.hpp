@@ -19,6 +19,7 @@
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/systems/transfer_function.hpp" // detail::schur_stable
 
 namespace damp {
 /**
@@ -63,9 +64,34 @@ struct [[nodiscard]] LowPassResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
+    /**
+     * @brief The design in another scalar. In a coarser one the numerator keeps the DC gain on the
+     *        rounded denominator, and a filter whose poles the rounding moves out of the unit circle
+     *        is refused (invalid_parameter), as design::lowpass refuses it in that scalar.
+     *
+     * Far below the sample rate 1 + Σa nearly cancels, as (2π fc Ts)^N: a fourth-order filter at
+     * fc = fs/1000 does not fit a float direct form, and one at fs/200 would gain 30% at DC.
+     */
     template<typename U>
     [[nodiscard]] constexpr LowPassResult<N, U> as() const {
-        return detail::convert<T, U>(*this);
+        LowPassResult<N, U> out = detail::convert<T, U>(*this);
+        if constexpr (static_cast<double>(eps<U>()) > static_cast<double>(eps<T>())) {
+            damp::array<U, N + 1> den{U{1}};
+            double                dc = 1.0; // 1 + Σa, and on the rounded taps
+            double                dc_rounded = 1.0;
+            for (size_t i = 0; i < N; ++i) {
+                den[i + 1] = out.a[i];
+                dc += static_cast<double>(a[i]);
+                dc_rounded += static_cast<double>(out.a[i]);
+            }
+            if (success && !detail::schur_stable(den)) {
+                return detail::refused<LowPassResult<N, U>>(DesignStatus::invalid_parameter);
+            }
+            for (size_t i = 0; success && i <= N; ++i) {
+                out.b[i] = static_cast<U>(static_cast<double>(b[i]) * (dc_rounded / dc));
+            }
+        }
+        return out;
     }
 
     /** @brief The filter as a discrete state-space block (controllable canonical form). */
@@ -97,20 +123,18 @@ struct LowPassSet {
     T                     Ts{}; ///< [s] The sample time
 };
 
-/** @brief The taps of the design @p r in the scalar @p T: nullopt for a failed one, a tap that is not finite, or a Ts that is not finite and positive. */
+/** @brief The taps of the design @p design in the scalar @p T: nullopt for a failed one, one @p T cannot hold stable (LowPassResult::as), a tap that is not finite, or a Ts that is not finite and positive. */
 template<typename T, bool Checked = false, size_t N, typename U>
-[[nodiscard]] constexpr damp::optional<LowPassSet<N, T, Checked>> low_pass_set(const design::LowPassResult<N, U>& r) {
-    LowPassSet<N, T, Checked> set{.Ts = static_cast<T>(r.Ts)};
-    bool                      runs = r.success && damp::finite_positive(set.Ts);
-    for (size_t i = 0; i <= N; ++i) {
-        set.b[i] = static_cast<T>(r.b[i]);
-        runs = runs && damp::isfinite(set.b[i]);
+[[nodiscard]] constexpr damp::optional<LowPassSet<N, T, Checked>> low_pass_set(const design::LowPassResult<N, U>& design) {
+    const auto r = design.template as<T>();
+    bool       runs = r.success && damp::finite_positive(r.Ts);
+    for (const T v : r.b) {
+        runs = runs && damp::isfinite(v);
     }
-    for (size_t i = 0; i < N; ++i) {
-        set.a[i] = static_cast<T>(r.a[i]);
-        runs = runs && damp::isfinite(set.a[i]);
+    for (const T v : r.a) {
+        runs = runs && damp::isfinite(v);
     }
-    return runs ? damp::optional{set} : damp::nullopt;
+    return runs ? damp::optional{LowPassSet<N, T, Checked>{.b = r.b, .a = r.a, .Ts = r.Ts}} : damp::nullopt;
 }
 
 } // namespace detail
@@ -166,7 +190,7 @@ public:
     /** @brief [s] The period its design was made for. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /** @brief Install the taps of another design of this order, in any scalar, the delay lines kept: false, nothing changed, for a failed one, a tap that is not finite or a Ts that is not finite and positive. */
+    /** @brief Install the taps of another design of this order, in any scalar, the delay lines kept: false, nothing changed, for a failed one, one this scalar cannot hold stable (LowPassResult::as), a tap that is not finite or a Ts that is not finite and positive. */
     template<typename U>
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::LowPassResult<N, U>& result) {

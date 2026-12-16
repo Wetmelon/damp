@@ -471,6 +471,13 @@ TEST_CASE("command_info counts a command's travel, reversals and time on its lim
     CHECK(info.time_at_upper == doctest::Approx(3.0));
     CHECK(info.time_at_lower == doctest::Approx(2.0));
     CHECK(analysis::command_info(Run{}, 0, {1.0, 2.0}).reversals == 0);
+
+    // A tick's time k·Ts rounds to either side of the window's start written as a literal: 11 × 0.03 < 0.33
+    volatile double Ts = 0.03;
+    Run             ticks{};
+    ticks.t_tick = {10.0 * Ts, 11.0 * Ts, 12.0 * Ts};
+    ticks.command = {ColVec{0.0}, ColVec{7.0}, ColVec{1.0}};
+    CHECK(analysis::command_info(ticks, 0, {0.33, 1.0}).peak == 7.0);
     // A float law's limit of 3.3 is under the double's
     Run near;
     near.command.assign(7, ColVec{static_cast<double>(3.3f)});

@@ -105,12 +105,13 @@ constexpr auto plant = StateSpace{
 // The LQ cost of an LQI: its weights on position and speed, and on the force
 constexpr auto cost = design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1};
 
-// Discretize the plant and the cost, add an integrator on the position, clamp the force to ±1.2 N
+// Discretize the plant and the cost, add an integrator on the position, clamp the force to ±1.2 N.
+// No feedforward of y_ref (reference_weight 0): its step would ask for more force than there is
 static constexpr auto kRes = design::state_feedback(
     plant,
     kTs,
     cost,
-    design::IntegralAction{.Q = 80.0},
+    design::IntegralAction{.Q = 80.0, .reference_weight = 0.0},
     design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}
 );
 
@@ -267,7 +268,7 @@ One object, one tick. Design at compile time or init. Do not run Riccati in the 
 constinit Law<kRes, float> law; // kRes from design::state_feedback with an IntegralAction
 // ISR:
 auto u = law.step(y_ref, x);           // or update / control / back_calculate / predict
-write_pwm(u[0]);
+write_pwm(u);                          // one input: a number
 ```
 
 PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `FOPDT`, a relay test's `Ultimate` or a continuous plant, the rule `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles{…}`; gains you have are `design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`. The limits are an option of the call, `design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}`, not extra ISR code, unless a downstream stage clamps — then `back_calculate`. The output limit is all the anti-windup a PID needs: the integral holds against it, or unwinds over an `AntiWindup{.tracking_time}`. On a `::Tunable` or `::Dense` law, gains and limits change at run time, get-modify-set, between ticks ([Who owns a law](#who-owns-a-law)): `auto g = pid.gains(); g.Kp = 2.5f; if (!pid.set_gains(g)) { … }`.

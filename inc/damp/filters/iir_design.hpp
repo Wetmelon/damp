@@ -78,7 +78,8 @@ SecondOrderSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> Second
  * @struct ResonanceSpec
  * @brief Sets the center and quality factor of a notch, a band-pass or an all-pass.
  *
- * The −3 dB bandwidth of a notch or a band-pass is center/Q.
+ * The −3 dB bandwidth of a notch or a band-pass is center/Q, a sampled one's for a center well below
+ * Nyquist: the bilinear transform narrows it, to three quarters of that at a fifth of the sample rate.
  */
 template<typename T = double>
 struct ResonanceSpec {

@@ -83,6 +83,8 @@ template<typename T>
 struct WindowedSignal {
     std::vector<T> t{};
     std::vector<T> y{};
+    bool           diverged{false}; ///< The run failed inside the window, or the channel holds a sample that is not finite
+    T              diverged_at{};   ///< When: the first such sample's time, or the last one's of a run cut short
 };
 
 /** @brief Sample @p k of output @p i. */
@@ -97,15 +99,30 @@ template<typename Run>
     return run.x[k][i.index];
 }
 
+/** @brief Whether @p t is in @p window, its ends included to the rounding of a tick's time k·Ts. */
+template<typename T>
+[[nodiscard]] constexpr bool in_window(T t, const damp::pair<T, T>& window) {
+    const T rounding = T{4} * eps<T>() * damp::abs(t);
+    return t >= window.first - rounding && t <= window.second + rounding;
+}
+
 /** @brief @p channel of @p run over @p window. */
 template<typename Run, typename Channel>
 [[nodiscard]] WindowedSignal<run_scalar_t<Run>> windowed(const Run& run, Channel channel, const run_window_t<Run>& window) {
     WindowedSignal<run_scalar_t<Run>> out;
     for (std::size_t k = 0; k < run.t.size(); ++k) {
-        if (run.t[k] >= window.first && run.t[k] <= window.second) {
-            out.t.push_back(run.t[k] - window.first);
+        if (in_window(run.t[k], window)) {
+            out.t.push_back(damp::max(run.t[k] - window.first, run_scalar_t<Run>{0}));
             out.y.push_back(channel_at(run, channel, k));
         }
+    }
+    const std::size_t bad = first_not_finite(out.y);
+    out.diverged = bad < out.y.size();
+    if constexpr (requires { run.success; }) {
+        out.diverged = out.diverged || (!run.success && !run.t.empty() && run.t.back() < window.second);
+    }
+    if (out.diverged && !out.t.empty()) {
+        out.diverged_at = out.t[damp::min(bad, out.t.size() - 1)];
     }
     return out;
 }
@@ -129,6 +146,9 @@ template<RunChannel C>
 /**
  * @brief Step-response characteristics of a run's channel over a window, the step at its start
  *
+ * A run that failed inside the window, or a channel with a sample that is not finite, has diverged: not
+ * risen, its overshoot and peak the scalar's largest value and its settling time the window's length.
+ *
  * @param run     The run
  * @param channel An output's index, or StateIndex{i}
  * @param window  {t₀, t₁} [s]: the step at t₀, the change measured from the value there
@@ -142,7 +162,7 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
     const SettlingBand<detail::run_scalar_t<Run>>& band = {}
 ) {
     const auto s = detail::windowed(run, detail::as_channel(channel), window);
-    return step_info(s.y, s.t, y_final, band);
+    return s.diverged ? detail::diverged_step(window.second - window.first, s.diverged_at) : step_info(s.y, s.t, y_final, band);
 }
 
 /**
@@ -161,7 +181,7 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
     const SettlingBand<detail::run_scalar_t<Run>>& band = {}
 ) {
     const auto s = detail::windowed(run, detail::as_channel(channel), window);
-    return response_info(s.y, s.t, y_final, band);
+    return s.diverged ? detail::diverged_response(window.second - window.first, s.diverged_at) : response_info(s.y, s.t, y_final, band);
 }
 
 /**
@@ -170,6 +190,8 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
  * With a disturbance at t₀, `worst` is the deviation it causes and `recovery_time` how long until
  * |y − r| stays within @p band, the window's length where it ends outside it, so a sweep ranks the
  * run that never recovers as the slowest. On a window at the end of a run, `worst` is what the law leaves.
+ * A run that failed inside the window, or a channel with a sample that is not finite, has diverged:
+ * not recovered, its errors the scalar's largest value.
  *
  * @param run     The run
  * @param channel An output's index, or StateIndex{i}
@@ -184,7 +206,11 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
     const RecoveryBand<detail::run_scalar_t<Run>>& band = {}
 ) {
     using T = detail::run_scalar_t<Run>;
-    const auto   s = detail::windowed(run, detail::as_channel(channel), window);
+    const auto s = detail::windowed(run, detail::as_channel(channel), window);
+    if (s.diverged) {
+        constexpr T worst = damp::numeric_limits<T>::max();
+        return {.worst = worst, .worst_time = s.diverged_at, .recovery_time = window.second - window.first, .integral = worst, .rms = worst, .last = worst};
+    }
     ErrorInfo<T> info;
     T            squares{};
     bool         inside = true;
@@ -255,7 +281,7 @@ template<typename Run, typename Input = std::size_t>
     T              last{};
     T              last_move{};
     for (std::size_t k = 0; k < t->size(); ++k) {
-        if ((*t)[k] < window.first || (*t)[k] > window.second) {
+        if (!detail::in_window((*t)[k], window)) {
             continue;
         }
         const T v = (*u)[k][i];

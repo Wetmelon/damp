@@ -36,7 +36,6 @@ static float __builtin_c29_fast_atan2f(float y, float x) { return ++calls, (x ==
 static float __builtin_c29_fast_logf(float x) { return ++calls, std::log(x); }
 static float __builtin_c29_fast_floorf(float x) { return ++calls, std::floor(x); }
 static float __builtin_c29_fast_ceilf(float x) { return ++calls, std::ceil(x); }
-static float __builtin_c29_fast_fmodf(float x, float y) { return ++calls, std::fmod(x, y); }
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "damp/math/math.hpp"
@@ -109,7 +108,8 @@ TEST_SUITE("c29_backend") {
         CHECK(double{damp::exp(2.5f)} == doctest::Approx(std::exp(2.5)).epsilon(1e-6));
         CHECK(damp::floor(-1.2f) == -2.0f);
         CHECK(damp::ceil(-1.2f) == -1.0f);
-        CHECK(damp::fmod(5.5f, 2.0f) == 1.5f);
-        CHECK(calls >= 15);
+        CHECK(calls == 14);
+        CHECK(damp::fmod(5.5f, 2.0f) == 1.5f); // the library's: no intrinsic
+        CHECK(calls == 14);
     }
 }

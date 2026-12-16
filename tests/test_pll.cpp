@@ -401,6 +401,33 @@ TEST_SUITE("design::pll") {
         CHECK_FALSE(ThreePhasePLL<double>{}.valid());
     }
 
+    TEST_CASE_TEMPLATE("a PLL whose nominal frequency is below its band starts, and restarts, at the band's lower end", T, float, double) {
+        const auto res = design::pll({.frequency = T{40}, .bandwidth = T{60}}, static_cast<T>(1e-4), design::FrequencyLimits{.lower = T{45}, .upper = T{65}});
+        REQUIRE(res.success);
+        PLL pll{res};
+        CHECK(pll.frequency() == T{45});
+        REQUIRE(pll.set_limits({.lower = T{46}, .upper = T{65}}));
+        CHECK(pll.frequency() == T{46});
+        pll.reset();
+        CHECK(pll.frequency() == T{46});
+    }
+
+    TEST_CASE("a PLL behind a washout refuses a frequency its forward-Euler step cannot run at") {
+        //! The washout multiplies its state by 1 − ω·Ts: a low sogi_gain let a design past ω·Ts = 2, which never locked.
+        const auto at = [](double f) { return design::pll({.frequency = f, .bandwidth = 300.0}, 1e-4, design::SinglePhase{.sogi_gain = 0.3}); };
+        CHECK(at(3300.0).status == design::DesignStatus::invalid_parameter);
+        const auto res = at(2500.0);
+        REQUIRE(res.success);
+        CHECK(design::pll({.frequency = 2500.0, .bandwidth = 300.0}, 1e-4, design::SinglePhase{.sogi_gain = 0.3}, design::FrequencyLimits{.lower = 2000.0, .upper = 4000.0}).success); // held to 2865 Hz
+        PLL    pll{res};
+        double theta = 0.0;
+        for (size_t k = 0; k < 20000; ++k) {
+            theta += 2.0 * std::numbers::pi * 2500.0 * 1e-4;
+            static_cast<void>(pll.step(std::cos(theta)));
+        }
+        CHECK(pll.frequency() == doctest::Approx(2500.0).epsilon(1e-6));
+    }
+
     TEST_CASE_TEMPLATE("a band that is not one is design::pll's refusal, an empty result as every refusal", T, float, double) {
         constexpr auto res = design::pll(loop_spec(T{50}), static_cast<T>(1e-4), design::FrequencyLimits{.lower = T{55}, .upper = T{45}});
         static_assert(res.status == design::DesignStatus::invalid_parameter);

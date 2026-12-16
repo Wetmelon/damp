@@ -654,7 +654,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * may sit on it (holds_what_it_reads). The gains' first sign is the plant's
  * numerator's at a real z just outside z = 1, its DC gain's, or an integrator's.
  *
- * Refused as loop_shape is, and with invalid_parameter for a crossover at or above Nyquist.
+ * Refused as loop_shape is, and with invalid_parameter for a crossover above 0.99 of Nyquist (search_limit).
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr PIDTuning<T> loop_shape_sampled(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, LoopSpec<T> spec) {

@@ -1225,7 +1225,7 @@ private:
         return u.value;
     }
 
-    /** @brief track's memory: the tick's derivative, then I for a next tick at (r, y) of the same period that returns u clamped, and u the next move's base. */
+    /** @brief track's memory: the tick's derivative, then I for a next tick at (r, y) of the same period that returns u clamped, left as it is where Kᵢ = 0 since nothing would unwind it, and u the next move's base. */
     constexpr void follow(T u, T r, T y, T ki_h, Derivative k, T h) {
         T next = proportional(r, y); // the next tick's P + D at this (r, y)
         if constexpr (kD) {
@@ -1235,7 +1235,7 @@ private:
             }
         }
         if constexpr (kI) {
-            i_.value = i_.clamp(cmd_.saturate(u) - next - (ki_h * (r - y)));
+            i_.value = (k_->i.Ki != T{0}) ? i_.clamp(cmd_.saturate(u) - next - (ki_h * (r - y))) : i_.value;
             i_.base = i_.value;
         }
         static_cast<void>(ki_h);

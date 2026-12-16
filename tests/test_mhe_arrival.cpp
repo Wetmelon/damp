@@ -135,6 +135,23 @@ TEST_CASE("mhe with an InputDelay is design::kalman's filter on the same delayed
     //! The delay states are the inputs applied, as the filter's model shifts them.
     CHECK(est.state()(2) == doctest::Approx(kf.state()(2)).epsilon(1e-12));
     CHECK(est.state()(3) == doctest::Approx(kf.state()(3)).epsilon(1e-12));
+
+    //! Restarted with two inputs on their way and updated before any predict: the seed is the state
+    //! now, so the delay states stay where they are until an input shifts them.
+    const ColVec<4> x0{0.2, 0.1, 1.0, -0.5};
+    est.reset(x0);
+    kf.reset(x0, kf_design.P);
+    for (size_t k = 0; k < 8; ++k) {
+        CAPTURE(k);
+        const ColVec<1> y{0.2 + (0.01 * static_cast<double>(k))};
+        est.update(y);
+        kf.update(y);
+        for (size_t i = 0; i < 4; ++i) {
+            CHECK(est.state()(i) == doctest::Approx(kf.state()(i)).epsilon(1e-6));
+        }
+        est.predict(ColVec{0.3});
+        kf.predict(ColVec{0.3});
+    }
 }
 
 TEST_CASE("mhe with an OutputDelay reads each reading at the window state it was taken at, as design::kalman's filter carries them") {
