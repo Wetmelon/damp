@@ -105,12 +105,11 @@ A `StateFeedback` (LQR, LQI, LQG, LQGI, poles, a `Gain`) or an `MPC` with one in
 
 ## The steady-state target
 
-`design::steady_state_target` is the designs' detail ([#272](https://github.com/Wetmelon/damp/issues/272)). Every law that holds y_ref through a target has it in its design's result, and `SteadyStateTarget` runs it, with `anchor` for a filter composed by hand.
+`design::steady_state_target` and `SteadyStateTarget` are internal details ([#272](https://github.com/Wetmelon/damp/issues/272)). Every law that holds `y_ref` through a target computes and runs it inside `design::state_feedback` and `design::mpc` (`res.target` holds the maps).
 
 | 0.4 | 0.5 |
 | --- | --- |
 | `design::steady_state_target(plant, kTs, opts...)` | `res.target` of `design::state_feedback(plant, kTs, spec, opts...)` or `design::mpc<NP, NC>(plant, kTs, cost, opts...)` with the same options |
-| `SteadyStateTarget target{design::steady_state_target(plant, kTs, opts...)}` | `SteadyStateTarget target{res.target}` |
 
 ## An IMU's noise density is one-sided
 
@@ -297,7 +296,7 @@ An `IntegralAction` tracks y_ref in feedforward too, through the model's steady 
 | `LQI<NX, NU, NI, T, NY>` and `LQGI<…>` spelled out | the same names; as a `StateFeedback<…>`, NZ is NI |
 | A `StateFeedbackResult` with integrators spelled out, NZ = 0 | NZ = NI: let it deduce |
 | More integrators than inputs: a failed design | does not compile |
-| `#include "damp/design/steady_state_target.hpp"` | `"damp/design/tracked_outputs.hpp"` for `TrackedOutputs`, `"damp/controllers/steady_state_target.hpp"` for `SteadyStateTarget` and its result |
+| `#include "damp/design/steady_state_target.hpp"` | `"damp/design/tracked_outputs.hpp"` for `TrackedOutputs` (`SteadyStateTarget` is now internal in `controllers/detail/`) |
 | An output listed out of range or twice (`TrackedOutputs`, a disturbance model, an `IntegralAction`, `Measures`), or an MPC's full list out of order: `DesignStatus::bad_weights` | `DesignStatus::bad_output_lists` |
 | `res.target.target_r`, `law.target.target_r` | `res.target.target_y_ref`, `law.target.target_y_ref` |
 | The outputs listed in the disturbance model, `InputDisturbance{.outputs = {0}, .walk = q}` | the same, or `TrackedOutputs{{0}}, InputDisturbance{.walk = q}` |

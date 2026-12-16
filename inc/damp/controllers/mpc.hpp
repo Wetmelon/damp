@@ -135,7 +135,7 @@
  * @see controllers/qp_solvers.hpp for the QP solver
  * @see design/invariant_set.hpp for the Gilbert–Tan terminal set
  * @see estimation/kalman.hpp for the estimator's design, estimation/fixed_gain_observer.hpp for the observer
- *      that runs it, and controllers/steady_state_target.hpp for the target
+ *      that runs it, and controllers/detail/steady_state_target.hpp for the target
  * @see García, Prett & Morari, "Model Predictive Control: Theory and Practice —
  *      A Survey," Automatica 25(3), 1989, https://doi.org/10.1016/0005-1098(89)90002-2
  * @see Maciejowski, "Predictive Control with Constraints," Prentice Hall, 2002
@@ -185,7 +185,6 @@
 #include "damp/controllers/mpc_types.hpp"            // IWYU pragma: export
 #include "damp/controllers/qp_solvers.hpp"           // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
-#include "damp/controllers/steady_state_target.hpp"  // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"           // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export

@@ -18,11 +18,11 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/state_feedback.hpp"
-#include "damp/controllers/steady_state_target.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
@@ -678,10 +678,10 @@ TEST_SUITE("Operating point designs") {
         constexpr auto kAbout = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kPoint);
         constexpr auto kPlain = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}});
         static_assert(kAbout.success);
-        const SteadyStateTarget about{kAbout};
-        const SteadyStateTarget plain{kPlain};
-        const auto              p = about.equilibrium(ColVec{1.2});
-        const auto              q = plain.equilibrium(ColVec{1.2 - 0.7});
+        const detail::SteadyStateTarget about{kAbout};
+        const detail::SteadyStateTarget plain{kPlain};
+        const auto                      p = about.equilibrium(ColVec{1.2});
+        const auto                      q = plain.equilibrium(ColVec{1.2 - 0.7});
         CHECK(within_ulps(p.x, q.x + kPoint.x, 8.0, 1.0));
         CHECK(within_ulps(p.u, q.u + kPoint.u, 8.0, 1.0));
     }
@@ -727,8 +727,8 @@ TEST_SUITE("Operating point designs") {
         const auto run = []<typename T>(T /*scalar*/) {
             FixedGainObserver                about{kKfAbout.as<T>()};
             FixedGainObserver                plain{kKfPlain.as<T>()};
-            const SteadyStateTarget          tg_about{kTgAbout.as<T>()};
-            const SteadyStateTarget          tg_plain{kTgPlain.as<T>()};
+            const detail::SteadyStateTarget  tg_about{kTgAbout.as<T>()};
+            const detail::SteadyStateTarget  tg_plain{kTgPlain.as<T>()};
             typename Law<kLqgDist, T>::Dense law{kLqgDist.as<T>()};
             const Point<T>                   p{};
             const auto                       K = kLqgDist.K.as<T>();
@@ -773,10 +773,10 @@ TEST_SUITE("Operating point designs") {
         CHECK(within_ulps(kLate.target.offset, kTarget.offset, 8.0, 1.0));
         CHECK(within_ulps(kLqg.target.offset, design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kPoint).offset, 8.0, 1.0));
 
-        const SteadyStateTarget about{kTarget};
-        const SteadyStateTarget plain{kPlain};
-        const auto              p = about.equilibrium(ColVec{1.2});
-        const auto              q = plain.equilibrium(ColVec{1.2 - 0.7});
+        const detail::SteadyStateTarget about{kTarget};
+        const detail::SteadyStateTarget plain{kPlain};
+        const auto                      p = about.equilibrium(ColVec{1.2});
+        const auto                      q = plain.equilibrium(ColVec{1.2 - 0.7});
         CHECK(within_ulps(p.x, q.x + ColVec{0.5, 0.0, 2.0, 2.0, 0.7}, 8.0, 1.0)); // x_op, then u_op in the input's delay states and y_op in the late reading's
         CHECK(within_ulps(p.u, q.u + kPoint.u, 8.0, 1.0));
         CHECK(p.x(2) == doctest::Approx(p.u(0)));
@@ -1241,14 +1241,14 @@ TEST_SUITE("Operating point designs") {
 
         // The same law composed by hand from the design's filter and target: anchor(estimator, r) takes r absolute,
         // and u = u_a − K·(the stored deviation) is the hand composition's on deviations, its u_a plus u_op.
-        FixedGainObserver       about{kLqgDistGeared.observer.as<float>()};
-        FixedGainObserver       plain{kLqgDistGearedHand.observer.as<float>()};
-        const SteadyStateTarget tg_about{kLqgDistGeared.target.as<float>()};
-        const SteadyStateTarget tg_plain{kLqgDistGearedHand.target.as<float>()};
-        const auto              K = kLqgDistGeared.K.as<float>();
-        float                   u_about = static_cast<float>(kFarGeared.u(0)); // the input applied before the first tick: the point's
-        float                   u_plain = 0.0f;
-        const auto              composed = [&K](const auto& target, float& u_prev, float reference) {
+        FixedGainObserver               about{kLqgDistGeared.observer.as<float>()};
+        FixedGainObserver               plain{kLqgDistGearedHand.observer.as<float>()};
+        const detail::SteadyStateTarget tg_about{kLqgDistGeared.target.as<float>()};
+        const detail::SteadyStateTarget tg_plain{kLqgDistGearedHand.target.as<float>()};
+        const auto                      K = kLqgDistGeared.K.as<float>();
+        float                           u_about = static_cast<float>(kFarGeared.u(0)); // the input applied before the first tick: the point's
+        float                           u_plain = 0.0f;
+        const auto                      composed = [&K](const auto& target, float& u_prev, float reference) {
             return [&K, &target, &u_prev, reference](auto& filter, float y, int) {
                 filter.predict(ColVec{u_prev});
                 filter.update(ColVec{y});
@@ -1326,9 +1326,9 @@ TEST_SUITE("Operating point designs") {
         CHECK(&plain.state() == &plain.at_command());
 
         // With a disturbance model state() is [x̂; d̂], the anchor and the point added: it does not move when the anchor does.
-        FixedGainObserver       anchored{kKfAbout.as<T>()};
-        const SteadyStateTarget target{kTgAbout.as<T>()};
-        const Point<T>          p{};
+        FixedGainObserver               anchored{kKfAbout.as<T>()};
+        const detail::SteadyStateTarget target{kTgAbout.as<T>()};
+        const Point<T>                  p{};
         static_assert(std::is_same_v<decltype(anchored.state()), ColVec<3, T>>);
         CHECK(within_ulps(anchored.state(), ColVec{p.x(0), p.x(1), T{0}}, T{8}, T{1})); // at the point before any reading
         for (int k = 0; k < 30; ++k) {
@@ -1473,7 +1473,7 @@ TEST_SUITE("Operating point designs") {
         static_assert(sizeof(Law<kLqrDelay, float>) == sizeof(Law<kLqrDelayHand, float>));
         static_assert(sizeof(Law<kLqgHand, float>::Dense) < sizeof(Law<kLqg, float>::Dense)); // ::Dense holds the point as members only where the design took one
         static_assert(sizeof(Law<kLqgDistHand, float>::Dense) < sizeof(Law<kLqgDist, float>::Dense));
-        static_assert(sizeof(decltype(SteadyStateTarget{kTgPlain})) < sizeof(decltype(SteadyStateTarget{kTgAbout})));
+        static_assert(sizeof(decltype(detail::SteadyStateTarget{kTgPlain})) < sizeof(decltype(detail::SteadyStateTarget{kTgAbout})));
         static_assert(sizeof(decltype(FixedGainObserver{kKfPlain})) < sizeof(decltype(FixedGainObserver{kKfAbout})));
         static_assert(sizeof(decltype(KalmanFilter{kKf})) < sizeof(decltype(KalmanFilter{kKfP})));
         static_assert(sizeof(Law<kKfP, float>::Recursive) == sizeof(Law<kKf, float>::Recursive));
@@ -1481,8 +1481,8 @@ TEST_SUITE("Operating point designs") {
         static_assert(sizeof(Law<kKfLate, float>::Tunable) < sizeof(decltype(FixedGainObserver{kKfLate.as<float>()})));                                       // ::Tunable holds the point's columns, the plant it is of a constant
         static_assert(sizeof(Law<kLqrSpeedHand, float>::Dense) < sizeof(Law<kLqrSpeed, float>::Dense));                                                       // the demand box less the point: held only about one
         static_assert(std::is_same_v<decltype(FixedGainObserver{kKf}), FixedGainObserver<2, 1, 1, double, 0, detail::HeldObserver<2, 1, 1, double, false>>>); // no point: the type it was
-        static_assert(std::is_same_v<decltype(kTgPlain), const design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqgDistHand.target)>, design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(kTgPlain), const detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqgDistHand.target)>, detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         CHECK(kLqgDistHand.target.success);
     }
 }

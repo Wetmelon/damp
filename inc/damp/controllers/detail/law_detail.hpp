@@ -94,7 +94,6 @@ enum class OffSlot : uint8_t {
     law_point_z,           ///< StateFeedbackCore's feedforward reference at the point (no integrators beside a target)
     law_point_r,           ///< StateFeedbackCore's y_ref at the point (a reference with no offset there)
     law_point_map,         ///< StateFeedbackCore's map of y for y_ref at the point (none to move: a `constexpr` design's Law)
-    target_valid,          ///< A steady-state target's validity (a law's target: the law's own)
     target_offset,         ///< A steady-state target's [x_t; u_t] at the operating point (a target about no point)
     target_reference,      ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no disturbance to anchor a filter under)
     inverse_offset,        ///< A model inverse's offset about an operating point (an inverse about no point): StateFeedforward's u*, OutputInverse's x*

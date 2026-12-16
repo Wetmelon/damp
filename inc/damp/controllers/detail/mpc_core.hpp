@@ -16,12 +16,12 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/controllers/qp_solvers.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
-#include "damp/controllers/steady_state_target.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/estimate.hpp"
@@ -210,7 +210,7 @@ public:
     static_assert(!estimated || Traits::point == OP, "The filter runs about the operating point exactly when the MPC does: let it deduce, MPC law{res}, or name Law<kRes, T>.");
 
     using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU, NUC>;      ///< The QP: its disturbance channels [d̂; d]
-    using TargetResult = design::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, OP>;                      ///< The target per unit [d̂; d] and y_ref, its offset about a point
+    using TargetResult = detail::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, OP>;                      ///< The target per unit [d̂; d] and y_ref, its offset about a point
     static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                        ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
     using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::OffSlot::disturbance_lim>; ///< d̂'s box, where held
     using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                               ///< What limits() returns and set_limits() takes
@@ -731,7 +731,7 @@ public:
 
 private:
     using TargetR = detail::maybe<(NREF > 0), Matrix<NXE + NU, NREF, T>, detail::OffSlot::mpc_target_r>;
-    using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR, false, ColVec<NXE + NU, T>, true>, detail::OffSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset
+    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR, false, ColVec<NXE + NU, T>>, detail::OffSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset
 
     /** @brief y_ref at the operating point: the outputs it holds as a map of y, and that map of y_op, which a reference comes to the QP less. */
     struct HeldReference {
@@ -894,7 +894,7 @@ private:
      *
      * @return The target about the point, x_ref and u_ref added: what the QP is posed about
      */
-    [[nodiscard]] constexpr TargetPoint<NXE, NU, T> anchor_about_point(const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
+    [[nodiscard]] constexpr detail::SteadyTargetPoint<NXE, NU, T> anchor_about_point(const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
         requires(NDE > 0 && OP)
     {
         if constexpr (ND > 0) {
@@ -1066,7 +1066,7 @@ private:
      * The absolute target, target_y_ref·y_ref + offset, is never formed: it would round the move at x_op's
      * resolution before the law's state is taken off it.
      */
-    [[nodiscard]] constexpr TargetPoint<NXE, NU, T> steady(const ColVec<NREF, T>& r0, const ColVec<ND, T>& d) const {
+    [[nodiscard]] constexpr detail::SteadyTargetPoint<NXE, NU, T> steady(const ColVec<NREF, T>& r0, const ColVec<ND, T>& d) const {
         if constexpr (kTarget && OP) {
             return target_.shift(r0, d);
         } else if constexpr (kTarget) {
@@ -1074,7 +1074,7 @@ private:
         } else {
             static_cast<void>(r0);
             static_cast<void>(d);
-            return TargetPoint<NXE, NU, T>{};
+            return detail::SteadyTargetPoint<NXE, NU, T>{};
         }
     }
 

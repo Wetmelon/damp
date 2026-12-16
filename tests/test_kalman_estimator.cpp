@@ -24,10 +24,10 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
-#include "damp/controllers/steady_state_target.hpp"
 #include "damp/design/detail/config.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
@@ -516,7 +516,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
             kPlantD, design::KalmanNoise{.Q = kQp, .R = kRn}, design::InputDisturbance{.walk = kQd}
         );
         REQUIRE(res.success);
-        const SteadyStateTarget target{design::detail::steady_state_target(kPlantD, design::InputDisturbance{})};
+        const detail::SteadyStateTarget target{design::detail::steady_state_target(kPlantD, design::InputDisturbance{})};
 
         FixedGainObserver<3, 1, 1, double, 1> dev{res};
         FixedGainObserver<3, 1, 1, double>    absf{res}; // the design on [x; d] as an absolute observer
@@ -559,9 +559,9 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
         const design::CustomDisturbance load{.Bd = padded<1>(kPlantD.B), .walk = kQd};                     // the load on the plant, undelayed
         const auto                      old = design::state_feedback(whole, design::LQRCost{.Q = kQ3, .R = kR}, nn, load);
         REQUIRE(old.success);
-        LQG               law{old};
-        FixedGainObserver est{design::kalman(whole, nn, load)};
-        SteadyStateTarget target{old.target}; // the target the law holds: its design's res.target
+        LQG                       law{old};
+        FixedGainObserver         est{design::kalman(whole, nn, load)};
+        detail::SteadyStateTarget target{old.target}; // the target the law holds: its design's res.target
         static_assert(decltype(est)::NXE == 3);
         const Matrix<1, 3> K = old.K; // on the law's model [x; v(k−1)]
 
@@ -597,13 +597,13 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
     }
 
     TEST_CASE("the target from r alone, and with a disturbance about a reference point") {
-        const SteadyStateTarget target{design::detail::steady_state_target(kPlantD, design::TrackedOutputs{})};
-        const auto              p = target.equilibrium(ColVec{0.3});
+        const detail::SteadyStateTarget target{design::detail::steady_state_target(kPlantD, design::TrackedOutputs{})};
+        const auto                      p = target.equilibrium(ColVec{0.3});
         CHECK(std::abs((kPlantD.C * p.x)(0, 0) - 0.3) < 1e-12);
         CHECK((kPlantD.A * p.x + kPlantD.B * p.u - p.x).norm() < 1e-12); // a steady state
 
-        const SteadyStateTarget with_d{design::detail::steady_state_target(kPlantD, design::InputDisturbance{})};
-        const auto              q = with_d.equilibrium(ColVec{0.3}, ColVec{0.1});
+        const detail::SteadyStateTarget with_d{design::detail::steady_state_target(kPlantD, design::InputDisturbance{})};
+        const auto                      q = with_d.equilibrium(ColVec{0.3}, ColVec{0.1});
         CHECK((kPlantD.A * q.x + kPlantD.B * (q.u + ColVec{0.1}) - q.x).norm() < 1e-12); // the input cancels the load
         CHECK(std::abs((kPlantD.C * q.x)(0, 0) - 0.3) < 1e-12);
     }
@@ -644,11 +644,11 @@ template<size_t NXK, size_t NU, size_t NY, size_t NW, size_t NV, size_t ND, size
 struct TextbookLaw {
     static constexpr size_t NX = NXK - ND;
 
-    FixedGainObserver<NXK, NU, NY, double>    kf;
-    SteadyStateTarget<NX, NU, ND, NZ, double> target;
-    Matrix<NU, NX>                            K;
+    FixedGainObserver<NXK, NU, NY, double>            kf;
+    detail::SteadyStateTarget<NX, NU, ND, NZ, double> target;
+    Matrix<NU, NX>                                    K;
 
-    TextbookLaw(const design::KalmanResult<NXK, NU, NY, double, NW, NV, ND>& kalman, const design::SteadyStateTargetResult<NX, NU, ND, NZ, double>& tg, const Matrix<NU, NX>& K_)
+    TextbookLaw(const design::KalmanResult<NXK, NU, NY, double, NW, NV, ND>& kalman, const detail::SteadyStateTargetResult<NX, NU, ND, NZ, double>& tg, const Matrix<NU, NX>& K_)
         : kf(kalman), target(tg), K(K_) {}
 
     /// One tick: the filter on the input the plant held over the last period (and holds now), then the target and the gain.

@@ -496,7 +496,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
 
     TEST_CASE("An MPC design without a point pays nothing for it: no storage, and the type it was") {
         static_assert(!decltype(kMpcHand)::kPoint);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kMpcHand.target)>, design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kMpcHand.target)>, detail::SteadyStateTargetResult<2, 1, 0, 1, double>>);
         static_assert(sizeof(Law<kMpcHand, float>) < sizeof(Law<kMpc, float>)); // the MPC holds its point as members, as its QP
         static_assert(sizeof(Law<kOffsetFreeHand, float>::Dense) < sizeof(Law<kOffsetFree, float>::Dense));
         CHECK(kMpcHand.success);

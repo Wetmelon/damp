@@ -20,9 +20,9 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
-#include "damp/controllers/steady_state_target.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/math.hpp"
@@ -388,7 +388,7 @@ struct StateFeedbackCore {
     using TargetOwn = Store::TargetOwn;                                                                                                  ///< A folded target's entries that are y_ref or d itself (TargetFold)
     using TargetGain = Store::TargetGain;                                                                                                ///< The rest of it, as a gain on [d; y_ref]
     using TargetOuter = Store::TargetOuter;                                                                                              ///< What of that gain a demand limit's outer terms ask
-    using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZT, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore, true>, detail::OffSlot::target>;
+    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, ND + NMD, NZT, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore>, detail::OffSlot::target>;
     /** @brief Conditional integration clips per input, through (∂u/∂ξ)⁺ and N (several inputs or integrators); with one of each, in ξ, and N is none. */
     static constexpr bool kClipPerInput = (NI > 0) && !(NU == 1 && NI == 1);
     using Integral = detail::maybe<

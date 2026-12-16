@@ -81,7 +81,6 @@
 #include "damp/design/pole_placement.hpp"  // IWYU pragma: export
 #include "damp/design/poles.hpp"           // IWYU pragma: export
 #include "damp/design/qp.hpp"              // IWYU pragma: export
-#include "damp/design/qp_types.hpp"        // IWYU pragma: export
 #include "damp/design/riccati.hpp"         // IWYU pragma: export
 #include "damp/design/stability.hpp"       // IWYU pragma: export
 #include "damp/design/state_limits.hpp"    // IWYU pragma: export
@@ -102,13 +101,11 @@
 #include "damp/controllers/mpc.hpp"                    // IWYU pragma: export
 #include "damp/controllers/pid.hpp"                    // IWYU pragma: export
 #include "damp/controllers/pr.hpp"                     // IWYU pragma: export
-#include "damp/controllers/qp_solvers.hpp"             // IWYU pragma: export
 #include "damp/controllers/repetitive.hpp"             // IWYU pragma: export
 #include "damp/controllers/smc.hpp"                    // IWYU pragma: export
 #include "damp/controllers/smith_predictor.hpp"        // IWYU pragma: export
 #include "damp/controllers/state_feedback.hpp"         // IWYU pragma: export
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
-#include "damp/controllers/steady_state_target.hpp"    // IWYU pragma: export
 #include "damp/controllers/stsmc.hpp"                  // IWYU pragma: export
 #include "damp/design/tracked_outputs.hpp"             // IWYU pragma: export
 

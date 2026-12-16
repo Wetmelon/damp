@@ -139,7 +139,7 @@ runtime-includes)
     # The runtime headers, and the design-time headers none of them may reach (#443, #444).
     # The LQ and MPC cores may reach svd.hpp: an LQ law's set_gains(K) runs integrator_maps, which
     # takes an SVD at run time, and it is in the types header both cores include.
-    runtime='damp/controllers/law.hpp damp/controllers/steady_state_target.hpp damp/estimation/fixed_gain_observer.hpp damp/estimation/ekf.hpp damp/estimation/ukf.hpp damp/filters/biquad.hpp damp/filters/first_order_section.hpp damp/filters/lowpass.hpp damp/filters/fir.hpp damp/controllers/detail/state_feedback_core.hpp damp/controllers/qp_solvers.hpp damp/controllers/detail/mpc_core.hpp'
+    runtime='damp/controllers/law.hpp damp/controllers/detail/steady_state_target.hpp damp/estimation/fixed_gain_observer.hpp damp/estimation/ekf.hpp damp/estimation/ukf.hpp damp/filters/biquad.hpp damp/filters/first_order_section.hpp damp/filters/lowpass.hpp damp/filters/fir.hpp damp/controllers/detail/state_feedback_core.hpp damp/controllers/qp_solvers.hpp damp/controllers/detail/mpc_core.hpp'
     design_only='damp/matrix/eigen.hpp damp/matrix/functions.hpp damp/matrix/generalized_eigen.hpp damp/systems/discretization.hpp damp/design/qp.hpp'
 
     failed=0

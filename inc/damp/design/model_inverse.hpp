@@ -42,8 +42,7 @@
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
-#include "damp/controllers/law.hpp"                 // IWYU pragma: export
-#include "damp/controllers/steady_state_target.hpp" // IWYU pragma: export
+#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
@@ -1423,6 +1422,13 @@ private:
 /** @brief Deduce the feedforward from its design, keeping the result's scalar and its point: StateFeedforward ff{res.as<float>()}. */
 template<size_t NX, size_t NU, typename T, auto OP>
 StateFeedforward(const design::StateFeedforwardResult<NX, NU, T, OP>&) -> StateFeedforward<NX, NU, T, detail::HeldFeedforward<NX, NU, T, OP>>;
+
+/** @brief A state and the input at it: a point of a reference trajectory returned by OutputInverse::step(). */
+template<size_t NX, size_t NU, typename T>
+struct TargetPoint {
+    ColVec<NX, T> x{}; ///< x*
+    ColVec<NU, T> u{}; ///< u*
+};
 
 /**
  * @brief The stable inverse at run time: the reference point (x*, u*) from the output reference

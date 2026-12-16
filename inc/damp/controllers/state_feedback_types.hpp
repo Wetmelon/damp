@@ -19,9 +19,9 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/law.hpp"
-#include "damp/controllers/steady_state_target.hpp" // IWYU pragma: export
-#include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/config.hpp"
 #include "damp/design/lqr_cost.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
@@ -566,7 +566,7 @@ struct [[nodiscard]] StateFeedbackResult {
     static constexpr size_t ND = Filter::ND;                      ///< Disturbance states of the filter
     static constexpr size_t NXF = kEstimated ? Filter::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings
     using Integral = detail::maybe<(NI > 0), IntegralDesign<NI, NXL, NU, NY, T>, detail::OffSlot::design_integral>;
-    using Target = detail::maybe<kTarget, SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T, (NYP > 0)>, detail::OffSlot::design_target>;
+    using Target = detail::maybe<kTarget, detail::SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T, (NYP > 0)>, detail::OffSlot::design_target>;
     using TrackingTime = detail::maybe<(NI > 0), T, detail::OffSlot::design_tracking_time>;
     using FadeTime = detail::maybe<HO, T, detail::OffSlot::design_fade_time>;
     static constexpr size_t kStates = NX;                                ///< Plant states

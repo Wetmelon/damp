@@ -8,7 +8,7 @@
 
 /**
  * @file target_design.hpp
- * @brief The designs' solve for the steady-state target a law tracks through, SteadyStateTargetResult (controllers/steady_state_target.hpp)
+ * @brief The designs' solve for the steady-state target a law tracks through, SteadyStateTargetResult (controllers/detail/steady_state_target.hpp)
  *
  * The target holds the controlled outputs @f$ z = C_z x + D_z u + C_{d,z} \hat d @f$ (rows of
  * the measured outputs) at y_ref under the estimated disturbance:
@@ -32,7 +32,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/steady_state_target.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
