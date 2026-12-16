@@ -27,8 +27,8 @@
  * MATLAB® spellings (`c2d`, `lqr`, `pidtune`, `bode`) are `matlab::` on `workbench.hpp`;
  * the name map is `docs/guide.md`.
  *
- * Vertical domain packs (motor / power / motion) are not in this public tree;
- * they may ship later as opt-in modules.
+ * The domain packs are opt-in headers outside `control.hpp`, each in a folder and a namespace of
+ * its name: `damp/motor/`, `damp/trajectory/`, `damp/kinematics/`, `damp/power/`, `damp/thermal/`.
  *
  * @section main_did Design Is Deploy
  *
@@ -194,7 +194,7 @@
 
 /**
  * @dir kinematics
- * @brief Pose types used by estimation and geometry.
+ * @brief Poses, serial and parallel manipulators, machine maps and the arm-pose filter (opt-in).
  */
 
 /**
@@ -213,16 +213,26 @@
  */
 
 /**
+ * @dir power
+ * @brief Converter and inverter duty maps, averaged models, modulation and FET losses: opt-in, outside control.hpp.
+ */
+
+/**
  * @dir systems
  * @brief LTI systems: `StateSpace`, transfer functions, ZPK, discretization.
  */
 
 /**
+ * @dir thermal
+ * @brief RC thermal networks, a junction-temperature estimator and derating: opt-in, outside control.hpp.
+ */
+
+/**
  * @dir toolbox
- * @brief Embedded helpers: bounds, scaling, encoder, timing, IEC 61131, thermal.
+ * @brief Embedded helpers: bounds, scaling, encoder, timing, IEC 61131.
  */
 
 /**
  * @dir trajectory
- * @brief Shared trajectory value types used by examples and higher layers.
+ * @brief Motion profiles and their runtime clock: opt-in, outside control.hpp.
  */

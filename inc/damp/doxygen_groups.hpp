@@ -57,8 +57,10 @@
  * @defgroup trajectory Trajectory generators
  * @brief Motion profiles and path generators for multi-axis motion.
  *
- * This tree has the shared value types (trajectory_types.hpp). The generators
- * themselves (trapezoidal and S-curve profiles, polynomials, splines, electronic
- * cam, TOPP, input shapers, online OTG) are in the motion pack, not yet public.
+ * Opt-in headers under damp/trajectory/, outside control.hpp. A planned profile
+ * (trapezoidal, S-curve, polynomial, spline) is a constexpr design:: value that
+ * Trajectory plays on a clock, one axis or a TrajectoryBank of them, and so is a move of every
+ * joint along a task-space path (design::cartesian_move, design::topp). A JerkLimitedAxis follows a
+ * moving target, a CamFollower a leader, and an InputShaper spares a flexible mode.
  * Pair with toolbox actuator bridges for drive-native units.
  */

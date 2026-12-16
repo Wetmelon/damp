@@ -4,6 +4,7 @@ How Damp's public API is shaped: the design calls, the ticks, the limits, the er
 
 - [Architecture](#architecture)
   - [Design to deploy](#design-to-deploy)
+  - [Core and domain packs](#core-and-domain-packs)
   - [Vocabulary](#vocabulary)
   - [Design calls](#design-calls)
     - [Positional arguments](#positional-arguments)
@@ -46,6 +47,23 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 - `damp::design::` holds the heavy synthesis, run at compile time or at start-up, never at the PWM rate.
 - A result carries `.as<U>()`, `success`, a `DesignStatus` and an `explicit operator bool()`.
 - Plant builders and the host simulation are not this ladder.
+
+## Core and domain packs
+
+A header's folder says whether a user has to ask for it.
+
+- **The core** is every folder `control.hpp` draws on: `controllers/`, `design/`, `estimation/`, `filters/`, `systems/`, `toolbox/`, `math/`, `matrix/` and `encoder/`. `control.hpp` exports each public header in them (but the math backends, of which a profile picks one), and their names are in `damp::` and `damp::design::`.
+- **A domain pack** is a folder for one field: `motor/`, `trajectory/`, `kinematics/`, `power/` and `thermal/`. Nothing in it is in `control.hpp`, and a firmware that does not include it pays no compile time for it.
+- **The host side** (`analysis/`, `simulation/`, `matlab.hpp`) comes with `workbench.hpp`.
+
+Every pack has the same layout:
+
+- The folder, the include path and the namespace have one name: `damp/trajectory/scurve.hpp`, `damp::trajectory`. The runtimes, the vocabulary and the plant models are there, and the helpers in its `detail`.
+- The design calls, their results, options and specs are in `damp::design::`, as the core's are. A pack's design takes the same slots and the same options, and its result deploys the same way.
+- A pack calls down into the core, and its `detail`, never the other way. It is a layer in `tools/detail_namespace_check.py`.
+- A generic model or method is core, even when a pack asked for it first: the friction models are in `systems/`, and `design::fit_friction` is in `estimation/`. An estimator for one field, such as the arm-pose filter, is in its pack.
+- A type that the core also uses stays in `damp::`, even when its header is in a pack's folder: `Pose` and `TrajectoryState`.
+- A `damp/<name>_pack.hpp` includes the folders that are used together. `motion_pack.hpp` is `trajectory/` and `kinematics/`.
 
 ## Vocabulary
 

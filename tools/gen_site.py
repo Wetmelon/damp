@@ -66,6 +66,8 @@ FAMILIES = {
     "lead_lag_direct": "lead_lag",
     "esc_mppt": "esc",
     "repetitive_binomial": "repetitive",
+    "inductor_current_pi": "pid",
+    "current_loop_pi": "pid",
 }
 PAGED = sorted(DESIGNS + list(FAMILIES))
 
@@ -100,10 +102,11 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("State feedback and MPC", ["state_feedback", "mpc", "state_feedforward", "output_inverse"]),
         ("Cascaded loops", ["close_loop"]),
         ("State estimation", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob"]),
-        ("Single-loop control", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt"]),
+        ("Single-loop control", ["pid", "current_loop_pi", "inductor_current_pi", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt"]),
         ("Identification and tuning", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test"]),
         ("Linearization and trim", ["linearize", "trim"]),
         ("Signals and sensors", ["pll", "sogi_fll", "exact_differentiator", "encoder_tracker", "complementary"]),
+        ("Robotics", ["serial_arm_pose"]),
     ],
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "FrequencyLimits"]),
@@ -119,6 +122,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Encoders", ["InterpolatePosition"]),
         ("PLL inputs", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("Complementary filters", ["OrientationEstimate", "ScalarEstimate"]),
+        ("Robot arms", ["LinkAttitude", "ImuMounts"]),
     ],
     "spec": [
         ("LQ and MPC specs", ["LQRCost", "Poles", "JordanPoles", "Gain", "MPCCost"]),
@@ -127,6 +131,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Estimator specs", ["ESOGains", "DOBSpec", "ClassicalDOBSpec"]),
         ("Identification specs", ["RLSGains", "FirstOrderPlantEstimatorConfig", "ParameterDriftMonitorSpec", "RelayTestSpec"]),
         ("Signal and sensor specs", ["PLLSpec", "SOGIFLLSpec", "ExactDifferentiatorSpec", "EncoderTrackerSpec", "ComplementarySpec"]),
+        ("Robot arm specs", ["DhChain", "ArmPoseNoise"]),
     ],
 }
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
@@ -143,6 +148,7 @@ CATEGORY_NOTES = {
     "Identification and tuning": "Online least squares, a first-order plant's gain and time constant, a drift monitor on a model's residual, and the relay test.",
     "Linearization and trim": "A nonlinear model's Jacobians at a point, and the point where it rests.",
     "Signals and sensors": "Phase- and frequency-locked loops, an exact differentiator, an encoder's position and velocity, and complementary filters.",
+    "Robotics": "A robot arm's joints from an inertial sensor on each link.",
     "Limits": "Bounds on the actuators and their rates, outputs, states, disturbances, an operating point and parameters, and a demand limit.",
     "Reference and handover": "How a law holds its reference (integral action, tracked outputs, setpoint weights), and its handover after track(): a bumpless transfer.",
     "Disturbances": "The disturbance a law's filter estimates, or one it is given measured.",
@@ -156,10 +162,12 @@ CATEGORY_NOTES = {
     "Encoders": "The encoder tracker's position interpolation.",
     "PLL inputs": "What a PLL locks to: three balanced phases, a single phase, or the positive sequence of an unbalanced set.",
     "Complementary filters": "One measurement blended with its rate, in place of an orientation.",
+    "Robot arms": "An attitude filter on one link of an arm, and how the sensors sit on their links.",
     "LQ and MPC specs": "The LQ cost, poles, a gain given, and the MPC's cost.",
     "PID rules, gains and models": "The PID tuning rules, the gains in parallel and standard form, and the models a rule tunes on.",
     "Single-loop specs": "The PR, lead-lag, sliding-mode, ADRC, repetitive and extremum-seeking laws' specs and gains.",
     "Estimator specs": "The ESO's gains and the disturbance observers' bandwidths and Q filters.",
+    "Robot arm specs": "An arm's links and joints, and the noise of the filter that estimates them.",
     "Identification specs": "The RLS gains, the first-order estimator's and the drift monitor's settings, and the relay test.",
     "Signal and sensor specs": "The settings of the phase- and frequency-locked loops, the exact differentiator, the encoder tracker and the complementary filters.",
 }
@@ -1325,6 +1333,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first fou
     ("Examples", "examples/README.md", "examples.html"),
     ("Migrating to 0.6", "docs/migrating_0.6.md", "migrating-0.6.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
+    ("Migrating to 0.7", "docs/migrating_0.7.md", "migrating-0.7.html"),
     ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),
     ("Migrating to 0.4", "docs/migrating_0.4.md", "migrating-0.4.html"),
     ("Known limitations", "docs/known_limitations.md", "known-limitations.html"),

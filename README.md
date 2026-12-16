@@ -61,8 +61,9 @@ inc/damp/
   control.hpp       # the embeddable core, exports every public header
   workbench.hpp     # host: analysis, simulation, matlab::
   math/  matrix/  systems/  design/  controllers/  estimation/
-  filters/  encoder/  toolbox/  trajectory/  simulation/  analysis/
-  motor/  kinematics/   # opt-in, not in control.hpp
+  filters/  encoder/  toolbox/  simulation/  analysis/
+  motion_pack.hpp   # opt-in: trajectory/ and kinematics/
+  motor/  power/  thermal/  trajectory/  kinematics/   # opt-in, not in control.hpp
 tests/         # doctest: the contract, oracle (SciPy golden data), NaN guards, float and double
 checks/        # contract checks built by make: pay-for-use, nostd, two-file law, codegen budget
 examples/      # design-is-deploy demos: deploy header, sketch, host SIL, derivation

@@ -16,6 +16,7 @@ Task table and MATLAB® / firmware name map: [docs/guide.md](../docs/guide.md).
 | ------ | ------ | ---------------- |
 | LQI with `ActuatorLimits` | `control/` | [`control/lqi/`](control/lqi/) |
 | Classical pendulum / PID / LQR | `control/` | [`control/cart_pole/`](control/cart_pole/) |
+| Vehicle driven by its sticks | `motion/` | [`motion/vehicle_teleop/`](motion/vehicle_teleop/) |
 | IMU / INS / ESKF | `estimation/` | [`estimation/eskf/`](estimation/eskf/) |
 
 Also useful: [`control/pid/`](control/pid/), [`control/pendulum/`](control/pendulum/) (an LQR redesigned at start-up),
@@ -23,7 +24,7 @@ Also useful: [`control/pid/`](control/pid/), [`control/pendulum/`](control/pendu
 [`estimation/ins_navigator/`](estimation/ins_navigator/).
 
 [`motor/foc/`](motor/foc/) is a PMSM's current loop on `damp/motor/` (outside `control.hpp`); power
-and full motion pack demos are not in this public tree.
+demos are not in this public tree.
 
 ## Design-is-deploy layout
 
@@ -80,6 +81,7 @@ Reference layout: `control/cart_pole/`.
 | ------ | ------- |
 | `control/` | Classic control example folders (`cart_pole/`, `pid/`, …) |
 | `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/` |
+| `motion/` | `vehicle_teleop/` |
 | `motor/` | `foc/` |
 | *(root)* | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) + small utilities |
 

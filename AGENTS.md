@@ -12,9 +12,12 @@ Header-only C++20 control library (`damp`): stack-only fixed sizes, no core heap
 (variants as `constexpr` / template params), closed in SIL with the same runtime
 objects.
 
-The public tree is the design-is-deploy **core**. Motor FOC is opt-in under
-`damp/motor/` (not in `control.hpp`); there are no power or motion packs in this
-tree.
+The public tree is the design-is-deploy **core**. The packs are opt-in headers
+outside `control.hpp`, each in a folder and a namespace of its name: `damp/motor/`,
+`damp/trajectory/`, `damp/kinematics/`, `damp/power/` and `damp/thermal/`.
+`damp/motion_pack.hpp` includes the trajectories and the kinematics together.
+Every other public header of the core is exported by `control.hpp`. The layout:
+[docs/architecture.md](docs/architecture.md#core-and-domain-packs).
 
 ## Where to look
 

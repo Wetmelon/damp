@@ -108,6 +108,8 @@ enum class OffSlot : uint8_t {
     biquad_output,         ///< Biquad's y[n−2] (a `constexpr` design's Law whose a₂ is 0)
     sogi_washout,          ///< QuadratureGenerator's washout state (a generator that keeps the DC offset)
     mahony_integral,       ///< MahonyFilter's integral of the error (a design with Ki = 0)
+    arm_attitude,          ///< SerialArmPoseResult's and SerialArmPoseFilter's attitude filter (a design without a LinkAttitude)
+    arm_mounts,            ///< SerialArmPoseResult's and SerialArmPoseFilter's IMU mounts (a design without ImuMounts)
     demand_box,            ///< StateFeedbackCore's demand limit less the operating point (no point, or a constant of the type on a `constexpr` design's Law)
 };
 

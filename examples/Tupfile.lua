@@ -40,6 +40,7 @@ local product_dirs = {
     'estimation/ins_navigator',
     'estimation/encoder_velocity',
     'estimation/fo_plant_inertia',
+    'motion/vehicle_teleop',
     'motor/foc',
 }
 for _, dir in ipairs(product_dirs) do

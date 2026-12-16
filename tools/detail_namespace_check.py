@@ -57,6 +57,10 @@ LAYERS = {
     "damp::stability": 1,  # the analyses the designs and the Riccati solvers certify with
     "damp": 2,  # the systems, the runtimes and their shared damp::detail
     "damp::design": 2,  # the designs, beside the runtimes
+    "damp::kinematics": 3,  # the robot kinematics, over the runtimes and the designs
+    "damp::trajectory": 3,  # the trajectory pack, over the runtimes and the designs
+    "damp::power": 3,  # the power pack, over the runtimes and the designs
+    "damp::thermal": 3,  # the thermal pack, beside it
     "damp::analysis": 3,  # host analysis over both
     "damp::sim": 3,  # host simulation
     "damp::plot": 4,  # host plots, over the analysis and the simulation they draw
