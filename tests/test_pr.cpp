@@ -978,7 +978,7 @@ TEST_SUITE("PR Law") {
         //! Its state carries over to a ::Dense, which retunes.
         Law<kGrid, float>::Dense copied{law};
         CHECK(copied.valid());
-        CHECK(copied.resonant() == law.resonant());
+        CHECK(copied.resonant() == doctest::Approx(law.resonant()).epsilon(1e-6));      // two inlined sums of the three resonators may associate differently under -ffast-math
         CHECK(copied.limits().actuator.upper(0) == damp::numeric_limits<float>::max()); // unbounded, as its Law
         for (int k = 0; k < 50; ++k) {
             const float e = static_cast<float>(std::sin(0.1 * k));

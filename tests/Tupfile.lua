@@ -21,8 +21,9 @@ INCLUDES += '-isystem../libs/json/single_include'
 -- fail on the next build. Drop the flag here to spot-check strict-IEEE runtime
 -- behavior, or lower -O for precision investigations.
 --
--- CXXFLAGS tune for the host (-mtune=native) rather than target it: see Tuprules.lua.
-TEST_CXXFLAGS = CXXFLAGS..' -ffast-math'
+-- CXXFLAGS_TEST builds the main suite at -O1 -ffast-math (#166); test_v3 below stays at -O3.
+TEST_CXXFLAGS = CXXFLAGS_TEST..' -ffast-math'
+V3_CXXFLAGS = CXXFLAGS..' -ffast-math'
 TEST_LDFLAGS = LDFLAGS
 
 -- clang's constexpr budget: CLANG_TEST_CXXFLAGS in Tuprules.lua, for every file but the
@@ -88,13 +89,14 @@ if tup.getconfig('TUP_ARCH') == 'x86_64' then
     end
     local v3_sources = {
         'test_delayed_law.cpp', 'test_fixed_gain_observer.cpp', 'test_lqgi.cpp', 'test_lqg_offset_free.cpp', 'test_operating_point_design.cpp', 'test_operating_point_qp.cpp',
+        'test_operating_point_mhe.cpp', 'test_operating_point_inverse.cpp',
         'test_kalman.cpp', 'test_sqrt_kalman.cpp', 'test_kalman_estimator.cpp', 'test_ekf.cpp', 'test_ukf.cpp',
-        'test_eso.cpp', 'test_adrc.cpp', 'test_mhe.cpp', 'test_eskf.cpp', 'test_sensor_fusion.cpp', 'test_ins_eskf.cpp',
+        'test_eso.cpp', 'test_adrc.cpp', 'test_mhe.cpp', 'test_mhe_arrival.cpp', 'test_eskf.cpp', 'test_sensor_fusion.cpp', 'test_ins_eskf.cpp',
         'test_pll.cpp', 'test_sogi.cpp', 'test_encoder.cpp', 'test_differentiator.cpp', 'test_rls.cpp', 'test_parameter_estimation.cpp',
     }
-    local v3_objs = tup.foreach_rule(v3_sources, CXX..' -c %f '..TEST_CXXFLAGS..' '..v3_flags..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/v3/%B.o')
+    local v3_objs = tup.foreach_rule(v3_sources, CXX..' -c %f '..V3_CXXFLAGS..' '..v3_flags..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/v3/%B.o')
     v3_objs += 'build/objs/test_runner.o'
-    tup.rule(v3_objs, CXX..' '..TEST_CXXFLAGS..' '..TEST_LDFLAGS..' -static %f -o %o', 'build/test_v3.exe')
+    tup.rule(v3_objs, CXX..' '..V3_CXXFLAGS..' '..TEST_LDFLAGS..' -static %f -o %o', 'build/test_v3.exe')
 end
 
 -- Run test executable

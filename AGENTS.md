@@ -123,7 +123,7 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 
 ### Operating points
 
-A runtime about a point works in deviations inside, and the user sees none of them. [docs/architecture.md](docs/architecture.md#operating-point) gives the frames and the reasons; `tests/test_operating_point_design.cpp` (the LQ laws and the filters) and `tests/test_operating_point_qp.cpp` (the MPC, the MHE and the model inverses) check each rule against the hand-offset design, the same design without the point ticked on the deviations.
+A runtime about a point works in deviations inside, and the user sees none of them. [docs/architecture.md](docs/architecture.md#operating-point) gives the frames and the reasons; `tests/test_operating_point_design.cpp` (the LQ laws and the filters), `tests/test_operating_point_qp.cpp` (MPC), `tests/test_operating_point_mhe.cpp` (MHE) and `tests/test_operating_point_inverse.cpp` (model inverses and linearizations) check each rule against the hand-offset design, the same design without the point ticked on the deviations.
 
 - A law or an estimator about a point is absolute at every boundary:
   - in: readings, inputs, references, a planned trajectory, `reset(x0)` and `set_state(x)`;

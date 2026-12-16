@@ -412,7 +412,7 @@ and the sum in brackets rounds C δx̂ at y_op's resolution. In float at y_op = 
 
 Every law and estimator about a point is checked against the hand-offset design: the same design without the point, ticked on the deviations, its command plus u_op.
 
-- `tests/test_operating_point_design.cpp` holds the LQ laws and the filters, and `tests/test_operating_point_qp.cpp` the MPC, the MHE and the model inverses.
+- `tests/test_operating_point_design.cpp` holds the LQ laws and the filters, `tests/test_operating_point_qp.cpp` the MPC, `tests/test_operating_point_mhe.cpp` the MHE, and `tests/test_operating_point_inverse.cpp` the model inverses and linearizations.
 - The far-point tests run in float at x_op = 4096 and compare to a few ulps.
 - A far-point test needs a target off the state's float grid to catch a target or an anchor formed absolute. A reading y = x puts the target for r on the grid, and the rounding is exactly 0. The tests gear the reading, y = 0.3·x.
 - Every reading, input and reference goes through `handed_over()`, a volatile, as a sensor's would.
