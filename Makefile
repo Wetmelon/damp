@@ -3,19 +3,28 @@
 #
 #   make                 format, build everything, check docs, run all tests  ← final check
 #   make tests           build and run the test suites only
+#   make t T="test_svd test_qp"  build and run the named suites only, the loop while editing;
+#                        ARGS='-tc="Matrix*"' goes to doctest
+#   make doctor          each tool the checks use: found or not, its version, what it covers
 #   make clang-tests     build and run the test suites with clang too (not part of make)
+#   make release-check   before a release: make, clang-tests and every check below, with no skips
 #   make examples        build and run the examples
-#   make ci              the lean gate: style, tests, contracts, smoke
+#   make ci              make without the formatting and the examples, and the sketches' host run
 #   make refs            regenerate REFERENCE*.md: on main after merges, not in a PR
+#   make codegen-release-check  the codegen budget's slower builds (release-check runs it)
+#   make lto-check       the filters' suites linked with -flto, g++ and clang (release-check runs it)
+#   make flag-matrix     the suites at -O1 to -Oz, with and without fast-math (release-check runs it)
 #   make option-table    rewrite docs/design_calls.md's option matrices from the headers
 #   make codegen-budget  rewrite checks/codegen/budget.txt from the reference ticks' build
 #   make tidy | fix_includes    clang-based hygiene (see "Code hygiene")
 #
+# STRICT=1 (make STRICT=1, make ci STRICT=1) fails on a check that would be skipped for a missing tool.
+#
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
-.PHONY: all format format-all compiledb build tests clang-tests examples examples-force sils \
+.PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils \
         refs docs site site-publish doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
-        codegen-check codegen-budget clangdb tidy fix_includes target-smoke targets
+        codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -56,20 +65,35 @@ endif
 
 TUP := tup --quiet --no-environ-check
 
-# The three doctest runners: main suite, damp math backend, ETL backend. Then the filtered LQ
+# The doctest runners: main suite, damp math backend, C29 math backend, ETL backend. Then the filtered LQ
 # suites built for x86-64-v3 (tests/Tupfile.lua: an x86-64 host only), where the CPU has AVX2 and FMA.
 define run_tests
 	@./tests/build/test_runner.exe
 	@./tests/damp_backend/build/test_damp_backend.exe
+	@./tests/c29_backend/build/test_c29_backend.exe
 	@./tests/etl_backend/build/test_etl_backend.exe
-	@if [ -f tests/build/test_v3.exe ]; then \
-		macros="$$(echo | $(GXX) -march=native -dM -E -x c++ - 2>/dev/null)"; \
-		case "$$macros" in \
-			*__AVX2__*__FMA__* | *__FMA__*__AVX2__*) ./tests/build/test_v3.exe ;; \
-			*) echo "make: test_v3 did not run (the CPU has no AVX2 and FMA)" ;; \
-		esac; \
-	fi
+	$(call run_v3,tests/build/test_v3.exe)
 endef
+
+# Run the x86-64-v3 runners $(1) where the CPU has AVX2 and FMA.
+define run_v3
+	@macros="$$(echo | $(GXX) -march=native -dM -E -x c++ - 2>/dev/null)"; \
+	case "$$macros" in \
+		*__AVX2__*__FMA__* | *__FMA__*__AVX2__*) $(call run_each,$(1)) ;; \
+		*) echo "make: $(1) did not run (the CPU has no AVX2 and FMA)"; $(STRICT_FAILS) ;; \
+	esac
+endef
+
+# Shell: run each runner $(1), all of them before failing. An empty one is a clang build skipped
+# without clang++ 19+ (tools/clang_cxx.sh), and a missing one is not built on a clang build or an
+# ARM host.
+run_each = failed=0; for t in $(1); do \
+		if [ ! -s $$t ]; then echo "make: $$t did not run (not built here, or no clang++ 19+ on PATH)"; $(STRICT_FAILS); continue; fi; \
+		echo "=== $$t"; ./$$t || failed=1; \
+	done; [ $$failed = 0 ]
+
+# Shell: after a skip is named, fail under STRICT=1 (the tools/ scripts read the same variable).
+STRICT_FAILS = if [ -n "$$STRICT" ]; then echo "make: STRICT: a skipped check fails"; exit 1; fi
 
 # A check whose tool is missing writes a "skipped" stamp and passes (no clang++ 19+, no
 # arm-none-eabi-g++, no g++ 13.3). Name each one last, where it is seen, so a pass says what it covered.
@@ -80,12 +104,13 @@ SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok tests/b
             "the codegen budget on GCC:checks/codegen/build/gcc-*/*.asm" \
             "the codegen budget on clang 19:checks/codegen/build/clang19-*/*.asm" \
             "the codegen budget on the newest clang:checks/codegen/build/clang-*/*.asm" \
-            "the two-file law on clang:checks/build/two_file_law_clang.ok"
+            "the two-file law on clang:checks/build/two_file_law_clang.ok" \
+            "the C29 trig check:release-checks/codegen/build/c29_trig.ok"
 define report_skips
-	@for c in $(SKIPPABLE); do \
+	@skips=; for c in $(SKIPPABLE); do \
 		why=$$(cat $${c#*:} 2>/dev/null | grep -m1 '^skipped'); \
-		if [ -n "$$why" ]; then echo "make: $${c%%:*} did not run ($$why)"; fi; \
-	done
+		if [ -n "$$why" ]; then echo "make: $${c%%:*} did not run ($$why)"; skips=yes; fi; \
+	done; if [ -n "$$skips" ]; then $(STRICT_FAILS); fi
 endef
 
 # ---------------------------------------------------------------------------
@@ -93,12 +118,18 @@ endef
 # ---------------------------------------------------------------------------
 
 # Full build = tests, examples (built and run) and the embedded/freestanding
-# contract checks, all in the tup DAG. Not the clang build of the tests (clang-tests/),
-# which only make clang-tests builds.
+# contract checks, all in the tup DAG. Not the clang build of the tests (clang-tests/) or
+# release-checks/, which only their own targets build.
 all: format build doxygen-style-check option-table-check detail-namespace-check
+	$(run_checks)
+
+# Run what tup built in tests/ and checks/.
+define run_checks
 	$(run_tests)
+	@$(PYTHON) tools/fence_check.py
 	@$(PYTHON) tools/codegen_budget.py
 	$(report_skips)
+endef
 
 build: format compiledb
 	@$(TUP) tests examples checks
@@ -107,18 +138,48 @@ tests: format compiledb
 	@$(TUP) tests
 	$(run_tests)
 
-# The three runners built with clang as well as the build's g++ (clang-tests/Tupfile.lua): clang
+# The loop while editing: the suites tests/<name>.cpp of T alone, through tup, so the next make does
+# not compile them again. One suite takes seconds where make tests takes a minute or more.
+T ?=
+ARGS ?=
+T_OBJS = $(T:%=tests/build/objs/%.o) $(addprefix tests/build/objs/,test_runner.o fmt/format.o fmt/os.o)
+t:
+	@$(TUP) $(T_OBJS)
+	@mkdir -p build
+	@$(GXX) -static $(T_OBJS) $(if $(filter Windows_NT,$(OS)),-lws2_32) -o build/t.exe
+	@./build/t.exe $(ARGS)
+
+doctor:
+	@$(PYTHON) tools/doctor.py
+
+# Everything, before a release, each skip a failure: doctor first, since it names a missing tool in
+# a second. About an hour, most of it the flag matrix.
+release-check:
+	@$(MAKE) --no-print-directory STRICT=1 doctor
+	@$(MAKE) --no-print-directory STRICT=1 all
+	@$(MAKE) --no-print-directory STRICT=1 target-smoke clang-tests codegen-release-check lto-check
+	@$(PYTHON) tools/trig_report.py
+	@$(MAKE) --no-print-directory STRICT=1 flag-matrix
+
+# The runners built with clang as well as the build's g++ (clang-tests/Tupfile.lua): clang
 # deduces and folds differently enough to fail where g++ passes, as in a function template's
 # IntegralAction{.Q = 1e6}. Skipped, and passing, without clang++ 19+ on PATH (tools/clang_cxx.sh
 # leaves the runners empty) or when the build is clang already (make tests runs them).
-CLANG_RUNNERS = clang-tests/build/test_runner.exe clang-tests/build/test_damp_backend.exe \
+CLANG_RUNNERS = clang-tests/build/test_runner.exe clang-tests/build/test_damp_backend.exe clang-tests/build/test_c29_backend.exe \
                 clang-tests/build/test_etl_backend.exe
 clang-tests:
 	@$(TUP) clang-tests
-	@failed=0; for t in $(CLANG_RUNNERS); do \
-		if [ ! -s $$t ]; then echo "clang-tests: skipped (no clang++ 19+ on PATH, or the build is clang)"; exit 0; fi; \
-		./$$t || failed=1; \
-	done; exit $$failed
+	@$(call run_each,$(CLANG_RUNNERS))
+
+# The filters' suites with -flto (release-checks/lto/Tupfile.lua).
+lto-check:
+	@$(TUP) release-checks/lto
+	$(call run_v3,release-checks/lto/build/test_lto.exe release-checks/lto/build/test_lto_clang.exe)
+
+# The runners at every optimization level (release-checks/flags/Tupfile.lua).
+flag-matrix:
+	@$(TUP) release-checks/flags
+	@$(call run_each,release-checks/flags/build/*/*.exe)
 
 # Format modified and untracked sources (fast everyday path); use `make format-all` for the whole tree.
 format:
@@ -199,8 +260,16 @@ codegen-check:
 	@$(TUP) checks/codegen
 	@$(PYTHON) tools/codegen_budget.py
 
+# With release-checks/codegen/'s builds too: the ticks about an operating point on every compiler and
+# core, a soft-float Cortex-M3, TI's compilers for a Cortex-R5F and a C29, and the C29 math backend's
+# trig instructions.
+codegen-release-check:
+	@$(TUP) checks/codegen release-checks/codegen
+	@$(PYTHON) tools/codegen_budget.py --release
+	$(report_skips)
+
 codegen-budget:
-	@$(TUP) checks/codegen
+	@$(TUP) checks/codegen release-checks/codegen
 	@$(PYTHON) tools/codegen_budget.py --write
 
 # Every internal in the detail of the side that calls it (AGENTS.md, `detail` namespaces): no
@@ -227,16 +296,15 @@ workbench-check:
 nostd-check:
 	@$(TUP) checks/build/nostd.ok
 
-# law.hpp, preprocessed alone, reaches no eigensolver, SVD, matrix function or discretization
+# The runtime headers, each preprocessed alone, reach no eigensolver, matrix function or discretization
 # (tools/contract_check.sh runtime-includes, which lists the headers).
 runtime-includes-check:
 	@$(TUP) checks/build/runtime_includes.ok
 
-# Lean gate: no formatting, no examples, no boards. Needs `tup init` on a fresh clone.
+# No formatting, no examples, no boards; everything else make checks. Needs `tup init` on a fresh clone.
 ci: doxygen-style-check option-table-check detail-namespace-check
-	@$(TUP) tests checks/build/embedded.ok checks/build/freestanding.ok checks/build/workbench.ok checks/build/nostd.ok \
-		checks/build/runtime_includes.ok
-	$(run_tests)
+	@$(TUP) tests checks
+	$(run_checks)
 	@$(MAKE) --no-print-directory target-smoke
 
 # ---------------------------------------------------------------------------

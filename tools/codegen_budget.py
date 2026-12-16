@@ -3,7 +3,9 @@
 
 checks/codegen/Tupfile.lua compiles each reference tick (checks/codegen/*.cpp) for a matrix of
 compilers, optimization levels and Cortex-M cores, and disassembles it to
-checks/codegen/build/<compiler>-<level>-<core>/<tick>.asm. This reads those dumps with
+checks/codegen/build/<compiler>-<level>-<core>/<tick>.asm. release-checks/codegen/Tupfile.lua adds the
+slower builds to its own build/: the ticks about an operating point, a soft-float Cortex-M3 and TI's
+compilers, whose rows only --release compares (release_only()). This reads those dumps with
 checks/cycle_guesser.py and records, for each tick and build:
 
   instr    the static instruction count: the tick and every function of its translation unit it
@@ -16,8 +18,8 @@ checks/cycle_guesser.py and records, for each tick and build:
 
 and compares them with checks/codegen/budget.txt. It fails when a tick's instr or cycles grow past
 the budget by more than MARGIN, when it gains a VDIV or a VSQRT, when it calls a library function
-its row does not list, or when it calls a soft-float routine at all: these ticks are float on an
-FPU. Static counts do not move from run to run, so the margin only absorbs register allocation
+its row does not list, or when it calls a soft-float routine at all on a core with an FPU: these ticks
+are float. Static counts do not move from run to run, so the margin only absorbs register allocation
 shifting by an instruction or two. A change that moves a tick on purpose rewrites the table in the
 same commit: `make codegen-budget` (this script with --write).
 
@@ -28,6 +30,7 @@ version and its rows.
 
 Usage:
   py -3 tools/codegen_budget.py            check (make)
+  py -3 tools/codegen_budget.py --release  check the release builds too (make codegen-release-check)
   py -3 tools/codegen_budget.py --write    rewrite the table (make codegen-budget)
 """
 
@@ -44,6 +47,7 @@ sys.path.insert(0, os.path.join(ROOT, "checks"))
 import cycle_guesser  # noqa: E402  (after the path)
 
 BUILD = os.path.join(ROOT, "checks", "codegen", "build")
+RELEASE_BUILD = os.path.join(ROOT, "release-checks", "codegen", "build")
 TABLE = os.path.join(ROOT, "checks", "codegen", "budget.txt")
 TABLE_NAME = "checks/codegen/budget.txt"
 
@@ -55,7 +59,16 @@ TABLE_NAME = "checks/codegen/budget.txt"
 MARGIN = 0.02
 
 # The roles of tup.config's compilers, as their builds are named, and what make calls them.
-ROLES = {"gcc": "GCC", "clang19": "clang 19", "clang": "the newest clang"}
+ROLES = {"gcc": "GCC", "clang19": "clang 19", "clang": "the newest clang", "tiarm": "TI's Arm clang", "c29": "TI's C29 clang"}
+TI_ROLES = ("tiarm", "c29")
+SOFT_CORE = "m3soft"  # the one core without an FPU: its ticks call the soft-float routines
+
+
+def release_only(tick, build):
+    """Whether only release-checks/codegen/Tupfile.lua builds this row, and not every make."""
+    role, _, core = build.split("-")
+    return role in TI_ROLES or core == SOFT_CORE or (tick.endswith("_point") and build != "gcc-O2-m7")
+
 
 # Soft-float routines: the AEABI's and libgcc's float and double arithmetic, comparisons and
 # conversions. A float tick on an FPU calls none (a double on a single-precision FPU is one).
@@ -108,14 +121,13 @@ def tick_rows(text):
     return rows
 
 
-def scan_build():
-    """({role: compiler}, {role: why skipped}, {(tick, build): Row}) from the dumps."""
+def scan_build(release):
+    """({role: compiler}, {role: why skipped}, {(tick, build): Row}) from the dumps, the release ones too with @p release."""
     compilers, skipped, rows = {}, {}, {}
-    if not os.path.isdir(BUILD):
-        return compilers, skipped, rows
-    for build in sorted(os.listdir(BUILD)):
+    roots = [BUILD, RELEASE_BUILD] if release else [BUILD]
+    for root, build in [(r, b) for r in roots if os.path.isdir(r) for b in sorted(os.listdir(r))]:
         role = build.split("-", 1)[0]
-        directory = os.path.join(BUILD, build)
+        directory = os.path.join(root, build)
         if role not in ROLES or not os.path.isdir(directory):
             continue
         for dump in sorted(os.listdir(directory)):
@@ -168,9 +180,12 @@ def write_table(compilers, rows):
         "#           body counts once",
         "#   vdiv    VDIV instructions, vsqrt VSQRT instructions, among instr",
         "#   calls   the library functions it calls (- for none)",
+        "# On a C29 a cycle is an instruction packet, with no stall or memory wait, and vdiv and vsqrt are",
+        "# DIVF and SQRTF. m3soft is a Cortex-M3 without an FPU: its arithmetic is in the calls, which the",
+        "# counts leave out. make codegen-release-check alone builds it, r5f, c29 and a point tick's other builds.",
         "# make fails when instr or cycles grow past the row by more than "
         + f"{round(MARGIN * 100)}%, or the tick gains a VDIV,",
-        "# a VSQRT or a call, or calls a soft-float routine.",
+        "# a VSQRT or a call, or calls a soft-float routine on a core with an FPU.",
         "",
     ]
     lines = header + [f"compiler {role:<8} {compilers[role]}" for role in ROLES if role in compilers] + [""]
@@ -189,7 +204,7 @@ def soft_float_failures(rows):
     out = []
     for (tick, build), row in sorted(rows.items()):
         soft = [c for c in row.calls if SOFT_FLOAT.match(c)]
-        if soft:
+        if soft and not build.endswith(SOFT_CORE):
             out.append(f"codegen: FAIL: {tick} on {build} calls soft-float {', '.join(soft)}: a float tick on an FPU calls none")
     return out
 
@@ -212,15 +227,17 @@ def compare(budget, row, tick, build):
     return [f"codegen: FAIL: {tick} on {build}: {f}" for f in fails], under
 
 
-def check():
-    built_compilers, skipped, built = scan_build()
+def check(release):
+    built_compilers, skipped, built = scan_build(release)
     table_compilers, budget = read_table()
     failures = soft_float_failures(built)
     notes = []
     compared = set()
     for role in ROLES:
         if role in skipped or role not in built_compilers:
-            continue  # make's report_skips names it (SKIPPABLE)
+            if release and role in TI_ROLES:
+                notes.append(f"make: the codegen budget on {ROLES[role]} did not run (skipped: {skipped.get(role, 'not built')})")
+            continue  # make's report_skips names the others (SKIPPABLE)
         if table_compilers.get(role) != built_compilers[role]:
             if role in table_compilers:
                 why = f"{built_compilers[role]} is not {TABLE_NAME}'s {table_compilers[role]}"
@@ -241,7 +258,7 @@ def check():
         if is_under:
             under.append(f"{tick} on {build}")
     for tick, build in sorted(budget):
-        if build.split("-", 1)[0] in compared and (tick, build) not in built:
+        if build.split("-", 1)[0] in compared and (tick, build) not in built and (release or not release_only(tick, build)):
             failures.append(f"codegen: FAIL: {TABLE_NAME} has a row for {tick} on {build}, which the build no longer makes")
     for line in failures:
         print(line, file=sys.stderr)
@@ -254,11 +271,13 @@ def check():
               f"(first {under[0]}): make codegen-budget locks the gain in")
     for line in notes:
         print(line)
-    return 0
+    return 1 if notes and os.environ.get("STRICT") else 0  # make STRICT=1: a skipped check fails
 
 
 def write():
-    built_compilers, skipped, built = scan_build()
+    if not os.path.isdir(RELEASE_BUILD):
+        sys.exit("codegen: the release builds' rows are not built: make codegen-budget builds them")
+    built_compilers, skipped, built = scan_build(release=True)
     table_compilers, budget = read_table()
     failures = soft_float_failures(built)
     if failures:
@@ -281,8 +300,9 @@ def write():
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument("--write", action="store_true", help="rewrite the table from the build")
+    parser.add_argument("--release", action="store_true", help="check release-checks/codegen's builds too")
     args = parser.parse_args()
-    return write() if args.write else check()
+    return write() if args.write else check(args.release)
 
 
 if __name__ == "__main__":

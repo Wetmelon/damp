@@ -396,8 +396,12 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         const ColVec<2> dx = eskf.error_state();
         REQUIRE(dx[1] != 0.0);
 
-        const Matrix F{{1.0, 0.1}, {0.0, 1.0}};
-        eskf.predict([&](double) { return ErrorStateJacobian<double, 2>{F, Matrix<2, 2>::identity()}; }, 0.1);
+        const Matrix                      F{{1.0, 0.1}, {0.0, 1.0}};
+        ErrorStateKalmanFilter<2, double> with_g = eskf;
+        eskf.predict([&](double) { return F; }, 0.1); // F alone: G = I
+        with_g.predict([&](double) { return ErrorStateJacobian<double, 2>{F, Matrix<2, 2>::identity()}; }, 0.1);
+        CHECK((eskf.covariance() - with_g.covariance()).norm() <= 1e-15);
+        CHECK(eskf.error_state() == with_g.error_state());
         const ColVec<2> expected = F * dx;
         CHECK(eskf.error_state()[0] == doctest::Approx(expected[0]));
         CHECK(eskf.error_state()[1] == doctest::Approx(expected[1]));
@@ -452,12 +456,13 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
             CHECK(jittered.covariance()(i, i) == doctest::Approx(static_cast<double>(even.covariance()(i, i))).epsilon(static_cast<double>(64 * eps<T>())));
         }
 
-        // A dt that is not finite and positive changes nothing.
+        // A dt that is not finite or is negative changes nothing, and is refused.
         ErrorStateKalmanFilter<6, T> held{{.Qc = Qc, .P0 = P0}};
-        for (const T bad : {T{0}, T{-1}, runtime_nan<T>(), runtime_inf<T>()}) {
+        for (const T bad : {T{-1}, runtime_nan<T>(), runtime_inf<T>()}) {
             held.predict(F, bad);
             held.predict([](T) { return ErrorStateJacobian<T, 6>{.F = Matrix<6, 6, T>::identity() * T{2}, .G = Matrix<6, 6, T>::identity()}; }, bad);
             CHECK(held.covariance()(0, 0) == T{1});
+            CHECK(held.last_status() == UpdateStatus::refused);
         }
     }
 

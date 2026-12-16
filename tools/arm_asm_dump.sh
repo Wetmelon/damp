@@ -3,23 +3,31 @@
 # budget (tools/codegen_budget.py). Without its compiler it writes a "skipped" file and passes.
 #
 # Usage (tup, CWD = the Tupfile's directory):
-#   sh <tools>/arm_asm_dump.sh [--cxx <clang++>] [--mangled] <source.cpp> <out.asm> [compile flags...]
+#   sh <tools>/arm_asm_dump.sh [--cxx <clang++> | --ti <driver>] [--mangled] <source.cpp> <out.asm> [compile flags...]
 #
 # arm-none-eabi-g++ compiles by default. With --cxx, that clang++ (19 or newer, the oldest AGENTS.md
 # supports) compiles for arm-none-eabi, on arm-none-eabi-g++'s libstdc++ and newlib headers for the
 # same core (its multilib, from the -m flags), so both compilers read the same library;
 # arm-none-eabi-g++ must be on PATH for that too. arm-none-eabi-objdump disassembles either.
+# With --ti, TI's own compiler (tiarmclang for a Cortex-R5F, c29clang for a C29) compiles with its own
+# libraries, and the objdump beside it disassembles.
 # --mangled keeps the symbols mangled: objdump -C can demangle a function's label and a call to it
 # differently (a requires-clause, a generic lambda), and the call graph matches them by name.
-# With --cxx or --mangled, the first line names the compiler and its version.
+# With --cxx, --ti or --mangled, the first line names the compiler and its version.
 set -e
 
 CXX=
+TI=
+OBJDUMP=arm-none-eabi-objdump
 MANGLED=
 while :; do
     case "$1" in
         --cxx)
             CXX=$2
+            shift 2
+            ;;
+        --ti)
+            TI=$2
             shift 2
             ;;
         --mangled)
@@ -38,10 +46,15 @@ skip() {
     exit 0
 }
 
-command -v arm-none-eabi-g++ >/dev/null 2>&1 || skip "no arm-none-eabi-g++ on PATH"
-
 obj="${OUT%.asm}.o"
-if [ -z "$CXX" ]; then
+if [ -n "$TI" ]; then
+    TI=$(command -v "$TI" 2>/dev/null) || skip "no TI compiler (CONFIG_TI_ARM_CLANG and CONFIG_TI_C29_CLANG in tup.config)"
+    compiler=$("$TI" --version | sed -n '1s/\r*$//p')
+    OBJDUMP=$(echo "$TI" | sed 's/clang\(\.exe\)*$/objdump/')
+    "$TI" -c "$SRC" "$@" -o "$obj"
+elif ! command -v arm-none-eabi-g++ >/dev/null 2>&1; then
+    skip "no arm-none-eabi-g++ on PATH"
+elif [ -z "$CXX" ]; then
     compiler="arm-none-eabi-g++ $(arm-none-eabi-g++ -dumpfullversion)"
     arm-none-eabi-g++ -c "$SRC" "$@" -o "$obj"
 else
@@ -74,11 +87,11 @@ fi
 
 if [ -n "$MANGLED" ]; then
     echo "compiler: $compiler" >"$OUT"
-    arm-none-eabi-objdump -dr "$obj" >>"$OUT"
-elif [ -n "$CXX" ]; then
+    "$OBJDUMP" -dr "$obj" >>"$OUT"
+elif [ -n "$CXX$TI" ]; then
     echo "compiler: $compiler" >"$OUT"
-    arm-none-eabi-objdump -drC "$obj" >>"$OUT"
+    "$OBJDUMP" -drC "$obj" >>"$OUT"
 else
-    arm-none-eabi-objdump -drC "$obj" >"$OUT"
+    "$OBJDUMP" -drC "$obj" >"$OUT"
 fi
 rm -f "$obj"

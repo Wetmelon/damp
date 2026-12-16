@@ -55,6 +55,9 @@ TEST_SUITE("damp_backend") {
         CHECK(damp::MathBackend<double>::atan(0.7) == doctest::Approx(std::atan(0.7)).epsilon(1e-10));
         CHECK(damp::MathBackend<double>::asin(0.4) == doctest::Approx(std::asin(0.4)).epsilon(1e-10));
         CHECK(damp::sin(1.0) == doctest::Approx(std::sin(1.0)).epsilon(kEpsD));
+        auto [st, ct] = damp::MathBackend<double>::sincos_turns(0.25); // exact at a quarter turn
+        CHECK(st == 1.0);
+        CHECK(ct == 0.0);
         auto [s, c] = damp::MathBackend<double>::sincos(0.9);
         CHECK(s == doctest::Approx(std::sin(0.9)).epsilon(kEpsD));
         CHECK(c == doctest::Approx(std::cos(0.9)).epsilon(kEpsD));

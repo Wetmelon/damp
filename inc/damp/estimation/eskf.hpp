@@ -39,6 +39,9 @@
 
 namespace damp {
 
+template<size_t NDX, typename T>
+struct ErrorStateKalmanFilter;
+
 namespace detail {
 
 /** @brief Skew-symmetric (cross-product) matrix [v]×, so that [v]× w = v × w. */
@@ -68,6 +71,15 @@ template<typename T>
 template<typename T>
 [[nodiscard]] constexpr Matrix<3, 3, T> attitude_reset_jacobian(const Vec3<T>& dth) {
     return Matrix<3, 3, T>::identity() - (skew_sym(dth) * T{0.5});
+}
+
+/**
+ * @brief Refuses a reading no innovation can be formed from, as update_innovation refuses one that is
+ *        not finite: last_status() says so, δx and P unchanged
+ */
+template<size_t N, typename U>
+constexpr void refuse_update(ErrorStateKalmanFilter<N, U>& filter) {
+    filter.record(false);
 }
 
 } // namespace detail
@@ -108,6 +120,12 @@ struct AttitudeNoise {
     T mag_std{};                                   ///< Magnetometer noise of one reading, 1σ, in the reading's units, per axis: > 0 for eskf_marg; eskf_imu reads no magnetometer
     T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial attitude 1σ [rad], ≥ 0
     T initial_gyro_bias_std{static_cast<T>(0.01)}; ///< Initial gyro bias 1σ [rad/s], ≥ 0
+
+    /** @brief The same noise in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr AttitudeNoise<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
 };
 
 /**
@@ -277,7 +295,10 @@ template<typename T = double>
 } // namespace design
 
 /**
- * @brief ESKF prediction Jacobians F and G (nominal state updated outside)
+ * @brief ESKF prediction Jacobians F and G (nominal state updated outside), for a G that is not I
+ *
+ * Where the process noise enters δẋ as it is, G = I, return F alone (ESKFPredictFn): the filter then
+ * adds Q_c with no product, which it cannot know from the entries of a G.
  *
  * @tparam T   Scalar type
  * @tparam NDX Error state dimension
@@ -285,18 +306,21 @@ template<typename T = double>
 template<typename T, size_t NDX>
 struct ErrorStateJacobian {
     Matrix<NDX, NDX, T> F{}; ///< δx transition: ∂(δx[k+1])/∂(δx[k])
-    Matrix<NDX, NDX, T> G{}; ///< Process-noise input: the density Q_c enters as G Q_c Gᵀ (often G = I)
+    Matrix<NDX, NDX, T> G{}; ///< Process-noise input: the density Q_c enters as G Q_c Gᵀ
 };
 
 /**
- * @brief Callable that returns @ref damp::ErrorStateJacobian "ErrorStateJacobian" for one predict step
+ * @brief Callable that returns one predict step's transition F, or F and G in an
+ *        @ref damp::ErrorStateJacobian "ErrorStateJacobian"
  *
- * Signature: (dt) → ErrorStateJacobian. Nominal integration (e.g. gyro on q)
- * is the caller's job; only F, G are returned here.
+ * Signature: (dt) → Matrix<NDX, NDX, T>, G = I, or (dt) → ErrorStateJacobian. Nominal integration
+ * (e.g. gyro on q) is the caller's job.
  */
 template<typename Fn, typename T, size_t NDX>
 concept ESKFPredictFn = requires(Fn&& fn, T dt) {
     { fn(dt) } -> damp::convertible_to<ErrorStateJacobian<T, NDX>>;
+} || requires(Fn&& fn, T dt) {
+    { fn(dt) } -> damp::convertible_to<Matrix<NDX, NDX, T>>;
 };
 
 /**
@@ -352,8 +376,8 @@ struct ErrorStateKalmanFilterConfig {
  * cannot run: built from a failed design, or with a Q_c or a P₀ that is not positive semidefinite
  * and finite (the last reset's P₀, if any). None of these compiles where the filter is
  * constant-evaluated. At run time an invalid filter changes nothing: predict leaves δx and P
- * where they are and every update is refused (last_status()). A predict whose dt is not finite and positive
- * changes nothing either, and an update whose innovation is not finite is refused. The filter
+ * where they are and every update is refused (last_status()). A predict whose dt is not finite or is
+ * negative is refused too, and so is an update whose innovation is not finite. The filter
  * carries P itself (Joseph form, not a factor), so valid() checks P where it is set, not after
  * each tick.
  *
@@ -417,37 +441,28 @@ struct ErrorStateKalmanFilter {
      *     δx[k+1|k] = F δx[k|k]
      *     P[k+1|k]  = F (P[k|k] + Q_d) Fᵀ + Q_d,   Q_d = (dt/2)·G Q_c Gᵀ
      *
-     * Q_c is the symmetric part the filter keeps, so G = I adds it as it is and any other G adds
-     * G Q_c Gᵀ of the same matrix. An invalid filter, or a dt that is not finite and positive,
-     * changes nothing (the callable is not called).
+     * Q_c is the symmetric part the filter keeps: a callable that returns F alone has G = I and adds
+     * it as it is, one that returns an ErrorStateJacobian adds G Q_c Gᵀ of the same matrix. An invalid filter, or a dt that is not finite or is negative,
+     * changes nothing (the callable is not called) and is refused (last_status()).
      *
-     * @param propagate_nominal (dt) → ErrorStateJacobian{F, G}
-     * @param dt                Step [s] the density is integrated over (> 0)
+     * @param propagate_nominal (dt) → F, or (dt) → ErrorStateJacobian{F, G}
+     * @param dt                Step [s] the density is integrated over (≥ 0)
      */
     template<typename PredictFn>
         requires ESKFPredictFn<PredictFn, T, NDX>
     constexpr void predict(const PredictFn& propagate_nominal, const T dt) {
-        if (!valid() || !damp::finite_positive(dt)) {
+        if (!valid() || !detail::period_usable(dt)) {
+            record(false);
             return;
         }
-        ErrorStateJacobian<T, NDX> ej = propagate_nominal(dt);
-        // After an inject δx = 0 and this is a no-op; a correction that has not
-        // been injected yet must still be carried through the error dynamics.
-        delta_x = ej.F * delta_x;
-        // Half the step's noise before the transition and half after, each exactly symmetric.
-        // Typical IMU/INS paths use G = I.
-        bool g_is_I = true;
-        for (size_t i = 0; i < NDX && g_is_I; ++i) {
-            for (size_t j = 0; j < NDX; ++j) {
-                const T want = (i == j) ? T{1} : T{0};
-                if (ej.G(i, j) != want) {
-                    g_is_I = false;
-                    break;
-                }
-            }
+        const auto jacobian = propagate_nominal(dt);
+        if constexpr (damp::convertible_to<decltype(jacobian), ErrorStateJacobian<T, NDX>>) {
+            const ErrorStateJacobian<T, NDX>& ej = jacobian;
+            propagate(ej.F, quadratic_form(ej.G, Qc) * (dt * T{0.5}));
+        } else {
+            const Matrix<NDX, NDX, T>& F = jacobian;
+            propagate(F, Qc * (dt * T{0.5}));
         }
-        const Matrix<NDX, NDX, T> half = (g_is_I ? Qc : quadratic_form(ej.G, Qc)) * (dt * T{0.5});
-        P = quadratic_form(ej.F, Matrix<NDX, NDX, T>(P + half)) + half;
     }
 
     /**
@@ -457,15 +472,16 @@ struct ErrorStateKalmanFilter {
      *
      * The same numbers as predict() with F dense, to rounding, on the exactly symmetric P the filter
      * keeps (P0 has to be symmetric). A diagonal Q_c adds only its diagonal. An invalid filter, or a
-     * dt that is not finite and positive, changes nothing.
+     * dt that is not finite or is negative, changes nothing and is refused (last_status()).
      *
      * @tparam Pattern F's sparsity pattern
      * @param F  The transition of δx over the step, its runtime values filled in
-     * @param dt Step [s] the density is integrated over (> 0)
+     * @param dt Step [s] the density is integrated over (≥ 0)
      */
     template<const auto& Pattern>
     constexpr void predict(const PatternMatrix<Pattern, T>& F, const T dt) {
-        if (!valid() || !damp::finite_positive(dt)) {
+        if (!valid() || !detail::period_usable(dt)) {
+            record(false);
             return;
         }
         const T half = dt * T{0.5};
@@ -572,7 +588,7 @@ struct ErrorStateKalmanFilter {
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const { return P; }
     /** @brief The process-noise density Q_c on δẋ, which each predict integrates over its dt: the symmetric part of the one given. */
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const { return Qc; }
-    /** @brief What the last measurement update did: taken, or refused (δx and P unchanged). */
+    /** @brief What the last measurement update did: taken, or refused (δx and P unchanged); refused too once predict refused its dt, until the next update. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
     /**
      * @brief True when the filter runs: from a successful design, or a Q_c that is a covariance,
@@ -608,6 +624,9 @@ private:
     template<size_t, typename>
     friend struct ErrorStateKalmanFilter;
 
+    template<size_t N, typename U>
+    friend constexpr void detail::refuse_update(ErrorStateKalmanFilter<N, U>& filter);
+
     Matrix<NDX, NDX, T> P{};                            ///< Error covariance
     Matrix<NDX, NDX, T> Qc{};                           ///< Process-noise density on δẋ, its symmetric part
     ColVec<NDX, T>      delta_x{};                      ///< Error state δx
@@ -615,6 +634,14 @@ private:
     UpdateStatus        last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     bool                noise_valid_{false};            ///< From a successful design, or a Q_c that is a covariance
     bool                covariance_valid_{true};        ///< P₀, at construction or the last reset, a covariance
+
+    /** @brief δx ← F δx and P ← F (P + Q_d) Fᵀ + Q_d: @p half, the step's Q_d, before the transition and after, each exactly symmetric. */
+    constexpr void propagate(const Matrix<NDX, NDX, T>& F, const Matrix<NDX, NDX, T>& half) {
+        // After an inject δx = 0 and this is a no-op; a correction that has not
+        // been injected yet must still be carried through the error dynamics.
+        delta_x = F * delta_x;
+        P = quadratic_form(F, Matrix<NDX, NDX, T>(P + half)) + half;
+    }
 
     /**
      * @brief ½(M + Mᵀ), the density a predict adds whatever its G: kept once, where Q_c is set, so

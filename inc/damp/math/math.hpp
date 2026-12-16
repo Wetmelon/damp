@@ -205,6 +205,32 @@ constexpr damp::pair<T, T> sincos(T x) {
 }
 
 /**
+ * @brief Sine and cosine of an angle in turns, {sin(2πt), cos(2πt)}.
+ *
+ * An angle in turns wraps at 1, which is exact, and its reduction to a quadrant is exact too, so the
+ * result is as accurate at 10⁶ turns as the angle itself, and exactly 0 and ±1 at every quarter
+ * turn. No 2π is multiplied in before the polynomials, so none rounds. Measured absolute error, at
+ * any angle: float 7.2e-8 (5.3e-8 with fused multiply-adds), double 1.6e-16.
+ *
+ * The std::, Damp and freestanding backends run this kernel, at compile time and at run time alike.
+ * A platform whose hardware takes an angle in turns overrides MathBackend\<T\>::sincos_turns, as
+ * c29_backend.hpp does, and the accuracy is then the hardware's.
+ *
+ * @note Compare with MATLAB®'s sinpi(2*t) and cospi(2*t), and IEEE 754-2019's sinPi and cosPi.
+ * @tparam T Numeric type (floating-point)
+ * @param t Angle in turns, any finite value (±Inf and NaN give a result that is not finite)
+ * @see damp::TurnPhase for an angle in turns that is integrated without drift
+ */
+template<typename T>
+constexpr damp::pair<T, T> sincos_turns(T t) {
+    if (damp::is_constant_evaluated()) {
+        const auto sc = detail::sincos_turns(t);
+        return {sc.sin, sc.cos};
+    }
+    return MathBackend<T>::sincos_turns(t);
+}
+
+/**
  * @brief Tangent.
  * @note Compare with MATLAB®'s tan(x).
  * @tparam T Numeric type (floating-point)
@@ -550,6 +576,21 @@ template<typename T>
     return damp::isfinite(x) && (x >= T{0});
 }
 
+namespace detail {
+
+/** @brief Whether every entry of @p a, a damp::array, a Matrix or a vector, is finite (damp::isfinite). */
+template<typename A>
+[[nodiscard]] constexpr bool all_finite(const A& a) {
+    for (const auto& entry : a) {
+        if (!damp::isfinite(entry)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace detail
+
 /**
  * @brief Magnitude to decibels, 20·log10(mag).
  * @note Compare with MATLAB®'s mag2db(mag).
@@ -735,6 +776,7 @@ template<typename T>
 /** @brief A first-order lag's step under the designs' own detail: design::pid and design::dob take it, as the DOB's set_gains does. */
 namespace design::detail {
 
+using ::damp::detail::all_finite;
 using ::damp::detail::one_minus_exp_neg_over_x;
 
 } // namespace design::detail

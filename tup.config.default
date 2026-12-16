@@ -18,6 +18,11 @@ CONFIG_COMPILER_PATH=
 #   CONFIG_CODEGEN_CLANG19=C:/Tools/LLVM-19.1.0/bin/clang++   # default clang++-19
 #   CONFIG_CODEGEN_CLANG=C:/Tools/LLVM/bin/clang++            # default clang++
 
+# TI's compilers, for make codegen-release-check (release-checks/codegen/Tupfile.lua): a Cortex-R5F
+# and a C29. Each defaults to its name on PATH; a missing one is skipped.
+#   CONFIG_TI_ARM_CLANG=C:/ti/ti-cgt-armllvm/bin/tiarmclang.exe   # default tiarmclang
+#   CONFIG_TI_C29_CLANG=C:/ti/ti-cgt-c29/bin/c29clang.exe         # default c29clang
+
 # The oldest g++ Damp supports, 13.3 (AGENTS.md), which compiles the tests of what older g++
 # rejects (tests/Tupfile.lua). Defaults to g++-13 on PATH; a missing one, or another version, is skipped.
 #   CONFIG_GCC_FLOOR=C:/Tools/gcc-13.3.0-2/bin/g++            # default g++-13

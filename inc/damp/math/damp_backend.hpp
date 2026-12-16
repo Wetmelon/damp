@@ -17,38 +17,15 @@
  */
 
 // Not self-contained. Bound by math_backend.hpp after MathBackend\<T\> is declared.
+#include "damp/math/fast_backend.hpp"
 #include "damp/math/math_backend.hpp"
-#include "damp/math/std_fallback.hpp"
-#include "damp/math/trig.hpp"
 
 namespace damp {
 
 template<>
-struct MathBackend<float> : StdMathFallback<float> {
-    static float                    sin(float x) { return detail::fast_sin(x); }
-    static float                    cos(float x) { return detail::fast_cos(x); }
-    static float                    asin(float x) { return detail::fast_asin(x); }
-    static float                    acos(float x) { return detail::fast_acos(x); }
-    static float                    atan(float x) { return detail::fast_atan(x); }
-    static float                    atan2(float y, float x) { return detail::fast_atan2(y, x); }
-    static damp::pair<float, float> sincos(float x) { return detail::fast_sincos(x); }
-
-    static float sqrt(float x) { return detail::fast_sqrt(x); }
-    static float nearbyint(float x) { return detail::fast_nearbyint(x); }
-};
+struct MathBackend<float> : FastMathBackend<float> {};
 
 template<>
-struct MathBackend<double> : StdMathFallback<double> {
-    static double                     sin(double x) { return detail::fast_sin(x); }
-    static double                     cos(double x) { return detail::fast_cos(x); }
-    static double                     asin(double x) { return detail::fast_asin(x); }
-    static double                     acos(double x) { return detail::fast_acos(x); }
-    static double                     atan(double x) { return detail::fast_atan(x); }
-    static double                     atan2(double y, double x) { return detail::fast_atan2(y, x); }
-    static damp::pair<double, double> sincos(double x) { return detail::fast_sincos(x); }
-
-    static double sqrt(double x) { return detail::fast_sqrt(x); }
-    static double nearbyint(double x) { return detail::fast_nearbyint(x); }
-};
+struct MathBackend<double> : FastMathBackend<double> {};
 
 } // namespace damp

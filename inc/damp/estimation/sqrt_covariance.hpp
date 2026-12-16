@@ -636,9 +636,11 @@ struct [[nodiscard]] ReadingNoiseFactor {
 /** @brief The factor of a reading's noise covariance R (positive semidefinite; only its lower triangle is read), or an invalid one when R is indefinite or not finite. */
 template<size_t NY, typename T>
 [[nodiscard]] constexpr ReadingNoiseFactor<NY, T> reading_noise_factor(const Matrix<NY, NY, T>& R) {
-    ReadingNoiseFactor<NY, T> out{};
+    ReadingNoiseFactor<NY, T> out{.L = Matrix<NY, NY, T>(unfilled)};
     out.valid = semidefinite_factor(R, out.L, out.scale.inv_pivot); // the reciprocals the factorization took
-    out.scale.perfect_end = perfect_rows_end(out.L);
+    if (out.valid) {                                                // L is written then, and only then
+        out.scale.perfect_end = perfect_rows_end(out.L);
+    }
     return out;
 }
 

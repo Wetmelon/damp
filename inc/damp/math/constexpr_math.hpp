@@ -117,7 +117,8 @@ constexpr long long lround_away(T x) {
 /**
  * @brief Keep @p v as computed: stops `-ffast-math` from reassociating a Cody–Waite
  * reduction `(x − k·hi) − k·lo` into `x − k·(hi + lo)` when the series run at
- * runtime (constant evaluation is never reassociated).
+ * runtime (constant evaluation is never reassociated). Where the compiler has no builtin for it, an
+ * empty asm hands @p v back unchanged: not volatile, so the compiler still schedules around it.
  */
 template<typename T>
 constexpr T assoc_barrier(T v) {
@@ -133,21 +134,68 @@ constexpr T assoc_barrier(T v) {
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__arm__) && defined(__ARM_FP)
     if (!damp::is_constant_evaluated()) { // clang on ARM has neither builtin: an empty asm pins v in a VFP register
         if constexpr (damp::is_same_v<T, float>) {
-            asm volatile("" : "+t"(v));
+            asm("" : "+t"(v));
         } else {
-            asm volatile("" : "+w"(v));
+            asm("" : "+w"(v));
         }
     }
 #elif (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
     if (!damp::is_constant_evaluated()) { // AArch64 has no "t" constraint; "w" is any FP/SIMD register
-        asm volatile("" : "+w"(v));
+        asm("" : "+w"(v));
     }
 #elif defined(__GNUC__) && !defined(__clang__) && (__GNUC__ < 12) && defined(__x86_64__)
     if (!damp::is_constant_evaluated()) { // GCC 11 has no builtin: an empty asm pins v in an SSE register
-        asm volatile("" : "+x"(v));
+        asm("" : "+x"(v));
+    }
+#elif defined(__clang__)
+    if (!damp::is_constant_evaluated()) { // any other clang target (TI C29, RISC-V, soft-float ARM)
+#if defined(__C29__)
+        if constexpr (damp::is_same_v<T, float>) {
+            asm("" : "+M"(v)); // an FPU32 register: no instruction
+            return v;
+        }
+#endif
+        asm("" : "+m"(v)); // no register constraint to name: through memory, a store and a reload
     }
 #endif
     return v;
+}
+
+/**
+ * @brief Horner's rule on coeffs[First], coeffs[First + Stride], … over @p Count of them, steps `J`,
+ * each sum through assoc_barrier: a function whose parameters are the data, not a closure
+ */
+template<size_t First, size_t Stride, size_t Count, typename T, size_t N, size_t... J>
+constexpr T horner_steps(T x, const T (&coeffs)[N], damp::index_sequence<J...> /*steps*/) {
+    T p = coeffs[First + (Stride * (Count - 1))];
+    ((p = assoc_barrier(coeffs[First + (Stride * (Count - 2 - J))] + (x * p))), ...);
+    return p;
+}
+
+/**
+ * @brief Σ coeffs[First + Stride·j]·x^j by Horner, unrolled at compile time
+ *
+ * Every sum passes through assoc_barrier, so each compiler and flag set evaluates this order: the
+ * bits then differ only where a target fuses the multiply-adds.
+ */
+template<size_t First = 0, size_t Stride = 1, typename T, size_t N>
+constexpr T horner_strided(T x, const T (&coeffs)[N]) {
+    constexpr size_t count = (N - First + Stride - 1) / Stride;
+    static_assert(count >= 1, "horner_strided requires at least one coefficient");
+    return horner_steps<First, Stride, count>(x, coeffs, damp::make_index_sequence<count - 1>{});
+}
+
+/**
+ * @brief Round @p x to the nearest integer, ties to even, where |x| ≤ 2²² (float) or 2⁵¹ (double)
+ *
+ * Adding 1.5·2²³ (1.5·2⁵²) leaves no fraction bits, so the addition rounds x, and subtracting it
+ * back is exact: two additions on any FPU, no branch and no library call. The fences keep
+ * -fassociative-math from cancelling the pair, and from moving it into the caller's x − n.
+ */
+template<typename T>
+constexpr T round_even_bounded(T x) {
+    constexpr T shift = static_cast<T>(1.5) / damp::numeric_limits<T>::epsilon();
+    return assoc_barrier(assoc_barrier(x + shift) - shift);
 }
 
 /**
@@ -177,6 +225,22 @@ constexpr T abs(T x) {
 
 template<typename T>
 constexpr bool isfinite(T x); // bit-pattern test, defined at the end of this header
+
+/**
+ * @brief Round to nearest integer; ties to even (IEEE default / `std::nearbyint`
+ *        under `FE_TONEAREST`).
+ *
+ * Adds and subtracts 2²³ (float, 2⁵² for double) on |x|, as @ref round_even_bounded does, so it
+ * needs no integer conversion and no library call. Full range: |x| ≥ 2²³ is already an integer,
+ * and is returned as it is, as ±Inf and NaN are.
+ */
+template<typename T>
+constexpr T nearbyint(T x) {
+    constexpr T shift = T{1} / damp::numeric_limits<T>::epsilon();
+    const T     ax = abs(x);
+    const T     n = assoc_barrier(assoc_barrier(ax + shift) - shift);
+    return (ax < shift) ? (x < T{0} ? -n : n) : x;
+}
 
 /** @brief Argument and scale of @ref reduce_for_root. */
 template<typename T, int Root>
@@ -498,6 +562,100 @@ constexpr sincos_result<T> sincos(T x) {
     }
 }
 
+/** @brief sin(2πr) = r·P(u), u = r², |r| ≤ 1/8 turn: minimax, the float fit on its own rounded coefficients (absolute error 5e-9, double 3.3e-18) */
+template<typename T>
+inline constexpr T sin_turns_coeffs[] = {
+    static_cast<T>(0x1.921fb54442d18p+2),
+    static_cast<T>(-0x1.4abbce625be41p+5),
+    static_cast<T>(0x1.466bc67758700p+6),
+    static_cast<T>(-0x1.32d2cce2d5363p+6),
+    static_cast<T>(0x1.50782fca38d4fp+5),
+    static_cast<T>(-0x1.e30063a0372b0p+3),
+    static_cast<T>(0x1.e3eed5cfb0124p+1),
+};
+template<>
+inline constexpr float sin_turns_coeffs<float>[] = {
+    +6.283185005187988e+0f,
+    -4.134150695800781e+1f,
+    +8.157170104980469e+1f,
+    -7.461544799804688e+1f,
+};
+
+/** @brief cos(2πr) = 1 + u·Q(u), u = r², |r| ≤ 1/8 turn: minimax, the float fit on its own rounded coefficients (absolute error 4e-10, double 3.3e-20) */
+template<typename T>
+inline constexpr T cos_turns_coeffs[] = {
+    static_cast<T>(-0x1.3bd3cc9be45dep+4),
+    static_cast<T>(0x1.03c1f081b5ab0p+6),
+    static_cast<T>(-0x1.55d3c7e3c95bcp+6),
+    static_cast<T>(0x1.e1f50683b42c5p+5),
+    static_cast<T>(-0x1.a6d1ecb73fce9p+4),
+    static_cast<T>(0x1.f9cc6acf8adcdp+2),
+    static_cast<T>(-0x1.b26fe84938730p+0),
+};
+template<>
+inline constexpr float cos_turns_coeffs<float>[] = {
+    -1.973920822143555e+1f,
+    +6.493914031982422e+1f,
+    -8.542311859130860e+1f,
+    +5.856117248535156e+1f,
+};
+
+/**
+ * @brief {sin, cos} of quadrant/4 + r turns, |r| ≤ 1/8; only the quadrant's low two bits count
+ *
+ * Polynomials in r itself, so no product with 2π rounds. sin is r·c₀ plus a small r³ term, so a
+ * fused multiply-add leaves one rounding at the result's size. At r = 0 the pair is exact: ±1 and 0. The
+ * quadrant swaps and signs the pair by selects.
+ */
+template<typename T>
+constexpr sincos_result<T> sincos_quadrant_turns(T r, uint32_t quadrant) {
+    const T    u = r * r;
+    const T    s = assoc_barrier((r * sin_turns_coeffs<T>[0]) + assoc_barrier((r * u) * horner_strided<1>(u, sin_turns_coeffs<T>)));
+    const T    c = assoc_barrier(T{1} + (u * horner_strided(u, cos_turns_coeffs<T>)));
+    const bool swap = (quadrant & 1U) != 0U;
+    const T    sin_abs = swap ? c : s;
+    const T    cos_abs = swap ? s : c;
+    return {((quadrant & 2U) != 0U) ? -sin_abs : sin_abs, (((quadrant + 1U) & 2U) != 0U) ? -cos_abs : cos_abs};
+}
+
+/** @brief |t| ≥ 2²⁰ (float) or 2²⁸ (double), so that round(4t) fits an int32; ±Inf or NaN, on the bit pattern (-ffast-math may fold a comparison). */
+template<typename T>
+constexpr bool turns_past_hot_range(T t) {
+    if constexpr (damp::is_same_v<T, float>) {
+        return opaque_bits(damp::bit_cast<uint32_t>(t) & 0x7fffffffU) >= 0x49800000U;
+    } else {
+        return opaque_bits(static_cast<uint32_t>(damp::bit_cast<uint64_t>(t) >> 32U) & 0x7fffffffU) >= 0x41b00000U;
+    }
+}
+
+/**
+ * @brief {sin(2πt), cos(2πt)} of an angle in turns
+ *
+ * The quadrant is q = round(4t) and the remainder r = t − q/4 is exact for every t, since both are
+ * multiples of ulp(t) and r is the smaller: the only errors are the polynomial's and the rounding
+ * of its evaluation. Past 2²⁰ turns (float; 2²⁸ for double) the whole turns come off first, which
+ * is exact too. ±Inf and NaN are returned in both.
+ */
+template<typename T>
+constexpr sincos_result<T> sincos_turns(T t) {
+    if (turns_past_hot_range(t)) [[unlikely]] {
+        if (!isfinite(t)) {
+            return {t, t};
+        }
+        t -= nearbyint(t);
+    }
+    const T n = round_even_bounded(T{4} * t);
+    return sincos_quadrant_turns(t - (static_cast<T>(0.25) * n), static_cast<uint32_t>(static_cast<int32_t>(n)));
+}
+
+/** @brief {sin, cos} of count · 2⁻³² turn: the quadrant and the remainder are integers, so the reduction is exact */
+template<typename T>
+constexpr sincos_result<T> sincos_phase(uint32_t count) {
+    const uint32_t quadrant = (count + (uint32_t{1} << 29U)) >> 30U; // round(4θ)
+    const auto     rest = static_cast<int32_t>(count - (quadrant << 30U));
+    return sincos_quadrant_turns(static_cast<T>(rest) * static_cast<T>(0x1p-32), quadrant);
+}
+
 /**
  * @brief Sine (quadrant reduction + polynomial kernel).
  *
@@ -710,29 +868,6 @@ constexpr T ceil(T x) {
 }
 
 /**
- * @brief Round to nearest integer; ties to even (IEEE default / `std::nearbyint`
- *        under `FE_TONEAREST`).
- *
- * Matches the runtime backends (`fast_nearbyint`, libm). Full finite range: large
- * |x| are already integers so the value is returned unchanged.
- */
-template<typename T>
-constexpr T nearbyint(T x) {
-    const T fl = floor(x);
-    const T frac = x - fl;
-    if (frac < static_cast<T>(0.5)) {
-        return fl;
-    }
-    if (frac > static_cast<T>(0.5)) {
-        return fl + T{1};
-    }
-    // Half-integer: choose the even integer of {fl, fl+1}.
-    // |fl| is always well below 2⁶³ here (half-integers do not exist once ulp ≥ 1).
-    const auto n = static_cast<long long>(fl);
-    return ((n % 2) == 0) ? fl : (fl + T{1});
-}
-
-/**
  * @brief Non-negative remainder @p x mod @p y for @p x ≥ 0, @p y > 0, result in [0, y).
  * Binary (shift-and-subtract) reduction — exact for large |x/y| where
  * `x - y·trunc(x/y)` loses all precision in the product.
@@ -822,3 +957,13 @@ constexpr bool isfinite(T x) {
 }
 
 } // namespace damp::detail
+
+/** @brief The simulations' noise runs on the series, the same on every toolchain (sim::RandomSource). */
+namespace damp::sim::detail {
+
+using ::damp::detail::cos;
+using ::damp::detail::log;
+using ::damp::detail::sin;
+using ::damp::detail::sqrt;
+
+} // namespace damp::sim::detail
