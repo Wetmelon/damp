@@ -13,7 +13,8 @@
 #include <numbers>
 
 namespace {
-int calls = 0; // intrinsics run
+int   calls = 0;             // intrinsics run
+float quotient_scale = 1.0f; // what the divide's stand-in multiplies its quotient by: the instruction's error
 
 double two_pi(double turns) { return 2.0 * std::numbers::pi * turns; }
 } // namespace
@@ -27,7 +28,8 @@ static float __builtin_c29_i32_sqrtf32_m(float x) { return ++calls, std::sqrt(x)
 static float __builtin_c29_i32_absf32_m(float x) { return ++calls, std::abs(x); }
 static float __builtin_c29_i32_log2f32_m(float x) { return ++calls, std::log2(x); }
 static float __builtin_c29_i32_iexp2f32_m(float x) { return ++calls, std::exp2(-std::abs(x)); }
-static float __builtin_c29_fast_div_f32(float a, float b) { return ++calls, a / b; }
+static float __builtin_c29_fast_div_f32(float a, float b) { return ++calls, (a / b) * quotient_scale; }
+static float __builtin_c29_fast_truncf(float x) { return ++calls, std::trunc(x); }
 static float __builtin_c29_fast_asinf(float x) { return ++calls, std::asin(x); }
 static float __builtin_c29_fast_acosf(float x) { return ++calls, std::acos(x); }
 static float __builtin_c29_fast_atanf(float x) { return ++calls, std::atan(x); }
@@ -41,6 +43,7 @@ static float __builtin_c29_fast_ceilf(float x) { return ++calls, std::ceil(x); }
 #include "damp/math/math.hpp"
 #include "damp/math/turns.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 TEST_SUITE("c29_backend") {
     TEST_CASE("radians reach the instructions as turns, within the documented 1e-7 of the angle") {
@@ -109,7 +112,75 @@ TEST_SUITE("c29_backend") {
         CHECK(damp::floor(-1.2f) == -2.0f);
         CHECK(damp::ceil(-1.2f) == -1.0f);
         CHECK(calls == 14);
-        CHECK(damp::fmod(5.5f, 2.0f) == 1.5f); // the library's: no intrinsic
-        CHECK(calls == 14);
+    }
+
+    TEST_CASE("fmod is exact on a divide that is not, at any quotient") {
+        // The remainder of two floats is a float, and the one in double is exact
+        const auto exact = [](float x, float y) { return static_cast<float>(std::fmod(static_cast<double>(x), static_cast<double>(y))); };
+        const auto bits = [](float v) { return damp::bit_cast<uint32_t>(v); };
+        const auto real = [](uint32_t b) { return damp::bit_cast<float>(b); };
+        uint32_t   seed = 1;
+        const auto draw = [&seed] { // xorshift32
+            seed ^= seed << 13U;
+            seed ^= seed >> 17U;
+            seed ^= seed << 5U;
+            return seed;
+        };
+        for (const float scale : {1.0f, 1.0f - 0x1p-17f, 1.0f + 0x1p-17f}) {
+            CAPTURE(scale);
+            quotient_scale = scale;
+            // Beside every multiple of y up to the first pass's last, where a quotient rounds across an integer
+            for (const float y : {0.1f, 1.0f, 3.0f, 6.2831855f, real(0x3fffffffU), real(0x3f800001U), real(0x3f800fffU), real(0x3ffff000U)}) {
+                for (uint32_t n = 1; n <= 4100; ++n) {
+                    const uint32_t at = bits(static_cast<float>(n) * y);
+                    for (uint32_t b = at - 3U; b <= at + 3U; ++b) {
+                        REQUIRE(bits(damp::fmod(real(b), y)) == bits(exact(real(b), y)));
+                    }
+                }
+            }
+            // Any sign and size, y from 2⁻¹⁰² up
+            for (int i = 0; i < 2000000; ++i) {
+                const uint32_t x_size = 0x00800000U + (draw() % 0x7f000000U);
+                const uint32_t y_size = 0x0c800000U + (draw() % 0x73000000U);
+                const uint32_t signs = draw();
+                const float    x = real(x_size | (signs & 0x80000000U));
+                const float    y = real(y_size | ((signs << 1U) & 0x80000000U));
+                REQUIRE(bits(damp::fmod(x, y)) == bits(exact(x, y)));
+            }
+            // The largest floats less an ulp or so of 2¹²⁸, a multiple of these y that overflows
+            for (uint32_t b = 0x7f7ffff0U; b <= 0x7f7fffffU; ++b) {
+                for (const float y : {0x1p127f, 0x1p120f, 0x1p117f, 0x1p100f}) {
+                    REQUIRE(bits(damp::fmod(real(b), y)) == bits(exact(real(b), y)));
+                }
+            }
+        }
+        quotient_scale = 1.0f;
+
+        // One pass to a quotient of 2¹², and one more per 11 bits: a divide and a truncation each
+        const auto passes = [](float x, float y) {
+            calls = 0;
+            static_cast<void>(damp::fmod(x, y));
+            return calls / 2;
+        };
+        CHECK(passes(0.5f, 1.0f) == 0);
+        CHECK(passes(5.5f, 2.0f) == 1);
+        CHECK(passes(4095.0f, 1.0f) == 1);
+        CHECK(passes(0x1p24f, 1.0f) == 3);
+
+        // Past them: a y whose low half would be subnormal, an infinite one, and an x or a y with no remainder
+        CHECK(damp::fmod(1.0f, 3e-33f) == exact(1.0f, 3e-33f));
+        CHECK(damp::fmod(-2.5f, damp::test::runtime_inf<float>()) == -2.5f);
+        CHECK_FALSE(damp::isfinite(damp::fmod(damp::test::runtime_inf<float>(), 2.0f)));
+        CHECK_FALSE(damp::isfinite(damp::fmod(damp::test::runtime_nan<float>(), 2.0f)));
+        CHECK_FALSE(damp::isfinite(damp::MathBackend<float>::fmod(2.0f, damp::test::runtime_nan<float>()))); // past damp::fmod's y == 0, which fast-math may read a NaN as
+    }
+
+    TEST_CASE("wrap stays in its interval where x no longer resolves the angle: fmod's remainder") {
+        constexpr float pi = std::numbers::pi_v<float>;
+        for (float x = 1e7f; x < 1e14f; x *= 1.00037f) {
+            const float w = damp::wrap_pi(x);
+            REQUIRE(w >= -pi);
+            REQUIRE(w < pi);
+        }
     }
 }
