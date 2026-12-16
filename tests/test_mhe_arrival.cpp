@@ -44,9 +44,9 @@ constexpr double                  noise(size_t k) {
 constexpr StateSpace<1, 1, 1, double, 1, 1> kTank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
 
 /// A level that is never negative, hard: the estimate never leaves it.
-constexpr design::StateLimits kHardLevel{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
+constexpr design::StateLimits kHardLevel{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
 
-/// The same lower end, soft (the default ECR of 1).
+/// The same lower end, soft (the default softness of 1).
 constexpr design::StateLimits kSoftLevel{.states = {0}, .lower = {0.0}};
 
 /// The tank's noise: a model trusted to 0.01 a tick, a sensor of σ = 0.05.
@@ -242,7 +242,7 @@ TEST_CASE("mhe takes a MeasuredDisturbance as a known input after u, with or wit
 }
 
 TEST_CASE("A StateLimits on a delayed design bounds the plant's states at every window state, and refuses a delay state's index") {
-    const design::StateLimits speed{.states = {1}, .lower = {-0.05}, .upper = {0.05}, .lower_ecr = {0.0}, .upper_ecr = {0.0}};
+    const design::StateLimits speed{.states = {1}, .lower = {-0.05}, .upper = {0.05}, .softness = {.lower = {0.0}, .upper = {0.0}}};
     const auto                art = design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::OutputDelay{0.05}, speed);
     REQUIRE(art.success);
     using Art = decltype(art);

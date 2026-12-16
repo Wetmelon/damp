@@ -404,7 +404,7 @@ TEST_SUITE("MPC unconstrained law") {
         //! sets the range y is scaled by, and last_slack() reports it.
         constexpr StateSpace plant{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
         const auto           settle = [&](double lower) {
-            const auto res = design::mpc<10, 3>(plant, design::MPCCost{.Rdu = 0.1, .ecr_weight = 100.0}, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .lower = {lower}, .upper = {1.0}});
+            const auto res = design::mpc<10, 3>(plant, design::MPCCost{.Rdu = 0.1, .slack_weight = 100.0}, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .lower = {lower}, .upper = {1.0}});
             REQUIRE(res.success);
             MPC    law{res};
             double x = 0.0;

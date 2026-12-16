@@ -76,10 +76,10 @@
  * however far the plant sits from zero. With a TerminalCost this is the QP in absolute
  * coordinates, exactly in exact arithmetic.
  *
- * Soft constraints (ECR). A single slack @f$ \varepsilon \ge 0 @f$ relaxes
+ * Soft constraints. A single slack @f$ \varepsilon \ge 0 @f$ relaxes
  * the output rows: @f$ y \le y_{max} + V\varepsilon @f$ with per-channel
- * softness coefficients V (`OutputLimits::lower_ecr` / `upper_ecr`, default 1)
- * and penalty @f$ \rho_\varepsilon @f$ (`MPCCost::ecr_weight`). V = 0 makes
+ * softness coefficients V (`OutputLimits::softness`, default 1)
+ * and penalty @f$ \rho_\varepsilon @f$ (`MPCCost::slack_weight`). V = 0 makes
  * a row hard. Input and rate constraints are always hard (actuator physics), as MATLAB®'s are by
  * default.
  * This is MATLAB®'s equal-concern-for-relaxation scheme: one slack, so an
@@ -161,7 +161,7 @@
  * constexpr design::ActuatorRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
  * constexpr auto art = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}); // y_ref on every output; left out, a regulator: step(x)
  * // The position kept under 1.02, hard (the DARE terminal cost is the default, as above):
- * constexpr auto capped = design::mpc<15, 15>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}});
+ * constexpr auto capped = design::mpc<15, 15>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}});
  * // MATLAB®'s plain finite-horizon cost instead, the loop certified: design::mpc<15, 5>(sys, design::MPCCost{}, limits, design::TrackedOutputs{}, design::TerminalCost{})
  * static constinit MPC controller{art.as<float>()}; // a failed design does not compile
  * // each tick: u = controller.step(ColVec<1, float>{y_ref}, x); // the state x measured
@@ -347,8 +347,8 @@ namespace design {
  *   C_d.
  * - `StateLimits`: rows on the predicted states it lists over the whole prediction horizon: a
  *   lean, a speed or a temperature the law must keep within without tracking it. A soft row gives
- *   by ECR·ε in the state's own units, as an output's does, the cost being in those units. They
- *   share the output limits' slack, its penalty ρ MPCCost::ecr_weight, and set_limits moves them at run
+ *   by its softness times ε in the state's own units, as an output's does, the cost being in those units. They
+ *   share the output limits' slack, its penalty ρ MPCCost::slack_weight, and set_limits moves them at run
  *   time (MPCLimits::state). An InvariantSet, whose rows do not cover the states, does not compile
  *   beside it.
  * - `DisturbanceLimits`: d̂ is clamped before the target and the QP read it, and set_limits moves
@@ -386,7 +386,7 @@ namespace design {
  *   output the QP weighs or bounds; a weight (an MPCCost's, a TerminalCost's Qy) that is not
  *   finite, symmetric and positive semidefinite, or a slack penalty that is not finite and
  *   positive; RΔu + Ru not positive definite under the DARE cost, or a mode on the unit circle that
- *   no weight sees; a negative or non-finite ECR; and a noise or a .walk the filter's design refuses (design::kalman's).
+ *   no weight sees; a negative or non-finite softness; and a noise or a .walk the filter's design refuses (design::kalman's).
  * - `invalid_parameter`: an ActuatorLimits, ActuatorRateLimits, OutputLimits, StateLimits or
  *   DisturbanceLimits that is not a box (an end NaN or ±Inf, or a lower end above its upper one);
  *   an OutputLimits or StateLimits index past the plant's outputs or the model's states, or listed

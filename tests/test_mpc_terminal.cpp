@@ -62,8 +62,8 @@ constexpr design::ActuatorLimits<1> kUnitInput{.lower = {-1.0}, .upper = {1.0}};
 design::OutputLimits<1> position_box(bool hard) {
     design::OutputLimits<1> position{.outputs = {0}, .lower = {-1.0}, .upper = {1.0}};
     if (hard) {
-        position.lower_ecr(0) = 0.0;
-        position.upper_ecr(0) = 0.0;
+        position.softness.lower(0) = 0.0;
+        position.softness.upper(0) = 0.0;
     }
     return position;
 }

@@ -582,14 +582,14 @@ TEST_CASE("as<float>() refuses a Hessian that does not factor in float") {
 }
 
 TEST_CASE("one hard output side by designated initializer leaves the other side soft") {
-    //! y_lim_ecr was a Bounds: {.upper = {0.0}} set the lower softness to −max(), a hard lower
+    //! the softness was once a Bounds: {.upper = {0.0}} set the lower softness to −max(), a hard lower
     //! bound and ±inf under as<float>().
     const design::ActuatorLimits<1> limits{.lower = {-1.0}, .upper = {1.0}};
     const design::OutputLimits      band{
         .outputs = {0},
         .lower = {0.2},
         .upper = {1.0},
-        .upper_ecr = {0.0}
+        .softness = {.upper = {0.0}}
     };
     const auto art = design::mpc<10, 3>(double_integrator, move_weight(0.1), limits, band, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -612,7 +612,7 @@ TEST_CASE("design::mpc refuses NaN or inverted limits, negative softness and ind
     nan_du.upper[0] = runtime_nan(); // a NaN from its bits at run time: -ffast-math folds a constant one
     CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), nan_du, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), design::ActuatorRateLimits{.lower = {0.2}, .upper = {-0.2}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), design::OutputLimits{.outputs = {0}, .upper_ecr = {-1.0}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), design::OutputLimits{.outputs = {0}, .softness = {.upper = {-1.0}}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
 
     design::MPCCost negative{.Qy = -0.05};
     CHECK(design::mpc<6, 2>(double_integrator, negative, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
@@ -682,7 +682,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
             constexpr float  ts = 1e-3F;
             const StateSpace plant{.A = {{1.0F, ts}, {0.0F, 1.0F}}, .B = {{0.5F * ts * ts * unit}, {ts * unit}}, .C = {{1.0F, 0.0F}}, .Ts = ts};
             const auto       model = discretize(plant, ts, design::InputDelay{ts}).value();
-            design::MPCCost  w{.Rdu = 1e-6F, .ecr_weight = float{1.0e5}};
+            design::MPCCost  w{.Rdu = 1e-6F, .slack_weight = float{1.0e5}};
             CHECK(reaches(design::mpc<2, 1>(model, w, design::TrackedOutputs{}, design::TerminalCost{})));
             CHECK(design::mpc<1, 1>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
         }
@@ -798,7 +798,7 @@ TEST_CASE("float MPC solves with a slack weight 10 times the default") {
     //! The margin the dependence floor of the active set leaves in single precision: the sine of
     //! a row met through the slack falls as 1/√ρ, 3.9·10⁻⁵ here against a floor of 1.1·10⁻⁵. At
     //! 100 times the default it is on the floor, and past that some ticks end Degenerate.
-    const design::MPCCost weights{.Rdu = 0.01, .ecr_weight = 1.0e6};
+    const design::MPCCost weights{.Rdu = 0.01, .slack_weight = 1.0e6};
     const auto            art = design::mpc<30, 10>(double_integrator, weights, soft_box, soft_moves, soft_y, design::TrackedOutputs{});
     REQUIRE(art.success);
     for (const double x0 : {1.5, 20.0}) {
@@ -816,7 +816,7 @@ TEST_CASE("float MPC solves with a slack weight 10 times the default") {
 }
 
 TEST_CASE("float MPC with soft limits in unlike units brakes from outside one, whatever its QP reports") {
-    //! A position in m beside a speed in rpm, one slack for both at the default ECR: in float the
+    //! A position in m beside a speed in rpm, one slack for both at the default softness: in float the
     //! speed's row hardly reaches the slack and some solves read Infeasible, which with every row soft
     //! is never so. The command is the plan's, full braking, not the input held at 0.
     constexpr StateSpace plant{.A = {{0.0, 1e-4}, {0.0, -1.0}}, .B = {{0.0}, {2000.0}}, .C = {{1.0, 0.0}}};
@@ -886,7 +886,7 @@ TEST_CASE_TEMPLATE("MPC under a hard output ceiling below the reference: a solve
     //! plan rides it with no margin, and a rounded state can be past it); what a Success must
     //! mean is that the point meets every row. On the Gram factor 200 of these 300 float ticks
     //! returned Success with a row violated by up to 1.2·10⁵·ε of its terms.
-    constexpr design::OutputLimits ceiling{.outputs = {0}, .upper = {0.8}, .upper_ecr = {0.0}};
+    constexpr design::OutputLimits ceiling{.outputs = {0}, .upper = {0.8}, .softness = {.upper = {0.0}}};
     const auto                     run = [](const auto& art) {
         REQUIRE(art.success);
         using A = std::remove_cvref_t<decltype(art.mpc)>;
@@ -1007,9 +1007,9 @@ TEST_CASE("MPCCost, ActuatorLimits and the limits options take their sizes from 
 
     //! The bounded outputs' count from the list; a side made hard with braces, which deduce nothing.
     constexpr OutputLimits pair{.outputs = {1, 2}, .lower = {-0.4, -0.26}, .upper = {0.4, 0.26}};
-    static_assert(damp::is_same_v<decltype(pair), const OutputLimits<2>> && pair.outputs[1] == 2 && pair.lower_ecr(1) == 1.0);
-    constexpr OutputLimits hard_cap{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}};
-    static_assert(damp::is_same_v<decltype(hard_cap), const OutputLimits<1>> && hard_cap.upper_ecr(0) == 0.0 && hard_cap.lower_ecr(0) == 1.0);
+    static_assert(damp::is_same_v<decltype(pair), const OutputLimits<2>> && pair.outputs[1] == 2 && pair.softness.lower(1) == 1.0);
+    constexpr OutputLimits hard_cap{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}};
+    static_assert(damp::is_same_v<decltype(hard_cap), const OutputLimits<1>> && hard_cap.softness.upper(0) == 0.0 && hard_cap.softness.lower(0) == 1.0);
     //! The terminal set's room is named, as its facet count is known only once the set is computed.
     static_assert(damp::is_same_v<decltype(design::InvariantSet<64>{.target_margin = 0.1}), design::InvariantSet<64, double>> && design::InvariantSet<64>{}.target_margin == 0.05);
     static_assert(design::detail::terminal_rows<design::InvariantSet<64>> == 64 && design::detail::terminal_rows<design::DareCost> == 0);

@@ -696,7 +696,7 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     constexpr auto                   sysd = discretize(plant(), kTs).value();
     constexpr design::MPCCost        weights{.Qy = 20.0, .Rdu = 0.1};
     constexpr design::ActuatorLimits limits{.lower = {-1.0}, .upper = {1.0}};
-    constexpr design::OutputLimits   cap{.outputs = {0}, .upper = {1.0}, .upper_ecr = {0.0}};
+    constexpr design::OutputLimits   cap{.outputs = {0}, .upper = {1.0}, .softness = {.upper = {0.0}}};
     constexpr design::StateLimits    slow{.states = {1}, .lower = {-0.5}, .upper = {0.5}};
     constexpr auto                   bounded = design::mpc<6, 6>(sysd, weights, limits, cap, slow, design::DareCost{}, design::QPIterations{30}, design::TrackedOutputs{});
     constexpr auto                   reordered = design::mpc<6, 6>(sysd, weights, limits, design::QPIterations{30}, design::DareCost{}, slow, cap, design::TrackedOutputs{});

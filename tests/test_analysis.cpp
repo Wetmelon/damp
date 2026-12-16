@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "damp/analysis/analysis.hpp"
+#include "damp/backend.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/filters/iir_design.hpp"
 #include "damp/math/math.hpp"

@@ -43,9 +43,9 @@ constexpr double                  noise(size_t k) {
 constexpr StateSpace<1, 1, 1, double, 1, 1> kTank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
 
 /// A level that is never negative, hard: the estimate never leaves it.
-constexpr design::StateLimits kHardLevel{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
+constexpr design::StateLimits kHardLevel{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
 
-/// The same lower end, soft (the default ECR of 1).
+/// The same lower end, soft (the default softness of 1).
 constexpr design::StateLimits kSoftLevel{.states = {0}, .lower = {0.0}};
 
 /// The tank's noise: a model trusted to 0.01 a tick, a sensor of σ = 0.05.
@@ -118,9 +118,9 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
     const Matrix R{{2.5e-3}};
 
     // 3. State the physics the estimate must respect: a level is never
-    //    negative, hard (lower_ecr 0). (Left out, every state is unbounded -
+    //    negative, hard (softness.lower 0). (Left out, every state is unbounded -
     //    this is the only extra input MHE needs over a Kalman filter.)
-    const design::StateLimits limits{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
+    const design::StateLimits limits{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
 
     // 4. Synthesize with an 8-sample window and construct the runtime.
     const auto art = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, limits);
@@ -271,11 +271,11 @@ TEST_CASE("mhe rejects invalid inputs") {
     CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {1}, .lower = {0.0}}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0, 0}}).status == design::DesignStatus::invalid_parameter);
 
-    //! A softness below 0, or not a number, as design::mpc's ECR.
-    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0}, .lower = {0.0}, .lower_ecr = {-1.0}}).status == design::DesignStatus::bad_weights);
-    design::StateLimits<1> nan_ecr{.states = {0}, .lower = {0.0}};
-    nan_ecr.upper_ecr(0) = runtime_nan<double>();
-    CHECK(design::mhe<4>(ok, noise, nan_ecr).status == design::DesignStatus::bad_weights);
+    //! A softness below 0, or not a number, as design::mpc's.
+    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0}, .lower = {0.0}, .softness = {.lower = {-1.0}}}).status == design::DesignStatus::bad_weights);
+    design::StateLimits<1> nan_softness{.states = {0}, .lower = {0.0}};
+    nan_softness.softness.upper(0) = runtime_nan<double>();
+    CHECK(design::mhe<4>(ok, noise, nan_softness).status == design::DesignStatus::bad_weights);
 }
 
 TEST_CASE("MHE takes the noise through the plant's G and H, as design::kalman") {
@@ -375,7 +375,7 @@ TEST_CASE("MHE with a state pinned at zero by equal limits solves every tick") {
     plant.B = Matrix<2, 1>{{0.5 * Ts * Ts}, {Ts}};
     plant.C = Matrix{{1.0, 0.0}};
     plant.Ts = Ts;
-    const design::StateLimits limits{.states = {1}, .lower = {0.0}, .upper = {0.0}, .lower_ecr = {0.0}, .upper_ecr = {0.0}};
+    const design::StateLimits limits{.states = {1}, .lower = {0.0}, .upper = {0.0}, .softness = {.lower = {0.0}, .upper = {0.0}}};
     const auto                art = design::mhe<4>(plant, design::KalmanNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-3}}, .R = 2.5e-3}, limits);
     REQUIRE(art.success);
     MHE estimator{art};
@@ -507,8 +507,8 @@ TEST_CASE("A StateLimits bounds only the states it lists, and the QP carries row
 
     //! The speed hard at ±0.05, the position free; then both listed, the position unbounded: the
     //! rows a box on every state carried.
-    const design::StateLimits speed{.states = {1}, .lower = {-0.05}, .upper = {0.05}, .lower_ecr = {0.0}, .upper_ecr = {0.0}};
-    const design::StateLimits both{.states = {0, 1}, .lower = {-big, -0.05}, .upper = {big, 0.05}, .lower_ecr = {0.0, 0.0}, .upper_ecr = {0.0, 0.0}};
+    const design::StateLimits speed{.states = {1}, .lower = {-0.05}, .upper = {0.05}, .softness = {.lower = {0.0}, .upper = {0.0}}};
+    const design::StateLimits both{.states = {0, 1}, .lower = {-big, -0.05}, .upper = {big, 0.05}, .softness = {.lower = {0.0, 0.0}, .upper = {0.0, 0.0}}};
     const auto                one = design::mhe<6>(plant, cov, speed);
     const auto                every = design::mhe<6>(plant, cov, both);
     const auto                free = design::mhe<6>(plant, cov);
@@ -553,7 +553,7 @@ TEST_CASE("A soft StateLimits gives way to a strong pull of the readings, a hard
     const design::KalmanNoise<1, 1> noise{.Q = 1e-4, .R = 1e-3};
     const auto                      hard = design::mhe<8>(kTank, noise, kHardLevel);
     const auto                      soft = design::mhe<8>(kTank, noise, kSoftLevel);
-    const auto                      softer = design::mhe<8>(kTank, noise, design::StateLimits{.states = {0}, .lower = {0.0}, .lower_ecr = {10.0}});
+    const auto                      softer = design::mhe<8>(kTank, noise, design::StateLimits{.states = {0}, .lower = {0.0}, .softness = {.lower = {10.0}}});
     const auto                      free = design::mhe<8>(kTank, noise);
     REQUIRE(hard.success);
     REQUIRE(soft.success);
@@ -581,11 +581,11 @@ TEST_CASE("A soft StateLimits gives way to a strong pull of the readings, a hard
     CHECK(s.state()(0) < -1e-3);              // soft: exceeded
     CHECK(s.last_slack() > 0.0);              // through the slack
     CHECK(s.state()(0) > f.state()(0) + 0.1); // still held well above where the readings pull
-    CHECK(s10.state()(0) < s.state()(0));     // a larger ECR gives way more readily
+    CHECK(s10.state()(0) < s.state()(0));     // a larger softness gives way more readily
     CHECK(s10.state()(0) > f.state()(0));
 }
 
-TEST_CASE_TEMPLATE("A soft StateLimits' ECR is in the state's units: an end that is not active and the units of the state leave the estimate as it was", T, double, float) {
+TEST_CASE_TEMPLATE("A StateLimits' softness is in the state's units: an end that is not active and the units of the state leave the estimate as it was", T, double, float) {
     //! The level reads 0.2 below empty, and the soft lower end gives way: the estimate depends on its softness.
     const auto run = [](const auto& design, double per_unit) {
         const auto art = design.template as<T>();
@@ -598,8 +598,8 @@ TEST_CASE_TEMPLATE("A soft StateLimits' ECR is in the state's units: an end that
             out[k] = est.state()(0) / static_cast<T>(per_unit);
         }
         CHECK(est.last_slack() > T{0});
-        // The rows on the slack: the estimate is past its limit by at most ECR·ε, in its own units.
-        CHECK(-est.state()(0) <= est.last_slack() * art.lower_ecr(0) * static_cast<T>(1.001));
+        // The rows on the slack: the estimate is past its limit by at most its softness times ε, in its own units.
+        CHECK(-est.state()(0) <= est.last_slack() * art.softness.lower(0) * static_cast<T>(1.001));
         return out;
     };
     const T    tol = damp::sqrt(eps<T>()) * static_cast<T>(0.1); // 3e-5 in float, on a level of 0.2
@@ -611,13 +611,13 @@ TEST_CASE_TEMPLATE("A soft StateLimits' ECR is in the state's units: an end that
         CAPTURE(worst);
         CHECK(worst <= tol);
     };
-    const auto one_sided = run(design::mhe<8>(kTank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .lower_ecr = {3.0}}), 1.0);
+    const auto one_sided = run(design::mhe<8>(kTank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .softness = {.lower = {3.0}}}), 1.0);
     CHECK(one_sided[39] < static_cast<T>(-1e-3));
 
     //! The upper end, never reached, at 1 to 1000: the lower one is as soft.
     for (const double upper : {1.0, 2.0, 50.0, 1000.0}) {
         CAPTURE(upper);
-        same(run(design::mhe<8>(kTank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {upper}, .lower_ecr = {3.0}, .upper_ecr = {3.0}}), 1.0), one_sided);
+        same(run(design::mhe<8>(kTank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {upper}, .softness = {.lower = {3.0}, .upper = {3.0}}}), 1.0), one_sided);
     }
 
     //! The level in another unit, c of them to one of the first, its limits and softness with it.
@@ -628,12 +628,12 @@ TEST_CASE_TEMPLATE("A soft StateLimits' ECR is in the state's units: an end that
         }
         CAPTURE(c);
         const StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10 * c}}, .C = {{1.0 / c}}, .G = {{c}}, .Ts = 0.1};
-        same(run(design::mhe<8>(tank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {2.0 * c}, .lower_ecr = {3.0 * c}, .upper_ecr = {3.0 * c}}), c), one_sided);
+        same(run(design::mhe<8>(tank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {2.0 * c}, .softness = {.lower = {3.0 * c}, .upper = {3.0 * c}}}), c), one_sided);
     }
 
     //! A hard end has no softness to rescale: the range of the limits changes nothing, and no slack is taken.
     for (const double upper : {2.0, 1000.0}) {
-        const auto art = design::mhe<8>(kTank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {upper}, .lower_ecr = {0.0}, .upper_ecr = {0.0}}).template as<T>();
+        const auto art = design::mhe<8>(kTank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {upper}, .softness = {.lower = {0.0}, .upper = {0.0}}}).template as<T>();
         REQUIRE(art.success);
         MHE est{art};
         for (size_t k = 0; k < 40; ++k) {

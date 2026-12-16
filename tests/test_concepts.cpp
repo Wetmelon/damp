@@ -296,7 +296,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
         }
 
         //! The same with a hard ceiling under the readings: the runtime sized by the design.
-        const auto bounded = design::mhe<4>(tank, design::KalmanNoise{.Q = 1e-4, .R = 1e-3}, design::StateLimits{.states = {0}, .upper = {0.35}, .upper_ecr = {0.0}});
+        const auto bounded = design::mhe<4>(tank, design::KalmanNoise{.Q = 1e-4, .R = 1e-3}, design::StateLimits{.states = {0}, .upper = {0.35}, .softness = {.upper = {0.0}}});
         REQUIRE(bounded.success);
         MHE capped{bounded};
         static_assert(damp::is_same_v<decltype(capped), MHE<1, 1, 1, 4, double, 1>>);

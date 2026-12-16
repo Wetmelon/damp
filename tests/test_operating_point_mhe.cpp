@@ -35,8 +35,8 @@ constexpr design::OperatingPoint   kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7
 constexpr design::KalmanNoise      kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4};
 constexpr design::InputDisturbance kLoad{.walk = 1e-2};
 // The MHE: a hard floor under the position, absolute 0.3, by hand 0.3 − 0.5.
-constexpr design::StateLimits kFloor{.states = {0}, .lower = {0.3}, .lower_ecr = {0.0}};
-constexpr design::StateLimits kFloorHand{.states = {0}, .lower = {0.3 - 0.5}, .lower_ecr = {0.0}};
+constexpr design::StateLimits kFloor{.states = {0}, .lower = {0.3}, .softness = {.lower = {0.0}}};
+constexpr design::StateLimits kFloorHand{.states = {0}, .lower = {0.3 - 0.5}, .softness = {.lower = {0.0}}};
 constexpr auto                kMhe = design::mhe<6>(kCart, kTs, kNoise, kFloor, kPoint);
 constexpr auto                kMheHand = design::mhe<6>(kCart, kTs, kNoise, kFloorHand);
 constexpr auto                kMheLoad = design::mhe<6>(kCart, kTs, kNoise, kFloor, kLoad, kPoint);
@@ -60,8 +60,8 @@ constexpr design::OperatingPoint kFar{.x = {4096.0, 0.0}, .u = {2.0}, .y = {4096
 // The MHE there, with an InputDelay: the delay states are the inputs applied. Its floor is 0.25
 // under the point, on the float grid at 4096: a limit is given absolute, and one off that grid is
 // another limit in float than its hand one less the point.
-constexpr design::StateLimits kFarFloor{.states = {0}, .lower = {4096.0 - 0.25}, .lower_ecr = {0.0}};
-constexpr design::StateLimits kFarFloorHand{.states = {0}, .lower = {-0.25}, .lower_ecr = {0.0}};
+constexpr design::StateLimits kFarFloor{.states = {0}, .lower = {4096.0 - 0.25}, .softness = {.lower = {0.0}}};
+constexpr design::StateLimits kFarFloorHand{.states = {0}, .lower = {-0.25}, .softness = {.lower = {0.0}}};
 constexpr auto                kMheFar = design::mhe<6>(kCart, kTs, kNoise, kFarFloor, design::InputDelay<2>{0.08}, kFar);
 constexpr auto                kMheFarHand = design::mhe<6>(kCart, kTs, kNoise, kFarFloorHand, design::InputDelay<2>{0.08});
 static_assert(kMheFar.success && kMheFarHand.success);

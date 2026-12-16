@@ -696,23 +696,23 @@ struct AnyField {
  *        slot's default, which spec_set refuses with the slot's message
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
- * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru and ecr_weight, ClassicalDOBSpec's
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru and slack_weight, ClassicalDOBSpec's
  * q_bandwidth), each a value, a list or a
  * matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 10 entries (a list
  * of poles, in one pair of braces or two), reach that refusal rather than "no matching function".
  * It is never designed with.
  */
 struct Unspelled {
-    AnyField Q{};           ///< LQRCost's and KalmanNoise's
-    AnyField R{};           ///< LQRCost's and KalmanNoise's
-    AnyField N{};           ///< LQRCost's
-    AnyField K{};           ///< Gain's
-    AnyField M{};           ///< ObserverGain's
-    AnyField Qy{};          ///< MPCCost's
-    AnyField Rdu{};         ///< MPCCost's
-    AnyField Ru{};          ///< MPCCost's
-    AnyField ecr_weight{};  ///< MPCCost's
-    AnyField q_bandwidth{}; ///< ClassicalDOBSpec's
+    AnyField Q{};            ///< LQRCost's and KalmanNoise's
+    AnyField R{};            ///< LQRCost's and KalmanNoise's
+    AnyField N{};            ///< LQRCost's
+    AnyField K{};            ///< Gain's
+    AnyField M{};            ///< ObserverGain's
+    AnyField Qy{};           ///< MPCCost's
+    AnyField Rdu{};          ///< MPCCost's
+    AnyField Ru{};           ///< MPCCost's
+    AnyField slack_weight{}; ///< MPCCost's
+    AnyField q_bandwidth{};  ///< ClassicalDOBSpec's
 };
 
 /**

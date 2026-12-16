@@ -50,7 +50,7 @@ struct MPCStageCost {
     Matrix<NY, NY, T> Qy = Matrix<NY, NY, T>::identity();  ///< Output tracking weight
     Matrix<NU, NU, T> Rdu = Matrix<NU, NU, T>::identity(); ///< Move weight on Δu
     Matrix<NU, NU, T> Ru{};                                ///< Input-deviation weight on u − u_t
-    T                 ecr_weight{static_cast<T>(1.0e5)};   ///< Soft-constraint slack penalty ρ_ε
+    T                 slack_weight{static_cast<T>(1.0e5)}; ///< Soft-constraint slack penalty ρ_ε
 };
 
 /** @brief Whether @p C is an MPCCost whose weights fit a plant of @p NU inputs and @p NY outputs: each NY × NY or NU × NU, a scalar for one, or left out. */
@@ -69,7 +69,7 @@ template<size_t NU, size_t NY, typename T, typename TQy, typename TRdu, typename
         .Qy = square_matrix<NY, T>(cost.Qy, Matrix<NY, NY, T>::identity()),
         .Rdu = square_matrix<NU, T>(cost.Rdu, Matrix<NU, NU, T>::identity()),
         .Ru = square_matrix<NU, T>(cost.Ru, Matrix<NU, NU, T>{}),
-        .ecr_weight = static_cast<T>(cost.ecr_weight),
+        .slack_weight = static_cast<T>(cost.slack_weight),
     };
 }
 
@@ -111,15 +111,13 @@ template<size_t NU, typename T, typename... Opts>
         const auto limits = the<kind::OutputLimits>(opts...);
         copy_listed(out.y_outputs, limits.outputs);
         out.limits.output = box_of<T>(limits.lower, limits.upper);
-        out.y_lower_ecr = ColVec<NYC, T>{limits.lower_ecr.template as<T>()};
-        out.y_upper_ecr = ColVec<NYC, T>{limits.upper_ecr.template as<T>()};
+        out.y_softness = limits.softness.template as<T>();
     }
     if constexpr (NXC > 0) {
         const auto limits = the<kind::StateLimits>(opts...);
         copy_listed(out.x_states, limits.states);
         out.limits.state = box_of<T>(limits.lower, limits.upper);
-        out.x_lower_ecr = ColVec<NXC, T>{limits.lower_ecr.template as<T>()};
-        out.x_upper_ecr = ColVec<NXC, T>{limits.upper_ecr.template as<T>()};
+        out.x_softness = limits.softness.template as<T>();
     }
     return out;
 }
@@ -192,13 +190,11 @@ template<size_t N, typename T>
     return out;
 }
 
-/** @brief The weights and softness design::mpc accepts: PSD weights (a TerminalCost's @p Qy_last too), a finite positive ECR weight, finite ECR coefficients ≥ 0. */
+/** @brief The weights and softness design::mpc accepts: PSD weights (a TerminalCost's @p Qy_last too), a finite positive slack weight, every softness finite and ≥ 0. */
 template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
 [[nodiscard]] constexpr bool mpc_weights_valid(const MPCStageCost<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
-    const auto softness = [](T v) { return damp::isfinite(v) && v >= T{0}; };
     return mpc_weight_valid(w.Qy) && mpc_weight_valid(Qy_last) && mpc_weight_valid(w.Rdu) && mpc_weight_valid(w.Ru)
-        && damp::isfinite(w.ecr_weight) && w.ecr_weight > T{0} && mat::all_of(c.y_lower_ecr, softness) && mat::all_of(c.y_upper_ecr, softness)
-        && mat::all_of(c.x_lower_ecr, softness) && mat::all_of(c.x_upper_ecr, softness);
+        && damp::isfinite(w.slack_weight) && w.slack_weight > T{0} && c.y_softness.valid() && c.x_softness.valid();
 }
 
 /**
@@ -939,7 +935,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
     for (size_t k = 0; k < NYC; ++k) {
         scale_listed(k) = art.scale_y(constraints.y_outputs[k]);
     }
-    art.scale_slack = slack_scale(damp::max(softest_row(constraints.y_lower_ecr, constraints.y_upper_ecr, scale_listed), softest_row(constraints.x_lower_ecr, constraints.x_upper_ecr, art.scale_x)));
+    art.scale_slack = slack_scale(damp::max(softest_row(constraints.y_softness, scale_listed), softest_row(constraints.x_softness, art.scale_x)));
 
     //! The cost is the physical signals'; the QP's are scaled, so its weights are the cost's
     //! carried onto them: the scaling conditions the QP and leaves its minimizer where it was (#255).
@@ -947,7 +943,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
         .Qy = on_scaled_signal(cost.Qy, art.scale_y),
         .Rdu = on_scaled_signal(cost.Rdu, art.scale_u),
         .Ru = on_scaled_signal(cost.Ru, art.scale_u),
-        .ecr_weight = cost.ecr_weight * art.scale_slack * art.scale_slack,
+        .slack_weight = cost.slack_weight * art.scale_slack * art.scale_slack,
     };
     MPCTerminalChoice<NY, T> terminal = terminal_option;
     terminal.Qy = on_scaled_signal(terminal_option.Qy, art.scale_y);
@@ -1012,7 +1008,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
     }
     art.H.template block<NZ, NZ>(0, 0) = T{2} * Hm;
     if constexpr (Art::NS > 0) {
-        art.H(NZ, NZ) = T{2} * weights.ecr_weight;
+        art.H(NZ, NZ) = T{2} * weights.slack_weight;
     }
 
     for (size_t i = 0; i < NC; ++i) {
@@ -1074,8 +1070,8 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
                 art.B_map(row, c) = -pred.Phi(from, c);
             }
             const T unit = art.scale_slack / art.scale_y(constraints.y_outputs[j]); // y ≤ upper + V·ε, scaled
-            art.A_con.A(R::y + row, NZ) = -constraints.y_upper_ecr(j) * unit;
-            art.A_con.lower_offset(R::y + row) = -(constraints.y_upper_ecr(j) + constraints.y_lower_ecr(j)) * unit;
+            art.A_con.A(R::y + row, NZ) = -constraints.y_softness.upper(j) * unit;
+            art.A_con.lower_offset(R::y + row) = -(constraints.y_softness.upper(j) + constraints.y_softness.lower(j)) * unit;
         }
     }
     if constexpr (NXC > 0) {
@@ -1090,8 +1086,8 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
         for (size_t kb = 0; kb < NP; ++kb) {
             for (size_t j = 0; j < NXC; ++j) {
                 const T unit = art.scale_slack / art.scale_x(j);
-                art.A_con.A(R::x + (kb * NXC) + j, NZ) = -constraints.x_upper_ecr(j) * unit;
-                art.A_con.lower_offset(R::x + (kb * NXC) + j) = -(constraints.x_upper_ecr(j) + constraints.x_lower_ecr(j)) * unit;
+                art.A_con.A(R::x + (kb * NXC) + j, NZ) = -constraints.x_softness.upper(j) * unit;
+                art.A_con.lower_offset(R::x + (kb * NXC) + j) = -(constraints.x_softness.upper(j) + constraints.x_softness.lower(j)) * unit;
             }
         }
     }
@@ -1562,7 +1558,7 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
         static_assert(
             kFits,
             "MPCCost weighs every output and input of the plant: .Qy NY x NY, .Rdu and .Ru NU x NU, each a Matrix, a floating-point scalar for one, or left out "
-            "(Qy and Rdu the identity, Ru zero), and .ecr_weight a number."
+            "(Qy and Rdu the identity, Ru zero), and .slack_weight a number."
         );
         if constexpr (kFits) {
             return refuse_model(mpc_with<D, NP, NC>(sys, Ts, stage_cost_of<NU, NY, T>(cost), point, opts...));

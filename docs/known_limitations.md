@@ -201,8 +201,8 @@ The limit is the reading itself. A `float` near y_op resolves about half an ulp 
   - That hold does not restore output or terminal-set feasibility.
   - Soft-output ticks still apply the exhausted iterate, then the u box: `last_qp_status()` is the only sign of it.
 - MPC in float:
-  - The active set has a margin of about 100 in the slack weight `ecr_weight` over its default of 1e5; past it, some ticks end Degenerate.
-  - Soft limits in very different units share one slack: where one's ECR over its range is below about 10⁻⁴ of the largest one's, some ticks end Infeasible or Degenerate. Give each an ECR in proportion to its range.
+  - The active set has a margin of about 100 in the slack weight `slack_weight` over its default of 1e5; past it, some ticks end Degenerate.
+  - Soft limits in very different units share one slack: where a softness is below a thousandth of its signal's range, some ticks end Infeasible or Degenerate in float. Give each a softness about its range (`design::Softness`).
   - A hard output limit the plan rides at full input can read Infeasible on a tick in a hundred, the rounded state lying past what the input can still reach.
   - `as<float>()` refuses a design whose Hessian does not factor in float: a condition number of about 1e6 or more, from a long horizon on an integrating or unstable plant, or a small move weight.
 

@@ -16,6 +16,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/state_limits.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -251,10 +252,10 @@ template<typename T>
 
 /** @brief The largest softness of some soft rows as the QP scales them, V/s: 0 when they are all hard, or there is none. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr T softest_row(const ColVec<N, T>& lower_ecr, const ColVec<N, T>& upper_ecr, const ColVec<N, T>& scale) {
+[[nodiscard]] constexpr T softest_row(const Softness<N, T>& softness, const ColVec<N, T>& scale) {
     T softest{0};
     for (size_t j = 0; j < N; ++j) {
-        softest = damp::max(softest, damp::max(lower_ecr(j), upper_ecr(j)) / scale(j));
+        softest = damp::max(softest, damp::max(softness.lower(j), softness.upper(j)) / scale(j));
     }
     return softest;
 }

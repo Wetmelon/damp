@@ -61,7 +61,7 @@ constexpr auto kMpcMoved = design::mpc<12, 4>(kCart, kTs, kCost, design::Tracked
 static_assert(kMpc.success && kMpcHand.success && kMpcMoved.success);
 constexpr design::KalmanNoise kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4};
 // The MHE: a hard floor under the position, absolute 0.3, by hand 0.3 − 0.5.
-constexpr design::StateLimits kFloor{.states = {0}, .lower = {0.3}, .lower_ecr = {0.0}};
+constexpr design::StateLimits kFloor{.states = {0}, .lower = {0.3}, .softness = {.lower = {0.0}}};
 // The inverses, on a lag that the stable inverse takes (the sampled double integrator's zero at −1
 // it refuses): 1/((s + 1)(s + 2)), held at x = 0.4 by u = 0.8.
 constexpr StateSpace             kLag{.A = Matrix{{0.0, 1.0}, {-2.0, -3.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};

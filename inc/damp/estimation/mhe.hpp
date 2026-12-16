@@ -33,8 +33,8 @@
  *
  * Soft limits, as design::mpc's. A StateLimits is soft by default: one slack
  * @f$ \varepsilon \ge 0 @f$ relaxes every soft row, @f$ x_i \le \bar x_i + V_i \varepsilon @f$
- * with @f$ V_i @f$ the row's ECR coefficient (StateLimits::lower_ecr, upper_ecr), at the cost
- * @f$ \rho_\varepsilon \varepsilon^2 @f$, @f$ \rho_\varepsilon = 10^5 @f$ (MPCCost::ecr_weight's
+ * with @f$ V_i @f$ the end's softness (StateLimits::softness), at the cost
+ * @f$ \rho_\varepsilon \varepsilon^2 @f$, @f$ \rho_\varepsilon = 10^5 @f$ (MPCCost::slack_weight's
  * default). The residuals of J are in standard deviations of their noise, so a violation of
  * @f$ V_i / 100 @f$, in the state's units, costs about as much as one reading 3σ off: a limit that holds against
  * noise but gives way to a run of readings that disagree with it (a sensor offset, a limit set
@@ -87,7 +87,7 @@
  * @code
  * constexpr double kTs = 0.1;
  * // Level estimator that can never report a negative level (a hard lower end), its QP capped at 20 iterations a tick:
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
+ * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
@@ -341,7 +341,7 @@ struct RecursiveArrival {
  *        model the bounds on the disturbance estimate d̂, in d's units. One left out is unbounded,
  *        and a field the estimator does not have is empty.
  *
- * The softness (ECR), the weights and the QP budget stay as designed. `auto l = mhe.limits();
+ * The softness, the weights and the QP budget stay as designed. `auto l = mhe.limits();
  * l.state.lower(0) = …; mhe.set_limits(l);` moves one, as on an MPC (MPCLimits::state). A design's
  * result holds the limits its runtime starts with in the same struct (MHEResult::limits).
  *
@@ -444,35 +444,34 @@ struct [[nodiscard]] MHEResult {
     static_assert(NDC == 0 || NDC == ND, "The rows on d̂ are every disturbance state's, or none.");
     static_assert(HoldsInputDelay || (ND == NU && NID > 0), "Only an InputDisturbance on a delayed input puts the input delay states in the window.");
 
-    TwoSidedRows<NZ, NI, T>          A_con{};                                       ///< Box rows on the scaled listed states, −V·scale_slack/scale_x on the scaled ε for each side, rows on d̂, then −ε ≤ 0
-    Bounds<NI, T>                    b_bound{};                                     ///< The rows' bounds, scaled: the listed states', d̂'s, then 0; an unbounded end a sentinel
-    Matrix<nxw, nxw, T>              M_a{};                                         ///< 2·P∞⁻¹ (arrival gradient map)
-    Matrix<nxw, nxw, T>              M_q{};                                         ///< 2·Q⁻¹ (hessian())
-    Matrix<nxw, NY, T>               M_cy{};                                        ///< 2·CᵀR⁻¹ (measurement gradient map)
-    Matrix<nxw, nuw, T>              M_qu{};                                        ///< 2·Q⁻¹B (process gradient map, next state)
-    Matrix<nxw, nuw, T>              M_aqu{};                                       ///< 2·AᵀQ⁻¹B (process gradient map, current state)
-    Matrix<nxw, nxw, T>              Ap_x{};                                        ///< A(I − M C), M the innovation gain (arrival-prior update, prior term)
-    Matrix<nxw, NY, T>               Ap_y{};                                        ///< A·M, the Kalman predictor gain (arrival-prior update, measurement term)
-    Matrix<nxw, nuw, T>              Ap_u{};                                        ///< B, the window's input map (arrival-prior update, input term; predict)
-    Matrix<nxw, nxw, T>              A{};                                           ///< The window's state update (predict, the recursive arrival's time update)
-    Matrix<NY, nxw, T>               C{};                                           ///< The window's reading, of the state it is of (the recursive arrival's measurement update, the late readings')
-    detail::WindowFactor<nxw, NH, T> window{};                                      ///< The factor of the window's Hessian, but for its first block, which the arrival weights
-    Matrix<nxw, nxw, T>              arrival_factor{};                              ///< Lower-triangular factor of P∞ = S Sᵀ: the arrival covariance a RecursiveArrival starts from
-    Matrix<nxw, nxw, T>              process_factor{};                              ///< Lower-triangular factor of the window's process covariance Q (the recursive arrival's time update)
-    Matrix<NY, NY, T>                reading_factor{};                              ///< Lower-triangular factor of the window's reading covariance R (its measurement update)
-    MHELimits<NXC, T, NDC>           limits{};                                      ///< The limits in force: the design's, or the last set_limits
-    damp::array<size_t, NXC>         states{};                                      ///< The bounded states (StateLimits::states), the plant's
-    ColVec<NXC, T>                   lower_ecr = Matrix<NXC, 1, T>::constant(T{1}); ///< Softness of the limits.state.lower rows (0: hard)
-    ColVec<NXC, T>                   upper_ecr = Matrix<NXC, 1, T>::constant(T{1}); ///< Softness of the limits.state.upper rows (0: hard)
-    ColVec<NXC, T>                   scale_x{};                                     ///< Scale factors of the bounded states (their range, else 1)
-    T                                scale_slack{1};                                ///< The slack's scale factor: ε is this times the QP's
-    size_t                           max_qp_iterations{};                           ///< Per-tick QP iteration budget
-    bool                             recursive_arrival{false};                      ///< The arrival weight is propagated each tick (RecursiveArrival), not held at P∞⁻¹
-    bool                             success{false};                                ///< status == DesignStatus::ok
-    DesignStatus                     status{DesignStatus::not_converged};           ///< ok, or why the design failed
-    damp::array<size_t, NY>          reading_lag{};                                 ///< Samples from the window state a reading is of to its arrival: 0 for one on time
-    damp::array<size_t, NY>          part_period{};                                 ///< 1 for a reading taken within a period, the window's late-reading state then, 0 for one taken at a sample
-    [[no_unique_address]] Point      operating_point{};                             ///< The point the model was linearized about (OP): the readings, the inputs, the estimate and the limits are absolute about it
+    TwoSidedRows<NZ, NI, T>          A_con{};                             ///< Box rows on the scaled listed states, −V·scale_slack/scale_x on the scaled ε for each side, rows on d̂, then −ε ≤ 0
+    Bounds<NI, T>                    b_bound{};                           ///< The rows' bounds, scaled: the listed states', d̂'s, then 0; an unbounded end a sentinel
+    Matrix<nxw, nxw, T>              M_a{};                               ///< 2·P∞⁻¹ (arrival gradient map)
+    Matrix<nxw, nxw, T>              M_q{};                               ///< 2·Q⁻¹ (hessian())
+    Matrix<nxw, NY, T>               M_cy{};                              ///< 2·CᵀR⁻¹ (measurement gradient map)
+    Matrix<nxw, nuw, T>              M_qu{};                              ///< 2·Q⁻¹B (process gradient map, next state)
+    Matrix<nxw, nuw, T>              M_aqu{};                             ///< 2·AᵀQ⁻¹B (process gradient map, current state)
+    Matrix<nxw, nxw, T>              Ap_x{};                              ///< A(I − M C), M the innovation gain (arrival-prior update, prior term)
+    Matrix<nxw, NY, T>               Ap_y{};                              ///< A·M, the Kalman predictor gain (arrival-prior update, measurement term)
+    Matrix<nxw, nuw, T>              Ap_u{};                              ///< B, the window's input map (arrival-prior update, input term; predict)
+    Matrix<nxw, nxw, T>              A{};                                 ///< The window's state update (predict, the recursive arrival's time update)
+    Matrix<NY, nxw, T>               C{};                                 ///< The window's reading, of the state it is of (the recursive arrival's measurement update, the late readings')
+    detail::WindowFactor<nxw, NH, T> window{};                            ///< The factor of the window's Hessian, but for its first block, which the arrival weights
+    Matrix<nxw, nxw, T>              arrival_factor{};                    ///< Lower-triangular factor of P∞ = S Sᵀ: the arrival covariance a RecursiveArrival starts from
+    Matrix<nxw, nxw, T>              process_factor{};                    ///< Lower-triangular factor of the window's process covariance Q (the recursive arrival's time update)
+    Matrix<NY, NY, T>                reading_factor{};                    ///< Lower-triangular factor of the window's reading covariance R (its measurement update)
+    MHELimits<NXC, T, NDC>           limits{};                            ///< The limits in force: the design's, or the last set_limits
+    damp::array<size_t, NXC>         states{};                            ///< The bounded states (StateLimits::states), the plant's
+    Softness<NXC, T>                 softness{};                          ///< Of the limits.state rows (0: hard)
+    ColVec<NXC, T>                   scale_x{};                           ///< Scale factors of the bounded states (their range, else 1)
+    T                                scale_slack{1};                      ///< The slack's scale factor: ε is this times the QP's
+    size_t                           max_qp_iterations{};                 ///< Per-tick QP iteration budget
+    bool                             recursive_arrival{false};            ///< The arrival weight is propagated each tick (RecursiveArrival), not held at P∞⁻¹
+    bool                             success{false};                      ///< status == DesignStatus::ok
+    DesignStatus                     status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    damp::array<size_t, NY>          reading_lag{};                       ///< Samples from the window state a reading is of to its arrival: 0 for one on time
+    damp::array<size_t, NY>          part_period{};                       ///< 1 for a reading taken within a period, the window's late-reading state then, 0 for one taken at a sample
+    [[no_unique_address]] Point      operating_point{};                   ///< The point the model was linearized about (OP): the readings, the inputs, the estimate and the limits are absolute about it
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -483,7 +482,7 @@ struct [[nodiscard]] MHEResult {
     /** @brief The design in another scalar; refused (singular) when H does not factor in it. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        static_assert(detail::member_count<MHEResult> == 29, "MHEResult: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MHEResult> == 28, "MHEResult: a member added here needs a line in as<U>()");
         as_t<U> out{
             .A_con = A_con.template as<U>(),
             .b_bound = b_bound.template as<U>(),
@@ -503,8 +502,7 @@ struct [[nodiscard]] MHEResult {
             .reading_factor = reading_factor.template as<U>(),
             .limits = limits.template as<U>(),
             .states = states,
-            .lower_ecr = ColVec<NXC, U>{lower_ecr.template as<U>()},
-            .upper_ecr = ColVec<NXC, U>{upper_ecr.template as<U>()},
+            .softness = softness.template as<U>(),
             .scale_x = ColVec<NXC, U>{scale_x.template as<U>()},
             .scale_slack = static_cast<U>(scale_slack),
             .max_qp_iterations = max_qp_iterations,
@@ -545,7 +543,7 @@ struct WithoutUnboundedRows<design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, 
 
     /** @brief The design @p res without its rows on d̂. */
     [[nodiscard]] static constexpr Result of(const Design& res) {
-        static_assert(member_count<Design> == 29, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Design> == 28, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
         const bool bounded = bounds_anything(res.limits.disturbance);
         Result     out{
             .M_a = res.M_a,
@@ -564,8 +562,7 @@ struct WithoutUnboundedRows<design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, 
             .reading_factor = res.reading_factor,
             .limits = {.state = res.limits.state},
             .states = res.states,
-            .lower_ecr = res.lower_ecr,
-            .upper_ecr = res.upper_ecr,
+            .softness = res.softness,
             .scale_x = res.scale_x,
             .scale_slack = res.scale_slack,
             .max_qp_iterations = res.max_qp_iterations,
@@ -669,17 +666,16 @@ using ::damp::detail::window_covariance;
 /** @brief The options design::mhe takes after the noise: limits on states and on d̂, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion, an operating point. */
 using mhe_options = option_set<kind::StateLimits, kind::DisturbanceLimits, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::ArrivalCost, kind::OperatingPoint>;
 
-/** @brief The slack penalty ρ_ε of an MHE's soft rows, on ε in the states' units: 10⁵, MPCCost::ecr_weight's default. */
+/** @brief The slack penalty ρ_ε of an MHE's soft rows, on ε in the states' units: 10⁵, MPCCost::slack_weight's default. */
 template<typename T>
-inline constexpr T mhe_ecr_weight = static_cast<T>(1.0e5);
+inline constexpr T mhe_slack_weight = static_cast<T>(1.0e5);
 
 /** @brief The listed states of a design::mhe call, their limits and the softness of their rows: none without a StateLimits. */
 template<size_t NXC, typename T>
 struct MHEStateSet {
-    MHELimits<NXC, T>        limits{};                                      ///< Their bounds (StateLimits::lower, upper)
-    damp::array<size_t, NXC> states{};                                      ///< The bounded states (StateLimits::states)
-    ColVec<NXC, T>           lower_ecr = Matrix<NXC, 1, T>::constant(T{1}); ///< Softness of the lower rows
-    ColVec<NXC, T>           upper_ecr = Matrix<NXC, 1, T>::constant(T{1}); ///< Softness of the upper rows
+    MHELimits<NXC, T>        limits{};   ///< Their bounds (StateLimits::lower, upper)
+    damp::array<size_t, NXC> states{};   ///< The bounded states (StateLimits::states)
+    Softness<NXC, T>         softness{}; ///< Of the rows
 };
 
 /** @brief The StateLimits among @p opts in the scalar @p T, as the design holds it: none without one. */
@@ -691,8 +687,7 @@ template<typename T, typename... Opts>
         const auto limits = the<kind::StateLimits>(opts...);
         copy_listed(out.states, limits.states);
         out.limits.state = box_of<T>(limits.lower, limits.upper);
-        out.lower_ecr = ColVec<NXC, T>{limits.lower_ecr.template as<T>()};
-        out.upper_ecr = ColVec<NXC, T>{limits.upper_ecr.template as<T>()};
+        out.softness = limits.softness.template as<T>();
     } else {
         (static_cast<void>(opts), ...);
     }
@@ -711,9 +706,8 @@ template<size_t NX, size_t NXC, typename T>
     if (!indices_valid<NX>(set.states) || !set.limits.state.valid()) {
         return DesignStatus::invalid_parameter; // an index past the plant's states (a delay state's too) or listed twice, or a NaN, infinite or inverted end
     }
-    const auto softness = [](T v) { return damp::isfinite(v) && v >= T{0}; };
-    if (!mat::all_of(set.lower_ecr, softness) || !mat::all_of(set.upper_ecr, softness)) {
-        return DesignStatus::bad_weights; // as design::mpc's ECR
+    if (!set.softness.valid()) {
+        return DesignStatus::bad_weights; // as design::mpc's
     }
     return DesignStatus::ok;
 }
@@ -870,7 +864,7 @@ template<typename Result>
     }
     art.window.information[0] = static_cast<T>(0.5) * Block(info + info.transpose());
     if constexpr (Result::NS > 0) {
-        art.window.slack = T{1} / (damp::sqrt(T{2} * mhe_ecr_weight<T>) * art.scale_slack);
+        art.window.slack = T{1} / (damp::sqrt(T{2} * mhe_slack_weight<T>) * art.scale_slack);
     }
     return true;
 }
@@ -897,8 +891,8 @@ constexpr void mhe_rows(Result& art) {
                 const size_t row = (k * NXC) + j;
                 art.A_con.A(row, col) = T{1} / art.scale_x(j);
                 const T unit = art.scale_slack / art.scale_x(j); // x ≤ upper + V·ε, scaled
-                art.A_con.A(row, Result::NV) = -art.upper_ecr(j) * unit;
-                art.A_con.lower_offset(row) = -(art.upper_ecr(j) + art.lower_ecr(j)) * unit;
+                art.A_con.A(row, Result::NV) = -art.softness.upper(j) * unit;
+                art.A_con.lower_offset(row) = -(art.softness.upper(j) + art.softness.lower(j)) * unit;
             }
         }
         art.A_con.A(Result::NIB + Result::NDB, Result::NV) = T{-1}; // −ε′ ≤ 0
@@ -956,7 +950,7 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
     for (size_t j = 0; j < Result::nxc; ++j) {
         art.scale_x(j) = scale_from_range(art.limits.state.lower(j), art.limits.state.upper(j));
     }
-    art.scale_slack = slack_scale(softest_row(art.lower_ecr, art.upper_ecr, art.scale_x)); // the slack's cost and its rows both read it
+    art.scale_slack = slack_scale(softest_row(art.softness, art.scale_x)); // the slack's cost and its rows both read it
 
     // Arrival prior: one steady-state Kalman step over the sample leaving the window.
     art.Ap_x = w.A * (Matrix<NXW, NXW, T>::identity() - (kf.M * w.C));
@@ -1004,8 +998,7 @@ template<typename Result, size_t NXE, size_t NU, size_t NY, typename T, size_t N
     art.limits.state = set.limits.state;
     art.limits.disturbance = disturbance;
     art.states = set.states;
-    art.lower_ecr = set.lower_ecr;
-    art.upper_ecr = set.upper_ecr;
+    art.softness = set.softness;
     art.max_qp_iterations = budget;
     art.recursive_arrival = recursive;
 
@@ -1231,7 +1224,7 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  *
  * @code
  * // A level estimator that never reports a negative level (a hard lower end), its QP capped at 20 iterations a tick:
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
+ * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .softness = {.lower = {0.0}}};
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
@@ -1247,10 +1240,10 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * @par Options
  * - `StateLimits`: rows on every state of the estimation window: a level, a pressure or a state of
  *   charge the estimate must respect. The states it lists are the plant's, never d, bounded at
- *   every window state, soft by default (`.lower_ecr = {0.0}` for a hard lower end, which the
- *   estimate then never leaves). The slack's weight is 10⁵, MPCCost::ecr_weight's default,
+ *   every window state, soft by default (`.softness = {.lower = {0.0}}` for a hard lower end, which the
+ *   estimate then never leaves). The slack's weight is 10⁵, MPCCost::slack_weight's default,
  *   against a window cost whose residuals are counted in standard deviations of their noise: a
- *   violation of Vᵢ/100 in the state's units, Vᵢ the row's ECR, costs about as much as one
+ *   violation of Vᵢ/100 in the state's units, Vᵢ the end's softness, costs about as much as one
  *   reading 3σ off, so a soft limit holds against noise but gives way to a run of readings that
  *   disagree with it (a sensor offset, a limit set wrong). Without one the QP has no rows on the
  *   states. MHE::set_limits() moves the bounds at run time (MHELimits::state, in the order of
@@ -1277,7 +1270,7 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * @par Errors
  * - `invalid_sample_time`: a plant that is not discrete; a continuous one takes mhe(plant, Ts, …).
  * - `bad_weights`: an entry of the model, the noise or a measured channel that is not finite; a
- *   feedthrough D ≠ 0; a zero covariance; a StateLimits ECR that is negative or not finite; a
+ *   feedthrough D ≠ 0; a zero covariance; a StateLimits softness that is negative or not finite; a
  *   disturbance model's walk that is not positive definite.
  * - `invalid_parameter`: a StateLimits index past the plant's states or listed twice, an end of it
  *   or of a DisturbanceLimits that is NaN or ±Inf, or a lower end above its upper one; a QPIterations{0}; an operating point with
@@ -1320,7 +1313,7 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * would count the measurements still inside the window twice.
  *
  * A soft row is relaxed by one slack @f$ \varepsilon \ge 0 @f$ shared by every soft row,
- * @f$ x_i \le \bar x_i + V_i \varepsilon @f$, with @f$ V_i @f$ the row's ECR coefficient; a
+ * @f$ x_i \le \bar x_i + V_i \varepsilon @f$, with @f$ V_i @f$ the end's softness; a
  * violation v costs @f$ \rho_\varepsilon (v / V_i)^2 @f$. The QP scales each row by its state's
  * range and the slack to match, which conditions it and leaves its minimizer where it was. The Hessian and the constraint rows are constant and
  * only the gradient changes with data, so at steady state, where the active set barely changes
@@ -1448,7 +1441,7 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * the readings of the window states it was taken at. The smoothed window states are available via window_state() — index 0 is the oldest,
  * NH the current estimate, and one the window has no sample at yet reads the prior of the first that has. limits() and set_limits() read and move the bounds on the listed states
  * and on d̂ at run time (design::MHELimits), and last_slack() reports how far the last solve
- * relaxed the soft ones. After each update the window is projected onto its hard ends (an ECR of
+ * relaxed the soft ones. After each update the window is projected onto its hard ends (a softness of
  * 0, and d̂'s bounds), which rounding on an active bound, or a solve cut short by the iteration
  * budget, can leave by a little; a soft end is left as the QP gave it.
  *
@@ -1883,7 +1876,7 @@ public:
     [[nodiscard]] constexpr design::QPStatus last_qp_status() const { return last_qp_status_; }
     /** @brief The iterations of the last QP solve. */
     [[nodiscard]] constexpr size_t last_iterations() const { return last_iterations_; }
-    /** @brief Soft-limit slack ε from the last solve, a limit exceeded by up to its ECR times ε in the state's units: 0 when no soft limit was relaxed (and always without a StateLimits). */
+    /** @brief Soft-limit slack ε from the last solve, a limit exceeded by up to its softness times ε in the state's units: 0 when no soft limit was relaxed (and always without a StateLimits). */
     [[nodiscard]] constexpr T last_slack() const { return last_slack_; }
     /**
      * @brief What the last arrival step did with the sample that left the window: taken, or refused
@@ -2347,14 +2340,14 @@ private:
         return f;
     }
 
-    /** @brief Hold the listed states of a window state @p c to their hard ends (ECR 0), and d to its bounds, @p lim the limits as the window reads them (window_limits). */
+    /** @brief Hold the listed states of a window state @p c to their hard ends (softness 0), and d to its bounds, @p lim the limits as the window reads them (window_limits). */
     constexpr void clamp_hard(ColVec<NXW, T>& c, const HeldLimits& lim) const {
         for (size_t j = 0; j < NXC; ++j) {
             T& x = c(art.states[j]);
-            if (art.lower_ecr(j) == T{0}) {
+            if (art.softness.lower(j) == T{0}) {
                 x = damp::max(x, lim.state.lower(j));
             }
-            if (art.upper_ecr(j) == T{0}) {
+            if (art.softness.upper(j) == T{0}) {
                 x = damp::min(x, lim.state.upper(j));
             }
         }
@@ -2365,7 +2358,7 @@ private:
     }
 
     /**
-     * @brief Project the window onto its hard ends (ECR 0, and d̂'s bounds), the part of the QP's
+     * @brief Project the window onto its hard ends (softness 0, and d̂'s bounds), the part of the QP's
      *        feasible set a slack cannot widen: a solution leaves it by rounding on an active bound
      *        (−1e-17 for a bound of 0 when multiply-adds are fused), a dual iterate that ran out of
      *        iterations by more. A soft end holds for some ε, so the estimate is left as the QP gave it.

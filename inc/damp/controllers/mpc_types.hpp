@@ -22,6 +22,7 @@
 #include "damp/design/detail/config.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/qp_types.hpp"
+#include "damp/design/state_limits.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/matrix/block.hpp"
@@ -110,7 +111,7 @@ using ::damp::detail::MPCTerminal;
  * @tparam TQy  The type of Qy, from its value: a Matrix or a scalar (Unset left out: the identity)
  * @tparam TRdu The type of Rdu, from its value (Unset left out: the identity)
  * @tparam TRu  The type of Ru, from its value (Unset left out: zero)
- * @tparam T    The type of ecr_weight
+ * @tparam T    The type of slack_weight
  * @note Compare with MATLAB®'s mpc object's Weights.OV, Weights.MVRate, Weights.MV and
  *       Weights.ECR.
  */
@@ -118,10 +119,10 @@ template<typename TQy = detail::Unset, typename TRdu = detail::Unset, typename T
 struct MPCCost {
     using option_kind = kind::MPCCost; ///< Its kind: design::mpc's spec
 
-    TQy  Qy{};                              ///< The weight on the output error, NY × NY or a scalar on one output, on every step the terminal option leaves to it: per step on a discrete plant, per second from a continuous one (left out: the identity)
-    TRdu Rdu{};                             ///< The weight on each move Δu, NU × NU or a scalar on one input: per step on a discrete plant; from a continuous one, on the rate Δu/Ts, per second (left out: the identity)
-    TRu  Ru{};                              ///< The weight on the input's deviation u − u_t from the target's input or the runtime's input target, NU × NU or a scalar on one input: per step, or per second from a continuous plant (left out: 0)
-    T    ecr_weight{static_cast<T>(1.0e5)}; ///< The penalty ρ on the squared slack of the soft output and state limits, a violation v of one costing ρ·(v/ECR)², v in the signal's units: finite and positive (bad_weights otherwise); the same from a continuous plant, not rescaled (default 10⁵)
+    TQy  Qy{};                                ///< The weight on the output error, NY × NY or a scalar on one output, on every step the terminal option leaves to it: per step on a discrete plant, per second from a continuous one (left out: the identity)
+    TRdu Rdu{};                               ///< The weight on each move Δu, NU × NU or a scalar on one input: per step on a discrete plant; from a continuous one, on the rate Δu/Ts, per second (left out: the identity)
+    TRu  Ru{};                                ///< The weight on the input's deviation u − u_t from the target's input or the runtime's input target, NU × NU or a scalar on one input: per step, or per second from a continuous plant (left out: 0)
+    T    slack_weight{static_cast<T>(1.0e5)}; ///< The penalty ρ on the squared slack of the soft output and state limits, a violation v of one costing ρ·(v/V)², V its softness and v in the signal's units: finite and positive (bad_weights otherwise); the same from a continuous plant, not rescaled (default 10⁵)
 
     /**
      * @brief Refuses a conversion to an MPCCost of other weight types, which only clang's deduction
@@ -152,20 +153,18 @@ struct MPCCost {
  * an end left out is unbounded. It lists one output
  * at least: OutputLimits<0> does not compile, and a design with no bounded output leaves it out.
  *
- * Soft by default (ECR coefficient 1): lower_ecr(i) is the softness of the lower(i) rows and
- * upper_ecr(i) that of the upper(i) rows. Set one to 0 to make that side hard. A larger ECR
- * relaxes that bound more readily relative to the others. One slack ε, its penalty
- * MPCCost::ecr_weight, relaxes every soft row, so an over-tight limit degrades the plan instead
- * of making the QP infeasible. A row gives by ECR·ε in the output's own units. Where outputs of
- * very different sizes share the slack (a speed in rpm beside an angle in rad), give the larger one
- * an ECR about its range over the other's: in single precision a row whose ECR over its range is
- * below about 10⁻⁴ of the largest one's hardly reaches the slack and can end a solve Infeasible or
- * Degenerate.
+ * Soft by default: softness.lower(i) is how readily the lower(i) rows give and softness.upper(i)
+ * how readily the upper(i) rows do, each in [0, ∞), 1 left out. Set one to 0 to make that
+ * end hard. A larger one relaxes that end more readily relative to the others. One slack ε, its
+ * penalty MPCCost::slack_weight, relaxes every soft row, so an over-tight limit degrades the plan
+ * instead of making the QP infeasible. A row gives by its softness times ε in the output's own
+ * units, so where outputs of very different sizes share the slack (a speed in rpm beside an angle
+ * in rad), give each a softness about its range (Softness has the range that works).
  *
  * A listed output left unbounded has its rows all the same, for set_limits to move at run time
  * (MPCLimits::output, in the order of outputs). An index past the plant's outputs or listed twice,
  * an end NaN or ±Inf, or a lower end above its upper one is refused with
- * DesignStatus::invalid_parameter, and a negative or non-finite ECR with DesignStatus::bad_weights.
+ * DesignStatus::invalid_parameter, and a negative or non-finite softness with DesignStatus::bad_weights.
  *
  * @note Compare with MATLAB®'s mpc object's OutputVariables Min and Max, with MinECR and MaxECR.
  */
@@ -176,11 +175,10 @@ struct OutputLimits {
     static_assert(NYC > 0, "OutputLimits lists the outputs it bounds: .outputs = {i, ...}, at least one; leave it out for none.");
 
     // An array, so bare braces give NYC.
-    size_t         outputs[NYC]{};                                                       ///< The plant's outputs it bounds, by index (rows of C), each once
-    ColVec<NYC, T> lower = Matrix<NYC, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< The lowest value of each listed output, soft through lower_ecr [units of y]; left out, unbounded
-    ColVec<NYC, T> upper = Matrix<NYC, 1, T>::constant(damp::numeric_limits<T>::max());  ///< The highest value of each listed output, soft through upper_ecr [units of y]; left out, unbounded
-    ColVec<NYC, T> lower_ecr{detail::filled_vector<NYC>(T{1})};                          ///< The softness of each lower limit, ≥ 0: 0 makes it hard (MATLAB®'s MinECR); left out, 1
-    ColVec<NYC, T> upper_ecr{detail::filled_vector<NYC>(T{1})};                          ///< The softness of each upper limit, ≥ 0: 0 makes it hard (MATLAB®'s MaxECR); left out, 1
+    size_t           outputs[NYC]{};                                                       ///< The plant's outputs it bounds, by index (rows of C), each once
+    ColVec<NYC, T>   lower = Matrix<NYC, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< The lowest value of each listed output, soft by softness.lower [units of y]; left out, unbounded
+    ColVec<NYC, T>   upper = Matrix<NYC, 1, T>::constant(damp::numeric_limits<T>::max());  ///< The highest value of each listed output, soft by softness.upper [units of y]; left out, unbounded
+    Softness<NYC, T> softness{};                                                           ///< How readily each end gives [units of y], in [0, ∞) and best about the range upper − lower: 0 makes it hard (MATLAB®'s MinECR and MaxECR); left out, 1
 };
 
 /**
@@ -300,7 +298,7 @@ struct InvariantSet {
  *        disturbance estimate d̂, in physical units. A field left out is unbounded, and one the
  *        law does not have is empty.
  *
- * The softness (ECR), the terminal ingredient and the QP budget stay as designed. `auto l =
+ * The softness, the terminal ingredient and the QP budget stay as designed. `auto l =
  * mpc.limits(); l.output.upper(0) = …; mpc.set_limits(l);` changes one, as on an LQ law
  * (StateFeedbackLimits, whose fields start and end the same way). output.lower(i) and
  * state.lower(i) are the bounds of the i-th output and state their option lists.
@@ -335,13 +333,11 @@ namespace detail {
  */
 template<size_t NU, size_t NXC = 0, size_t NYC = 0, typename T = double, size_t NDU = 0>
 struct MPCConstraintSet {
-    MPCLimits<NU, NXC, NYC, T, 0, NDU> limits{};                                      ///< The boxes on u, Δu, the bounded outputs and the bounded states
-    damp::array<size_t, NYC>           y_outputs{};                                   ///< The bounded outputs (OutputLimits::outputs)
-    ColVec<NYC, T>                     y_lower_ecr{detail::filled_vector<NYC>(T{1})}; ///< Softness of the limits.output.lower rows
-    ColVec<NYC, T>                     y_upper_ecr{detail::filled_vector<NYC>(T{1})}; ///< Softness of the limits.output.upper rows
-    damp::array<size_t, NXC>           x_states{};                                    ///< The bounded states (StateLimits::states)
-    ColVec<NXC, T>                     x_lower_ecr{detail::filled_vector<NXC>(T{1})}; ///< Softness of the limits.state.lower rows
-    ColVec<NXC, T>                     x_upper_ecr{detail::filled_vector<NXC>(T{1})}; ///< Softness of the limits.state.upper rows
+    MPCLimits<NU, NXC, NYC, T, 0, NDU> limits{};     ///< The boxes on u, Δu, the bounded outputs and the bounded states
+    damp::array<size_t, NYC>           y_outputs{};  ///< The bounded outputs (OutputLimits::outputs)
+    Softness<NYC, T>                   y_softness{}; ///< Of the limits.output rows
+    damp::array<size_t, NXC>           x_states{};   ///< The bounded states (StateLimits::states)
+    Softness<NXC, T>                   x_softness{}; ///< Of the limits.state rows
 
     /** @brief The constraints in another scalar. */
     template<typename U>
@@ -865,11 +861,9 @@ private:
             .constraints = {
                 .limits = {.actuator_rate = art.constraints.limits.actuator_rate, .output = art.constraints.limits.output, .state = art.constraints.limits.state},
                 .y_outputs = art.constraints.y_outputs,
-                .y_lower_ecr = art.constraints.y_lower_ecr,
-                .y_upper_ecr = art.constraints.y_upper_ecr,
+                .y_softness = art.constraints.y_softness,
                 .x_states = art.constraints.x_states,
-                .x_lower_ecr = art.constraints.x_lower_ecr,
-                .x_upper_ecr = art.constraints.x_upper_ecr,
+                .x_softness = art.constraints.x_softness,
             },
             .max_qp_iterations = art.max_qp_iterations,
             .P = art.P,

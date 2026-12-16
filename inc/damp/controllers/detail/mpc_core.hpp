@@ -108,7 +108,7 @@ struct FreeMove {
  * integrator brought back from outside its soft limits (NP = 30, NC = 10) with a budget of 12
  * iterations where a tick needs up to 17, the applied iterates settle the loop at 1.4 times the
  * converged Σy², and holding leaves the input where the last solved tick put it: the output
- * runs away. If any output or state ECR is 0 or a terminal set is present, the iterate is applied only
+ * runs away. If any output or state softness is 0 or a terminal set is present, the iterate is applied only
  * when it is primal feasible; otherwise the tick holds the last applied input.
  * Holding the input does not make the predicted outputs or a terminal set feasible, and
  * a hard limit the plan rides at full input can read Infeasible in single precision, the
@@ -1470,12 +1470,12 @@ private:
             return true;
         }
         for (size_t i = 0; i < NYC; ++i) {
-            if (art.constraints.y_lower_ecr(i) == T{0} || art.constraints.y_upper_ecr(i) == T{0}) {
+            if (art.constraints.y_softness.hard(i)) {
                 return true;
             }
         }
         for (size_t i = 0; i < NXC; ++i) {
-            if (art.constraints.x_lower_ecr(i) == T{0} || art.constraints.x_upper_ecr(i) == T{0}) {
+            if (art.constraints.x_softness.hard(i)) {
                 return true;
             }
         }

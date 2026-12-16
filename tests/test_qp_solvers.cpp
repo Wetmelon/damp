@@ -382,7 +382,7 @@ TEST_CASE("ADMM adapts ρ, so a QP of any scale converges, from any ρ (#508)") 
         }
         const double       h = std::pow(10.0, 3.0 * rnd());
         const double       size = std::pow(10.0, rnd());
-        const Matrix<6, 6> H = (Matrix<6, 6>(M * M.t()) + (Matrix<6, 6>::identity() * 0.05)) * h;
+        const Matrix<6, 6> H = ((M * M.t()) + (Matrix<6, 6>::identity() * 0.05)) * h;
         ColVec<6>          f{};
         Matrix<12, 6>      A{};
         ColVec<12>         b{};
@@ -445,8 +445,8 @@ TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own i
         CHECK(capped <= 20); // the budget is the active set's: a few ticks of the tightest tolerance run past it
         CHECK(worst <= ((sizeof(T) == 4) ? 0.05 : 1e-3));
     };
-    check(design::StateLimits{.states = {0, 1}, .lower = {0.0, -0.2}, .upper = {0.4, 0.2}, .lower_ecr = {0.0, 0.0}, .upper_ecr = {0.0, 0.0}});
-    check(design::StateLimits{.states = {1, 0}, .lower = {-0.3, -0.1}, .upper = {0.4, 0.5}, .lower_ecr = {0.0, 1.0}, .upper_ecr = {0.3, 0.02}});
+    check(design::StateLimits{.states = {0, 1}, .lower = {0.0, -0.2}, .upper = {0.4, 0.2}, .softness = {.lower = {0.0, 0.0}, .upper = {0.0, 0.0}}});
+    check(design::StateLimits{.states = {1, 0}, .lower = {-0.3, -0.1}, .upper = {0.4, 0.5}, .softness = {.lower = {0.0, 1.0}, .upper = {0.3, 0.02}}});
 }
 
 TEST_CASE("ADMM solver policy drives the MPC like the active-set default") {

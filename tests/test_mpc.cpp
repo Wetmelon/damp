@@ -29,6 +29,7 @@
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
@@ -377,7 +378,7 @@ TEST_CASE("hard output constraint caps the predicted response") {
 
     design::ActuatorLimits<1> limits{.lower = {-1.0}, .upper = {1.0}};
     // An overshoot limiter on the position, hard: no slack allowed.
-    const design::OutputLimits cap{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}};
+    const design::OutputLimits cap{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}};
 
     const auto art = design::mpc<20, 8>(double_integrator, weights, limits, cap, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -398,7 +399,7 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
     // The position is tracked, the speed only bounded: a step of 1 at full input would run past 0.3.
     const design::ActuatorLimits<1> limits{.lower = {-1.0}, .upper = {1.0}};
     design::StateLimits             speed{.states = {1}, .lower = {-0.3}, .upper = {0.3}};
-    speed.upper_ecr(0) = 0.0; // hard above
+    speed.softness.upper(0) = 0.0; // hard above
     const auto art = design::mpc<20, 8>(double_integrator, move_weight(0.01), limits, speed, design::TrackedOutputs{});
     REQUIRE(art.success);
     const auto free_art = design::mpc<20, 8>(double_integrator, move_weight(0.01), limits, design::TrackedOutputs{});
@@ -453,7 +454,7 @@ TEST_CASE("StateLimits refusals: a state past the model's, one listed twice, a b
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {2}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {1, 1}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {1}, .lower = {1.0}, .upper = {-1.0}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {1}, .lower_ecr = ColVec{-1.0}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {1}, .softness = {.lower = {-1.0}}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
 }
 
 TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed, the others at ±max, in fewer rows") {
@@ -469,10 +470,10 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     };
     design::MPCCost                 w{.Qy = diag(1.0, 0.0, 1.0, 0.0), .Rdu = Matrix<2, 2>::identity() * (0.1 / 4.0)}; // 0.1 on each move over the input's range, 2
     const design::ActuatorLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
-    design::OutputLimits            subset{.outputs = {1, 2}, .lower = {-0.3, -big}, .upper = {0.3, 0.4}, .lower_ecr = {0.6, 1.0}, .upper_ecr = {0.6, 1.0}}; // the speed's slack over its range, 0.6
-    subset.upper_ecr(1) = 0.0;
-    design::OutputLimits every{.outputs = {0, 1, 2, 3}, .lower = {-big, -0.3, -big, -big}, .upper = {big, 0.3, 0.4, big}, .lower_ecr = {1.0, 0.6, 1.0, 1.0}, .upper_ecr = {1.0, 0.6, 1.0, 1.0}};
-    every.upper_ecr(2) = 0.0;
+    design::OutputLimits            subset{.outputs = {1, 2}, .lower = {-0.3, -big}, .upper = {0.3, 0.4}, .softness = {.lower = {0.6, 1.0}, .upper = {0.6, 1.0}}}; // the speed's slack over its range, 0.6
+    subset.softness.upper(1) = 0.0;
+    design::OutputLimits every{.outputs = {0, 1, 2, 3}, .lower = {-big, -0.3, -big, -big}, .upper = {big, 0.3, 0.4, big}, .softness = {.lower = {1.0, 0.6, 1.0, 1.0}, .upper = {1.0, 0.6, 1.0, 1.0}}};
+    every.softness.upper(2) = 0.0;
 
     const design::TrackedOutputs positions{{0, 2}};                                                                      // r on the positions, one per input
     const auto                   a = design::mpc<12, 4>(two_axes, w, limits, subset, positions, design::TerminalCost{}); // the plain cost y_lim's commands were recorded on
@@ -548,7 +549,7 @@ TEST_CASE("OutputLimits refusals: an output past the controlled ones, one listed
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {1}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<10, 4>(double_integrator_full, design::MPCCost{}, design::TrackedOutputs{{0}}, design::OutputLimits{.outputs = {1, 1}}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}, .lower = {1.0}, .upper = {-1.0}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}, .lower_ecr = {-1.0}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}, .softness = {.lower = {-1.0}}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
     CHECK(design::mpc<10, 4>(double_integrator_full, design::MPCCost{}, design::TrackedOutputs{{0}}, design::OutputLimits{.outputs = {1}}).success); // the speed, output 1 of C = I
 }
 
@@ -586,7 +587,7 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
     // Hard variant: first solve is infeasible and the fallback holds the input.
     {
         design::OutputLimits hard = ceiling;
-        hard.upper_ecr(0) = 0.0;
+        hard.softness.upper(0) = 0.0;
         const auto art = design::mpc<20, 8>(double_integrator, weights, limits, hard, design::TrackedOutputs{});
         REQUIRE(art.success);
         MPC        controller{art};
@@ -595,7 +596,7 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
         CHECK(u == doctest::Approx(0.0)); // Δu falls back to zero
     }
 
-    // Soft variant (default ECR = 1): solvable from the violated start, slack
+    // Soft variant (default, 1): solvable from the violated start, slack
     // active initially, and the loop still converges to the reference.
     {
         const auto art = design::mpc<20, 8>(double_integrator, weights, limits, ceiling, design::TrackedOutputs{});
@@ -620,7 +621,7 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
 
 TEST_CASE("an infeasible tick holds the last applied input inside the u box") {
     design::ActuatorLimits<1> hard{.lower = {-1.0}, .upper = {1.0}};
-    const auto                art = design::mpc<20, 8>(double_integrator, move_weight(0.01), hard, design::OutputLimits{.outputs = {0}, .upper = {1.0}, .upper_ecr = {0.0}}, design::TrackedOutputs{});
+    const auto                art = design::mpc<20, 8>(double_integrator, move_weight(0.01), hard, design::OutputLimits{.outputs = {0}, .upper = {1.0}, .softness = {.upper = {0.0}}}, design::TrackedOutputs{});
     REQUIRE(art.success);
     MPC          controller{art};
     ColVec<2>    x{};
@@ -644,7 +645,7 @@ TEST_CASE("an infeasible tick holds the last applied input inside the u box") {
 
 TEST_CASE("MaxIterations with hard output rows holds unless the iterate is primal feasible") {
     design::ActuatorLimits<1>  limits{.lower = {-1.0}, .upper = {1.0}};
-    const design::OutputLimits cap{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}};
+    const design::OutputLimits cap{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}};
     const auto                 art = design::mpc<30, 10>(double_integrator, move_weight(0.01), limits, cap, design::QPIterations{1}, design::TrackedOutputs{});
     REQUIRE(art.success);
     MPC          controller{art};
@@ -669,7 +670,7 @@ TEST_CASE("MaxIterations with hard output rows holds unless the iterate is prima
 
 TEST_CASE("hard output rows with ill-scaled u and y boxes stay inside both") {
     design::ActuatorLimits<1> limits{.lower = {-1.0e6}, .upper = {1.0e6}};
-    const auto                art = design::mpc<20, 8>(double_integrator, move_weight(0.01), limits, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}}, design::TrackedOutputs{});
+    const auto                art = design::mpc<20, 8>(double_integrator, move_weight(0.01), limits, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}}, design::TrackedOutputs{});
     REQUIRE(art.success);
     MPC          controller{art};
     ColVec<2>    x{};
@@ -831,7 +832,7 @@ TEST_CASE("mpc rejects invalid plants") {
     CHECK(!design::mpc<5, 5>(feedthrough, design::MPCCost{}, design::TrackedOutputs{}).success);
 
     // Non-positive slack penalty cannot keep the Hessian PD.
-    design::MPCCost weights{.ecr_weight = 0.0};
+    design::MPCCost weights{.slack_weight = 0.0};
     CHECK(!design::mpc<5, 5>(double_integrator, weights, design::TrackedOutputs{}).success);
 }
 
@@ -879,7 +880,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     static_assert(std::is_same_v<decltype(plain.estimator), NoEstimator> && std::is_empty_v<NoEstimator>);
 
     //! With an OutputLimits, and offset-free with one: the law's QP carries the bounded outputs' rows.
-    static constexpr design::OutputLimits cap{.outputs = {0}, .upper = {0.5}, .upper_ecr = {0.0}};
+    static constexpr design::OutputLimits cap{.outputs = {0}, .upper = {0.5}, .softness = {.upper = {0.0}}};
     static constexpr auto                 capped = design::mpc<3, 3>(double_integrator, design::MPCCost{}, cap, design::DareCost{}, design::TrackedOutputs{});
     Law<capped, double>::Tunable          capped_law{};
     MPC                                   capped_plain{capped};
@@ -1029,6 +1030,54 @@ TEST_CASE("an MPC without an ActuatorRateLimits holds no Δu rows, and each Law 
     holds_more<kCapped, kFreeCapped>();
     holds_more<kOf, kFreeOf>();
     holds_more<kOfCapped, kFreeOfCapped>();
+}
+
+/// A double integrator's position and speed, each in a unit @p s times smaller, with soft limits of ±s/2 on both.
+static auto softened(double s, const design::Softness<2>& softness) {
+    const StateSpace plant{.A = double_integrator.A, .B = double_integrator.B, .C = diag(s, s), .Ts = Ts};
+    return design::mpc<10, 4>(
+        plant,
+        design::MPCCost{.Qy = diag(1.0 / (s * s), 0.0), .Rdu = 0.05},
+        design::ActuatorLimits{.lower = {-3.0}, .upper = {3.0}},
+        design::OutputLimits{.outputs = {0, 1}, .lower = {-0.5 * s, -0.5 * s}, .upper = {0.5 * s, 0.5 * s}, .softness = softness},
+        design::QPIterations{300},
+        design::TrackedOutputs{{0}}
+    );
+}
+
+TEST_CASE_TEMPLATE("a Softness is valid in [0, ∞), and works from a thousandth to ten times the signal's range in any units", T, float, double) {
+    static_assert(design::Softness<2>{}.valid() && design::Softness<1>{.lower = {0.0}, .upper = {1e300}}.valid());
+    for (const double bad : {-1.0, -1e-300, runtime_nan<double>(), runtime_inf<double>()}) {
+        CAPTURE(bad);
+        CHECK(softened(1.0, {.lower = {1.0, bad}}).status == design::DesignStatus::bad_weights);
+        CHECK(softened(1.0, {.upper = {bad, 1.0}}).status == design::DesignStatus::bad_weights);
+    }
+    for (const double s : {1e-3, 1.0, 1e3}) {
+        for (const double over_range : {1e-3, 1.0, 10.0}) {
+            CAPTURE(s);
+            CAPTURE(over_range);
+            const ColVec soft{over_range * s, over_range * s};
+            const auto   res = softened(s, {soft, soft}).template as<T>();
+            REQUIRE(res.success);
+            MPC       law{res};
+            ColVec<2> x{0.6, 0.6}; // past both limits
+            int       unsolved = 0;
+            double    rest = 0.0;
+            for (int k = 0; k < 200; ++k) {
+                const double u = static_cast<double>(law.step(ColVec{static_cast<T>(((k < 100) ? 0.8 : -0.8) * s)}, x.template as<T>()));
+                unsolved += (law.last_qp_status() == design::QPStatus::Success) ? 0 : 1;
+                x = plant_step(x, u);
+                if (k % 100 == 99) {
+                    rest = damp::max(rest, damp::abs(x(0)) - 0.5);
+                }
+                if (k % 100 == 20) {
+                    x(1) += 0.8; // pushed past the speed's
+                }
+            }
+            CHECK(unsolved == 0);
+            CHECK(rest <= 0.01); // the limit holds the position against a reference past it
+        }
+    }
 }
 
 TEST_CASE("ActuatorRateLimits: the QP has its 2·NC·NU rows on Δu only with one, and a design without one plans as one left unbounded") {
