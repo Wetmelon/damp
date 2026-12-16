@@ -201,12 +201,13 @@ private:
  */
 template<typename T = double>
 struct AdmmSettings {
-    T rho{static_cast<T>(0.1)};             ///< Constraint penalty ρ
-    T sigma{static_cast<T>(1.0e-6)};        ///< Primal regularization σ
-    T alpha{static_cast<T>(1.6)};           ///< Over-relaxation α ∈ (0, 2)
-    T eps_abs{damp::sqrt(eps<T>())};        ///< Absolute residual tolerance
-    T eps_rel{damp::sqrt(eps<T>())};        ///< Relative residual tolerance
-    T eps_infeasible{damp::sqrt(eps<T>())}; ///< Relative tolerance of the primal and dual infeasibility certificates
+    T      rho{static_cast<T>(0.1)};             ///< Constraint penalty ρ, where it starts unless adapt_every is 0
+    T      sigma{static_cast<T>(1.0e-6)};        ///< Primal regularization σ
+    T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α ∈ (0, 2)
+    T      eps_abs{damp::sqrt(eps<T>())};        ///< Absolute residual tolerance
+    T      eps_rel{damp::sqrt(eps<T>())};        ///< Relative residual tolerance
+    T      eps_infeasible{damp::sqrt(eps<T>())}; ///< Relative tolerance of the primal and dual infeasibility certificates
+    size_t adapt_every{25};                      ///< Iterations between updates of ρ from the residuals; 0 keeps rho as given
 };
 
 /** @brief No settings given: AdmmSettings' defaults in the scalar of the QP solved (`AdmmSolver{}`). */
@@ -222,8 +223,19 @@ struct AdmmSettings<void> {};
  * on the first call; each iteration then costs a fixed pair of triangular
  * solves plus a projection — the deterministic-per-tick embedded workhorse.
  * The primal/dual iterates persist across calls (warm start), so a receding-
- * horizon problem that changes little between ticks converges in a handful of
+ * horizon problem that changes little between ticks converges in fewer
  * iterations.
+ *
+ * The best ρ depends on the sizes of H, A and b, over six decades between an MPC and an MHE, and a
+ * wrong one does not converge. So every adapt_every iterations ρ moves to balance the residuals
+ * (OSQP, §5.2),
+ * @f[
+ *   \rho \leftarrow \rho \sqrt{\frac{\|Ax - z\|_\infty / \max(\|Ax\|_\infty, \|z\|_\infty)}
+ *                           {\|Hx + f + A^\top y\|_\infty / s_d}},
+ * @f]
+ * with @f$ s_d @f$ the largest sum of the sizes of the terms of @f$ Hx + f + A^\top y @f$ in one row,
+ * where that changes it fivefold or more, and K is factored again. ρ persists across calls as the
+ * iterates do, so a law settles on its own in its first ticks and seldom factors after.
  *
  * The cached factorization assumes H and A are constant across calls (true for
  * damp::MPC, whose QP matrices are fixed at synthesis); call reset() if they
@@ -257,15 +269,16 @@ struct AdmmSettings<void> {};
  * iterates; the variables are assumed comparably scaled (damp::MPC scales its
  * moves). The iteration itself is not row-scale invariant (one ρ for every
  * row): a badly scaled row slows detection as it slows convergence. A
- * certificate also clears the warm start (the iterates diverge on an
- * infeasible problem) and keeps the factorization.
+ * certificate also clears the warm start and puts ρ back where it starts (both
+ * diverge on an infeasible problem), so the next call factors again.
  *
  * Worst-case time: an iteration costs four passes over A, one over H and the
  * two triangular solves, about 4·NI·NV + 2·NV² multiply-adds. In an iteration
  * that fails the convergence test, the certificates add at most two passes
  * over A and one over H (2·NI·NV + NV²), each behind an O(NI) or O(NV) sign
- * test that usually skips it. Budget the worst case at 1.5× the iteration
- * cost times max_iterations.
+ * test that usually skips it. A new ρ costs one more factorization, about NI·NV² + NV³/3
+ * multiply-adds, at most once every adapt_every iterations. Budget the worst case at 1.5× the
+ * iteration cost times max_iterations, and a factorization per adapt_every of them.
  *
  * Named without a size, as every policy: the runtime sizes the iterates. Settings are in the law's
  * scalar, and left out they are AdmmSettings' defaults in it.
@@ -342,34 +355,20 @@ public:
         }
 
         if (!factored_) {
-            // K = H + σI + ρAᵀA (sentinel rows included — harmless regularization,
-            // and it keeps the factorization independent of which bounds are active).
-            Matrix<NV, NV, T> K = H;
-            for (size_t r = 0; r < NV; ++r) {
-                K(r, r) += settings_.sigma;
-                for (size_t c = 0; c < NV; ++c) {
-                    T acc = T{0};
-                    for (size_t i = 0; i < NI; ++i) {
-                        acc += A(i, r) * A(i, c);
-                    }
-                    K(r, c) += settings_.rho * acc;
-                }
-            }
-            const auto L_opt = mat::cholesky(K);
-            if (!L_opt) {
-                result.status = detail::factor_failure(K); // NonFinite for a NaN or ±Inf in H or A
+            if (const design::QPStatus why = factor(H, A, settings_.rho); why != design::QPStatus::Success) {
+                result.status = why; // NonFinite for a NaN or ±Inf in H or A
                 return result;
             }
-            L_ = L_opt.value();
             factored_ = true;
         }
 
-        const T rho = settings_.rho;
         const T alpha = settings_.alpha;
+        size_t  until_adapt = settings_.adapt_every;
 
         size_t           it = 0;
         design::QPStatus status = design::QPStatus::MaxIterations;
         for (; it < max_iterations; ++it) {
+            const T rho = rho_;
             // x̃ = K⁻¹(σx − f + Aᵀ(ρz − y))
             ColVec<NV, T> rhs{};
             for (size_t v = 0; v < NV; ++v) {
@@ -441,7 +440,8 @@ public:
                 const T sd = damp::abs(hx - f(v)) + damp::abs(aty) + damp::abs(f(v));
                 scale_dual = (sd > scale_dual) ? sd : scale_dual;
             }
-            const T eps_prim = settings_.eps_abs + settings_.eps_rel * ((ax_norm > z_norm) ? ax_norm : z_norm);
+            const T scale_prim = (ax_norm > z_norm) ? ax_norm : z_norm;
+            const T eps_prim = settings_.eps_abs + settings_.eps_rel * scale_prim;
             const T eps_dual = settings_.eps_abs + settings_.eps_rel * scale_dual;
             if (!damp::isfinite(r_sum)) {
                 status = design::QPStatus::NonFinite; // a non-finite H, f, A or b
@@ -456,13 +456,17 @@ public:
                 ++it;
                 break;
             }
+            if (until_adapt > 0 && --until_adapt == 0) {
+                until_adapt = settings_.adapt_every;
+                balance_penalty(H, A, r_prim * scale_dual, r_dual * scale_prim);
+            }
         }
 
         result.iterations = it;
         result.status = status;
         result.success = (status == design::QPStatus::Success);
         if (status == design::QPStatus::NonFinite) {
-            clear_iterates(); // non-finite iterates are no warm start, and no solution: x, λ and the objective zero
+            reset(); // non-finite iterates are no warm start, and no solution: x, λ and the objective zero
             return result;
         }
         result.x = x_;
@@ -479,22 +483,53 @@ public:
         }
         result.objective = obj;
         if (status == design::QPStatus::Infeasible || status == design::QPStatus::Unbounded) {
-            clear_iterates(); // diverging iterates are no warm start for the next call
+            reset(); // diverging iterates, and the ρ they led to, are no start for the next call
         }
         return result;
     }
 
-    /** @brief Drop the warm start and the cached factorization (call when H or A change) */
+    /** @brief Drop the warm start, ρ's adaptation and the cached factorization (call when H or A change) */
     constexpr void reset() {
-        clear_iterates();
+        x_ = ColVec<NV, T>{};
+        z_ = ColVec<NI, T>{};
+        y_ = ColVec<NI, T>{};
         factored_ = false;
     }
 
 private:
-    constexpr void clear_iterates() {
-        x_ = ColVec<NV, T>{};
-        z_ = ColVec<NI, T>{};
-        y_ = ColVec<NI, T>{};
+    /** @brief The factor of K = H + σI + ρAᵀA at @p rho, which it then runs on; not Success, and nothing changed, where K has none. */
+    [[nodiscard]] constexpr design::QPStatus factor(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T rho) {
+        // Sentinel rows included: harmless regularization, and it keeps the factorization
+        // independent of which bounds are active.
+        Matrix<NV, NV, T> K = H;
+        for (size_t r = 0; r < NV; ++r) {
+            K(r, r) += settings_.sigma;
+            for (size_t c = 0; c < NV; ++c) {
+                T acc = T{0};
+                for (size_t i = 0; i < NI; ++i) {
+                    acc += A(i, r) * A(i, c);
+                }
+                K(r, c) += rho * acc;
+            }
+        }
+        const auto L_opt = mat::cholesky(K);
+        if (!L_opt) {
+            return detail::factor_failure(K);
+        }
+        L_ = L_opt.value();
+        rho_ = rho;
+        return design::QPStatus::Success;
+    }
+
+    /** @brief ρ·√(@p primal / @p dual), the relative residuals' ratio cross-multiplied, inside OSQP's [10⁻⁶, 10⁶], where that moves ρ fivefold or more. */
+    constexpr void balance_penalty(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T primal, T dual) {
+        if (!damp::finite_positive(primal) || !damp::finite_positive(dual)) {
+            return; // one residual is already 0: nothing to balance
+        }
+        const T rho = damp::clamp(rho_ * damp::sqrt(primal / dual), static_cast<T>(1e-6), static_cast<T>(1e6));
+        if (rho > T{5} * rho_ || T{5} * rho < rho_) {
+            static_cast<void>(factor(H, A, rho)); // a K with no factor leaves the last one in force
+        }
     }
 
     /** @brief Every setting finite, read from its bits: ρ, σ and α reach K, the tolerances every test. */
@@ -600,10 +635,11 @@ private:
         return true;
     }
 
-    Matrix<NV, NV, T> L_{}; // Cholesky factor of H + σI + ρAᵀA
-    ColVec<NV, T>     x_{}; // warm-started primal iterate
-    ColVec<NI, T>     z_{}; // warm-started auxiliary iterate
-    ColVec<NI, T>     y_{}; // warm-started dual iterate
+    Matrix<NV, NV, T> L_{};   // Cholesky factor of H + σI + ρAᵀA
+    T                 rho_{}; // The ρ it was formed with
+    ColVec<NV, T>     x_{};   // warm-started primal iterate
+    ColVec<NI, T>     z_{};   // warm-started auxiliary iterate
+    ColVec<NI, T>     y_{};   // warm-started dual iterate
     AdmmSettings<T>   settings_{};
     bool              factored_{false};
 };

@@ -3,6 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <cmath>
 #include <cstddef>
 #include <limits>
 
@@ -363,7 +364,89 @@ TEST_CASE("ADMM warm start cuts the iteration count on a repeated solve") {
     const auto warm = solver(qp.H, qp.f, qp.A, qp.b, 4000);
     REQUIRE(warm.success);
     CHECK(warm.iterations < cold.iterations);
-    CHECK(warm.x(0) == doctest::Approx(cold.x(0)).epsilon(1e-8));
+    CHECK(warm.x(0) == doctest::Approx(cold.x(0)).epsilon(1e-7)); // each inside √ε of the solution
+}
+
+TEST_CASE("ADMM adapts ρ, so a QP of any scale converges, from any ρ (#508)") {
+    //! 200 random QPs, H over six decades and b over two. At a fixed ρ = 0.1 a third ran to the cap.
+    unsigned   state = 5;
+    const auto rnd = [&state] {
+        state = (state * 1664525U) + 1013904223U;
+        return (static_cast<double>(state >> 8U) / static_cast<double>(1U << 24U) * 2.0) - 1.0;
+    };
+    for (int k = 0; k < 200; ++k) {
+        CAPTURE(k);
+        Matrix<6, 6> M{};
+        for (size_t i = 0; i < 36; ++i) {
+            M(i / 6, i % 6) = rnd();
+        }
+        const double       h = std::pow(10.0, 3.0 * rnd());
+        const double       size = std::pow(10.0, rnd());
+        const Matrix<6, 6> H = (Matrix<6, 6>(M * M.t()) + (Matrix<6, 6>::identity() * 0.05)) * h;
+        ColVec<6>          f{};
+        Matrix<12, 6>      A{};
+        ColVec<12>         b{};
+        for (size_t i = 0; i < 6; ++i) {
+            f(i) = 3.0 * h * size * rnd();
+        }
+        for (size_t i = 0; i < 12; ++i) {
+            for (size_t c = 0; c < 6; ++c) {
+                A(i, c) = rnd();
+            }
+            b(i) = size * (0.1 + damp::abs(rnd()));
+        }
+        const auto              exact = design::solve_qp(H, f, A, b);
+        AdmmSolver<>::On<6, 12> solver{};
+        const auto              res = solver(H, f, A, b, 2000);
+        REQUIRE(exact.success);
+        CHECK(res.success);
+        CHECK((res.x - exact.x).norm() <= 1e-4 * size);
+    }
+
+    const QuadprogExample qp;
+    for (const double rho : {1e-5, 0.1, 1e5}) {
+        CAPTURE(rho);
+        CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{AdmmSettings<double>{.rho = rho}}}(qp.H, qp.f, qp.A, qp.b, 1000).success);
+    }
+    const AdmmSettings<double> fixed{.rho = 1e5, .adapt_every = 0}; // kept as given
+    CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{fixed}}(qp.H, qp.f, qp.A, qp.b, 1000).status == design::QPStatus::MaxIterations);
+}
+
+TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own iteration budget (#508)", T, float, double) {
+    //! Its cost is in 1/Q and 1/R, H's diagonal 500 to 2·10⁵: at a fixed ρ = 0.1 every tick ran to the
+    //! cap, the estimate off by 0.2.
+    const StateSpace<2, 1, 1>       plant{.A = {{0.95, 0.1}, {-0.05, 0.9}}, .B = {{0.02}, {0.2}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+    const design::KalmanNoise<2, 1> noise{.Q = {{1e-3, 0.0}, {0.0, 4e-3}}, .R = 1e-2};
+    const auto                      check = [&](const design::StateLimits<2>& limits) {
+        const auto res = design::mhe<5>(plant, noise, limits).template as<T>();
+        REQUIRE(res.success);
+        MHE        exact{res};
+        MHE        admm{res, AdmmSolver{}};
+        unsigned   state = 777;
+        const auto rnd = [&state] {
+            state = (state * 1664525U) + 1013904223U;
+            return (static_cast<double>(state >> 8U) / static_cast<double>(1U << 24U) * 2.0) - 1.0;
+        };
+        ColVec<2> x{0.3, -0.2};
+        int       capped = 0;
+        double    worst = 0.0;
+        for (int k = 0; k < 200; ++k) {
+            const double u = 0.5 * rnd();
+            x = (plant.A * x) + (plant.B * ColVec<1>{u + 0.5}) + ColVec<2>{0.03 * rnd(), 0.06 * rnd()};
+            const double y = x(0) + (0.15 * rnd()) + (((k / 9) % 3 == 1) ? 0.6 : 0.0);
+            exact.step(ColVec{static_cast<T>(y)}, ColVec{static_cast<T>(u)});
+            admm.step(ColVec{static_cast<T>(y)}, ColVec{static_cast<T>(u)});
+            if (k >= 5) {
+                capped += (admm.last_qp_status() == design::QPStatus::Success) ? 0 : 1;
+                worst = damp::max(worst, static_cast<double>((admm.state() - exact.state()).norm()));
+            }
+        }
+        MESSAGE("ticks at the cap ", capped, " of 195, worst gap ", worst);
+        CHECK(capped <= 20); // the budget is the active set's: a few ticks of the tightest tolerance run past it
+        CHECK(worst <= ((sizeof(T) == 4) ? 0.05 : 1e-3));
+    };
+    check(design::StateLimits{.states = {0, 1}, .lower = {0.0, -0.2}, .upper = {0.4, 0.2}, .lower_ecr = {0.0, 0.0}, .upper_ecr = {0.0, 0.0}});
+    check(design::StateLimits{.states = {1, 0}, .lower = {-0.3, -0.1}, .upper = {0.4, 0.5}, .lower_ecr = {0.0, 1.0}, .upper_ecr = {0.3, 0.02}});
 }
 
 TEST_CASE("ADMM solver policy drives the MPC like the active-set default") {
