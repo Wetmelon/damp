@@ -23,7 +23,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils \
-        refs docs site site-publish release-status doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
+        refs docs site site-publish release-library release-statusdoxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -240,6 +240,15 @@ site:
 # The user docs to GitHub Pages (wetmelon.github.io/damp): the gh-pages branch, by hand, from main after a merge.
 site-publish: site
 	@sh tools/site_publish.sh
+
+# The library alone, from the tag README.md names: the headers, the license, and what CMake and PlatformIO
+# read, as build/release/damp-library.zip and .tar.gz. autocrlf off, or git on Windows packs CRLF headers.
+LIBRARY_FILES = inc LICENSE README.md CMakeLists.txt cmake library.json
+release-library:
+	@mkdir -p build/release
+	@v=$$(sed -n 's/^v\([0-9.]*\) (.*/\1/p' README.md) && for e in zip tar.gz; do \
+	    git -c core.autocrlf=false archive --prefix=damp-$$v/ -o build/release/damp-library.$$e v$$v $(LIBRARY_FILES) || exit 1; \
+	done && echo "release-library: v$$v in build/release/"
 
 # Every place a release has to reach, and the version each shows (docs/releasing.md): fails when one is behind.
 release-status:

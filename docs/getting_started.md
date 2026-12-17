@@ -4,7 +4,7 @@ Damp designs a control law or an estimator from a model of your plant, at compil
 
 The *plant* is the physical process under control (a motor, heater, or pendulum). Damp holds a model of it, with the command $`u`$ in and the measurement $`y`$ (and often the state $`x`$) out: a `StateSpace`, a `TransferFunction`, or a `Dynamics`.
 
-Damp is header-only. Add `inc/` to your compiler's include path and include one header. There is nothing to link:
+Damp is header-only. Take `damp-library` from the [latest release](https://github.com/Wetmelon/damp/releases/latest), add its `inc/` to your compiler's include path, and include one header. There is nothing to link:
 
 ```bash
 g++ -std=c++20 -I path/to/inc your_firmware.cpp

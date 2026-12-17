@@ -135,12 +135,8 @@ GOOGLE_TAG = "2qO4K1dL3XXwGFw5GuV4lfOg26wLafETc6cKAR1zS8k"  # shows Google Searc
 PLATFORMIO = "https://registry.platformio.org/libraries/wetmelon/damp"
 
 
-LATEST = f"{GITHUB}/releases/latest"  # the release page: its notes, GitHub's .zip and .tar.gz of the source, and the docs
-
-
-def library(ext: str) -> str:
-    """The source archive of the release README.md names, "zip" or "tar.gz", which GitHub makes: inc/ is the library."""
-    return f"{GITHUB}/archive/refs/tags/v{readme()['version']}.{ext}"
+LATEST = f"{GITHUB}/releases/latest"  # the release page: its notes, the library, and the docs
+LIBRARY = f"{LATEST}/download/damp-library"  # .zip or .tar.gz: make release-library
 
 
 # --- The site's map ----------------------------------------------------------------------------
@@ -2063,7 +2059,7 @@ def landing() -> tuple[str, list[tuple[str, str]]]:
     sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])}</p>'
     section("sample", r["title"], sample, toc, body)
     body.append('<div class="cards two points">' + "".join(f"<div><b>{esc(h)}</b><span>{esc(t)}</span></div>" for h, t in FRONT_POINTS) + "</div>")
-    get = (f'<div class="ways"><div><h3>Download</h3><p>Version {esc(r["version"])} as a <a href="{library("zip")}">.zip</a> or a <a href="{library("tar.gz")}">.tar.gz</a>. Add its <code>inc/</code> folder to your include path. There is nothing to build or link. The <a href="{LATEST}">latest release</a> says what changed.</p></div>'
+    get = (f'<div class="ways"><div><h3>Download</h3><p>Version {esc(r["version"])} as a <a href="{LIBRARY}.zip">.zip</a> or a <a href="{LIBRARY}.tar.gz">.tar.gz</a>. Add its <code>inc/</code> folder to your include path. There is nothing to build or link. The <a href="{LATEST}">latest release</a> says what changed.</p></div>'
            f'<div><h3>CMake</h3><p>With <code>FetchContent</code>:</p><pre><code>FetchContent_Declare(damp\n    GIT_REPOSITORY {GITHUB}.git\n    GIT_TAG v{esc(r["version"])}\n    GIT_SUBMODULES "")\nFetchContent_MakeAvailable(damp)\ntarget_link_libraries(your_fw\n    PRIVATE wetmelon::damp)</code></pre></div>'
            f'<div><h3>PlatformIO</h3><p>From the <a href="{PLATFORMIO}">registry</a>, in <code>platformio.ini</code>:</p><pre><code>lib_deps = wetmelon/damp@{esc(r["version"])}</code></pre></div></div>'
            f'<p>Flags, compilers, and ETL are under <a href="{DOCS[0][2]}#build-setup">Build setup</a>.</p>')

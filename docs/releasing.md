@@ -14,10 +14,10 @@ Everything that has to be updated for a release, in order. `make release-status`
 
 ## Publishing
 
-1. **The tag**: `git tag -a vX.Y.Z -m "X.Y.Z"`, then `git push origin main vX.Y.Z`. It goes first, because the site's download links are the tag's archives, the .zip and the .tar.gz that GitHub makes. Don't move a tag once it is pushed.
+1. **The tag**: `git tag -a vX.Y.Z -m "X.Y.Z"`, then `git push origin main vX.Y.Z`. It goes first, because the packages are made from it. Don't move a tag once it is pushed.
 2. **The site**: `make site-publish`, from a clean `main`.
-3. **The GitHub release**: notes of about 15 lines (AGENTS.md has the rules), with `damp-docs.zip`, `damp-docs.tar.gz`, and `damp-docs.html` from `docs/site/build/` attached. The site's Download button opens this page, so the notes say that the library is under Source code, and that the `damp-docs` files are only the docs.
-4. **PlatformIO**: `git archive vX.Y.Z` into an empty folder, then `pio pkg pack` there, a look at what it packed, and `pio pkg publish <file>.tar.gz --owner wetmelon --type library`. The registry takes a few minutes. A published version can't be changed.
+3. **The GitHub release**: notes of about 15 lines (AGENTS.md has the rules), and five files attached. `make release-library` makes `damp-library.zip` and `damp-library.tar.gz` in `build/release/`: `inc/`, the license, and what CMake and PlatformIO read. `damp-docs.zip`, `damp-docs.tar.gz`, and `damp-docs.html` are in `docs/site/build/`. The site's download links open the latest release's `damp-library`, so the names stay the same, without a version.
+4. **PlatformIO**: `git -c core.autocrlf=false archive vX.Y.Z` into an empty folder (without the option, git on Windows packs CRLF headers), then `pio pkg pack` there, a look at what it packed, and `pio pkg publish <file>.tar.gz --owner wetmelon --type library`. The registry takes a few minutes. A published version can't be changed.
 5. **The check**: `make release-status`.
 6. **The news**: a post under Announcements in the GitHub Discussions, and the milestone closed.
 
