@@ -365,7 +365,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`PRResult`](inc/damp/controllers/pr.hpp#L257) | Holds a proportional-resonant design deployed at a sample period: the gains, the harmonics it resonates at, the limits the law starts with, and Ts |
 | [`QPIterations`](inc/damp/design/qp_types.hpp#L235) | Caps the number of QP solver iterations per tick |
 | [`QPResult`](inc/damp/design/qp_types.hpp#L105) | Holds the answer of a QP solve: the minimizer, the multipliers, the cost, and how it ended |
-| [`QPStatus`](inc/damp/design/qp_types.hpp#L58) | Says how a QP solve ended, or that a tick had no solve to run (Refused) |
+| [`QPStatus`](inc/damp/design/qp_types.hpp#L58) | Says how a QP solve ended, or that there was no solve (Refused) |
 | [`RepetitiveResult`](inc/damp/controllers/repetitive.hpp#L156) | Holds a repetitive controller's design: its configuration and its status |
 | [`RestTolerance`](inc/damp/design/linearization.hpp#L114) | Widens what a design accepts as rest: the drift \|ẋᵢ\| allowed per state, and the error allowed per output from 0 or from a trim's target |
 | [`SetpointWeights`](inc/damp/design/pid_design.hpp#L270) | Weights the setpoint in a 2-DOF PID's proportional and derivative terms, u = Kp(b·r − y) + I + K_d·d/dt(c·r − y) |
@@ -395,8 +395,8 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | ---- | ----------- |
 | [`adrc`](inc/damp/controllers/adrc.hpp#L315) | Designs a linear ADRC law from controller and observer bandwidths and the plant gain, deployed at Ts |
 | [`balanced_norm`](inc/damp/design/stability.hpp#L37) | ‖D⁻¹·A_cl·D‖_F, D the scaling of mat::detail::balance_exponents: the scale of the roundoff of A_cl's poles, in no unit of the states' |
-| [`balanced_realization`](inc/damp/design/model_reduction.hpp#L496) | Transforms a stable model to balanced coordinates, its states in order of their Hankel singular values |
-| [`balanced_reduction`](inc/damp/design/model_reduction.hpp#L616) | Reduces a stable model to `NR` balanced states |
+| [`balanced_realization`](inc/damp/design/model_reduction.hpp#L497) | Transforms a stable model to balanced coordinates, its states in order of their Hankel singular values |
+| [`balanced_reduction`](inc/damp/design/model_reduction.hpp#L617) | Reduces a stable model to `NR` balanced states |
 | [`care`](inc/damp/design/riccati.hpp#L1376) | Solve the Continuous-time Algebraic Riccati Equation (CARE): a math tool, X and no gain |
 | [`cbf_relative_degree_1`](inc/damp/controllers/action_governor.hpp#L240) | Builds the inequality on the command that keeps a system in its safe set |
 | [`checked_status`](inc/damp/design/status.hpp#L92) | The status of a design whose checks are its sample time and its parameters: invalid_sample_time when the sample time fails, else invalid_parameter when a parameter does, else ok |
@@ -409,10 +409,10 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`discrete_lyapunov_cholesky`](inc/damp/design/lyapunov.hpp#L518) | Cholesky factor of the discrete Lyapunov solution: A X Aᵀ − X + B Bᵀ = 0, X = RᵀR |
 | [`discretize_lqr_cost`](inc/damp/design/riccati.hpp#L1712) | Converts a continuous LQ cost to the exact weights per step of its sampled form |
 | [`dlyap`](inc/damp/design/lyapunov.hpp#L478) | Solve the discrete-time Lyapunov (Stein) equation A X Aᵀ − X + Q = 0 |
-| [`eliminate_states`](inc/damp/design/model_reduction.hpp#L700) | Eliminates the listed states of a model and keeps the others as they are |
+| [`eliminate_states`](inc/damp/design/model_reduction.hpp#L701) | Eliminates the listed states of a model and keeps the others as they are |
 | [`esc`](inc/damp/controllers/esc.hpp#L308) | Designs an extremum-seeking controller from its dither, adaptation gain, and filter corners, deployed at Ts |
 | [`esc_mppt`](inc/damp/controllers/esc.hpp#L365) | Designs an extremum-seeking controller that maximizes a measured power by perturbing the operating point (a converter's duty cycle or reference voltage), deployed at Ts |
-| [`hankel_singular_values`](inc/damp/design/model_reduction.hpp#L543) | Computes the Hankel singular values of a stable model |
+| [`hankel_singular_values`](inc/damp/design/model_reduction.hpp#L544) | Computes the Hankel singular values of a stable model |
 | [`is_controllable`](inc/damp/design/stability.hpp#L477) | Check if a system is controllable |
 | [`is_observable`](inc/damp/design/stability.hpp#L491) | Check if a system is observable |
 | [`is_stabilizable`](inc/damp/design/stability.hpp#L514) | Check if (A, B) of sys is a stabilizable pair, in the domain of sys |
@@ -431,7 +431,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`observability_matrix`](inc/damp/design/stability.hpp#L112) | Compute the observability matrix [C; CA; CA²; ...; CA^(N-1)] |
 | [`on_boundary_band`](inc/damp/design/stability.hpp#L47) | The distance inside the stability boundary (1 − \|λ\|, or −Re λ) within which a pole of a loop of NX states whose balanced norm is bal_norm is on the boundary to within the roundoff of computing it: n·ε·max(1, ‖D⁻¹·A_cl·D‖_F) discrete, n·ε·‖D⁻¹·A_cl·D‖_F continuous |
 | [`output_inverse`](inc/damp/design/model_inverse.hpp#L1163) | Designs a stable preview-based inverse of a discrete model, computing the state and input trajectory that tracks output reference y over a preview of NP samples (+1 more overload) |
-| [`phase_margin_from_damping_ratio`](inc/damp/design/pid_design.hpp#L1087) | Converts a damping ratio to the phase margin of the second-order loop that has it |
+| [`phase_margin_from_damping_ratio`](inc/damp/design/pid_design.hpp#L1090) | Converts a damping ratio to the phase margin of the second-order loop that has it |
 | [`pid`](inc/damp/design/pid_design.hpp#L749) | Tunes a PID by SIMC or AMIGO on a first-order-plus-dead-time model, deployed at Ts (+6 more overloads) |
 | [`pr`](inc/damp/controllers/pr.hpp#L437) | Designs a proportional-resonant controller from its gains and resonant frequency, deployed at Ts |
 | [`project_affine`](inc/damp/controllers/action_governor.hpp#L152) | Finds the command nearest a desired one that meets a set of linear inequalities |
@@ -441,10 +441,10 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`repetitive_binomial`](inc/damp/controllers/repetitive.hpp#L323) | Designs a plug-in repetitive controller with a binomial zero-phase FIR robustness filter, deployed at Ts |
 | [`smc`](inc/damp/controllers/smc.hpp#L192) | Designs a first-order sliding-mode controller from the gains you choose, deployed at Ts |
 | [`smith_predictor`](inc/damp/controllers/smith_predictor.hpp#L338) | Designs a Smith predictor for a first-order plant with input dead time, its primary a PID tuned on the delay-free model or given by its gains (+1 more overload) |
-| [`solve_miqp`](inc/damp/design/qp.hpp#L443) | Solves a quadratic program whose marked variables must be integers |
+| [`solve_miqp`](inc/damp/design/qp.hpp#L445) | Solves a quadratic program whose marked variables must be integers |
 | [`solve_qp`](inc/damp/design/qp.hpp#L156) | Solves a quadratic program under inequality constraints (+1 more overload) |
-| [`solve_qp_admm`](inc/damp/design/qp.hpp#L290) | Solves a convex quadratic program to a set tolerance by ADMM |
-| [`solve_qp_interior_point`](inc/damp/design/qp.hpp#L365) | Solves a quadratic program by an interior-point method |
+| [`solve_qp_admm`](inc/damp/design/qp.hpp#L292) | Solves a convex quadratic program to a set tolerance by ADMM |
+| [`solve_qp_interior_point`](inc/damp/design/qp.hpp#L367) | Solves a quadratic program by an interior-point method |
 | [`stability_margin`](inc/damp/design/stability.hpp#L563) | Distance from the poles of sys to its domain's stability boundary |
 | [`state_feedback`](inc/damp/controllers/state_feedback.hpp#L576) | Designs a state-feedback law in the plant's own time domain, its gain from an LQ cost, placed at poles, or given (+1 more overload) |
 | [`state_feedforward`](inc/damp/design/model_inverse.hpp#L326) | Designs plant-inversion feedforward for a discrete model, computing the input that drives x⁺ = A·x + B·u along a state trajectory (+1 more overload) |
@@ -463,8 +463,8 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | ---- | ----------- |
 | [`ActionGovernor`](inc/damp/controllers/action_governor.hpp#L291) | Projects a controller's command onto linear limits, and holds the last safe command when it cannot |
 | [`ActiveSetSolver`](inc/damp/controllers/qp_solvers.hpp#L57) | Solves a tick's QP by the active set from the beginning, and keeps nothing between ticks |
-| [`AdmmSettings`](inc/damp/controllers/qp_solvers.hpp#L248) | Sets the penalty, the tolerances, and the relaxation of an ADMM solve (+1 more overload) |
-| [`AdmmSolver`](inc/damp/controllers/qp_solvers.hpp#L353) | Solves a tick's QP by ADMM to a set tolerance, starting from the last tick's solution (+1 more overload) |
+| [`AdmmSettings`](inc/damp/controllers/qp_solvers.hpp#L249) | Sets the penalty, the tolerances, and the relaxation of an ADMM solve (+1 more overload) |
+| [`AdmmSolver`](inc/damp/controllers/qp_solvers.hpp#L354) | Solves a tick's QP by ADMM to a set tolerance, starting from the last tick's solution (+1 more overload) |
 | [`ADRCController`](inc/damp/controllers/adrc.hpp#L417) | Runs an active disturbance rejection controller (ADRC), which estimates the total disturbance on a first- or second-order plant and cancels it |
 | [`ADRCGains`](inc/damp/controllers/adrc.hpp#L56) | Specifies a linear ADRC law by its controller bandwidth ωc, observer bandwidth ωo, and plant input gain b₀ |
 | [`ADRCLimits`](inc/damp/controllers/adrc.hpp#L77) | Holds the limits of an ADRC law: on its command and on the command's move |
@@ -483,7 +483,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`Harmonics`](inc/damp/controllers/pr.hpp#L199) | Adds a parallel resonator at each listed harmonic of ω₀, such as `Harmonics{1, 5, 7}` |
 | [`IntegralAction`](inc/damp/controllers/state_feedback_types.hpp#L468) | Adds integral action on y_ref − y, with its own cost, limits, and anti-windup (+1 more overload) |
 | [`IntegralDesign`](inc/damp/controllers/state_feedback_types.hpp#L528) | The integral action of a design: the integrated outputs, their maps of the state and the input, the per-sample step, and the maps the anti-windup moves the integrators through |
-| [`InteriorPointSolver`](inc/damp/controllers/qp_solvers.hpp#L721) | Solves a tick's QP by an interior-point method, in about as many steps however many limits bind |
+| [`InteriorPointSolver`](inc/damp/controllers/qp_solvers.hpp#L732) | Solves a tick's QP by an interior-point method, in about as many steps however many limits bind |
 | [`InvariantSet`](inc/damp/controllers/mpc_types.hpp#L285) | Ends an MPC's horizon with the DARE terminal cost, and keeps the last state in that cost's maximal invariant set with up to NT_max hard rows |
 | [`LagSpec`](inc/damp/controllers/lead_lag.hpp#L121) | Specifies a lag compensator by its DC gain boost and how far below the crossover it sits |
 | [`Law`](inc/damp/controllers/law.hpp#L143) | Gives the runtime a design deploys as, from the design's result: `Law<kRes, float> law;` (+3 more overloads) |
@@ -532,7 +532,7 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 
 | Name | Description |
 | ---- | ----------- |
-| [`AdaptationGate`](inc/damp/estimation/parameter_estimation.hpp#L790) | Decides whether a new set of parameter estimates is safe to apply, from its confidence and its change |
+| [`AdaptationGate`](inc/damp/estimation/parameter_estimation.hpp#L791) | Decides whether a new set of parameter estimates is safe to apply, from its confidence and its change |
 | [`AttitudeNoise`](inc/damp/estimation/eskf.hpp#L113) | Gives an attitude filter the noise of its gyroscope, accelerometer, and magnetometer, and its initial uncertainty |
 | [`Chirp`](inc/damp/estimation/excitation/chirp.hpp#L164) | Generates a chirp, a sine whose frequency sweeps from one value to another over a set time |
 | [`ChirpConfig`](inc/damp/estimation/excitation/chirp.hpp#L40) | Sets a chirp's amplitude, the two frequencies it sweeps between, its duration, and its sweep law |
@@ -568,9 +568,9 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`FirstOrderPlantEstimatorResult`](inc/damp/estimation/parameter_estimation.hpp#L106) | Design result for a first-order plant estimator: its RLS on y[k] = a·y[k−1] + b·u[k−1], its confidence scale, and whether and why it failed |
 | [`FixedGainObserver`](inc/damp/estimation/fixed_gain_observer.hpp#L190) | Runs a state observer with a constant gain: a steady-state Kalman gain, one that places the error poles, or one you give |
 | [`FrequencyResponseEstimator`](inc/damp/estimation/frequency_response.hpp#L158) | Measures a plant's frequency response at a table of frequencies, from its input and output samples |
-| [`FrfFeatureKind`](inc/damp/estimation/frequency_response.hpp#L422) | Tells a peak of \|G\| (a resonance) from a valley (an anti-resonance) |
-| [`FrfFeatureResult`](inc/damp/estimation/frequency_response.hpp#L495) | The peaks and the valleys of a measured frequency response |
-| [`FrfMargins`](inc/damp/estimation/frequency_response.hpp#L518) | The stability margins of a measured open loop |
+| [`FrfFeatureKind`](inc/damp/estimation/frequency_response.hpp#L427) | Tells a peak of \|G\| (a resonance) from a valley (an anti-resonance) |
+| [`FrfFeatureResult`](inc/damp/estimation/frequency_response.hpp#L500) | The peaks and the valleys of a measured frequency response |
+| [`FrfMargins`](inc/damp/estimation/frequency_response.hpp#L523) | The stability margins of a measured open loop |
 | [`FrfPoint`](inc/damp/estimation/frequency_response.hpp#L39) | Holds one measured point G(j2πf) of a frequency response: its magnitude, phase, and coherence |
 | [`FrictionFitResult`](inc/damp/estimation/friction_identification.hpp#L33) | Result of a friction fit: the curve's parameters, the offset in the data, the residual, and whether and why the fit failed |
 | [`GivenRowReach`](inc/damp/estimation/sqrt_covariance.hpp#L675) | Row sizes given as a vector, reach[m]: the UnscentedKalmanFilter's, from its sigma points |
@@ -595,8 +595,8 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`MHE`](inc/damp/estimation/mhe.hpp#L1518) | Runs a moving-horizon estimator, which fits the states over a window of samples to the readings and holds the estimate inside limits |
 | [`MHELimits`](inc/damp/estimation/mhe.hpp#L363) | Runtime limits of a moving-horizon estimator: bounds on the states its StateLimits lists, in physical units and in the order of StateLimits::states, and with a disturbance model bounds on the disturbance estimate d̂, in d's units |
 | [`MHEResult`](inc/damp/estimation/mhe.hpp#L419) | Moving-horizon estimator design: the window QP's data, which `design::mhe` forms and `damp::MHE` runs on |
-| [`ModeExtractorConfig`](inc/damp/estimation/frequency_response.hpp#L457) | Sets which peaks and valleys the extraction keeps from a measured frequency response |
-| [`ModeExtractorResult`](inc/damp/estimation/frequency_response.hpp#L472) | The peaks or the valleys of a measured frequency response, at most MaxModes of them |
+| [`ModeExtractorConfig`](inc/damp/estimation/frequency_response.hpp#L462) | Sets which peaks and valleys the extraction keeps from a measured frequency response |
+| [`ModeExtractorResult`](inc/damp/estimation/frequency_response.hpp#L477) | The peaks or the valleys of a measured frequency response, at most MaxModes of them |
 | [`MultiSine`](inc/damp/estimation/excitation/multi_sine.hpp#L261) | Generates a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose |
 | [`MultiSineConfig`](inc/damp/estimation/excitation/multi_sine.hpp#L53) | Sets the tones of a multi-sine: the amplitude, frequency, and phase of each |
 | [`MultiSineResult`](inc/damp/estimation/excitation/multi_sine.hpp#L96) | Design result for a multi-sine: its configuration, its period, and whether and why it failed. MultiSine runs it |
@@ -620,12 +620,12 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`ReadingNoiseScale`](inc/damp/estimation/sqrt_covariance.hpp#L583) | What whiten_reading() reads of a reading's noise factor L besides L: the reciprocal of each pivot and where the perfect rows end, taken once where L is set and not on every update |
 | [`RecursiveArrival`](inc/damp/estimation/mhe.hpp#L340) | Propagates a moving-horizon estimator's arrival weight each tick with a Kalman covariance step, in place of the steady-state P∞⁻¹ |
 | [`RelayAutotuneOutput`](inc/damp/estimation/relay_autotune.hpp#L375) | What one tick of a RelayAutotuner returns: the command to apply, and the result once there is one |
-| [`RelayAutotuner`](inc/damp/estimation/relay_autotune.hpp#L415) | Runs a relay-feedback test, which measures a plant's ultimate gain and period from the limit cycle it drives |
+| [`RelayAutotuner`](inc/damp/estimation/relay_autotune.hpp#L416) | Runs a relay-feedback test, which measures a plant's ultimate gain and period from the limit cycle it drives |
 | [`RelayAutotuneStatus`](inc/damp/estimation/relay_autotune.hpp#L363) | The state of a relay test |
 | [`RelayLimits`](inc/damp/estimation/relay_autotune.hpp#L182) | The limits a relay test takes at run time: the box its command is clamped into |
 | [`RelayTestResult`](inc/damp/estimation/relay_autotune.hpp#L196) | A relay test's design: the relay, the experiment around it, and whether and why it failed |
 | [`RelayTestSpec`](inc/damp/estimation/relay_autotune.hpp#L116) | Specifies the relay amplitudes and hysteresis for a relay-feedback experiment |
-| [`ResonantMode`](inc/damp/estimation/frequency_response.hpp#L433) | Holds one resonance or anti-resonance of a measured frequency response |
+| [`ResonantMode`](inc/damp/estimation/frequency_response.hpp#L438) | Holds one resonance or anti-resonance of a measured frequency response |
 | [`RLS`](inc/damp/estimation/rls.hpp#L461) | Runs a recursive least-squares estimator, which fits a linear regression's NP parameters to one sample at a time |
 | [`RLSGains`](inc/damp/estimation/rls.hpp#L67) | Specifies a recursive least-squares estimator's memory time constant τ and initial covariance scale p₀ |
 | [`RLSLimits`](inc/damp/estimation/rls.hpp#L112) | Runtime limits of a recursive least-squares estimator: the projection box applied to θ |
@@ -667,9 +667,9 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`eskf_imu`](inc/damp/estimation/eskf.hpp#L272) | Designs an attitude filter for a gyroscope and an accelerometer, from the noise of the two sensors |
 | [`eskf_marg`](inc/damp/estimation/eskf.hpp#L313) | Designs an attitude filter for a gyroscope, an accelerometer, and a magnetometer, from their noise |
 | [`eso`](inc/damp/estimation/eso.hpp#L253) | Designs an extended-state observer of a first- or second-order chain, every pole at −ωo, deployed at Ts |
-| [`extract_frf_features`](inc/damp/estimation/frequency_response.hpp#L831) | Finds at most MaxPeaks local maxima and MaxValleys local minima of \|G\| in the table |
-| [`extract_modes`](inc/damp/estimation/frequency_response.hpp#L765) | Finds at most MaxModes local maxima of \|G\| in the table, the highest first |
-| [`extract_valleys`](inc/damp/estimation/frequency_response.hpp#L802) | Finds at most MaxModes local minima of \|G\| in the table, the deepest first |
+| [`extract_frf_features`](inc/damp/estimation/frequency_response.hpp#L836) | Finds at most MaxPeaks local maxima and MaxValleys local minima of \|G\| in the table |
+| [`extract_modes`](inc/damp/estimation/frequency_response.hpp#L770) | Finds at most MaxModes local maxima of \|G\| in the table, the highest first |
+| [`extract_valleys`](inc/damp/estimation/frequency_response.hpp#L807) | Finds at most MaxModes local minima of \|G\| in the table, the deepest first |
 | [`factorable_covariance`](inc/damp/estimation/sqrt_covariance.hpp#L213) | Whether P is a covariance a filter can factor: positive semidefinite and finite, as semidefinite_factor() takes it |
 | [`first_order_plant_estimator`](inc/damp/estimation/parameter_estimation.hpp#L181) | Designs an online estimator of a first-order plant's gain K and time constant τ from (y, u) sampled every Ts |
 | [`fit_friction`](inc/damp/estimation/friction_identification.hpp#L304) | Fits Fc, Fs, vs, Fv, and an offset to the forces measured at a set of steady speeds |
@@ -695,10 +695,10 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`joseph_gain`](inc/damp/estimation/joseph.hpp#L66) | K = (S⁻¹ H P)ᵀ from S and H P by Cholesky on its pivots' reciprocals, into `K`: false if S is not positive definite, K then unchanged |
 | [`joseph_row_residual`](inc/damp/estimation/joseph.hpp#L82) | d(m) = (K R)(i, m) − row m of H times row i of A P, for each reading M |
 | [`joseph_update`](inc/damp/estimation/joseph.hpp#L112) | P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ with K = P Hᵀ S⁻¹ and S = H P Hᵀ + R, for an H whose zeros and ones are known at compile time (+1 more overload) |
-| [`kalman`](inc/damp/estimation/kalman.hpp#L917) | Designs the steady-state Kalman filter on a discrete plant, its gain from the filter DARE for the process noise Q and the measurement noise R (+1 more overload) |
+| [`kalman`](inc/damp/estimation/kalman.hpp#L920) | Designs the steady-state Kalman filter on a discrete plant, its gain from the filter DARE for the process noise Q and the measurement noise R (+1 more overload) |
 | [`madgwick`](inc/damp/estimation/sensor_fusion.hpp#L282) | Designs a Madgwick filter from the gain β you choose (+1 more overload) |
 | [`mahony`](inc/damp/estimation/sensor_fusion.hpp#L406) | Designs a Mahony filter from its proportional and integral gains |
-| [`margins_from_frf`](inc/damp/estimation/frequency_response.hpp#L876) | Finds the gain crossover and the phase crossover of the table, and the margin at each |
+| [`margins_from_frf`](inc/damp/estimation/frequency_response.hpp#L881) | Finds the gain crossover and the phase crossover of the table, and the margin at each |
 | [`mechanize_step`](inc/damp/estimation/ins_mechanization.hpp#L210) | Integrates one raw IMU sample into the navigation state, less the state's biases |
 | [`mechanize_step_from_corrected`](inc/damp/estimation/ins_mechanization.hpp#L175) | Integrates one bias-corrected IMU sample into the navigation state (strapdown mechanization) |
 | [`mhe`](inc/damp/estimation/mhe.hpp#L1337) | Designs a moving-horizon estimator on a discrete plant, a window QP over the last NH + 1 states with Q per step (+1 more overload) |
@@ -750,8 +750,8 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 
 | Name | Description |
 | ---- | ----------- |
-| [`Biquad`](inc/damp/filters/biquad.hpp#L237) | Runs a second-order IIR section, such as a notch or a band-pass |
-| [`BiquadCascade`](inc/damp/filters/biquad.hpp#L419) | Runs an IIR filter of any order as second-order sections in series |
+| [`Biquad`](inc/damp/filters/biquad.hpp#L238) | Runs a second-order IIR section, such as a notch or a band-pass |
+| [`BiquadCascade`](inc/damp/filters/biquad.hpp#L423) | Runs an IIR filter of any order as second-order sections in series |
 | [`BiquadResult`](inc/damp/filters/biquad.hpp#L41) | Holds the coefficients of a second-order section, which Biquad runs |
 | [`CutoffSpec`](inc/damp/filters/iir_design.hpp#L52) | Sets the cutoff of a first-order filter or a Butterworth filter |
 | [`Delay`](inc/damp/filters/delay.hpp#L42) | Delays a signal by a whole number of samples |
@@ -764,8 +764,8 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 | [`FirFilter`](inc/damp/filters/fir.hpp#L559) | Runs a FIR filter, such as a low-pass with linear phase |
 | [`FirResult`](inc/damp/filters/fir.hpp#L101) | Holds the taps of a FIR filter, which FirFilter runs |
 | [`FirSpec`](inc/damp/filters/fir.hpp#L68) | Sets the length, the cutoff, and the window of a low-pass or high-pass FIR |
-| [`FirstOrderSection`](inc/damp/filters/first_order_section.hpp#L167) | Runs a first-order IIR section, such as a high-pass (washout) or a low-pass |
-| [`FirstOrderSectionResult`](inc/damp/filters/first_order_section.hpp#L64) | Holds the coefficients of a first-order section, which FirstOrderSection runs |
+| [`FirstOrderSection`](inc/damp/filters/first_order_section.hpp#L187) | Runs a first-order IIR section, such as a high-pass (washout) or a low-pass |
+| [`FirstOrderSectionResult`](inc/damp/filters/first_order_section.hpp#L83) | Holds the coefficients of a first-order section, which FirstOrderSection runs |
 | [`FirType`](inc/damp/filters/fir.hpp#L29) | Names the band a FIR design passes, for design::fir and matlab::fir1 |
 | [`FirWindow`](inc/damp/filters/fir.hpp#L43) | Names the window that shapes the truncated impulse response of a FIR design |
 | [`FrequencyLimits`](inc/damp/filters/sogi.hpp#L469) | Bounds the frequency tracked by a SOGI-FLL or PLL, in Hz |
@@ -800,33 +800,33 @@ Compile-time (or init-time) control design in the firmware tree (variant gains a
 
 | Name | Description |
 | ---- | ----------- |
-| [`allpass`](inc/damp/filters/iir_design.hpp#L1029) | Designs the continuous second-order all-pass, for an analysis in s (+1 more overload) |
-| [`bandpass`](inc/damp/filters/iir_design.hpp#L857) | Designs the continuous second-order band-pass, for an analysis in s (+1 more overload) |
+| [`allpass`](inc/damp/filters/iir_design.hpp#L1038) | Designs the continuous second-order all-pass, for an analysis in s (+1 more overload) |
+| [`bandpass`](inc/damp/filters/iir_design.hpp#L864) | Designs the continuous second-order band-pass, for an analysis in s (+1 more overload) |
 | [`comb_notch_window`](inc/damp/filters/moving_average.hpp#L37) | Returns the MovingAverage window that removes a ripple and all its harmonics |
 | [`continuous_lpf_exact_step`](inc/damp/filters/lowpass.hpp#L43) | Steps a continuous first-order low-pass exactly over a segment with its input held |
 | [`exact_differentiator`](inc/damp/filters/differentiator.hpp#L181) | Designs an exact differentiator, which estimates a signal's derivative without differencing its noise |
 | [`fir`](inc/damp/filters/fir.hpp#L424) | Designs a low-pass or a high-pass FIR from its cutoff (+1 more overload) |
-| [`highpass_1st`](inc/damp/filters/iir_design.hpp#L553) | Designs the continuous first-order high-pass, for an analysis in s (+1 more overload) |
-| [`highpass_2nd`](inc/damp/filters/iir_design.hpp#L765) | Designs the continuous second-order high-pass, for an analysis in s (+1 more overload) |
-| [`highpass_sections`](inc/damp/filters/iir_design.hpp#L1211) | Designs a Butterworth high-pass of order N as a cascade of sections, which BiquadCascade runs |
-| [`highshelf`](inc/damp/filters/iir_design.hpp#L1514) | Designs a high shelf from its corner, its gain, and its Q, which `Biquad` runs |
-| [`lowpass`](inc/damp/filters/iir_design.hpp#L1274) | Designs the continuous Butterworth low-pass of order N, for an analysis in s (+1 more overload) |
-| [`lowpass_1st`](inc/damp/filters/iir_design.hpp#L459) | Designs the continuous first-order low-pass, for an analysis in s (+1 more overload) |
-| [`lowpass_2nd`](inc/damp/filters/iir_design.hpp#L641) | Designs the continuous second-order low-pass, for an analysis in s (+1 more overload) |
-| [`lowpass_sections`](inc/damp/filters/iir_design.hpp#L1151) | Designs a Butterworth low-pass of order N as a cascade of sections, which BiquadCascade runs |
-| [`lowshelf`](inc/damp/filters/iir_design.hpp#L1452) | Designs a low shelf from its corner, its gain, and its Q, which `Biquad` runs |
+| [`highpass_1st`](inc/damp/filters/iir_design.hpp#L589) | Designs the continuous first-order high-pass, for an analysis in s (+1 more overload) |
+| [`highpass_2nd`](inc/damp/filters/iir_design.hpp#L777) | Designs the continuous second-order high-pass, for an analysis in s (+1 more overload) |
+| [`highpass_sections`](inc/damp/filters/iir_design.hpp#L1223) | Designs a Butterworth high-pass of order N as a cascade of sections, which BiquadCascade runs |
+| [`highshelf`](inc/damp/filters/iir_design.hpp#L1510) | Designs a high shelf from its corner, its gain, and its Q, which `Biquad` runs |
+| [`lowpass`](inc/damp/filters/iir_design.hpp#L1286) | Designs the continuous Butterworth low-pass of order N, for an analysis in s (+1 more overload) |
+| [`lowpass_1st`](inc/damp/filters/iir_design.hpp#L503) | Designs the continuous first-order low-pass, for an analysis in s (+1 more overload) |
+| [`lowpass_2nd`](inc/damp/filters/iir_design.hpp#L676) | Designs the continuous second-order low-pass, for an analysis in s (+1 more overload) |
+| [`lowpass_sections`](inc/damp/filters/iir_design.hpp#L1163) | Designs a Butterworth low-pass of order N as a cascade of sections, which BiquadCascade runs |
+| [`lowshelf`](inc/damp/filters/iir_design.hpp#L1460) | Designs a low shelf from its corner, its gain, and its Q, which `Biquad` runs |
 | [`mstogi`](inc/damp/filters/sogi.hpp#L197) | Designs the generator as a continuous-time state-space model (+1 more overload) |
 | [`negative_sequence_ab`](inc/damp/filters/pll.hpp#L878) | Computes the negative-sequence part of an unbalanced αβ signal from the signal and its quadrature |
-| [`notch`](inc/damp/filters/iir_design.hpp#L943) | Designs the continuous notch, for an analysis in s (+1 more overload) |
+| [`notch`](inc/damp/filters/iir_design.hpp#L951) | Designs the continuous notch, for an analysis in s (+1 more overload) |
 | [`pade_delay_1st`](inc/damp/filters/pade.hpp#L68) | Approximates a time delay by a first-order transfer function in s (+1 more overload) |
 | [`pade_delay_2nd`](inc/damp/filters/pade.hpp#L148) | Approximates a time delay by a second-order transfer function in s (+1 more overload) |
-| [`peaking`](inc/damp/filters/iir_design.hpp#L1397) | Designs a peaking section from its center, its gain, and its Q, which `Biquad` runs |
+| [`peaking`](inc/damp/filters/iir_design.hpp#L1410) | Designs a peaking section from its center, its gain, and its Q, which `Biquad` runs |
 | [`pll`](inc/damp/filters/pll.hpp#L371) | Designs a phase-locked loop about a nominal frequency, its PI loop filter computed from the phase loop's natural frequency and damping ratio |
 | [`positive_sequence_ab`](inc/damp/filters/pll.hpp#L857) | Computes the positive-sequence part of an unbalanced αβ signal from the signal and its quadrature |
 | [`second_order_sections`](inc/damp/filters/second_order_sections.hpp#L347) | Factors a transfer function in z into sections, which BiquadCascade runs (+1 more overload) |
 | [`sogi`](inc/damp/filters/sogi.hpp#L109) | Designs the generator as a continuous-time state-space model (+1 more overload) |
 | [`sogi_fll`](inc/damp/filters/sogi.hpp#L620) | Designs a frequency-locked loop on a quadrature generator, which tracks and filters its input's dominant tone from a starting guess |
-| [`to_coeffs`](inc/damp/filters/iir_design.hpp#L178) | Converts a model with one state to the coefficients of a first-order section (+4 more overloads) |
+| [`to_coeffs`](inc/damp/filters/iir_design.hpp#L192) | Converts a model with one state to the coefficients of a first-order section (+4 more overloads) |
 
 > **Pose / trajectory helpers (core)**
 
