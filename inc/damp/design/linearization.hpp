@@ -594,11 +594,8 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * @brief Linearizes a nonlinear `Dynamics` and `Measurement` model about an operating point to
  *        obtain continuous Jacobians A, B, C, and D.
  *
- * Computes the continuous-time Jacobians @f$A = \partial f/\partial x@f$,
- * @f$B = \partial f/\partial u@f$, @f$C = \partial h/\partial x@f$ and
- * @f$D = \partial h/\partial u@f$ of a nonlinear plant @f$\dot x = f(x, u),\; y = h(x, u)@f$.
- * `A` and `B` come from the `jacobian(x, u)` of `dynamics` when it has one, and `C` and `D` from
- * that of `output`. The others are computed by central differences. You can pass the returned
+ * Linearizes a nonlinear model about an operating point, to give a design its linear plant. The model
+ * is @f$\dot x = f(x, u),\; y = h(x, u)@f$, in continuous time. You can pass the returned
  * `LinearizationResult` to a controller or observer design as its plant, which keeps its operating
  * point, or convert it to a plain `StateSpace` with `to_state_space()`.
  *
@@ -624,12 +621,11 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * from what `h` returns. The scalar is the model's, or the point's for a generic model, and a point
  * in another scalar is converted.
  *
- * The central-difference step @f$h_i = \varepsilon\max(|p_i|, 1)@f$ is never smaller than it is for
- * a coordinate of one unit. A coordinate much smaller than that at the operating point, such as a
- * gap of a few millimetres in metres, can be stepped by more than its own size, and its column of
- * the Jacobian is then wrong. This happens most in `float`, where
- * @f$\sqrt[3]{\varepsilon_{\text{mach}}} \approx 4.9\times 10^{-3}@f$. Use units in which such
- * coordinates are of order 1, or give the model an analytic `jacobian(x, u)`.
+ * Use units in which the coordinates are of order 1 at the operating point, or give the model an
+ * analytic `jacobian(x, u)`. The central-difference step is never smaller than it is for a coordinate
+ * of one unit. A much smaller coordinate, such as a gap of a few millimetres in metres, can be stepped
+ * by more than its own size, and its column of the Jacobian is then wrong. This happens most in
+ * `float`, where the relative step is 4.9e-3.
  *
  * The point need not be an equilibrium. `linearize` succeeds wherever the model is finite, and
  * keeps @f$\dot x = f(x, u)@f$ there in `LinearizationResult::drift`. A design that builds a law or
@@ -659,6 +655,17 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * - `invalid_parameter`: the `JacobianStep` is not finite and positive, an entry of the
  *   `RestTolerance` is negative or not finite, or an entry of the `OperatingPoint` is not finite.
  * - `bad_weights`: `f(x, u)`, `h(x, u)` or an entry of a Jacobian is not finite at the point.
+ *
+ * @par Algorithm
+ * The matrices are the Jacobians at the point,
+ * @f[
+ *   A = \frac{\partial f}{\partial x},\quad B = \frac{\partial f}{\partial u},\quad
+ *   C = \frac{\partial h}{\partial x},\quad D = \frac{\partial h}{\partial u}.
+ * @f]
+ * `A` and `B` come from the `jacobian(x, u)` of `dynamics` when it has one, and `C` and `D` from that
+ * of `output`. The others are central differences, with the step @f$h_i = \varepsilon\max(|p_i|, 1)@f$
+ * on entry @f$p_i@f$ of `x` or `u`. The relative step @f$\varepsilon@f$ is the `JacobianStep`, or
+ * @f$\sqrt[3]{\varepsilon_{\text{mach}}}@f$ without one.
  *
  * @note Compare with MATLAB®'s `linearize` and `linmod` (`matlab::linmod`) and python-control's
  *       `linearize`, which return the Jacobians at any point and drop `f(x_op, u_op)`, and with

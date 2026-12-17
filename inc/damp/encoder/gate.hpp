@@ -7,7 +7,7 @@
 
 /**
  * @file damp/encoder/gate.hpp
- * @brief Encoder reading validation between the raw reading and the tracker.
+ * @brief Rejects bad encoder readings before they reach an EncoderTracker.
  *
  * EncoderTracker is the core algorithm and assumes good readings. EncoderGate decides
  * which readings are good: it drops readings the interface flags as bad (CRC, frame
@@ -27,41 +27,47 @@
 
 namespace damp {
 
-/** @brief What EncoderGate made of a reading. */
+/** @brief Says what an EncoderGate did with a reading. */
 enum class EncoderVerdict : uint8_t {
-    Accepted, ///< consistent with the prediction: pass it to the estimator
-    Invalid,  ///< flagged bad by the interface (CRC, frame) or not finite: dropped
-    Jump,     ///< further from the prediction than the axis can move: dropped
-    Resync,   ///< a new position held for EncoderGateConfig::resync_count readings: restart the estimator there
+    Accepted, ///< The reading agrees with the prediction. Pass it to the tracker.
+    Invalid,  ///< The interface flagged the reading (CRC, frame), or it is not finite. Drop it.
+    Jump,     ///< The reading is further from the prediction than the axis can move. Drop it.
+    Resync,   ///< A new position has held for `resync_count` readings. Restart the tracker there.
 };
 
 /**
- * @brief Configuration for EncoderGate. Positions in counts, as the tracker's.
+ * @brief Sets how far a reading may be from the prediction, and when an EncoderGate reports a fault or locks onto a new position.
+ *
+ * Positions are in counts, as the tracker's.
+ *
  * @tparam T Scalar type.
  */
 template<typename T = float>
 struct EncoderGateConfig {
     /**
-     * @brief [counts] deviation from the prediction always allowed: quantization, noise, and the predictor's
-     * speed error over a reading interval. ≤ 0 turns the jump check off.
+     * @brief Deviation from the prediction that is always allowed [counts]: quantization, noise, and the
+     *        error of the speed estimate over a reading interval. A value that is not positive (0 is the
+     *        default) or not finite turns the jump check off.
      */
     T tolerance{T{0}};
     /**
-     * @brief [counts/s²] fastest the axis can accelerate; the window widens by ½·a·t² with the time since the
-     * last accepted reading, so it opens up across dropped readings. ≤ 0, or not finite: no widening.
+     * @brief Largest acceleration of the axis [counts/s²]. The window widens by ½·a·t² with the time t since
+     *        the last accepted reading, so it opens across dropped readings. A value that is not positive (0
+     *        is the default) or not finite does not widen it.
      */
     T max_accel{T{0}};
     /**
-     * @brief [s] no accepted reading for longer than this raises the stale fault, and the gate re-locks
-     * (≤ 0, or not finite: never stale).
+     * @brief Longest time without an accepted reading [s] (default 0.01). Past it the gate raises the stale
+     *        fault and unlocks. A value that is not positive or not finite turns the fault off.
      */
     T stale_time{static_cast<T>(0.01)};
     /**
-     * @brief consecutive mutually consistent readings that confirm a new position (after a persistent jump,
-     * at start-up, after staleness). 1 accepts the first reading.
+     * @brief Consecutive readings, each consistent with the last, that confirm a new position (default 4):
+     *        at start-up, after a jump that persists, and after the stale fault. 1 takes the first reading.
      */
     uint16_t resync_count{4};
 
+    /** @brief Converts the configuration to scalar type U. */
     template<typename U>
     [[nodiscard]] constexpr EncoderGateConfig<U> as() const {
         return detail::convert<T, U>(*this);
@@ -69,36 +75,30 @@ struct EncoderGateConfig {
 };
 
 /**
- * @brief Validates encoder readings before they reach the tracker.
+ * @brief Checks encoder readings before they reach the tracker, and drops the bad ones.
  *
- * Call once per expected reading with the time since the previous call, passing
- * @p valid = false when the frame failed its CRC or did not arrive, so that time still
- * counts towards staleness. Each reading is judged against the prediction
- * @f$ \hat p = p_{last} + \omega\,t @f$ from the last accepted reading, with @f$ t @f$ the
- * time since it and @f$ \omega @f$ the caller's speed estimate:
+ * Call `update(tracker, reading, dt, valid)` once per expected reading, with `dt` the time since the
+ * previous call. Pass `valid = false` when the frame failed its CRC or did not arrive, so that the time
+ * still counts towards the stale fault. Each reading is compared with the prediction
+ * @f$\hat p = p_{last} + \omega t@f$ from the last accepted reading, with @f$t@f$ the time since it and
+ * @f$\omega@f$ the tracker's speed estimate:
  * @f[
  *   |p - \hat p| \le \text{tolerance} + \tfrac12\,a_{max}\,t^2 .
  * @f]
- * - Accepted: inside the window. Feed it to the estimator (for EncoderTracker, with
- *   @ref interval as its dt).
- * - Invalid / Jump: dropped. A jump starts (or extends) a candidate track: readings that
- *   stay consistent with each other under the same window and speed.
- * - Resync: a candidate track reached EncoderGateConfig::resync_count readings: the
- *   position really moved (a slipped count, a re-zeroed encoder). Restart the estimator at
- *   the reading, keeping its speed. A position offset leaves the speed alone, which is
- *   why the candidates are predicted with the same speed.
  *
- * The gate starts unlocked and locks with a Resync, so the first readings are
- * confirmed too (they report Jump until then). Once no reading has been accepted (or
- * none ever was) for EncoderGateConfig::stale_time, @ref stale is raised (the fault) and
- * the gate unlocks; it clears at the next Resync.
+ * - Accepted: the reading is inside the window, and updates the tracker.
+ * - Invalid or Jump: the reading is dropped. A jump starts or extends a candidate track, a run of
+ *   readings that agree with each other under the same window and speed.
+ * - Resync: a candidate track reached `EncoderGateConfig::resync_count` readings, so the position did move
+ *   (a slipped count, or an encoder set to a new zero). The tracker restarts at the reading with its speed
+ *   kept.
  *
- * Gate before anything stateful: a PhaseUnwrapper fed a glitch would count it as a turn.
- * For a single-turn sensor, place the reading on the turn nearest the prediction first.
+ * The gate starts unlocked and locks with a Resync, so the first readings are confirmed too, and report
+ * Jump until then. When no reading has been accepted for `EncoderGateConfig::stale_time`, `stale()` is true
+ * and the gate unlocks. The fault clears at the next Resync.
  *
- * Not an estimator: it holds no estimate, only the last reading it accepted. update(tracker, …)
- * returns its verdict, what became of the reading (check's), and the estimator it gates keeps its
- * own rule: EncoderTracker::update returns nothing, and its last_status() says what it did.
+ * Put the gate before anything that keeps a state: a PhaseUnwrapper would count a bad reading as a turn.
+ * For a single-turn sensor, first place the reading on the turn nearest the prediction.
  *
  * @code
  * EncoderGate<float> gate{{.tolerance = 4.0F, .max_accel = 2e9F, .stale_time = 1e-3F}};
@@ -112,7 +112,9 @@ struct EncoderGateConfig {
 template<typename T = float>
 class EncoderGate {
 public:
+    /** @brief Constructs a gate with the default configuration, whose jump check is off. */
     constexpr EncoderGate() noexcept = default;
+    /** @brief Constructs an unlocked gate from its configuration. */
     constexpr explicit EncoderGate(const EncoderGateConfig<T>& config) noexcept : cfg_(config) {
         // Once here, so the tick tests a finite value: a non-finite limit is off, as one ≤ 0 is.
         if (!damp::isfinite(cfg_.max_accel)) {
@@ -124,11 +126,17 @@ public:
     }
 
     /**
-     * @brief Judge a reading.
-     * @param reading [counts] absolute position
-     * @param speed   [counts/s] speed estimate the prediction uses (the tracker's ω)
-     * @param dt      [s] time since the previous call
-     * @param valid   false when the interface flags the frame as bad (CRC, timeout)
+     * @brief Judges a reading against a speed estimate you give, without a tracker.
+     *
+     * Use it with an estimator other than EncoderTracker. On Accepted, pass the reading to the estimator with
+     * `interval()` as its dt. On Resync, restart the estimator at the reading and keep its speed, since an
+     * offset in position leaves the speed as it was.
+     *
+     * @param reading Absolute position [counts].
+     * @param speed   Speed estimate the prediction uses [counts/s]. One that is not finite is taken as 0.
+     * @param dt      Time since the previous call [s]. One that is negative or not finite is taken as 0.
+     * @param valid   False when the interface flags the frame as bad (CRC, timeout).
+     * @return The verdict on the reading.
      */
     [[nodiscard]] constexpr EncoderVerdict check(const SplitReal<T>& reading, T speed, T dt, bool valid = true) {
         const T step = (damp::isfinite(dt) && dt > T{0}) ? dt : T{0};
@@ -153,9 +161,16 @@ public:
     }
 
     /**
-     * @brief Gate a reading into `tracker`: accepted readings update it, a Resync restarts it at
-     *        the reading with its speed, dropped readings never reach it.
-     * @return the verdict, as @ref check
+     * @brief Judges a reading against the tracker's speed and passes it to the tracker when it is good.
+     *
+     * An accepted reading updates the tracker, a Resync restarts it at the reading with its speed, and a
+     * dropped reading does not reach it. Call the tracker's `predict` yourself.
+     *
+     * @param tracker Tracker that takes the readings.
+     * @param reading Absolute position [counts].
+     * @param dt      Time since the previous call [s].
+     * @param valid   False when the interface flags the frame as bad (CRC, timeout).
+     * @return The verdict on the reading, as `check` gives it.
      */
     constexpr EncoderVerdict update(EncoderTracker<T>& tracker, const SplitReal<T>& reading, T dt, bool valid = true) {
         const EncoderVerdict v = check(reading, tracker.omega(), dt, valid);
@@ -167,12 +182,16 @@ public:
         return v;
     }
 
-    [[nodiscard]] constexpr bool                locked() const { return locked_; }     ///< a position is confirmed and readings are being accepted
-    [[nodiscard]] constexpr bool                stale() const { return stale_; }       ///< fault: no reading accepted for stale_time (clears at the next Resync)
-    [[nodiscard]] constexpr T                   interval() const { return interval_; } ///< [s] between the last two accepted readings (the tracker's dt)
-    [[nodiscard]] constexpr const SplitReal<T>& last() const { return last_; }         ///< [counts] last accepted reading
+    /** @brief Returns true when a position is confirmed and readings are being accepted. */
+    [[nodiscard]] constexpr bool locked() const { return locked_; }
+    /** @brief Returns the stale fault: no reading was accepted for `stale_time`. It clears at the next Resync. */
+    [[nodiscard]] constexpr bool stale() const { return stale_; }
+    /** @brief Returns the time between the last two accepted readings [s], which is the tracker's dt, or 0 after a Resync. */
+    [[nodiscard]] constexpr T interval() const { return interval_; }
+    /** @brief Returns the last accepted reading [counts]. */
+    [[nodiscard]] constexpr const SplitReal<T>& last() const { return last_; }
 
-    /** @brief Forget everything: unlocked, not stale; the next readings must confirm a position. */
+    /** @brief Forgets the position and the fault; the gate is unlocked, and the next readings must confirm a position. */
     constexpr void reset() {
         last_ = {};
         cand_ = {};

@@ -43,7 +43,10 @@ namespace design {
 
 /**
  * @struct CutoffSpec
- * @brief Sets the cutoff of a first-order or a Butterworth design, whose Q follows from its order.
+ * @brief Sets the cutoff of a first-order filter or a Butterworth filter.
+ *
+ * There is no Q to set. A first-order filter has none, and the Qs of a Butterworth filter follow from
+ * its order. `SecondOrderSpec` sets one.
  */
 template<typename T = double>
 struct CutoffSpec {
@@ -57,11 +60,14 @@ CutoffSpec(T) -> CutoffSpec<detail::literal_scalar_t<T>>;
 
 /**
  * @struct SecondOrderSpec
- * @brief Sets a second-order low-pass's or high-pass's cutoff and quality factor.
+ * @brief Sets the cutoff and the quality factor of a second-order low-pass or high-pass.
+ *
+ * The gain at the cutoff is Q: −3 dB at the default, 1/√2, which is the Butterworth response. Above
+ * 1/√2 the filter resonates near the cutoff. The damping ratio is ζ = 1/(2Q).
  */
 template<typename T = double>
 struct SecondOrderSpec {
-    T                        cutoff{};                         ///< [Hz] The corner ω₀/2π, > 0 and below Nyquist where the design is sampled
+    T                        cutoff{};                         ///< [Hz] The cutoff ω₀/2π, > 0 and below Nyquist where the design is sampled
     damp::type_identity_t<T> Q{damp::numbers::inv_sqrt2_v<T>}; ///< The quality factor, > 0; left out, 1/√2, the Butterworth response
 };
 
@@ -76,15 +82,16 @@ SecondOrderSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> Second
 
 /**
  * @struct ResonanceSpec
- * @brief Sets the center and quality factor of a notch, a band-pass or an all-pass.
+ * @brief Sets the center and the quality factor of a notch, a band-pass, or an all-pass.
  *
  * The −3 dB bandwidth of a notch or a band-pass is center/Q, sampled or not. A sampled one needs it
- * below Nyquist, as it needs the center.
+ * below Nyquist, as it needs the center. On an all-pass, Q sets how steeply the phase falls through the
+ * center.
  */
 template<typename T = double>
 struct ResonanceSpec {
     T                        center{}; ///< [Hz] The center frequency, > 0 and below Nyquist where the design is sampled
-    damp::type_identity_t<T> Q{};      ///< The quality factor, > 0: higher is narrower
+    damp::type_identity_t<T> Q{};      ///< The quality factor, > 0: higher is narrower. It has no default
 };
 
 /** @brief ResonanceSpec{…}: the scalar is its first field's, double for an integer. */
@@ -98,13 +105,20 @@ ResonanceSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> Resonanc
 
 /**
  * @struct EqualizerSpec
- * @brief Sets a peaking or shelving section: where it acts, by how much and how sharply.
+ * @brief Sets the frequency, the gain, and the quality factor of a peaking or shelving section.
+ *
+ * A peaking section reaches `gain_db` at `frequency`. Its band, between the two frequencies where the
+ * gain is half of `gain_db`, is frequency/Q wide, and narrower close to Nyquist: 7 % narrower at a tenth
+ * of the sample rate and a quarter narrower at a fifth.
+ *
+ * A shelf reaches half of `gain_db` at `frequency`, its corner, and approaches all of it beyond. The
+ * default Q of 1/√2 is the steepest shelf whose gain does not overshoot next to the corner.
  */
 template<typename T = double>
 struct EqualizerSpec {
-    T                        frequency{};                      ///< [Hz] The peak's center or the shelf's corner, > 0 and below Nyquist
+    T                        frequency{};                      ///< [Hz] The center of the peak or the corner of the shelf, > 0 and below Nyquist
     damp::type_identity_t<T> gain_db{};                        ///< [dB] The gain at the peak or on the shelf: positive boosts, negative cuts
-    damp::type_identity_t<T> Q{damp::numbers::inv_sqrt2_v<T>}; ///< The quality factor, > 0: higher is narrower; left out, 1/√2
+    damp::type_identity_t<T> Q{damp::numbers::inv_sqrt2_v<T>}; ///< The quality factor, > 0: a higher one narrows a peak and steepens a shelf; left out, 1/√2
 };
 
 /** @brief EqualizerSpec{…}: the scalar is its first field's, double for an integer. */
@@ -123,13 +137,42 @@ EqualizerSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>, damp::type_
 // ---- Coefficients from a model ---------------------------------------------
 
 /**
- * @brief Convert StateSpace system to first-order DSP coefficients
+ * @brief Converts a model with one state to the coefficients of a first-order section.
  *
- * Assumes the system is first-order (1 state). If continuous-time, discretizes first.
+ * Converts a first-order or second-order model to the coefficients of the section that runs it. Use it
+ * for a filter or a compensator that you have as a state-space model or as a transfer function in s. A
+ * first-order model runs as a `FirstOrderSection`, a second-order one as a `Biquad`.
  *
- * @param sys State-space system
- * @param Ts Sample time (only used if sys is continuous)
- * @return FirstOrderSectionResult\<T\> DSP coefficients
+ * A continuous model is discretized with the bilinear (Tustin) transform at `Ts`, without prewarping.
+ * A corner or a notch then lands below its frequency in s, by 3 % at a tenth of the sample rate. The
+ * filter designs that take `Ts`, such as `design::notch`, prewarp theirs. A discrete model is converted
+ * as it is, and `Ts` is not read.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr TransferFunction<2, 2> lead{.num = {0.02, 1.0}, .den = {0.002, 1.0}}; // (0.02 s + 1)/(0.002 s + 1)
+ * constexpr auto kLead = design::to_coeffs(lead, kTs);
+ * static constinit Law<kLead, float> section; // each tick: y = section.step(x);
+ * @endcode
+ *
+ * @param sys The model, with one state: discrete, or continuous with `Ts` given.
+ * @param Ts The sample time [s] of a continuous model, finite and positive. A discrete model keeps its own.
+ * @return The coefficients of the section and its sample time (@ref FirstOrderSectionResult). The
+ *         second-order forms return a BiquadResult, which adds b2 and a2.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: the model is continuous and `Ts` is not finite and positive, or the model has
+ *   a sample time of its own that is negative or not finite.
+ * - `singular`: the leading denominator coefficient of a transfer function is 0, an entry of
+ *   A or B is not finite, or the transform does not exist at `Ts`, which needs a pole at s = 2/Ts.
+ *
+ * @par Algorithm
+ * The first-order section @f$H(z) = D + C (z - A)^{-1} B@f$ has
+ * @f[
+ *   b_0 = D,\qquad b_1 = C B - D A,\qquad a_1 = -A.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `[b, a] = tfdata(c2d(sys, Ts, 'tustin'), 'v')`.
  */
 template<typename T = float>
 [[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const StateSpace<1, 1, 1, T>& sys, T Ts = T{0}) {
@@ -157,13 +200,14 @@ template<typename T = float>
 }
 
 /**
- * @brief Convert TransferFunction to first-order DSP coefficients
+ * @brief Converts a transfer function with a constant numerator and a first-order denominator.
  *
- * Assumes the transfer function is first-order. Discretizes using bilinear transform.
+ * The transfer function is in s. It is refused as the state-space form is. For one in z, use
+ * `design::second_order_sections`.
  *
- * @param tf Transfer function
- * @param Ts Sample time
- * @return FirstOrderSectionResult\<T\> DSP coefficients
+ * @param tf The transfer function in s, highest power first.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref FirstOrderSectionResult).
  */
 template<typename T = float>
 [[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const TransferFunction<1, 2, T>& tf, T Ts) {
@@ -182,11 +226,13 @@ template<typename T = float>
 }
 
 /**
- * @brief Convert a proper first-order TransferFunction to DSP coefficients (Tustin)
+ * @brief Converts a transfer function with a first-order numerator and denominator.
  *
- * @param tf Transfer function (highest power of s first)
- * @param Ts Sample time [s]
- * @return FirstOrderSectionResult\<T\> DSP coefficients; refused if @p Ts ≤ 0 (invalid_sample_time) or the realization fails (singular)
+ * The transfer function is in s, and it is refused as the state-space form is.
+ *
+ * @param tf The transfer function in s, highest power first.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref FirstOrderSectionResult).
  */
 template<typename T = float>
 [[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const TransferFunction<2, 2, T>& tf, T Ts) {
@@ -205,13 +251,20 @@ template<typename T = float>
 }
 
 /**
- * @brief Convert StateSpace system to second-order DSP coefficients
+ * @brief Converts a model with two states to the coefficients of a second-order section.
  *
- * Assumes the system is second-order (2 states). If continuous-time, discretizes first.
+ * It is discretized and refused as the model with one state is.
  *
- * @param sys State-space system
- * @param Ts Sample time (only used if sys is continuous)
- * @return BiquadResult\<T\> DSP coefficients
+ * @param sys The model, with two states: discrete, or continuous with `Ts` given.
+ * @param Ts The sample time [s] of a continuous model, finite and positive. A discrete model keeps its own.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Algorithm
+ * The second-order section @f$H(z) = D + C\,\mathrm{adj}(z I - A)\,B / \det(z I - A)@f$ has
+ * @f[
+ *   a_1 = -\mathrm{tr}\,A,\qquad a_2 = \det A,
+ * @f]
+ * and its numerator is the full expansion of @f$D \det(z I - A) + C\,\mathrm{adj}(z I - A)\,B@f$.
  */
 template<typename T = float>
 [[nodiscard]] constexpr BiquadResult<T> to_coeffs(const StateSpace<2, 1, 1, T>& sys, T Ts = T{0}) {
@@ -257,13 +310,14 @@ template<typename T = float>
 }
 
 /**
- * @brief Convert TransferFunction to second-order DSP coefficients
+ * @brief Converts a second-order transfer function to the coefficients of a second-order section.
  *
- * Assumes the transfer function is second-order. Discretizes using bilinear transform.
+ * The transfer function is in s, and it is refused as the state-space form is. Pad a shorter numerator
+ * with leading zeros, `{0.0, 0.0, w0 * w0}`.
  *
- * @param tf Transfer function
- * @param Ts Sample time
- * @return BiquadResult\<T\> DSP coefficients
+ * @param tf The transfer function in s, highest power first, with three coefficients in each polynomial.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
  */
 template<typename T = float>
 [[nodiscard]] constexpr BiquadResult<T> to_coeffs(const TransferFunction<3, 3, T>& tf, T Ts) {
@@ -378,14 +432,28 @@ template<typename T>
 // ---- First-order low-pass --------------------------------------------------
 
 /**
- * @brief First-order low-pass filter design (continuous-time)
+ * @brief Designs the continuous first-order low-pass, for an analysis in s.
  *
- * H(s) = 1 / (τs + 1) with τ = 1/(2π fc) (unit DC gain, pole at −1/τ).
- * Coefficients are highest power of s first.
- * A cutoff fc ≤ 0 is refused with DesignStatus::invalid_parameter.
+ * Designs a first-order low-pass, which smooths a signal and rolls off at 20 dB per decade above its
+ * cutoff. The DC gain is 1, and the step response rises without overshoot with the time constant
+ * 1/(2π·cutoff).
  *
- * @param spec The cutoff
- * @return TransferFunctionResult<2, 2, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
+ * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
+ *
+ * @param spec The cutoff [Hz], finite and positive.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
+ *         coefficients of the sampled filter, in a FirstOrderSectionResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: the cutoff is not finite and positive.
+ *
+ * @par Algorithm
+ * The continuous filter is
+ * @f[
+ *   H(s) = \frac{1}{\tau s + 1},\qquad \tau = \frac{1}{2 \pi f_c}.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `butter(1, 2 * pi * fc, 's')`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<2, 2, T> lowpass_1st(const CutoffSpec<T>& spec) {
@@ -399,15 +467,35 @@ template<typename T = double>
 }
 
 /**
- * @brief First-order low-pass filter design
+ * @brief Designs the sampled first-order low-pass, which FirstOrderSection runs.
  *
- * Bilinear (Tustin) discretization of H(s) = ωc/(s + ωc), prewarped so the
- * −3 dB corner sits exactly at @p fc. Returns DSP coefficients ready for runtime use.
+ * With `Ts`, the gain at the cutoff is −3 dB exactly, however close the cutoff is to Nyquist.
  *
- * @param spec The cutoff
- * @param Ts Sample time [s] (must be > 0)
- * @return FirstOrderSectionResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if @p fc / @p Ts invalid, or fc so far below the sample rate that 1 + a1 rounds to 0 in T
- * @note Compare with MATLAB®'s butter(1, 2*fc*Ts).
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kSmooth = design::lowpass_1st({.cutoff = 20.0}, kTs);
+ * static constinit Law<kSmooth, float> smooth; // each tick: y = smooth.step(x);
+ * @endcode
+ *
+ * @param spec The cutoff [Hz], inside (0, Nyquist).
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref FirstOrderSectionResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so far below the sample rate that
+ *   1 + a1 rounds to 0 in `T`.
+ *
+ * @par Algorithm
+ * The sampled filter is the bilinear (Tustin) transform of @f$H(s)@f$, prewarped at the cutoff
+ * @f$\omega_c = 2 \pi f_c@f$:
+ * @f[
+ *   s \leftarrow k\,\frac{1 - z^{-1}}{1 + z^{-1}},\qquad k = \frac{\omega_c}{\tan(\omega_c T_s / 2)}.
+ * @f]
+ * The numerator is set from the rounded denominator, @f$b_0 = b_1 = (1 + a_1)/2@f$, so the DC gain is 1 on
+ * the rounded coefficients too.
+ *
+ * @note Compare with MATLAB®'s `butter(1, 2 * fc * Ts)`.
  */
 template<typename T = float>
 [[nodiscard]] constexpr FirstOrderSectionResult<T> lowpass_1st(const CutoffSpec<T>& spec, T Ts) {
@@ -439,16 +527,27 @@ template<typename T = float>
 // ---- First-order high-pass -------------------------------------------------
 
 /**
- * @brief First-order high-pass filter design (continuous-time)
+ * @brief Designs the continuous first-order high-pass, for an analysis in s.
  *
- * H(s) = s / (s + ωc) with ωc = 2π fc (DC gain 0, high-frequency gain 1).
- * Coefficients are highest power of s first.
- * A cutoff fc ≤ 0 is refused with DesignStatus::invalid_parameter.
+ * Designs a first-order high-pass (a washout), which removes the DC part and the slow drift of a signal
+ * and passes its fast changes. The gain is 0 at DC and 1 far above the cutoff.
  *
- * @param spec The cutoff
- * @return TransferFunctionResult<2, 2, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
- * @note Compare with MATLAB®'s butter(1, 2*pi*fc, 'high', 's').
- * @see highpass_1st({.cutoff = fc}, Ts) for the discrete Tustin coefficient form
+ * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
+ *
+ * @param spec The cutoff [Hz], finite and positive.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
+ *         coefficients of the sampled filter, in a FirstOrderSectionResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: the cutoff is not finite and positive.
+ *
+ * @par Algorithm
+ * The continuous filter is
+ * @f[
+ *   H(s) = \frac{s}{s + \omega_c},\qquad \omega_c = 2 \pi f_c.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `butter(1, 2 * pi * fc, 'high', 's')`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<2, 2, T> highpass_1st(const CutoffSpec<T>& spec) {
@@ -462,17 +561,33 @@ template<typename T = double>
 }
 
 /**
- * @brief First-order high-pass filter design (Tustin / bilinear)
+ * @brief Designs the sampled first-order high-pass, which FirstOrderSection runs.
  *
- * Discrete form of H(s) = s / (s + ωc), ωc = 2π·fc, prewarped so the −3 dB
- * corner sits exactly at @p fc. Pair with @ref FirstOrderSection or a first-order
- * difference equation. Invalid @p fc / @p Ts are refused.
+ * With `Ts`, the gain at the cutoff is −3 dB exactly, however close the cutoff is to Nyquist.
  *
- * @param spec The cutoff
- * @param Ts Sample time [s] (> 0)
- * @return FirstOrderSectionResult\<T\> DSP coefficients
- * @note Compare with MATLAB®'s butter(1, 2*fc*Ts, 'high').
- * @see lowpass_1st()
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kWashout = design::highpass_1st({.cutoff = 2.0}, kTs);
+ * static constinit Law<kWashout, float> washout; // each tick: y = washout.step(x);
+ * @endcode
+ *
+ * @param spec The cutoff [Hz], inside (0, Nyquist).
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref FirstOrderSectionResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist).
+ *
+ * @par Algorithm
+ * The sampled filter is the bilinear (Tustin) transform of @f$H(s)@f$, prewarped at the cutoff:
+ * @f[
+ *   s \leftarrow k\,\frac{1 - z^{-1}}{1 + z^{-1}},\qquad k = \frac{\omega_c}{\tan(\omega_c T_s / 2)}.
+ * @f]
+ * The numerator is set from the rounded denominator, @f$b_0 = -b_1 = (1 - a_1)/2@f$, so the gain is 0 at DC
+ * and 1 at Nyquist on the rounded coefficients too.
+ *
+ * @note Compare with MATLAB®'s `butter(1, 2 * fc * Ts, 'high')`.
  */
 template<typename T = float>
 [[nodiscard]] constexpr FirstOrderSectionResult<T> highpass_1st(const CutoffSpec<T>& spec, T Ts) {
@@ -499,15 +614,28 @@ template<typename T = float>
 // ---- Second-order low-pass -------------------------------------------------
 
 /**
- * @brief Second-order low-pass filter design (continuous-time)
+ * @brief Designs the continuous second-order low-pass, for an analysis in s.
  *
- * H(s) = ω₀² / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π fc (damping ratio ζ = 1/(2Q)).
- * Coefficients are highest power of s first (den[0] = 1: monic s²).
+ * Designs a second-order low-pass with a quality factor you set, which rolls off at 40 dB per
+ * decade above its cutoff. The default Q is the Butterworth response, the flattest passband. The DC gain
+ * is 1. For a Butterworth low-pass of another order, use `design::lowpass` or `design::lowpass_sections`.
  *
- * A trailing Ts, `lowpass_2nd({.cutoff = fc, .Q = Q}, Ts)`, is the discrete (Tustin) coefficient form.
+ * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
- * @param spec The cutoff and Q
- * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
+ * @param spec The cutoff [Hz] and Q, each finite and positive.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
+ *         coefficients of the sampled filter, in a BiquadResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: the cutoff or Q is not finite and positive.
+ *
+ * @par Algorithm
+ * The continuous filter is
+ * @f[
+ *   H(s) = \frac{\omega_0^2}{s^2 + (\omega_0/Q)\,s + \omega_0^2},\qquad \omega_0 = 2 \pi f_c.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `butter(2, 2 * pi * fc, 's')`, at Q = 1/√2.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<3, 3, T> lowpass_2nd(const SecondOrderSpec<T>& spec) {
@@ -527,20 +655,42 @@ template<typename T = double>
 }
 
 /**
- * @brief Second-order low-pass filter design
+ * @brief Designs the sampled second-order low-pass, which `Biquad` runs.
  *
- * Bilinear discretization of H(s) = ω₀² / (s² + (ω₀/Q)s + ω₀²), prewarped at
- * @p fc so the digital response at fc equals the analog one (−3 dB for the
- * Butterworth Q = 1/√2). Equivalent to the RBJ cookbook low-pass.
+ * With `Ts`, the gain at the cutoff is the continuous filter's exactly, −3 dB for the default Q.
  *
- * Far below the sample rate 1 + a1 + a2 ≈ (2π·fc·Ts)² is what is left of terms of size 2, and in
- * float it rounds away below about fc·Ts = 1e-4: such a design is refused. A little above that, a
- * section designed in double and deployed in float is off at DC (15 % at 1e-4), so design it in float,
- * or use @ref lowpass, which keeps its DC gain through the cast.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kSmooth = design::lowpass_2nd({.cutoff = 50.0}, kTs);
+ * static constinit Law<kSmooth, float> smooth; // each tick: y = smooth.step(x);
+ * @endcode
  *
- * @param spec The cutoff and Q
- * @param Ts Sample time [s] (> 0)
- * @return BiquadResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if arguments invalid, or 1 + a1 + a2 is not positive in T
+ * A cutoff far below the sample rate needs care in float. The denominator at DC, 1 + a1 + a2, is about
+ * (2π·fc·Ts)², the small remainder of terms of size 2. Below about fc·Ts = 1e-4 float keeps no accurate
+ * digit of it, and the design is refused where it rounds to 0 or less. Near that limit, a section
+ * designed in double and converted with `.as<float>()` has a DC gain up to 15 % off. A design made in
+ * float keeps the DC gain at 1, and so does `design::lowpass`, which rescales its numerator when it is
+ * converted. The rounding still moves the cutoff itself, so run a cutoff that low in double.
+ *
+ * @param spec The cutoff [Hz], inside (0, Nyquist), and Q, finite and positive.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), Q is not finite and positive, or
+ *   1 + a1 + a2 is not positive in `T`.
+ *
+ * @par Algorithm
+ * The sampled filter is the bilinear (Tustin) transform of @f$H(s)@f$, prewarped at the cutoff:
+ * @f[
+ *   s \leftarrow k\,\frac{1 - z^{-1}}{1 + z^{-1}},\qquad k = \frac{\omega_0}{\tan(\omega_0 T_s / 2)}.
+ * @f]
+ * It is the same filter as the low-pass of the audio EQ cookbook. The numerator is
+ * @f$g\,(1 + z^{-1})^2@f$ with @f$g = (1 + a_1 + a_2)/4@f$ from the rounded denominator, so the DC gain is 1
+ * on the rounded coefficients too.
+ *
+ * @note Compare with MATLAB®'s `butter(2, 2 * fc * Ts)`, at Q = 1/√2.
  */
 template<typename T = float>
 [[nodiscard]] constexpr BiquadResult<T> lowpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
@@ -587,17 +737,29 @@ template<typename T = float>
 // ---- Second-order high-pass ------------------------------------------------
 
 /**
- * @brief Second-order high-pass filter design (continuous-time)
+ * @brief Designs the continuous second-order high-pass, for an analysis in s.
  *
- * H(s) = s² / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π fc.
- * Coefficients are highest power of s first (den[0] = 1: monic s²).
+ * Designs a second-order high-pass with a quality factor you set, which removes the DC part and
+ * the slow drift of a signal. Below its cutoff it rolls off at 40 dB per decade. The default Q is the
+ * Butterworth response, the flattest passband. The gain is 1 far above the cutoff. For a Butterworth
+ * high-pass of another order, use `design::highpass_sections`.
  *
- * A trailing Ts, `highpass_2nd({.cutoff = fc, .Q = Q}, Ts)`, is the discrete (RBJ) coefficient form.
+ * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
- * @param spec The cutoff and Q
- * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
- * @note Compare with MATLAB®'s butter(2, 2*pi*fc, 'high', 's') (Q = 1/√2).
- * @see highpass_2nd({.cutoff = fc, .Q = Q}, Ts) for the discrete RBJ coefficient form
+ * @param spec The cutoff [Hz] and Q, each finite and positive.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
+ *         coefficients of the sampled filter, in a BiquadResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: the cutoff or Q is not finite and positive.
+ *
+ * @par Algorithm
+ * The continuous filter is
+ * @f[
+ *   H(s) = \frac{s^2}{s^2 + (\omega_0/Q)\,s + \omega_0^2},\qquad \omega_0 = 2 \pi f_c.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `butter(2, 2 * pi * fc, 'high', 's')`, at Q = 1/√2.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<3, 3, T> highpass_2nd(const SecondOrderSpec<T>& spec) {
@@ -617,15 +779,38 @@ template<typename T = double>
 }
 
 /**
- * @brief Second-order high-pass filter (RBJ).
+ * @brief Designs the sampled second-order high-pass, which `Biquad` runs.
  *
- * Counterpart to lowpass_2nd, parameterized by Q
- * (= 1 / 2ζ); the default Q = 1/√2 is the maximally-flat (Butterworth) response.
+ * With `Ts`, the gain at the cutoff is the continuous filter's exactly, −3 dB for the default Q.
  *
- * @param spec The cutoff and Q
- * @param Ts Sample time [s]
- * @return BiquadResult\<T\> normalized biquad coefficients
- * @see lowpass_2nd()
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kWashout = design::highpass_2nd({.cutoff = 2.0}, kTs);
+ * static constinit Law<kWashout, float> washout; // each tick: y = washout.step(x);
+ * @endcode
+ *
+ * For a cutoff far below the sample rate, design in double and convert the result, as the example
+ * does. The conversion refuses a section whose poles next to z = 1 do not survive the rounding. A design made in
+ * float is not checked for it.
+ *
+ * @param spec The cutoff [Hz], inside (0, Nyquist), and Q, finite and positive.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or Q is not finite and positive.
+ *
+ * @par Algorithm
+ * The sampled filter is the high-pass of the audio EQ cookbook, which is the bilinear transform of
+ * @f$H(s)@f$ prewarped at the cutoff:
+ * @f[
+ *   H(z) = \frac{\tfrac{1 + \cos\omega}{2}\,(1 - z^{-1})^2}{(1 + \alpha) - 2\cos\omega\, z^{-1} + (1 - \alpha)\, z^{-2}},\qquad
+ *   \omega = 2 \pi f_c T_s,\qquad \alpha = \frac{\sin\omega}{2 Q}.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `butter(2, 2 * fc * Ts, 'high')`, at Q = 1/√2.
+ * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
 [[nodiscard]] constexpr BiquadResult<T> highpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
@@ -646,16 +831,27 @@ template<typename T = float>
 // ---- Band-pass -------------------------------------------------------------
 
 /**
- * @brief Second-order band-pass filter design (continuous-time)
+ * @brief Designs the continuous second-order band-pass, for an analysis in s.
  *
- * H(s) = (ω₀/Q) s / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π f0 (unit gain at ω₀).
- * Coefficients are highest power of s first (den[0] = 1: monic s²).
- * A trailing Ts, `bandpass({.center = f0, .Q = Q}, Ts)`, is the discrete (RBJ) coefficient form.
+ * Designs a second-order band-pass, which passes a band around one frequency and rejects DC and high
+ * frequencies. At the center the gain is 1 and the phase 0. The −3 dB bandwidth is center/Q.
  *
- * @param spec The center frequency and Q
- * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
- * @note Compare with MATLAB®'s iirpeak analog prototype (constant 0 dB peak).
- * @see bandpass({.center = f0, .Q = Q}, Ts) for the discrete RBJ coefficient form
+ * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
+ *
+ * @param spec The center [Hz] and Q, each finite and positive.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
+ *         coefficients of the sampled filter, in a BiquadResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: the center or Q is not finite and positive.
+ *
+ * @par Algorithm
+ * The continuous filter is
+ * @f[
+ *   H(s) = \frac{(\omega_0/Q)\,s}{s^2 + (\omega_0/Q)\,s + \omega_0^2},\qquad \omega_0 = 2 \pi f_0.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `tf([w0/Q 0], [1 w0/Q w0^2])`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<3, 3, T> bandpass(const ResonanceSpec<T>& spec) {
@@ -675,18 +871,36 @@ template<typename T = double>
 }
 
 /**
- * @brief Second-order band-pass filter (constant 0 dB peak gain).
+ * @brief Designs the sampled second-order band-pass, which `Biquad` runs.
  *
- * Passes a band around f0 (gain → 1 at f0), rejecting DC and high frequencies. Its −3 dB bandwidth
- * is f0/Q at any center:
+ * With `Ts`, the center and the −3 dB bandwidth center/Q are exact, however close the center is to
+ * Nyquist.
  *
- *     H(z) = α(1 − z⁻²) / ((1 + α) − 2cosω₀ z⁻¹ + (1 − α) z⁻²),
- *     ω₀ = 2π·f0·Ts,  α = tan(π·f0·Ts/Q)
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kBand = design::bandpass({.center = 50.0, .Q = 5.0}, kTs); // 50 Hz, 10 Hz wide
+ * static constinit Law<kBand, float> band; // each tick: y = band.step(x);
+ * @endcode
  *
- * @note Compare with MATLAB®'s iirpeak(w0, bw).
- * @param spec The center frequency and Q
- * @param Ts Sample time [s]
- * @return BiquadResult\<T\> normalized biquad coefficients; refused (invalid_parameter / invalid_sample_time) where the center or f0/Q is not inside (0, Nyquist)
+ * @param spec The center [Hz] and Q. The center and the bandwidth center/Q are each inside (0, Nyquist).
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the center or the bandwidth center/Q is not inside (0, Nyquist), or Q is not
+ *   finite and positive.
+ *
+ * @par Algorithm
+ * The sampled filter is
+ * @f[
+ *   H(z) = \frac{\alpha\,(1 - z^{-2})}{(1 + \alpha) - 2\cos\omega\, z^{-1} + (1 - \alpha)\, z^{-2}},\qquad
+ *   \omega = 2 \pi f_0 T_s,\qquad \alpha = \tan\frac{\pi f_0 T_s}{Q}.
+ * @f]
+ * The cookbook's @f$\alpha = \sin\omega/(2Q)@f$ gives the bandwidth only far below Nyquist. This
+ * @f$\alpha@f$ gives it exactly at any center.
+ *
+ * @note Compare with MATLAB®'s `iirpeak(w0, bw)`, with `w0 = 2 * f0 * Ts` and `bw = w0/Q`.
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
@@ -702,16 +916,28 @@ template<typename T = float>
 // ---- Notch (band-reject) ---------------------------------------------------
 
 /**
- * @brief Second-order band-reject (notch) filter design (continuous-time)
+ * @brief Designs the continuous notch, for an analysis in s.
  *
- * H(s) = (s² + ω₀²) / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π f0 (null at ω₀, unit DC/HF).
- * Coefficients are highest power of s first (den[0] = 1: monic s²).
- * A trailing Ts, `notch({.center = f0, .Q = Q}, Ts)`, is the discrete (RBJ) coefficient form.
+ * Designs a notch, which removes a narrow band around one frequency. Use it on a mechanical resonance or
+ * on mains interference. The gain is 0 at the center and 1 at DC and at high frequencies, and the −3 dB
+ * bandwidth is center/Q.
  *
- * @param spec The center frequency and Q
- * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
- * @note Compare with MATLAB®'s iirnotch analog prototype.
- * @see notch({.center = f0, .Q = Q}, Ts) for the discrete RBJ coefficient form
+ * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
+ *
+ * @param spec The center [Hz] and Q, each finite and positive.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
+ *         coefficients of the sampled filter, in a BiquadResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: the center or Q is not finite and positive.
+ *
+ * @par Algorithm
+ * The continuous filter is
+ * @f[
+ *   H(s) = \frac{s^2 + \omega_0^2}{s^2 + (\omega_0/Q)\,s + \omega_0^2},\qquad \omega_0 = 2 \pi f_0.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `tf([1 0 w0^2], [1 w0/Q w0^2])`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<3, 3, T> notch(const ResonanceSpec<T>& spec) {
@@ -731,18 +957,36 @@ template<typename T = double>
 }
 
 /**
- * @brief Second-order band-reject (notch) filter.
+ * @brief Designs the sampled notch, which `Biquad` runs.
  *
- * Rejects a narrow band around f0 (gain → 0 at f0) while passing the rest
- * (gain → 1). Its −3 dB bandwidth is f0/Q at any center. Transfer function:
+ * With `Ts`, the center and the −3 dB bandwidth center/Q are exact, however close the center is to
+ * Nyquist. To follow a resonance that moves, design again and give the result to `Biquad::set_gains`.
  *
- *     H(z) = (1 − 2cosω₀ z⁻¹ + z⁻²) / ((1 + α) − 2cosω₀ z⁻¹ + (1 − α) z⁻²),
- *     ω₀ = 2π·f0·Ts,  α = tan(π·f0·Ts/Q)
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kNotch = design::notch({.center = 50.0, .Q = 5.0}, kTs); // 50 Hz, 10 Hz wide
+ * static constinit Law<kNotch, float> notch; // each tick: y = notch.step(x);
+ * @endcode
  *
- * @note Compare with MATLAB®'s iirnotch(w0, bw).
- * @param spec The center frequency and Q
- * @param Ts Sample time [s]
- * @return BiquadResult\<T\> normalized biquad coefficients; refused (invalid_parameter / invalid_sample_time) where the center or f0/Q is not inside (0, Nyquist)
+ * @param spec The center [Hz] and Q. The center and the bandwidth center/Q are each inside (0, Nyquist).
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the center or the bandwidth center/Q is not inside (0, Nyquist), or Q is not
+ *   finite and positive.
+ *
+ * @par Algorithm
+ * The sampled filter is
+ * @f[
+ *   H(z) = \frac{1 - 2\cos\omega\, z^{-1} + z^{-2}}{(1 + \alpha) - 2\cos\omega\, z^{-1} + (1 - \alpha)\, z^{-2}},\qquad
+ *   \omega = 2 \pi f_0 T_s,\qquad \alpha = \tan\frac{\pi f_0 T_s}{Q}.
+ * @f]
+ * The cookbook's @f$\alpha = \sin\omega/(2Q)@f$ gives the bandwidth only far below Nyquist. This
+ * @f$\alpha@f$ gives it exactly at any center.
+ *
+ * @note Compare with MATLAB®'s `iirnotch(w0, bw)`, with `w0 = 2 * f0 * Ts` and `bw = w0/Q`.
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
@@ -758,16 +1002,28 @@ template<typename T = float>
 // ---- All-pass --------------------------------------------------------------
 
 /**
- * @brief Second-order all-pass filter design (continuous-time)
+ * @brief Designs the continuous second-order all-pass, for an analysis in s.
  *
- * H(s) = (s² − (ω₀/Q) s + ω₀²) / (s² + (ω₀/Q) s + ω₀²), ω₀ = 2π f0.
- * |H(jω)| = 1 for all ω; phase lags through 180° around ω₀ (Q sets the slope).
- * Coefficients are highest power of s first (den[0] = 1: monic s²).
+ * Designs a second-order all-pass, which shifts the phase around one frequency and leaves the gain at 1.
+ * The phase falls from 0 at DC to −360° at high frequencies and is −180° at the center. A higher Q makes
+ * it fall more steeply there.
  *
- * @param spec The center frequency and Q
- * @return TransferFunctionResult<3, 3, T> with the continuous-time transfer function; refused (invalid_parameter) for an out-of-domain input
- * @note Compare with MATLAB®'s tf([1, −ω₀/Q, ω₀²], [1, ω₀/Q, ω₀²]).
- * @see allpass({.center = f0, .Q = Q}, Ts) for the discrete RBJ coefficient form
+ * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
+ *
+ * @param spec The center [Hz] and Q, each finite and positive.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
+ *         coefficients of the sampled filter, in a BiquadResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: the center or Q is not finite and positive.
+ *
+ * @par Algorithm
+ * The continuous filter is
+ * @f[
+ *   H(s) = \frac{s^2 - (\omega_0/Q)\,s + \omega_0^2}{s^2 + (\omega_0/Q)\,s + \omega_0^2},\qquad \omega_0 = 2 \pi f_0.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `tf([1 -w0/Q w0^2], [1 w0/Q w0^2])`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<3, 3, T> allpass(const ResonanceSpec<T>& spec) {
@@ -787,17 +1043,35 @@ template<typename T = double>
 }
 
 /**
- * @brief Second-order all-pass filter (RBJ cookbook), phase −180° at f0
+ * @brief Designs the sampled second-order all-pass, which `Biquad` runs.
  *
- * RBJ all-pass at ω₀ = 2π f0 Ts, α = sin ω₀ / (2Q): the bilinear map of allpass(ResonanceSpec{.center = f0, .Q = Q})
- * prewarped at f0, so the phase is −180° exactly at @p f0. The numerator is the normalized
- * denominator mirrored (b0 = a2, b1 = a1, b2 = 1), so |H| = 1 at every frequency holds for
- * the rounded coefficients too.
+ * With `Ts`, the phase is −180° at the center exactly, and it reaches −360° at Nyquist.
  *
- * @param spec The center frequency and Q
- * @param Ts Sample time [s] (> 0)
- * @return BiquadResult\<T\> DSP coefficients; refused (invalid_parameter / invalid_sample_time) if arguments invalid
- * @see allpass(ResonanceSpec{.center = f0, .Q = Q}) for the continuous prototype
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kShift = design::allpass({.center = 50.0, .Q = 1.0}, kTs);
+ * static constinit Law<kShift, float> shift; // each tick: y = shift.step(x);
+ * @endcode
+ *
+ * @param spec The center [Hz], inside (0, Nyquist), and Q, finite and positive.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the center is not inside (0, Nyquist), or Q is not finite and positive.
+ *
+ * @par Algorithm
+ * The sampled filter is the all-pass of the audio EQ cookbook, which is the bilinear transform of
+ * @f$H(s)@f$ prewarped at the center:
+ * @f[
+ *   a_1 = \frac{-2\cos\omega}{1 + \alpha},\qquad a_2 = \frac{1 - \alpha}{1 + \alpha},\qquad
+ *   \omega = 2 \pi f_0 T_s,\qquad \alpha = \frac{\sin\omega}{2 Q}.
+ * @f]
+ * The numerator is the denominator in reverse order, @f$b_0 = a_2@f$, @f$b_1 = a_1@f$ and @f$b_2 = 1@f$, so the
+ * gain is 1 at every frequency for the rounded coefficients too.
+ *
+ * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
 [[nodiscard]] constexpr BiquadResult<T> allpass(const ResonanceSpec<T>& spec, T Ts) {
@@ -833,24 +1107,44 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Nth-order Butterworth low-pass at cutoff @p fc as second-order sections, any order
+ * @brief Designs a Butterworth low-pass of order N as a cascade of sections, which BiquadCascade runs.
  *
- * Each section is the prewarped Tustin @ref lowpass_2nd at the same corner, Qₖ = 1/(2 sin((2k − 1)π/2N)),
- * with a @ref lowpass_1st section for odd N, so the cascade is MATLAB®'s butter(N, 2·fc·Ts) and the
- * −3 dB corner lands on @p fc. The sections run from the lowest Q to the highest ('up'), each with
- * unity DC gain.
+ * Designs a Butterworth low-pass of any order as a cascade of second-order sections. The passband is
+ * flat, the gain at the cutoff is −3 dB exactly, and above it the filter rolls off at 20·N dB per decade.
+ * The DC gain of each section is 1.
+ *
+ * `design::lowpass` designs the same filter for orders 1 to 4 as one difference equation. Choose the
+ * sections instead in two cases:
+ * - The order is above 4.
+ * - The order is 3 or 4, the filter runs in float, and the cutoff is below about a hundredth of the
+ *   sample rate. The rounding of one difference equation then moves its poles far enough to distort the
+ *   filter or make it unstable. Each section holds only its own pole pair, which the rounding moves little.
  *
  * @code
- * constexpr float kTs = 1.0f / 10000.0f;
- * static constinit BiquadCascade<3, float> lpf{design::lowpass_sections<6>({.cutoff = 200.0f}, kTs)};
+ * constexpr double kTs = 1e-4;
+ * constexpr auto   kSmooth = design::lowpass_sections<6>({.cutoff = 200.0}, kTs); // 3 sections
+ * static constinit Law<kSmooth, float> smooth; // each tick: y = smooth.step(x);
  * @endcode
  *
- * @note Compare with MATLAB®'s [z, p, k] = butter(N, 2*fc*Ts); sos = zp2sos(z, p, k).
+ * @tparam N The order of the filter, 1 or more.
+ * @param spec The cutoff [Hz], inside (0, Nyquist).
+ * @param Ts The sample time [s], finite and positive.
+ * @return The sections, (N + 1) / 2 of them, and their sample time (@ref SecondOrderSectionsResult).
  *
- * @tparam N Filter order (≥ 1)
- * @param spec The cutoff
- * @param Ts [s] Sample time, > 0
- * @return ⌈N/2⌉ sections; invalid_sample_time if Ts ≤ 0, invalid_parameter if fc is outside (0, Nyquist)
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so far below the sample rate that
+ *   the poles of a section round onto z = 1 in `T` (`design::lowpass_2nd` gives the limit).
+ *
+ * @par Algorithm
+ * Section @f$k@f$ is the prewarped Tustin design of `design::lowpass_2nd` at the same cutoff, with
+ * @f[
+ *   Q_k = \frac{1}{2 \sin\left(\frac{(2k - 1)\,\pi}{2N}\right)},\qquad k = 1 \dots \lfloor N/2 \rfloor.
+ * @f]
+ * An odd order adds a `design::lowpass_1st` section, which comes first. The others run from the lowest Q
+ * to the highest.
+ *
+ * @note Compare with MATLAB®'s `[z, p, k] = butter(N, 2 * fc * Ts); sos = zp2sos(z, p, k)`.
  */
 template<size_t N, typename T = double>
     requires(N >= 1)
@@ -877,17 +1171,40 @@ template<size_t N, typename T = double>
 }
 
 /**
- * @brief Nth-order Butterworth high-pass at cutoff @p fc as second-order sections, any order
+ * @brief Designs a Butterworth high-pass of order N as a cascade of sections, which BiquadCascade runs.
  *
- * The high-pass counterpart of `lowpass_sections`: @ref highpass_2nd sections at
- * the Butterworth Qₖ and a @ref highpass_1st section for odd N, each with unity gain at Nyquist.
+ * Designs a Butterworth high-pass of any order as a cascade of second-order sections. The gain is 0 at
+ * DC, −3 dB at the cutoff exactly, and 1 at Nyquist. Below the cutoff the filter rolls off at 20·N dB per
+ * decade.
  *
- * @note Compare with MATLAB®'s [z, p, k] = butter(N, 2*fc*Ts, 'high'); sos = zp2sos(z, p, k).
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto   kWashout = design::highpass_sections<4>({.cutoff = 20.0}, kTs); // 2 sections
+ * static constinit Law<kWashout, float> washout; // each tick: y = washout.step(x);
+ * @endcode
  *
- * @tparam N Filter order (≥ 1)
- * @param spec The cutoff
- * @param Ts [s] Sample time, > 0
- * @return ⌈N/2⌉ sections; invalid_sample_time if Ts ≤ 0, invalid_parameter if fc is outside (0, Nyquist)
+ * For a cutoff far below the sample rate, design in double and convert the result, as the example
+ * does. The conversion refuses a section whose poles next to z = 1 do not survive the rounding. A design made in
+ * float is not checked for it.
+ *
+ * @tparam N The order of the filter, 1 or more.
+ * @param spec The cutoff [Hz], inside (0, Nyquist).
+ * @param Ts The sample time [s], finite and positive.
+ * @return The sections, (N + 1) / 2 of them, and their sample time (@ref SecondOrderSectionsResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist).
+ *
+ * @par Algorithm
+ * Section @f$k@f$ is the design of `design::highpass_2nd` at the same cutoff, with
+ * @f[
+ *   Q_k = \frac{1}{2 \sin\left(\frac{(2k - 1)\,\pi}{2N}\right)},\qquad k = 1 \dots \lfloor N/2 \rfloor.
+ * @f]
+ * An odd order adds a `design::highpass_1st` section, which comes first. The others run from the lowest Q
+ * to the highest.
+ *
+ * @note Compare with MATLAB®'s `[z, p, k] = butter(N, 2 * fc * Ts, 'high'); sos = zp2sos(z, p, k)`.
  */
 template<size_t N, typename T = double>
     requires(N >= 1)
@@ -926,16 +1243,31 @@ constexpr void multiply_section(damp::array<T, N>& p, T c1, T c2) {
 } // namespace detail
 
 /**
- * @brief Nth-order Butterworth low-pass filter design (continuous-time)
+ * @brief Designs the continuous Butterworth low-pass of order N, for an analysis in s.
  *
- * H(s) = ω_cᴺ / B(s), ω_c = 2π fc, B the product of s² + (ω_c/Qₖ)s + ω_c², Qₖ = 1/(2 sin((2k − 1)π/2N)),
- * and of s + ω_c for an odd N. Coefficients are highest power of s first, den[0] = 1. A trailing
- * Ts, `lowpass<N>({.cutoff = fc}, Ts)`, is the discrete direct form.
+ * Designs a Butterworth low-pass of order 1 to 4, the filter with the flattest passband for its order.
+ * The DC gain is 1, the gain at the cutoff is −3 dB, and above it the filter rolls off at 20·N dB per
+ * decade. For a higher order, or a low cutoff in float, use `design::lowpass_sections`.
  *
- * @tparam N Filter order (1–4)
- * @param spec The cutoff
- * @return TransferFunctionResult<N + 1, N + 1, T>; refused (invalid_parameter) if fc is not finite and positive
- * @note Compare with MATLAB®'s butter(N, 2*pi*fc, 's').
+ * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
+ *
+ * @tparam N The order of the filter, 1 to 4.
+ * @param spec The cutoff [Hz], finite and positive.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
+ *         coefficients of the sampled filter, in a LowPassResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: the cutoff is not finite and positive.
+ *
+ * @par Algorithm
+ * The continuous filter is
+ * @f[
+ *   H(s) = \frac{\omega_c^N}{(s + \omega_c)^{N \bmod 2}\, \prod_{k=1}^{\lfloor N/2 \rfloor} \left(s^2 + (\omega_c/Q_k)\,s + \omega_c^2\right)},\qquad
+ *   Q_k = \frac{1}{2 \sin\left(\frac{(2k - 1)\,\pi}{2N}\right)},
+ * @f]
+ * with @f$\omega_c = 2 \pi f_c@f$.
+ *
+ * @note Compare with MATLAB®'s `butter(N, 2 * pi * fc, 's')`.
  */
 template<size_t N, typename T = double>
     requires(N >= 1 && N <= 4)
@@ -956,21 +1288,40 @@ template<size_t N, typename T = double>
 }
 
 /**
- * @brief Nth-order Butterworth low-pass at cutoff @p fc, prewarped Tustin, as one direct form for LowPass
+ * @brief Designs the sampled Butterworth low-pass of order N as one difference equation, which LowPass
+ *        runs.
  *
- * The filter `lowpass_sections<N>` designs, its sections' denominators multiplied out. Tustin puts
- * every zero at z = −1, so the numerator is (1 + z⁻¹)^N scaled to unit DC gain on the
- * rounded denominator, as lowpass_2nd pins its taps.
+ * With `Ts`, the gain at the cutoff is −3 dB exactly, however close the cutoff is to Nyquist.
  *
- * Status: invalid_sample_time if Ts ≤ 0; invalid_parameter if fc is outside (0, Nyquist), or
- * (N = 3, 4) too close to 0 or Nyquist for a stable direct form in T: use lowpass_sections, which
- * takes any order.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kSmooth = design::lowpass<2>({.cutoff = 20.0}, kTs);
+ * static constinit Law<kSmooth, float> smooth; // each tick: y = smooth.step(x);
+ * @endcode
  *
- * @tparam N Filter order (1–4)
- * @param spec The cutoff
- * @param Ts [s] Sample time
- * @return LowPassResult for LowPass\<N\>
- * @note Compare with MATLAB®'s butter(N, 2*fc*Ts).
+ * `design::lowpass_sections` designs the same filter as a cascade of sections. Choose it for an order
+ * above 4, and for order 3 or 4 in float with a cutoff below about a hundredth of the sample rate. The
+ * rounding of one difference equation moves poles near z = 1 far more than it moves them in a section.
+ * In float, an order-3 design can be refused below about fc·Ts = 1e-3, and an order-4 design below about
+ * 4e-3.
+ *
+ * @tparam N The order of the filter, 1 to 4.
+ * @param spec The cutoff [Hz], inside (0, Nyquist).
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the difference equation and its sample time (@ref LowPassResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so close to 0 or to Nyquist that
+ *   the coefficients rounded to `T` do not give a stable filter.
+ *
+ * @par Algorithm
+ * The sampled filter is the cascade of `design::lowpass_sections` with its denominators multiplied out.
+ * The bilinear transform puts every zero at @f$z = -1@f$, so the numerator is @f$g\,(1 + z^{-1})^N@f$, and
+ * @f$g@f$ is set from the rounded denominator for a DC gain of 1. The design then checks that the rounded
+ * denominator has every root inside the unit circle.
+ *
+ * @note Compare with MATLAB®'s `butter(N, 2 * fc * Ts)`.
  */
 template<size_t N, typename T = double>
     requires(N >= 1 && N <= 4)
@@ -1012,11 +1363,34 @@ template<size_t N, typename T = double>
 // ---- Audio EQ (RBJ cookbook): peaking, low shelf, high shelf ---------------
 
 /**
- * @brief Peaking (bell) EQ filter: boost or cut a band around f0.
+ * @brief Designs a peaking section from its center, its gain, and its Q, which `Biquad` runs.
  *
- * @param spec The frequency, the gain there and Q
- * @param Ts      Sample time [s]
- * @return BiquadResult\<T\> normalized biquad coefficients
+ * Designs a peaking section, which boosts or cuts a band around one frequency. The gain is `gain_db` at
+ * the center and 0 dB at DC and at Nyquist. A cut undoes a boost of the same size, center, and Q.
+ *
+ * @code
+ * constexpr double kTs = 1.0 / 48000.0;
+ * constexpr auto   kPeak = design::peaking({.frequency = 1000.0, .gain_db = 6.0, .Q = 2.0}, kTs);
+ * static constinit Law<kPeak, float> peak; // each tick: y = peak.step(x);
+ * @endcode
+ *
+ * @param spec The frequency [Hz], inside (0, Nyquist), the gain there [dB], and Q, finite and positive.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, or the
+ *   gain is not finite or too extreme for `T`.
+ *
+ * @par Algorithm
+ * The section is the bilinear transform of the cookbook's prototype, prewarped at the spec's frequency
+ * @f$f_0@f$. With @f$s@f$ in units of @f$2 \pi f_0@f$ the prototype is
+ * @f[
+ *   H(s) = \frac{s^2 + (A/Q)\,s + 1}{s^2 + s/(A\,Q) + 1},\qquad A = 10^{g/40},
+ * @f]
+ * where @f$g@f$ is the gain in dB.
+ *
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
@@ -1043,11 +1417,35 @@ template<typename T = float>
 }
 
 /**
- * @brief Low-shelf EQ filter: boost or cut everything below fc.
+ * @brief Designs a low shelf from its corner, its gain, and its Q, which `Biquad` runs.
  *
- * @param spec The frequency, the gain there and Q
- * @param Ts      Sample time [s]
- * @return BiquadResult\<T\> normalized biquad coefficients
+ * Designs a low shelf, which boosts or cuts every frequency below a corner. The gain is `gain_db` at DC,
+ * half of it (in dB) at the corner, and 0 dB at Nyquist.
+ *
+ * @code
+ * constexpr double kTs = 1.0 / 48000.0;
+ * constexpr auto   kBass = design::lowshelf({.frequency = 200.0, .gain_db = 6.0}, kTs);
+ * static constinit Law<kBass, float> bass; // each tick: y = bass.step(x);
+ * @endcode
+ *
+ * @param spec The frequency [Hz], inside (0, Nyquist), the gain there [dB], and Q, finite and positive.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, or the
+ *   gain is not finite or too extreme for `T`.
+ * - `singular`: the gain and Q are so extreme that the denominator rounds to 0.
+ *
+ * @par Algorithm
+ * The section is the bilinear transform of the cookbook's prototype, prewarped at the spec's frequency
+ * @f$f_0@f$. With @f$s@f$ in units of @f$2 \pi f_0@f$ the prototype is
+ * @f[
+ *   H(s) = A\,\frac{s^2 + (\sqrt{A}/Q)\,s + A}{A\,s^2 + (\sqrt{A}/Q)\,s + 1},\qquad A = 10^{g/40},
+ * @f]
+ * where @f$g@f$ is the gain in dB.
+ *
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
@@ -1081,11 +1479,35 @@ template<typename T = float>
 }
 
 /**
- * @brief High-shelf EQ filter: boost or cut everything above fc.
+ * @brief Designs a high shelf from its corner, its gain, and its Q, which `Biquad` runs.
  *
- * @param spec The frequency, the gain there and Q
- * @param Ts      Sample time [s]
- * @return BiquadResult\<T\> normalized biquad coefficients
+ * Designs a high shelf, which boosts or cuts every frequency above a corner. The gain is 0 dB at DC, half
+ * of `gain_db` (in dB) at the corner, and `gain_db` at Nyquist.
+ *
+ * @code
+ * constexpr double kTs = 1.0 / 48000.0;
+ * constexpr auto   kTreble = design::highshelf({.frequency = 5000.0, .gain_db = -6.0}, kTs);
+ * static constinit Law<kTreble, float> treble; // each tick: y = treble.step(x);
+ * @endcode
+ *
+ * @param spec The frequency [Hz], inside (0, Nyquist), the gain there [dB], and Q, finite and positive.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The coefficients of the section and its sample time (@ref BiquadResult).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, or the
+ *   gain is not finite or too extreme for `T`.
+ * - `singular`: the gain and Q are so extreme that the denominator rounds to 0.
+ *
+ * @par Algorithm
+ * The section is the bilinear transform of the cookbook's prototype, prewarped at the spec's frequency
+ * @f$f_0@f$. With @f$s@f$ in units of @f$2 \pi f_0@f$ the prototype is
+ * @f[
+ *   H(s) = A\,\frac{A\,s^2 + (\sqrt{A}/Q)\,s + 1}{s^2 + (\sqrt{A}/Q)\,s + A},\qquad A = 10^{g/40},
+ * @f]
+ * where @f$g@f$ is the gain in dB.
+ *
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>

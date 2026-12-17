@@ -67,7 +67,7 @@ struct ADRCGains {
 
 /**
  * @struct ADRCLimits
- * @brief The limits of an ADRC law: on its command and on the command's move
+ * @brief Holds the limits of an ADRC law: on its command and on the command's move.
  *
  * Unbounded by default. design::adrc sets them from an ActuatorLimits and an ActuatorRateLimits among
  * its options, and the law reads and changes them at run time with ADRCController::limits and
@@ -90,7 +90,8 @@ struct ADRCLimits {
 
 /**
  * @struct ADRCResult
- * @brief Active Disturbance Rejection Control design result
+ * @brief Holds an ADRC design deployed at a sample period: the bandwidths, the PD gains, the ESO's
+ *        matrices, the limits the law starts with, and Ts.
  *
  * Holds the bandwidths and the plant gain, the PD law's gains they give, and the discrete ESO the
  * runtime ticks: @f$\bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1}@f$ and
@@ -98,7 +99,7 @@ struct ADRCLimits {
  * continuous-time analysis (`to_continuous_state_space()`,
  * `to_continuous_transfer_function()`). Call `.as<U>()` to convert to another scalar type.
  *
- * @see "From PID to Active Disturbance Rejection Control" (Han, 1998)
+ * @see "From PID to Active Disturbance Rejection Control" (Han, 2009)
  * @see "Discrete implementation and generalization of the extended state observer"
  *      (Miklosovic, Radke & Gao, 2006), ACC
  */
@@ -306,7 +307,7 @@ using adrc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
  * @f$-\omega_o@f$.
  *
  * @see design::eso — the observer this law ticks
- * @see "From PID to Active Disturbance Rejection Control" (Han, 1998)
+ * @see "From PID to Active Disturbance Rejection Control" (Han, 2009)
  * @see "Discrete implementation and generalization of the extended state observer"
  *      (Miklosovic, Radke & Gao, 2006), ACC: the current discrete ESO and its gains
  */
@@ -349,39 +350,67 @@ template<size_t NX, typename T, typename... Opts>
 
 /**
  * @ingroup discrete_controllers
- * @brief Active Disturbance Rejection Control (ADRC)
+ * @brief Runs an active disturbance rejection controller (ADRC), which estimates the total
+ *        disturbance on a first- or second-order plant and cancels it.
  *
- * Discrete ADRC with an extended-state observer (ESO) for SISO systems.
- * Supports both 1st-order and 2nd-order plant models.
- * Based on the work of Jingqing Han and Zhiqiang Gao. The observer is @ref ESO
- * (design::eso): one mat-vec per tick; this runtime adds the PD law that cancels f̂.
+ * An extended-state observer (@ref ESO) estimates the output, its rate (`NX = 2`) and the total
+ * disturbance f̂: the load, the model error and the plant's own dynamics together. A proportional
+ * law (`NX = 1`) or a PD law (`NX = 2`) acts on that estimate and cancels f̂, so a constant load
+ * leaves no offset and the law needs no integrator. The two gains to tune are the bandwidths `wc`
+ * of the law and `wo` of the observer.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * static constinit ADRCController adrc{design::adrc<2>({.wc = 20.0, .wo = 100.0, .b0 = 5.0}, kTs).as<float>()};
+ * // each tick:
+ * float u = adrc.step(r, y);
+ * @endcode
+ *
+ * @par Limits
+ * The command's move is clamped into `limits().actuator_rate` times Ts, then the command into
+ * `limits().actuator`. The ESO takes the clamped command as the input applied, so f̂ does not
+ * absorb what the limits cut off. Where a stage after the law clamps, call `back_calculate(u_sat)`,
+ * so that the next tick of the ESO takes the input the plant received.
+ *
+ * The move is from the law's share of the input applied last tick: its last command, `u_sat − u_ff`
+ * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
+ * it is from 0.
+ *
+ * @par Handing over
+ * While another source drives the plant (an operator, another law), call `track(u, r, y)` in place
+ * of `step(r, y)`. The ESO ticks with the input applied, so its estimate follows the plant. Nothing
+ * is preloaded: the first `step` after it returns the law's own command on that current estimate.
+ * It is u where the plant rests at r under u.
  *
  * | Member | What it is |
  * | --- | --- |
- * | step(r, y) | one tick at the design's T_s: the ESO, then the PD law on its estimate |
- * | track(u, r, y) | in place of step while another source drives the plant: the ESO runs on the input applied |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: the ESO's next tick takes the input applied, and the next move is from it |
- * | gains(), set_gains(g) | ω_c, ω_o, b₀ in force (design::ADRCGains); change them at run time |
- * | limits(), set_limits(lim) | the command's and its move's limits (design::ADRCLimits); change them at run time |
- * | observer(), applied(), last_command(), sample_time(), valid(), reset() | the ESO state; the input it takes as applied; the last command; T_s; whether the design ran; clear the ESO |
+ * | step(r, y) | one tick: the ESO, then the law on its estimate |
+ * | track(u, r, y) | in place of `step` while another source drives the plant: the ESO runs on the input applied |
+ * | back_calculate(u_sat, u_ff) | records the input the plant received, which the next tick of the ESO takes |
+ * | gains(), set_gains(g) | `wc`, `wo` and `b0` in force (`design::ADRCGains`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the command and its move (`design::ADRCLimits`); changes them at run time |
+ * | actuator_move() | the limits on one tick's move |
+ * | observer(), applied() | the ESO's estimate; the input its next tick takes as applied |
+ * | last_command(), sample_time() | the last command; the sample period |
+ * | valid(), reset(), reset(z0) | whether the law runs; clears the estimate and the last command; starts the estimate from z0 |
  *
- * While another source drives the plant, track(u, r, y) takes the place of step(r, y): the ESO
- * ticks on y with the input applied over the last period, then holds u as applied over the next,
- * so its estimate follows the plant under the other source. Nothing is preloaded: f̂ stays the
- * estimate of the total disturbance. The first step after it returns the law's own command on
- * that current estimate, sat((K_p(r − ẑ₁) − K_d ẑ₂ − f̂)/b₀), with no kick from a stale one; it
- * is u when the plant rests at r under u (f̂ = −b₀u there).
+ * @par Algorithm
+ * @f[
+ *   u = \frac{K_p (r - \hat z_1) - K_d \hat z_2 - \hat f}{b_0},\qquad \hat f = \hat z_{NX+1},
+ * @f]
+ * with @f$K_d = 0@f$ for @f$NX = 1@f$.
  *
- * References:
- * - Han, J. (1998). From PID to Active Disturbance Rejection Control. IEEE Transactions on Industrial Electronics, 45(5), 900-906.
- * - Gao, Z. (2006). Active Disturbance Rejection Control: A Paradigm Shift in Feedback Control System Design. American Control Conference.
+ * @see "From PID to Active Disturbance Rejection Control" (Han, 2009), IEEE Transactions on
+ *      Industrial Electronics 56(3)
+ * @see "Active Disturbance Rejection Control: A Paradigm Shift in Feedback Control System Design"
+ *      (Gao, 2006), ACC
+ * @see "Discrete implementation and generalization of the extended state observer" (Miklosovic,
+ *      Radke & Gao, 2006), ACC
  *
- * @see "Discrete implementation and generalization of the extended state observer"
- *      (Miklosovic, Radke & Gao, 2006), ACC
- * @tparam NX    Plant order: 1 (1st-order) or 2 (2nd-order) only
+ * @tparam NX    Plant order: 1 or 2
  * @tparam T     Scalar type (default: float)
- * @tparam Gains Where the gains and the ESO's maps live: void, the default, for members (detail::ADRCGainSet,
- *               settable), or the constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam Gains Where the gains and the ESO's matrices live: in the object (void, the default), or
+ *               as `Law<kRes, T>` and its `::Tunable` name it
  */
 // The default is void, not detail::ADRCGainSet<NX, T>: a default that names the parameters crashed clang 23 deducing through an alias (pid.hpp).
 template<size_t NX, typename T = float, typename Gains = void>
@@ -423,20 +452,21 @@ class ADRCController {
     }
 
 public:
+    /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr ADRCController() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr ADRCController(const design::ADRCResult<NX, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : ADRCController(result.template as<T>()) {}
 
     /**
-     * @brief From the design result, which carries the gains, the limits and the sample time.
+     * @brief Runs a design of `design::adrc`, with the gains, the limits and the sample period.
      *
-     * A failed design, one whose Ts is not finite and positive or whose limit is not a box is
-     * ill-formed under constant evaluation; at run time it leaves the controller invalid
-     * (valid() false, output 0).
+     * A failed design, a sample period that is not finite and positive or a limit that is not a box
+     * does not compile when it is constant-evaluated. At run time it leaves `valid()` false, and
+     * `step()` returns 0.
      */
     constexpr ADRCController(const design::ADRCResult<NX, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : k_(stored(result.gains, result)),
@@ -451,7 +481,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>'s gains and ESO maps, onto members). */
+    /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit ADRCController(const ADRCController<NX, U, G>& other)
@@ -461,31 +491,14 @@ public:
           valid_(other.valid_ && Command::admits(other.limits().actuator.template as<T>(), other.limits().actuator_rate.template as<T>())) {}
 
     /**
-     * @brief Reference-tracking control step (Gao's linear ADRC).
+     * @brief Runs one tick, the ESO and then the law on its estimate, and returns the command.
      *
-     * Runs the discrete extended-state observer one step (predict with the previously-applied
-     * command, correct with y_k), then forms the control law
+     * The ESO predicts with the input applied over the last period, then corrects with @p y. A law
+     * that is not `valid()` returns 0 and holds the estimate.
      *
-     *     u = (Kp·(r − ẑ₁) − Kd·ẑ₂ − f̂) / b0
-     *
-     * where `f̂ = z_{NX+1}` is the ESO's total-disturbance estimate. Cancelling
-     * `f̂` is what gives ADRC its disturbance rejection and (integral-free) zero
-     * steady-state error. The two design knobs are the controller and observer
-     * bandwidths `wc`/`wo` (see @ref design::adrc); there is no separate
-     * integrator gain.
-     *
-     * The command's move from the last one is clamped into limits().actuator_rate·T_s, then the command
-     * into limits().actuator, and the ESO takes that clamped command as the input applied, so its
-     * disturbance estimate does not absorb what the limits cut off. If a stage after this law
-     * clamps further, follow up with `back_calculate(u_sat)` so the next ESO tick uses what was
-     * actually applied, and the next move is from it.
-     *
-     * A refused design emits zero and holds the ESO state, so the control law never divides by an
-     * invalid b0 or runs without the observer.
-     *
-     * @param r  Reference (setpoint).
-     * @param y  Measurement (plant output).
-     * @return Control command `u`.
+     * @param r Reference
+     * @param y Measurement
+     * @return The command u, inside the limits
      */
     [[nodiscard]] constexpr T step(T r, T y) {
         if (!valid()) {
@@ -506,12 +519,16 @@ public:
     }
 
     /**
-     * @brief In place of step(@p r, @p y) while another source drives the plant, @p u the input applied
+     * @brief Takes the place of `step(r, y)` while another source drives the plant, and keeps the
+     *        estimate current.
      *
-     * The ESO ticks on @p y with the input applied over the last period, then takes @p u as the
-     * input applied over the next, so its estimate stays current. Nothing is preloaded: the first
-     * step after it returns the law's own command on that estimate (see the class), its move from
-     * @p u. @p u is recorded as the command applied.
+     * The ESO ticks on @p y with the input applied over the last period, then takes @p u as the one
+     * applied over the next. The first `step` after it returns the law's own command on that
+     * estimate, its move from @p u.
+     *
+     * @param u The input applied to the plant
+     * @param r Reference, which is not read
+     * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
         if (!valid()) {
@@ -524,52 +541,53 @@ public:
     }
 
     /**
-     * @brief Anti-windup hook for cascade-level saturation propagation.
+     * @brief Records the input the plant received, so that the estimate does not absorb a clamp
+     *        after the law.
      *
-     * Overrides the stored command with the actually-realized value so
-     * the next ESO tick reflects what the plant received, not what the
-     * controller wanted. This is the natural ADRC anti-windup behavior:
-     * the ESO's disturbance estimate self-corrects once it sees the true
-     * input, without an explicit integrator unwind step.
+     * The next tick of the ESO takes @p u_sat as the input applied, and f̂ corrects itself: there
+     * is no integrator to unwind. A feedforward added after the law is already part of @p u_sat, so
+     * the ESO does not read @p u_ff. The next move is from `u_sat − u_ff`.
      *
-     * Same signature as the other laws' back_calculate. The ESO needs only the applied
-     * input, and a feedforward added downstream is already part of @p u_sat, so @p u_ff
-     * does not enter it. The move limit's next box is about u_sat − u_ff, the law's share of what
-     * went out.
-     *
-     * @param u_sat Command actually applied after downstream clamping.
-     * @param u_ff  Feedforward added to this law's command before the clamp.
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to the law's command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         eso_.back_calculate(u_sat, u_ff);
         cmd_.applied(u_sat, u_ff);
     }
 
-    /** @brief A successful design with a finite b₀ ≠ 0 and a limit that is a box; gates step(), which returns 0 when it is false (default-constructed: no design, which set_gains alone does not install). */
+    /**
+     * @brief Returns whether the law has a design it runs.
+     *
+     * False when default-constructed, and when built from a design it refuses: `step()` then
+     * returns 0. `set_gains` alone does not make it valid, since the sample period comes from a
+     * design.
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_ && eso_.valid(); }
 
-    /** @brief ESO state [ŷ, (ŷ̇,) f̂] — plot these when commissioning. */
+    /** @brief Returns the ESO's estimate: the output, its rate (`NX = 2`), then the total disturbance f̂. Plot it when you commission the loop. */
     [[nodiscard]] constexpr const ColVec<NX + 1, T>& observer() const { return eso_.state(); }
 
-    /** @brief The command the last step() returned, or the input the last track() recorded. */
+    /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief The input the next ESO tick takes as applied: the last command, or what back_calculate recorded since. */
+    /** @brief Returns the input the next tick of the ESO takes as applied: the last command, or the one `back_calculate` recorded after it. */
     [[nodiscard]] constexpr T applied() const { return eso_.last_command(); }
 
-    /** @brief The gains in force: the design's, or the last set_gains. */
+    /** @brief Returns the gains in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr design::ADRCGains<T> gains() const { return design::ADRCGains<T>{.wc = k_->wc, .wo = k_->wo, .b0 = k_->b0}; }
 
     /**
-     * @brief Change the gains at run time; the next tick uses them
+     * @brief Changes the gains, from the next tick on, and keeps the estimate.
      *
-     * Recomputes the PD gains and the ESO's maps at sample_time() (design::adrc), and keeps the
-     * estimate: a new b₀ moves f̂ by −Δb₀·u, u the input the ESO holds as applied, so the estimate
-     * of y⁽ⁿ⁾ = f + b₀u and the next command at the same estimate do not jump. Refused (false,
-     * nothing changed) for ω_c or ω_o not finite and positive, a b₀ zero, not finite or subnormal, or an observer design::eso
-     * refuses at sample_time(). A `constexpr` design's Law<kRes, T>, whose gains and ESO maps are the
-     * type's, has no set_gains.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * A new `b0` moves f̂ so that the estimate of the plant's highest derivative stays the same, so
+     * the command does not jump. Refused (false, nothing changed) for a `wc` or a `wo` that is not
+     * finite and positive, a `b0` that is 0, subnormal or not finite, or an observer that
+     * `design::eso` refuses at the sample period. A `Law<kRes, T>`, whose gains are constants of
+     * the type, has no `set_gains`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::ADRCGains<T>& g)
         requires kHeld
@@ -589,12 +607,19 @@ public:
         return true;
     }
 
-    /** @brief The limits in force: the design's, or the last set_limits. */
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
     [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
-     * @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @brief Changes the limits, from the next tick on.
+     *
+     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
+     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
+     * `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim)
         requires kLimitsHeld
@@ -608,19 +633,27 @@ public:
     /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
     static constexpr bool holds_move_limit = Command::holds_actuator_rate;
 
-    /** @brief The limits on one tick's move at sample_time(): limits().actuator_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
-    /** @brief [s] The tick's sample period T_s. */
+    /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /** @brief Zero the ESO state, the held input and the last command, the next move's base 0. */
+    /** @brief Clears the estimate, the input applied and the last command. The next move is from 0. */
     constexpr void reset() {
         eso_.reset();
         cmd_.reset();
     }
 
-    /** @brief Start the ESO from @p z0 with no held input: e.g. [y₀, 0, 0] avoids the first-command kick from ẑ = 0. The next move's base is 0. */
+    /**
+     * @brief Starts the estimate from @p z0, with no input applied.
+     *
+     * Starting from the measured output, `[y0, 0, 0]`, avoids the kick of a first command on an
+     * estimate of 0. The next move is from 0.
+     *
+     * @param z0 The estimate to start from: the output, its rate (`NX = 2`), then the total
+     *           disturbance
+     */
     constexpr void reset(const ColVec<NX + 1, T>& z0) {
         eso_.reset(z0);
         cmd_.reset();

@@ -7,7 +7,7 @@
 
 /**
  * @file minreal.hpp
- * @brief Minimal realization (cancel uncontrollable / unobservable modes)
+ * @brief Minimal realization: removes the uncontrollable and unobservable modes of a model
  *
  * Removes dynamics that do not appear in the input–output map by projecting
  * onto the controllable-and-observable (Kalman) subspace. Continuous and
@@ -75,21 +75,20 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Minimal realization result
+ * @brief Holds a minimal realization: the reduced model, its order and the number of states removed.
  *
- * @c system embeds the reduced dynamics in the original state dimension: the
- * leading @c order × @c order block of @c A (and matching @c B / @c C
- * rows/columns) is a minimal realization; trailing dynamics are zero.
- * Use @ref extract to obtain a typed @c StateSpace of size @c order.
+ * `system` keeps the original state dimension. The leading `order` × `order` block of `A`, and the
+ * matching rows of `B` and columns of `C`, are the minimal realization, and the states after them are
+ * zero. @ref extract gives the model at its own size.
  *
  * @note Compare with MATLAB®'s minreal(sys) output (reduced @c ss).
  * @see minreal()
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 struct [[nodiscard]] MinimalRealizationResult {
-    StateSpace<NX, NU, NY, T, NW, NV> system{};                            ///< Reduced model (leading @c order states)
-    size_t                            order{0};                            ///< Dimension of controllable ∩ observable subspace
-    size_t                            eliminated{0};                       ///< @c NX − @c order
+    StateSpace<NX, NU, NY, T, NW, NV> system{};                            ///< The reduced model in its leading `order` states, zero in the others
+    size_t                            order{0};                            ///< Number of states kept: the dimension of the controllable and observable subspace
+    size_t                            eliminated{0};                       ///< Number of states removed, NX − order
     bool                              success{false};                      ///< status == DesignStatus::ok
     DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the reduction is refused
 
@@ -103,10 +102,10 @@ struct [[nodiscard]] MinimalRealizationResult {
     }
 
     /**
-     * @brief Typed reduced model of compile-time order @p NR
+     * @brief Returns the reduced model at its own size, a `StateSpace` of @p NR states.
      *
-     * @tparam NR Expected reduced order (must match @c order at runtime)
-     * @return Reduced @c StateSpace, or @c damp::nullopt if @c !success or @c order != NR
+     * @tparam NR Expected order, the same as `order`
+     * @return The reduced model, or an empty optional when the reduction failed or `order` is not NR
      */
     template<size_t NR>
     [[nodiscard]] constexpr damp::optional<StateSpace<NR, NU, NY, T, NW, NV>> extract() const {
@@ -255,50 +254,70 @@ template<size_t NY, size_t N, typename T>
 } // namespace detail
 
 /**
- * @brief Minimal realization — cancel uncontrollable and unobservable modes
+ * @brief Removes the uncontrollable and unobservable modes of a model.
  *
- * Projects @p sys onto its controllable-and-observable subspace, found by a block-Arnoldi
- * staircase (stability::detail::controllable_subspace). Stair 0 is range(B); each later
- * stair is A, scaled by 1/‖A‖∞, applied to the previous stair's new directions, then
- * projected off the basis found so far by classical Gram–Schmidt run twice. An SVD of
- * each stair sets its rank: the left singular vectors whose singular values exceed
- * @p tol (tol·σ_max(B) for stair 0) extend the orthonormal basis, and the staircase stops
- * at a stair with none. The same staircase on the dual @f$ (A_c^\top, C_c^\top) @f$ of the
- * controllable part gives its observable subspace. Continuous and discrete systems are
- * treated the same (a structural property of (A, B, C)).
+ * Reduces a model to a minimal realization, without the modes that its inputs cannot move or its
+ * outputs do not show. The transfer function @f$ C(sI-A)^{-1}B + D @f$ does not change, because a
+ * removed mode contributes nothing to it. Continuous and discrete models, SISO and MIMO, reduce in the
+ * same way.
  *
- * The states are balanced first (balance_states: D⁻¹AD, D⁻¹B, CD with D = diag(2ᵉ) over
- * [A B; C 0], exact in floating point), so the verdict does not depend on the units of each
- * state: a pressure in Pa next to a position in m couples through entries 10¹³ apart, and
- * unbalanced that coupling reads as a cancellation. The staircase on (A, B) runs on
- * [B G] when the model has noise inputs, so a state only the process noise drives (the
- * disturbance state of an offset-free augmentation) is kept; each block is scaled to unit
- * norm first, so a large noise gain cannot hide a small input. MIMO and SISO are
- * both supported. A mode reached only through couplings at or below the tolerance,
- * relative to the balanced plant's fastest rate ‖A‖∞, is treated as cancelled.
+ * The order is known only once the design has run, so the result's `system` keeps the original state
+ * dimension and holds the reduced model in its leading `order` states. `extract<NR>()` returns it as a
+ * `StateSpace` of `NR` states, or an empty optional when `NR` is not the order. A model that is already
+ * minimal comes back unchanged. Otherwise the new states are combinations of the original ones.
  *
- * Refused with DesignStatus::bad_weights when an entry of the model is not finite, and
- * with DesignStatus::not_converged when an SVD does not converge.
+ * @code
+ * // Only the first state is driven, so the second one is removed
+ * constexpr StateSpace sys{.A = {{-1.0, 0.0}, {0.0, -2.0}}, .B = {{1.0}, {0.0}}, .C = {{1.0, 1.0}}};
+ * constexpr auto kMinimal = design::minreal(sys);
+ * static_assert(kMinimal.success && kMinimal.order == 1);
+ * constexpr auto kReduced = kMinimal.extract<1>(); // an optional<StateSpace<1, 1, 1>>
+ * @endcode
  *
- * @note This is not balanced truncation. Use balanced_reduction to drop weakly coupled
- *       but still controllable and observable modes, or eliminate_states to eliminate
- *       chosen fast states.
+ * The answer does not depend on the units of the states. A mode reached only through couplings at or
+ * below `tol`, relative to the fastest rate @f$ \|A\|_\infty @f$ of the balanced model, counts as
+ * uncontrollable or unobservable. When the model has noise inputs `G`, a state that only the process
+ * noise drives is kept, such as the disturbance state of an offset-free design.
+ *
+ * This is not balanced truncation. `design::balanced_reduction` removes modes that are controllable and
+ * observable but carry little, and `design::eliminate_states` removes the states you name.
  *
  * @note Compare with MATLAB®'s minreal(sys, tol).
  *
- * @see balanced_realization(), balanced_reduction(), eliminate_states()
+ * @param sys Model to reduce, continuous or discrete.
+ * @param tol Relative tolerance below which a coupling counts as none, > 0 (default √ε of the scalar
+ *            type, as in MATLAB®'s minreal).
+ * @return Minimal realization (@ref MinimalRealizationResult) holding the reduced model, its order and
+ *         the number of states removed.
+ *
+ * @par Errors
+ * - `bad_weights`: an entry of the model is not finite.
+ * - `not_converged`: a singular value decomposition did not converge.
+ *
+ * @par Algorithm
+ * The model is projected onto its controllable and observable subspace. The controllable part comes
+ * from a block-Arnoldi staircase on @f$ (A, B) @f$. Stair 0 is the range of @f$ B @f$. Each later
+ * stair is @f$ A / \|A\|_\infty @f$ applied to the directions the last one added, less what the basis
+ * already holds (classical Gram–Schmidt, run twice). An SVD of the stair sets its rank: the left
+ * singular vectors whose singular values exceed `tol` (for stair 0, `tol` times the largest) join the
+ * orthonormal basis, and the staircase stops at a stair that adds none. The same staircase on the dual
+ * @f$ (A_c^\top, C_c^\top) @f$ of the controllable part gives its observable subspace.
+ *
+ * The rank of the Krylov matrix @f$ [B, AB, \dots] @f$ answers the same question in exact arithmetic,
+ * but its columns align with the dominant mode. It loses rank numerically from about ten states, or
+ * sooner for modes spread over decades. The staircase tests each stair on its own.
+ *
+ * The states are balanced first by powers of two, @f$ D^{-1}AD,\; D^{-1}B,\; CD @f$, which is exact in
+ * floating point. Without it, a pressure in Pa beside a position in m couples through entries a factor
+ * of @f$ 10^{13} @f$ apart, and that coupling reads as a cancellation. With noise inputs the staircase
+ * runs on @f$ [B\;\;G] @f$, each block scaled to unit norm, so that a large noise gain cannot hide a
+ * small input.
+ *
+ * @see design::balanced_reduction(), design::eliminate_states(), design::minreal_zpk()
  * @see stability::is_controllable(), stability::is_observable()
  * @see "The Generalized Eigenstructure Problem in Linear System Theory" (Van Dooren, 1981), IEEE TAC 26(1)
- *
- * @tparam NX Number of states
- * @tparam NU Number of inputs
- * @tparam NY Number of outputs
- * @tparam T  Scalar type (default double)
- * @tparam NW Process-noise columns (inputs to the staircase, then passed through the same basis)
- * @tparam NV Measurement-noise columns (unchanged)
- * @param sys State-space model (continuous if Ts == 0, else discrete)
- * @param tol Relative tolerance on each stair's singular values (default √eps, as MATLAB®'s minreal)
- * @return MinimalRealizationResult with reduced model, order, success and status
+ * @see "Linear Systems" (Kailath, 1980), §6.4: the Kalman decomposition
+ * @see "Linear System Theory and Design" (Chen, 3rd ed.), §6.4–6.5
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 [[nodiscard]] constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV>

@@ -84,14 +84,14 @@ struct RepetitiveSpec {
 };
 
 /**
- * @brief Repetitive-controller tuning + period (with optional zero-phase FIR Q).
+ * @brief Holds a repetitive controller's configuration: its period, its learning gain, its
+ *        robustness filter and its phase lead.
  *
- * The robustness filter is Q(z) = q_filter (center tap q_0) plus @p q_half
- * symmetric side taps `q_side[i-1] = q_i = q_{-i}`. With `q_half = 0` this is the
- * classic scalar Q. `MaxQHalf` bounds the FIR half-width at compile time.
+ * The filter is Q(z), with the center tap `q_filter` and `q_half` taps on each side of it, the same
+ * on both: `q_side[i - 1]` is the i-th. With `q_half = 0` it is a scalar Q.
  *
  * @tparam T        Scalar type
- * @tparam MaxQHalf Maximum FIR Q half-width (0 = scalar Q only)
+ * @tparam MaxQHalf Largest half-width of the filter (0: a scalar Q)
  */
 template<typename T = double, size_t MaxQHalf = 0>
 struct RepetitiveConfig {
@@ -145,7 +145,7 @@ struct RepetitiveConfig {
 };
 
 /**
- * @brief Design result for a repetitive controller.
+ * @brief Holds a repetitive controller's design: its configuration and its status.
  *
  * @tparam MaxQHalf  Maximum robustness-filter half-width
  * @tparam MaxPeriod Buffer capacity in samples for a design made at start-up, whose Law's ::Dense
@@ -289,8 +289,9 @@ template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
  * @brief Designs a plug-in repetitive controller with a binomial zero-phase FIR robustness filter,
  *        deployed at Ts.
  *
- * Builds the zero-phase binomial robustness filter of half-width `M`, its DC gain scaled by the
- * spec's `q`: @f$q_i = q\,\binom{2M}{M+i} / 4^M@f$. `M = 1` gives `q * [1, 2, 1] / 4`, and `M = 2`
+ * Designs a repetitive controller whose robustness filter is a zero-phase binomial filter of
+ * half-width `M`. Its taps are @f$q_i = q\,\binom{2M}{M+i} / 4^M@f$, with the spec's `q` as the DC
+ * gain. `M = 1` gives `q * [1, 2, 1] / 4`, and `M = 2`
  * gives `q * [1, 4, 6, 4, 1] / 16`. The filter rolls the model's gain off at the high harmonics for
  * robust stability and keeps nearly full rejection of the low ones, so it is the standard choice over
  * a scalar `Q`. The rest is as on `design::repetitive`.
@@ -343,27 +344,47 @@ template<size_t M, size_t MaxPeriod = 0, typename T = double, typename... Opts>
 
 /**
  * @ingroup controllers
- * @brief Plug-in repetitive controller runtime (fixed-size internal model).
+ * @brief Runs a repetitive controller beside a base controller, and learns the correction that
+ *        cancels a periodic error.
  *
- * `MaxPeriod` bounds the internal-model buffer at compile time (allocation-free);
- * the active period N is set from the design, with N + q_half ≤ MaxPeriod (the filter reads
- * q_half samples past the period). `step(e)` returns the repetitive correction to add to the base
- * controller's command. `MaxQHalf` bounds the optional zero-phase FIR Q half-width (0 = scalar Q).
- * A failed design, or one whose period + q_half exceeds MaxPeriod, does not compile under constant
- * evaluation; at run time it leaves the controller invalid (zero correction).
- * `Law<kRes, T>` of a `constexpr` design sizes the buffer to N + q_half itself, and the
- * `Law<kRes, T>::Dense` of one made at start-up to the MaxPeriod its design call names. MaxPeriod is
- * not deduced from a design (no CTAD): name it, or take the Law's.
+ * It keeps one period of the error in a buffer. `step(e)` returns the correction to add to the base
+ * controller's command.
  *
- * It is an add-on, clamped with the law it adds to: it has no limits of its own, and
- * back_calculate takes that law's command as the feedforward u_ff. While another source drives
- * the plant, track(u, e) takes the place of step(e).
+ * @code
+ * constexpr double kTs = 1e-4;
+ * static constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, kTs); // 50 Hz at 10 kHz
+ * static constinit Law<kRep, float> rep;
+ * // each tick:
+ * const float base_u = base.step(r, y);
+ * const float u = clamp(base_u + rep.step(r - y), lo, hi);
+ * rep.back_calculate(u, base_u); // what the plant received, and the base's command
+ * @endcode
  *
- * @tparam MaxPeriod Buffer capacity (largest supported N + Q half-width)
- * @tparam T         Scalar type (float or double)
- * @tparam MaxQHalf  Maximum FIR Q half-width (0 = scalar Q only)
- * @tparam Gains     Where the tuning lives: void, the default, for a member (detail::RepetitiveGainSet), or the
- *                   constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @par The buffer
+ * `MaxPeriod` is the size of the buffer. It has to hold the design's period N and the half-width of
+ * its robustness filter. `Law<kRes, T>` of a `constexpr` design sizes it. The `::Dense` of a design
+ * made at start-up has the `MaxPeriod` its design call names. A constructor does not deduce it:
+ * name it, or take the `Law`'s. Beside the buffer, each sample costs one byte, which records how a
+ * clamp cut its command.
+ *
+ * @par Clamping
+ * It has no limits of its own, since it is clamped with the command it adds to. Report that clamp
+ * with `back_calculate(u_sat, u_ff)`, where `u_ff` is the base controller's command. The buffer
+ * then does not learn from a sample the actuator could not follow.
+ *
+ * @par Handing over
+ * While another source drives the plant (an operator, another law), call `track(u, e)` in place of
+ * `step(e)`. The buffer keeps what it learned and its place in the period.
+ *
+ * @par A design that failed
+ * A failed design, or one that does not fit in `MaxPeriod`, does not compile when it is
+ * constant-evaluated. At run time it leaves `valid()` false, and `step()` returns 0.
+ *
+ * @tparam MaxPeriod Size of the buffer [samples]: at least N plus the filter's half-width
+ * @tparam T         Scalar type (default: float)
+ * @tparam MaxQHalf  Largest half-width of the zero-phase FIR robustness filter (0: a scalar Q)
+ * @tparam Gains     Where the configuration lives: in the object (void, the default), or as
+ *                   `Law<kRes, T>` and its `::Tunable` name it
  */
 template<size_t MaxPeriod, typename T = float, size_t MaxQHalf = 0, typename Gains = void>
 class RepetitiveController {
@@ -387,15 +408,23 @@ public:
     using scalar = scalar_type_t<T>;
     static_assert(MaxPeriod >= 2, "RepetitiveController needs MaxPeriod >= 2");
 
+    /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr RepetitiveController() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U, size_t P>
         requires(!damp::is_same_v<U, T>)
     constexpr RepetitiveController(const design::RepetitiveResult<U, MaxQHalf, P>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : RepetitiveController(result.template as<T>()) {}
 
-    /** @brief From the design: its tuning, when its period and filter fit the buffer (any MaxPeriod the design named). */
+    /**
+     * @brief Runs a design of `design::repetitive` or `design::repetitive_binomial` whose period
+     *        and filter fit the buffer.
+     *
+     * Any `MaxPeriod` the design named is accepted. A failed design, or one that does not fit, does
+     * not compile when it is constant-evaluated. At run time it leaves `valid()` false, and
+     * `step()` returns 0.
+     */
     template<size_t P>
     constexpr RepetitiveController(const design::RepetitiveResult<T, MaxQHalf, P>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : k_(stored(result.config)), valid_(result.success && result.config.period + result.config.q_half <= MaxPeriod) {
@@ -404,7 +433,7 @@ public:
         }
     }
 
-    /** @brief Convert across scalar precision, preserving the learned internal model (or off a Law<kRes, T>'s tuning, onto a member). */
+    /** @brief Copies a controller, with what it has learned, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit RepetitiveController(const RepetitiveController<MaxPeriod, U, MaxQHalf, G>& other)
@@ -420,8 +449,11 @@ public:
     }
 
     /**
-     * @brief Advance one tick with the tracking error @p e; returns the
-     *        repetitive correction u_rc to add to the base command.
+     * @brief Runs one tick on the tracking error and returns the correction to add to the base
+     *        controller's command.
+     *
+     * @param e The error, r − y
+     * @return The correction; 0 on a controller that is not `valid()`
      */
     [[nodiscard]] constexpr T step(T e) {
         if (!valid_) {
@@ -446,19 +478,17 @@ public:
     }
 
     /**
-     * @brief Record the input the plant received, @p u_sat, when the summed command was
-     *        clamped, and what was added to this correction before that clamp, @p u_ff (the
-     *        base controller's command)
+     * @brief Records the input the plant received, so that the buffer does not learn from a clamp.
      *
-     * The memory does not learn from a sample the actuator could not follow. The error at tick k
-     * answers the command sent m ticks before it (the phase lead m is the plant's delay), which
-     * read the memory sample one period back. When a clamp cut that command off, u_sat ≠ u_rc +
-     * u_ff, and the error would push the next period's command further past the limit, the
-     * sample is stored without it: w[k] = Q·w[k−N]. An error that pulls the command back from
-     * the limit is learned as ever. With Q = 1 the memory integrates the error period over
-     * period, so without this it grows for as long as the clamp lasts.
+     * The error of a tick answers the command sent `m` ticks before it, where `m` is the phase
+     * lead, set to the plant's delay. Where a clamp cut that command off, and the error would
+     * push the next period's command further past the limit, the sample is stored without the
+     * error. An error that pulls the command back from the limit is learned as usual. Without this
+     * call, and with `Q = 1`, the buffer grows for as long as the clamp lasts.
      *
-     * Costs one byte per memory sample: which way each of the last commands was cut.
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to this correction before the clamp: the base controller's
+     *              command
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         if (!valid_) {
@@ -476,15 +506,15 @@ public:
     }
 
     /**
-     * @brief In place of step(@p e) while another source drives the plant: the internal model held
-     *        and kept in phase, @p u recorded as the correction applied
+     * @brief Takes the place of `step(e)` while another source drives the plant, and keeps what was
+     *        learned in phase.
      *
-     * The ring advances one tick, each sample carried one period on through Q, w[k] = Q·w[k−N],
-     * without learning `e`: the correction is not acting on the plant, so the loop is not closed
-     * through it and learning the error would only wind the model up. The model keeps what it
-     * learned and its phase in the period, so the first step after a track emits the correction
-     * for that point of the period. @p u is recorded as the last command, so a back_calculate of it
-     * finds no clamp.
+     * The buffer moves on by one sample and does not learn @p e, since the correction is not acting
+     * on the plant. The first `step` after it returns the correction for its point of the period.
+     * @p u is recorded as the last command, so a `back_calculate` of it finds no clamp.
+     *
+     * @param u The correction applied, 0 for none
+     * @param e The error, which is not learned
      */
     constexpr void track(T u, T e) {
         static_cast<void>(e); // not learned: the add-on is not driving the plant
@@ -498,10 +528,10 @@ public:
         u_cmd_ = u;
     }
 
-    /** @brief The correction the last step() returned, or the one the last track() recorded. */
+    /** @brief Returns the correction of the last `step()`, or the one the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
 
-    /** @brief Clear the learned internal model (buffer + write index); config preserved. */
+    /** @brief Clears what was learned, and keeps the configuration. */
     constexpr void reset() {
         mem_ = {};
         clamp_ = {};
@@ -510,9 +540,14 @@ public:
         u_cmd_ = T{0};
     }
 
-    /** @brief The active configuration (period, gain, Q taps, phase lead). */
+    /** @brief Returns the configuration in force: the period, the learning gain, the filter's taps and the phase lead. */
     [[nodiscard]] constexpr const auto& config() const { return k_->config; }
-    /** @brief True if the design is valid and fit the buffer (period + q_half ≤ MaxPeriod); false when default-constructed (no design): step() returns 0. */
+    /**
+     * @brief Returns whether the controller runs a design.
+     *
+     * False when default-constructed, and when built from a failed design or one that does not fit
+     * the buffer: `step()` then returns 0.
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
 private:

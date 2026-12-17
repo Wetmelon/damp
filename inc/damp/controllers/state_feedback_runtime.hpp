@@ -29,127 +29,163 @@ namespace damp {
 
 /**
  * @ingroup discrete_controllers
- * @brief The runtime of every LQ design, u = u* − K·(x̂ − x*) on the measured state or a filter's estimate: LQR, LQI, LQG and LQGI name its kinds
+ * @brief Runs a state-feedback law, `u = u* − K·(x̂ − x*)`, on the measured state or on an
+ *        estimator's estimate of it.
  *
- * Runs design::state_feedback, whichever options it took, with LQRCost, Poles or a Gain, and a gain K of
- * its own: `StateFeedback law{res.as<float>()}` deduces the law from the result, and
- * `Law<kRes, float>` names it for a struct member. The options pick the kind, and each kind's name
- * is an alias of this type that takes only that kind's design, so `LQG law{res}` refuses an LQI's:
+ * One type runs every design of `design::state_feedback`, whichever options it took.
+ * `StateFeedback law{res.as<float>()}` deduces the law from the result, and `Law<kRes, float>`
+ * names it for a struct member. `StateFeedback law{K}` runs a gain of your own on the measured
+ * state.
  *
- * | The design's options | Kind | update(m) takes | y_ref |
+ * @code
+ * constexpr double kTs = 0.01;
+ * static constexpr auto kRes = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::IntegralAction{.Q = 80.0});
+ * static constinit StateFeedback law{kRes.as<float>()};
+ * // each tick:
+ * u = law.step(y_ref, x);
+ * @endcode
+ *
+ * @par Kinds
+ * The design's options pick the kind of law. Each kind's name is an alias of this type that takes
+ * only that kind's design: `LQG law{res}` refuses the design of an LQI, with a message.
+ *
+ * | The design's options | Kind | `update(m)` takes | `y_ref` |
  * | --- | --- | --- | --- |
- * | none | LQR | the plant state x | none: the regulator |
- * | TrackedOutputs | LQR | x | the tracked outputs, held through the steady-state target |
- * | IntegralAction | LQI | x | the integrated outputs |
- * | a filter (a KalmanNoise, ObserverPoles or an ObserverGain) | LQG | the reading y | none, or the tracked outputs with TrackedOutputs |
- * | a filter and a disturbance model | LQG | y | the controlled outputs, held without offset through the target under d̂ |
- * | a filter and an IntegralAction | LQGI | y | the integrated outputs |
+ * | none | `LQR` | the plant's state x | none: the regulator |
+ * | `TrackedOutputs` | `LQR` | x | the tracked outputs, held through the steady-state target |
+ * | `IntegralAction` | `LQI` | x | the tracked outputs, each integrated one held without offset |
+ * | an estimator (a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`) | `LQG` | the reading y | none, or the tracked outputs with a `TrackedOutputs` |
+ * | an estimator and a disturbance model | `LQG` | y | the tracked outputs, held without offset through the target under d̂ |
+ * | an estimator and an `IntegralAction` | `LQGI` | y | the tracked outputs, each integrated one held without offset |
  *
- * A MeasuredDisturbance, an InputDelay, an OutputDelay (with a filter), ActuatorLimits,
- * ActuatorRateLimits, a DemandLimit or a Handover adds to any kind and leaves it that kind. What the
- * law has follows from its design:
+ * A `MeasuredDisturbance`, an `InputDelay`, an `OutputDelay` (with an estimator), `ActuatorLimits`,
+ * `ActuatorRateLimits`, a `DemandLimit` or a `Handover` adds to any kind and leaves it that kind.
+ *
+ * What a design does not have is not there to call: the function does not compile, and the data
+ * member is an empty type with no storage.
+ *
+ * @par Tick order
+ * `step()` is one tick: `predict()`, then `update(m)`, then `control()`. To write the command as
+ * soon as it is computed, call the parts yourself, with the next sample's `predict()` last:
+ * @code
+ * law.update(m);              // the state x, or the reading y with an estimator
+ * u = law.control(y_ref);
+ * write(sat(u));
+ * law.back_calculate(sat(u)); // where a stage after the law clamps
+ * law.predict();
+ * @endcode
+ * On the measured state, with no integrators and no `InputDelay`, `predict()` does nothing. On the
+ * measured state without an `InputDelay`, `step()` hands x straight to the law and does not keep
+ * it, so a `control()` after a `step()` reads the state of the last `update()`.
+ *
+ * @par Arguments
+ * The arguments go in one order: `y_ref`, then a planned trajectory `x_ref, u_ref`, then the
+ * measured disturbance `d`, then the measurement `m`. `control()` takes the ones before `m`. The
+ * forms of one law differ in their number of arguments.
+ *
+ * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
+ * `applied()` returns. `u`, `u_ref`, `u_sat`, `u_ff` and a one-entry `y_ref`, `d` or `m` take a
+ * number too. With more inputs the command is a `ColVec<NU, T>`.
+ *
+ * @par Reference
+ * A regulator takes no `y_ref`. It drives the state to 0, or to the operating point of a design
+ * about one. With `TrackedOutputs`, an `IntegralAction` or a disturbance model, the law takes
+ * `y_ref` and holds those outputs at it, through the steady state `(x*, u*)` of the model for that
+ * `y_ref`.
+ *
+ * `x_ref` and `u_ref` feed a planned trajectory forward. Beside `y_ref` they are a difference,
+ * which adds to the target's steady state. On a regulator they are the trajectory itself, in the
+ * units of x and u.
+ *
+ * @par What the options add to the law
+ * - With an `IntegralAction`, the integrators ξ accumulate `y_ref − Ci·y`, and the law is
+ *   `u = u* − K·[x̂ − x*; ξ]`. The output y is `C·x + D·u` on the measured state, and the last
+ *   reading with an estimator.
+ * - With a disturbance model, the estimator is on `[x; d]`, and the target holds the tracked
+ *   outputs at `y_ref` under the estimate d̂.
+ * - With a `MeasuredDisturbance`, the target is the steady state under the d each tick takes. An
+ *   estimator takes d as a known input, after u.
+ * - With an `InputDelay`, the law's model also holds the commands still on their way. On the
+ *   measured state, `update()` still takes the plant's state, and `predict()` shifts the applied
+ *   input into the delay states, so it has to run every tick. An estimator carries the delay states
+ *   in its model. `x_ref` is the plant's, and the delay states' reference is `u_ref`.
+ *
+ * @par Limits
+ * The command is clamped into the `ActuatorLimits`, and its move into the `ActuatorRateLimits`. A
+ * `DemandLimit` bounds what the outer terms ask of one state. The integrators are clamped into
+ * `IntegralAction::limits`, and d̂ into the `DisturbanceLimits`. A limit the design leaves out is
+ * unbounded. `limits()` reads them, and `set_limits()` changes them at run time.
+ *
+ * `predict()` holds the integrators against the clamps on the command: by conditional integration,
+ * or by back-calculation where the design gives a tracking time. It moves the estimator and the
+ * delay states on the clamped command, so a clamp is not taken for a disturbance. Where a stage
+ * after the law clamps too, call `back_calculate(u_sat)` before `predict()`.
+ *
+ * @par Operating point
+ * A design on a linearization, or with an `OperatingPoint` option, runs about that point, and
+ * everything the law takes and reports is in absolute units: the state or the reading, `y_ref`, the
+ * command, the limits, the estimate, the target, and a trajectory given without `y_ref`. `x_ref`
+ * and `u_ref` beside `y_ref` are still a difference from the target, and d̂ is a difference too.
+ *
+ * @par Handing over
+ * While another source drives the plant (an operator, another law), call `track(u, …)` in place of
+ * `step(…)`: the same arguments, after the input applied u. It runs the same `predict()` and
+ * `update()`, then sets the memory that starts the next command from u. The integrators of an LQI
+ * or an LQGI are preloaded, and an estimator predicts with u. A law with nothing to preload hands
+ * over with its own command, unless its design took a `design::Handover`, which fades the
+ * difference.
+ *
+ * @par A design that failed
+ * A failed design, or a continuous one, does not compile when it is constant-evaluated, and the
+ * error names its status (`invalid_sample_time` for a continuous one). At run time it leaves
+ * `valid()` false, and `control()` returns 0. A law default-constructed, such as
+ * `Law<kRes, T>::Dense law;`, has no design and behaves the same, until a design is assigned or
+ * `set_gains(res)` installs one. An `LQR` that runs on `K` alone also takes `set_gains(K)`.
  *
  * | Member | What it is | Present |
  * | --- | --- | --- |
- * | update(m) | the measurement update: hold the state x, or the filter's with the reading y | always |
- * | control(…), step(…) | the command, u: a number T with one input (NU = 1), else a ColVec<NU, T> | the forms below |
- * | control(), step(m) | the regulator at the last update; one tick | no y_ref and no measured d |
- * | control(x_ref, u_ref), step(x_ref, u_ref, m) | the same about a planned trajectory (x*, u*), in x's and u's own units: absolute about an operating point | no y_ref and no measured d |
- * | control(y_ref), step(y_ref, m) | the law holding y_ref; one tick | y_ref: tracked outputs (NZ > 0) |
- * | control(y_ref, x_ref, u_ref), step(y_ref, x_ref, u_ref, m) | the same about (x*, u*), which adds to the target's steady state: a difference, with no point in it | y_ref |
- * | control([y_ref,] [x_ref, u_ref,] d), step([y_ref,] [x_ref, u_ref,] d, m) | each form under the measured disturbance d, after the reference and its feedforward | a MeasuredDisturbance (NM > 0), in place of the forms without d |
- * | track(u, …) | in place of each step while another source drives the plant: step's arguments with the input applied first | beside each step |
- * | predict(), back_calculate(u_sat, u_ff) | the time update on the input applied; the input a clamp after the law let through | always |
- * | limits(), set_limits(lim) | the limits in force (design::StateFeedbackLimits); change them at run time, false and nothing changed for an end NaN or ±Inf, a lower end above its upper one or a demand limit this law cannot hold, and on a ::Tunable for a limit its design left out | limits() always; set_limits but on a Law<kRes, T> |
- * | reset(), valid() | clear the integrators and the input memory; whether the design ran | always |
- * | gains() | K in force, dense, by value | always |
- * | set_gains(K), set_gains(res) | retune K alone (the integrators' maps recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included; false and nothing changed for a failed or continuous result, a K on a law that is not valid(), an entry that is not finite, a tracking time negative or not finite, an unwind that cannot be formed, and on a ::Tunable a nonzero where its design has an exact 0 | always but on a Law<kRes, T> |
- * | K | the gain on [x; ξ]: a Matrix, or on a `constexpr` design's Law<kRes, T> its nonzeros (read K(i, j)) | always |
- * | applied() | the input the next predict uses, as the command (a number with one input): the last command, or back_calculate's after it (no last_command(): no tick reads the command once applied() holds it) | the law keeps it: integrators, a filter or delay states |
- * | integral, tracking_time() | the integrators; their back-calculation tracking time, the design's (a redesign's through set_gains(res)) | NI > 0: LQI, LQGI |
- * | estimator, state_estimate() | the FixedGainObserver with the design's fixed gain; x̂ | a filter: LQG, LQGI |
- * | target | the steady-state target: equilibrium(y_ref) absolute about an operating point, y_ref in y's units: the design's res.target | NZ > 0 (a TrackedOutputs, an IntegralAction or a disturbance model; not on a `constexpr` design's Law whose .reference_weight is 0) or NM > 0 |
- * | disturbance_estimate() | d̂ | a disturbance model: an LQG with one |
- * | set_operating_point(op) | move the point the law works about, the limits kept absolute | a design about a point, but on a Law<kRes, T> |
- *
- * A design on a linearization, `design::state_feedback(design::linearize(f, h, design::OperatingPoint{…}), kTs, …)`, or with an OperatingPoint option runs about that point, and everything it
- * takes and reports is in absolute units: update takes the absolute state or reading, y_ref is in y's
- * units, a planned trajectory (x*, u*) without y_ref is absolute, the command, applied(), limits(),
- * state_estimate() and the target are absolute, and the limits clamp the command as it is. x_ref
- * and u_ref beside y_ref are a difference from the target, and d̂ is a difference too. Inside, the
- * law forms x − x_op, y − y_op (its filter) and u_op + δu (detail::StateFeedbackCore says how).
- *
- * A data member the design does not have is an empty type that takes no storage (`estimator` a
- * NoEstimator, the others a detail::Off), and a function it does not have does not compile.
- *
- * The forms of control, step and track are MPC's too, spelled once (detail::TickForms): a law
- * takes y_ref when it holds outputs at a reference, d when its design has a MeasuredDisturbance, and
- * a planned trajectory beside them in each form, and the forms of one law differ in their number
- * of arguments. On a law with one input (NU = 1) the command is a number, as a SISO law's: control
- * and step return T, and applied() reads one. u, u_ref, back_calculate's u_sat and u_ff, and a
- * one-entry y_ref, d or m take a number too, as a ColVec<1> does, so `float u = law.step(y_ref, x);` has
- * no `(0)`. With more inputs the command is a ColVec<NU, T>.
- *
- * The tick is step, predict then update then control, or the low-latency order update(m),
- * control, write, back_calculate, predict(): the trailing predict is the next sample's time update.
- * On a measured state without delay states predict is empty, and step(x) hands x straight to
- * the law without keeping it: a control() after a step() reads the state the last update() gave. The regulator is x* = 0 and u* = 0.
- *
- * The command is clamped into the design's ActuatorLimits, and its move into an ActuatorRateLimits
- * (unbounded by default, and for a gain K of its own); a DemandLimit bounds what the outer terms
- * ask of a state; the integrators are clamped into IntegralAction::limits, and d̂ into
- * StateFeedbackLimits::disturbance (a DisturbanceLimits among the design's options). limits() reads them and set_limits()
- * moves them at run time, as on an MPC. predict() holds the integrators against those clamps
- * (conditional integration, or back-calculation with a tracking_time) and moves the filter and the
- * delay states on the clamped command, so a clamp is not taken for a disturbance;
- * back_calculate(u_sat) before it reports a stage that clamps after the law. A failed or
- * continuous design does not compile when constant-evaluated (the error names its status, a
- * continuous one's invalid_sample_time); at run time valid() is false and control returns 0. A law
- * default-constructed (`Law<kRes, T>::Dense law;`) has no design: it is not valid() and control
- * returns 0 until a design is assigned or set_gains(res) installs one; an LQR, which runs on K
- * alone, takes set_gains(K) too.
- *
- * With integral action, xi integrates y_ref − Ci·y: on the measured state Ci·C·x, through a filter the
- * last update's reading; the law is u = u* − K·[x̂ − x*; xi]. With a disturbance model the filter is
- * on [x; d] and holds deviations from the target, which holds the controlled outputs at y_ref under d̂,
- * taken about (x*, u*). With a measured disturbance the target is the steady state under the d
- * the tick takes too, and a filter takes d as a known input after u.
- *
- * A design with an InputDelay (NID > 0) runs on [x; v(k−1); …; v(k−NID)]. On the measured state
- * update takes the plant state, and the law holds the delay states: predict shifts the input
- * back_calculate recorded (else the last command) into them, so it runs every tick. A filter carries
- * them as states of its model, shifted by its own predict. x_ref is the plant's; the delay states'
- * reference is u_ref.
- *
- * While another source drives the plant (an operator, another law), track(u, …) takes the place of
- * each step(…): its predict and update, then the memory that starts the next command from u. An
- * LQI's or LQGI's integrators are preloaded, a filter predicts with u, and a law with nothing to
- * preload hands over with its own command unless its design took a design::Handover, which fades
- * the mismatch (detail::StateFeedbackCore says how).
- *
- * @code
- * static constinit StateFeedback law{kRes.as<float>()}; // LQI law{…} is the same type, and refuses another kind's design
- * law.update(x);
- * u = law.control(y_ref);
- * @endcode
- *
- * Deducing through one of the five names (`LQG law{res}`) is C++20's deduction for alias
- * templates, which GCC has from 10 and Clang from 19.
+ * | `update(m)` | the measurement update: holds the state x, or corrects the estimate with the reading y | Always |
+ * | `control(…)`, `step(…)` | the command u; one whole tick, which takes the measurement m last | in the forms below |
+ * | `control()`, `step(m)` | the regulator | no `y_ref` and no measured d |
+ * | `control(x_ref, u_ref)`, `step(x_ref, u_ref, m)` | the regulator about a planned trajectory, absolute about an operating point | no `y_ref` and no measured d |
+ * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref` | tracked outputs (`NZ > 0`) |
+ * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | tracked outputs |
+ * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | a `MeasuredDisturbance` (`NM > 0`), in place of the forms without d |
+ * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
+ * | `predict()` | the time update with the input applied: the integrators, the estimator and the delay states | Always |
+ * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
+ * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | a law that keeps it: with integrators, an estimator or delay states |
+ * | `limits()`, `set_limits(lim)` | the limits in force (`design::StateFeedbackLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one or a demand limit this law cannot hold, and on a `::Tunable` for a limit its design left out | `limits()` always, `set_limits` except on a `Law<kRes, T>` |
+ * | `gains()` | the gain K in force, dense, by value | Always |
+ * | `set_gains(K)` | retunes K alone, and recomputes the integrators' anti-windup maps from it. Refused for an entry that is not finite, a K whose maps cannot be formed, on a `::Tunable` for a nonzero where the design has an exact 0, and on a law that is not `valid()` unless K is all it runs on | except on a `Law<kRes, T>` |
+ * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target and the tracking time. The limits and the memory stay. Refused for a failed or continuous result, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | except on a `Law<kRes, T>` |
+ * | `operating_point()` | the plant's point the law runs about: .x and .u, and .y with an estimator | a design about a point |
+ * | `set_operating_point(op)` | moves that point and keeps the gain, the absolute limits and the memory. Refused for an entry that is not finite | a design about a point, except on a `Law<kRes, T>` |
+ * | `state_estimate()` | the estimate x̂ of the plant's state | an estimator |
+ * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
+ * | `tracking_time()` | the integrators' back-calculation tracking time [s], 0 for conditional integration | integrators (`NI > 0`) |
+ * | `reset()` | clears the integrators and the memory of the input applied. The estimate stays: restart it with `estimator.reset(x0)` | Always |
+ * | `valid()` | whether the law has a design it runs | Always |
+ * | `K` | the gain on [x; ξ]: a `Matrix`, or on a `constexpr` design's `Law` its nonzeros, read as `K(i, j)` | Always |
+ * | `integral` | the integrators, their state in `integral.xi` | integrators |
+ * | `estimator` | the `FixedGainObserver` that estimates the state | an estimator |
+ * | `target` | the steady-state target: `target.equilibrium(y_ref)` is the state and the input it holds | `NZ > 0` or `NM > 0`, except on a `constexpr` design's `Law` whose `.reference_weight` is 0 |
  *
  * @note Compare with MATLAB®'s lqr / lqrd, lqi, lqg and lqgtrack.
- * @note Compare with Drake's LinearQuadraticRegulator(system, context, Q, R), u = u₀ − K(x − x₀) about
- *       the context, and python-control's create_statefbk_iosystem, u = u_d − K(x − x_d): the same law
- *       about the point.
+ * @note Compare with Drake's LinearQuadraticRegulator(system, context, Q, R), u = u₀ − K(x − x₀)
+ *       about the context, and python-control's create_statefbk_iosystem, u = u_d − K(x − x_d): the
+ *       same law about the point.
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs
  * @tparam T     Scalar
  * @tparam NI    Integrators (0: none)
- * @tparam NY    Measured outputs (NX for a law without integrators or a filter)
- * @tparam Est   The filter: a FixedGainObserver, or NoEstimator for a measured state
- * @tparam NZ    Controlled outputs of the steady-state target: the size of y_ref (0: none)
- * @tparam Store Where the matrices live: detail::HeldGains (dense members), or a `constexpr` design's nonzeros, as members (Law<kRes, T>::Tunable) or constants of the type (Law<kRes, T>)
- * @tparam NID   Input delay states per input of the law's model, NID·NU after the plant's (0: none)
+ * @tparam NY    Measured outputs (NX for a law without integrators or an estimator)
+ * @tparam Est   The estimator: a FixedGainObserver, or NoEstimator on the measured state
+ * @tparam NZ    Tracked outputs: the size of y_ref (0: none, the regulator)
+ * @tparam Store Where the matrices live: in the object, dense (the default), or on a `constexpr`
+ *               design's nonzeros, as `Law<kRes, T>` and its `::Tunable` name it
+ * @tparam NID   Input delay states per input of the law's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
@@ -159,21 +195,30 @@ template<size_t NX, size_t NU, typename T = float, size_t NI = 0, size_t NY = NX
 struct StateFeedback
     : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>,
       public detail::TickForms<StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>, typename detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>::TickShape> {
+    // detail::StateFeedbackCore's comment says how each feature works and how the law is formed about a
+    // point. detail::TickForms spells the forms of control, step and track once, for this law and MPC.
+
     using Core = detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>; ///< The shared implementation
     using Forms = detail::TickForms<StateFeedback, typename Core::TickShape>;                         ///< The tick forms, shared with MPC
 
-    /** @brief No design: not valid(), control returns 0, until a design is assigned or set_gains installs one (an LQR's set_gains(K)). */
+    /** @brief Constructs a law with no design: `valid()` is false and `control()` returns 0, until a design is assigned or `set_gains` installs one. */
     constexpr StateFeedback() = default;
 
-    /** @brief From a gain K on the measured state: valid() when every entry is finite (and the law has no move limit, whose period is a design's T_s). */
+    /**
+     * @brief Runs the gain @p K_ on the measured state, valid when every entry is finite.
+     *
+     * A move limit needs a design's sample period, so a law with one is not valid from a gain
+     * alone.
+     */
     constexpr explicit StateFeedback(const Matrix<NU, NX, T>& K_)
         requires(!Core::kEstimated && NI == 0 && NZ == 0 && NID == 0 && NM == 0 && !HO && damp::is_same_v<Store, detail::HeldGains>)
         : Core(K_) {}
 
     /**
-     * @brief From design::state_feedback, any options and any scalar: the gain, and the filter,
-     *        integrators, target and limits the result carries. On a `constexpr` design's
-     *        Law<kRes, T> store the matrices are the type's: it takes the limits only.
+     * @brief Runs a design of `design::state_feedback`, with any options and in any scalar.
+     *
+     * Takes the gain, and the estimator, the integrators, the target and the limits the result
+     * carries. A `Law<kRes, T>` reads them from its type instead.
      */
     template<detail::state_feedback_result R>
     constexpr StateFeedback(const R& result) : Core(result) {} // NOLINT

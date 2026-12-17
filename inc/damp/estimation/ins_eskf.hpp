@@ -11,7 +11,7 @@
  *
  * Nominal nav state lives in @ref damp::InsState and is integrated by
  * @c mechanize_step. This header adds error dynamics, injection, sparse
- * absolute updates, and the Tier-3 @ref damp::InsNavigator runtime.
+ * absolute updates, and the @ref damp::InsNavigator runtime.
  *
  * ## Error state (15)
  *
@@ -169,18 +169,18 @@ namespace design {
 
 /**
  * @struct InsNoise
- * @brief The IMU noise, the aiding position's noise and the initial uncertainty of a 15-state INS
- *        ESKF (design::ins_eskf), each field named with its units
+ * @brief Gives an inertial navigator the noise of its IMU and of a position reading, and its initial
+ *        uncertainty.
  *
- * The IMU drives the error state between aiding readings, so its noise is a density, as a
- * continuous process noise is everywhere in Damp. @c gyro_density and @c accel_density are the
- * datasheet's noise densities, one-sided amplitude densities per √Hz, as @ref reading_variance takes
- * one: each white noise's intensity is half the square (KalmanNoise's Q = N²/2), and the angle and
- * velocity random walks, the Allan deviations at 1 s, are the densities over √2. The two bias walks
- * are random-walk coefficients K, a bias drifting by K·√t in t seconds, with the intensity K². The
- * navigator integrates them over each predict's dt. The position reading's noise is the standard deviation
- * of one reading, and the initial uncertainties one standard deviation of the prior. Name the
- * fields you set:
+ * - `gyro_density` and `accel_density` are densities, since the IMU drives the estimate between aiding
+ *   readings. Take them from the datasheet's noise densities N, one-sided amplitude densities. Each white
+ *   noise has the intensity N²/2, and its angle or velocity random walk, the Allan deviation at 1 s, is
+ *   N/√2.
+ * - `gyro_bias_walk` and `accel_bias_walk` are the random-walk coefficients K of the two biases, with the
+ *   intensity K². The navigator integrates the densities over each step's dt, so one design runs at any
+ *   rate.
+ * - `position_std` is the standard deviation of one position reading, not scaled by the sample time.
+ * - The fields that start with `initial_` are one standard deviation of the error at start-up.
  *
  * @code
  * constexpr auto kDesign = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2,
@@ -192,36 +192,61 @@ namespace design {
  */
 template<typename T = double>
 struct InsNoise {
-    T gyro_density{};                              ///< Gyro white noise, the datasheet's one-sided amplitude density N [rad/s/√Hz], ≥ 0: an intensity of N²/2, an angle random walk of N/√2 [rad/√s]
-    T accel_density{};                             ///< Accelerometer white noise, the datasheet's one-sided amplitude density N [m/s²/√Hz], ≥ 0: an intensity of N²/2, a velocity random walk of N/√2 [m/s/√s]
-    T gyro_bias_walk{};                            ///< Gyro bias random walk, its coefficient K [rad/s/√s] (rad/s^{3/2}), ≥ 0: the bias drifts by K·√t in t seconds, an intensity of K²
-    T accel_bias_walk{};                           ///< Accelerometer bias random walk, its coefficient K [m/s²/√s] (m/s^{5/2}), ≥ 0: the bias drifts by K·√t in t seconds, an intensity of K²
-    T position_std{T{1}};                          ///< Position aiding noise of one reading, 1σ [m] per axis, > 0: the navigator's default R
-    T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial attitude 1σ [rad], ≥ 0
-    T initial_velocity_std{T{1}};                  ///< Initial velocity 1σ [m/s], ≥ 0
-    T initial_position_std{T{10}};                 ///< Initial position 1σ [m], ≥ 0
-    T initial_gyro_bias_std{static_cast<T>(0.01)}; ///< Initial gyro bias 1σ [rad/s], ≥ 0
-    T initial_accel_bias_std{static_cast<T>(0.1)}; ///< Initial accelerometer bias 1σ [m/s²], ≥ 0
+    T gyro_density{};                              ///< White noise of the gyroscope, the datasheet's one-sided amplitude density [rad/s/√Hz], ≥ 0 (default 0)
+    T accel_density{};                             ///< White noise of the accelerometer, the datasheet's one-sided amplitude density [m/s²/√Hz], ≥ 0 (default 0)
+    T gyro_bias_walk{};                            ///< Random-walk coefficient K of the gyroscope's bias [rad/s/√s], ≥ 0 (default 0): the bias drifts by K·√t in t seconds, 1σ
+    T accel_bias_walk{};                           ///< Random-walk coefficient K of the accelerometer's bias [m/s²/√s], ≥ 0 (default 0): the bias drifts by K·√t in t seconds, 1σ
+    T position_std{T{1}};                          ///< Noise of one position reading, 1σ per axis [m], > 0 (default 1), used by an update_position without a covariance of its own
+    T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial error of the orientation, 1σ per axis [rad], ≥ 0 (default 0.1)
+    T initial_velocity_std{T{1}};                  ///< Initial error of the velocity, 1σ per axis [m/s], ≥ 0 (default 1)
+    T initial_position_std{T{10}};                 ///< Initial error of the position, 1σ per axis [m], ≥ 0 (default 10)
+    T initial_gyro_bias_std{static_cast<T>(0.01)}; ///< Initial error of the gyroscope's bias, 1σ per axis [rad/s], ≥ 0 (default 0.01)
+    T initial_accel_bias_std{static_cast<T>(0.1)}; ///< Initial error of the accelerometer's bias, 1σ per axis [m/s²], ≥ 0 (default 0.1)
 };
 
 /**
- * @brief Build Q_c / R / P0 for a 15-state INS ESKF from the IMU's noise densities
+ * @brief Designs the filter of a strapdown inertial navigator from the noise of its IMU and of a position reading.
  *
- * Q_c is the IMU's densities on δẋ: σ_g²/2 I on δθ̇ and σ_a²/2 I on δv̇ (σ_g and σ_a one-sided
- * amplitude densities, so each intensity is half the square), σ_bg² I on δḃ_g and σ_ba² I on
- * δḃ_a, none on δṗ. The navigator integrates it over each predict's dt through the transition
- * (ErrorStateKalmanFilter::predict), so the noise reaches position through δṗ = δv, the attitude
- * through the gyro bias, and velocity through R(q)·δb_a, with the attitude the IMU has then: the
- * integral gives Q_pv = q_a dt²/2 and Q_θb = −σ_bg² dt²/2 exactly, and Q_pp = q_a dt³/2 against
- * the exact dt³/3, a term of order dt³, with q_a = σ_a²/2. R is the position reading's variance, @f$ \sigma_p^2 I @f$,
- * the navigator's default for update_position; P₀ is diagonal from the initial standard deviations.
+ * Designs the filter of a strapdown inertial navigator, which estimates position, velocity, orientation and
+ * the IMU's biases. The IMU carries the estimate from one sample to the next, and aiding readings (a GNSS or
+ * camera position, a velocity, a heading, an orientation) correct it when they arrive. The estimator is an
+ * error-state Kalman filter with 15 states. For an orientation alone, see `design::eskf_imu` and
+ * `design::eskf_marg`.
  *
- * Refused with bad_weights for a field that is negative or not finite, or a position_std not
- * above 0.
+ * The result runs on InsNavigator, whose `predict(imu, dt)` takes its own dt. The noise is integrated over
+ * it, so the design takes no sample time. The covariance of the position reading is the default of
+ * `InsNavigator::update_position`. The other readings bring their own.
  *
- * @param noise The IMU's densities, the position reading's 1σ and the prior's 1σ (InsNoise)
- * @return @ref ESKFResult with the density Q_c, the position R and P₀, for
- *         @ref InsNavigator or @ref ErrorStateKalmanFilter
+ * @code
+ * constexpr auto kDesign = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2,
+ *                                            .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3,
+ *                                            .position_std = 0.5});
+ * static constinit InsNavigator nav{kDesign.as<float>(), NavFrame::ENU}; // a failed design does not compile
+ * // each IMU sample: nav.predict(imu, dt); on a GNSS fix: nav.update_position(p);
+ * @endcode
+ *
+ * @param noise The noise of the IMU and of the position reading and the initial uncertainty, an InsNoise.
+ * @return The design, an @ref ESKFResult with 15 error states and 3 readings.
+ *
+ * @par Errors
+ * - `bad_weights`: a field is negative or not finite, or `position_std` is 0.
+ *
+ * @par Algorithm
+ * The error state is @f$\delta x = [\delta\theta;\ \delta v;\ \delta p;\ \delta b_g;\ \delta b_a]@f$, with the
+ * rotation error @f$\delta\theta@f$ in the body frame. With @f$\sigma_g@f$ and @f$\sigma_a@f$ the densities of
+ * the gyroscope and the accelerometer, and @f$\sigma_{bg}@f$ and @f$\sigma_{ba}@f$ the walks of their biases,
+ * the design forms
+ * @f[
+ *   Q_c = \operatorname{blkdiag}\bigl(\tfrac12\sigma_g^2 I_3,\ \tfrac12\sigma_a^2 I_3,\ 0,\ \sigma_{bg}^2 I_3,\ \sigma_{ba}^2 I_3\bigr), \qquad
+ *   R = \sigma_p^2 I_3 ,
+ * @f]
+ * and a diagonal @f$P_0@f$ from the initial standard deviations. The position has no noise of its own: the
+ * navigator integrates @f$Q_c@f$ through the transition over each step, so the accelerometer's noise reaches
+ * the position through the velocity, and the walk of a bias reaches the orientation or the velocity it
+ * drives. The covariances that couple them are exact to second order in dt.
+ *
+ * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017), §5–6
+ * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013)
  */
 template<typename T = double>
 [[nodiscard]] constexpr ESKFResult<kInsErrorDim, kInsMeasDim, T> ins_eskf(const InsNoise<T>& noise) {
@@ -259,7 +284,7 @@ template<typename T = double>
 } // namespace design
 
 /**
- * @brief Discrete error-state transition for one IMU step, on its sparsity pattern
+ * @brief Computes the transition of the 15-state error over one IMU step, on its sparsity pattern
  *
  * First-order @f$ F_d = I + F_c\,\Delta t @f$ (flat Earth). Valid when
  * @f$ \|\omega\|\Delta t \ll 1 @f$ (typical IMU rates). Attitude block is
@@ -309,7 +334,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Inject δx into the nominal INS state (right-multiplicative q)
+ * @brief Adds the error state δx to the nominal INS state (right-multiplicative q)
  *
  * @param x   nominal state (modified)
  * @param dx  error state from the filter
@@ -346,7 +371,7 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Mechanize nominal state and propagate the error covariance
+ * @brief Integrates one IMU sample into the nominal state and propagates the error covariance
  *
  * An IMU sample or a @p dt that is not finite, or a negative @p dt, changes neither.
  *
@@ -378,7 +403,7 @@ constexpr void ins_predict(
 }
 
 /**
- * @brief Inject filter correction into @p x and reset the error state
+ * @brief Adds the filter's correction to @p x and resets the error state
  */
 template<typename T = double>
 constexpr void ins_apply_correction(
@@ -390,7 +415,7 @@ constexpr void ins_apply_correction(
 }
 
 /**
- * @brief Predicted antenna / marker position with body lever-arm
+ * @brief Predicts the position of an antenna or a marker at a lever arm in the body frame
  *
  * @f$ p_{\mathrm{aid}} = p + R(q)\, \ell_{\mathrm{body}} @f$
  */
@@ -403,7 +428,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Horizontal heading [rad] of a body axis expressed in the nav frame
+ * @brief Computes the horizontal heading [rad] of a body axis, from north toward east
  *
  * Default body axis is +x (vehicle forward). Dual-antenna baseline should match
  * the body vector used here (see @ref heading_from_baseline_nav).
@@ -422,7 +447,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Heading [rad] from a nav-frame baseline vector (dual-antenna difference)
+ * @brief Computes the heading [rad] of a baseline between two antennas, from north toward east
  *
  * @param baseline_nav  p_secondary − p_primary in the nav frame (along the body baseline)
  * @param frame         NED or ENU
@@ -433,7 +458,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Sparse position update: y = p + Rℓ
+ * @brief Corrects the state with a position reading, y = p + R·ℓ with the lever arm ℓ
  *
  * @param eskf        filter
  * @param x           nominal state (corrected on success)
@@ -473,7 +498,7 @@ constexpr void ins_update_position(
 }
 
 /**
- * @brief Sparse velocity update: y = v at the IMU origin (no lever-arm)
+ * @brief Corrects the state with a velocity reading at the IMU's origin (no lever arm)
  *
  * @f$ H @f$ selects @f$ \delta v @f$ only. Body-lever / @f$ \omega\times R\ell @f$ is not modeled.
  */
@@ -495,7 +520,7 @@ constexpr void ins_update_velocity(
 }
 
 /**
- * @brief Zero-velocity update (ZUPT): velocity measurement of zero
+ * @brief Corrects the state with a velocity of zero, while the IMU is known to be at rest (ZUPT)
  */
 template<typename T = double>
 constexpr void ins_update_zupt(
@@ -507,7 +532,7 @@ constexpr void ins_update_zupt(
 }
 
 /**
- * @brief Sparse dual-antenna / yaw heading update (scalar)
+ * @brief Corrects the state with a heading reading, such as a dual-antenna baseline's or a compass's
  *
  * Innovation is the wrapped heading residual. Jacobian couples into @f$ \delta\theta @f$
  * via the body baseline direction (default body +x). A heading that is not finite is refused, as
@@ -554,7 +579,7 @@ constexpr void ins_update_heading(
 }
 
 /**
- * @brief Sparse orientation update from a measured body→nav quaternion
+ * @brief Corrects the state with an orientation reading, a body→nav quaternion
  *
  * Right-multiplicative residual: @f$ \delta\theta = \log(q^{-1} \otimes q_{\mathrm{meas}}) @f$.
  * A reading that is not finite, or a zero quaternion, which is no attitude, is refused
@@ -590,9 +615,10 @@ constexpr void ins_update_orientation(
 }
 
 /**
- * @brief Generic pose alias: position then orientation (two sparse updates)
+ * @brief Corrects the state with a pose reading: the position, then the orientation
  *
- * Camera / IR / mocap-style absolute pose. Lever-arm applies to the position half.
+ * Use it for the absolute pose of a camera or a motion-capture system. The lever arm applies to the
+ * position. A refused position stops the update.
  */
 template<typename T = double>
 constexpr void ins_update_pose(
@@ -611,7 +637,7 @@ constexpr void ins_update_pose(
 }
 
 /**
- * @brief Pose alias: position + dual-antenna heading (two sparse updates)
+ * @brief Corrects the state with a position, then a heading. A refused position stops the update
  */
 template<typename T = double>
 constexpr void ins_update_pose_heading(
@@ -632,44 +658,87 @@ constexpr void ins_update_pose_heading(
 }
 
 // =============================================================================
-// Tier 3 — InsNavigator (Design → Deploy runtime)
+// InsNavigator (Design → Deploy runtime)
 // =============================================================================
 
 /**
- * @brief Runtime strapdown navigator: nominal InsState + 15-state ESKF
+ * @brief Runs a strapdown inertial navigator, which estimates position, velocity, orientation and the IMU's
+ *        biases from an IMU and aiding readings.
  *
- * Lightweight ISR-friendly wrapper. Design Q_c/R/P0 offline with
- * @ref design::ins_eskf, convert with `.as<float>()`, then construct
- * once (`constinit` on target). Per tick: @ref predict then optional aiding.
+ * Call `predict(imu, dt)` at every IMU sample, with the time since the previous one, and the update of each
+ * aiding reading when it arrives, in any order and at any rate:
  *
- * valid() is false for a navigator that cannot run: built from a failed design (which does not
- * compile where the navigator is constant-evaluated), or from a Q_c, a P₀ or a position R that is
- * not a covariance. An invalid navigator changes nothing: predict leaves the nominal state and
- * the covariance where they are, and every aiding update is refused (last_status()). An IMU sample
- * or a dt that is not finite, or a negative dt, changes nothing either, and last_status() is refused until the next
- * aiding update. Otherwise last_status() is what the last aiding update did.
+ * @code
+ * constexpr auto kDesign = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2,
+ *                                            .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3,
+ *                                            .position_std = 0.5});
+ * static constinit InsNavigator nav{kDesign.as<float>(), NavFrame::ENU};
+ * // each IMU sample:
+ * nav.predict({.gyro = gyro, .accel = accel}, dt);
+ * // each aiding reading:
+ * nav.update_position(p_gnss, lever_arm);
+ * if (nav.last_status() == UpdateStatus::refused) { } // the reading was not taken
  *
- * @tparam T Scalar type (default float for embedded)
+ * const InsState<float>& x = nav.state(); // x.p, x.v, x.q, x.b_g, x.b_a
+ * @endcode
+ *
+ * The IMU sample (an ImuSample) is in the body frame: `gyro` in rad/s and `accel`, the specific force, in
+ * m/s². At rest and level the accelerometer reads (0, 0, +g) with the body's axes along ENU, and (0, 0, −g)
+ * with them along NED. The state (an InsState) holds the position `p` [m] and the velocity `v` [m/s] in the
+ * navigation frame, the orientation `q`, body to navigation, and the biases `b_g` [rad/s] and `b_a` [m/s²]
+ * in the body frame.
+ *
+ * The navigation frame is a local level frame, NED by default or ENU, on a flat Earth: the Earth's rate and
+ * the curvature are not modeled. Between aiding readings the position drifts without bound.
+ *
+ * A reading that is not finite, or whose innovation covariance is not positive definite, is refused: the
+ * estimate and its covariance stay as they were. So is an IMU sample that is not finite, or a dt that is
+ * negative or not finite.
+ *
+ * `valid()` is false for a navigator built from a failed design, or from a noise density, an initial
+ * covariance or a position covariance that is not positive semidefinite and finite. None of these compiles
+ * when constant-evaluated. At run time the navigator then changes nothing and refuses every reading.
+ *
+ * @par Algorithm
+ * The navigator integrates the nominal state with @f$\omega = \omega_m - b_g@f$, @f$a_b = a_m - b_a@f$ and
+ * @f$a_n = R(q)\,a_b + g_n@f$:
+ * @f[
+ *   p \leftarrow p + v\,\Delta t + \tfrac12 a_n \Delta t^2, \qquad
+ *   v \leftarrow v + a_n \Delta t, \qquad
+ *   q \leftarrow q \otimes \bigl(1,\ \tfrac12 \omega \Delta t\bigr),
+ * @f]
+ * with q then normalized. An ErrorStateKalmanFilter estimates the error
+ * @f$\delta x = [\delta\theta;\ \delta v;\ \delta p;\ \delta b_g;\ \delta b_a]@f$ on the first-order
+ * transition @f$F = I + F_c \Delta t@f$ of
+ * @f[
+ *   \dot{\delta\theta} = -[\omega]_\times \delta\theta - \delta b_g, \qquad
+ *   \dot{\delta v} = -R\,[a_b]_\times \delta\theta - R\,\delta b_a, \qquad
+ *   \dot{\delta p} = \delta v ,
+ * @f]
+ * with the biases constant but for their walk. Each reading corrects the error, which is added to the
+ * nominal state and reset to zero.
+ *
+ * @tparam T Scalar type (default: float).
  *
  * @see design::ins_eskf
- * @see ins_predict
+ * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017), §5–6
+ * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013)
  */
 template<typename T = float>
 class InsNavigator {
 public:
-    /** @brief A navigator with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs a navigator with no design, which is not `valid()` until it is assigned one. */
     constexpr InsNavigator() = default;
 
     /**
-     * @brief Construct from a design result (any scalar, converted with @c .as\<T\>())
+     * @brief Constructs the navigator from its design, in any scalar, at the origin, at rest and at the identity.
      *
-     * Non-explicit so design-is-deploy copy-init works; a failed design does not
-     * compile under constant evaluation, the error naming its status, and at run time the
-     * navigator is not valid().
+     * A failed design does not compile when constant-evaluated, and the error names its status. At run time
+     * the navigator is not valid().
      *
-     * @param design  `design::ins_eskf`: Q_c, R (default position), P0
-     * @param frame   local-level frame for gravity / heading
-     * @param g       gravity magnitude
+     * @param design The design, from `design::ins_eskf`.
+     * @param frame  Navigation frame, which sets the direction of gravity and the heading (default: NED).
+     * @param g      Magnitude of gravity [m/s²] (default: 9.80665).
      */
     template<typename U>
     constexpr InsNavigator( // NOLINT(google-explicit-constructor): assign-from-design
@@ -684,16 +753,15 @@ public:
     }
 
     /**
-     * @brief Construct from the error filter's noise and prior and the position reading's
-     *        covariance, held at run time
+     * @brief Constructs the navigator from the covariances themselves, without a design.
      *
-     * A Q_c, a P₀ or an R that is not positive semidefinite and finite does not compile when
-     * constant-evaluated; at run time the navigator is not valid().
+     * A matrix that is not positive semidefinite and finite does not compile when constant-evaluated. At run
+     * time the navigator is not valid().
      *
-     * @param config      The error filter's process-noise density Q_c and its initial covariance P₀
-     * @param R_position  Covariance of a position reading [m²], update_position's default
-     * @param frame       local-level frame for gravity / heading
-     * @param g           gravity magnitude
+     * @param config     Process-noise density Qc on the rate of the error state, and its initial covariance P0.
+     * @param R_position Covariance of a position reading [m²], the default of `update_position`.
+     * @param frame      Navigation frame, which sets the direction of gravity and the heading (default: NED).
+     * @param g          Magnitude of gravity [m/s²] (default: 9.80665).
      */
     constexpr InsNavigator(
         const ErrorStateKalmanFilterConfig<kInsErrorDim, T>& config,
@@ -709,6 +777,7 @@ public:
         x_.q = Quaternion<T>::identity();
     }
 
+    /** @brief Constructs the same navigator in another scalar, with its state, covariance and last status. */
     template<typename U>
     constexpr explicit InsNavigator(const InsNavigator<U>& other)
         : eskf_(other.filter()),
@@ -725,7 +794,16 @@ public:
         x_.b_a = Vec3<T>{other.state().b_a.template as<T>()};
     }
 
-    /** @brief One IMU step: mechanize nominal + propagate covariance. An invalid navigator, or a sample or dt that is not finite or a negative dt, is refused (last_status()), the state and covariance held. */
+    /**
+     * @brief Integrates one IMU sample into the state and propagates the covariance over `dt`.
+     *
+     * A sample that is not finite, a `dt` that is negative or not finite, or any sample on a navigator that is
+     * not valid(), is refused: the state and the covariance are held, and `last_status()` is refused until the
+     * next aiding reading.
+     *
+     * @param imu The sample in the body frame: the angular rate [rad/s] and the specific force [m/s²], as read.
+     * @param dt  Time since the previous sample [s].
+     */
     constexpr void predict(const ImuSample<T>& imu, T dt) {
         if (!valid() || !detail::imu_sample_usable(imu, dt)) {
             record(false);
@@ -734,11 +812,21 @@ public:
         ins_predict(eskf_, x_, imu, dt, frame_, g_);
     }
 
-    /** @brief True when the navigator runs: from a successful design, or a Q_c, P₀ and position R that are covariances. */
+    /** @brief Returns true when the navigator runs: its design succeeded, or its covariances are positive semidefinite. */
     [[nodiscard]] constexpr bool valid() const { return eskf_.valid() && position_noise_valid_; }
-    /** @brief What the last aiding update did: taken, or refused (S not positive definite, a reading that is not finite, or the navigator not valid()); refused too once predict refused its sample or dt, until the next aiding update. */
+    /**
+     * @brief Returns whether the last aiding reading was taken (`ok`) or refused (`refused`).
+     *
+     * A `predict` that is refused sets `refused` too, until the next aiding reading.
+     */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
+    /**
+     * @brief Corrects the state with a position reading, with the design's covariance.
+     *
+     * @param p_meas     Position of the antenna or the marker, in the navigation frame [m].
+     * @param lever_body Position of the antenna or the marker from the IMU, in the body frame [m] (default: 0).
+     */
     constexpr void update_position(
         const Vec3<T>& p_meas,
         const Vec3<T>& lever_body = Vec3<T>{}
@@ -749,6 +837,13 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
+    /**
+     * @brief Corrects the state with a position reading that has a covariance of its own.
+     *
+     * @param p_meas     Position of the antenna or the marker, in the navigation frame [m].
+     * @param R_pos      Covariance of the reading [m²].
+     * @param lever_body Position of the antenna or the marker from the IMU, in the body frame [m] (default: 0).
+     */
     constexpr void update_position(
         const Vec3<T>&                             p_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
@@ -760,6 +855,14 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
+    /**
+     * @brief Corrects the state with a velocity reading at the IMU.
+     *
+     * A lever arm is not modeled: take its velocity, the angular rate times the arm, off the reading first.
+     *
+     * @param v_meas Velocity in the navigation frame [m/s].
+     * @param R_vel  Covariance of the reading [(m/s)²].
+     */
     constexpr void update_velocity(
         const Vec3<T>&                             v_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel
@@ -770,6 +873,11 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
+    /**
+     * @brief Corrects the state with a velocity of zero, while the IMU is known to be at rest.
+     *
+     * @param R_zupt Covariance of the zero velocity [(m/s)²].
+     */
     constexpr void update_zupt(const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt) {
         if (valid()) {
             ins_update_zupt(eskf_, x_, R_zupt);
@@ -777,6 +885,16 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
+    /**
+     * @brief Corrects the state with a heading reading, such as a dual-antenna baseline's or a compass's.
+     *
+     * The innovation is wrapped to half a turn either way. While the axis points near the vertical its heading
+     * carries no information, and the reading corrects nothing.
+     *
+     * @param psi_meas  Heading of the body axis [rad], from north toward east, as `heading()` gives it.
+     * @param R_psi     Variance of the reading [rad²], a 1×1 matrix.
+     * @param body_axis Direction of the antennas' baseline in the body frame, of any length (default: +x, forward).
+     */
     constexpr void update_heading(
         T                      psi_meas,
         const Matrix<1, 1, T>& R_psi,
@@ -788,6 +906,14 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
+    /**
+     * @brief Corrects the state with an orientation reading, such as a motion-capture system's.
+     *
+     * A quaternion of zeros is refused, as a reading that is not finite is.
+     *
+     * @param q_meas Orientation, body to navigation frame, normalized here.
+     * @param R_att  Covariance of its rotation error in the body frame [rad²].
+     */
     constexpr void update_orientation(
         const Quaternion<T>&   q_meas,
         const Matrix<3, 3, T>& R_att
@@ -798,6 +924,17 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
+    /**
+     * @brief Corrects the state with a position, then an orientation, such as a camera's pose.
+     *
+     * A refused position stops the update, and the orientation is not used.
+     *
+     * @param p_meas     Position of the marker, in the navigation frame [m].
+     * @param q_meas     Orientation, body to navigation frame.
+     * @param R_pos      Covariance of the position [m²].
+     * @param R_att      Covariance of the orientation's rotation error in the body frame [rad²].
+     * @param lever_body Position of the marker from the IMU, in the body frame [m] (default: 0).
+     */
     constexpr void update_pose(
         const Vec3<T>&                             p_meas,
         const Quaternion<T>&                       q_meas,
@@ -811,6 +948,18 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
+    /**
+     * @brief Corrects the state with a position, then a heading, such as a dual-antenna GNSS receiver's.
+     *
+     * A refused position stops the update, and the heading is not used.
+     *
+     * @param p_meas     Position of the antenna, in the navigation frame [m].
+     * @param psi_meas   Heading of the body axis [rad], from north toward east.
+     * @param R_pos      Covariance of the position [m²].
+     * @param R_psi      Variance of the heading [rad²], a 1×1 matrix.
+     * @param lever_body Position of the antenna from the IMU, in the body frame [m] (default: 0).
+     * @param body_axis  Direction of the antennas' baseline in the body frame (default: +x, forward).
+     */
     constexpr void update_pose_heading(
         const Vec3<T>&                             p_meas,
         T                                          psi_meas,
@@ -825,25 +974,41 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
+    /** @brief Returns the state: orientation, velocity, position and the two biases. */
     [[nodiscard]] constexpr const InsState<T>& state() const { return x_; }
-    [[nodiscard]] constexpr InsState<T>&       state() { return x_; }
-    [[nodiscard]] constexpr const auto&        filter() const { return eskf_; }
-    [[nodiscard]] constexpr auto&              filter() { return eskf_; }
-    [[nodiscard]] constexpr NavFrame           frame() const { return frame_; }
-    [[nodiscard]] constexpr T                  gravity() const { return g_; }
+    /** @brief Returns the state, writable in place. The covariance does not follow a change. */
+    [[nodiscard]] constexpr InsState<T>& state() { return x_; }
+    /** @brief Returns the error-state filter, whose `covariance()` is that of the orientation's, velocity's, position's and two biases' errors. */
+    [[nodiscard]] constexpr const auto& filter() const { return eskf_; }
+    /** @brief Returns the error-state filter, writable in place. */
+    [[nodiscard]] constexpr auto& filter() { return eskf_; }
+    /** @brief Returns the navigation frame, NED or ENU. */
+    [[nodiscard]] constexpr NavFrame frame() const { return frame_; }
+    /** @brief Returns the magnitude of gravity [m/s²]. */
+    [[nodiscard]] constexpr T gravity() const { return g_; }
 
+    /**
+     * @brief Returns the horizontal heading of a body axis [rad], from north toward east.
+     *
+     * @param body_axis Direction in the body frame, of any length (default: +x, forward).
+     */
     [[nodiscard]] constexpr T heading(const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) const {
         return ins_heading(x_, frame_, body_axis);
     }
 
+    /** @brief Overwrites the state. The covariance stays. */
     constexpr void set_state(const InsState<T>& x) { x_ = x; }
+    /** @brief Changes the navigation frame. The state is not converted to it. */
     constexpr void set_frame(NavFrame frame) { frame_ = frame; }
 
     /**
-     * @brief Re-initialize nominal INS state and error-state covariance
+     * @brief Restarts the navigator from a state and a covariance, and forgets the last status.
      *
-     * Clears the ESKF error state, sets P to @p P0, which is checked as at construction, and
-     * forgets the last status. Does not change Q_c, R, frame, or gravity.
+     * The noise, the frame and the gravity stay. A covariance that is not positive semidefinite and finite
+     * leaves the navigator not valid() until a reset with one that is.
+     *
+     * @param x0 The state.
+     * @param P0 Covariance of its error: orientation, velocity, position, gyroscope bias, accelerometer bias.
      */
     constexpr void reset(const InsState<T>& x0, const Matrix<kInsErrorDim, kInsErrorDim, T>& P0) {
         x_ = x0;
@@ -851,6 +1016,7 @@ public:
         last_status_ = UpdateStatus::ok;
     }
 
+    /** @brief Converts the navigator to scalar type U, with its state. */
     template<typename U>
     [[nodiscard]] constexpr InsNavigator<U> as() const {
         return InsNavigator<U>(*this);

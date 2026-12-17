@@ -8,7 +8,7 @@
 
 /**
  * @file ramp.hpp
- * @brief Ramp excitation — design payload and runtime generator
+ * @brief Ramp excitation: design::ramp and its generator Ramp
  */
 
 
@@ -22,23 +22,19 @@ namespace design {
 
 /**
  * @struct RampConfig
- * @brief Configuration for a slew-rate-limited ramp excitation.
+ * @brief Sets a ramp's target, its rate and how long the target is held.
  *
- * Ramps from 0 toward `target` at fixed slope `rate`, then optionally holds
- * the final value for `hold_at_end_s`.
+ * The command starts at 0 and reaches `target` after `|target| / rate`.
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct RampConfig {
-    T target{T{1}};        ///< Final target value (finite)
-    T rate{T{1}};          ///< Ramp rate in units/second (> 0)
-    T hold_at_end_s{T{0}}; ///< Post-ramp hold duration in seconds (>= 0)
+    T target{T{1}};        ///< Value the ramp ends at [units of u], finite, of either sign (default 1)
+    T rate{T{1}};          ///< Magnitude of the slope [units of u per s], finite and > 0 (default 1)
+    T hold_at_end_s{T{0}}; ///< Time at the target before done() is true [s], finite and ≥ 0 (default 0)
 
-    /**
-     * @brief Validate ramp configuration.
-     * @return true if target/rate/hold are finite and valid.
-     */
+    /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::isfinite(target)) {
             return false;
@@ -61,27 +57,21 @@ struct RampConfig {
 
 /**
  * @struct RampResult
- * @brief Ramp design payload.
+ * @brief Design result for a ramp: its configuration, its period, and whether and why it failed. Ramp runs it.
  *
- * Carries validated ramp settings into the runtime generator.
- *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] RampResult {
-    RampConfig<T> config{};                                ///< Validated ramp configuration
-    bool          success{false};                          ///< status == DesignStatus::ok
-    T             Ts{0};                                   ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
-    DesignStatus  status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    RampConfig<T> config{};                                ///< The configuration, as given
+    bool          success{false};                          ///< True when status == DesignStatus::ok
+    T             Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus  status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /**
-     * @brief Convert design payload to another scalar type.
-     * @tparam U Target scalar type.
-     * @return RampResult\<U\> converted element-wise.
-     */
+    /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr RampResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -89,11 +79,28 @@ struct [[nodiscard]] RampResult {
 };
 
 /**
- * @brief Build a ramp design payload from a configuration.
+ * @brief Designs a ramp from its target, its rate and its hold time, at the sample period Ts.
  *
- * @param config Ramp configuration.
- * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
- * @return RampResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter) and a valid Ts (else invalid_sample_time).
+ * Designs a ramp, which moves a command from 0 to a target at a constant rate and holds it there. Use
+ * it to take a plant to a test level without a step. Deploy the result as
+ * `Ramp excitation{res.as<float>()}`, and call `step()` once per tick. The command stays at the target
+ * after `done()`.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kRamp = design::ramp({.target = -2.0, .rate = 4.0, .hold_at_end_s = 0.5}, kTs); // -2 after 0.5 s
+ * static constinit Ramp excitation{kRamp.as<float>()}; // Ramp<float>
+ * // each tick, until excitation.done(): u = excitation.step();
+ * @endcode
+ *
+ * @param config Target, rate and hold time.
+ * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
+ * @return Design result (@ref RampResult) holding the configuration, Ts and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is negative or not finite.
+ * - `invalid_parameter`: `target` is not finite, `rate` is not finite and positive, or
+ *   `hold_at_end_s` is negative or not finite.
  */
 template<typename T = double>
 [[nodiscard]] constexpr RampResult<T>
@@ -106,16 +113,25 @@ ramp(const RampConfig<T>& config, T Ts = T{0}) {
 
 /**
  * @ingroup discrete_controllers
- * @brief Rate-limited ramp runtime generator.
+ * @brief Generates a ramp, which moves a command from 0 to a target at a constant rate and holds it there.
  *
- * Ramps from 0 to `target` at magnitude `rate` (units/s), then holds the
- * target for `hold_at_end_s` before reporting done.
+ * Call `step()` once per tick: it returns the ramp's value, then the target. `done()` is true once the
+ * target has been held for `hold_at_end_s`, and `step()` goes on returning the target after that.
+ * `step(t)` evaluates the signal at a time you give and does not move the internal time.
  *
- * @tparam T Scalar type.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kRamp = design::ramp({.target = -2.0, .rate = 4.0, .hold_at_end_s = 0.5}, kTs); // -2 after 0.5 s
+ * static constinit Ramp excitation{kRamp.as<float>()}; // Ramp<float>
+ * // each tick, until excitation.done(): u = excitation.step();
+ * @endcode
+ *
+ * @tparam T Scalar type (float for embedded deployment)
  */
 template<typename T = float>
 class Ramp {
 public:
+    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Ramp() = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -124,10 +140,7 @@ public:
     constexpr Ramp(const design::RampResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : Ramp(result.template as<T>()) {}
 
-    /**
-     * @brief Construct from a ramp design payload.
-     * @param design Validated design payload.
-     */
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr Ramp(const design::RampResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), ramp_s_(design.success ? (damp::abs(design.config.target) / design.config.rate) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -136,9 +149,9 @@ public:
     }
 
     /**
-     * @brief Evaluate ramp at absolute time.
-     * @param t Time in seconds.
-     * @return Slew-limited value, saturated at target after ramp duration.
+     * @brief Returns the ramp's value at the time @p t, and does not move the internal time.
+     * @param t Time [s]; a negative one reads as 0
+     * @return The ramp's value, the target from ramp_duration() on
      */
     [[nodiscard]] constexpr T step(T t) const {
         if (!valid_) {
@@ -155,10 +168,7 @@ public:
         return slope * tc;
     }
 
-    /**
-     * @brief Evaluate ramp at internal time and advance by `Ts`.
-     * @return Excitation value at current internal time.
-     */
+    /** @brief Returns the ramp's value at the internal time, and advances that time by Ts. */
     [[nodiscard]] constexpr T step() {
         const T out = step(elapsed());
         if (Ts_ > T{0} && !done()) {
@@ -167,11 +177,7 @@ public:
         return out;
     }
 
-    /**
-     * @brief Query whether ramp and hold interval are complete at absolute time.
-     * @param t Time in seconds.
-     * @return true if invalid or `t >= ramp_duration() + hold_at_end_s`.
-     */
+    /** @brief True when the ramp and its hold are over at the time @p t [s], t ≥ ramp_duration() + hold_at_end_s, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
@@ -179,25 +185,17 @@ public:
         return t >= (ramp_duration() + config_.hold_at_end_s);
     }
 
-    /**
-     * @brief Query completion at internal time.
-     * @return true if internal sequence is complete.
-     */
+    /** @brief True when the ramp and its hold are over at the internal time, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return done(elapsed());
     }
 
-    /**
-     * @brief Reset internal time to zero.
-     */
+    /** @brief Restarts the ramp from time 0. */
     constexpr void reset() {
         k_ = 0;
     }
 
-    /**
-     * @brief Return the ramp-only duration.
-     * @return `abs(target)/rate` for valid configuration, formed at construction.
-     */
+    /** @brief The time the command takes to reach the target [s], |target| / rate; 0 for a failed design. */
     [[nodiscard]] constexpr T ramp_duration() const { return ramp_s_; }
 
 private:

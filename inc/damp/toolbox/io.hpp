@@ -7,17 +7,17 @@
 
 /**
  * @file toolbox/io.hpp
- * @brief Tier-2 I/O appliances — batteries-included field-I/O channels.
+ * @brief Reads analog inputs, operator sticks and push-buttons, and mixes stick commands into drive outputs, in `damp::io`.
  *
- * Where toolbox/conditioning.hpp, toolbox/logic.hpp, and toolbox/scaling.hpp
- * provide the primitives (range monitor, debounce, edge detect, affine cal),
- * this header composes them into the constructs you actually wire up: a
- * calibrated+validated analog input, a debounced push-button with edges and
- * hold. Live in `damp::io` to mark them as the higher-level composites. A
- * maintained switch is a plain @ref damp::Debounce (plus @ref damp::RisingEdge /
- * @ref damp::FallingEdge if the change matters).
+ * toolbox/conditioning.hpp, toolbox/logic.hpp and toolbox/scaling.hpp provide the
+ * single steps (range monitor, debounce, edge detect, affine calibration). This
+ * header combines them into the channels a machine wires up: a calibrated and
+ * validated analog input, a redundant pair, an operator axis, a debounced push-button
+ * with edges and hold, and the mixers from stick commands to track and wheel
+ * commands. A maintained switch is a plain @ref damp::Debounce, with
+ * @ref damp::RisingEdge or @ref damp::FallingEdge if the change matters.
  *
- * @see toolbox/conditioning.hpp, toolbox/logic.hpp, toolbox/scaling.hpp (tier 1).
+ * @see toolbox/conditioning.hpp, toolbox/logic.hpp, toolbox/scaling.hpp.
  */
 
 #include "damp/toolbox/conditioning.hpp" // RangeMonitor, SignalStatus, is_valid/is_fault
@@ -27,13 +27,12 @@
 namespace damp::io {
 
 /**
- * @brief A single analog input: range/fault check on the raw reading, then
- *        affine calibration to engineering units.
+ * @brief Reads one analog sensor: checks the raw reading against its range and fault bands, then calibrates it to engineering units.
  *
- * The everyday "read one sensor" appliance. The raw value is classified first
- * (a wire fault is a property of the raw V/mA, not the scaled value), then
- * scaled. `step(raw)` returns the engineering value; `status()`/`faulted()`
- * report the channel health from the same tick.
+ * The raw value is classified first, because a wire fault is a property of the raw
+ * volts or mA, not of the scaled value, and then scaled. `step(raw)` returns the
+ * engineering value, and `status()` and `faulted()` report the channel health from
+ * the same tick.
  *
  * @code
  * io::AnalogInput<float> level{
@@ -46,21 +45,27 @@ namespace damp::io {
 template<typename T = float>
 class AnalogInput {
 public:
+    /** @brief Constructs an input with the identity calibration and an unbounded range. */
     constexpr AnalogInput() = default;
+    /** @brief Constructs an input from its calibration and its range monitor. */
     constexpr AnalogInput(const AffineCal<T>& cal, const RangeMonitor<T>& monitor)
         : cal_(cal), monitor_(monitor) {}
 
-    /** @brief One tick: validate the raw reading, scale it, and store both results. Returns the engineering value, value(). */
+    /** @brief Validates the raw reading, scales it, stores both results and returns the engineering value, value(). */
     constexpr T step(T raw) {
         status_ = monitor_(raw);
         value_ = cal_.apply(raw);
         return value_;
     }
 
-    [[nodiscard]] constexpr T            value() const { return value_; }
+    /** @brief Returns the engineering value of the last tick. */
+    [[nodiscard]] constexpr T value() const { return value_; }
+    /** @brief Returns the range status of the last raw reading. */
     [[nodiscard]] constexpr SignalStatus status() const { return status_; }
-    [[nodiscard]] constexpr bool         valid() const { return is_valid(status_); }
-    [[nodiscard]] constexpr bool         faulted() const { return is_fault(status_); }
+    /** @brief Returns true if the last raw reading was within the valid span. */
+    [[nodiscard]] constexpr bool valid() const { return is_valid(status_); }
+    /** @brief Returns true if the last raw reading was a wire fault. */
+    [[nodiscard]] constexpr bool faulted() const { return is_fault(status_); }
 
 private:
     AffineCal<T>    cal_{};
@@ -70,12 +75,12 @@ private:
 };
 
 /**
- * @brief Dual-channel analog input with same-slope or opposite-slope cross-check.
+ * @brief Reads two redundant analog sensors and cross-checks them, with the same slope or an opposite slope.
  *
- * Each channel is an AnalogInput (range/fault on raw, then affine to engineering
- * units). Each tick both channels step; @ref cross_check_analog votes them with
- * @ref AnalogCrossMode. Hydraulic and safety I/O use this for redundant pressure /
- * position / joystick sensors.
+ * Each channel is an AnalogInput (range and fault check on the raw reading, then
+ * calibration to engineering units). Each tick steps both channels, and
+ * @ref cross_check_analog compares them according to @ref AnalogCrossMode. Use it for
+ * redundant pressure, position or joystick sensors.
  *
  * @code
  * io::RedundantAnalogPair<float> rail{
@@ -90,8 +95,17 @@ private:
 template<typename T = float>
 class RedundantAnalogPair {
 public:
+    /** @brief Constructs a pair of default inputs with the same-slope mode and a tolerance of 0. */
     constexpr RedundantAnalogPair() = default;
 
+    /**
+     * @brief Constructs a pair from its two channels and the cross-check.
+     * @param channel_a Channel A.
+     * @param channel_b Channel B.
+     * @param mode      Same slope or opposite slope.
+     * @param tol       Allowed absolute mismatch, in engineering units.
+     * @param span      Expected a + b for the opposite-slope mode (ignored for the same slope).
+     */
     constexpr RedundantAnalogPair(
         AnalogInput<T>  channel_a,
         AnalogInput<T>  channel_b,
@@ -101,7 +115,7 @@ public:
     )
         : a_(channel_a), b_(channel_b), mode_(mode), tol_(tol), span_(span) {}
 
-    /** @brief One tick of both raw readings; returns the cross-check result, last(). */
+    /** @brief Steps both channels with their raw readings and returns the cross-check result, last(). */
     constexpr AnalogCrossResult<T> step(T raw_a, T raw_b) {
         static_cast<void>(a_.step(raw_a));
         static_cast<void>(b_.step(raw_b));
@@ -109,9 +123,12 @@ public:
         return last_;
     }
 
+    /** @brief Returns the cross-check result of the last tick. */
     [[nodiscard]] constexpr const AnalogCrossResult<T>& last() const { return last_; }
-    [[nodiscard]] constexpr const AnalogInput<T>&       channel_a() const { return a_; }
-    [[nodiscard]] constexpr const AnalogInput<T>&       channel_b() const { return b_; }
+    /** @brief Returns channel A. */
+    [[nodiscard]] constexpr const AnalogInput<T>& channel_a() const { return a_; }
+    /** @brief Returns channel B. */
+    [[nodiscard]] constexpr const AnalogInput<T>& channel_b() const { return b_; }
 
 private:
     AnalogInput<T>       a_{};
@@ -123,17 +140,15 @@ private:
 };
 
 /**
- * @brief Operator-axis conditioning chain (joystick / RC stick → command).
+ * @brief Shapes a joystick or RC stick reading into a command.
  *
- * The teleop counterpart to AnalogInput: instead of validating a sensor, it
- * *shapes an operator input*. Each `step(raw)` runs the standard chain —
- * affine cal to normalized `[-1, 1]` → center scaled dead zone → exponential
- * response curve → output scale (with optional inversion):
- *
- *   1. `cal.apply(raw)`        raw counts/volts → ~`[-1, 1]` (clamped before shaping)
- *   2. `scaled_deadband(·, dz)` ignore slop around center, full range preserved
- *   3. `expo(·, k)`            soften near center for fine control
- *   4. `· × scale` (± invert)  to the actuator command range
+ * Where AnalogInput validates a sensor, this shapes an operator input. Each `step(raw)`
+ * runs four stages. The calibration `cal.apply(raw)` takes the raw counts or volts to
+ * about `[-1, 1]`, and the result is clamped to that range before shaping.
+ * `scaled_deadband(·, dz)` ignores slop around center and keeps the full range.
+ * `expo(·, k)` softens the response near center for fine control. The result is
+ * multiplied by the scale, with its sign reversed if inverted, to the actuator command
+ * range.
  *
  * @code
  * io::AxisInput<float> steer{
@@ -147,11 +162,20 @@ private:
 template<typename T = float>
 class AxisInput {
 public:
+    /** @brief Constructs an axis with the identity calibration, no dead zone, a linear response and a scale of 1. */
     constexpr AxisInput() = default;
+    /**
+     * @brief Constructs an axis from its calibration and shaping.
+     * @param cal      Calibration from the raw reading to about `[-1, 1]`.
+     * @param deadzone Center dead zone as a fraction, 0 up to but not including 1 (see @ref scaled_deadband).
+     * @param expo_k   Expo factor in `[0, 1]` (see @ref expo).
+     * @param scale    Output scale.
+     * @param invert   True to reverse the sign of the output.
+     */
     constexpr AxisInput(const AffineCal<T>& cal, T deadzone = T{0}, T expo_k = T{0}, T scale = T{1}, bool invert = false)
         : cal_(cal), deadzone_(deadzone), expo_(expo_k), scale_(scale), invert_(invert) {}
 
-    /** @brief One tick: the raw input through the chain. Returns the command, value(). */
+    /** @brief Runs the raw reading through the chain and returns the command, value(). */
     constexpr T step(T raw) {
         T x = damp::clamp(cal_.apply(raw), T{-1}, T{1}); // normalize, guard cal overshoot
         x = scaled_deadband(x, deadzone_);
@@ -163,15 +187,24 @@ public:
         return value_;
     }
 
+    /** @brief Returns the command of the last tick. */
     [[nodiscard]] constexpr T value() const { return value_; }
 
-    constexpr void               set_deadzone(T dz) { deadzone_ = dz; }
-    constexpr void               set_expo(T k) { expo_ = k; }
-    constexpr void               set_scale(T s) { scale_ = s; }
-    constexpr void               set_invert(bool inv) { invert_ = inv; }
-    [[nodiscard]] constexpr T    deadzone() const { return deadzone_; }
-    [[nodiscard]] constexpr T    expo_k() const { return expo_; } ///< stored expo factor
-    [[nodiscard]] constexpr T    scale() const { return scale_; }
+    /** @brief Sets the center dead zone, a fraction from 0 up to but not including 1. */
+    constexpr void set_deadzone(T dz) { deadzone_ = dz; }
+    /** @brief Sets the expo factor, in `[0, 1]`. */
+    constexpr void set_expo(T k) { expo_ = k; }
+    /** @brief Sets the output scale. */
+    constexpr void set_scale(T s) { scale_ = s; }
+    /** @brief Sets whether the output sign is reversed. */
+    constexpr void set_invert(bool inv) { invert_ = inv; }
+    /** @brief Returns the center dead zone. */
+    [[nodiscard]] constexpr T deadzone() const { return deadzone_; }
+    /** @brief Returns the expo factor. */
+    [[nodiscard]] constexpr T expo_k() const { return expo_; }
+    /** @brief Returns the output scale. */
+    [[nodiscard]] constexpr T scale() const { return scale_; }
+    /** @brief Returns true if the output sign is reversed. */
     [[nodiscard]] constexpr bool invert() const { return invert_; }
 
 private:
@@ -184,7 +217,7 @@ private:
 };
 
 /**
- * @brief Debounced momentary push-button with edge and long-press detection.
+ * @brief Debounces a momentary push-button and reports its press and release edges and a long press.
  *
  * `down()` is the debounced level; `pressed()`/`released()` are one-tick edges;
  * `held()` is true once the button has been down continuously past the hold
@@ -195,11 +228,13 @@ private:
 template<typename T = float>
 class Button {
 public:
+    /** @brief Constructs a button with no debounce time and no hold time. */
     constexpr Button() = default;
+    /** @brief Constructs a button with the given debounce time and hold time, in the units of the step's dt. */
     constexpr explicit Button(T debounce_time, T hold_time = T{0})
         : db_(debounce_time), hold_(hold_time) {}
 
-    /** @brief One tick with the raw electrical state and the elapsed time. */
+    /** @brief Updates the button with the raw electrical state and the elapsed time @p dt. */
     constexpr void step(bool raw, T dt) {
         const bool s = db_(raw, dt);
         pressed_ = s && !prev_;
@@ -208,11 +243,16 @@ public:
         held_ = hold_(s, dt);
     }
 
-    [[nodiscard]] constexpr bool down() const { return prev_; }         ///< debounced level
-    [[nodiscard]] constexpr bool pressed() const { return pressed_; }   ///< rising edge (one tick)
-    [[nodiscard]] constexpr bool released() const { return released_; } ///< falling edge (one tick)
-    [[nodiscard]] constexpr bool held() const { return held_; }         ///< down past the hold time
+    /** @brief Returns the debounced level. */
+    [[nodiscard]] constexpr bool down() const { return prev_; }
+    /** @brief Returns true for one tick on a press. */
+    [[nodiscard]] constexpr bool pressed() const { return pressed_; }
+    /** @brief Returns true for one tick on a release. */
+    [[nodiscard]] constexpr bool released() const { return released_; }
+    /** @brief Returns true while the button has been down past the hold time. */
+    [[nodiscard]] constexpr bool held() const { return held_; }
 
+    /** @brief Clears the debounce, the hold timer and every output. */
     constexpr void reset() {
         db_.reset();
         hold_.reset();
@@ -229,28 +269,27 @@ private:
 };
 
 /**
- * @brief Left/right actuator pair (differential/arcade drive output).
+ * @brief Holds the left and right commands of a two-track drive.
  */
 template<typename T = float>
 struct DrivePair {
-    T left{};
-    T right{};
+    T left{};  ///< Left track command.
+    T right{}; ///< Right track command.
 };
 
 /**
- * @brief Differential (tank) drive mixer: throttle + turn → left/right.
+ * @brief Mixes a throttle and a turn command into left and right track commands, as a differential (tank) drive does.
  *
- * The tank-drive kinematics
+ * The mixing is
  * @f[ \text{left} = v + \omega,\qquad \text{right} = v - \omega @f]
  * with anti-clip normalization: if either wheel command would exceed
  * @f$[-1, 1]@f$, both are scaled down by the overshoot so the turn/throttle
- * *ratio* is preserved instead of hard-clamping one wheel (which distorts the
- * commanded curvature). Inputs are assumed already in @f$[-1, 1]@f$ (e.g. from
- * @ref AxisInput). Dual-path hydrostatic drives are the headline user of the
- * ratio-preserving clip. This is also the ISO-S (speed-summed) travel stick and
- * the single-stick arcade mixer (steer axis → @p turn, throttle axis → @p throttle):
+ * *ratio* is preserved instead of clamping one wheel, which would distort the
+ * commanded curvature. Inputs are expected in @f$[-1, 1]@f$ (for example from
+ * @ref AxisInput). It is also the ISO-S (speed-summed) travel stick and the
+ * single-stick arcade mixer (steer axis → @p turn, throttle axis → @p throttle):
  * the turn is a fixed track difference, so a turn at zero throttle spins in place.
- * Contrast @ref iso_c_drive.
+ * @ref iso_c_drive makes the turn scale with the throttle instead.
  *
  * @param throttle forward/back command in [-1, 1]
  * @param turn     turn-rate command in [-1, 1] (positive → turn one way)
@@ -272,12 +311,10 @@ template<typename T>
 }
 
 /**
- * @brief H-pattern (dual-lever / tank) drive: one lever per track, no mixing.
+ * @brief Passes each lever of a two-lever (H-pattern) drive to its own track, with no mixing.
  *
- * The classic dozer/skid-steer lever control — each stick drives its own track
- * directly (both forward → straight, split → spin-in-place). No cross-mixing,
- * so nothing can exceed range from combination; each lever is only clamped to
- * @f$[-1, 1]@f$ to guard input overshoot.
+ * Each stick drives its own track directly: both forward goes straight, a split spins
+ * in place, as on a dozer or skid-steer. Each lever is clamped to @f$[-1, 1]@f$.
  *
  * @param left_lever  left-track command in [-1, 1]
  * @param right_lever right-track command in [-1, 1]
@@ -288,15 +325,15 @@ template<typename T>
 }
 
 /**
- * @brief ISO-C (single-stick, coordinated / curvature) drive.
+ * @brief Mixes a throttle and a curvature command into left and right track commands, as the ISO-C single-stick travel control does.
  *
- * The coordinated ISO travel stick: the steer axis commands a *curvature*, not
- * a fixed track difference — the turn effect scales with throttle
+ * The steer axis commands a curvature, not a fixed track difference, so the turn
+ * scales with the throttle:
  * @f[ \text{left} = v\,(1+\omega),\qquad \text{right} = v\,(1-\omega), @f]
  * so @f$\omega@f$ sets the turn radius (full steer pivots about the inner
- * track) and there is no spin-in-place at zero throttle. Ratio-preserving
- * anti-clip as in @ref differential_drive. Smoother for travel/road use where
- * ISO-S's zero-speed spin is undesirable.
+ * track) and there is no spin in place at zero throttle. The anti-clip
+ * normalization is that of @ref differential_drive. Use it for travel and road driving,
+ * where the zero-speed spin of ISO-S is undesirable.
  *
  * @param throttle forward/back command in [-1, 1]
  * @param turn     curvature command in [-1, 1]
@@ -314,23 +351,23 @@ template<typename T>
 }
 
 /**
- * @brief Curve-driven steering map — arbitrary `(throttle, turn)` geometry.
+ * @brief Mixes a throttle and a turn command into track commands through a steering curve you supply.
  *
- * Where @ref differential_drive / @ref iso_c_drive fix the surface in closed form, this
- * reads the inner-track command from a caller-supplied 2-D curve over
+ * Where @ref differential_drive and @ref iso_c_drive fix the surface in closed form,
+ * this reads the inner-track command from a 2-D curve over
  * @f$(|throttle|, |turn|)@f$: the outer track runs at the commanded throttle,
  * the inner track takes the curve value, the sign of `turn` picks which side is
  * inner, and the sign of `throttle` sets travel direction (car-like in reverse,
- * as in @ref iso_c_drive). This expresses geometries neither closed form can —
- * e.g. pivot about the inner track at low speed yet hold a fixed inner-track
+ * as in @ref iso_c_drive). It expresses geometries neither closed form can, for
+ * example pivoting about the inner track at low speed and holding a fixed inner-track
  * ratio at high speed (a 3×3 `Lut2D` calibration).
  *
- * @p inner_curve is *any* callable @f$(|throttle|, |turn|) \to@f$ inner-track
- * command, so the interpolation is the caller's choice — a bilinear @ref Lut2D,
- * a spline/expo-shaped surface, or a closed-form lambda. Outputs are clamped to
+ * @p inner_curve is any callable @f$(|throttle|, |turn|) \to@f$ inner-track
+ * command, so the interpolation is your choice: a bilinear @ref Lut2D, a spline or
+ * a closed-form lambda. Outputs are clamped to
  * @f$[-1, 1]@f$ to guard a mis-authored table.
  *
- * @param inner_curve inner-track response surface, indexed by (|throttle|, |turn|)
+ * @param inner_curve inner-track response surface, indexed by the magnitudes of throttle and turn
  * @param throttle    forward/back command in [-1, 1]
  * @param turn        steer command in [-1, 1]
  *
@@ -350,20 +387,20 @@ template<typename Surface, typename T>
 }
 
 /**
- * @brief Four-wheel actuator set (mecanum/holonomic drive output), X-config.
+ * @brief Holds the four wheel commands of a mecanum or omni drive in the X configuration.
  */
 template<typename T = float>
 struct HolonomicOutput {
-    T front_left{};
-    T front_right{};
-    T rear_left{};
-    T rear_right{};
+    T front_left{};  ///< Front-left wheel command.
+    T front_right{}; ///< Front-right wheel command.
+    T rear_left{};   ///< Rear-left wheel command.
+    T rear_right{};  ///< Rear-right wheel command.
 };
 
 /**
- * @brief Four-wheel holonomic drive mixer (mecanum / omni).
+ * @brief Mixes a body-frame velocity command into the four wheel commands of a mecanum or omni drive.
  *
- * Maps a body-frame velocity command to the four wheel speeds:
+ * The mixing is:
  * @f[
  *   \begin{aligned}
  *   \text{FL} &= y + x + \omega, & \text{FR} &= y - x - \omega, \\
@@ -372,12 +409,12 @@ struct HolonomicOutput {
  * @f]
  * where @f$y@f$ is forward, @f$x@f$ is strafe-right, and @f$\omega@f$ is yaw. The
  * @f$\pm x@f$ handedness follows the diagonal (X) roller pattern (`FL, RR` one lay;
- * `FR, RL` the other) — the only pattern that strafes; a left/right split would
+ * `FR, RL` the other), the only pattern that strafes; a left/right split would
  * spin instead. Mecanum-H and omni-X reduce to this same law.
  *
  * Anti-clip normalization scales all four wheels by the common overshoot so the
  * translation/rotation blend is preserved when a combined command saturates. Pure
- * forward/strafe/yaw inputs recover the canonical holonomic wheel patterns.
+ * forward, strafe or yaw inputs give the canonical holonomic wheel patterns.
  *
  * @param x        strafe-right command in [-1, 1]
  * @param y        forward command in [-1, 1]

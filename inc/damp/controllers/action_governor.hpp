@@ -7,12 +7,11 @@
 
 /**
  * @file action_governor.hpp
- * @brief Command projection and action governors
+ * @brief Projects a controller's command onto its limits, before the actuator
  *
- * A minimally-invasive layer between any controller and the actuator: given a
- * desired command @f$u_{\mathrm{des}}@f$, return the nearest admissible
- * @f$u@f$ that satisfies the stated constraints. The filter is the identity
- * when @f$u_{\mathrm{des}}@f$ already satisfies the constraints.
+ * A layer between any controller and the actuator: given a desired command
+ * @f$u_{\mathrm{des}}@f$, it returns the nearest @f$u@f$ that satisfies the stated
+ * constraints. A command that already satisfies them passes unchanged.
  *
  * Two projection modes:
  * - Box @f$\text{lower} \le u \le \text{upper}@f$ (a Bounds) — closed-form per-channel clamp
@@ -62,14 +61,13 @@ namespace damp {
 // =============================================================================
 
 /**
- * @brief Euclidean projection of @p u onto a Bounds box
+ * @brief Clamps each channel of a command into its interval of a `Bounds` box.
  *
- * Per-channel clamp: @f$u_i \leftarrow \mathrm{clamp}(u_i, \text{lower}_i, \text{upper}_i)@f$.
- * Identity when @p u already lies in the box.
+ * This is the nearest point of the box to @p u. A command inside the box is returned unchanged.
  *
  * @param u      Desired command (NU)
  * @param bounds Box [lower, upper] (NU)
- * @return Projected command
+ * @return The command inside the box
  */
 template<size_t NU, typename T = double>
     requires damp::is_floating_point_v<T>
@@ -82,18 +80,19 @@ template<size_t NU, typename T = double>
 // =============================================================================
 
 /**
- * @brief Result of an affine command projection
+ * @brief Holds a projected command, whether it was changed, and how the projection ended.
  *
  * @tparam NU Number of inputs
  * @tparam T  Scalar type
  */
 template<size_t NU, typename T = double>
 struct [[nodiscard]] CommandProjectionResult {
-    ColVec<NU, T>    u{};                                     ///< Projected command; on failure, @c u_des from project_affine and the last safe command from ActionGovernor::filter
-    bool             success{false};                          ///< true if the QP found a feasible minimizer
-    bool             modified{false};                         ///< true if @c u differs from the desired command
-    design::QPStatus status{design::QPStatus::MaxIterations}; ///< Underlying QP status
+    ColVec<NU, T>    u{};                                     ///< The projected command. On a failure, the desired command as it was (design::project_affine) or the last safe one (ActionGovernor::filter)
+    bool             success{false};                          ///< True when status is Success: u meets every inequality
+    bool             modified{false};                         ///< True when u differs from the desired command, by more than the scalar type's default tolerance
+    design::QPStatus status{design::QPStatus::MaxIterations}; ///< How the projection's QP ended (design::QPStatus)
 
+    /** @brief The same result in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr CommandProjectionResult<NU, U> as() const {
         return detail::convert<T, U>(*this);
@@ -103,30 +102,50 @@ struct [[nodiscard]] CommandProjectionResult {
 namespace design {
 
 /**
- * @brief Project @p u_des onto the polyhedron A u ≤ b (Euclidean)
+ * @brief Finds the command nearest a desired one that meets a set of linear inequalities.
  *
- * Solves
+ * Finds the command nearest a desired one that meets a set of linear inequalities, for example limits
+ * that couple several actuators or the row of a control barrier function.
+ *
+ * It solves
  * @f[
- *   \min_u \tfrac12 \|u - u_{\mathrm{des}}\|^2
- *   \quad\text{s.t.}\quad A u \le b
+ *   \min_u\; \tfrac12 \|u - u_{\mathrm{des}}\|^2
+ *   \quad\text{s.t.}\quad A u \le b.
  * @f]
- * by the active set of @ref solve_qp with @f$H = I@f$, @f$f = -u_{\mathrm{des}}@f$, on the
- * known factor of I (detail::IdentityFactor): no factorization and no triangular solve per
- * call, and no multiplier per row formed. Identity when @p u_des already satisfies the
- * inequalities. Rows of @p b at the unbounded sentinel are ignored (see unbounded_bound).
+ * A command that already meets the inequalities is returned as it is. A row whose bound is at or above
+ * `design::unbounded_bound()`/4 is skipped. It is meant for a few inputs, 1 to 4.
  *
- * On failure (infeasible / non-convergence), @c u is left as @p u_des and
- * @c success is false. ActionGovernor's filter() and operator() are fail-closed:
- * they return the last successful projection (zero until the first success).
+ * When the projection fails, `success` is false and `u` is `u_des` as you gave it, which may violate
+ * the inequalities. Do not send it to the actuator. `ActionGovernor` runs this projection on each tick
+ * and returns the last safe command instead.
  *
- * @note Compare with a one-step action governor / command filter.
- * @see solve_qp, Ames et al. (ECC 2019), Gurriet et al.
+ * @code
+ * constexpr Matrix A{{1.0, 1.0}}; // u₀ + u₁ ≤ 1
+ * constexpr ColVec b{1.0};
+ * constexpr auto kSafe = design::project_affine(ColVec{2.0, 2.0}, A, b);
+ * static_assert(kSafe.success && kSafe.modified); // kSafe.u = [0.5, 0.5]
+ * @endcode
  *
- * @param u_des  Desired command (NU)
- * @param A      Inequality matrix (NI × NU), rows aᵢᵀ u ≤ bᵢ
- * @param b      Inequality bounds (NI)
- * @param max_iterations  Active-set budget (default 10·(NU+NI))
- * @return CommandProjectionResult with projected @c u and status
+ * @param u_des  Desired command (NU).
+ * @param A      Constraint matrix (NI × NU), one constraint aᵢᵀu ≤ bᵢ per row.
+ * @param b      Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
+ * @param max_iterations  Largest number of changes to the active set (default 10·(NU + NI)).
+ * @return Projection (@ref CommandProjectionResult) holding the command, whether it was changed, and
+ *         the `QPStatus`.
+ *
+ * @par Errors
+ * - `QPStatus::Infeasible`: no command meets every inequality.
+ * - `QPStatus::MaxIterations`: the budget ran out.
+ * - `QPStatus::Degenerate`: the active constraints are too close to dependent for the scalar type.
+ * - `QPStatus::NonFinite`: an entry of `u_des`, `A` or `b` is NaN or ±Inf.
+ *
+ * @par Algorithm
+ * The active set of `design::solve_qp` with @f$ H = I @f$ and @f$ f = -u_{\mathrm{des}} @f$. The
+ * factor of the identity is known, so a call has no factorization and no triangular solve.
+ *
+ * @see ActionGovernor, design::cbf_relative_degree_1(), design::solve_qp()
+ * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
+ *      https://doi.org/10.23919/ECC.2019.8796030
  */
 template<size_t NU, size_t NI, typename T = double>
     requires damp::is_floating_point_v<T>
@@ -165,38 +184,56 @@ template<size_t NU, size_t NI, typename T = double>
 }
 
 /**
- * @brief One affine row from a relative-degree-1 CBF condition
+ * @brief Holds one linear inequality A u ≤ b on the command, from a control barrier function.
  *
- * For @f$\dot x = f(x) + g(x) u@f$ and barrier @f$h(x)@f$ (safe set
- * @f$\{h \ge 0\}@f$) of relative degree one, the CBF inequality
+ * @tparam NU Number of inputs
+ * @tparam T  Scalar type
+ * @see design::cbf_relative_degree_1()
+ */
+template<size_t NU, typename T = double>
+struct CBFConstraint {
+    Matrix<1, NU, T> A{}; ///< The row of the inequality, −L_g h (1 × NU)
+    ColVec<1, T>     b{}; ///< Its bound, L_f h + α·h
+};
+
+/**
+ * @brief Builds the inequality on the command that keeps a system in its safe set.
+ *
+ * Builds the inequality on the command that keeps a system in its safe set, from a control barrier
+ * function of relative degree one. For the system @f$ \dot x = f(x) + g(x) u @f$, the barrier
+ * @f$ h(x) @f$ is a function you choose that is positive or zero exactly where the state is safe.
+ * Relative degree one means that the command moves @f$ \dot h @f$ directly: @f$ L_g h @f$ is not zero.
+ *
+ * Evaluate h and its two Lie derivatives at the state on each tick, and give the row to an
+ * `ActionGovernor` or to `design::project_affine`. Far inside the safe set the inequality leaves the
+ * command free. Near its edge it limits how fast h may fall.
+ *
+ * @code
+ * // ẋ = u, kept at x ≤ 1: h = 1 − x, so L_f h = 0 and L_g h = −1
+ * const auto row = design::cbf_relative_degree_1(ColVec{-1.0}, 0.0, 1.0 - x, 2.0); // u ≤ 2·(1 − x)
+ * const auto safe = governor.filter(ColVec{u_des}, row.A, row.b);                  // an ActionGovernor<1, 1, double>
+ * @endcode
+ *
+ * @param Lg_h   Derivative of h along the input, L_g h (NU): entry i is the gradient of h times column i of g(x).
+ * @param Lf_h   Derivative of h along the drift, L_f h: the gradient of h times f(x) [units of h per second].
+ * @param h      Value of the barrier h(x), ≥ 0 where the state is safe.
+ * @param alpha  Rate α at which h may fall towards 0, relative to h [1/s], > 0 (default 1, not checked).
+ * @return The row (@ref CBFConstraint) as `A` (1 × NU) and `b`, the arguments of
+ *         `design::project_affine`.
+ *
+ * @par Algorithm
+ * The barrier condition
  * @f[
  *   \dot h(x,u) = L_f h(x) + L_g h(x)\, u \;\ge\; -\alpha\, h(x)
  * @f]
- * rearranges to the affine constraint
+ * keeps h from crossing 0, and is linear in u:
  * @f[
  *   \bigl(-L_g h\bigr)\, u \;\le\; L_f h + \alpha\, h.
  * @f]
  *
- * @see Ames et al., "Control Barrier Functions: Theory and Applications,"
- *      ECC 2019, https://doi.org/10.23919/ECC.2019.8796030
- *
- * @tparam NU Number of inputs
- * @tparam T  Scalar type
- */
-template<size_t NU, typename T = double>
-struct CBFConstraint {
-    Matrix<1, NU, T> A{}; ///< Single row: (−L_g h) u ≤ b
-    ColVec<1, T>     b{}; ///< L_f h + α h
-};
-
-/**
- * @brief Build a relative-degree-1 CBF inequality row
- *
- * @param Lg_h   Control Lie derivative L_g h (NU); (L_g h)ᵢ = ∇hᵀ g_·i
- * @param Lf_h   Drift Lie derivative L_f h = ∇hᵀ f
- * @param h      Barrier value h(x) (safe when ≥ 0)
- * @param alpha  Class-𝒦 gain α > 0 (default 1)
- * @return CBFConstraint with @c A and @c b ready for @ref project_affine
+ * @see ActionGovernor, design::project_affine()
+ * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
+ *      https://doi.org/10.23919/ECC.2019.8796030
  */
 template<size_t NU, typename T = double>
     requires damp::is_floating_point_v<T>
@@ -217,43 +254,67 @@ template<size_t NU, typename T = double>
 } // namespace design
 
 /**
- * @brief Runtime action governor — QP projection of u_des onto A u ≤ b
+ * @brief Projects a controller's command onto linear limits, and holds the last safe command when it
+ *        cannot.
  *
- * Stores a fixed (or tick-updated) inequality set, its limits(), and projects each call via
- * @ref design::project_affine. limits() and set_limits(lim) read and move the polyhedron, as every
- * runtime's limits are read and moved; set_limits(b) moves only b (a state-dependent b(x), fixed
- * normals). Default scalar type is @c float for embedded deployment; for design-time checks
- * prefer @c double via @ref design::project_affine.
+ * It goes between any controller and the actuator. Each tick, `governor(u_des)` returns the command
+ * nearest `u_des` that meets every row of @f$ A u \le b @f$. A command that already meets them passes
+ * unchanged. Use it for limits that couple several inputs, or for the row of a control barrier
+ * function (`design::cbf_relative_degree_1`). For a separate interval per input, a law's own
+ * `ActuatorLimits` are enough.
  *
- * @tparam NU Number of inputs (keep small: 1–4)
- * @tparam NI Number of inequality rows
- * @tparam T  Scalar type (default float)
+ * @code
+ * // u₀ + u₁ ≤ 1 around a law with two inputs
+ * static constinit ActionGovernor<2, 1> governor{Matrix{{1.0F, 1.0F}}, ColVec{1.0F}};
  *
- * @see design::project_affine, design::cbf_relative_degree_1
- * @see Ames et al., ECC 2019; Gurriet et al., action governors
+ * const auto u = governor(law.step(x)); // each tick
+ * law.back_calculate(u);                // the law's memory follows the command sent
+ * @endcode
+ *
+ * When the projection fails, for example because no command meets the rows or a number is not finite,
+ * the command is that of the last projection that succeeded, zero until the first. The desired command
+ * is never passed on as it was. `governor(u_des)` returns the command alone. Call `filter` instead to
+ * see whether the projection succeeded.
+ *
+ * The rows may change on every tick: move them with `set_limits`, or give them to one call of `filter`.
+ *
+ * @tparam NU Number of inputs, 1 to 4 for a fast tick
+ * @tparam NI Number of rows
+ * @tparam T  Scalar type (default `float`)
+ *
+ * @see design::project_affine(), design::cbf_relative_degree_1()
+ * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
+ *      https://doi.org/10.23919/ECC.2019.8796030
  */
 template<size_t NU, size_t NI, typename T = float>
     requires damp::is_floating_point_v<T>
 class ActionGovernor {
 public:
-    /** @brief The polyhedron A u ≤ b the governor projects onto: its limits. */
+    /** @brief Holds the governor's limits, the rows of A u ≤ b. */
     struct Limits {
-        Matrix<NI, NU, T> A{}; ///< The rows' normals, aᵢᵀ u ≤ bᵢ
-        ColVec<NI, T>     b{}; ///< The rows' bounds; a row at design::unbounded_bound() is skipped
+        Matrix<NI, NU, T> A{}; ///< Constraint matrix, one constraint aᵢᵀu ≤ bᵢ per row
+        ColVec<NI, T>     b{}; ///< Bounds of the rows; a row at design::unbounded_bound() is skipped
     };
 
     constexpr ActionGovernor() = default;
 
-    /** @brief Onto the polyhedron @p A u ≤ @p b. */
+    /**
+     * @brief Projects onto the rows A u ≤ b.
+     *
+     * @param A Constraint matrix (NI × NU), one constraint aᵢᵀu ≤ bᵢ per row
+     * @param b Bounds of the rows (NI), finite, or `design::unbounded_bound()` for a row without one
+     */
     constexpr ActionGovernor(const Matrix<NI, NU, T>& A, const ColVec<NI, T>& b) : lim_{A, b} {}
 
-    /** @brief The polyhedron A u ≤ b in force. */
+    /** @brief Returns the rows A u ≤ b in force. */
     [[nodiscard]] constexpr const Limits& limits() const { return lim_; }
 
     /**
-     * @brief Move the polyhedron: A and b both
-     * @return false, nothing changed, for an entry of A or b that is not finite (a row is
-     *         unbounded at design::unbounded_bound(), never at +Inf)
+     * @brief Replaces the rows, A and b both.
+     *
+     * @param lim The new rows
+     * @return False, with nothing changed, when an entry of A or b is not finite. A row without a
+     *         bound takes `design::unbounded_bound()`, not +Inf.
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
         if (!finite(lim.A) || !finite(lim.b)) {
@@ -264,8 +325,10 @@ public:
     }
 
     /**
-     * @brief Move only the bounds b, the normals A kept (a state-dependent b(x))
-     * @return false, nothing changed, for an entry that is not finite
+     * @brief Replaces the bounds b and keeps A, for limits that move with the state.
+     *
+     * @param b The new bounds
+     * @return False, with nothing changed, when an entry is not finite.
      */
     [[nodiscard]] constexpr bool set_limits(const ColVec<NI, T>& b) {
         if (!finite(b)) {
@@ -276,22 +339,28 @@ public:
     }
 
     /**
-     * @brief Project @p u_des onto the stored polyhedron
-     * @return CommandProjectionResult; on failure @c success is false and @c u is the last safe
-     *         command (@ref last_safe, zero until the first success), never the unprojected @p u_des
+     * @brief Projects a command onto the rows in force, and returns it with how the projection ended.
      *
-     * Updates the fail-closed hold (@ref last_safe) when @c success is true.
+     * A projection that succeeds becomes the new `last_safe()`.
+     *
+     * @param u_des The controller's command
+     * @return The @ref CommandProjectionResult. On a failure `success` is false and `u` is
+     *         `last_safe()`, never @p u_des.
      */
     [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(const ColVec<NU, T>& u_des) {
         return hold(design::project_affine(u_des, lim_.A, lim_.b));
     }
 
     /**
-     * @brief Project @p u_des with a one-shot bound vector @p b
+     * @brief Projects a command onto the rows in force with the bounds @p b in place of theirs, for
+     *        this call alone.
      *
-     * Does not overwrite the stored b. Useful when @f$b = b(x)@f$ changes
-     * every tick (e.g. CBF) while @f$A@f$ is fixed or also moved by
-     * @ref set_limits. Fail-closed like filter(u_des).
+     * The stored bounds do not change. Otherwise as `filter(u_des)`, the last safe command on a failure
+     * included.
+     *
+     * @param u_des The controller's command
+     * @param b     The bounds of this call
+     * @return The @ref CommandProjectionResult, as for `filter(u_des)`.
      */
     [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(
         const ColVec<NU, T>& u_des,
@@ -301,7 +370,15 @@ public:
     }
 
     /**
-     * @brief Project with full (A,b) for this tick only; fail-closed like filter(u_des)
+     * @brief Projects a command onto the rows @p A u ≤ @p b given here, for this call alone.
+     *
+     * The stored rows do not change. Otherwise as `filter(u_des)`, the last safe command on a failure
+     * included.
+     *
+     * @param u_des The controller's command
+     * @param A     The constraint matrix of this call
+     * @param b     The bounds of this call
+     * @return The @ref CommandProjectionResult, as for `filter(u_des)`.
      */
     [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(
         const ColVec<NU, T>&     u_des,
@@ -312,10 +389,12 @@ public:
     }
 
     /**
-     * @brief Fail-closed projection: the command of @ref filter (last successful @c u, else zero if none yet)
+     * @brief Projects a command onto the rows in force, and returns the command to send.
      *
-     * Prefer @ref filter when the caller must observe QP failure. With one input the command is a
-     * number, as a law's is.
+     * On a failure it is the last safe command. Use `filter` to see whether the projection succeeded.
+     *
+     * @param u_des The controller's command
+     * @return The command to send: a number with one input, as a law's is, else a `ColVec<NU, T>`
      */
     [[nodiscard]] constexpr damp::conditional_t<NU == 1, T, ColVec<NU, T>> operator()(const ColVec<NU, T>& u_des) {
         if constexpr (NU == 1) {
@@ -325,22 +404,21 @@ public:
         }
     }
 
-    /** @brief The projection of a one-input law's command, a number: operator() of it. */
+    /** @brief Projects the command of a one-input law, given as a number. */
     [[nodiscard]] constexpr T operator()(T u_des)
         requires(NU == 1)
     {
         return (*this)(ColVec{u_des});
     }
 
-    /** @brief Last successful projection (zero until the first success). */
+    /** @brief Returns the command of the last projection that succeeded, zero until the first. */
     [[nodiscard]] constexpr const ColVec<NU, T>& last_safe() const { return last_safe_; }
 
     /**
-     * @brief Convert constraint storage; fail-closed hold restarts empty (design-time convert)
+     * @brief Returns a governor with the same rows in the scalar @p U, and no last safe command yet.
      *
-     * The bounds convert as Bounds::as converts an end (detail::bound_as): a disabled row (b at or
-     * past the unbounded sentinel), and a finite b past a narrower U's range, map to U's sentinel
-     * rather than overflowing it, and a NaN or ±Inf b stays one, for the solve to refuse.
+     * A row without a bound keeps none, and a finite bound past the range of a narrower @p U loses its
+     * own. A NaN or ±Inf bound stays one, so the projection refuses it.
      */
     template<typename U>
     [[nodiscard]] constexpr ActionGovernor<NU, NI, U> as() const {

@@ -102,42 +102,42 @@ public:
 
     // ---- no y_ref, no d: the regulator -----------------------------------------------------------
 
-    /** @brief The regulator at the last update: x* = 0, u* = 0 (about an operating point, at it). */
+    /** @brief Returns the regulator's command at the last update: x* = 0, u* = 0 (about an operating point, at it). */
     [[nodiscard]] constexpr Command control()
         requires(!kR && !kD)
     {
         return control_of<false>(ColVec<0, T>{}, ColVec<NXR, T>{}, ColVec<NU, T>{}, ColVec<NM, T>{});
     }
 
-    /** @brief The regulator about a planned trajectory (x*, u*), in x's and u's own units: absolute about an operating point. */
+    /** @brief Returns the regulator's command about a planned trajectory (x*, u*), in x's and u's own units: absolute about an operating point. */
     [[nodiscard]] constexpr Command control(const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(!kR && !kD)
     {
         return control_of<true>(ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{});
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(). */
+    /** @brief Runs one tick: predict(), update(@p m), then control(). */
     [[nodiscard]] constexpr Command step(const ColVec<NIn, T>& m)
         requires(!kR && !kD)
     {
         return step_of<false>(ColVec<0, T>{}, ColVec<NXR, T>{}, ColVec<NU, T>{}, ColVec<NM, T>{}, m);
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p x_ref, @p u_ref). */
+    /** @brief Runs one tick: predict(), update(@p m), then control(@p x_ref, @p u_ref). */
     [[nodiscard]] constexpr Command step(const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(!kR && !kD)
     {
         return step_of<true>(ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
 
-    /** @brief In place of step(m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
+    /** @brief Takes the place of step(m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NIn, T>& m)
         requires(!kR && !kD)
     {
         runtime().template tick_track<false>(u, ColVec<0, T>{}, ColVec<NXR, T>{}, ColVec<NU, T>{}, ColVec<NM, T>{}, m);
     }
 
-    /** @brief In place of step(x_ref, u_ref, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
+    /** @brief Takes the place of step(x_ref, u_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(!kR && !kD)
     {
@@ -167,7 +167,7 @@ public:
 
     // ---- y_ref, no d -----------------------------------------------------------------------------
 
-    /** @brief The law holding @p y_ref at the last update. */
+    /** @brief Returns the command that holds @p y_ref, at the last update. */
     template<typename R = Reference>
     [[nodiscard]] constexpr Command control(const R& y_ref)
         requires(kR && !kD && Shape::template reference_arg<R>)
@@ -175,7 +175,7 @@ public:
         return control_of<false>(y_ref, ColVec<NXR, T>{}, ColVec<NU, T>{}, ColVec<NM, T>{});
     }
 
-    /** @brief control(@p y_ref) about a planned trajectory (x*, u*), which adds to the target's steady state: a difference from it. */
+    /** @brief Returns the command of control(@p y_ref) about a planned trajectory (x*, u*), which adds to the target's steady state: a difference from it. */
     template<typename R = Reference>
     [[nodiscard]] constexpr Command control(const R& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(kR && !kD && Shape::template reference_arg<R>)
@@ -183,7 +183,7 @@ public:
         return control_of<true>(y_ref, x_ref, u_ref, ColVec<NM, T>{});
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p y_ref). The basic call. */
+    /** @brief Runs one tick: predict(), update(@p m), then control(@p y_ref). The basic call. */
     template<typename R = Reference>
     [[nodiscard]] constexpr Command step(const R& y_ref, const ColVec<NIn, T>& m)
         requires(kR && !kD && Shape::template reference_arg<R>)
@@ -191,7 +191,7 @@ public:
         return step_of<false>(y_ref, ColVec<NXR, T>{}, ColVec<NU, T>{}, ColVec<NM, T>{}, m);
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref). */
+    /** @brief Runs one tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref). */
     template<typename R = Reference>
     [[nodiscard]] constexpr Command step(const R& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(kR && !kD && Shape::template reference_arg<R>)
@@ -199,7 +199,7 @@ public:
         return step_of<true>(y_ref, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
 
-    /** @brief In place of step(y_ref, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
+    /** @brief Takes the place of step(y_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
     template<typename R = Reference>
     constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<NIn, T>& m)
         requires(kR && !kD && Shape::template reference_arg<R>)
@@ -207,7 +207,7 @@ public:
         runtime().template tick_track<false>(u, y_ref, ColVec<NXR, T>{}, ColVec<NU, T>{}, ColVec<NM, T>{}, m);
     }
 
-    /** @brief In place of step(y_ref, x_ref, u_ref, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
+    /** @brief Takes the place of step(y_ref, x_ref, u_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
     template<typename R = Reference>
     constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(kR && !kD && Shape::template reference_arg<R>)
@@ -217,42 +217,42 @@ public:
 
     // ---- no y_ref, d: the regulator under it -----------------------------------------------------
 
-    /** @brief The regulator under the measured disturbance @p d: about the steady state under d that holds every output at 0. */
+    /** @brief Returns the regulator's command under the measured disturbance @p d, about the steady state under d that holds every output at 0. */
     [[nodiscard]] constexpr Command control(const ColVec<NM, T>& d)
         requires(!kR && kD)
     {
         return control_of<false>(ColVec<0, T>{}, ColVec<NXR, T>{}, ColVec<NU, T>{}, d);
     }
 
-    /** @brief control(@p d) about a planned trajectory (x*, u*): the steady state's move under d adds to it. */
+    /** @brief Returns the command of control(@p d) about a planned trajectory (x*, u*), to which the steady state's move under d adds. */
     [[nodiscard]] constexpr Command control(const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
         requires(!kR && kD)
     {
         return control_of<true>(ColVec<0, T>{}, x_ref, u_ref, d);
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p d). */
+    /** @brief Runs one tick: predict(), update(@p m), then control(@p d). */
     [[nodiscard]] constexpr Command step(const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(!kR && kD)
     {
         return step_of<false>(ColVec<0, T>{}, ColVec<NXR, T>{}, ColVec<NU, T>{}, d, m);
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p x_ref, @p u_ref, @p d). */
+    /** @brief Runs one tick: predict(), update(@p m), then control(@p x_ref, @p u_ref, @p d). */
     [[nodiscard]] constexpr Command step(const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(!kR && kD)
     {
         return step_of<true>(ColVec<0, T>{}, x_ref, u_ref, d, m);
     }
 
-    /** @brief In place of step(d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
+    /** @brief Takes the place of step(d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(!kR && kD)
     {
         runtime().template tick_track<false>(u, ColVec<0, T>{}, ColVec<NXR, T>{}, ColVec<NU, T>{}, d, m);
     }
 
-    /** @brief In place of step(x_ref, u_ref, d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
+    /** @brief Takes the place of step(x_ref, u_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(!kR && kD)
     {
@@ -261,7 +261,7 @@ public:
 
     // ---- y_ref and d -----------------------------------------------------------------------------
 
-    /** @brief The law holding @p y_ref under the measured disturbance @p d: the target under d, after the reference. */
+    /** @brief Returns the command that holds @p y_ref under the measured disturbance @p d. */
     template<typename R = Reference>
     [[nodiscard]] constexpr Command control(const R& y_ref, const ColVec<NM, T>& d)
         requires(kR && kD && Shape::template reference_arg<R>)
@@ -269,7 +269,7 @@ public:
         return control_of<false>(y_ref, ColVec<NXR, T>{}, ColVec<NU, T>{}, d);
     }
 
-    /** @brief control(@p y_ref, @p d) about a planned trajectory (x*, u*): the reference and its feedforward, then the measured disturbance. */
+    /** @brief Returns the command of control(@p y_ref, @p d) about a planned trajectory (x*, u*): the reference and its feedforward come first, then the measured disturbance. */
     template<typename R = Reference>
     [[nodiscard]] constexpr Command control(const R& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
         requires(kR && kD && Shape::template reference_arg<R>)
@@ -277,7 +277,7 @@ public:
         return control_of<true>(y_ref, x_ref, u_ref, d);
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p y_ref, @p d). */
+    /** @brief Runs one tick: predict(), update(@p m), then control(@p y_ref, @p d). */
     template<typename R = Reference>
     [[nodiscard]] constexpr Command step(const R& y_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(kR && kD && Shape::template reference_arg<R>)
@@ -285,7 +285,7 @@ public:
         return step_of<false>(y_ref, ColVec<NXR, T>{}, ColVec<NU, T>{}, d, m);
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref, @p d). */
+    /** @brief Runs one tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref, @p d). */
     template<typename R = Reference>
     [[nodiscard]] constexpr Command step(const R& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(kR && kD && Shape::template reference_arg<R>)
@@ -293,7 +293,7 @@ public:
         return step_of<true>(y_ref, x_ref, u_ref, d, m);
     }
 
-    /** @brief In place of step(y_ref, d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
+    /** @brief Takes the place of step(y_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
     template<typename R = Reference>
     constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(kR && kD && Shape::template reference_arg<R>)
@@ -301,7 +301,7 @@ public:
         runtime().template tick_track<false>(u, y_ref, ColVec<NXR, T>{}, ColVec<NU, T>{}, d, m);
     }
 
-    /** @brief In place of step(y_ref, x_ref, u_ref, d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
+    /** @brief Takes the place of step(y_ref, x_ref, u_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
     template<typename R = Reference>
     constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(kR && kD && Shape::template reference_arg<R>)

@@ -7,7 +7,7 @@
 
 /**
  * @file damp/encoder/axis_position.hpp
- * @brief The position of an axis, rotary or linear: an exact count carrying its own scale.
+ * @brief Represents the position of a rotary or linear axis as an exact count with its own scale.
  */
 
 #include "damp/backend.hpp"
@@ -17,11 +17,11 @@
 namespace damp {
 
 /**
- * @brief The position of an axis, rotary or linear: an exact count carrying its own scale.
+ * @brief Holds the position of a rotary or linear axis as an exact count together with its scale.
  *
- * The count is exact (a @ref SplitReal "SplitReal": integer count plus fractional count). The scale is
- * a period: @ref counts_per_period counts make one period, and one period is
- * @ref period_length in the axis's units. The same type covers every axis:
+ * The count is exact, an integer count plus a fractional one (a SplitReal). The scale is a period:
+ * `counts_per_period` counts make one period, and one period is `period_length` in the axis's units. The
+ * same type covers every axis:
  *
  * | Axis | Period | counts_per_period | period_length |
  * | --- | --- | --- | --- |
@@ -31,32 +31,38 @@ namespace damp {
  * | glass scale by grating line | a 20 µm line | 400 | 20e-6 (m) |
  * | linear motor | a pole pitch | counts per pitch | the pitch (m) |
  *
- * Every view is derived on demand: @ref phase (where in the period, e.g. the commutation
- * angle), @ref periods (whole periods and the rest) and @ref distance_to (an exact displacement in the axis's units). Because the scale
- * travels with the value, a consumer needs no encoder configuration of its own.
+ * Every other quantity is computed on the call: `phase()`, where in the period the axis is, such as the
+ * commutation angle; `periods()`, the whole periods and the rest; and `distance_to()`, an exact
+ * displacement in the axis's units. The scale travels with the value, so the code that reads it needs no
+ * encoder configuration of its own.
  *
- * Why counts: a float holds 24 significant bits. A 40M count/rev encoder needs 25.3 bits per
- * turn, so a float position cannot resolve every count near half a turn, and a tracker adding
- * sub-count corrections there loses them to rounding. Counted in counts, the float part never
- * exceeds half a count. Differences stay exact; a single absolute number (@ref value) cannot.
+ * The position is in counts because a float holds 24 significant bits. An encoder of 40M counts per turn
+ * needs 25.3 bits for a turn, so a float position in turns cannot resolve every count near half a turn,
+ * and a tracker that adds corrections below a count there loses them to rounding. In counts, the float
+ * part never exceeds half a count. Differences stay exact, and a single absolute number (`value()`)
+ * cannot.
  *
  * @tparam T Scalar type of the fractional count and the units.
  */
 template<typename T = float>
 struct AxisPosition {
-    SplitReal<T> counts{};             ///< [counts] exact position
-    int64_t      counts_per_period{1}; ///< counts in one period (> 0)
-    T            period_length{T{1}};  ///< one period in the axis's units (1 turn, 0.04 m of belt, …)
+    SplitReal<T> counts{};             ///< Exact position [counts]
+    int64_t      counts_per_period{1}; ///< Counts in one period, > 0 (default 1)
+    T            period_length{T{1}};  ///< Length of one period in the axis's units, such as 1 turn or 0.04 m of belt (default 1)
 
     /**
-     * @brief Where in the period, as a fraction in [−0.5, 0.5) (the commutation angle on a rotary or
-     * linear motor). Whole periods are removed exactly, in integers, before converting to float.
+     * @brief Returns where in the period the axis is, as a fraction from −0.5 to below 0.5.
+     *
+     * On a rotary or linear motor it is the commutation angle. Whole periods are removed exactly, in integers,
+     * before the conversion to T.
      */
     [[nodiscard]] constexpr T phase() const { return wrapped(counts.whole, counts.frac, counts_per_period); }
 
     /**
-     * @brief The position in periods, the whole ones exact (0 without a period): the turns of a rotary
-     * axis, which a @ref MultiTurn is made from, `MultiTurn{axis.periods()}`.
+     * @brief Returns the position in periods, with the whole periods exact.
+     *
+     * These are the turns of a rotary axis, which make a MultiTurn: `MultiTurn{axis.periods()}`. The result is
+     * 0 when `counts_per_period` is not positive.
      */
     [[nodiscard]] constexpr SplitReal<T> periods() const {
         if (counts_per_period <= 0) {
@@ -65,14 +71,25 @@ struct AxisPosition {
         return {counts.whole / counts_per_period, (static_cast<T>(counts.whole % counts_per_period) + counts.frac) / static_cast<T>(counts_per_period)};
     }
 
-    /** @brief Displacement from here to @p target, in the axis's units (an exact count difference, then scaled). */
+    /**
+     * @brief Returns the displacement from here to `target`, in the axis's units.
+     *
+     * The difference is taken exactly in counts, then scaled.
+     *
+     * @param target Position to measure to [counts].
+     */
     [[nodiscard]] constexpr T distance_to(const SplitReal<T>& target) const {
         return (target - counts) * (period_length / static_cast<T>(counts_per_period));
     }
 
     /**
-     * @brief Shortest displacement from here to @p target modulo @p wrap_counts (circular position mode),
-     * in the axis's units, in [−½, ½)·wrap. Whole wraps are removed exactly, in integers.
+     * @brief Returns the shortest displacement from here to `target` on a circular axis, in the axis's units.
+     *
+     * Whole wraps are removed exactly, in integers.
+     *
+     * @param target      Position to measure to [counts].
+     * @param wrap_counts Counts in one wrap of the axis, > 0.
+     * @return The displacement, from −½ to below ½ of a wrap.
      */
     [[nodiscard]] constexpr T distance_to(const SplitReal<T>& target, int64_t wrap_counts) const {
         const T wrap_length = static_cast<T>(wrap_counts) * (period_length / static_cast<T>(counts_per_period));
@@ -80,8 +97,9 @@ struct AxisPosition {
     }
 
     /**
-     * @brief The position as one number in the axis's units. Lossy far from zero (about 7 significant
-     * digits in float); prefer @ref distance_to.
+     * @brief Returns the position as one number in the axis's units.
+     *
+     * It rounds far from zero: a float holds about 7 significant digits. Use `distance_to()` for a difference.
      */
     [[nodiscard]] constexpr T value() const { return counts.value() * (period_length / static_cast<T>(counts_per_period)); }
 

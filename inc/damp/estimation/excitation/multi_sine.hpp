@@ -7,7 +7,7 @@
 
 /**
  * @file multi_sine.hpp
- * @brief Multi-sine excitation — design payload and runtime generator
+ * @brief Multi-sine excitation: design::multi_sine, design::schroeder_multi_sine and their generator MultiSine
  */
 
 
@@ -21,21 +21,17 @@ namespace design {
 
 /**
  * @struct Tone
- * @brief One sinusoidal component in a multi-sine excitation.
+ * @brief Sets the amplitude, frequency and phase of one sine in a multi-sine.
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct Tone {
-    T amplitude{T{0}}; ///< Tone amplitude (>= 0)
-    T freq_hz{T{0}};   ///< Tone frequency in Hz (>= 0)
-    T phase_rad{T{0}}; ///< Tone phase offset in radians (finite)
+    T amplitude{T{0}}; ///< Peak of the sine [units of u], finite and ≥ 0 (default 0)
+    T freq_hz{T{0}};   ///< Frequency [Hz], finite and ≥ 0 (default 0)
+    T phase_rad{T{0}}; ///< Phase at time 0 [rad], finite (default 0)
 
-    /**
-     * @brief Convert tone to another scalar type.
-     * @tparam U Target scalar type.
-     * @return Tone\<U\> converted element-wise.
-     */
+    /** @brief The same tone in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr Tone<U> as() const {
         return detail::convert<T, U>(*this);
@@ -44,24 +40,20 @@ struct Tone {
 
 /**
  * @struct MultiSineConfig
- * @brief Configuration for fixed-component multi-sine excitation.
+ * @brief Sets the tones of a multi-sine: the amplitude, frequency and phase of each.
  *
- * Defines:
- *     u(t) = sum_i Ai * sin(2*pi*fi*t + phii)
+ * Each entry of `tones` is a `design::Tone{.amplitude, .freq_hz, .phase_rad}`: an amplitude ≥ 0 in the
+ * command's units, a frequency ≥ 0 in Hz, and a phase at time 0 in radians. At least one amplitude must
+ * be above 0. `design::with_schroeder_phases` sets the phases for a low peak.
  *
- * At least one tone must have positive amplitude.
- *
- * @tparam NTones Number of tones.
- * @tparam T      Scalar type.
+ * @tparam NTones Number of tones
+ * @tparam T      Scalar type
  */
 template<size_t NTones, typename T = double>
 struct MultiSineConfig {
-    damp::array<Tone<T>, NTones> tones{}; ///< Fixed tone table
+    damp::array<Tone<T>, NTones> tones{}; ///< The tones, NTones of them
 
-    /**
-     * @brief Validate multi-sine configuration.
-     * @return true if all tones are finite/non-negative and at least one tone has energy.
-     */
+    /** @brief True when every tone is in its range and at least one has an amplitude above 0. */
     [[nodiscard]] constexpr bool valid() const {
         if constexpr (NTones == 0) {
             return false;
@@ -95,28 +87,22 @@ struct MultiSineConfig {
 
 /**
  * @struct MultiSineResult
- * @brief Multi-sine design payload.
+ * @brief Design result for a multi-sine: its configuration, its period, and whether and why it failed. MultiSine runs it.
  *
- * Carries validated tone definitions into the runtime generator.
- *
- * @tparam NTones Number of tones.
- * @tparam T      Scalar type.
+ * @tparam NTones Number of tones
+ * @tparam T      Scalar type
  */
 template<size_t NTones, typename T = double>
 struct [[nodiscard]] MultiSineResult {
-    MultiSineConfig<NTones, T> config{};                                ///< Validated multi-sine configuration
-    bool                       success{false};                          ///< status == DesignStatus::ok
-    T                          Ts{0};                                   ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
-    DesignStatus               status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    MultiSineConfig<NTones, T> config{};                                ///< The configuration, as given
+    bool                       success{false};                          ///< True when status == DesignStatus::ok
+    T                          Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /**
-     * @brief Convert design payload to another scalar type.
-     * @tparam U Target scalar type.
-     * @return MultiSineResult<NTones, U> converted element-wise.
-     */
+    /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr MultiSineResult<NTones, U> as() const {
         return detail::convert<T, U>(*this);
@@ -124,14 +110,38 @@ struct [[nodiscard]] MultiSineResult {
 };
 
 /**
- * @brief Build a multi-sine design payload from a configuration.
+ * @brief Designs a multi-sine from its table of tones, at the sample period Ts.
  *
- * @tparam NTones Number of tones.
- * @tparam T      Scalar type.
- * @param config  Multi-sine configuration.
- * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
- * @return MultiSineResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter), a valid Ts (else invalid_sample_time), and (for Ts > 0) every
- *         tone below the Nyquist frequency 1/(2·Ts).
+ * Designs a multi-sine, a sum of sines whose amplitudes, frequencies and phases you choose. Use it to
+ * excite a plant at several frequencies at once: the parallel bank of a `FrequencyResponseEstimator`
+ * then measures the response at all of them in one block. Deploy the result as
+ * `MultiSine excitation{res.as<float>()}`, and call `step()` once per tick. The signal does not end.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr design::MultiSineConfig<2> kTones{.tones = {{{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}}};
+ * constexpr auto kSines = design::multi_sine(kTones, kTs);
+ * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
+ * // each tick: u = excitation.step();
+ * @endcode
+ *
+ * @tparam NTones Number of tones
+ * @tparam T      Scalar type
+ * @param config The tones.
+ * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
+ * @return Design result (@ref MultiSineResult) holding the configuration, Ts and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is negative or not finite.
+ * - `invalid_parameter`: a tone's amplitude or frequency is negative or not finite, a phase is not
+ *   finite, no tone has an amplitude above 0, or, when `Ts` is above 0, a frequency is not below the
+ *   Nyquist frequency 1/(2·Ts).
+ *
+ * @par Algorithm
+ * The signal is
+ * @f[
+ *   u(t) = \sum_i A_i \sin(2\pi f_i t + \varphi_i).
+ * @f]
  */
 template<size_t NTones, typename T = double>
 [[nodiscard]] constexpr MultiSineResult<NTones, T>
@@ -145,25 +155,33 @@ multi_sine(const MultiSineConfig<NTones, T>& config, T Ts = T{0}) {
 }
 
 /**
- * @brief Assign Schroeder low-crest-factor phases to a multi-sine tone table.
+ * @brief Returns a multi-sine's configuration with the phase of each tone set by Schroeder's rule.
  *
- * For tone index k = 0 .. N-1 (in table order), with 1-based harmonic index
- * n = k+1:
+ * Sets the phases of a multi-sine's tones by Schroeder's rule, which keeps the peak of the sum low. It
+ * keeps the amplitudes and the frequencies and replaces every phase. The rule is made for tones of
+ * equal amplitude at the harmonics of one frequency, in order. With other tables it is a heuristic.
+ * `design::schroeder_multi_sine` applies it and designs the signal in one call.
  *
- *     φ_n = −π · n · (n − 1) / N_tones
- *         = −π · (k+1) · k / N_tones
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr design::MultiSineConfig<2> kTones{.tones = {{{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}}};
+ * constexpr auto kSines = design::multi_sine(design::with_schroeder_phases(kTones), kTs);
+ * @endcode
  *
- * (Schroeder 1970; first tone has phase 0). Amplitudes and frequencies are
- * left unchanged. Equal-amplitude harmonic sets get the classic low crest
- * factor; arbitrary frequency tables still benefit as a cheap phase heuristic.
+ * @tparam NTones Number of tones
+ * @tparam T      Scalar type
+ * @param config The tones, their phases ignored.
+ * @return The configuration (@ref MultiSineConfig) with the new phases.
  *
- * @tparam NTones Number of tones.
- * @tparam T      Scalar type.
- * @param config  Multi-sine configuration (phases overwritten).
- * @return Config with Schroeder phases written into each tone.
+ * @par Algorithm
+ * In the order of the table, the tone @f$n = 1, \dots, N@f$ gets the phase
+ * @f[
+ *   \varphi_n = -\pi\,\frac{n\,(n - 1)}{N},
+ * @f]
+ * so the first tone's is 0.
  *
- * @see Schroeder, "Synthesis of low-peak-factor signals and binary sequences
- *      with low autocorrelation" (IEEE Trans. Inf. Theory, 1970)
+ * @see "Synthesis of low-peak-factor signals and binary sequences with low autocorrelation"
+ *      (Schroeder, 1970), IEEE Trans. Inf. Theory
  */
 template<size_t NTones, typename T = double>
 [[nodiscard]] constexpr MultiSineConfig<NTones, T>
@@ -181,12 +199,35 @@ with_schroeder_phases(MultiSineConfig<NTones, T> config) {
 }
 
 /**
- * @brief Build a multi-sine design payload with Schroeder phases applied.
+ * @brief Designs a multi-sine from its table of tones with Schroeder's phases, at the sample period Ts.
  *
- * Equivalent to `multi_sine(with_schroeder_phases(config), Ts)`.
+ * Designs a multi-sine whose phases follow Schroeder's rule, which keeps the peak of the sum low. It is
+ * `multi_sine(with_schroeder_phases(config), Ts)`: the phases you give are replaced. Deploy the result
+ * as `MultiSine excitation{res.as<float>()}`, and call `step()` once per tick. The signal does not end.
  *
- * @param config Multi-sine configuration; its phases are replaced by the Schroeder phases.
- * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr design::MultiSineConfig<2> kTones{.tones = {{{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}}};
+ * constexpr auto kSines = design::schroeder_multi_sine(kTones, kTs);
+ * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
+ * // each tick: u = excitation.step();
+ * @endcode
+ *
+ * @tparam NTones Number of tones
+ * @tparam T      Scalar type
+ * @param config The tones, their phases ignored.
+ * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
+ * @return Design result (@ref MultiSineResult) holding the configuration with the phases set, Ts and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is negative or not finite.
+ * - `invalid_parameter`: a tone's amplitude or frequency is negative or not finite, no tone has an
+ *   amplitude above 0, or, when `Ts` is above 0, a frequency is not below the Nyquist frequency
+ *   1/(2·Ts).
+ *
+ * @see design::with_schroeder_phases, which gives the rule
+ * @see "Synthesis of low-peak-factor signals and binary sequences with low autocorrelation"
+ *      (Schroeder, 1970), IEEE Trans. Inf. Theory
  */
 template<size_t NTones, typename T = double>
 [[nodiscard]] constexpr MultiSineResult<NTones, T>
@@ -198,20 +239,28 @@ schroeder_multi_sine(const MultiSineConfig<NTones, T>& config, T Ts = T{0}) {
 
 /**
  * @ingroup discrete_controllers
- * @brief Sum-of-tones multi-sine runtime generator.
+ * @brief Generates a multi-sine, a sum of sines whose amplitudes, frequencies and phases you choose.
  *
- * Emits:
- *     u(t) = sum_i Ai * sin(2*pi*fi*t + phii)
+ * Call `step()` once per tick. The signal does not end, so `done()` is false and you decide when to
+ * stop. `step(t)` evaluates the signal at a time you give and does not move the internal time. Prefer
+ * `step()` on a long run: it keeps each tone's phase within one turn, where the argument of `step(t)`
+ * grows with the time.
  *
- * Unlike finite-duration signals, MultiSine is open-ended (`done()` is false
- * for valid configuration).
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr design::MultiSineConfig<2> kTones{.tones = {{{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}}};
+ * constexpr auto kSines = design::multi_sine(kTones, kTs);
+ * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
+ * // each tick: u = excitation.step();
+ * @endcode
  *
- * @tparam NTones Number of tones.
- * @tparam T      Scalar type.
+ * @tparam NTones Number of tones
+ * @tparam T      Scalar type (float for embedded deployment)
  */
 template<size_t NTones, typename T = float>
 class MultiSine {
 public:
+    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr MultiSine() = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -220,10 +269,7 @@ public:
     constexpr MultiSine(const design::MultiSineResult<NTones, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : MultiSine(result.template as<T>()) {}
 
-    /**
-     * @brief Construct from a multi-sine design payload.
-     * @param design Validated design payload.
-     */
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr MultiSine(const design::MultiSineResult<NTones, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -236,9 +282,8 @@ public:
     }
 
     /**
-     * @brief Evaluate multi-sine at absolute time.
-     * @param t Time in seconds.
-     * @return Sum of all configured tones at time `t`.
+     * @brief Returns the sum of the tones at the time @p t, and does not move the internal time.
+     * @param t Time [s]; a negative one reads as 0
      */
     [[nodiscard]] constexpr T step(T t) const {
         if (!valid_) {
@@ -255,19 +300,14 @@ public:
         return y;
     }
 
-    /**
-     * @brief Evaluate multi-sine at internal time and advance by `Ts`.
-     *
-     * Each tone keeps its own phase, advanced by 2π·f·Ts per call and wrapped to [−π, π), so
-     * the sine argument stays bounded however long the generator runs. The advance is itself in
-     * [−π, π), less than a turn: one compare and one add of 2π wrap it (detail::wrap_once).
-     *
-     * @return Excitation value at current internal time.
-     */
+    /** @brief Returns the sum of the tones at the internal time, and advances that time by Ts. */
     [[nodiscard]] constexpr T step() {
         if (!valid_) {
             return T{0};
         }
+        // Each tone keeps its own phase, advanced by 2π·f·Ts per call and wrapped to [−π, π), so the
+        // sine's argument stays bounded however long the generator runs. The advance is itself in
+        // [−π, π), less than a turn: one compare and one add of 2π wrap it (detail::wrap_once).
         T y = T{0};
         for (size_t i = 0; i < NTones; ++i) {
             y += config_.tones[i].amplitude * damp::sin(phase_[i]);
@@ -276,27 +316,18 @@ public:
         return y;
     }
 
-    /**
-     * @brief Query completion at absolute time.
-     * @param t Time in seconds (ignored).
-     * @return true only when configuration is invalid.
-     */
+    /** @brief False at any time @p t, since the signal does not end; true for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         (void)t;
         return !valid_;
     }
 
-    /**
-     * @brief Query completion for internal-time mode.
-     * @return true only when configuration is invalid.
-     */
+    /** @brief False, since the signal does not end; true for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_;
     }
 
-    /**
-     * @brief Reset internal time to zero.
-     */
+    /** @brief Restarts every tone from its phase at time 0. */
     constexpr void reset() {
         for (size_t i = 0; i < NTones; ++i) {
             phase_[i] = damp::wrap_pi(config_.tones[i].phase_rad);

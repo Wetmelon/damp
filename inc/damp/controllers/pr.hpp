@@ -108,8 +108,8 @@ struct PRSpec {
 
 /**
  * @struct PRGains
- * @brief The gains, frequency and tracking time of a proportional-resonant law: what the result
- *        holds and the runtime retunes (PRController::gains, PRController::set_gains)
+ * @brief Holds a proportional-resonant law's gains, frequency and tracking time, which
+ *        `PRController` retunes at run time.
  *
  * design::pr fills it from its PRSpec and the tracking time of an AntiWindup among its options (0
  * without one), as design::pid fills PIDGains from Parallel or Standard and its options. With
@@ -213,7 +213,8 @@ Harmonics(size_t (&&)[N]) -> Harmonics<N>;
 
 /**
  * @struct PRLimits
- * @brief The limits of a PR law: on its command, on the command's move and on its resonant terms
+ * @brief Holds the limits of a PR law: on its command, on the command's move and on its resonant
+ *        terms.
  *
  * Unbounded by default. design::pr sets the ones a law starts with from its options (ActuatorLimits,
  * ActuatorRateLimits, AntiWindup::limits), and the law reads and changes them at run time with
@@ -243,8 +244,8 @@ struct PRLimits {
 
 /**
  * @struct PRResult
- * @brief A proportional-resonant design deployed at a sample period: the gains, the harmonics it
- *        resonates at, the limits the law starts with, and T_s
+ * @brief Holds a proportional-resonant design deployed at a sample period: the gains, the harmonics
+ *        it resonates at, the limits the law starts with, and Ts.
  *
  * Produced by design::pr. The runtime, PRController, discretizes each resonant term by Tustin at
  * its pre-warped frequency (@ref to_state_space is the same model).
@@ -459,68 +460,77 @@ template<typename T = double, typename... Opts>
 
 /**
  * @ingroup discrete_controllers
- * @brief Proportional-resonant runtime: Kp·e plus NH resonant terms, its gains, frequency and
- *        limits settable at run time
+ * @brief Runs a proportional-resonant (PR) controller, which tracks a sine at its resonance without
+ *        steady-state error.
  *
- * A proportional path plus a Tustin-discretized resonant section per resonance (detail::PRResonator),
- * each at its pre-warped frequency so the bilinear map lands the digital peak exactly on it,
- * preserving zero steady-state error there (the unwarped map places the peak at the
- * bilinear-warped frequency, worst for high harmonics / low fs). NH = 1 is the PR law at ω₀; a bank
- * (design::Harmonics) runs one resonator per harmonic h, of gain Kᵢ/h at h·ω₀.
+ * A proportional path runs beside one resonant section per resonance. `NH = 1` is the PR law at
+ * `ω₀`. A bank (`design::Harmonics`) runs one resonator per harmonic `h`, of gain `Ki/h` at `h·ω₀`.
  *
- * Non-ideal (@f$\omega_c > 0@f$): @f$R(s) = 2 K_i \omega_c s/(s^2 + 2\omega_c s + \omega_0^2)@f$.
- * Ideal (@f$\omega_c = 0@f$): @f$R(s) = K_i s/(s^2 + \omega_0^2)@f$.
- * Both use @f$s = (2/T_s)(z-1)/(z+1)@f$.
- *
- * | Member | What it is |
- * | --- | --- |
- * | step(e), step(r, y) | one tick at the design's T_s on the error e = r − y |
- * | track(u, e), track(u, r, y) | in place of each step while another source drives the plant |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: the input the plant received |
- * | gains(), set_gains(g), set_frequency(w0) | the gains in force (design::PRGains); change them, or ω₀ alone, at run time |
- * | limits(), set_limits(lim) | the command's, its move's and the resonant terms' limits (design::PRLimits); change them at run time |
- * | resonant(), harmonics(), sample_time() | the resonant terms' sum in the last command; the orders; T_s |
- * | last_command(), valid(), reset() | the last command; whether the design ran; clear the resonators |
- *
- * A failed design, a T_s that is not positive, a gain out of its domain, a limit that is not a box
- * or resonant limits that do not hold 0 are refused at construction: ill-formed under constant
- * evaluation (`constinit` deploy); at run time it leaves the controller invalid (valid() false,
- * output 0).
- *
- * The command's move from the last one is clamped into limits().actuator_rate·T_s, then the command
- * into limits().actuator. Against those clamps, and one reported with back_calculate, the resonators give
- * back what the tick added to their outputs, in the order listed, until the command meets the clamp
- * (conditional integration, tracking_time = 0), or unwind by back-calculation with the tracking time
- * T_t, a share min(T_s/T_t, 1) of the excess: never more in all than the clamp cut off. The move is
- * from the law's share of the input applied last tick: its last command, u_sat − u_ff after a
- * back_calculate, or the u a track handed over from (0 after construction and reset).
- *
- * The resonant terms' sum is clamped into limits().resonant (AntiWindup::limits; unbounded by
- * default) before the command is formed, as a PID's I term is into its integral limits: the
- * resonators give back what the tick added, in the order listed, and the first one what is left,
- * so the sum lands on the limit. It stays there after a back-calculation, a track and a
- * set_limits, which clamps it at once.
- *
- * Gains, ω₀ and limits are tunable at run time and take effect at the next tick; each setter
- * refuses a value out of its domain and changes nothing. A retune keeps each resonator's output
- * and its increment, so the command does not jump:
  * @code
- * if (!pr.set_frequency(w_grid)) { } // a PLL's estimate: refused at or above Nyquist, nothing changed
+ * constexpr double kTs = 1e-4;
+ * static constinit PRController pr{design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, kTs).as<float>()};
+ * // each tick:
+ * float u = pr.step(i_ref, i_meas);
+ * @endcode
+ *
+ * @par Limits and anti-windup
+ * The sum of the resonant terms is clamped into `limits().resonant` (`AntiWindup::limits`), then
+ * the command's move into `limits().actuator_rate` times Ts, then the command into
+ * `limits().actuator`.
+ *
+ * Against the last two clamps, and one reported with `back_calculate`, the resonators give back
+ * what the tick added to their outputs, in the order listed, until the command meets the clamp
+ * (conditional integration). With a tracking time they unwind instead, by
+ * `min(Ts/tracking_time, 1)` of what the clamp cut off (back-calculation).
+ *
+ * The move is from the law's share of the input applied last tick: its last command, `u_sat − u_ff`
+ * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
+ * it is from 0.
+ *
+ * @par Changing gains, frequency and limits
+ * They take effect at the next tick. A retune keeps each resonator's output and its increment, so
+ * the command does not jump. Each setter returns false and changes nothing for a value out of its
+ * domain:
+ * @code
+ * if (!pr.set_frequency(w_grid)) { } // a PLL's estimate: refused at or above Nyquist
  * auto lim = pr.limits();
  * lim.actuator = {.lower = -v_bus, .upper = v_bus};
  * if (!pr.set_limits(lim)) { }
  * @endcode
  *
- * @code
- * constexpr double kTs = 1e-4;
- * static constinit PRController<float> pr{design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, kTs)};
- * float u = pr.step(i_ref, i_meas); // (r, y) form
- * @endcode
+ * @par A design that failed
+ * A failed design does not compile when it is constant-evaluated. The same goes for a sample period
+ * that is not positive, a gain out of its domain, a limit that is not a box, or resonant limits
+ * that do not hold 0. At run time it leaves `valid()` false, and `step()` returns 0.
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | step(e), step(r, y) | one tick on the error e = r − y |
+ * | track(u, e), track(u, r, y) | in place of each `step` while another source drives the plant |
+ * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
+ * | gains(), set_gains(g) | the gains in force (`design::PRGains`); changes them at run time |
+ * | set_frequency(w0) | changes the resonant frequency alone |
+ * | limits(), set_limits(lim) | the limits on the command, its move and the resonant terms (`design::PRLimits`); changes them at run time |
+ * | actuator_move() | the limits on one tick's move |
+ * | resonant(), harmonics() | the sum of the resonant terms in the last command; the order of each resonator |
+ * | last_command(), sample_time() | the last command; the sample period |
+ * | valid(), reset() | whether the law runs; clears the resonators and the last command |
+ *
+ * @par Algorithm
+ * Each resonator is
+ * @f[
+ *   R(s) = \frac{2 K_i \omega_c s}{s^2 + 2\omega_c s + \omega_0^2}\;\;(\omega_c > 0),\qquad
+ *   R(s) = \frac{K_i s}{s^2 + \omega_0^2}\;\;(\omega_c = 0),
+ * @f]
+ * discretized by Tustin, @f$s = (2/T_s)(z-1)/(z+1)@f$, at its pre-warped frequency. The peak of the
+ * discrete resonator then lies exactly on the resonance, which keeps the steady-state error at 0
+ * there. Without the pre-warping it would lie off it, most of all for a high harmonic or a slow
+ * sample rate.
  *
  * @tparam T     Scalar type (default: float)
  * @tparam NH    Resonators (1: the PR law at ω₀)
- * @tparam Gains Where the gains live: void, the default, for members (detail::PRGainSet, settable), or the
- *               constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam Gains Where the gains live: in the object (void, the default), or as `Law<kRes, T>` and
+ *               its `::Tunable` name it
  */
 template<typename T = float, size_t NH = 1, typename Gains = void>
 class PRController {
@@ -539,15 +549,23 @@ class PRController {
     friend class PRController;
 
 public:
+    /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr PRController() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr PRController(const design::PRResult<U, NH>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : PRController(result.template as<T>()) {}
 
-    /** @brief From a design result. Non-explicit for assign-from-design: `PRController<float> pr = design::pr(spec, Ts).as<float>();` */
+    /**
+     * @brief Runs a design of `design::pr`, with its gains, its harmonics, its limits and its
+     *        sample period.
+     *
+     * A design can be assigned too: `PRController<float> pr = design::pr(spec, kTs).as<float>();`.
+     * One the law refuses does not compile when it is constant-evaluated, and at run time leaves
+     * `valid()` false.
+     */
     constexpr PRController(const design::PRResult<T, NH>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts),
           res_lim_(detail::held_or_off<ResonantLimit>(result.limits.resonant)) {
@@ -563,7 +581,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>'s gains, onto members). */
+    /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit PRController(const PRController<U, NH, G>& o)
@@ -575,13 +593,21 @@ public:
         valid_ = o.valid_ && admits(o.limits().template as<T>()) && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()), o.harmonics());
     }
 
-    /** @brief False when default-constructed (no design: its T_s and resonators are a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
+    /**
+     * @brief Returns whether the law has a design it runs.
+     *
+     * False when default-constructed, and when built from a design it refuses: `step()` then
+     * returns 0. `set_gains` alone does not make it valid, since the sample period and the
+     * resonators come from a design.
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief One tick on the error @p e = r − y: Kp·e plus the resonant terms, their sum clamped into
-     *        limits().resonant, the command's move into limits().actuator_rate·T_s, then the command into
-     *        limits().actuator (0 if invalid)
+     * @brief Runs one tick on the error @p e and returns the command.
+     *
+     * @param e The error, r − y
+     * @return The command, `Kp·e` plus the resonant terms, inside the limits; 0 on a law that is
+     *         not `valid()`
      */
     [[nodiscard]] constexpr T step(T e) {
         if (!valid_) {
@@ -597,24 +623,27 @@ public:
         return out;
     }
 
-    /** @brief One tick on the reference @p r and the measurement `y`: step(r − y). */
+    /** @brief Runs one tick on the reference @p r and the measurement @p y, as `step(r - y)`. */
     [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
 
     /**
-     * @brief In place of step(@p e) while another source drives the plant: the memory that holds @p u, the input applied
+     * @brief Takes the place of `step(e)` while another source drives the plant, so that the
+     *        resonators continue from @p u.
      *
-     * The resonators run on e, so their input memory is current, then the first one's output is
-     * shifted so that this tick's command, Kp·e plus the resonant terms, is u clamped into the input
-     * limits: the resonant memory is the applied input's history less the proportional term. The
-     * resonant limits then clamp that memory, which leaves the command short of u by what they took,
-     * as a PID's integral limits do. @p u is recorded as the command applied, so a back_calculate of
-     * it finds no excess, and the first step's move is from it.
+     * The resonators run on @p e. Then the first one's output is shifted so that this tick's
+     * command, `Kp·e` plus the resonant terms, is @p u clamped into the actuator limits. The
+     * resonant limits clamp that memory last, and leave the command short of @p u by what they
+     * took. @p u is recorded as the command applied, so the first move is from it. With `Ki = 0`
+     * the law is a P and has nothing to preload.
      *
-     * A resonator holds no constant (it has zeros at z = ±1), so this is not a preload of the next
-     * command: the step after a track continues from that memory. For a u at the resonance, the
-     * resonator's own oscillation, it is the input's next sample; for a constant u it is u short
-     * by κ·(u − Kp·e) on the first step, κ = 4β²/(1 + 2α + β²) ≈ (ω₀T_s)², then the resonance rings
-     * down at ω_c. With Kᵢ = 0 the law is a P and there is nothing to preload.
+     * This is not a preload of the next command, as a PID's is: a resonator cannot hold a constant,
+     * since it has zeros at `z = ±1`. The next `step` continues from the memory. For a @p u at the
+     * resonance it returns that sine's next sample. For a constant @p u the first `step` falls
+     * short of it by @f$\kappa\,(u - K_p e)@f$ with @f$\kappa \approx (\omega_0 T_s)^2@f$, then the
+     * resonance rings down at @f$\omega_c@f$.
+     *
+     * @param u The input applied to the plant
+     * @param e The error, r − y
      */
     constexpr void track(T u, T e) {
         if (!valid_) {
@@ -631,26 +660,22 @@ public:
         cmd_.hand_over(u);
     }
 
-    /** @brief In place of step(@p r, @p y): track(@p u, @p r − @p y). */
+    /** @brief Takes the place of `step(r, y)` while another source drives the plant, as `track(u, r - y)`. */
     constexpr void track(T u, T r, T y) { track(u, r - y); }
 
     /**
-     * @brief Anti-windup after a downstream clamp: the resonant terms hold against the excess
-     *        u_sat − (u + u_ff), or with a tracking time unwind by min(T_s/T_t, 1) of it
+     * @brief Records the input the plant received, so that the resonators do not wind up against a
+     *        clamp after the law.
      *
-     * Call after the stage that clamps the summed command, in the same tick as step(): @p u_sat is
-     * what the plant received, @p u_ff whatever was added to this law's command before the clamp, u
-     * the command step() returned (@ref last_command). With tracking_time = 0 each resonator gives
-     * back what the last tick added to its output, as far as the clamp cut the command off, and no
-     * further, as against limits().actuator. With tracking_time > 0, a damped unwind: the excess times
-     * min(T_s/T_t, 1) is added to the most recent resonant output, so the next tick's resonant
-     * contribution is pulled back toward the realizable command. No Kᵢ factor: the resonant output
-     * is already in command units, so T_t is a time [s], as the PID laws' tracking_time is. It takes
-     * at most the whole excess per tick: past that it would overshoot, and past twice it diverges.
-     * The move limit's next box is about u_sat − u_ff, the law's share of what went out.
+     * Call it in the same tick as `step()`, after the stage that clamps. The clamp cut off
+     * `u_sat − (u + u_ff)`, with u the command `step()` returned. Each resonator gives back what
+     * the last tick added to its output, as far as that excess goes. With a tracking time,
+     * `min(Ts/tracking_time, 1)` of the excess is added to the resonators' outputs instead, which
+     * pulls the next command back toward the one the clamp lets through. The next move is from
+     * `u_sat − u_ff`.
      *
-     * @param u_sat Command actually applied after downstream clamping.
-     * @param u_ff  Feedforward added to this law's command before the clamp (default 0).
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to the law's command before the clamp (default 0)
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         if (valid_) {
@@ -659,10 +684,10 @@ public:
         cmd_.applied(u_sat, u_ff);
     }
 
-    /** @brief The command the last step() returned, or the input the last track() recorded. */
+    /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clear the resonators' memory and the last command, the next move's base 0; keeps the gains and the limits. */
+    /** @brief Clears the resonators and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
         for (size_t i = 0; i < NH; ++i) {
             res_[i].reset();
@@ -670,7 +695,7 @@ public:
         cmd_.reset();
     }
 
-    /** @brief The gains in force: the design's, or the last set_gains or set_frequency. */
+    /** @brief Returns the gains in force: the design's, or the last ones `set_gains` or `set_frequency` took. */
     [[nodiscard]] constexpr design::PRGains<T> gains() const {
         design::PRGains<T> g{.Kp = k_->Kp, .Ki = k_->Ki, .w0 = k_->w0, .wc = k_->wc, .tracking_time = T{0}};
         if constexpr (kTracking) {
@@ -680,15 +705,17 @@ public:
     }
 
     /**
-     * @brief Change the gains at run time; the next tick uses them
+     * @brief Changes the gains, from the next tick on.
      *
-     * Recomputes every resonator's coefficients at sample_time() and keeps its output and
-     * increment, so the command does not jump. Refused (false, nothing changed) for a Kp or Kᵢ that
-     * is not finite, an ω_c or a tracking time below 0 or not finite, a tracking time other than 0
-     * on a `constexpr` design's Law designed without one, an ω₀ that is not finite and positive or
-     * that puts a resonance at or above Nyquist, or a coefficient that overflows. A `constexpr`
-     * design's Law<kRes, T>, whose gains are the type's, has none.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * Each resonator keeps its output and its increment, so the command does not jump. Refused
+     * (false, nothing changed) for a `Kp` or a `Ki` that is not finite, a `wc` or a `tracking_time`
+     * that is below 0 or not finite, a `w0` that is not finite and positive or that puts a
+     * resonance at or above Nyquist, or a coefficient that overflows. A `Law<kRes, T>::Tunable`
+     * also refuses a tracking time on a design without one. A `Law<kRes, T>`, whose gains are
+     * constants of the type, has no `set_gains`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::PRGains<T>& g)
         requires kHeld
@@ -697,12 +724,17 @@ public:
     }
 
     /**
-     * @brief Move the resonance (in a bank, the fundamental and every harmonic with it) to @p w0
-     *        [rad/s]: grid-frequency adaptation
+     * @brief Moves the resonance to @p w0, for a grid frequency that drifts.
      *
-     * set_gains with ω₀ alone changed. Refused (false, nothing changed) for an @p w0 that is not
-     * finite and positive, or one that would put a resonance at or above Nyquist: the bank is
-     * retuned whole or not at all.
+     * In a bank every harmonic moves with it. It is `set_gains` with `w0` alone changed. Refused
+     * (false, nothing changed) for a @p w0 that is not finite and positive, or one that puts a
+     * resonance at or above Nyquist: the bank is retuned whole or not at all.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     *
+     * @param w0 The new resonant frequency [rad/s], a bank's fundamental
+     * @return Whether the bank was retuned
      */
     [[nodiscard]] constexpr bool set_frequency(T w0)
         requires kHeld
@@ -712,20 +744,22 @@ public:
         return take(g, k_->Ts, k_->orders);
     }
 
-    /** @brief The limits in force: the design's, or the last set_limits. */
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
     [[nodiscard]] constexpr design::PRLimits<T> limits() const {
         return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate(), .resonant = resonant_limits()};
     }
 
     /**
-     * @brief Change the limits at run time; the next tick clamps into them
+     * @brief Changes the limits, from the next tick on.
      *
-     * The resonant terms' sum is clamped into the new resonant limits at once. Refused (false,
-     * nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, the
-     * resonant limits do not hold 0, or, on a `constexpr` design's ::Tunable, a limit its design left
-     * out bounds something (`::Dense` takes any). Absent on a `constexpr` design's Law, whose
-     * limits are constants of the type, as its gains are.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * The sum of the resonant terms is clamped into its new limits at once. Refused (false, nothing
+     * changed) for an end that is NaN or ±Inf, or a lower end above its upper one, or resonant
+     * limits that do not hold 0. A `Law<kRes, T>::Tunable` also refuses to bound what its design
+     * left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the
+     * type, has no `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim)
         requires kLimitsHeld
@@ -746,11 +780,11 @@ public:
     /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
     static constexpr bool holds_move_limit = Command::holds_actuator_rate;
 
-    /** @brief The limits on one tick's move at sample_time(): limits().actuator_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
 
-    /** @brief The resonant terms' sum in the last command (u's units): the resonators' most recent outputs. */
+    /** @brief Returns the sum of the resonant terms in the last command, in u's units. */
     [[nodiscard]] constexpr T resonant() const {
         T sum{0};
         for (size_t i = 0; i < NH; ++i) {
@@ -759,10 +793,10 @@ public:
         return sum;
     }
 
-    /** @brief The harmonic order of each resonator, Kᵢ/h at h·ω₀. */
+    /** @brief Returns the order h of each resonator, of gain `Ki/h` at `h·ω₀`. */
     [[nodiscard]] constexpr const damp::array<size_t, NH>& harmonics() const { return k_->orders; }
 
-    /** @brief [s] The tick's sample period T_s. */
+    /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:

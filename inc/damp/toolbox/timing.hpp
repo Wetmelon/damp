@@ -7,19 +7,17 @@
 
 /**
  * @file toolbox/timing.hpp
- * @brief Non-blocking software timers.
+ * @brief Provides non-blocking software timers: a stopwatch, a one-shot timeout and a periodic trigger.
  *
- * The plain scheduling idioms firmware actually uses — "how long since…",
- * "has it been N ticks yet", "do this every N ticks" — without blocking.
- * Each is fed the elapsed amount `dt` per call (so they are clock-source
- * agnostic and unit-test friendly), `constexpr`, and allocation-free.
+ * They answer "how long since", "has it been N ticks yet" and "do this every N ticks"
+ * without blocking. Each takes the elapsed amount `dt` per call, so it does not depend
+ * on a clock source, and each is `constexpr` and allocation-free.
  *
- * The time type `T` defaults to `uint32_t` — the common embedded case of a
- * free-running tick / millisecond counter — but any arithmetic type works; use
- * `float`/`double` for `dt` in seconds.
+ * The time type `T` defaults to `uint32_t`, a free-running tick or millisecond
+ * counter, but any arithmetic type works; use `float` or `double` for `dt` in seconds.
  *
- * These complement the IEC 61131-3 `TON`/`TOF`/`TP` PLC-scan timers in
- * `iec61131.hpp`; use those for ladder-style logic, these for general scheduling.
+ * The IEC 61131-3 `TON`, `TOF` and `TP` timers in `iec61131.hpp` suit ladder-style
+ * logic; these suit general scheduling.
  *
  * @see iec61131.hpp for the standard PLC timers.
  */
@@ -84,29 +82,31 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Free-running elapsed-time accumulator.
+ * @brief Accumulates elapsed time and reports the total since the last reset.
  *
- * Accumulates `dt` each @ref tick and reports the total since the last
- * @ref reset. A stopwatch for elapsed-time measurements; reset it when you
- * start timing something. With the default `uint32_t` the total wraps modulo
- * 2³² like a hardware tick counter — reset it, or take wrapped differences, for
- * spans longer than the counter range.
+ * It adds `dt` on each @ref tick; call @ref reset when you start timing something.
+ * With the default `uint32_t` the total wraps modulo 2³² like a hardware tick
+ * counter, so reset it, or take wrapped differences, for spans longer than the
+ * counter range.
  *
  * @tparam T Time/count type (default: uint32_t)
  */
 template<typename T = uint32_t>
 class Stopwatch {
 public:
+    /** @brief Constructs a stopwatch at 0. */
     constexpr Stopwatch() = default;
 
-    /** @brief Advance the clock by @p dt; returns the new elapsed total. */
+    /** @brief Advances the clock by @p dt and returns the new elapsed total. */
     constexpr T tick(T dt) {
         elapsed_ += dt;
         return elapsed_;
     }
 
+    /** @brief Returns the elapsed total. */
     [[nodiscard]] constexpr T elapsed() const { return elapsed_; }
 
+    /** @brief Sets the elapsed total to @p t0 (0 by default). */
     constexpr void reset(T t0 = T{0}) { elapsed_ = t0; }
 
 private:
@@ -114,11 +114,11 @@ private:
 };
 
 /**
- * @brief One-shot timeout.
+ * @brief Expires once a duration of time has elapsed.
  *
- * Counts elapsed time toward a @ref duration and latches @ref expired once it
- * is reached. The accumulator saturates at `duration` (it never grows
- * unbounded). Re-arm with @ref reset.
+ * It counts elapsed time toward @ref duration and reports @ref expired once the
+ * duration is reached. The accumulator saturates at `duration`. Re-arm it with
+ * @ref reset.
  *
  * @code
  * Timeout<> comms{50};          // 50 ticks (e.g. ms); or Timeout<float>{0.050f} for seconds
@@ -134,20 +134,25 @@ class Timeout {
 public:
     T duration{0}; ///< Time until expiry, in `dt` units (ticks or seconds).
 
+    /** @brief Constructs a timeout with a duration of 0, which is expired. */
     constexpr Timeout() = default;
+    /** @brief Constructs a timeout with the given duration, in the units of dt. */
     constexpr explicit Timeout(T duration_) : duration(duration_) {}
 
-    /** @brief Advance by @p dt; returns whether the timeout has now expired. */
+    /** @brief Advances by @p dt and returns true if the timeout has expired. */
     constexpr bool tick(T dt) {
         elapsed_ = detail::timer_advance(elapsed_, dt, duration); // saturates at duration, overflow-safe
         return expired();
     }
 
+    /** @brief Returns true if the duration has elapsed. */
     [[nodiscard]] constexpr bool expired() const { return elapsed_ >= duration; }
-    [[nodiscard]] constexpr T    remaining() const {
+    /** @brief Returns the time left until expiry, 0 once expired. */
+    [[nodiscard]] constexpr T remaining() const {
         return elapsed_ >= duration ? T{0} : duration - elapsed_;
     }
 
+    /** @brief Restarts the count from 0. */
     constexpr void reset() { elapsed_ = T{0}; }
 
 private:
@@ -155,16 +160,14 @@ private:
 };
 
 /**
- * @brief Periodic trigger — fires once per elapsed @ref period.
+ * @brief Fires once per elapsed period.
  *
- * The "do X every N seconds" idiom: feed it `dt` and it returns `true` on the
- * ticks where a full period has elapsed, carrying the remainder forward so the
- * average rate has no drift. If a single `dt` spans several periods it fires
+ * Feed it `dt` and it returns `true` on the ticks where a full @ref period has
+ * elapsed, carrying the remainder forward so the average rate has no drift. If a single `dt` spans several periods it fires
  * once and carries at most one period, so it fires once more on the next call
  * and drops the rest of the backlog (a stall does not replay a burst of fires);
  * the stored phase stays bounded by one period. An integral phase saturates
- * instead of wrapping. A non-positive @ref period never fires (avoids the
- * `period == 0` infinite-fire trap).
+ * instead of wrapping. A @ref period that is not positive, or not finite, never fires.
  *
  * @code
  * Periodic<> telemetry{100};       // every 100 ticks; or Periodic<float>{0.1f} for 10 Hz
@@ -178,10 +181,12 @@ class Periodic {
 public:
     T period{0}; ///< Trigger interval, in `dt` units (ticks or seconds). Must be > 0 to fire.
 
+    /** @brief Constructs a trigger with a period of 0, which never fires. */
     constexpr Periodic() = default;
+    /** @brief Constructs a trigger with the given period, in the units of dt. */
     constexpr explicit Periodic(T period_) : period(period_) {}
 
-    /** @brief Advance by @p dt; returns true once per elapsed period (never when period ≤ 0 or not finite). */
+    /** @brief Advances by @p dt and returns true once per elapsed period (never when the period is not positive or not finite). */
     constexpr bool operator()(T dt) {
         if (!detail::timer_period_valid(period)) {
             return false;
@@ -203,6 +208,7 @@ public:
         return false;
     }
 
+    /** @brief Restarts the period from 0. */
     constexpr void reset() { phase_ = T{0}; }
 
 private:

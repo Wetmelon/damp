@@ -7,7 +7,7 @@
 
 /**
  * @file damp/encoder/tracker.hpp
- * @brief Encoder position (exact) and speed (smoothed) from absolute counts:
+ * @brief Tracks an encoder's position and smoothed speed from absolute counts:
  *        design::encoder_tracker → EncoderTrackerResult → EncoderTracker
  *
  * @code
@@ -234,37 +234,41 @@ template<typename T, typename... Opts>
 } // namespace design
 
 /**
- * @brief Encoder position (exact) and speed (smoothed) from absolute counts, from
- *        design::encoder_tracker
+ * @brief Tracks an encoder's position and smoothed speed from absolute counts.
  *
- * Position is the last reading, extrapolated by the speed estimate between readings:
- * @f$ \theta = \theta_{meas} + \omega\,t_{since} @f$. Speed comes from a second-order
+ * Call `predict(dt)` every control tick, and `update(counts, dt)` when a reading arrives, with `dt` the
+ * time since the previous reading. `position()` and `omega()` read the estimate at any time.
+ *
+ * The position is the last reading, extrapolated by the speed estimate between readings,
+ * @f$ \theta = \theta_{meas} + \omega\,t_{since} @f$. The speed comes from a second-order
  * tracking loop (the encoder PLL) on the reading, critically damped at the design's @f$\omega_{bw}@f$:
- * @f$ k_p = 2\omega_{bw} @f$, @f$ k_i = \omega_{bw}^2 @f$.
+ * @f$ k_p = 2\omega_{bw} @f$, @f$ k_i = \omega_{bw}^2 @f$. Choose @f$\omega_{bw}@f$ above the bandwidth
+ * of the speed loop by the usual cascade ratio, and at most 0.5/Ts. The design refuses
+ * @f$\omega_{bw} T_s \ge 0.83@f$, where the loop is unstable.
  *
- * Setting @f$\omega_{bw}@f$:
- * - a cascade ratio above the speed-loop bandwidth;
- * - at most 0.5/Ts when run once per tick (the design refuses @f$\omega_{bw} T_s \ge 0.83@f$, where
- *   the loop goes unstable).
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
+ * static constinit EncoderTracker tracker{kTracker.as<float>()};
+ * // each control tick, dt after the last one:
+ * tracker.predict(dt);
+ * // on a reading, dt_reading after the last one:
+ * tracker.update(counts, dt_reading);
+ * const float speed = tracker.omega(); // counts/s
+ * @endcode
  *
- * Readings are absolute counts in a SplitReal (sub-count resolution at any travel). Unwrap
- * single-turn readings (PhaseUnwrapper) and validate them (EncoderGate) upstream; convert to
- * turns outside (AxisPosition). A quadrature count n means the shaft is in [n, n + 1), so
- * either position carries a constant −½ count offset; a calibration taken through the same
+ * Readings are absolute counts in a SplitReal, which keeps a resolution below one count at any travel.
+ * Unwrap a single-turn reading first (PhaseUnwrapper), check it (EncoderGate), and convert the position
+ * to the axis's units afterwards (AxisPosition). A quadrature count n means that the shaft is between n
+ * and n + 1, so the position has a constant offset of −½ count. A calibration taken through the same
  * tracker (encoder offset, homing) absorbs it.
  *
- * | Member | What it is |
- * | --- | --- |
- * | predict(dt) | advance by dt without a reading (every control tick): refused, nothing changed, on a failed design or a dt that is not finite or is negative (last_status() says so) |
- * | update(counts, dt) | one reading: refused, nothing changed, on a failed design, a reading that is not finite or a dt that is not finite or is negative (last_status() says so) |
- * | gains(), set_gains(spec) | the bandwidth in force (design::EncoderTrackerSpec), kₚ and kᵢ recomputed |
+ * A failed design does not compile when constant-evaluated, and the error names its status. At run time
+ * `valid()` is false, every `predict` and `update` is refused, and the state stays as it is.
  *
- * A failed design does not compile when constant-evaluated, the error naming its status; at run
- * time valid() is false and every update is refused.
- *
- * @tparam T     Scalar type.
- * @tparam Gains Where the loop's gains live: void, the default, for members, or the constants of a
- *               `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam T     Scalar type (default: float).
+ * @tparam Gains Where the gains are stored: `void` (the default) for members that `set_gains` changes.
+ *               `Law<kRes, T>` names the type that holds them as constants.
  */
 template<typename T = float, typename Gains = void>
 class EncoderTracker {
@@ -272,16 +276,16 @@ class EncoderTracker {
     static constexpr bool kHeld = !Store::constant;                       ///< The gains are members: set_gains changes them
 
 public:
-    /** @brief A tracker with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs a tracker with no design, which is not `valid()` until it is assigned one. */
     constexpr EncoderTracker() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the tracker from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr EncoderTracker(const design::EncoderTrackerResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : EncoderTracker(result.template as<T>()) {}
 
-    /** @brief From its design. */
+    /** @brief Constructs the tracker from its design, at the design's InitialEstimate. */
     constexpr EncoderTracker(const design::EncoderTrackerResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : meas_(design.x0(0)),
           est_(meas_),
@@ -292,13 +296,17 @@ public:
         }
     }
 
-    /** @brief The loop's bandwidth ω_bw in force. */
+    /** @brief Returns the bandwidth in force. */
     [[nodiscard]] constexpr design::EncoderTrackerSpec<T> gains() const { return {.bandwidth = k_->bandwidth}; }
 
     /**
-     * @brief Retune the loop's bandwidth: kₚ = 2ω_bw, kᵢ = ω_bw², the state kept
-     * @return false, nothing changed, on a tracker that is not valid() or for an ω_bw design::encoder_tracker
-     *         would refuse at the design's Ts
+     * @brief Changes the loop's bandwidth, with the position and the speed kept.
+     *
+     * The gains kₚ and kᵢ are computed again from it.
+     *
+     * @param spec The new bandwidth.
+     * @return True when it is in force. False, with nothing changed, on a tracker that is not valid() or for a
+     *         bandwidth that `design::encoder_tracker` would refuse at the design's Ts.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerSpec<T>& spec)
@@ -313,10 +321,14 @@ public:
     }
 
     /**
-     * @brief Install another design, in any scalar: the bandwidth, and whether position() interpolates
+     * @brief Installs another design, in any scalar, with the position and the speed kept.
      *
-     * The position and the speed stay. It starts a runtime that is not valid(), as one built from the design.
-     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
+     * It takes the bandwidth and whether `position()` interpolates. On a tracker that is not valid() it starts
+     * the tracker, as the constructor does.
+     *
+     * @param result The design, at the same Ts.
+     * @return True when it is in force. False, with nothing changed, for a failed design, one for another
+     *         `sample_time()`, or one that this scalar cannot hold.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -330,10 +342,10 @@ public:
     }
 
     /**
-     * @brief Advance time by @p dt [s] without a reading (cheap; run every control tick)
+     * @brief Advances the estimate by `dt` [s] without a reading; run it every control tick.
      *
-     * Refused, nothing changed, on a tracker that is not valid() or for a dt that is not finite or is
-     * negative; last_status() says so until the next update.
+     * It is refused, with nothing changed, on a tracker that is not valid() and for a `dt` that is negative or
+     * not finite. `last_status()` then says so until the next update.
      */
     constexpr void predict(T dt) {
         if (!valid_ || !detail::period_usable(dt)) {
@@ -345,12 +357,14 @@ public:
     }
 
     /**
-     * @brief Take an absolute reading [counts]; @p dt [s] since the previous reading. The residual
-     *        and the correction read one stored estimate (detail::correct_estimate).
+     * @brief Takes an absolute reading and corrects the position and the speed with it.
      *
-     * Refused (last_status()), nothing changed, on a failed design, a reading that is not finite
-     * or a dt that is not finite or is negative. At a dt of 0 the reading is taken as the position
-     * and corrects nothing.
+     * It is refused, with nothing changed, on a tracker that is not valid(), for a reading that is not finite,
+     * and for a `dt` that is negative or not finite. `last_status()` says which happened. With a `dt` of 0 the
+     * reading is kept as the last one, and the loop is not corrected.
+     *
+     * @param pos_meas The reading [counts].
+     * @param dt       Time since the previous reading [s].
      */
     constexpr void update(const SplitReal<T>& pos_meas, T dt) {
         if (!valid_ || !damp::isfinite(pos_meas.frac) || !detail::period_usable(dt)) {
@@ -367,7 +381,7 @@ public:
         record(true);
     }
 
-    /** @return [counts] the last reading extrapolated by ω since it was taken, or the loop's estimate when interpolating */
+    /** @brief Returns the position [counts]: the last reading extrapolated by the speed since it was taken, or the loop's own estimate with InterpolatePosition. */
     [[nodiscard]] constexpr SplitReal<T> position() const {
         if (k_->interpolate) {
             return est_;
@@ -375,13 +389,19 @@ public:
         return meas_ + (omega_ * since_);
     }
 
-    /** @return [counts/s] smoothed speed */
+    /** @brief Returns the smoothed speed [counts/s]. */
     [[nodiscard]] constexpr T omega() const { return omega_; }
 
-    /** @brief Restart from [position (counts), speed (counts/s)], zeros when left out (not the design's InitialEstimate). */
+    /**
+     * @brief Restarts the tracker from a position [counts] and a speed [counts/s].
+     *
+     * Left out, both are 0, and not the design's InitialEstimate.
+     *
+     * @param x0 The position, then the speed.
+     */
     constexpr void reset(const ColVec<2, T>& x0 = ColVec<2, T>{}) { reset(SplitReal<T>{x0[0]}, x0[1]); }
 
-    /** @brief Restart from an absolute position [counts] (e.g. after homing) and speed [counts/s]. */
+    /** @brief Restarts the tracker from an exact position [counts], such as one after homing, and a speed [counts/s]. */
     constexpr void reset(const SplitReal<T>& pos, T omega) {
         meas_ = pos;
         est_ = pos;
@@ -390,11 +410,15 @@ public:
         last_status_ = UpdateStatus::ok;
     }
 
-    /** @brief [s] The period between readings the design was certified at. */
+    /** @brief Returns the period between readings that the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
-    /** @brief False when it was built from a failed design (or default-constructed). */
+    /** @brief Returns true when the tracker was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief What the last update did: taken, or refused (nothing changed); refused too once predict refused its dt, until the next update. */
+    /**
+     * @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`).
+     *
+     * A `predict` that refuses its dt sets `refused` too, until the next update.
+     */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:

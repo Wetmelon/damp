@@ -380,7 +380,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @brief Designs the filter on a discrete plant, its gain the steady-state Kalman gain of a noise,
  *        placed at z-plane error poles, or given.
  *
- * The filter is a FixedGainObserver on the model that the plant and the options build. One call designs
+ * Designs a state observer, which estimates a plant's states from its readings with a constant gain. The
+ * filter is a FixedGainObserver on the model that the plant and the options build. One call designs
  * it for every kind of gain. The gain spec is the argument after the plant, and its type says which kind
  * it is. `design::kalman` is this call for a noise, under the name you would search for. The result is the
  * ObserverResult of the spec's kind, and `FixedGainObserver obs{res}` or `Law<kRes, T>` deploys any of

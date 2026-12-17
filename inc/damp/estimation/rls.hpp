@@ -12,7 +12,7 @@
  * RLS for a linear-in-parameters regression @f$ y = \phi^\top \theta + e @f$ with NP parameters,
  * one update per sample; NP = 1 is the scalar case (a ColVec<1, T> regressor converts from T).
  *
- * Forgetting is a memory in seconds, τ: each update weighs the past by
+ * Forgetting is a memory in seconds, τ: each update weights the past by
  * @f$ \lambda = e^{-T_s/\tau} @f$, so the same τ means the same memory at any sample rate, and
  * τ left out (unbounded) never forgets, λ = 1. Forgetting divides P by λ every sample, so without
  * persistent excitation P would grow without bound (estimator windup): the covariance is capped at
@@ -421,26 +421,41 @@ template<bool Limited = true, bool Checked = false, size_t NP, typename T>
 
 /**
  * @ingroup estimators
- * @brief Recursive least-squares runtime (NP parameters), from design::rls
+ * @brief Runs a recursive least-squares estimator, which fits a linear regression's NP parameters to one sample at a time.
  *
- * One update per sample, update(φ, y). A failed design does not compile when constant-evaluated,
- * the error naming its status; at run time valid() is false and every update is refused.
+ * The regression is y = φᵀθ. Call `update(φ, y)` once per sample with the regressor φ and the reading
+ * y, and read the estimate in `state().theta`. `last_status()` says whether the update was taken.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, kTs);
+ * static constinit RLS<2, float> rls{kRls};
+ * // each sample: rls.update(ColVec{x1, x2}, y); theta = rls.state().theta;
+ * @endcode
+ *
+ * `valid()` only says that the design ran. The estimate is as good as the data: a regressor that does not
+ * excite every parameter leaves the covariance `state().covariance` large.
+ *
+ * A complex regression, y = φᴴθ, runs on a real design converted:
+ * `RLS<NP, damp::complex<float>> rls{res};`, which projects nothing and has no `limits()`.
  *
  * | Member | What it is |
  * | --- | --- |
- * | update(φ, y) | one sample: refused, nothing changed, on a failed design, a regressor or reading that is not finite, or λ + φᵀPφ degenerate (last_status() says so) |
- * | output(φ) | the model's output φᵀθ, a query |
- * | gains(), set_gains(g) | the memory τ and prior p₀ in force (design::RLSGains): λ recomputed at the design's Ts |
- * | limits(), set_limits(lim) | the box θ is projected into (design::RLSLimits), on a real scalar |
- * | reset(), reset(θ₀) | back to the design's θ₀, or another, and P = p₀·I |
+ * | update(φ, y) | one sample: refused, nothing changed, on a failed design, for a φ or a y that is not finite, or when the covariance is no longer positive |
+ * | output(φ) | the model's output φᵀθ |
+ * | state() | the estimate θ, its covariance P, and the last update's prediction, residual and gain (RLSState) |
+ * | gains(), set_gains(g), set_gains(res) | the memory τ and the prior p₀ in force (design::RLSGains); change them, or install another design |
+ * | limits(), set_limits(lim) | the box θ is projected into (design::RLSLimits), on a real scalar; move it |
+ * | forgetting_factor(), sample_time() | λ, the weight an update gives the past; the design's Ts [s] |
+ * | valid(), last_status() | whether the design runs; whether the last update was taken or refused |
+ * | reset(), reset(θ₀) | back to the design's θ₀, or to another, with P = p₀·I |
  *
- * A complex regression, y = φᴴθ, runs on a real design converted:
- * `RLS<NP, damp::complex<float>> rls{res};`, which projects nothing and has no limits().
- *
- * @tparam NP Parameters
- * @tparam T  Scalar type (float, double, or a complex one, which projects nothing)
+ * @tparam NP    Number of parameters
+ * @tparam T     Scalar type: float, double, or a complex one, which projects nothing
  * @tparam Gains Where the gains live: void, the default, for members, or the constants of a `constexpr`
  *               design's Law<kRes, T> (detail::ConstantGainSet)
+ *
+ * @see "System Identification: Theory for the User" (Ljung, 1999), §11.2
  */
 template<size_t NP, typename T = float, typename Gains = void>
 class RLS {
@@ -459,7 +474,7 @@ public:
     constexpr RLS(const design::RLSResult<NP, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : RLS(result.template as<T>()) {}
 
-    /** @brief From its design. */
+    /** @brief From its design. A failed one does not compile when constant-evaluated, and the error names its status. */
     constexpr RLS(const design::RLSResult<NP, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : state_{.theta = design.theta0, .covariance = prior_covariance(design.gains.p0)},
           valid_(detail::design_runs(design.success, design.status, detail::rls_tuning_valid(design.gains, design.Ts, NP))) {
@@ -469,12 +484,15 @@ public:
     }
 
     /**
-     * @brief Update the estimate with one sample y = φᵀθ + noise
+     * @brief Updates the estimate with one sample of y = φᵀθ.
      *
-     * Refused (last_status()), θ and P left as they were, if the design failed, the regressor or
-     * the reading is not finite, or λ + φᵀPφ is degenerate (P has lost positive
-     * semi-definiteness). A zero regressor is a valid sample that carries no information: θ is
-     * unchanged. Taken is not a PE claim.
+     * Refused (last_status()), θ and P unchanged, when the design failed, when the regressor or the reading
+     * is not finite, or when λ + φᵀPφ is not positive (P has lost positive semi-definiteness). A regressor
+     * of zeros is a valid sample without information: θ stays. An update that is taken does not mean that
+     * the data excites every parameter.
+     *
+     * @param phi Regressor φ
+     * @param y   Reading
      */
     constexpr void update(const ColVec<NP, T>& phi, T y) {
         if (!valid_) {
@@ -512,15 +530,15 @@ public:
         record(true);
     }
 
-    /** @brief The model's output φᵀθ for the regressor @p phi: a query, which changes nothing (no time update). */
+    /** @brief Returns the model's output φᵀθ for the regressor `phi`, and changes nothing. */
     [[nodiscard]] constexpr T output(const ColVec<NP, T>& phi) const {
         return dot(phi, state_.theta);
     }
 
-    /** @brief Restart from the design's θ₀ and the prior covariance p₀·I. */
+    /** @brief Restarts from the design's θ₀ and the prior covariance p₀·I. */
     constexpr void reset() { reset(k_->theta0); }
 
-    /** @brief Restart from @p theta0, projected into the box, and the prior covariance p₀·I. */
+    /** @brief Restarts from @p theta0, projected into the box, and the prior covariance p₀·I. */
     constexpr void reset(const ColVec<NP, T>& theta0) {
         state_ = RLSState<NP, T>{.theta = projected(theta0), .covariance = prior_covariance(k_->gains.p0)};
         last_status_ = UpdateStatus::ok;
@@ -530,7 +548,7 @@ public:
     [[nodiscard]] constexpr design::RLSGains<scalar_type> gains() const { return k_->gains; }
 
     /**
-     * @brief Retune the memory τ and the prior p₀: λ = e^{−Ts/τ} at the design's Ts
+     * @brief Retunes the memory τ and the prior p₀: λ = e^{−Ts/τ} at the design's Ts
      *
      * θ and P are kept; the new p₀ caps tr P from the next update and is the prior of the next
      * reset. Refused (false, nothing changed) on an estimator that is not valid() and for a τ or
@@ -550,7 +568,7 @@ public:
     }
 
     /**
-     * @brief Install another design, in any scalar: the memory τ, the prior p₀ and the θ₀ that reset() returns to
+     * @brief Installs another design, in any scalar: the memory τ, the prior p₀ and the θ₀ that reset() returns to
      *
      * θ, P and the box stay. It starts a runtime that is not valid(), as one built from the design.
      * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
@@ -575,9 +593,10 @@ public:
     }
 
     /**
-     * @brief Move the box θ is projected into, from the next update (θ is not moved now)
-     * @return false, nothing changed, for a box that is not one (an end NaN or ±Inf, or a lower
-     *         end above its upper one)
+     * @brief Moves the box θ is projected into, from the next update (θ is not moved now)
+     * @return false, nothing changed, for a box that is not one (an end NaN or ±Inf, or a lower end above
+     *         its upper one), or, on a `constexpr` design's ::Tunable whose design has no ParameterLimits, for
+     *         one that bounds anything
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::RLSLimits<NP, scalar_type>& lim)

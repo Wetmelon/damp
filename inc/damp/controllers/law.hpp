@@ -7,7 +7,7 @@
 
 /**
  * @file law.hpp
- * @brief Law<kRes, T>: the runtime a design result deploys as, named by the result
+ * @brief Gives the runtime a design deploys as, from the design's result: Law<kRes, T>.
  *
  * Law is written once, here. Each runtime's header registers the results it runs
  * (detail::law_family, detail/law_family.hpp) and exports this header.
@@ -16,138 +16,128 @@
 #include "damp/controllers/detail/law_detail.hpp" // IWYU pragma: export
 #include "damp/controllers/detail/law_family.hpp" // IWYU pragma: export
 
+// A product with a matrix of a constexpr design goes through detail::sparse_mul (matrix/pattern_matrix.hpp),
+// expanded at compile time over the entries that are not exactly 0. A design made at start-up is
+// detail::StartUpLaw, which refuses its construction. Each runtime's header registers its results and
+// says in their law_family what the structure is.
+
 namespace damp {
 
 /**
- * @brief The runtime a design result deploys as, named by the result: `Law<kRes, float> law;`
+ * @brief Gives the runtime a design deploys as, from the design's result: `Law<kRes, float> law;`.
  *
- * A struct member's type cannot be deduced, so it is named by its design instead of its sizes.
- * kRes is a named result with static storage (namespace scope, or a `static` member or local).
- *
- * A `constexpr` kRes's Law has three spellings, the same ticks on each:
- * - `Law<kRes, T>`, the default: the structure is the design's (which terms exist, the sizes,
- *   which entries of each matrix are exactly 0, which limits it gives), and the values, the gains
- *   and the limits, are constants of the type, in flash and folded into the tick: no RAM for them,
- *   and no set_gains or set_limits. A term or a limit the design does not have costs no code and
- *   no RAM. For
- *   deploying a fixed design; where flash has wait states and no cache, keep the tick in RAM or
- *   tightly coupled memory.
- * - `Law<kRes, T>::Tunable`: the same structure with the values members, which set_gains and
- *   set_limits retune at run time within that structure, refusing (false, nothing changed) a gain
- *   that needs a term or a nonzero, or a limit, the design does not have. A limit the design left
- *   out reads back unbounded from limits(), and set_limits takes it unbounded again. For gains or
- *   limits that move at run time.
- * - `Law<kRes, T>::Dense`: the family's runtime class on dense members, which any design of the
- *   same shape fits: a retune that changes the structure (a PI becoming a PID, a new nonzero in
- *   K, a limit the design left out), a member a redesign assigns, `Law<kRes, T>::Dense
- *   law{kRes.as<T>()};`.
- *
- * Nothing is assigned to the Law or to its ::Tunable: assigning is a compile error that names
- * set_gains and ::Dense. Their design is checked where they are declared, a failed one a compile
- * error, so their valid() is true with no flag and no branch in the tick. An MPC on the measured
- * state and an MHE are the exceptions: their Law is their runtime, which keeps the flag.
- *
- * Every product with a matrix of a `constexpr` design's Law or ::Tunable goes through one masked
- * product (matrix/pattern_matrix.hpp: sparse_mul), expanded at compile time over the
- * entries of the design's matrix that are not exactly 0: the Law holds those entries' values as
- * constants of the type, ::Tunable as members, and ::Dense holds every entry, its product the
- * dense one. A zero entry is never written into the code, so it costs nothing under any
- * floating-point flags: no -ffinite-math-only or -fno-signed-zeros is needed to drop 0·x, which
- * IEEE rules make NaN for an infinite x. That removes the sparse work of a delay state, a plant
- * with an integrator, decoupled axes, a block-diagonal plant or a measurement of a single state. A
- * zero that comes from the model stays a zero on any redesign on that model; one that a weight
- * happened to produce may not, and a gain that needs it is ::Dense's.
- *
- * On a kRes initialized at start-up, from values measured or identified at init, there is no
- * structure from the design and nothing to hold as constants of a type, so its Law is refused where
- * it is constructed, with a message naming `::Dense` (detail::StartUpLaw): such a design deploys as
- * the family's runtime on dense members, `Law<kRes, T>::Dense law{kRes.as<T>()};`, which a runtime
- * of the same shape assigned replaces. A repetitive design's buffer is its period, so a start-up one
- * names the buffer its ::Dense runs on in its call, design::repetitive<MaxPeriod>(spec, Ts). A
- * start-up design::mhe's Law is not refused: an MHE's data are members on every spelling, so it is
- * the ::Dense itself.
+ * `kRes` is a design result with a name and static storage: at namespace scope, or a `static`
+ * member or local. The type is named by the design instead of its sizes, so it can be written where
+ * C++ deduces no type, such as a struct member.
  *
  * @code
- * inline constexpr auto kRes = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = Rn});
+ * constexpr double kTs = 0.01;
+ * static constexpr auto kRes = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = Rn});
+ *
+ * static constinit Law<kRes, float> law; // the design's law, in float
+ * // each tick: u = law.step(y);
  *
  * struct Axis {
- *     Law<kRes, float> law; // the design's law, in float, on its nonzeros as constants
+ *     Law<kRes, float> law; // as a member
  *     float            offset{0.0f};
  * };
  * @endcode
  *
- * A design and its law belong in the file that ticks them, both `static`
- * (`static constexpr auto kRes = design::…;`, `static constinit Law<kRes, T> law;`), and other
- * files call that file's functions. A design several files must name sits in a header as
- * `inline constexpr`, as above, and one file defines the law (`constinit Law<kRes, T> law;`). Law
- * names its design by reference, and a plain `constexpr` at namespace scope has internal linkage,
- * one kRes per file, so each file's Law is a different type. Clang then gives the law internal
- * linkage and does not emit it for the other files: it warns that the law is not defined
- * (-Wundefined-internal), and the link fails with an undefined symbol. GCC links it.
+ * @par Choosing a spelling
+ * A `constexpr` design has three spellings, which run the same law. They differ in where the gains
+ * and the limits live, and in what can change at run time.
  *
- * The runtime's header defines it for the results that runtime is built from, each with the three
- * spellings and what set_gains retunes on ::Tunable:
- * - StateFeedback, the LQ runtime (controllers/state_feedback_runtime.hpp, which lqr.hpp, lqi.hpp,
- *   lqg.hpp and lqgi.hpp include): K, the integrated outputs, the target's maps and
- *   the filter on the design's nonzeros; set_gains(K) retunes the gain (the integrators'
- *   back-calculation map recomputed), set_gains(res) installs a redesign of the same shape.
- * - The observers (estimation/fixed_gain_observer.hpp), design::observer's of any kind:
- *   FixedGainObserver's A, B, C, D and M, set_gains(M) and set_gains(res). A filter designed from a
- *   noise (design::kalman's) also names its recursive filter, `Law<kRes, float>::Recursive` (and
- *   `::Tunable::Recursive`, the same type): the KalmanFilter of the same model and noise, on the
- *   design's constants, as it has no gain to set. On a gain placed or given, `::Recursive` does not
- *   compile and says why.
- * - design::eso's ESO (estimation/eso.hpp): Φ, Γ and L, set_gains(res).
- * - The model inverses (design/model_inverse.hpp: StateFeedforward, OutputInverse): their maps,
- *   set_gains(res).
- * - MPC (controllers/mpc.hpp): its QP data is dense, members that set_limits rewrites on every
- *   spelling, and its filter, when it has one, is on the design's nonzeros, constants on the Law
- *   and members on ::Tunable, retuned through `law.estimator`. A Law or
- *   ::Tunable has u rows in its QP only where the design bounds u.
- * - design::mhe's MHE (estimation/mhe.hpp): its QP data in members, with rows on d̂ only where the
- *   design bounds it. Its ::Tunable is its Law.
+ * | Spelling | Gains and limits | What can change at run time | Use it for |
+ * | --- | --- | --- | --- |
+ * | `Law<kRes, T>` | constants of the type, in flash and folded into the tick, with no RAM | nothing: it has no `set_gains` and no `set_limits` | a fixed design |
+ * | `Law<kRes, T>::Tunable` | members, on the design's structure | their values, within that structure, with `set_gains` and `set_limits` | gains or limits that move at run time |
+ * | `Law<kRes, T>::Dense` | members, every term and every entry held | anything a design of the same shape has, with `set_gains` and `set_limits`, or by assigning a redesign | a retune that changes the structure, and a design made at start-up |
  *
- * Each SISO law's structure, when kRes is `constexpr`: PIDController (controllers/pid.hpp:
- * design::pid, the narrowest mode its gains need and the terms they hold: K_p, b, c, T_f and T_t
- * at an exact 0 or 1 are no member and no code; `::Dense` the full PID), PRController
- * (controllers/pr.hpp: design::pr, the bank's resonators), LeadLagController
- * (controllers/lead_lag.hpp: the sections), RepetitiveController (controllers/repetitive.hpp: its
- * buffer the design's period, no set_gains), SMCController and STSMCController
- * (controllers/smc.hpp, controllers/stsmc.hpp), ADRCController (controllers/adrc.hpp: the order,
- * its ESO's maps constants on the Law and members on `::Tunable`), ExtremumSeekingController
- * (controllers/esc.hpp: its low-pass at lp_omega = 0 none) and SmithPredictor
- * (controllers/smith_predictor.hpp: the delay states and its primary the PID's narrowest mode and
- * terms, no stale gain for a delay of whole samples; `::Dense` a full PID primary); the SMC's
- * boundary layer, the STSMC's k_lin and φ and the PR's tracking time likewise, where the design
- * leaves them at 0. On the Law the gains, T_s, the coefficients the tick computes from them and the
- * limits fold into it.
+ * Where flash has wait states and no cache, keep the tick of a `Law<kRes, T>` in RAM or in tightly
+ * coupled memory.
  *
- * The scalar estimators, their gains and limits constants of the type as a SISO law's are:
- * - design::pll's PLL (filters/pll.hpp), of the input its design names: the phase loop, its loop
- *   filter's PI and its band, which set_limits(lim) moves.
- * - design::encoder_tracker's EncoderTracker (encoder/tracker.hpp).
- * - design::sogi_fll's SOGIFLL (filters/sogi.hpp), and set_limits(lim) for its band;
- *   design::exact_differentiator's RobustExactDifferentiator (filters/differentiator.hpp).
- * - design::dob's DOB and design::classical_dob's ClassicalDOB (estimation/dob.hpp): a box on d̂ the
- *   design leaves out is none.
- * - design::madgwick's, design::mahony's and design::complementary's filters
- *   (estimation/sensor_fusion.hpp). A Mahony filter at Kᵢ = 0 holds no integral.
- * - design::rls's RLS (estimation/rls.hpp), design::first_order_plant_estimator's and
- *   design::parameter_drift_monitor's (estimation/parameter_estimation.hpp): θ, P and the averages
- *   are memory, members on every spelling.
- * Each retunes with set_gains(g), its spec or gains, and takes a redesign with set_gains(res).
+ * @par Structure
+ * The structure of a design is which terms it has, its sizes, which limits it gives, and which
+ * entries of each matrix are exactly 0. `Law<kRes, T>` and `::Tunable` keep it, so a term, a limit
+ * or an entry that the design does not have costs no code and no RAM.
  *
- * - The filter designs (filters/): FirstOrderSection, Biquad, BiquadCascade, LowPass and FirFilter,
- *   their coefficients constants, a FIR's delay line the design's own taps; set_gains(res).
+ * `::Tunable` refuses a gain that needs a term or a nonzero the design does not have, and a limit
+ * the design left out: the setter returns false and nothing changes. A limit left out reads back
+ * unbounded from `limits()`, and `set_limits` takes it unbounded again. `::Dense` takes them all: a
+ * PI can become a PID, `K` can gain a nonzero, and a limit left out can be set.
  *
- * The ESKFs and INS, whose noise and gates are no gain, and the relay test, an experiment, have no
- * Law: each deploys as its runtime built from the result
- * (`ErrorStateKalmanFilter<9, float> eskf{kRes.as<float>()};`), and a Law of one does not compile and
- * says so. Nor has design::state_variable_filter's: its StateVariableFilter runs the one design on
- * as many signals as the caller names, which the design does not hold.
+ * A zero that comes from the model stays a zero in any redesign on that model. A zero that a weight
+ * happened to produce may not, and a gain that needs that entry needs `::Dense`.
  *
- * @tparam Res The design result
- * @tparam T   The runtime scalar
+ * The tick multiplies only by the entries that are not exactly 0. This removes the work of a delay
+ * state, a plant with an integrator, decoupled axes, a block-diagonal plant or a measurement of a
+ * single state. It needs no floating-point flag: the zeros are not in the code, where a compiler
+ * has to keep `0·x` unless `-ffinite-math-only` and `-fno-signed-zeros` let it drop the product.
+ *
+ * @par Checks and assignment
+ * A `Law<kRes, T>` and its `::Tunable` are checked where they are declared. A failed design does
+ * not compile, so `valid()` is always true, with no flag and no branch in the tick. An MPC on the
+ * measured state and an MHE are the exceptions: their `Law` is their runtime, which keeps the flag.
+ *
+ * Assigning a design or another runtime to either is a compile error, whose message names
+ * `set_gains` and `::Dense`. For a member that a redesign replaces, declare
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ *
+ * @par A design made at start-up
+ * A design made when the program starts, from values measured or identified then, has no structure
+ * to keep and no constants to fold. Its `Law<kRes, T>` does not compile, and the message names
+ * `::Dense`: deploy it as `Law<kRes, T>::Dense law{kRes.as<T>()};`. Two designs need a note:
+ * - A repetitive design's buffer is its period, so one made at start-up names the size of its
+ *   buffer in the design call, `design::repetitive<MaxPeriod>(spec, Ts)`.
+ * - An MHE holds its data as members on every spelling, so the `Law` of a `design::mhe` made at
+ *   start-up compiles. It is the `::Dense` itself.
+ *
+ * @par Where the design and the law go
+ * Put the design and its law in the file that ticks them, both `static`, as above, and let other
+ * files call that file's functions. A design that several files must name goes in a header as
+ * `inline constexpr`, and one file defines the law, `constinit Law<kRes, T> law;`.
+ *
+ * Do not share a plain `constexpr` design through a header. It has internal linkage, so each file
+ * has its own `kRes` and its own `Law` type. GCC links such a law. Clang warns that it is not
+ * defined (`-Wundefined-internal`), and the link fails with an undefined symbol.
+ *
+ * @par What each design deploys as
+ * `set_gains(g)` takes the gains or the spec, and `set_gains(res)` a redesign of the same shape.
+ * `set_limits(lim)` takes the limits.
+ *
+ * | Design | Runtime | Retuned on `::Tunable` with |
+ * | --- | --- | --- |
+ * | `design::state_feedback` | `StateFeedback`, with its gain, its target's maps and its estimator on the design's nonzeros | `set_gains(K)` for the gain alone, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::mpc` | `MPC`. Its QP data are members on every spelling, with rows on `u` only where the design bounds `u`. Its estimator is on the design's nonzeros | `set_limits(lim)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
+ * | `design::observer`, `design::kalman` | `FixedGainObserver`. With a `KalmanNoise`, `Law<kRes, T>::Recursive` is the `KalmanFilter` of the same model and noise, and does not compile for a gain placed or given | `set_gains(M)`, `set_gains(res)` |
+ * | `design::mhe` | `MHE`. Its QP data are members, with rows on d̂ only where the design bounds it. Its `::Tunable` is its `Law` | `set_limits(lim)` |
+ * | `design::eso` | `ESO` | `set_gains(res)` |
+ * | `design::state_feedforward`, `design::output_inverse` | `StateFeedforward`, `OutputInverse` | `set_gains(res)` |
+ * | `design::pid` | `PIDController`, in the narrowest mode its gains need. `Kp`, `Tf` and `tracking_time` at 0, and `b` and `c` at 0 or 1, are no member and no code. `::Dense` is the full PID | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::pr` | `PRController`, with the design's resonators, and no tracking time where it is 0 | `set_gains(g)`, `set_frequency(w0)`, `set_limits(lim)` |
+ * | `design::lead_lag`, `design::lead`, `design::lag`, `design::lead_lag_direct` | `LeadLagController`, with the design's sections | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::smc`, `design::stsmc` | `SMCController`, `STSMCController`, without the boundary layer or the linear terms a design leaves at 0 | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::adrc` | `ADRCController` of the design's order, with its ESO | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::smith_predictor` | `SmithPredictor`, its primary the design's PID in its narrowest mode. `::Dense` has a full PID | `primary().set_gains(g)`, `set_limits(lim)` |
+ * | `design::repetitive`, `design::repetitive_binomial` | `RepetitiveController`, on a buffer of the design's period | nothing: a new period needs a new buffer |
+ * | `design::esc`, `design::esc_mppt` | `ExtremumSeekingController`, without a low-pass at `lp_omega = 0` | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::pll` | `PLL` of the input the design names | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::sogi_fll` | `SOGIFLL` | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::encoder_tracker`, `design::exact_differentiator` | `EncoderTracker`, `RobustExactDifferentiator` | `set_gains(g)`, `set_gains(res)` |
+ * | `design::dob`, `design::classical_dob` | `DOB`, `ClassicalDOB` | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::complementary`, `design::madgwick`, `design::mahony` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter`, the last without an integral at `Ki = 0` | `set_gains(g)`, `set_gains(res)` |
+ * | `design::rls`, `design::first_order_plant_estimator` | `RLS`, `FirstOrderPlantEstimator`, their estimates members on every spelling | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::parameter_drift_monitor` | `ParameterDriftMonitor`, its averages members on every spelling | `set_gains(g)`, `set_gains(res)` |
+ * | the filter designs (`design::lowpass`, `design::notch`, `design::fir`, …) | `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass` or `FirFilter` | `set_gains(res)` |
+ *
+ * A few designs have no `Law`, and naming one does not compile. The ESKFs and the INS have a noise
+ * and gates but no gain, and the relay test is an experiment: each deploys as its runtime built
+ * from the result, `ErrorStateKalmanFilter<9, float> eskf{kRes.as<float>()};`.
+ * `design::state_variable_filter` deploys as a `StateVariableFilter`, which runs the one design on
+ * as many signals as you name.
+ *
+ * @tparam Res The design's result: a named object with static storage
+ * @tparam T   The scalar the runtime ticks in, such as `float`
  */
 template<const auto& Res, typename T>
 struct Law {

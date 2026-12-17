@@ -7,16 +7,16 @@
 
 /**
  * @file excitation.hpp
- * @brief Allocation-free excitation generators — umbrella
+ * @brief The test signals: every design and generator of estimation/excitation/
  *
- * One generator per header (design + runtime together), matching controllers/:
- * - excitation/chirp.hpp
- * - excitation/prbs.hpp
+ * Each signal has its own header, with its design and its generator:
+ * - excitation/step.hpp
  * - excitation/step_train.hpp
  * - excitation/ramp.hpp
- * - excitation/multi_sine.hpp
  * - excitation/impulse.hpp
- * - excitation/step.hpp
+ * - excitation/chirp.hpp
+ * - excitation/prbs.hpp
+ * - excitation/multi_sine.hpp
  * - excitation/stepped_sine.hpp
  */
 

@@ -690,10 +690,10 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * @brief Finds an operating point `(x, u)` of a nonlinear model where `ẋ = f(x, u)` equals 0 (or a
  *        given `StateDerivative`) while holding fixed states, fixed inputs, and output targets.
  *
- * Solves for an operating point of a nonlinear continuous model
- * @f$\dot x = f(x, u),\; y = h(x, u)@f$, and returns it as an `OperatingPoint` to pass to
- * `design::linearize`. You fix some states and inputs and give some outputs a target, and the trim
- * solves for the other states and inputs by scaled Levenberg–Marquardt.
+ * Finds the state and input at which a nonlinear model rests, as an operating point to linearize it
+ * about. The model is @f$\dot x = f(x, u),\; y = h(x, u)@f$, in continuous time. You fix some states
+ * and inputs and give some outputs a target, and the trim solves for the other states and inputs. It
+ * returns an `OperatingPoint` to pass to `design::linearize`.
  *
  * @code
  * // Pendulum held still at 0.5 rad: θ fixed, θ̇ and τ solved (τ = −m g ℓ sin θ)
@@ -707,26 +707,12 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * and the outputs held at a target must together number the model's inputs. Any other count does
  * not compile.
  *
- * Each Levenberg–Marquardt step solves the damped least-squares system
- * @f$[W J;\; \mu D]\,\delta = [-W r;\; 0]@f$ by Householder QR, without forming @f$J^\top J@f$. A
- * step is taken when it lowers @f$\|W r\|@f$, and @f$\mu@f$ is then divided by 4. Otherwise
- * @f$\mu@f$ is multiplied by 4. `J` comes from the model's `jacobian(x, u)` when it has one, else
- * from central differences. `W` scales each equation by the size of its terms @f$s_i@f$ at the
- * current point, so equations in different units count alike. `D` scales each unknown by the
- * largest norm of its column so far (Moré), so the step does not depend on the unknowns' units. The
- * search stops when the residual reaches the rounding of its terms, when a step is below the
- * rounding of the entries, when no step lowers @f$\|W r\|@f$ (@f$\mu^2 > 1/\varepsilon@f$), or
- * after 100 steps.
- *
- * The answer is certified. Each equation must satisfy
- * @f$|r_i| \le \max\bigl(64(N_X + N_U)\,\varepsilon\,s_i,\; \text{tol}_i\bigr)@f$, where
- * @f$s_i = \sum_j |\partial r_i/\partial v_j|\max(|v_j|, 1) + |\text{target}_i|@f$ is the size of
- * the terms that form it, with @f$v = [x; u]@f$, and @f$\text{tol}_i@f$ is the `RestTolerance`
- * entry for it (0 without one). Otherwise the status is `not_converged`, and `operating_point`
- * holds the last iterate. The search may have ended in a local minimum that is not a root, because
- * the model has no equilibrium where you asked or the guess was too far from it. Or the model's
- * evaluation rounds by more than the size of its terms (large constants that cancel, a state
- * carried on a large offset). A `RestTolerance` is for that second case.
+ * The answer is certified: each equation must hold to the rounding of its terms, or to the
+ * `RestTolerance` entry for it. Otherwise the status is `not_converged`, and `operating_point` holds
+ * the last iterate. The search may have ended in a local minimum that is not a root, because the model
+ * has no equilibrium where you asked or the guess was too far from it. Or the model's evaluation
+ * rounds by more than the size of its terms (large constants that cancel, a state carried on a large
+ * offset). A `RestTolerance` is for that second case.
  *
  * The trim finds one point, the one the search reaches from the guess. A model with several, such
  * as a pendulum that hangs or stands upright, gives the one near the guess. The trim does not bound
@@ -778,10 +764,29 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * - `invalid_parameter`: an entry of the guess, the targets or the `StateDerivative` is not finite,
  *   the `JacobianStep` is not finite and positive, or an entry of the `RestTolerance` is negative
  *   or not finite.
- * - `bad_weights`: the model's value at the guess is not finite, or an index of `FixedStates` or
- *   `FixedInputs` is out of range or listed twice.
+ * - `bad_weights`: the model or its Jacobian is not finite at the guess, or an index of `FixedStates`
+ *   or `FixedInputs` is out of range or listed twice.
  * - `bad_output_lists`: an index of `TrackedOutputs` is out of range or listed twice.
- * - `not_converged`: the residual of an equation is past the certificate's bound.
+ * - `not_converged`: the residual of an equation is past the certificate's bound (Algorithm).
+ *
+ * @par Algorithm
+ * Levenberg–Marquardt on the free entries of `x` and `u`, scaled. Each step solves the damped
+ * least-squares system @f$[W J;\; \mu D]\,\delta = [-W r;\; 0]@f$ by Householder QR, without forming
+ * @f$J^\top J@f$. A step is taken when it lowers @f$\|W r\|@f$, and @f$\mu@f$ is then divided by 4.
+ * Otherwise @f$\mu@f$ is multiplied by 4. `J` comes from the model's `jacobian(x, u)` when it has one,
+ * else from central differences. `W` scales each equation by the size of its terms @f$s_i@f$ at the
+ * current point, so equations in different units count alike. `D` scales each unknown by the largest
+ * norm of its column so far (Moré), so the step does not depend on the unknowns' units. The search
+ * stops when the residual reaches the rounding of its terms, when a step is below the rounding of the
+ * entries, when no step lowers @f$\|W r\|@f$ (@f$\mu^2 > 1/\varepsilon@f$), or after 100 steps.
+ *
+ * The certificate then holds each equation to
+ * @f[
+ *   |r_i| \le \max\bigl(64(N_X + N_U)\,\varepsilon\,s_i,\; \text{tol}_i\bigr), \qquad
+ *   s_i = \sum_j |\partial r_i/\partial v_j|\max(|v_j|, 1) + |\text{target}_i|,
+ * @f]
+ * with @f$v = [x; u]@f$. @f$s_i@f$ is the size of the terms that form the equation, and
+ * @f$\text{tol}_i@f$ is the `RestTolerance` entry for it, 0 without one.
  */
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)

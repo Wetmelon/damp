@@ -7,7 +7,7 @@
 
 /**
  * @file step_train.hpp
- * @brief Step-train excitation — design payload and runtime generator
+ * @brief Step-train excitation: design::step_train and its generator StepTrain
  */
 
 
@@ -21,23 +21,20 @@ namespace design {
 
 /**
  * @struct StepTrainConfig
- * @brief Configuration for alternating +/- step excitation.
+ * @brief Sets a step train's two levels, how long each is held and how many cycles it runs.
  *
- * One cycle is two plateaus: `+amplitude` for `hold_s`, then `-amplitude`
- * for `hold_s`.
+ * One cycle is `+amplitude` for `hold_s`, then `-amplitude` for `hold_s`. The train lasts
+ * `2 * cycles * hold_s`.
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct StepTrainConfig {
-    T      amplitude{T{1}};             ///< Step magnitude (> 0)
-    T      hold_s{static_cast<T>(0.1)}; ///< Hold time per plateau in seconds (> 0)
-    size_t cycles{1};                   ///< Number of +/- pairs
+    T      amplitude{T{1}};             ///< Level A of the command, which alternates between +A and −A [units of u], finite and > 0 (default 1)
+    T      hold_s{static_cast<T>(0.1)}; ///< Time each level is held [s], finite and > 0 (default 0.1)
+    size_t cycles{1};                   ///< Number of cycles, each one +A then −A, ≥ 1 (default 1)
 
-    /**
-     * @brief Validate step-train configuration.
-     * @return true if amplitude, hold, and cycle count are valid.
-     */
+    /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
@@ -60,27 +57,21 @@ struct StepTrainConfig {
 
 /**
  * @struct StepTrainResult
- * @brief Step-train design payload.
+ * @brief Design result for a step train: its configuration, its period, and whether and why it failed. StepTrain runs it.
  *
- * Carries validated step-train settings into the runtime generator.
- *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] StepTrainResult {
-    StepTrainConfig<T> config{};                                ///< Validated step-train configuration
-    bool               success{false};                          ///< status == DesignStatus::ok
-    T                  Ts{0};                                   ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
-    DesignStatus       status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    StepTrainConfig<T> config{};                                ///< The configuration, as given
+    bool               success{false};                          ///< True when status == DesignStatus::ok
+    T                  Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /**
-     * @brief Convert design payload to another scalar type.
-     * @tparam U Target scalar type.
-     * @return StepTrainResult\<U\> converted element-wise.
-     */
+    /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr StepTrainResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -88,11 +79,26 @@ struct [[nodiscard]] StepTrainResult {
 };
 
 /**
- * @brief Build a step-train design payload from a configuration.
+ * @brief Designs a step train from its level, its hold time and its number of cycles, at the sample period Ts.
  *
- * @param config Step-train configuration.
- * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
- * @return StepTrainResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter) and a valid Ts (else invalid_sample_time).
+ * Designs a step train, which alternates a command between two opposite levels for a set number of
+ * cycles. Use it to excite a plant with repeated steps in both directions. Deploy the result as
+ * `StepTrain excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold_s = 0.2, .cycles = 4}, kTs);
+ * static constinit StepTrain excitation{kTrain.as<float>()}; // StepTrain<float>
+ * // each tick, until excitation.done(): u = excitation.step();
+ * @endcode
+ *
+ * @param config Level, hold time and number of cycles.
+ * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
+ * @return Design result (@ref StepTrainResult) holding the configuration, Ts and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is negative or not finite.
+ * - `invalid_parameter`: `amplitude` or `hold_s` is not finite and positive, or `cycles` is 0.
  */
 template<typename T = double>
 [[nodiscard]] constexpr StepTrainResult<T>
@@ -105,16 +111,24 @@ step_train(const StepTrainConfig<T>& config, T Ts = T{0}) {
 
 /**
  * @ingroup discrete_controllers
- * @brief Alternating +/- step train runtime generator.
+ * @brief Generates a step train, which alternates a command between two opposite levels for a set number of cycles.
  *
- * Emits piecewise-constant plateaus of `+amplitude` and `-amplitude` with
- * hold time `hold_s`, for `cycles` complete +/- pairs.
+ * Call `step()` once per tick: it returns `+amplitude` or `-amplitude` until the cycles are complete,
+ * then 0. `step(t)` evaluates the signal at a time you give and does not move the internal time.
  *
- * @tparam T Scalar type.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold_s = 0.2, .cycles = 4}, kTs);
+ * static constinit StepTrain excitation{kTrain.as<float>()}; // StepTrain<float>
+ * // each tick, until excitation.done(): u = excitation.step();
+ * @endcode
+ *
+ * @tparam T Scalar type (float for embedded deployment)
  */
 template<typename T = float>
 class StepTrain {
 public:
+    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr StepTrain() = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -123,10 +137,7 @@ public:
     constexpr StepTrain(const design::StepTrainResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : StepTrain(result.template as<T>()) {}
 
-    /**
-     * @brief Construct from a step-train design payload.
-     * @param design Validated design payload.
-     */
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr StepTrain(const design::StepTrainResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), inv_hold_((design.success && detail::invertible(design.config.hold_s)) ? (T{1} / design.config.hold_s) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -135,9 +146,9 @@ public:
     }
 
     /**
-     * @brief Evaluate step train at absolute time.
-     * @param t Time in seconds.
-     * @return +/- amplitude while active, or 0 after completion.
+     * @brief Returns the step train's value at the time @p t, and does not move the internal time.
+     * @param t Time [s]; a negative one reads as 0
+     * @return `+amplitude` or `-amplitude`, or 0 once the cycles are complete
      */
     [[nodiscard]] constexpr T step(T t) const {
         if (!valid_) {
@@ -153,10 +164,7 @@ public:
         return (segment % 2u == 0u) ? config_.amplitude : -config_.amplitude;
     }
 
-    /**
-     * @brief Evaluate step train at internal time and advance by `Ts`.
-     * @return Excitation value at current internal time.
-     */
+    /** @brief Returns the step train's value at the internal time, and advances that time by Ts. */
     [[nodiscard]] constexpr T step() {
         const T out = step(elapsed());
         if (Ts_ > T{0} && !done()) {
@@ -165,11 +173,7 @@ public:
         return out;
     }
 
-    /**
-     * @brief Query whether configured cycles are complete at absolute time.
-     * @param t Time in seconds.
-     * @return true if invalid or `t >= 2*cycles*hold_s`.
-     */
+    /** @brief True when the cycles are complete at the time @p t [s], t ≥ 2·cycles·hold_s, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
@@ -178,17 +182,12 @@ public:
         return t >= total;
     }
 
-    /**
-     * @brief Query completion at internal time.
-     * @return true if internal sequence is complete.
-     */
+    /** @brief True when the cycles are complete at the internal time, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return done(elapsed());
     }
 
-    /**
-     * @brief Reset internal time to zero.
-     */
+    /** @brief Restarts the step train from time 0. */
     constexpr void reset() {
         k_ = 0;
     }

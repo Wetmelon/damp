@@ -7,20 +7,19 @@
 
 /**
  * @file toolbox/logic.hpp
- * @brief Modern C++ discrete logic & timing blocks — edge detect, latch, timers,
- *        debounce, toggle, counter.
+ * @brief Provides edge detectors, set and reset latches, on-delay, off-delay and pulse timers, a debounce, a toggle and an up/down counter as blocks whose call returns their output.
  *
- * Value-returning equivalents of the classic PLC function blocks: `operator()`
- * returns the primary output directly (no `.Q`/`.CV` member poking), state is
- * private with named accessors, everything is `constexpr` and allocation-free.
+ * These are value-returning counterparts of the PLC function blocks: `operator()`
+ * returns the primary output, the state is private with named accessors, and
+ * everything is `constexpr` and allocation-free.
  *
- * Timers take the elapsed time per call (`operator()(in, dt)`), matching the
- * rest of Damp (`PIDController` etc.) — jitter-tolerant and multi-rate. Template
- * the timer on the time type: `OnDelayTimer<float>` counts seconds; an integral
- * `OnDelayTimer<int>` with `dt = 1` counts ticks exactly, same code.
+ * Timers take the elapsed time per call (`operator()(in, dt)`), as the rest of Damp
+ * does (`PIDController` and others), so they tolerate jitter and run at any rate. The
+ * time type is a template argument: `OnDelayTimer<float>` counts seconds, and an
+ * integral `OnDelayTimer<int>` with `dt = 1` counts ticks exactly.
  *
- * @see toolbox/iec61131.hpp (namespace `damp::plc`) for the strict, spec-faithful
- *      IEC 61131-3 surface (`.Q`-member API) these are the modern counterpart to.
+ * @see toolbox/iec61131.hpp (namespace `damp::plc`) for the IEC 61131-3 blocks with
+ *      their standard `.Q` members.
  * @see toolbox/conditioning.hpp for the analog signal-shaping siblings.
  */
 
@@ -29,28 +28,32 @@
 
 namespace damp {
 
-/** @brief Rising-edge detector: true on the tick @p x goes false → true. */
+/** @brief Detects a rising edge: returns true on the tick @p x goes from false to true. */
 class RisingEdge {
 public:
+    /** @brief Updates the detector with @p x and returns true on a rising edge. */
     constexpr bool operator()(bool x) {
         const bool edge = x && !prev_;
         prev_ = x;
         return edge;
     }
+    /** @brief Clears the remembered input to false. */
     constexpr void reset() { prev_ = false; }
 
 private:
     bool prev_{false};
 };
 
-/** @brief Falling-edge detector: true on the tick @p x goes true → false. */
+/** @brief Detects a falling edge: returns true on the tick @p x goes from true to false. */
 class FallingEdge {
 public:
+    /** @brief Updates the detector with @p x and returns true on a falling edge. */
     constexpr bool operator()(bool x) {
         const bool edge = !x && prev_;
         prev_ = x;
         return edge;
     }
+    /** @brief Clears the remembered input to false. */
     constexpr void reset() { prev_ = false; }
 
 private:
@@ -58,12 +61,14 @@ private:
 };
 
 /**
- * @brief Set/reset latch. @tparam SetDominant which input wins when both are
- *        asserted (default: set-dominant, e.g. a trip overriding a clear).
+ * @brief Holds a bit that is set by one input and cleared by another.
+ * @tparam SetDominant True if set wins when both inputs are true (the default, so a
+ *         trip overrides a clear), false if reset wins.
  */
 template<bool SetDominant = true>
 class Latch {
 public:
+    /** @brief Updates the latch with the set and reset inputs and returns its state. */
     constexpr bool operator()(bool set, bool reset) {
         if constexpr (SetDominant) {
             if (set) {
@@ -80,27 +85,31 @@ public:
         }
         return q_;
     }
+    /** @brief Returns the current state. */
     [[nodiscard]] constexpr bool value() const { return q_; }
-    constexpr void               reset() { q_ = false; }
+    /** @brief Clears the latch to false. */
+    constexpr void reset() { q_ = false; }
 
 private:
     bool q_{false};
 };
 
-/** @brief Reset-dominant latch (clear wins over set). */
+/** @brief Names the latch in which reset wins over set when both inputs are true. */
 using ResetDominantLatch = Latch<false>;
 
 /**
- * @brief On-delay timer: output goes true once @p in has been held true
- *        continuously for @p delay; drops immediately when @p in goes false.
- * @tparam T time type — float for seconds, integral with `dt = 1` for ticks.
+ * @brief Delays the rising edge of a signal: the output goes true once the input has been true for the delay, and false as soon as the input is false.
+ * @tparam T Time type: float for seconds, integral with `dt = 1` for ticks.
  */
 template<typename T = float>
 class OnDelayTimer {
 public:
+    /** @brief Constructs a timer with a delay of 0. */
     constexpr OnDelayTimer() = default;
+    /** @brief Constructs a timer with the given delay, in the units of dt. */
     constexpr explicit OnDelayTimer(T delay) : delay_(delay) {}
 
+    /** @brief Advances the timer by @p dt with the input @p in and returns the output. */
     constexpr bool operator()(bool in, T dt) {
         if (!in) {
             elapsed_ = T{0};
@@ -113,9 +122,12 @@ public:
         return out_;
     }
 
+    /** @brief Returns the output. */
     [[nodiscard]] constexpr bool value() const { return out_; }
-    [[nodiscard]] constexpr T    elapsed() const { return elapsed_; }
-    constexpr void               reset() {
+    /** @brief Returns the time the input has been true, up to the delay. */
+    [[nodiscard]] constexpr T elapsed() const { return elapsed_; }
+    /** @brief Clears the output and the elapsed time. */
+    constexpr void reset() {
         elapsed_ = T{0};
         out_ = false;
     }
@@ -127,16 +139,18 @@ private:
 };
 
 /**
- * @brief Off-delay timer: output goes true immediately when @p in is true and
- *        stays true until @p in has been false continuously for @p delay.
- * @tparam T time type (see @ref OnDelayTimer).
+ * @brief Delays the falling edge of a signal: the output goes true as soon as the input is true and stays true until the input has been false for the delay.
+ * @tparam T Time type (see @ref OnDelayTimer).
  */
 template<typename T = float>
 class OffDelayTimer {
 public:
+    /** @brief Constructs a timer with a delay of 0. */
     constexpr OffDelayTimer() = default;
+    /** @brief Constructs a timer with the given delay, in the units of dt. */
     constexpr explicit OffDelayTimer(T delay) : delay_(delay) {}
 
+    /** @brief Advances the timer by @p dt with the input @p in and returns the output. */
     constexpr bool operator()(bool in, T dt) {
         if (in) {
             out_ = true;
@@ -148,9 +162,12 @@ public:
         return out_;
     }
 
+    /** @brief Returns the output. */
     [[nodiscard]] constexpr bool value() const { return out_; }
-    [[nodiscard]] constexpr T    elapsed() const { return elapsed_; }
-    constexpr void               reset() {
+    /** @brief Returns the time the input has been false since the output was last held, up to the delay. */
+    [[nodiscard]] constexpr T elapsed() const { return elapsed_; }
+    /** @brief Clears the output and the elapsed time. */
+    constexpr void reset() {
         elapsed_ = T{0};
         out_ = false;
     }
@@ -162,16 +179,18 @@ private:
 };
 
 /**
- * @brief Pulse timer (non-retriggerable): a rising edge of @p in emits a fixed
- *        @p width output pulse; edges during the pulse are ignored.
- * @tparam T time type (see @ref OnDelayTimer).
+ * @brief Emits an output pulse of fixed width on each rising edge of its input, ignoring edges during the pulse (not retriggerable).
+ * @tparam T Time type (see @ref OnDelayTimer).
  */
 template<typename T = float>
 class PulseTimer {
 public:
+    /** @brief Constructs a timer with a pulse width of 0. */
     constexpr PulseTimer() = default;
+    /** @brief Constructs a timer with the given pulse width, in the units of dt. */
     constexpr explicit PulseTimer(T width) : width_(width) {}
 
+    /** @brief Advances the timer by @p dt with the input @p in and returns the output. */
     constexpr bool operator()(bool in, T dt) {
         const bool rising = in && !prev_;
         prev_ = in;
@@ -186,9 +205,12 @@ public:
         return out_;
     }
 
+    /** @brief Returns the output. */
     [[nodiscard]] constexpr bool value() const { return out_; }
-    [[nodiscard]] constexpr T    elapsed() const { return elapsed_; }
-    constexpr void               reset() {
+    /** @brief Returns the time elapsed in the current pulse, up to the width. */
+    [[nodiscard]] constexpr T elapsed() const { return elapsed_; }
+    /** @brief Clears the output, the elapsed time and the remembered input. */
+    constexpr void reset() {
         elapsed_ = T{0};
         out_ = false;
         prev_ = false;
@@ -202,18 +224,19 @@ private:
 };
 
 /**
- * @brief Debounce: the output adopts @p in only after @p in differs from the
- *        current output continuously for @p stable_time. Rejects contact bounce
- *        and brief glitches. (Not an IEC block — the one everyone hand-rolls.)
- * @tparam T time type (see @ref OnDelayTimer).
+ * @brief Rejects contact bounce and brief glitches: the output adopts the input only after the input has differed from the output for the stable time.
+ * @tparam T Time type (see @ref OnDelayTimer).
  */
 template<typename T = float>
 class Debounce {
 public:
+    /** @brief Constructs a debounce with a stable time of 0 and the output false. */
     constexpr Debounce() = default;
+    /** @brief Constructs a debounce with the given stable time, in the units of dt, and the given initial output. */
     constexpr explicit Debounce(T stable_time, bool initial = false)
         : stable_(stable_time), state_(initial) {}
 
+    /** @brief Advances the debounce by @p dt with the input @p in and returns the output. */
     constexpr bool operator()(bool in, T dt) {
         if (in == state_) {
             elapsed_ = T{0}; // no pending change
@@ -227,8 +250,10 @@ public:
         return state_;
     }
 
+    /** @brief Returns the output. */
     [[nodiscard]] constexpr bool value() const { return state_; }
-    constexpr void               reset(bool state = false) {
+    /** @brief Sets the output to @p state (false by default) and clears the pending change. */
+    constexpr void reset(bool state = false) {
         state_ = state;
         elapsed_ = T{0};
     }
@@ -239,11 +264,13 @@ private:
     bool state_{false};
 };
 
-/** @brief Toggle (T flip-flop): output flips on each rising edge of @p in. */
+/** @brief Flips its output on each rising edge of the input (a T flip-flop). */
 class Toggle {
 public:
+    /** @brief Constructs a toggle with the given initial output (false by default). */
     constexpr explicit Toggle(bool initial = false) : q_(initial) {}
 
+    /** @brief Updates the toggle with @p in and returns the output. */
     constexpr bool operator()(bool in) {
         if (in && !prev_) {
             q_ = !q_;
@@ -251,8 +278,10 @@ public:
         prev_ = in;
         return q_;
     }
+    /** @brief Returns the output. */
     [[nodiscard]] constexpr bool value() const { return q_; }
-    constexpr void               reset(bool state = false) {
+    /** @brief Sets the output to @p state (false by default) and clears the remembered input. */
+    constexpr void reset(bool state = false) {
         q_ = state;
         prev_ = false;
     }
@@ -263,17 +292,21 @@ private:
 };
 
 /**
- * @brief Edge-counting up/down counter: increments on each rising edge of @p up,
- *        decrements on each rising edge of @p down. Returns the running count,
- *        saturating at the limits of @p T (no wrap / signed overflow).
- * @tparam T integer count type.
+ * @brief Counts rising edges up on one input and down on another.
+ *
+ * The count rises on each rising edge of @p up and falls on each rising edge of
+ * @p down. It saturates at the limits of @p T and does not wrap.
+ * @tparam T Integer count type.
  */
 template<typename T = int>
 class Counter {
 public:
+    /** @brief Constructs a counter at 0. */
     constexpr Counter() = default;
+    /** @brief Constructs a counter at the given count. */
     constexpr explicit Counter(T initial) : count_(initial) {}
 
+    /** @brief Updates the counter with the @p up and @p down inputs and returns the count. */
     constexpr T operator()(bool up, bool down) {
         if (up && !prev_up_ && count_ < damp::numeric_limits<T>::max()) {
             ++count_;
@@ -286,8 +319,10 @@ public:
         return count_;
     }
 
+    /** @brief Returns the count. */
     [[nodiscard]] constexpr T value() const { return count_; }
-    constexpr void            reset(T value = T{0}) {
+    /** @brief Sets the count to @p value (0 by default) and clears the remembered inputs. */
+    constexpr void reset(T value = T{0}) {
         count_ = value;
         prev_up_ = false;
         prev_down_ = false;

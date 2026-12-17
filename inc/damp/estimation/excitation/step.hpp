@@ -8,7 +8,7 @@
 
 /**
  * @file step.hpp
- * @brief Step excitation — design payload and runtime generator
+ * @brief Step excitation: design::step and its generator Step
  */
 
 
@@ -22,24 +22,28 @@ namespace design {
 
 /**
  * @struct StepConfig
- * @brief Configuration for a single step with optional settle detection.
+ * @brief Sets a step's level, how long it is held, and when the plant's output counts as settled.
  *
- * Holds `amplitude` from t = 0. Completion:
- * - If `settle_rate_tol <= 0`: done after `min_hold_s` (pure timed step).
- * - If `settle_rate_tol > 0`: call runtime `observe(y)` each tick; done when
- *   |dy/dt| stays below the tolerance for `settle_confirm_s` after
- *   `min_hold_s`, or when `max_hold_s` is reached (timeout).
+ * The step is timed when `settle_rate_tol` is 0, the default: it ends after `min_hold_s`. With a
+ * `settle_rate_tol` above 0 it ends when the plant's output has settled. The output, given to
+ * `Step::observe(y)` each tick, counts as settled once @f$|dy/dt|@f$ has stayed within the tolerance for
+ * `settle_confirm_s`, counted from `min_hold_s` on. If it never settles, the step ends at
+ * `max_hold_s`.
  *
- * @tparam T Scalar type.
+ * `max_hold_s` must be at least `min_hold_s` on a timed step too. Raise both for a hold longer than
+ * the default 10 s.
+ *
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct StepConfig {
-    T amplitude{T{1}};                        ///< Step level (finite)
-    T min_hold_s{static_cast<T>(0.1)};        ///< Minimum time before settle can fire (> 0)
-    T max_hold_s{T{10}};                      ///< Timeout (>= min_hold_s)
-    T settle_rate_tol{T{0}};                  ///< |dy/dt| band for settle; 0 = time-only
-    T settle_confirm_s{static_cast<T>(0.05)}; ///< Time |dy/dt| must stay in band (>= 0)
+    T amplitude{T{1}};                        ///< Level of the command [units of u], finite (default 1)
+    T min_hold_s{static_cast<T>(0.1)};        ///< Shortest hold [s], > 0 (default 0.1): the whole step when settle_rate_tol is 0
+    T max_hold_s{T{10}};                      ///< Longest hold [s], ≥ min_hold_s (default 10): when a step whose output has not settled ends
+    T settle_rate_tol{T{0}};                  ///< Largest |dy/dt| that counts as settled [units of y per s], ≥ 0; 0 (default) is a timed step
+    T settle_confirm_s{static_cast<T>(0.05)}; ///< Time |dy/dt| must stay within the tolerance [s], ≥ 0 (default 0.05)
 
+    /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::isfinite(amplitude)) {
             return false;
@@ -68,18 +72,19 @@ struct StepConfig {
 
 /**
  * @struct StepResult
- * @brief Single-step design payload.
+ * @brief Design result for a step: its configuration, its period, and whether and why it failed. Step runs it.
  */
 template<typename T = double>
 struct [[nodiscard]] StepResult {
-    StepConfig<T> config{};
-    bool          success{false};
-    T             Ts{0};                                   ///< [s] Sample period of the internal step() clock (> 0)
-    DesignStatus  status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    StepConfig<T> config{};                                ///< The configuration, as given
+    bool          success{false};                          ///< True when status == DesignStatus::ok
+    T             Ts{0};                                   ///< Sample period of step() [s]
+    DesignStatus  status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
+    /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr StepResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -87,10 +92,34 @@ struct [[nodiscard]] StepResult {
 };
 
 /**
- * @brief Build a single-step design payload.
+ * @brief Designs a step from its level, its hold times and its settling tolerance, at the sample period Ts.
  *
- * @param config Step configuration.
- * @param Ts     [s] Sample period of the runtime's step() clock (> 0: Step has no absolute-time step(t))
+ * Designs a single step of a command, held for a set time or until the plant's output settles. Use it
+ * to record a plant's step response. With a `settle_rate_tol`, the generator watches the plant's
+ * output and ends the step once the output has stopped moving, or at `max_hold_s`. Deploy the result as
+ * `Step excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kStep = design::step({.amplitude = 2.0, .min_hold_s = 0.1, .max_hold_s = 5.0, .settle_rate_tol = 0.01}, kTs);
+ * static constinit Step excitation{kStep.as<float>()}; // Step<float>
+ * // each tick, until excitation.done(): u = excitation.step(); excitation.observe(y);
+ * @endcode
+ *
+ * @param config Level, hold times and settling tolerance.
+ * @param Ts     Sample period of `step()` [s], finite and positive.
+ * @return Design result (@ref StepResult) holding the configuration, Ts and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `amplitude` is not finite, `min_hold_s` is not finite and positive,
+ *   `max_hold_s` is not finite or is below `min_hold_s`, or `settle_rate_tol` or `settle_confirm_s`
+ *   is negative or not finite.
+ *
+ * @par Algorithm
+ * The output's rate is the backward difference @f$(y_k - y_{k-1})/T_s@f$. A sample is quiet when
+ * @f$|y_k - y_{k-1}| \le r\,T_s@f$, with @f$r@f$ the `settle_rate_tol`. The step ends when consecutive
+ * quiet samples, counted from `min_hold_s` on, add up to `settle_confirm_s`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr StepResult<T>
@@ -103,17 +132,25 @@ step(const StepConfig<T>& config, T Ts) {
 
 /**
  * @ingroup discrete_controllers
- * @brief Single step with optional |dy/dt| settle detection.
+ * @brief Generates a single step of a command, held for a set time or until the plant's output settles.
  *
- * step always returns the configured amplitude until @ref done.
- * For settle mode (`settle_rate_tol > 0`), call @ref observe with the plant
- * output each tick so the generator can estimate |dy/dt|.
+ * Call `step()` once per tick: it returns the level until the step ends, then 0. When the design has a
+ * `settle_rate_tol`, also call `observe(y)` each tick, after `step()`, with the plant's output.
+ * `settled()` then tells an output that settled from a step that ended at `max_hold_s`.
  *
- * @tparam T Scalar type.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kStep = design::step({.amplitude = 2.0, .min_hold_s = 0.1, .max_hold_s = 5.0, .settle_rate_tol = 0.01}, kTs);
+ * static constinit Step excitation{kStep.as<float>()}; // Step<float>
+ * // each tick, until excitation.done(): u = excitation.step(); excitation.observe(y);
+ * @endcode
+ *
+ * @tparam T Scalar type (float for embedded deployment)
  */
 template<typename T = float>
 class Step {
 public:
+    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Step() = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -122,6 +159,7 @@ public:
     constexpr Step(const design::StepResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : Step(result.template as<T>()) {}
 
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr Step(const design::StepResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -129,9 +167,7 @@ public:
         }
     }
 
-    /**
-     * @brief Return the step command and advance internal time by `Ts`.
-     */
+    /** @brief Returns the step's level and advances the internal time by Ts; returns 0 once done(). */
     [[nodiscard]] constexpr T step() {
         if (!valid_ || finished_) {
             return T{0};
@@ -143,10 +179,12 @@ public:
     }
 
     /**
-     * @brief Feed a plant measurement for settle detection.
+     * @brief Gives the plant's output to the settle detection, which may end the step.
      *
-     * Ignored when `settle_rate_tol <= 0` or before the first sample.
-     * Estimates |dy/dt| ≈ |y − y_prev| / Ts, tested as |y − y_prev| ≤ settle_rate_tol·Ts: no division.
+     * Call it once per tick, after step(). The rate needs two outputs, so the first call only stores one.
+     * It does nothing on a timed step (`settle_rate_tol` 0).
+     *
+     * @param y Plant output measured this tick
      */
     constexpr void observe(T y) {
         if (!valid_ || finished_ || !(config_.settle_rate_tol > T{0}) || !(Ts_ > T{0})) {
@@ -177,13 +215,15 @@ public:
         update_done_from_time();
     }
 
+    /** @brief True once the step has ended, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_ || finished_;
     }
 
-    /** @brief true if completion was via settle band. */
+    /** @brief True when the output settled or a timed step ran its time; false before the end and when the step ended at `max_hold_s`. */
     [[nodiscard]] constexpr bool settled() const { return settled_ok_; }
 
+    /** @brief Restarts the step from time 0, the settle detection cleared. */
     constexpr void reset() {
         k_ = 0;
         settle_k_ = 0;
@@ -193,7 +233,7 @@ public:
         y_prev_ = T{0};
     }
 
-    /** @brief Internal time k·Ts [s] after k samples (a count, not a running sum of Ts). */
+    /** @brief The internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
     [[nodiscard]] constexpr T time() const { return static_cast<T>(k_) * Ts_; }
 
 private:

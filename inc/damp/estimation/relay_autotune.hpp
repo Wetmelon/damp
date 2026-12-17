@@ -359,46 +359,62 @@ template<typename T, typename... Opts>
 
 } // namespace design
 
-/**
- * @brief Lifecycle state of a RelayAutotuner.
- */
+/** @brief The state of a relay test. */
 enum class RelayAutotuneStatus : uint8_t {
-    Idle,      ///< Constructed, no samples processed yet
-    Warmup,    ///< Discarding initial half-periods (transient)
-    Measuring, ///< Collecting half-periods, checking convergence
-    Done,      ///< Limit cycle settled; Kᵤ and Tᵤ are valid
-    Failed,    ///< Invalid config, timeout, or amplitude ≤ hysteresis
+    Idle,      ///< Not started: no sample yet
+    Warmup,    ///< Discarding the first half-periods, the transient
+    Measuring, ///< Measuring half-periods until they settle
+    Done,      ///< The limit cycle settled: Kᵤ and Tᵤ are measured
+    Failed,    ///< The design failed, the timeout passed, or the cycle's amplitude is not above the hysteresis
 };
 
 /**
- * @brief Per-tick output of RelayAutotuner::step.
- *
- * `u` is the relay command for the current sample; apply it to the plant
- * exactly as you would a controller output. `Ku` / `Tu` are populated only
- * once `status == Done`.
+ * @brief What one tick of a RelayAutotuner returns: the command to apply, and the result once there is one.
  */
 template<typename T = float>
 struct RelayAutotuneOutput {
-    T                   u{T{0}};                           ///< Relay command
-    RelayAutotuneStatus status{RelayAutotuneStatus::Idle}; ///< Lifecycle state
-    T                   Ku{T{0}};                          ///< Ultimate gain (Done only)
-    T                   Tu{T{0}};                          ///< Ultimate period in seconds (Done only)
-    T                   Ks{T{0}};                          ///< Static gain (Done; meaningful if asymmetric)
+    T                   u{T{0}};                           ///< Command to apply to the plant [units of u]
+    RelayAutotuneStatus status{RelayAutotuneStatus::Idle}; ///< State of the test
+    T                   Ku{T{0}};                          ///< Ultimate gain Kᵤ [units of u per unit of y]; valid once Done
+    T                   Tu{T{0}};                          ///< Ultimate period Tᵤ [s]; valid once Done
+    T                   Ks{T{0}};                          ///< Static gain Kₛ [units of y per unit of u], of use with an asymmetric relay only; valid once Done
 };
 
 /**
- * @brief Runtime relay-feedback autotuner.
+ * @brief Runs a relay-feedback test, which measures a plant's ultimate gain and period from the limit cycle it drives.
  *
- * Replaces the closed-loop controller for the duration of the experiment.
- * Each `step(y)` applies the hysteresis-relay law, tracks limit-cycle period
- * and amplitude, and reports `(Ku, Tu)` when the period stabilizes.
+ * Run it in place of the loop's controller for the duration of the test. Call `step(y)` every tick and
+ * apply the `.u` it returns. Its `.status` goes from `Warmup` to `Measuring`, then to `Done` or
+ * `Failed`. At `Done`, `.Ku` and `.Tu` are the plant's ultimate point, a `design::Ultimate` that
+ * `design::pid` tunes on. Then go back to the controller: until you do, the relay goes on switching. At
+ * `Failed` the command is the bias.
  *
- * Allocation-free; suitable for ISR / RTOS use. Pair with the tuning rules in
- * @ref pid_design.hpp once `status == Done`.
+ * @code
+ * constexpr double kTs = 0.02;
+ * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs);
+ * static constinit RelayAutotuner tuner{kTest.as<float>()}; // RelayAutotuner<float>
+ * // each tick: const auto out = tuner.step(y); u = out.u;
+ * // once out.status == RelayAutotuneStatus::Done:
+ * const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, static_cast<float>(kTs), design::LoopShape{.phase_margin = 45.0f});
+ * @endcode
+ *
+ * With an asymmetric relay it also measures the static gain, `.Ks`, which `design::AMIGO` needs. A
+ * failed design does not compile when constant-evaluated. At run time its status is `Failed` from the
+ * start.
+ *
+ * It drives a test and has no reference, so it is not a `SisoController` and does not go inside a
+ * `Cascade`.
+ *
+ * @tparam T Scalar type (float for embedded deployment)
+ *
+ * @see "Automatic tuning of simple regulators with specifications on phase and
+ *      amplitude margins" (Åström & Hägglund, 1984), Automatica 20(5).
+ *      https://doi.org/10.1016/0005-1098(84)90014-1
  */
 template<typename T = float>
 class RelayAutotuner {
 public:
+    /** @brief A tuner with no design to run, to assign one to before its first step(). */
     constexpr RelayAutotuner() = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -407,11 +423,7 @@ public:
     constexpr RelayAutotuner(const design::RelayTestResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : RelayAutotuner(result.template as<T>()) {}
 
-    /**
-     * @brief Construct from a validated design payload, which carries the sample time.
-     *
-     * @param design design::relay_test's result.
-     */
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time status() is Failed. */
     constexpr RelayAutotuner(const design::RelayTestResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : relay_(design.relay),
           setpoint_(design.operating_point.y[0]),
@@ -427,9 +439,7 @@ public:
         }
     }
 
-    /**
-     * @brief Reset to the Idle state, discarding all collected data.
-     */
+    /** @brief Starts the test again, all its data discarded; the status is Idle, or Failed on a failed design. */
     constexpr void reset() {
         status_ = valid_design_ ? RelayAutotuneStatus::Idle : RelayAutotuneStatus::Failed;
         elapsed_ = T{0};
@@ -454,10 +464,9 @@ public:
     }
 
     /**
-     * @brief Advance the experiment by one sample.
-     *
-     * @param y Plant output for this sample.
-     * @return Relay command and current status; Kᵤ/Tᵤ valid when Done.
+     * @brief Advances the test one sample, and returns the command to apply with the status and the results.
+     * @param y Plant output measured this tick
+     * @return The command `.u`, the status, and the measured Kᵤ, Tᵤ and Kₛ, valid once Done
      */
     [[nodiscard]] constexpr RelayAutotuneOutput<T> step(T y) {
         if (status_ == RelayAutotuneStatus::Failed) {
@@ -521,13 +530,13 @@ public:
         };
     }
 
-    /** @brief The command's box. */
+    /** @brief The box the command is clamped into. */
     [[nodiscard]] constexpr design::RelayLimits<T> limits() const { return limits_; }
 
     /**
-     * @brief Move the command's box, from the next step
-     * @return false, nothing changed, for a box that is not one or that clips a relay level (the
-     *         level is the d that Kᵤ = 4d/(πa) uses)
+     * @brief Moves the box the command is clamped into, from the next step
+     * @return false, nothing changed, for a box that is not one or that clips a relay level, which would no
+     *         longer be the d that Kᵤ is computed from
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::RelayLimits<T>& lim) {
@@ -538,10 +547,14 @@ public:
         return true;
     }
 
+    /** @brief The state of the test. */
     [[nodiscard]] constexpr RelayAutotuneStatus status() const { return status_; }
-    [[nodiscard]] constexpr T                   Ku() const { return Ku_; }
-    [[nodiscard]] constexpr T                   Tu() const { return Tu_; }
-    [[nodiscard]] constexpr T                   Ks() const { return Ks_; }
+    /** @brief The ultimate gain Kᵤ [units of u per unit of y]; valid once Done. */
+    [[nodiscard]] constexpr T Ku() const { return Ku_; }
+    /** @brief The ultimate period Tᵤ [s]; valid once Done. */
+    [[nodiscard]] constexpr T Tu() const { return Tu_; }
+    /** @brief The static gain Kₛ [units of y per unit of u], of use with an asymmetric relay only; valid once Done. */
+    [[nodiscard]] constexpr T Ks() const { return Ks_; }
 
 private:
     constexpr T saturate(T u) const { return limits_.actuator.saturate(u); }

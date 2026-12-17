@@ -7,7 +7,7 @@
 
 /**
  * @file prbs.hpp
- * @brief PRBS excitation — design payload and runtime generator
+ * @brief Pseudo-random binary excitation: design::prbs and its generator PRBS
  */
 
 
@@ -78,27 +78,24 @@ using ::damp::detail::prbs_feedback_mask;
 
 /**
  * @struct PRBSConfig
- * @brief Configuration for maximal-length pseudo-random binary excitation.
+ * @brief Sets a pseudo-random binary sequence's two levels, its length, the time each chip lasts and its seed.
  *
- * The runtime generator emits `u[k] in {+amplitude, -amplitude}` from a
- * Galois LFSR. For order `n`, one period has `(2^n - 1)` chips.
+ * The command is `+amplitude` or `-amplitude` for each chip, one `clock_period_s` long. An order `n`
+ * gives a sequence of @f$2^n - 1@f$ chips, so the test lasts @f$(2^n - 1)@f$ times `clock_period_s`.
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct PRBSConfig {
-    static constexpr size_t kMinOrder = 2;
-    static constexpr size_t kMaxOrder = 16;
+    static constexpr size_t kMinOrder = 2;  ///< Smallest lfsr_order
+    static constexpr size_t kMaxOrder = 16; ///< Largest lfsr_order
 
-    T        amplitude{T{1}};                       ///< Output level (+/- amplitude), must be > 0
-    size_t   lfsr_order{10};                        ///< LFSR order in [kMinOrder, kMaxOrder]
-    T        clock_period_s{static_cast<T>(0.001)}; ///< Chip period in seconds (> 0)
-    uint32_t seed{1u};                              ///< Initial LFSR state (must not map to all-zero)
+    T        amplitude{T{1}};                       ///< Level A of the command, which is +A or −A [units of u], finite and > 0 (default 1)
+    size_t   lfsr_order{10};                        ///< Order n of the shift register, from 2 to 16 (default 10): 2ⁿ − 1 chips
+    T        clock_period_s{static_cast<T>(0.001)}; ///< Time each chip lasts [s], finite and > 0 (default 1e-3)
+    uint32_t seed{1u};                              ///< Start state of the shift register, its lfsr_order low bits not all 0 (default 1): another seed starts the same sequence elsewhere
 
-    /**
-     * @brief Validate PRBS configuration.
-     * @return true if order/seed/clock/amplitude are valid.
-     */
+    /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
@@ -128,29 +125,23 @@ struct PRBSConfig {
 
 /**
  * @struct PRBSResult
- * @brief PRBS design payload.
+ * @brief Design result for a PRBS: its configuration, its length in chips, its period, and whether and
+ *        why it failed. PRBS runs it.
  *
- * Includes the validated configuration and sequence period (`2^n - 1` chips).
- * Use `.as<float>()` for embedded deployment.
- *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] PRBSResult {
-    PRBSConfig<T> config{};                                ///< Validated PRBS configuration
-    size_t        period_bits{0};                          ///< Sequence period in chips: `2^order - 1`
-    bool          success{false};                          ///< status == DesignStatus::ok
-    T             Ts{0};                                   ///< [s] Sample period of the internal step() clock
-    DesignStatus  status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    PRBSConfig<T> config{};                                ///< The configuration, as given
+    size_t        period_bits{0};                          ///< Length of the sequence in chips, 2ⁿ − 1; 0 for a failed design
+    bool          success{false};                          ///< True when status == DesignStatus::ok
+    T             Ts{0};                                   ///< Sample period of step() [s]
+    DesignStatus  status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /**
-     * @brief Convert design payload to another scalar type.
-     * @tparam U Target scalar type.
-     * @return PRBSResult\<U\> converted element-wise.
-     */
+    /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PRBSResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -158,12 +149,38 @@ struct [[nodiscard]] PRBSResult {
 };
 
 /**
- * @brief Build a PRBS design payload from a configuration.
+ * @brief Designs a PRBS from its level, its order and its chip period, at the sample period Ts.
  *
- * @param config PRBS configuration.
- * @param Ts     [s] Sample period of the runtime's step() clock (> 0, ≤ clock_period_s)
- * @return PRBSResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter) and 0 < Ts ≤ clock_period_s (else invalid_sample_time) (a chip shorter
- *         than a sample would be skipped), and period metadata.
+ * Designs a pseudo-random binary sequence (PRBS), which switches a command between two opposite levels
+ * in a fixed, repeatable pattern. Use it to excite a plant while you identify it, with a
+ * `FirstOrderPlantEstimator` for example. Deploy the result as `PRBS excitation{res.as<float>()}`, and
+ * call `step()` once per tick until `done()`.
+ *
+ * The sequence is of maximal length: an order `n` gives @f$2^n - 1@f$ chips before it repeats. The
+ * level can change only every `clock_period_s`, one chip.
+ *
+ * @code
+ * constexpr double kTs = 1e-2;
+ * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period_s = 0.1}, kTs); // 127 chips, 12.7 s
+ * static constinit PRBS excitation{kPrbs.as<float>()}; // PRBS<float>
+ * // each tick, until excitation.done(): u = excitation.step();
+ * @endcode
+ *
+ * @param config Level, order, chip period and seed.
+ * @param Ts     Sample period of `step()` [s], finite, positive and at most `clock_period_s`.
+ * @return Design result (@ref PRBSResult) holding the configuration, the length in chips, Ts and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive, or is above `clock_period_s`, where
+ *   `step()` would skip chips.
+ * - `invalid_parameter`: `amplitude` or `clock_period_s` is not finite and positive, `lfsr_order` is
+ *   not from 2 to 16, or the `lfsr_order` low bits of `seed` are all 0.
+ *
+ * @par Algorithm
+ * The sequence comes from a Galois linear-feedback shift register of `n` bits with a maximal-length
+ * feedback mask, which passes through every state but 0 once per period. Its lowest bit selects the
+ * level, `+amplitude` for 1 and `-amplitude` for 0. One period therefore holds `+amplitude` for one
+ * chip more than `-amplitude`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr PRBSResult<T>
@@ -177,19 +194,26 @@ prbs(const PRBSConfig<T>& config, T Ts) {
 
 /**
  * @ingroup discrete_controllers
- * @brief Maximal-length PRBS runtime generator.
+ * @brief Generates a pseudo-random binary sequence, which switches a command between two opposite levels in a fixed, repeatable pattern.
  *
- * Generates a deterministic binary sequence using a Galois LFSR, mapped to
- * output levels `+amplitude` and `-amplitude`.
+ * Call `step()` once per tick: it returns `+amplitude` or `-amplitude` for one whole period of the
+ * sequence, then 0. `step(t)` evaluates the sequence at a time you give and does not move the internal
+ * state. It repeats the sequence past one period, and it runs the shift register from the seed on each
+ * call, up to 65534 steps at order 16, so use `step()` on a target.
  *
- * The sequence period is `(2^order - 1)` chips and never enters the all-zero
- * LFSR state.
+ * @code
+ * constexpr double kTs = 1e-2;
+ * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period_s = 0.1}, kTs); // 127 chips, 12.7 s
+ * static constinit PRBS excitation{kPrbs.as<float>()}; // PRBS<float>
+ * // each tick, until excitation.done(): u = excitation.step();
+ * @endcode
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type (float for embedded deployment)
  */
 template<typename T = float>
 class PRBS {
 public:
+    /** @brief A generator with no design to run: step() returns 0 until it is assigned one. */
     constexpr PRBS() = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -198,10 +222,7 @@ public:
     constexpr PRBS(const design::PRBSResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : PRBS(result.template as<T>()) {}
 
-    /**
-     * @brief Construct from a PRBS design payload.
-     * @param design Validated design payload.
-     */
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0. */
     constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), inv_clock_(inverse_clock(design.config)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -211,9 +232,9 @@ public:
     }
 
     /**
-     * @brief Evaluate PRBS output at absolute time.
-     * @param t Time in seconds.
-     * @return Sequence value (`+amplitude` or `-amplitude`) at chip index `floor(t/clock_period)`.
+     * @brief Returns the sequence's level at the time @p t, and does not move the internal state.
+     * @param t Time [s]; a negative one reads as 0
+     * @return `+amplitude` or `-amplitude` for the chip ⌊t / clock_period_s⌋, the sequence repeated past one period
      */
     [[nodiscard]] constexpr T step(T t) const {
         if (!config_.valid()) {
@@ -238,10 +259,7 @@ public:
         return output_from_state(state);
     }
 
-    /**
-     * @brief Evaluate PRBS output at internal time and advance by `Ts`.
-     * @return Current sequence value.
-     */
+    /** @brief Returns the sequence's level at the internal time, and advances that time by Ts; returns 0 once done(). */
     [[nodiscard]] constexpr T step() {
         if (!valid_) {
             return T{0};
@@ -262,11 +280,7 @@ public:
         return out;
     }
 
-    /**
-     * @brief Query whether one full PRBS period has elapsed at absolute time.
-     * @param t Time in seconds.
-     * @return true if `t >= period_bits * clock_period_s` or config invalid.
-     */
+    /** @brief True when one period of the sequence is over at the time @p t [s], t ≥ period_bits()·clock_period_s. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!config_.valid()) {
             return true;
@@ -275,27 +289,19 @@ public:
         return t >= period_duration;
     }
 
-    /**
-     * @brief Query whether one full PRBS period has been generated internally.
-     * @return true once `period_bits()` chips have been emitted.
-     */
+    /** @brief True once step() has returned one whole period of the sequence. */
     [[nodiscard]] constexpr bool done() const {
         return chips_generated_ >= period_bits();
     }
 
-    /**
-     * @brief Reset LFSR and internal chip timing to initial state.
-     */
+    /** @brief Restarts the sequence from its seed. */
     constexpr void reset() {
         state_ = seeded_state();
         chips_generated_ = 0;
         elapsed_chip_time_ = T{0};
     }
 
-    /**
-     * @brief Return PRBS period in chips.
-     * @return `2^lfsr_order - 1` for valid config, 0 otherwise.
-     */
+    /** @brief The length of the sequence in chips, 2ⁿ − 1 at order n; 0 for a configuration out of its range. */
     [[nodiscard]] constexpr size_t period_bits() const {
         if (!config_.valid()) {
             return 0;
@@ -303,10 +309,7 @@ public:
         return (size_t{1} << config_.lfsr_order) - size_t{1};
     }
 
-    /**
-     * @brief Return current internal LFSR state.
-     * @return Raw LFSR register value.
-     */
+    /** @brief The shift register's state, whose lowest bit selects the next level. */
     [[nodiscard]] constexpr uint32_t state() const {
         return state_;
     }

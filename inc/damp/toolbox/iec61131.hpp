@@ -7,7 +7,7 @@
 
 /**
  * @file iec61131.hpp
- * @brief IEC 61131-3 function-block style helpers
+ * @brief Provides the IEC 61131-3 standard function blocks (latches, edge detectors, timers, counters and selection functions) and the PLC data type names in `damp::plc`.
  */
 
 
@@ -41,28 +41,26 @@ typedef wchar_t* WSTRING; ///< Wide string type (pointer to wchar_t)
 
 /**
  * @defgroup iec61131 IEC61131-3 Functions
- * @brief Allocation-free PLC-style function blocks (TON/TOF, CTU/CTD, …)
+ * @brief Allocation-free function blocks of IEC 61131-3 (TON, TOF, CTU, CTD and others)
  *
- * Implementation of IEC 61131-3 standard function blocks commonly used in
- * industrial control and embedded systems. Lives under @c damp::plc.
+ * The standard function blocks used in industrial control, in `damp::plc`.
  */
 
 /**
- * @brief SR Latch (Set-dominant Set-Reset Latch)
+ * @brief Holds a bit that is set by S and cleared by R, with set dominant (the SR latch).
  *
- * Bistable function block with set and reset inputs. Per IEC 61131-3, SR is
- * set-dominant: when S and R are both true, Set wins and Q1 stays true.
+ * Per IEC 61131-3, SR is set-dominant: when S and R are both true, set wins and Q1
+ * stays true.
  *
  *     Q1 = S OR (Q1 AND NOT R)
  *
- * Contrast @ref RS, which is reset-dominant. (Earlier versions of this block
- * were incorrectly reset-dominant — identical to RS.)
+ * @ref RS is the reset-dominant latch.
  */
 struct SR {
     bool Q1{false}; ///< Current state
 
     /**
-     * @brief Execute SR latch
+     * @brief Updates the latch with the set and reset inputs and returns its state.
      * @param S Set input (dominant over R)
      * @param R Reset input
      * @return Current state
@@ -76,21 +74,25 @@ struct SR {
         return Q1;
     }
 
-    /** @brief Reset the latch to false. */
+    /** @brief Clears the latch to false. */
     constexpr void reset() { Q1 = false; }
 };
 
 /**
- * @brief RS Latch (Reset-Set Latch)
+ * @brief Holds a bit that is set by S and cleared by R, with reset dominant (the RS latch).
  *
- * Bistable function block with reset and set inputs.
- * Q1 = NOT R AND (S OR Q1)
+ * Per IEC 61131-3, RS is reset-dominant: when R and S are both true, reset wins and
+ * Q1 is false.
+ *
+ *     Q1 = NOT R AND (S OR Q1)
+ *
+ * @ref SR is the set-dominant latch.
  */
 struct RS {
     bool Q1{false}; ///< Current state
 
     /**
-     * @brief Execute RS latch
+     * @brief Updates the latch with the reset and set inputs and returns its state.
      * @param R Reset input (dominant over S)
      * @param S Set input
      * @return Current state
@@ -104,21 +106,22 @@ struct RS {
         return Q1;
     }
 
-    /** @brief Reset the latch to false. */
+    /** @brief Clears the latch to false. */
     constexpr void reset() { Q1 = false; }
 };
 
 /**
- * @brief R_TRIG (Rising Edge Trigger)
+ * @brief Detects a rising edge on its input (the R_TRIG block).
  *
- * Detects rising edges on the CLK input.
+ * The output is true for one call after the input goes from false to true. The
+ * previous input starts false, so an input that is true on the first call gives an edge.
  */
 struct R_TRIG {
     bool CLK{false}; ///< Clock input
     bool Q{false};   ///< Output (true on rising edge)
 
     /**
-     * @brief Execute edge detector
+     * @brief Updates the detector with the input and returns true on a rising edge.
      * @param CLK_input Clock input
      * @return Edge detected
      */
@@ -128,9 +131,7 @@ struct R_TRIG {
         return Q;
     }
 
-    /**
-     * @brief Reset detector
-     */
+    /** @brief Clears the previous input and the output to false. */
     constexpr void reset() {
         CLK = false;
         Q = false;
@@ -138,9 +139,9 @@ struct R_TRIG {
 };
 
 /**
- * @brief F_TRIG (Falling Edge Trigger)
+ * @brief Detects a falling edge on its input (the F_TRIG block).
  *
- * Detects falling edges on the CLK input. Per IEC 61131-3 the body is
+ * The output is true for one call after the input goes from true to false. Per IEC 61131-3 the body is
  * `Q := NOT CLK AND NOT M; M := NOT CLK`, with the internal memory `M`
  * initialized to 0 on a cold restart. Because `M = NOT CLK_prev`, an `M` of 0
  * corresponds to a *previous* clock of 1 — so the standard's NOTE specifies that
@@ -153,7 +154,7 @@ struct F_TRIG {
     bool Q{false};  ///< Output (true on falling edge)
 
     /**
-     * @brief Execute edge detector
+     * @brief Updates the detector with the input and returns true on a falling edge.
      * @param CLK_input Clock input
      * @return Edge detected
      */
@@ -163,9 +164,7 @@ struct F_TRIG {
         return Q;
     }
 
-    /**
-     * @brief Reset detector (to the conforming cold-start state).
-     */
+    /** @brief Restores the cold-start state: the previous input true and the output false. */
     constexpr void reset() {
         CLK = true;
         Q = false;
@@ -173,9 +172,10 @@ struct F_TRIG {
 };
 
 /**
- * @brief TON Timer (Timer On Delay)
+ * @brief Delays the rising edge of a signal by a preset time (the TON on-delay timer).
  *
- * On-delay timer that activates output after specified time.
+ * The output Q becomes true once the input IN has been true for PT, and is false
+ * whenever IN is false. ET is the time IN has been true, and stops at PT.
  */
 template<typename T = float>
 class TON {
@@ -185,7 +185,7 @@ public:
     T    ET{0};    ///< Elapsed time
 
     /**
-     * @brief Execute timer
+     * @brief Advances the timer by @p dt and returns the output.
      * @param IN Timer input
      * @param dt Time step
      * @return Timer output
@@ -201,9 +201,7 @@ public:
         return Q;
     }
 
-    /**
-     * @brief Reset timer
-     */
+    /** @brief Clears the output and the elapsed time. */
     constexpr void reset() {
         Q = false;
         ET = 0;
@@ -211,9 +209,9 @@ public:
 };
 
 /**
- * @brief TOF Timer (Timer Off Delay)
+ * @brief Delays the falling edge of a signal by a preset time (the TOF off-delay timer).
  *
- * Off-delay timer that deactivates output after specified time. ET runs only
+ * The output Q is true while the input IN is true and stays true for PT after IN falls. ET runs only
  * while Q is held after IN falls; it stays 0 at cold start and holds PT after
  * expiry until IN rises again.
  */
@@ -225,7 +223,7 @@ public:
     T    ET{0};    ///< Elapsed time
 
     /**
-     * @brief Execute timer
+     * @brief Advances the timer by @p dt and returns the output.
      * @param IN Timer input
      * @param dt Time step
      * @return Timer output
@@ -241,9 +239,7 @@ public:
         return Q;
     }
 
-    /**
-     * @brief Reset timer
-     */
+    /** @brief Clears the output and the elapsed time. */
     constexpr void reset() {
         Q = false;
         ET = 0;
@@ -251,9 +247,9 @@ public:
 };
 
 /**
- * @brief TP Timer (Timer Pulse)
+ * @brief Generates a pulse of a preset duration on a rising edge of its input (the TP pulse timer).
  *
- * Pulse timer that generates a pulse of specified duration.
+ * The pulse is not retriggerable: while it runs, the input is ignored.
  */
 template<typename T = float>
 class TP {
@@ -263,7 +259,7 @@ public:
     T    ET{0};    ///< Elapsed time
 
     /**
-     * @brief Execute timer
+     * @brief Advances the timer by @p dt and returns the output.
      * @param IN Timer input (rising edge triggers pulse)
      * @param dt Time step
      * @return Timer output
@@ -289,9 +285,7 @@ public:
         return Q;
     }
 
-    /**
-     * @brief Reset timer
-     */
+    /** @brief Clears the output, the elapsed time and the remembered input. */
     constexpr void reset() {
         Q = false;
         ET = 0;
@@ -303,9 +297,9 @@ private:
 };
 
 /**
- * @brief CTU Counter (Count Up)
+ * @brief Counts rising edges up from 0 and signals when the count reaches a preset (the CTU up-counter).
  *
- * Up-counter with reset and count limit.
+ * The output Q is true while CV ≥ PV. CV saturates at the largest value of T.
  */
 template<typename T = uint32_t>
 class CTU {
@@ -316,7 +310,7 @@ public:
     bool CU{false}; ///< Count up input (previous state)
 
     /**
-     * @brief Execute counter
+     * @brief Updates the counter and returns its output.
      * @param CU_input Count up input
      * @param R Reset input
      * @return Counter output
@@ -332,9 +326,7 @@ public:
         return Q;
     }
 
-    /**
-     * @brief Reset counter
-     */
+    /** @brief Sets the count to 0 and clears the remembered input. */
     constexpr void reset() {
         CV = 0;
         Q = (CV >= PV);
@@ -343,9 +335,9 @@ public:
 };
 
 /**
- * @brief CTD Counter (Count Down)
+ * @brief Counts rising edges down from a preset and signals when the count reaches 0 (the CTD down-counter).
  *
- * Down-counter with load and count limit.
+ * LD loads CV with PV. The output Q is true while CV = 0, and CV stops at 0.
  */
 template<typename T = uint32_t>
 class CTD {
@@ -356,7 +348,7 @@ public:
     bool CD{false}; ///< Count down input (previous state)
 
     /**
-     * @brief Execute counter
+     * @brief Updates the counter and returns its output.
      * @param CD_input Count down input
      * @param LD Load input
      * @return Counter output
@@ -372,9 +364,7 @@ public:
         return Q;
     }
 
-    /**
-     * @brief Reset counter
-     */
+    /** @brief Sets the count to 0 and clears the remembered input. */
     constexpr void reset() {
         CV = 0;
         Q = true; // CV == 0
@@ -383,9 +373,10 @@ public:
 };
 
 /**
- * @brief CTUD Counter (Count Up Down)
+ * @brief Counts rising edges up and down and signals at the preset and at 0 (the CTUD up-down counter).
  *
- * Up-down counter with reset and load.
+ * R sets CV to 0 and LD loads it with PV, R first. Simultaneous edges on CU and CD
+ * cancel. QU is true while CV ≥ PV and QD while CV = 0.
  */
 template<typename T = uint32_t>
 class CTUD {
@@ -398,7 +389,7 @@ public:
     bool CD{false}; ///< Count down input (previous state)
 
     /**
-     * @brief Execute counter
+     * @brief Updates the counter; the outputs are the members QU and QD.
      * @param CU_input Count up input
      * @param CD_input Count down input
      * @param R Reset input
@@ -428,9 +419,7 @@ public:
         QD = (CV == 0);
     }
 
-    /**
-     * @brief Reset counter
-     */
+    /** @brief Sets the count to 0 and clears the remembered inputs. */
     constexpr void reset() {
         CV = 0;
         QU = (CV >= PV);
@@ -440,17 +429,16 @@ public:
 };
 
 /**
- * @brief D Flip-Flop (edge-triggered data latch)
+ * @brief Captures a data bit on each rising edge of a clock and holds it (a D flip-flop).
  *
- * Captures the data input D on each rising edge of CLK and holds it on Q until
- * the next rising edge.
+ * Q holds the data input D as it was at the last rising edge of CLK.
  */
 struct DFF {
     bool Q{false};   ///< Stored output
     bool CLK{false}; ///< Previous clock state
 
     /**
-     * @brief Execute the flip-flop.
+     * @brief Updates the flip-flop and returns its output.
      * @param D   Data input (captured on rising CLK).
      * @param CLK_input Clock input.
      * @return Stored output Q.
@@ -463,6 +451,7 @@ struct DFF {
         return Q;
     }
 
+    /** @brief Clears the output and the remembered clock. */
     constexpr void reset() {
         Q = false;
         CLK = false;
@@ -470,7 +459,7 @@ struct DFF {
 };
 
 /**
- * @brief D Latch (level-sensitive / transparent latch)
+ * @brief Passes a data bit through while enabled and holds it otherwise (a transparent D latch).
  *
  * While the enable input E is true the latch is transparent (Q follows D); when
  * E is false it holds the last value. Unlike @ref DFF this is level- not
@@ -480,7 +469,7 @@ struct DLATCH {
     bool Q{false}; ///< Stored / pass-through output
 
     /**
-     * @brief Execute the latch.
+     * @brief Updates the latch and returns its output.
      * @param D Data input.
      * @param E Enable (transparent while true, hold while false).
      * @return Output Q.
@@ -492,21 +481,21 @@ struct DLATCH {
         return Q;
     }
 
+    /** @brief Clears the output. */
     constexpr void reset() { Q = false; }
 };
 
 /**
- * @brief T Flip-Flop (toggle on rising edge)
+ * @brief Toggles its output on each rising edge of its input (a T flip-flop).
  *
- * Toggles Q on each rising edge of the T input while enabled. Acts as a
- * divide-by-two on a clock, or a press-to-toggle latch on a button edge.
+ * It divides a clock by two, or latches a button press on and off.
  */
 struct TFF {
     bool Q{false}; ///< Toggled output
     bool T{false}; ///< Previous trigger state
 
     /**
-     * @brief Execute the toggle.
+     * @brief Updates the flip-flop and returns its output.
      * @param T_input Trigger input (Q toggles on its rising edge).
      * @return Output Q.
      */
@@ -518,6 +507,7 @@ struct TFF {
         return Q;
     }
 
+    /** @brief Clears the output and the remembered input. */
     constexpr void reset() {
         Q = false;
         T = false;
@@ -525,11 +515,10 @@ struct TFF {
 };
 
 /**
- * @brief BLINK (free-running square-wave / flasher)
+ * @brief Generates a square wave while enabled, with separate on and off times (the BLINK flasher).
  *
- * Generates a periodic boolean while enabled, with independent on/off times so
- * the duty cycle is arbitrary (status LEDs, audible-alarm cadence, test
- * stimulus). Holds output false and resets its phase when disabled. The
+ * The duty cycle is set by the two times, for example for a status LED or an alarm
+ * cadence. The output is false and the phase restarts while disabled. The
  * overshoot past each phase boundary carries into the next phase, so the
  * average period is time_on + time_off even when dt does not divide them.
  *
@@ -542,13 +531,18 @@ public:
     T    time_off{0}; ///< Duration of the low phase [s].
     bool Q{false};    ///< Current output.
 
+    /** @brief Constructs a flasher with both times 0. */
     constexpr BLINK() = default;
 
-    /** @param t_on High duration [s]; @param t_off Low duration [s]. */
+    /**
+     * @brief Constructs a flasher from its two times.
+     * @param t_on  High duration [s].
+     * @param t_off Low duration [s].
+     */
     constexpr BLINK(T t_on, T t_off) : time_on(t_on), time_off(t_off) {}
 
     /**
-     * @brief Execute the flasher.
+     * @brief Advances the flasher by @p dt and returns the output.
      * @param enable Run while true; hold low and reset phase while false.
      * @param dt     Time step [s].
      * @return Output Q.
@@ -571,6 +565,7 @@ public:
         return Q;
     }
 
+    /** @brief Clears the output and restarts the phase. */
     constexpr void reset() {
         Q = false;
         elapsed_ = T{0};
@@ -581,7 +576,7 @@ private:
 };
 
 /**
- * @brief LIMIT (IEC 61131-3 selection function): clamp @p in to [@p mn, @p mx].
+ * @brief Clamps @p in to [@p mn, @p mx] (the LIMIT selection function).
  *
  * Equivalent to `MIN(MAX(in, mn), mx)`. Argument order matches the standard:
  * `LIMIT(MN, IN, MX)`.
@@ -592,7 +587,7 @@ template<typename T>
 }
 
 /**
- * @brief SEL (IEC 61131-3 binary selection): @p g ? @p in1 : @p in0.
+ * @brief Selects @p in1 if @p g is true, else @p in0 (the SEL binary selection function).
  */
 template<typename T>
 [[nodiscard]] constexpr T SEL(bool g, T in0, T in1) {
@@ -600,10 +595,9 @@ template<typename T>
 }
 
 /**
- * @brief MUX (IEC 61131-3 multiplexer): select input @p k of N (0-based).
+ * @brief Selects input @p k of N, counting from 0 (the MUX multiplexer function).
  *
- * `MUX(K, IN0, IN1, …)` returns the Kth input. An out-of-range @p k selects
- * IN0 (clamped, never UB), matching the conservative PLC convention.
+ * `MUX(K, IN0, IN1, …)` returns the Kth input. An out-of-range @p k selects IN0.
  */
 template<typename T, typename... Ts>
 [[nodiscard]] constexpr T MUX(size_t k, T in0, Ts... ins) {

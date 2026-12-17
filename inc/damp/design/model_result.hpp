@@ -25,7 +25,7 @@ namespace design {
 
 /**
  * @struct TransferFunctionResult
- * @brief A designed transfer function with its success / status
+ * @brief Holds a designed transfer function and the status of its design.
  *
  * @tparam Nnum Numerator coefficient count
  * @tparam Nden Denominator coefficient count
@@ -40,6 +40,7 @@ struct [[nodiscard]] TransferFunctionResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
+    /** @brief The same model in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr TransferFunctionResult<Nnum, Nden, U> as() const {
         return detail::convert<T, U>(*this);
@@ -48,7 +49,7 @@ struct [[nodiscard]] TransferFunctionResult {
 
 /**
  * @struct StateSpaceResult
- * @brief A designed state-space model with its success / status
+ * @brief Holds a designed state-space model and the status of its design.
  *
  * @tparam NX Number of states
  * @tparam NU Number of inputs
@@ -64,6 +65,7 @@ struct [[nodiscard]] StateSpaceResult {
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
+    /** @brief The same model in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr StateSpaceResult<NX, NU, NY, U> as() const {
         return detail::convert<T, U>(*this);

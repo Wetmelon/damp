@@ -7,13 +7,12 @@
 
 /**
  * @file thermistor.hpp
- * @brief NTC thermistor linearization (resistance → temperature).
+ * @brief Converts the resistance of an NTC thermistor to a temperature, with coefficients fitted from a Beta model or three calibration points.
  *
- * Splits the NTC conversion into a @ref damp::design "design" step
- * — which turns calibration data (Beta model or Steinhart-Hart coefficients)
- * into a small set of fitted coefficients — and a `constexpr`, allocation-free
- * runtime block (@ref damp::Thermistor) that evaluates them one
- * sample at a time.
+ * The conversion has two parts. A design step (@ref damp::design) turns calibration
+ * data (the Beta model or three points) into three Steinhart-Hart coefficients. A
+ * `constexpr`, allocation-free runtime block (@ref damp::Thermistor) evaluates them
+ * one sample at a time.
  *
  * @see toolbox/conditioning.hpp for the rest of the everyday signal-conditioning blocks.
  */
@@ -31,11 +30,11 @@ namespace design {
 
 /**
  * @struct ThermistorResult
- * @brief Fitted NTC coefficients in Steinhart-Hart form.
+ * @brief Holds the Steinhart-Hart coefficients of an NTC thermistor and whether the fit succeeded.
  *
- * Both the Beta model and a full Steinhart-Hart fit reduce to the same
- * evaluation, 1/T = a + b·ln(R) + c·ln(R)³, so a single coefficient triple
- * (a, b, c) describes either. The Beta model maps onto it with c = 0.
+ * Both the Beta model and a full Steinhart-Hart fit evaluate as
+ * 1/T = a + b·ln(R) + c·ln(R)³, so one coefficient triple (a, b, c) describes either.
+ * The Beta model has c = 0.
  *
  * @tparam T Scalar type (default: float)
  */
@@ -44,12 +43,12 @@ struct [[nodiscard]] ThermistorResult {
     T    a{};            ///< Steinhart-Hart a.
     T    b{};            ///< Steinhart-Hart b.
     T    c{};            ///< Steinhart-Hart c (0 for a Beta-model fit).
-    bool success{false}; ///< true when the inputs were finite and physical and the fit was not singular.
+    bool success{false}; ///< True if the inputs were finite and physical and the fit was not singular.
 
-    /** @brief True when the fit succeeded. */
+    /** @brief Returns true if the fit succeeded. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief Re-cast the coefficients to a different scalar type. */
+    /** @brief Converts the coefficients to scalar type U. */
     template<typename U>
     [[nodiscard]] constexpr ThermistorResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -57,21 +56,28 @@ struct [[nodiscard]] ThermistorResult {
 };
 
 /**
- * @brief Fit NTC coefficients from the Beta-parameter model.
+ * @brief Fits the Beta model of an NTC thermistor from one calibration point and the material constant β.
  *
- * The Beta model needs one calibration point plus the material constant β:
+ * Designs the Steinhart-Hart coefficients of an NTC thermistor from its Beta model,
+ * which takes one calibration point and the material constant β. Construct a
+ * @ref Thermistor from the result to convert resistances to temperatures.
+ *
+ * The Beta model is
  *
  *     1/T = 1/T₀ + (1/β)·ln(R/R₀)
  *
- * where T₀ is a reference temperature [K] at which the thermistor reads R₀.
- * Simple and adequate over a moderate span. This maps onto the Steinhart-Hart
- * form with c = 0, a = 1/T₀ − (1/β)·ln(R₀), b = 1/β.
+ * where T₀ is a reference temperature [K] at which the thermistor reads R₀. It is
+ * adequate over a moderate span. In Steinhart-Hart form it has c = 0,
+ * a = 1/T₀ − (1/β)·ln(R₀) and b = 1/β.
+ *
+ * @par Errors
+ * The result has `success` false, and zero coefficients, unless `r0`, `t0_K` and `beta`
+ * are all finite and positive.
  *
  * @param r0   Reference resistance [Ω] at temperature t0.
  * @param t0_K Reference temperature [K] (e.g. 298.15 for 25 °C).
  * @param beta Material constant β [K].
- * @return ThermistorResult in Steinhart-Hart form; `success` is false (and the
- *         coefficients zero) unless r0, t0_K and beta are all finite and positive.
+ * @return The coefficients as a @ref design::ThermistorResult in Steinhart-Hart form.
  *
  * @code
  * // 10 kΩ NTC, β = 3950, 25 °C reference:
@@ -93,9 +99,13 @@ template<typename T = float>
 }
 
 /**
- * @brief Fit the Steinhart-Hart coefficients from three calibration points.
+ * @brief Fits the Steinhart-Hart equation of an NTC thermistor to three calibration points.
  *
- * The standard high-accuracy NTC fit across a wide range:
+ * Designs the Steinhart-Hart coefficients of an NTC thermistor from three
+ * (resistance, temperature) measurements, an accurate fit across a wide range.
+ * Construct a @ref Thermistor from the result to convert resistances to temperatures.
+ *
+ * The equation is
  *
  *     1/T = a + b·ln(R) + c·ln(R)³
  *
@@ -106,15 +116,20 @@ template<typename T = float>
  *     ⎢1  ln(R₂)  ln(R₂)³⎥ ⎢b⎥ = ⎢1/T₂⎥
  *     ⎣1  ln(R₃)  ln(R₃)³⎦ ⎣c⎦   ⎣1/T₃⎦
  *
- * solved here with the library's mat::solve. Pick the calibration points
- * spread across the operating range — e.g. low, mid, high — for the best
- * wide-range accuracy. Resistances must be distinct, finite and positive, temperatures
- * finite and positive; otherwise `success` is false and the coefficients are zero.
+ * which is solved with mat::solve. Spread the calibration points across the operating
+ * range (low, middle, high) for the best accuracy over it.
+ *
+ * @par Errors
+ * The result has `success` false, and zero coefficients, if a resistance or a
+ * temperature is not finite and positive, or if the system is singular (for example,
+ * two resistances are equal).
  *
  * @param p1 Calibration point {resistance [Ω], temperature [K]}.
  * @param p2 Calibration point {resistance [Ω], temperature [K]}.
  * @param p3 Calibration point {resistance [Ω], temperature [K]}.
- * @return Fitted ThermistorResult (check `success`).
+ * @return The coefficients as a @ref design::ThermistorResult (check `success`).
+ *
+ * @see "Calibration curves for thermistors" (Steinhart & Hart, 1968), Deep-Sea Research 15(4)
  *
  * @code
  * // Three datasheet points: 32650 Ω @ 0 °C, 10000 Ω @ 25 °C, 3603 Ω @ 50 °C.
@@ -158,14 +173,13 @@ steinhart_hart(damp::pair<T, T> p1, damp::pair<T, T> p2, damp::pair<T, T> p3) {
 } // namespace design
 
 /**
- * @brief NTC thermistor linearization (resistance → temperature).
+ * @brief Converts the measured resistance of an NTC thermistor to a temperature.
  *
- * Evaluates a fitted @ref design::ThermistorResult to convert a measured
- * thermistor resistance to temperature, using the Steinhart-Hart relation
- * 1/T = a + b·ln(R) + c·ln(R)³ (the Beta model is the special case c = 0).
+ * It uses the Steinhart-Hart relation 1/T = a + b·ln(R) + c·ln(R)³ with a fitted
+ * @ref design::ThermistorResult (the Beta model is the case c = 0).
  *
- * Temperatures are handled in kelvin internally; @ref celsius returns Celsius.
- * Either give the Steinhart-Hart coefficients directly, or obtain them from
+ * Temperatures are in kelvin internally; @ref celsius returns degrees Celsius. Give
+ * the Steinhart-Hart coefficients directly, or take them from
  * @ref design::thermistor_beta (Beta model) or @ref design::steinhart_hart (three-point fit).
  *
  * @code
@@ -182,14 +196,16 @@ steinhart_hart(damp::pair<T, T> p1, damp::pair<T, T> p2, damp::pair<T, T> p3) {
 template<typename T = float>
 class Thermistor {
 public:
+    /** @brief Constructs a thermistor with all coefficients 0. */
     constexpr Thermistor() = default;
 
-    /** @brief Construct directly from Steinhart-Hart coefficients (c = 0 for a Beta model). */
+    /** @brief Constructs a thermistor from Steinhart-Hart coefficients (c = 0 for a Beta model). */
     constexpr Thermistor(T a, T b, T c) : a_(a), b_(b), c_(c) {}
 
     /**
-     * @brief Construct from a fit (see @ref design::thermistor_beta / @ref design::steinhart_hart);
-     * a failed fit does not compile when constant-evaluated.
+     * @brief Constructs a thermistor from a fit (see @ref design::thermistor_beta and @ref design::steinhart_hart).
+     *
+     * A failed fit does not compile when constant-evaluated.
      */
     constexpr explicit Thermistor(const design::ThermistorResult<T>& fit) : a_(fit.a), b_(fit.b), c_(fit.c) {
         if (!fit.success && damp::is_constant_evaluated()) {
@@ -198,10 +214,11 @@ public:
     }
 
     /**
-     * @brief Temperature in kelvin for a measured resistance [Ω]. A resistance past the
-     * model's hot end (R ≤ 0 or 1/T ≤ 0, e.g. a shorted sensor), or one that is not finite (a
-     * NaN reading, +∞), reads as the largest finite temperature, so over-temperature protection
-     * trips instead of seeing ±∞ or NaN.
+     * @brief Returns the temperature in kelvin for a measured resistance [Ω].
+     *
+     * A resistance past the model's hot end (R ≤ 0 or 1/T ≤ 0, for example a shorted
+     * sensor), or one that is not finite (a NaN reading, +∞), reads as the largest finite
+     * temperature, so over-temperature protection trips instead of seeing ±∞ or NaN.
      */
     [[nodiscard]] constexpr T kelvin(T resistance) const {
         if (!damp::finite_positive(resistance)) {
@@ -215,7 +232,7 @@ public:
         return T{1} / inv_t;
     }
 
-    /** @brief Temperature in degrees Celsius for a measured resistance [Ω]. */
+    /** @brief Returns the temperature in degrees Celsius for a measured resistance [Ω], with the limit cases of @ref kelvin. */
     [[nodiscard]] constexpr T celsius(T resistance) const {
         return kelvin(resistance) - static_cast<T>(273.15);
     }

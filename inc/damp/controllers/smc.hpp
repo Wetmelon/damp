@@ -61,7 +61,7 @@ struct SMCGains {
 
 /**
  * @struct SMCLimits
- * @brief The limits of an SMC law: on its command and on the command's move
+ * @brief Holds the limits of an SMC law: on its command and on the command's move.
  *
  * Unbounded by default. design::smc sets them from an ActuatorLimits and an ActuatorRateLimits among its
  * options, and the law reads and changes them at run time with SMCController::limits and
@@ -84,8 +84,8 @@ struct SMCLimits {
 
 /**
  * @struct SMCResult
- * @brief A sliding-mode design deployed at a sample period: the gains, the limits the law starts
- *        with, and T_s
+ * @brief Holds a sliding-mode design deployed at a sample period: the gains, the limits the law
+ *        starts with, and Ts.
  *
  * The runtime differentiates the error by backward difference over T_s, and computes k/b₀, 1/T_s
  * and 1/φ when the gains are set. Use `.as<U>()` to deploy in another scalar.
@@ -207,92 +207,73 @@ template<typename T, typename... Opts>
 
 /**
  * @ingroup discrete_controllers
- * @brief First-order sliding-mode controller (SMC) for a SISO plant.
+ * @brief Runs a first-order sliding-mode controller, which drives the tracking error onto a line in
+ *        the error and error-rate plane and holds it there.
  *
- * Sliding-mode control is a discontinuous nonlinear law: it forces the tracking
- * error onto a chosen line in the error/error-rate plane (the sliding surface)
- * and keeps it there under bounded disturbances and model error (finite-time
- * reachability of the surface when the switching gain bounds the lumped
- * disturbance).
+ * On that line, the sliding surface, the error decays at the rate you choose, under any disturbance
+ * or model error that the switching gain exceeds.
  *
- * How it works, step by step. With error `e = r − y` and its rate `ė`, define
- * the sliding surface
+ * @code
+ * constexpr double kTs = 1e-3;
+ * static constinit SMCController smc{design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, kTs).as<float>()};
+ * // each tick:
+ * float u = smc.step(r, y);
+ * @endcode
  *
- * @f[ s = \lambda\,e + \dot e @f]
+ * @par Choosing the gains
+ * - `lambda` sets how fast the error decays on the surface. Start near the bandwidth you want, in
+ *   rad/s. A larger one is faster and amplifies more measurement noise.
+ * - `k` has to exceed the worst disturbance. Increase it until disturbances are rejected.
+ * - `phi` is the width of the boundary layer. With `phi = 0` the law switches between `±k/b0`, and
+ *   the command chatters. With `phi > 0` the switch is a linear ramp for `|s| < phi`, which gives a
+ *   continuous command for a small steady-state error. Add one rather than lowering `k`.
+ * - `b0` is the plant's input gain in `ÿ = f + b0·u`, negative for a reverse-acting plant. If you
+ *   do not know it, take ±1 and put the scale into `k`.
  *
- * `s = 0` is a line through the origin with slope `−λ`; on it the error decays as
- * @f$e(t) = e(0)\,e^{-\lambda t}@f$, so λ sets the closed-loop speed once
- * sliding. The surface @f$ (d/dt + \lambda)\,e @f$ is the relative-degree-2 case of
- * Slotine's @f$ (d/dt + \lambda)^{n-1} e @f$: for the plant @f$ \ddot y = f + b_0 u @f$
- * with input gain @f$ b_0 > 0 @f$ it obeys @f$ \dot s = -b_0 u + \ldots @f$, so the
- * relay (bang-bang) term that drives `s` to zero is
+ * For a continuous command without a boundary layer, see @ref STSMCController. On a first-order
+ * plant, `ẏ = f + b0·u`, the surface contains the command itself and the law settles off the
+ * reference: use an @ref ADRCController with `NX = 1`, or a PID.
  *
- * @f[ u = +\frac{k}{b_0}\,\operatorname{sign}(s) @f]
+ * The error's rate is its backward difference, `(e − e_prev)/Ts`, so a noisy y puts its noise on
+ * the surface. Filter the measurement on a real sensor.
  *
- * — positive error gives a positive command, the same sign as a PID on @f$ r - y @f$; with
- * @f$ b_0 < 0 @f$, a reverse-acting plant, k/b₀ turns it around, and @f$ b_0 u @f$ is the same.
- * On a first-order plant @f$ \dot y = f + b_0 u @f$ the surface itself contains
- * @f$ -b_0 u @f$ and the relay settles off the reference; use @ref ADRCController
- * (NX = 1) or a PID there.
- *
- * As long as the switching gain `k` exceeds the worst-case lumped disturbance,
- * `s` reaches 0 in finite time and stays there. The price of the hard `sign()`
- * is chattering — buzzing as `u` slams between ±k/b₀ every sample. The
- * @p phi boundary layer fixes that: inside a band `|s| < phi` the relay is
- * replaced by the saturation `sat(s/phi)` (a linear ramp through the layer, ±1
- * outside, so full switching gain is restored beyond it), trading a little
- * steady-state accuracy for a continuous command. For *continuous* control with no such
- * trade-off, see the super-twisting controller (@ref STSMCController),
- * which hides the discontinuity under an integrator.
- *
- * Picking the knobs (Arduino®-friendly):
- *  - `λ` — start near your desired bandwidth in rad/s; bigger is faster but
- *    amplifies measurement noise through `ė`.
- *  - `k` — increase until disturbances are rejected; if it buzzes, that's
- *    chattering — add a `phi` boundary layer rather than dropping `k`.
- *  - `b0` — your plant's input gain (ÿ = f + b0·u, < 0 for a reverse-acting
- *    plant); if unsure, set ±1 and fold the scaling into `k`.
+ * @par Limits
+ * The command's move is clamped into `limits().actuator_rate` times Ts, then the command into
+ * `limits().actuator`. The law keeps only the last error, so a clamp winds nothing up. A move limit
+ * turns the jumps between `±k/b0` into ramps. The move is from the law's share of the input applied
+ * last tick: its last command, `u_sat − u_ff` after a `back_calculate`, or the u a `track` handed
+ * over from. After construction and `reset()` it is from 0.
  *
  * | Member | What it is |
  * | --- | --- |
- * | step(r, y) | one tick at the design's T_s |
- * | track(u, r, y) | in place of step while another source drives the plant |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: nothing winds up; the next move is from u_sat − u_ff |
- * | gains(), set_gains(g) | λ, k, b₀, φ in force (design::SMCGains); change them at run time |
- * | limits(), set_limits(lim) | the command's and its move's limits (design::SMCLimits); change them at run time |
- * | last_command(), sample_time(), valid(), reset() | the last command; T_s; whether the design ran; clear the rate's memory |
+ * | step(r, y) | one tick at the design's sample period |
+ * | track(u, r, y) | in place of `step` while another source drives the plant |
+ * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
+ * | gains(), set_gains(g) | `lambda`, `k`, `b0` and `phi` in force (`design::SMCGains`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the command and its move (`design::SMCLimits`); changes them at run time |
+ * | actuator_move() | the limits on one tick's move |
+ * | last_command(), sample_time() | the last command; the sample period |
+ * | valid(), reset() | whether the law runs; clears the last error and the last command |
  *
- * The command's move from the last one is clamped into limits().actuator_rate·T_s, then the command
- * into limits().actuator. The law keeps only the last error, for the backward difference ė, so a clamp
- * winds nothing up: back_calculate records only the input applied, u_sat − u_ff, the base of the
- * next move. There is nothing to preload: track(u, r, y) keeps the last error current, so the step
- * after it at this r and y has ė = 0, no derivative kick, and records u as the command applied,
- * the base of the first move. A move limit turns the relay's jumps between ±k/b₀ into ramps.
- *
- * @note `ė` is estimated by backward difference `(e − e_prev)/Ts`, so a noisy `y`
- *       feeds noise straight into the surface — filter the measurement (or its
- *       derivative) on a real sensor. Ts comes from the design result: design
- *       at the loop's period.
- *
- * Example — regulate a position with a boundary layer to avoid actuator buzz:
- * @code
- * using namespace damp;
- * constexpr double kTs = 1e-3;
- * constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, kTs);
- * static constinit SMCController ctrl{kSmc.as<float>()};
- * // In the loop:
- * float u = ctrl.step(r, y);
- * @endcode
+ * @par Algorithm
+ * With @f$e = r - y@f$, the surface and the law are
+ * @f[
+ *   s = \lambda e + \dot e,\qquad u = \frac{k}{b_0}\,\operatorname{sat}(s/\phi),
+ * @f]
+ * where @f$\operatorname{sat}@f$ is the true sign for @f$\phi = 0@f$. On @f$s = 0@f$ the error
+ * decays as @f$e(t) = e(0)\,e^{-\lambda t}@f$. The surface is the case of relative degree 2 of
+ * Slotine's @f$(d/dt + \lambda)^{n-1} e@f$. For the plant @f$\ddot y = f + b_0 u@f$ it obeys
+ * @f$\dot s = -b_0 u + \ldots@f$, so the term above drives it to 0 in finite time while @f$k@f$
+ * exceeds the disturbance.
  *
  * @tparam T     Scalar type (default: float)
- * @tparam Gains Where the gains live: void, the default, for members (settable), or the constants
- *               of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam Gains Where the gains live: in the object (void, the default), or as `Law<kRes, T>` and
+ *               its `::Tunable` name it
  *
- * @see STSMCController for the chatter-free (second-order) sibling.
- * @see Utkin, "Variable Structure Systems with Sliding Modes," IEEE TAC 22(2),
- *      1977, https://doi.org/10.1109/TAC.1977.1101446
- * @see Slotine & Li, *Applied Nonlinear Control*, Prentice Hall, 1991 (ch. 7) —
- *      the standard textbook treatment of the surface/boundary-layer design.
+ * @see Utkin, "Variable Structure Systems with Sliding Modes," IEEE TAC 22(2), 1977,
+ *      https://doi.org/10.1109/TAC.1977.1101446
+ * @see Slotine & Li, "Applied Nonlinear Control," Prentice Hall, 1991 (ch. 7): the surface and the
+ *      boundary layer
  */
 template<typename T = float, typename Gains = void>
 class SMCController {
@@ -308,20 +289,20 @@ class SMCController {
     friend class SMCController; // cross-precision converting ctor
 
 public:
+    /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr SMCController() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr SMCController(const design::SMCResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SMCController(result.template as<T>()) {}
 
     /**
-     * @brief From the design result, which carries the gains, the limits and the sample time.
+     * @brief Runs a design of `design::smc`, with the gains, the limits and the sample period.
      *
-     * A failed design, a T_s that is not finite and positive, a gain outside its domain or a limit
-     * that is not a box is ill-formed under constant evaluation; at run time it leaves the
-     * controller invalid (valid() false, output 0).
+     * A failed design, a gain out of its domain or a limit that is not a box does not compile when
+     * it is constant-evaluated. At run time it leaves `valid()` false, and `step()` returns 0.
      */
     constexpr SMCController(const design::SMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
@@ -337,7 +318,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>'s gains, onto members). */
+    /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit SMCController(const SMCController<U, G>& other)
@@ -349,15 +330,13 @@ public:
     }
 
     /**
-     * @brief One tick: u = (k/b₀)·sign(λe + ė), e = r − y, its move clamped into limits().actuator_rate·T_s, then into limits().actuator
+     * @brief Runs one tick and returns the command.
      *
-     * The rate is the backward difference `ė = (e − e_prev)/Ts` over the design's Ts, zero on the
-     * first tick (no derivative kick); the boundary layer φ > 0 softens the relay to sat(s/φ)
-     * (smoother command, larger steady-state error).
+     * The error's rate is 0 on the first tick, so it has no derivative kick.
      *
-     * @param r Reference (setpoint)
-     * @param y Measurement (plant output)
-     * @return The command u, 0 when the law is invalid
+     * @param r Reference
+     * @param y Measurement
+     * @return The command u, inside the limits; 0 on a law that is not `valid()`
      */
     [[nodiscard]] constexpr T step(T r, T y) {
         if (!valid_) {
@@ -376,11 +355,14 @@ public:
     }
 
     /**
-     * @brief In place of step(@p r, @p y) while another source drives the plant, @p u the input applied
+     * @brief Takes the place of `step(r, y)` while another source drives the plant.
      *
-     * The relay has no memory to preload: the last error is kept current, so the step after it at
-     * this r and y has ė = 0 and no derivative kick, and @p u is recorded as the command applied,
-     * the base of the first move.
+     * The law has no memory to preload. `track` keeps the last error current, so a `step` at the
+     * same @p r and @p y has no derivative kick, and records @p u, so the first move is from it.
+     *
+     * @param u The input applied to the plant
+     * @param r Reference
+     * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
         if (!valid_) {
@@ -390,23 +372,37 @@ public:
         cmd_.hand_over(u);
     }
 
-    /** @brief A clamp downstream: the law keeps only the last error, which no clamp winds up; the next move is from u_sat − u_ff, the law's share of what went out. */
+    /**
+     * @brief Records the input the plant received, where a stage after the law clamped its command.
+     *
+     * Nothing winds up, so this only sets where the next move starts from: `u_sat − u_ff`, the
+     * law's share of what went out.
+     *
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to the law's command before the clamp
+     */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) { cmd_.applied(u_sat, u_ff); }
 
-    /** @brief The command the last step() returned, or the input the last track() recorded. */
+    /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief False when default-constructed (no design: its T_s is a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
+    /**
+     * @brief Returns whether the law has a design it runs.
+     *
+     * False when default-constructed, and when built from a design it refuses: `step()` then
+     * returns 0. `set_gains` alone does not make it valid, since the sample period comes from a
+     * design.
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Clear the rate's memory and the last command, the next move's base 0; keeps the gains and the limits. */
+    /** @brief Clears the last error and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
         e_prev_ = T{0};
         cmd_.reset();
         first_ = true;
     }
 
-    /** @brief The gains in force: the design's, or the last set_gains. */
+    /** @brief Returns the gains in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr design::SMCGains<T> gains() const {
         if constexpr (kLayer) {
             return {k_->lambda, k_->k, k_->b0, k_->layer.phi};
@@ -416,12 +412,16 @@ public:
     }
 
     /**
-     * @brief Change the gains at run time; the next tick uses them
+     * @brief Changes the gains, from the next tick on, and keeps the last error.
      *
-     * Recomputes k/b₀ and 1/φ and keeps the last error. Refused (false, nothing changed) for λ or
-     * k not finite and positive, b₀ zero or not finite, φ below 0 or not finite, a φ > 0 on a
-     * `constexpr` design's Law designed with the hard relay, or a coefficient that overflows.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * Refused (false, nothing changed) for a `lambda` or a `k` that is not finite and positive, a
+     * `b0` that is 0 or not finite, a `phi` that is below 0 or not finite, or a coefficient that
+     * overflows. A `Law<kRes, T>::Tunable` also refuses a `phi > 0` on a design without a boundary
+     * layer, which `::Dense` takes. A `Law<kRes, T>`, whose gains are constants of the type, has no
+     * `set_gains`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::SMCGains<T>& g)
         requires kHeld
@@ -429,12 +429,19 @@ public:
         return take(g, k_->Ts);
     }
 
-    /** @brief The limits in force: the design's, or the last set_limits. */
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
     [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
-     * @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @brief Changes the limits, from the next tick on.
+     *
+     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
+     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
+     * `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim)
         requires kLimitsHeld
@@ -448,10 +455,10 @@ public:
     /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
     static constexpr bool holds_move_limit = Command::holds_actuator_rate;
 
-    /** @brief The limits on one tick's move at sample_time(): limits().actuator_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
-    /** @brief [s] The tick's sample period T_s. */
+    /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:

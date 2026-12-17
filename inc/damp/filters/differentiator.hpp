@@ -195,19 +195,32 @@ template<typename T, typename... Opts>
 
 /**
  * @ingroup filters
- * @brief First-order robust exact differentiator (super-twisting differentiator).
+ * @brief Runs an exact differentiator, which estimates a signal's derivative without differencing its noise.
  *
- * Feed it samples with @ref step; it returns the derivative estimate and also
- * exposes a denoised copy of the signal via @ref value. It is an estimator of f and ḟ, so its
- * tick is step, as every estimator's fused tick is, and last_status() says whether it took the
- * sample: one that is not finite, or any on a differentiator that is not valid(), is refused and
- * both estimates hold.
+ * Call `step(f)` once per sample. It returns the derivative estimate, and `value()` gives the signal
+ * denoised. A sample that is not finite is refused (`last_status()`), and both estimates hold. Seed the
+ * estimates with `reset(value0, derivative0)` when the signal does not start at 0.
  *
- * Built from design::exact_differentiator; gains() and set_gains(spec) read and retune it.
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kRate = design::exact_differentiator({.second_derivative = 500.0}, kTs);
+ * static constinit Law<kRate, float> rate;
+ * // each tick: const float omega = rate.step(theta);
+ * @endcode
+ *
+ * Use it for a speed from an encoder's quantized position, or for the rate in a sliding variable
+ * (`STSMCController`). Without noise the estimates reach the signal and its derivative in finite time.
+ * With noise bounded by ε the derivative's error is of order √(L·ε): it follows the noise's magnitude,
+ * not its derivative.
+ *
+ * `gains()` and `set_gains(spec)` read and retune it.
  *
  * @tparam T     Scalar type (float or double)
  * @tparam Gains Where the gains live: void, the default, for members, or the constants of a
  *               `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ *
+ * @see "Robust exact differentiation via sliding mode technique" (Levant, 1998), Automatica 34(3),
+ *      https://doi.org/10.1016/S0005-1098(98)00209-2
  */
 template<typename T = float, typename Gains = void>
 class RobustExactDifferentiator {
@@ -243,7 +256,7 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /**
-     * @brief Retune the differentiator, both estimates kept
+     * @brief Retunes the differentiator, both estimates kept
      * @return false, nothing changed, on a differentiator that is not valid() or for a spec
      *         design::exact_differentiator would refuse
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
@@ -260,7 +273,7 @@ public:
     }
 
     /**
-     * @brief Install another design, in any scalar: L, λ₀ and λ₁
+     * @brief Installs another design, in any scalar: L, λ₀ and λ₁
      *
      * Both estimates stay. It starts a runtime that is not valid(), as one built from the design.
      * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
@@ -273,11 +286,12 @@ public:
     }
 
     /**
-     * @brief Feed one sample; advance the differentiator one step. A sample that is not finite, or
-     *        any on a differentiator that is not valid(), is refused (last_status()) and both
-     *        estimates hold.
-     * @param f Latest measurement of the signal.
-     * @return The derivative estimate ḟ, derivative().
+     * @brief Advances the differentiator one sample and returns the derivative estimate.
+     *
+     * A sample that is not finite, or any on a differentiator that is not valid(), is refused
+     * (last_status()) and both estimates hold.
+     *
+     * @param f Latest measurement of the signal
      */
     constexpr T step(T f) {
         if (!valid_ || !damp::isfinite(f)) {
@@ -294,18 +308,23 @@ public:
         return z1_;
     }
 
-    /** @brief Denoised estimate of the signal itself (z0 → f). */
+    /** @brief The signal's estimate, denoised. */
     [[nodiscard]] constexpr T value() const { return z0_; }
 
-    /** @brief Latest derivative estimate (z1 → ḟ). */
+    /** @brief The derivative's estimate, as the last step() returned it. */
     [[nodiscard]] constexpr T derivative() const { return z1_; }
 
+    /** @brief False when it was built from a failed design (or default-constructed): every sample is refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief What the last step did with its sample: taken, or refused (a differentiator that is not valid(), a sample that is not finite). */
+    /** @brief What the last step did with its sample: taken, or refused and both estimates held. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Re-seed the internal states (e.g. to the first measurement and a known rate) and forget the last status. */
+    /**
+     * @brief Restarts the estimates from a known value and derivative, each 0 when left out, and clears the last status.
+     * @param value0      Estimate of the signal to start from, such as its first measurement
+     * @param derivative0 Estimate of its derivative to start from
+     */
     constexpr void reset(T value0 = T{0}, T derivative0 = T{0}) {
         z0_ = value0;
         z1_ = derivative0;

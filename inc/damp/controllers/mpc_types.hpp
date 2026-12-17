@@ -295,10 +295,11 @@ struct InvariantSet {
 };
 
 /**
- * @brief The limits an MPC takes at run time (MATLAB®'s online constraints): u, Δu, the
- *        outputs its design's OutputLimits lists, the states its StateLimits lists and the
- *        disturbance estimate d̂, in physical units. A field left out is unbounded, and one the
- *        law does not have is empty.
+ * @brief Holds the limits an MPC takes at run time (MATLAB®'s online constraints), in physical
+ *        units: on u, on Δu, on the outputs its `OutputLimits` lists, on the states its
+ *        `StateLimits` lists and on the disturbance estimate d̂.
+ *
+ * A field left out is unbounded, and one the law does not have is empty.
  *
  * The softness, the terminal ingredient and the QP budget stay as designed. `auto l =
  * mpc.limits(); l.output.upper(0) = …; mpc.set_limits(l);` changes one, as on an LQ law

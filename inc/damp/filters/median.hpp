@@ -7,7 +7,7 @@
 
 /**
  * @file median.hpp
- * @brief Sliding-window median filter runtime
+ * @brief Removes spikes with the median of a sliding window: MedianFilter
  */
 
 
@@ -16,40 +16,47 @@
 
 namespace damp {
 /**
- * @brief Sliding-window median filter — nonlinear spike/outlier rejection.
+ * @brief Removes spikes from a signal by taking the median of its last N samples.
  *
- * Returns the median of the last N samples. Unlike a moving average it rejects
- * impulse noise (single-sample spikes, dropouts) without smearing edges — the
- * standard despiker for noisy encoders, ADC glitches, and range finders.
+ * Call `step(x)` once per sample period. A burst of bad samples shorter than half the window does not reach
+ * the output, where a moving average would spread it over N samples. A step in the signal stays a step,
+ * (N − 1)/2 samples later for an odd N. Use it on ADC and encoder glitches and on range-finder dropouts.
  *
- * `MaxN` bounds the buffer at compile time (allocation-free). Default active
- * window is @p MaxN; override at construction or via @ref set_window
- * (clamped to [1, MaxN]). During warm-up (fewer than N samples seen) the
- * median is taken over the samples available so far.
+ * @code
+ * MedianFilter<5> despike;
+ * float clean = despike.step(sample); // once per sample
+ * @endcode
  *
- * It is a primitive with no design: its one setting is the window.
+ * The window is MaxN samples, unless the constructor or set_window makes it shorter. Until it has filled,
+ * the median is over the samples so far. An even window returns the mean of its two middle samples.
  *
- * @tparam MaxN Buffer capacity (largest supported window)
- * @tparam T    Scalar type
+ * Each tick sorts a copy of the window by insertion, so its time grows as N² in the worst case. Keep the
+ * window short: 3 to 9 samples remove most spikes.
+ *
+ * @note The tick does not test its input. A NaN has no place in the order, so the output is not reliable
+ *       while the window holds one. Check the readings before the filter, with damp::isfinite.
+ *
+ * @tparam MaxN The longest window it can have.
+ * @tparam T    Scalar type, float or double.
  */
 template<size_t MaxN, typename T = float>
 class MedianFilter {
 public:
     static_assert(MaxN >= 1, "MedianFilter needs MaxN >= 1");
 
-    /** @brief Active window = MaxN. */
+    /** @brief Constructs a filter with a window of MaxN samples. */
     constexpr MedianFilter() = default;
 
-    /** @brief Construct with an active window of @p window samples (clamped to [1, MaxN]). */
+    /** @brief Constructs a filter with a window of the given number of samples, clamped to 1 to MaxN. */
     constexpr explicit MedianFilter(size_t window) { set_window(window); }
 
-    /** @brief Set the active window length (clamped to [1, MaxN]) and clear state. */
+    /** @brief Sets the length of the window, clamped to 1 to MaxN samples, and clears the samples held. */
     constexpr void set_window(size_t window) {
         n_ = damp::clamp(window, size_t{1}, MaxN);
         reset();
     }
 
-    /** @brief Push one sample, return the current windowed median. */
+    /** @brief Adds one sample to the window and returns the median. */
     constexpr T step(T x) {
         buffer_[idx_] = x;
         idx_ = detail::ring_next(idx_, n_ - 1);
@@ -79,12 +86,14 @@ public:
         return s[mid];
     }
 
+    /** @brief Clears the samples held and keeps the length of the window. */
     constexpr void reset() {
         buffer_ = {};
         idx_ = 0;
         count_ = 0;
     }
 
+    /** @brief Returns the length of the window, in samples. */
     [[nodiscard]] constexpr size_t window() const { return n_; }
 
 private:

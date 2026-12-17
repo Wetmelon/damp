@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Scrape inc/damp headers for public types/functions + @brief into a categorized
-markdown reference. Gate on column-0 doc comments so members/converters are skipped."""
+markdown reference. Gate on column-0 doc comments so members/converters are skipped.
+
+Run from the repo root, it writes REFERENCE.md (by domain, `out`) and REFERENCE_INDEX.md (A to Z, `idx`).
+Imported, it writes nothing: tools/gen_site.py shows the two as pages."""
 import re, pathlib, collections
 
 ROOT = pathlib.Path("inc/damp")
@@ -114,7 +117,7 @@ def decl(code):
     tmpl_depth = 0
     for i, l in enumerate(lines):
         s = l.strip()
-        if not s:
+        if not s or s.startswith("//"):
             continue
         if s.startswith("#") or s.startswith("namespace") or s.startswith("using"):
             return None  # file-level / namespace brief, not a public entity
@@ -141,6 +144,9 @@ def decl(code):
         # (kInsTransitionPattern = SparsityPattern<…>::identity().values(…)): not listed.
         eq = joined.find("=")
         if eq != -1 and ("(" not in joined or eq < joined.find("(")) and "operator" not in joined[:eq]:
+            return None
+        # A deduction guide, `Biquad(const …) -> Biquad<T>;`: the type is listed, not its guides.
+        if re.match(r"[A-Z]\w*\s*\(", joined):
             return None
         # function: identifier immediately before '(' once we've cleared prefixes
         if "(" in joined:
@@ -256,6 +262,8 @@ def collect(path, text, header, matches, get_brief, hidden):
 for hpp in sorted(ROOT.rglob("*.hpp")):
     if hpp.name in BACKEND_FILES:
         continue  # internal math backends — covered by their own section below
+    if "detail" in hpp.parts:
+        continue  # a detail/ header holds detail:: only
     text = hpp.read_text(encoding="utf-8", errors="replace")
     header = str(hpp.relative_to("inc")).replace("\\", "/")
     hidden = detail_spans(text)
@@ -374,13 +382,6 @@ insert_at = next(
 )
 out[insert_at:insert_at] = ["\n" + "\n".join(toc) + "\n"]
 
-pathlib.Path("REFERENCE.md").write_text("\n".join(out) + "\n", encoding="utf-8")
-total = sum(len(v) for v in entries.values())
-print(f"Wrote REFERENCE.md: {total} entries across {len(entries)} categories")
-for key, _ in CATS:
-    if entries.get(key):
-        print(f"  {CAT_NAME[key]:40s} {len(entries[key])}")
-
 # --- Flat alphabetical index (REFERENCE_INDEX.md) -------------------------
 # Same entries, every public symbol A→Z with its domain, for quick lookup. A name
 # appearing twice with different links flags a possible canonical-implementation
@@ -398,5 +399,11 @@ idx = ["# API Reference — Alphabetical Index\n",
 for name, kind, domain, b, link in sorted(flat, key=lambda r: (r[0].lower(), r[2])):
     idx.append(f"| [`{name}`]({link}) | {kind} | {domain} | {b} |")
 
-pathlib.Path("REFERENCE_INDEX.md").write_text("\n".join(idx) + "\n", encoding="utf-8")
-print(f"Wrote REFERENCE_INDEX.md: {len(flat)} entries (flat A-Z)")
+if __name__ == "__main__":
+    pathlib.Path("REFERENCE.md").write_text("\n".join(out) + "\n", encoding="utf-8")
+    print(f"Wrote REFERENCE.md: {len(flat)} entries across {len(entries)} categories")
+    for key, _ in CATS:
+        if entries.get(key):
+            print(f"  {CAT_NAME[key]:40s} {len(entries[key])}")
+    pathlib.Path("REFERENCE_INDEX.md").write_text("\n".join(idx) + "\n", encoding="utf-8")
+    print(f"Wrote REFERENCE_INDEX.md: {len(flat)} entries (flat A-Z)")

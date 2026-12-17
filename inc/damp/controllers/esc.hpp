@@ -24,7 +24,8 @@
  * The high-pass removes the operating-point DC so only the dither-induced ripple
  * remains; multiplying by the dither and averaging (the low-pass) yields a signal
  * whose mean is ∝ ∂J/∂u·a/2. Frequency separation makes it work: the dither ω is
- * fast, the high-pass corner sits below ω, and the integrator (gain k) is slow.
+ * fast and the integrator (gain k) is slow. The high-pass corner normally sits below
+ * ω, so that the ripple passes at full size.
  *
  * Targets: PV/wind MPPT under changing irradiance, thermal/drivetrain efficiency
  * optimization, source seeking, online auto-tuning. Allocation-free, constexpr.
@@ -51,7 +52,7 @@
 
 namespace damp {
 
-/** @brief Whether ESC climbs to a maximum or descends to a minimum of the objective. */
+/** @brief Selects whether an extremum-seeking law climbs to a maximum or descends to a minimum of the objective. */
 enum class ExtremumType {
     Maximize,
     Minimize
@@ -79,7 +80,7 @@ struct ESCSpec {
     T            dither_omega{};               ///< Dither frequency ω [rad/s], > 0, with at least 8 samples per period (ω·Ts ≤ π/4)
     T            gain{};                       ///< Adaptation (integrator) gain k, > 0
     ExtremumType type{ExtremumType::Maximize}; ///< Search direction: Maximize (default) or Minimize
-    T            hp_omega{T{0}};               ///< High-pass corner frequency [rad/s], ≥ 0, below dither_omega; 0 (default) selects dither_omega / 5
+    T            hp_omega{T{0}};               ///< High-pass corner frequency [rad/s], ≥ 0, normally below dither_omega; 0 (default) selects dither_omega / 5
     T            lp_omega{T{0}};               ///< Gradient low-pass corner frequency [rad/s], ≥ 0; 0 (default) is no low-pass
     T            u_init{T{0}};                 ///< Initial operating point û₀ [units of u], finite (default 0)
     T            demod_phase{T{0}};            ///< Demodulation phase offset φ, for the plant's phase lag [rad], finite (default 0)
@@ -87,8 +88,8 @@ struct ESCSpec {
 
 /**
  * @struct ESCLimits
- * @brief The limits of an extremum-seeking law: on the input it applies, û + dither, and on its
- *        operating point û.
+ * @brief Holds the limits of an extremum-seeking law: on the input it applies, û plus the dither,
+ *        and on its operating point û.
  *
  * Unbounded by default. `design::esc` sets `actuator` from an `ActuatorLimits` among its options and
  * `operating_point` from an `OperatingPointLimits`. The law reads and changes both at run time with
@@ -140,9 +141,8 @@ struct OperatingPointLimits {
 
 /**
  * @struct ESCGains
- * @brief The gains of an extremum-seeking law: its dither, its adaptation gain and its filter
- *        corners, what the result holds and the runtime retunes (ExtremumSeekingController::gains,
- *        ExtremumSeekingController::set_gains)
+ * @brief Holds an extremum-seeking law's dither, adaptation gain and filter corners, which
+ *        `ExtremumSeekingController` retunes at run time.
  *
  * The high-pass corner is the one in force: design::esc resolves a spec's 0 to dither_omega/5,
  * and set_gains does the same.
@@ -154,7 +154,7 @@ struct ESCGains {
     T dither_amplitude{}; ///< a, the dither's amplitude in input units (> 0)
     T dither_omega{};     ///< [rad/s] ω, the dither's frequency (> 0, at least 8 samples per period: ω·Ts ≤ π/4)
     T gain{};             ///< k, the adaptation (integrator) gain (> 0)
-    T hp_omega{};         ///< [rad/s] The high-pass corner, below the dither (≥ 0; 0 = dither_omega/5)
+    T hp_omega{};         ///< [rad/s] The high-pass corner, normally below the dither (≥ 0; 0 = dither_omega/5)
     T lp_omega{};         ///< [rad/s] The gradient low-pass corner (≥ 0; 0 = no low-pass)
 
     /** @brief The same gains in another scalar. */
@@ -165,8 +165,8 @@ struct ESCGains {
 };
 
 /**
- * @brief Extremum-seeking design result: the gains, the direction and demodulation phase, the
- *        initial operating point, the limits and T_s the runtime starts from
+ * @brief Holds an extremum-seeking design: the gains, the direction and demodulation phase, the
+ *        initial operating point, the limits and the Ts the runtime starts from.
  *
  * Built by @ref esc from an @ref ESCSpec. The runtime computes the dither's rotation and the
  * filters' coefficients at T_s from the gains (detail::esc_gain_set).
@@ -246,6 +246,12 @@ consteval void check_esc_options() {
  * gradient estimate degrades, and the separation of the high-pass corner, the dither and Nyquist is
  * lost.
  *
+ * Keep the high-pass corner `hp_omega` below the dither, so that the ripple passes at full size. The
+ * default is a fifth of it. The design accepts a higher corner: the law still finds the extremum, but a
+ * corner far above the dither attenuates the ripple and slows the seek. On a plant whose lag delays the
+ * ripple, a corner near the dither can be the faster choice, because the filter's phase lead offsets
+ * part of that lag.
+ *
  * An option other than one `ActuatorLimits` and one `OperatingPointLimits`, each on one input, does
  * not compile. An `ActuatorRateLimits` is refused with its own message. The applied input
  * @f$\hat u + a\sin(\omega t)@f$ moves by up to @f$a\omega T_s@f$ a tick for the dither alone, so a rate
@@ -285,14 +291,18 @@ consteval void check_esc_options() {
  * @f$J@f$, so only the dither's ripple remains. Multiplying that by the dither and averaging (the
  * low-pass) gives a signal whose mean is proportional to
  * @f$(\partial J / \partial u)\,(a/2)@f$. This works because the frequencies are separated: the dither
- * @f$\omega@f$ is fast, the high-pass corner is below @f$\omega@f$, and the integrator (gain
- * @f$k@f$) is slow.
+ * @f$\omega@f$ is fast and the integrator (gain @f$k@f$) is slow. With the high-pass corner
+ * @f$\omega_h@f$ in the filter, the gradient on a map without lag is scaled by
+ * @f$1 / (1 + (\omega_h/\omega)^2)@f$ when the dither has many samples per period: 0.96 at the default
+ * corner, 0.5 at the dither.
  *
  * @see Y. Tan, D. Nešić, I. Mareels, "On non-local stability properties of
  *      extremum seeking control," Automatica, 2006; K. B. Ariyur & M. Krstić,
  *      "Real-Time Optimization by Extremum-Seeking Control," Wiley, 2003.
  * @see Y. Tan et al., "Extremum seeking control for discrete-time systems," IEEE
  *      TAC, 2002, https://doi.org/10.1109/9.983370
+ * @see "Extremum Seeking From 1922 To 2010" (Tan et al., 2010), §2.3: the filters' corners, and the
+ *      scheme without them
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -344,7 +354,12 @@ template<typename T, typename... Opts>
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind (`ActuatorLimits` and
  *             `OperatingPointLimits`).
- * @return Design result (@ref ESCResult).
+ * @return Design result (@ref ESCResult), as `design::esc` returns it.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: a spec field other than `type` is out of domain, a limit is not a box, the
+ *   dither has fewer than 8 samples per period, or a coefficient overflows at `Ts`.
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -360,53 +375,58 @@ template<typename T, typename... Opts>
 
 /**
  * @ingroup controllers
- * @brief Extremum-seeking controller runtime (model-free online optimizer).
+ * @brief Runs an extremum-seeking controller, which moves an input toward the maximum or the
+ *        minimum of a measured objective without a model.
  *
- * Usage each control tick: apply the controller's input to the plant, measure the
- * objective, and feed it back to get the next input:
+ * Each tick takes the objective measured at the last input, and returns the next input: the
+ * operating point û plus a small sinusoidal dither.
  *
  * @code
- * auto esc = ExtremumSeekingController(design::esc({.dither_amplitude = 0.05, .dither_omega = 251.0, .gain = 60.0}, Ts));
- * double u = esc.input();                 // first input (= û₀)
- * for (;;) {
- *     double J = measure_objective(u);    // apply u, read the objective
- *     u = esc.step(J);                    // -> next perturbed input
- * }
- * double u_opt = esc.operating_point();   // converged operating point û
+ * constexpr double kTs = 1e-4;
+ * static constinit ExtremumSeekingController seek{design::esc({.dither_amplitude = 0.05, .dither_omega = 251.0, .gain = 60.0}, kTs).as<float>()};
+ * float u = seek.input(); // the first input, û₀ at the dither's phase 0
+ * // each tick:
+ * u = seek.step(measure_objective(u));
+ * // the extremum's input, without the dither:
+ * const float u_opt = seek.operating_point();
  * @endcode
  *
- * `step(J, measurement_valid)` *freezes* the estimator when the measurement is
- * flagged bad (sensor fault / transient): û and the high-/low-pass states hold
- * (the bad J never enters them) while the dither keeps running — the "freeze on
- * degraded measurement" safety behavior.
+ * @par A bad measurement
+ * `step(J, false)` ignores a measurement you flag as bad. û and the filters hold, and the dither
+ * keeps running.
+ *
+ * @par Changing gains and limits
+ * Read the gains, change them, and set them. They take effect at the next tick:
+ * @code
+ * auto g = seek.gains();
+ * g.dither_amplitude = 0.01f; // a smaller ripple once converged
+ * if (!seek.set_gains(g)) { } // refused: nothing changed
+ * @endcode
+ *
+ * @par Handing over
+ * While another source drives the plant (an operator, another law), call `track(u)` in place of
+ * `step(J)`. It takes no objective and no reference: û follows u inside the limits, and the
+ * gradient's filters restart, so no stale gradient moves û afterward. The dither holds its phase.
+ * The next `step` returns u plus the dither, and seeks from there.
+ *
+ * @par A design that failed
+ * A failed design does not compile when it is constant-evaluated. At run time it leaves `valid()`
+ * false, and `step()` holds û.
  *
  * | Member | What it is |
  * | --- | --- |
- * | step(J, valid) | one tick: the objective J measured at the last input, the next input returned |
- * | track(u) | in place of step while another source drives the plant: û starts from u |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: û follows the input applied |
- * | gains(), set_gains(g) | the dither, the adaptation gain and the filter corners (design::ESCGains); change them at run time |
- * | limits(), set_limits(lim) | the applied input's and û's limits (design::ESCLimits); change them at run time |
- * | input(), operating_point(), gradient() | the input to apply; û; the filtered gradient estimate |
- * | last_command(), sample_time(), valid(), reset() | the last input; T_s; whether the design ran; back to û₀ |
+ * | step(objective, measurement_valid) | one tick: takes the objective measured at the last input, returns the next input |
+ * | track(u) | in place of `step` while another source drives the plant |
+ * | back_calculate(u_sat, u_ff) | moves û by what a stage after the law cut off the input |
+ * | gains(), set_gains(g) | the dither, the adaptation gain and the filter corners (`design::ESCGains`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the input applied and on û (`design::ESCLimits`); changes them at run time |
+ * | input(), operating_point(), gradient() | the input to apply; û; the gradient estimate |
+ * | last_command(), sample_time() | the last input; the sample period |
+ * | valid(), reset() | whether the law runs; returns to û₀ with the filters cleared |
  *
- * It is an optimizer, not a SISO law: it has no reference, and its tick takes the objective, so
- * its handover is track(u). While an operator or another law drives the plant at u, track(u)
- * takes the place of step: û ← u (inside the limits), and the gradient's filters restart (the
- * high-pass seeds on the next objective, the low-pass from 0), so no stale gradient moves û when
- * it resumes. The dither holds its phase. The step after it returns u plus the dither, and seeks
- * from there.
- *
- * The gains are tunable at run time, get-modify-set, and take effect at the next tick:
- * @code
- * auto g = esc.gains();
- * g.dither_amplitude = 0.01f; // a smaller ripple once converged
- * if (!esc.set_gains(g)) { }  // refused: nothing changed
- * @endcode
- *
- * @tparam T     Scalar type (float or double)
- * @tparam Gains Where the gains live: void, the default, for members (detail::ESCGainSet, settable), or the
- *               constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam T     Scalar type (default: float)
+ * @tparam Gains Where the gains live: in the object (void, the default), or as `Law<kRes, T>` and
+ *               its `::Tunable` name it
  */
 template<typename T = float, typename Gains = void>
 class ExtremumSeekingController {
@@ -426,20 +446,20 @@ class ExtremumSeekingController {
     friend class ExtremumSeekingController; // cross-precision converting ctor
 
 public:
+    /** @brief Constructs a law with no design: `valid()` is false and `step()` holds û at 0, until a design is assigned. */
     constexpr ExtremumSeekingController() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr ExtremumSeekingController(const design::ESCResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : ExtremumSeekingController(result.template as<T>()) {}
 
     /**
-     * @brief From the design result, which carries the gains, the direction, the limits and T_s.
+     * @brief Runs a design of `design::esc` or `design::esc_mppt`.
      *
-     * A failed design, gains its runtime refuses at T_s, or limits that are not boxes are
-     * ill-formed under constant evaluation; at run time they leave the controller invalid
-     * (valid() false, û held).
+     * A failed design, or a limit that is not a box, does not compile when it is
+     * constant-evaluated. At run time it leaves `valid()` false, and `step()` holds û.
      */
     constexpr ExtremumSeekingController(const design::ESCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : actuator_lim_(detail::held_or_off<ActuatorLimit>(result.limits.actuator)),
@@ -455,7 +475,7 @@ public:
         u_cmd_ = input();
     }
 
-    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>'s gains, onto members). */
+    /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit ExtremumSeekingController(const ExtremumSeekingController<U, G>& o)
@@ -474,21 +494,21 @@ public:
     }
 
     /**
-     * @brief Current perturbed input to apply, û + a·sin φ.
+     * @brief Returns the input to apply, û plus the dither at its present phase.
      *
-     * The *applied* command is clamped into limits().actuator: the estimate û is bounded, but
-     * û + dither could otherwise ride a full dither amplitude past a hard actuator limit. Near a
-     * bound this clips the perturbation asymmetrically (a small, benign gradient bias) in
-     * exchange for never commanding past the limit; limits().operating_point can keep û a dither
-     * amplitude inside.
+     * It is clamped into `limits().actuator`. Near a bound the clamp cuts one side of the dither,
+     * which puts a small bias on the gradient. Limits on û inside the actuator's by the dither's
+     * amplitude (`limits().operating_point`) keep the dither whole.
      */
     [[nodiscard]] constexpr T input() const { return clamp_input(uhat_ + (k_->dither_amplitude * dither_s_)); }
 
     /**
-     * @brief Feed back the measured objective; returns the next input to apply.
-     * @param objective         Measured J at the previously applied input.
-     * @param measurement_valid If false, ignore `objective`: hold û and the
-     *                          filter states, advance only the dither.
+     * @brief Runs one tick on the measured objective and returns the next input to apply.
+     *
+     * @param objective         The objective J, measured at the input applied last
+     * @param measurement_valid False to ignore @p objective: û and the filters hold, and only the
+     *                          dither moves
+     * @return The next input, inside the limits; û on a law that is not `valid()`
      */
     [[nodiscard]] constexpr T step(T objective, bool measurement_valid = true) {
         if (!valid_) {
@@ -532,15 +552,17 @@ public:
         return u_cmd_;
     }
 
-    /** @brief Not a SISO law: step(r, y) would read y as the validity flag, so it does not compile. */
+    /** @brief Refuses a call as a SISO law: step(r, y) would read y as the validity flag. */
     constexpr T step(T, T) = delete;
 
     /**
-     * @brief In place of step while another source drives the plant at @p u, the input applied
+     * @brief Takes the place of `step(J)` while another source drives the plant at @p u.
      *
-     * û ← @p u, inside the limits, and the gradient's filters restart: the high-pass seeds on
-     * the next objective and the low-pass starts from 0, so the step after it seeks from u with no
-     * stale gradient. The dither holds its phase. @p u is recorded as the last command.
+     * û becomes @p u, inside the limits, and the gradient's filters restart: the high-pass starts
+     * from the next objective, and the low-pass from 0. The dither holds its phase. @p u is
+     * recorded as the last command.
+     *
+     * @param u The input applied to the plant
      */
     constexpr void track(T u) {
         if (!valid_) {
@@ -556,13 +578,14 @@ public:
     }
 
     /**
-     * @brief Record the input the plant received, @p u_sat, when a stage after this law clamped
-     *        or replaced its command, and the feedforward @p u_ff added to the command before it
+     * @brief Records the input the plant received, so that û does not integrate on behind a clamp
+     *        after the law.
      *
-     * The operating point moves by what the clamp cut off, û ← û + u_sat − (u + u_ff) with u the
-     * input step() returned or track() recorded (last_command()), then into the limits: û stays
-     * where the applied input was, less the dither, and does not integrate on behind the clamp. An
-     * input applied as commanded changes nothing.
+     * û moves by what the clamp cut off, `u_sat − (u + u_ff)` with u the last command, then into
+     * the limits. An input applied as commanded changes nothing.
+     *
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to the input before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         const T asked = u_cmd_ + u_ff; // the command that went out, not input() recomputed: after track(u) that is u
@@ -573,10 +596,14 @@ public:
         }
     }
 
-    /** @brief The input the last step() returned, or the one track() recorded; before the first step, input(). */
+    /** @brief Returns the input of the last `step()`, or the one the last `track()` recorded. Before the first `step` it is `input()`. */
     [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
 
-    /** @brief The gains in force: the design's, the high-pass corner resolved, or the last set_gains. */
+    /**
+     * @brief Returns the gains in force: the design's, or the last ones `set_gains` took.
+     *
+     * The high-pass corner is the one in use: a 0 in the spec reads as `dither_omega / 5`.
+     */
     [[nodiscard]] constexpr design::ESCGains<T> gains() const {
         return design::ESCGains<T>{
             .dither_amplitude = k_->dither_amplitude,
@@ -588,24 +615,26 @@ public:
     }
 
     /**
-     * @brief Change the gains at run time; the next tick uses them
+     * @brief Changes the gains, from the next tick on.
      *
-     * Recomputes the dither's rotation and the filters' coefficients at sample_time(), and keeps
-     * the state: the operating point û, the dither's phase, and the filters' memory. û does not
-     * move, so there is no jump in û. The dither continues from the phase it has, at the new
-     * frequency from the next tick, and its term in the input, a·sin φ, takes the new amplitude at
-     * once: the input applied steps by Δa·sin φ, at most |Δa|. The high-pass keeps its estimate of
-     * the objective's level and the low-pass its gradient, which was demodulated at the old
-     * amplitude and settles to the new one at the new corner; a new k scales the next step of û.
-     * A high-pass corner of 0 is ω/5, as design::esc takes it. The direction, the demodulation
-     * phase and û₀ are the design's.
+     * û, the dither's phase and the filters' memory stay, so û does not jump. The input does: the
+     * dither takes its new amplitude at once, a step of at most the change in amplitude. The
+     * low-pass settles from the gradient it had at the old amplitude to the new one. A high-pass
+     * corner of 0 selects `dither_omega / 5`, as in `design::esc`. The direction, the demodulation
+     * phase and û₀ stay the design's.
      *
-     * Refused (false, nothing changed) for an a, ω or k that is not finite and positive, a corner
-     * below 0 or not finite, a dither with fewer than 8 samples per period at sample_time()
-     * (ω·T_s > π/4), a coefficient that overflows, or on a `constexpr` design's ::Tunable designed
-     * without a low-pass (lp_omega = 0) a corner other than 0: it holds no filter (`::Dense` takes any). A
-     * `constexpr` design's Law<kRes, T>, whose gains are the type's, has none.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * Refused (false, nothing changed) for:
+     * - a dither amplitude, a dither frequency or a gain that is not finite and positive;
+     * - a filter corner that is below 0 or not finite;
+     * - a dither with fewer than 8 samples per period;
+     * - a coefficient that overflows;
+     * - on a `Law<kRes, T>::Tunable`, a low-pass corner other than 0 on a design without a
+     *   low-pass, which `::Dense` takes.
+     *
+     * A `Law<kRes, T>`, whose gains are constants of the type, has no `set_gains`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::ESCGains<T>& g)
         requires kHeld
@@ -613,18 +642,19 @@ public:
         return take(g, k_->direction, k_->demod_phase, k_->u_init, k_->Ts);
     }
 
-    /** @brief The limits in force: the design's, or the last set_limits. */
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
     [[nodiscard]] constexpr design::ESCLimits<T> limits() const { return {.actuator = actuator_limits(), .operating_point = operating_limits()}; }
 
     /**
-     * @brief Change the limits at run time; the next tick clamps into them, and û moves inside them at once
+     * @brief Changes the limits, from the next tick on.
      *
-     * Refused (false, nothing changed) when an end of either is NaN or ±Inf, a lower end is above
-     * its upper one, or, on a `constexpr` design's Law, a limit bounds something where its design
-     * gave none (an ActuatorLimits, an OperatingPointLimits): it holds no clamp for it (`::Dense`
-     * takes any). Absent on a `constexpr` design's Law, whose limits are constants of the
-     * type, as its gains are.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * û moves inside them at once. Refused (false, nothing changed) for an end that is NaN or ±Inf,
+     * or a lower end above its upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its
+     * design left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of
+     * the type, has no `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::ESCLimits<T>& lim)
         requires kLimitsHeld
@@ -642,19 +672,24 @@ public:
         return true;
     }
 
-    /** @brief The operating point û: the current estimate of the extremum's input, without the dither. */
+    /** @brief Returns the operating point û, the estimate of the extremum's input, without the dither. */
     [[nodiscard]] constexpr T operating_point() const { return uhat_; }
 
-    /** @brief The filtered gradient estimate the last step integrated. */
+    /** @brief Returns the gradient estimate the last `step` integrated, after the low-pass. */
     [[nodiscard]] constexpr T gradient() const { return gradient_; }
 
-    /** @brief [s] The tick's sample period T_s. */
+    /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /** @brief False when default-constructed (no design: its T_s and dither are a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() holds û. */
+    /**
+     * @brief Returns whether the law has a design it runs.
+     *
+     * False when default-constructed, and when built from a design it refuses: `step()` then holds
+     * û. `set_gains` alone does not make it valid, since the sample period comes from a design.
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Back to û₀ (inside the limits as they stand), the dither at phase 0 and the filters cleared. */
+    /** @brief Returns û to û₀, inside the limits in force, and clears the dither's phase and the filters. */
     constexpr void reset() {
         uhat_ = within(k_->u_init);
         dither_s_ = T{0};

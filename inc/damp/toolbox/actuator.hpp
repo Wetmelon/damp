@@ -7,32 +7,26 @@
 
 /**
  * @file toolbox/actuator.hpp
- * @brief Bridge from motion-profile output to drive-native servoactuator commands.
+ * @brief Converts a trajectory's joint-unit motion into the position, velocity and torque setpoints of a servo drive.
  *
- * The trajectory generators (@ref damp::TrajectoryState, and the motion pack's
- * polynomial bank and task-space planners, not yet public) all emit
- * motion in SI joint units — position in rad (or m for a prismatic/linear axis),
- * velocity in rad/s, acceleration in rad/s². A field servo drive instead wants a
- * per-axis setpoint triple in its own mechanical units: `input_pos` [turns],
- * `input_vel` / vel_ff [turns/s], and `input_torque` / torque_ff [Nm at the motor].
+ * A trajectory generator emits motion in SI joint units: position in rad (or m for
+ * a linear axis), velocity in rad/s, acceleration in rad/s². A field servo drive
+ * wants a setpoint triple per axis in its own mechanical units: position in turns,
+ * velocity feedforward in turns/s and torque feedforward in Nm at the motor.
  *
- * This header is the thin, allocation-free glue between the two:
- *
- * - ServoCommand — the drive-native `{position, velocity, torque}` triple.
- * - ServoAxis — a single transmission: one signed ratio that maps the joint
- *   unit to motor turns, plus a homing offset. The torque reflection is *derived*
- *   from that same ratio by power conservation (see below), so an axis is fully
- *   described by one number.
- * - ConstantInertiaFeedforward — the per-axis torque-feedforward policy that
- *   matches a decoupled drivetrain (single actuators, Cartesian / CoreXY / gantry /
- *   polar): `τ = J·a + b·v + τ_c·sign(v) + g`. This is the standard inertia
- *   feedforward model, extended with viscous + Coulomb friction
- *   and a settable gravity term. Coupled rigid-body torque for a serial arm (the
- *   configuration-dependent mass matrix `M(q)`, Coriolis, gravity) is a separate
- *   future dynamics policy — it is *not* a per-axis constant and is out of scope here.
- * - ServoBank — maps a whole `array<TrajectoryState, NAxes>` (one
- *   `TrajectoryBank::eval(t)` / `step(dt)` call) straight to an
- *   `array<ServoCommand, NAxes>` you write to the drives.
+ * - ServoCommand holds the drive-native `{position, velocity, torque}` triple.
+ * - ServoAxis holds one transmission: a signed ratio from the joint unit to motor
+ *   turns, plus a homing offset. The torque reflection follows from the same ratio
+ *   by power conservation (below), so one number describes an axis.
+ * - ConstantInertiaFeedforward is the per-axis torque feedforward of a decoupled
+ *   drivetrain (single actuators, Cartesian, CoreXY, gantry, polar):
+ *   `τ = J·a + b·v + τ_c·sign(v) + g`, an inertia term with viscous and Coulomb
+ *   friction and a settable gravity term. The coupled torque of a serial arm
+ *   (mass matrix `M(q)`, Coriolis, gravity) is not a per-axis constant and is not
+ *   modelled.
+ * - ServoBank maps a whole `array<TrajectoryState, NAxes>` (one
+ *   `TrajectoryBank::eval(t)` or `step(dt)` call) to an `array<ServoCommand, NAxes>`
+ *   to write to the drives.
  *
  * ### Power-consistent transmission
  *
@@ -41,7 +35,7 @@
  * @f[
  *   p_\text{drive} = r\,q + p_0, \qquad v_\text{drive} = r\,\dot q .
  * @f]
- * Torque reflects *backward*, and the scale follows from power balance
+ * Torque reflects backward, and the scale follows from power balance
  * @f$\tau_\text{motor}\,\omega_\text{motor} = \tau_\text{joint}\,\dot q@f$ with
  * @f$\omega_\text{motor} = 2\pi r\,\dot q@f$:
  * @f[
@@ -71,11 +65,11 @@
 namespace damp {
 
 /**
- * @brief A drive-native servoactuator setpoint: position, velocity, torque.
+ * @brief Holds the position, velocity and torque setpoints of one servo drive axis.
  *
- * Units are the drive's own — typically {turns, turns/s, Nm}. Stream
- * these to the three feedforward inputs of a closed-loop position drive
- * (`input_pos`, `vel_ff`, `torque_ff`).
+ * Units are the drive's own, typically turns, turns/s and Nm. Write the three fields
+ * to the position, velocity feedforward and torque feedforward inputs of a
+ * closed-loop position drive.
  *
  * @tparam T Scalar type
  */
@@ -85,7 +79,7 @@ struct ServoCommand {
     T velocity{T{0}}; ///< Velocity feedforward [drive units/s, e.g. turns/s]
     T torque{T{0}};   ///< Torque feedforward at the motor [Nm]
 
-    /** @brief Precision rebind. */
+    /** @brief Converts the command to scalar type U. */
     template<typename U>
     [[nodiscard]] constexpr ServoCommand<U> as() const {
         return detail::convert<T, U>(*this);
@@ -93,12 +87,12 @@ struct ServoCommand {
 };
 
 /**
- * @brief One servoactuator transmission: SI joint unit ⟷ drive (motor) units.
+ * @brief Converts between one axis's joint units and its drive (motor) units.
  *
- * Holds a single signed kinematic ratio turns_per_unit and a homing offset.
- * Forward kinematics scale joint position/velocity to motor turns; torque reflects
- * backward through the same ratio by power conservation (see the file header). Build
- * one with @ref rotary_gearbox / @ref linear_screw rather than setting fields by hand.
+ * Holds a single signed kinematic ratio `turns_per_unit` and a homing offset.
+ * Position and velocity scale forward to motor turns; torque reflects backward
+ * through the same ratio by power conservation (see the file header). Build one
+ * with @ref rotary_gearbox or @ref linear_screw instead of setting the fields.
  *
  * @tparam T Scalar type
  */
@@ -107,30 +101,32 @@ struct ServoAxis {
     T turns_per_unit{T{1}};  ///< Signed ratio r: motor turns per joint unit (rad or m)
     T position_offset{T{0}}; ///< Added to the position command [turns] (home/zero offset)
 
-    /** @brief Joint position [rad or m] → drive position command [turns]. */
+    /** @brief Converts a joint position [rad or m] to a drive position command [turns]. */
     [[nodiscard]] constexpr T position_command(T q) const { return (turns_per_unit * q) + position_offset; }
 
-    /** @brief Joint velocity [rad/s or m/s] → velocity feedforward [turns/s]. */
+    /** @brief Converts a joint velocity [rad/s or m/s] to a velocity feedforward [turns/s]. */
     [[nodiscard]] constexpr T velocity_command(T v) const { return turns_per_unit * v; }
 
     /**
-     * @brief Joint-side effort (torque [Nm] or force [N]) → motor torque feedforward [Nm].
-     * τ_motor = τ_joint / (2π·r); sign of r reflects into the torque sign.
+     * @brief Reflects a joint-side effort (torque [Nm] or force [N]) to a motor torque feedforward [Nm].
+     *
+     * The result is τ_joint / (2π·r), so the sign of r carries into the torque.
      */
     [[nodiscard]] constexpr T reflect_torque(T joint_effort) const {
         return joint_effort / (T{2} * damp::numbers::pi_v<T> * turns_per_unit);
     }
 
     /**
-     * @brief Convert a full joint TrajectoryState (position + velocity) plus an
-     * already-computed joint-side effort into a drive command. Torque comes from
-     * the feedforward policy, not the profile, so it is passed in separately.
+     * @brief Converts a joint TrajectoryState and a joint-side effort into a drive command.
+     *
+     * The torque comes from a feedforward policy, not the profile, so the caller
+     * passes the effort in [Nm or N]; it defaults to 0.
      */
     [[nodiscard]] constexpr ServoCommand<T> to_command(const TrajectoryState<T>& s, T joint_effort = T{0}) const {
         return ServoCommand<T>{position_command(s.position), velocity_command(s.velocity), reflect_torque(joint_effort)};
     }
 
-    /** @brief Precision rebind. */
+    /** @brief Converts the axis to scalar type U. */
     template<typename U>
     [[nodiscard]] constexpr ServoAxis<U> as() const {
         return detail::convert<T, U>(*this);
@@ -138,9 +134,9 @@ struct ServoAxis {
 };
 
 /**
- * @brief Build a ServoAxis for a rotary joint behind a gearbox.
+ * @brief Builds a ServoAxis for a rotary joint behind a gearbox.
  *
- * Joint coordinate is in radians. @p gear_ratio is the reduction
+ * The joint coordinate is in radians. @p gear_ratio is the reduction
  * @f$n@f$ (motor revs per joint rev); the motor turns per joint radian is
  * @f$r = n/2\pi@f$. @p direction (±1) flips the motor's sense relative to the joint.
  *
@@ -154,9 +150,9 @@ template<typename T = double>
 }
 
 /**
- * @brief Build a ServoAxis for a linear axis driven by a leadscrew/belt.
+ * @brief Builds a ServoAxis for a linear axis driven by a leadscrew or belt.
  *
- * Joint coordinate is in metres. @p lead is the linear travel per motor
+ * The joint coordinate is in metres. @p lead is the linear travel per motor
  * revolution [m/rev], so the motor turns per metre is @f$r = 1/L@f$. With this ratio
  * the torque reflection @f$\tau_\text{motor} = F\,L/2\pi@f$ falls out of
  * ServoAxis::reflect_torque automatically (F is the joint-side force [N]).
@@ -171,27 +167,24 @@ template<typename T = double>
 }
 
 /**
- * @brief Per-axis decoupled torque feedforward: `τ = J·a + b·v + τ_c·sign(v) + g`.
+ * @brief Computes the torque feedforward of each axis of a decoupled drivetrain from its motion state.
  *
- * The right torque model for a decoupled drivetrain — a single actuator, or an
- * orthogonal machine (Cartesian / CoreXY / gantry / polar) where each axis sees a
- * roughly constant effective inertia. Per axis:
+ * It models a single actuator, or an orthogonal machine (Cartesian, CoreXY, gantry,
+ * polar) where each axis sees a roughly constant effective inertia. Per axis:
  * @f[
  *   \tau_i = J_i\,\ddot q_i + b_i\,\dot q_i + \tau_{c,i}\,\operatorname{sign}(\dot q_i) + g_i .
  * @f]
- * @ref inertia (@f$J_i@f$, the joint-side reflected inertia incl. reflected rotor
- * inertia) is the standard inertia feedforward term; @ref viscous and
- * @ref coulomb add the friction terms an inertia-only model misses; @ref gravity is
- * a per-axis hold-torque you update each tick (default 0). Effort is returned in
- * joint-side units (Nm for a rotary joint, N for a linear one) — the owning
- * ServoAxis reflects it to motor Nm.
+ * @ref inertia (@f$J_i@f$, the joint-side inertia including the reflected rotor
+ * inertia) gives the inertia term; @ref viscous and @ref coulomb add friction;
+ * @ref gravity is a per-axis hold torque you update each tick (default 0). The
+ * effort is in joint-side units (Nm for a rotary joint, N for a linear one), and the
+ * owning ServoAxis reflects it to motor Nm.
  *
  * @note A serial arm is not decoupled: its effective joint inertia is the
  *       configuration-dependent mass matrix `M(q)` with Coriolis/centrifugal
- *       coupling. That needs a rigid-body (RNEA) dynamics policy fed by per-link
- *       inertial parameters; it is intentionally not modelled here. For an arm,
- *       leave torque at zero (pos/vel feedforward only) or drive @ref gravity from
- *       an external gravity-compensation term.
+ *       coupling, which this policy does not model. For an arm, leave the torque at
+ *       zero (position and velocity feedforward only) or drive @ref gravity from an
+ *       external gravity-compensation term.
  *
  * @tparam NAxes Number of axes
  * @tparam T     Scalar type
@@ -203,18 +196,17 @@ struct ConstantInertiaFeedforward {
     damp::array<T, NAxes> coulomb{}; ///< Coulomb friction τ_c,ᵢ [Nm or N]
     damp::array<T, NAxes> gravity{}; ///< Gravity / hold torque gᵢ [Nm or N], settable per tick
 
-    /** @brief Joint-side feedforward effort for axis @p i from its motion state. */
+    /** @brief Returns the joint-side feedforward effort [Nm or N] of axis @p i for its motion state @p s. */
     [[nodiscard]] constexpr T operator()(size_t i, const TrajectoryState<T>& s) const {
         return (inertia[i] * s.acceleration) + (viscous[i] * s.velocity) + (coulomb[i] * damp::sgn(s.velocity)) + gravity[i];
     }
 };
 
 /**
- * @brief A bank of ServoAxis transmissions: maps a synchronized multi-axis
- *        TrajectoryState array straight to drive commands in one call.
+ * @brief Maps a synchronized multi-axis TrajectoryState array to drive commands in one call.
  *
- * Pairs one-to-one with TrajectoryBank (or any planner producing an
- * `array<TrajectoryState, NAxes>`). The end-to-end loop body is:
+ * It holds one ServoAxis per axis and pairs with TrajectoryBank, or any planner
+ * that produces an `array<TrajectoryState, NAxes>`. The loop body is:
  * @code
  *   auto states = bank.step(dt);            // array<TrajectoryState, N> in SI joint units
  *   auto cmds   = servos.command(states, ff); // array<ServoCommand, N> in drive units
@@ -235,13 +227,17 @@ public:
     using StateArray = damp::array<State, NAxes>;
     using CommandArray = damp::array<ServoCommand<T>, NAxes>;
 
+    /** @brief Constructs a bank of default axes (ratio 1, no offset). */
     constexpr ServoBank() = default;
+    /** @brief Constructs a bank from one ServoAxis per axis. */
     constexpr explicit ServoBank(const damp::array<ServoAxis<T>, NAxes>& axes) : axes_(axes) {}
 
+    /** @brief Returns the transmission of axis @p i. */
     [[nodiscard]] constexpr const ServoAxis<T>& axis(size_t i) const { return axes_[i]; }
-    constexpr void                              set_axis(size_t i, const ServoAxis<T>& a) { axes_[i] = a; }
+    /** @brief Replaces the transmission of axis @p i. */
+    constexpr void set_axis(size_t i, const ServoAxis<T>& a) { axes_[i] = a; }
 
-    /** @brief Map all axes with a torque-feedforward policy `T effort = policy(i, state)`. */
+    /** @brief Maps all axes, taking each joint-side effort from a torque policy `T effort = policy(i, state)`. */
     template<typename TorquePolicy>
     [[nodiscard]] constexpr CommandArray command(const StateArray& states, const TorquePolicy& policy) const {
         CommandArray out{};
@@ -251,7 +247,7 @@ public:
         return out;
     }
 
-    /** @brief Map all axes with no torque feedforward (position + velocity only). */
+    /** @brief Maps all axes with no torque feedforward (position and velocity only). */
     [[nodiscard]] constexpr CommandArray command(const StateArray& states) const {
         CommandArray out{};
         for (size_t i = 0; i < NAxes; ++i) {
@@ -260,7 +256,7 @@ public:
         return out;
     }
 
-    /** @brief Precision rebind. */
+    /** @brief Converts the bank to scalar type U. */
     template<typename U>
     [[nodiscard]] constexpr ServoBank<NAxes, U> as() const {
         damp::array<ServoAxis<U>, NAxes> a{};

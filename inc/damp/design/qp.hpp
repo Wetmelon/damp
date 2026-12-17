@@ -16,8 +16,8 @@
  *   \quad \text{s.t.} \quad A x \le b
  * @f]
  * with @f$ H \succ 0 @f$, allocation-free and `constexpr`-capable. This is the
- * shared small dense QP used by constrained MPC (roadmap #14) and the
- * constraint-enforcement safety filters (roadmap #34).
+ * shared small dense QP used by constrained MPC and the constraint-enforcement
+ * safety filters.
  *
  * Rows of @f$ A x \le b @f$ whose bound is the unbounded sentinel
  * (@f$ b_i \ge \texttt{max}/4 @f$, see unbounded_bound) are ignored, so a
@@ -78,45 +78,78 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Solve a strictly convex inequality-constrained QP (dual active-set)
+ * @brief Solves a quadratic program under inequality constraints.
  *
- * Minimizes
+ * Solves a small, dense quadratic program exactly, to the rounding of its scalar type. The Hessian must
+ * be positive definite.
+ *
+ * The problem is
  * @f[
- *   \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b,
  * @f]
- * by the Goldfarb–Idnani dual active-set method: start at the unconstrained
- * minimum @f$ x = -H^{-1} f @f$ and add violated constraints one at a time,
- * taking dual steps (dropping blocking constraints) as needed. Iterates are
- * dual feasible throughout; primal feasibility holds only at Success — a
- * MaxIterations result may violate constraints and callers must clamp or
- * reject it.
+ * with H symmetric positive definite, so the minimizer is unique. A row whose bound is at or above
+ * `design::unbounded_bound()`/4 is skipped, so a fixed set of rows can hold optional limits.
  *
- * Each active-set change costs @f$ O(N_V^2) @f$: triangular solves against the
- * Cholesky factor of H, and the update of the orthogonal factors of the active
- * normals, which resolve a nearly dependent constraint in single precision
- * (detail::gi_active_set has the method, what it guards against and its limits).
+ * It runs in constant expressions and on target, without allocating. Four functions solve this problem:
  *
- * @note Compare with MATLAB®'s quadprog(H, f, A, b) ('active-set' algorithm).
- * @see QPResult, unbounded_bound()
- * @see Goldfarb & Idnani, Mathematical Programming 27, 1983,
- *      https://doi.org/10.1007/BF02591962
+ * | Solver | Pick it when |
+ * | --- | --- |
+ * | `design::solve_qp` | by default: it is exact, and an infeasible problem is proved infeasible |
+ * | `design::solve_qp_interior_point` | many constraints bind at once, or a solve that runs out of iterations must still come close to feasible |
+ * | `design::solve_qp_admm` | H is only positive semidefinite (an LP has H = 0), or a set tolerance is accurate enough |
+ * | `design::solve_miqp` | some variables must be integers |
+ *
+ * Each call starts from the beginning. On a tick, hold a solver object instead, which keeps its factor
+ * of H and its last active set: `WarmStartActiveSetSolver::On<NV, NI, T>`. `MPC` and `MHE` hold their
+ * own.
  *
  * @code
- * // MATLAB® quadprog documentation example: minimum at x = [2/3, 4/3]
+ * // The example of MATLAB®'s quadprog documentation: the minimum is at x = [2/3, 4/3]
  * constexpr Matrix H{{1.0, -1.0}, {-1.0, 2.0}};
  * constexpr ColVec f{-2.0, -6.0};
  * constexpr Matrix A{{1.0, 1.0}, {-1.0, 2.0}, {2.0, 1.0}};
  * constexpr ColVec b{2.0, 2.0, 3.0};
- * constexpr auto res = design::solve_qp(H, f, A, b);
- * static_assert(res.success);
+ * constexpr auto kAnswer = design::solve_qp(H, f, A, b);
+ * static_assert(kAnswer.success);
  * @endcode
  *
- * @param H               Hessian (NV × NV, symmetric positive definite)
- * @param f               Linear cost term (NV)
- * @param A               Inequality constraint matrix (NI × NV), rows aᵢᵀx ≤ bᵢ
- * @param b               Inequality bounds (NI); entries ≥ unbounded_bound()/4 disable the row; a NaN or ±Inf one refuses the solve (NonFinite)
- * @param max_iterations  Active-set change budget (default 10·(NV + NI))
- * @return QPResult with minimizer, multipliers, objective, and status
+ * Use `x` only when `success` is true. The method reaches feasibility at the last step, so the `x` of a
+ * solve that stopped early may violate the constraints: clamp it or reject it.
+ *
+ * @note Compare with MATLAB®'s quadprog(H, f, A, b) ('active-set' algorithm).
+ *
+ * @param H               Hessian (NV × NV, symmetric positive definite).
+ * @param f               Linear cost (NV).
+ * @param A               Constraint matrix (NI × NV), one constraint aᵢᵀx ≤ bᵢ per row.
+ * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
+ * @param max_iterations  Largest number of changes to the active set (default 10·(NV + NI)).
+ * @return Solution (@ref QPResult) holding the minimizer, the multiplier of each row, the cost, the
+ *         iterations used and the `QPStatus`.
+ *
+ * @par Errors
+ * - `QPStatus::MaxIterations`: the budget ran out. `x` is the last point, and may violate the
+ *   constraints.
+ * - `QPStatus::Infeasible`: no `x` meets every constraint, with a certificate (Farkas).
+ * - `QPStatus::Degenerate`: the active constraints are too close to dependent for the scalar type, and
+ *   there is no certificate that the problem is infeasible.
+ * - `QPStatus::NotPositiveDefinite`: H did not factor.
+ * - `QPStatus::NonFinite`: an entry of the data is NaN or ±Inf, or the solve overflowed. `x`, `lambda`
+ *   and `objective` are zero.
+ *
+ * @par Algorithm
+ * The dual active-set method of Goldfarb and Idnani. It starts at the unconstrained minimum
+ * @f$ x = -H^{-1} f @f$ and adds violated constraints one at a time, dropping an active one where its
+ * multiplier reaches zero. The multipliers stay nonnegative throughout, and `x` is feasible only at
+ * the end.
+ *
+ * A change of the active set costs @f$ O(N_V^2) @f$: triangular solves with the Cholesky factor of H,
+ * and an update of the orthogonal factors of the active normals. Those factors resolve a nearly
+ * dependent constraint in single precision, where a Cholesky factor of their Gram matrix does not.
+ *
+ * @see design::unbounded_bound(), WarmStartActiveSetSolver
+ * @see "A numerically stable dual method for solving strictly convex quadratic programs"
+ *      (Goldfarb & Idnani, 1983), Mathematical Programming 27, https://doi.org/10.1007/BF02591962
+ * @see "Numerical Optimization" (Nocedal & Wright, 2006), §16.5
  */
 template<size_t NV, size_t NI, typename T = double>
     requires damp::is_floating_point_v<T>
@@ -131,37 +164,35 @@ template<size_t NV, size_t NI, typename T = double>
 }
 
 /**
- * @brief Solve a strictly convex QP with equality and inequality constraints
+ * @brief Solves a quadratic program under inequality and equality constraints.
  *
- * Minimizes
+ * The problem is
  * @f[
- *   \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad
- *   A x \le b,\;\; A_{eq} x = b_{eq}
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad
+ *   A x \le b,\quad A_{eq}\, x = b_{eq}.
  * @f]
- * by encoding each equality as the paired inequalities
- * @f$ a^\top x \le b @f$ and @f$ -a^\top x \le -b @f$ and running the same
- * Goldfarb–Idnani solver. The twins are mutually exclusive in the active set
- * (violating one means satisfying the other), so the pairing is safe; it costs
- * two constraint rows per equality and lets the equality's multiplier change
- * sign by swapping which twin is active.
- * // ponytail: paired-row encoding, no native equality phase; a dedicated
- * // never-drop equality pass would save a few iterations if it ever matters.
- *
- * The multiplier of equality e is lambda(NI+e) − lambda(NI+NE+e) in the
- * returned result (upper twin minus lower twin). Inconsistent equalities are
- * reported as Infeasible.
+ * The result has `NI + 2·NE` rows: each equality is written as two inequalities, after the `NI` of
+ * `A`. The multiplier of equality `e` is `lambda(NI + e) − lambda(NI + NE + e)`, and may have either
+ * sign.
  *
  * @note Compare with MATLAB®'s quadprog(H, f, A, b, Aeq, beq).
- * @see solve_qp
  *
- * @param H               Hessian (NV × NV, symmetric positive definite)
- * @param f               Linear cost term (NV)
- * @param A               Inequality constraint matrix (NI × NV), rows aᵢᵀx ≤ bᵢ
- * @param b               Inequality bounds; sentinel rows (≥ max/4) are skipped; a NaN or ±Inf one refuses the solve (NonFinite)
- * @param Aeq             Equality constraint matrix (NE × NV)
- * @param beq             Equality values (NE)
- * @param max_iterations  Active-set change budget
- * @return QPResult over NI + 2·NE rows (equalities appended as twin pairs)
+ * @param H               Hessian (NV × NV, symmetric positive definite).
+ * @param f               Linear cost (NV).
+ * @param A               Constraint matrix (NI × NV), one constraint aᵢᵀx ≤ bᵢ per row.
+ * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
+ * @param Aeq             Equality constraint matrix (NE × NV).
+ * @param beq             Values of the equalities (NE), finite.
+ * @param max_iterations  Largest number of changes to the active set (default 10·(NV + NI + 2·NE)).
+ * @return Solution (@ref QPResult) with a multiplier for each of the NI + 2·NE rows.
+ *
+ * @par Errors
+ * - `QPStatus::Infeasible`: also when the equalities contradict one another.
+ *
+ * @par Algorithm
+ * With equalities, each one becomes the pair @f$ a^\top x \le b @f$ and @f$ -a^\top x \le -b @f$, and
+ * the same method solves the larger problem. The two cannot both be violated, so at most one of a pair
+ * is active, and the multiplier changes sign when the other becomes the active one.
  */
 template<size_t NV, size_t NI, size_t NE, typename T = double>
     requires damp::is_floating_point_v<T>
@@ -174,6 +205,8 @@ template<size_t NV, size_t NI, size_t NE, typename T = double>
     const ColVec<NE, T>&     beq,
     size_t                   max_iterations = 10 * (NV + NI + (2 * NE))
 ) {
+    // ponytail: paired-row encoding, no native equality phase; a dedicated never-drop equality pass would
+    // save a few iterations if it ever matters.
     Matrix<NI + (2 * NE), NV, T> A_ext{};
     ColVec<NI + (2 * NE), T>     b_ext{};
     for (size_t i = 0; i < NI; ++i) {
@@ -194,12 +227,64 @@ template<size_t NV, size_t NI, size_t NE, typename T = double>
 }
 
 /**
- * @brief One-shot ADMM QP solve (cold start)
+ * @brief Solves a convex quadratic program to a set tolerance by ADMM.
  *
- * A local AdmmSolver::On, dropped after the solve. For receding-horizon use, hold one instead and
- * keep its warm start.
+ * Solves a convex quadratic program to a set tolerance, also where its Hessian is only positive
+ * semidefinite. An LP is the case of a zero Hessian.
  *
- * @see AdmmSolver, solve_qp
+ * The problem is
+ * @f[
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b,
+ * @f]
+ * with H symmetric positive semidefinite. A row whose bound is at or above
+ * `design::unbounded_bound()`/4 is skipped.
+ *
+ * Pick it when H is singular, or when an answer to the tolerance of `settings` is accurate enough.
+ * `design::solve_qp` is exact, and is the one to start with: its page compares the four QP solvers. A
+ * converged `x` may violate a constraint by up to the tolerance.
+ *
+ * Each call starts from zero. To solve on a tick, hold an `AdmmSolver<>::On<NV, NI, T>`, which starts
+ * from its last solution and keeps its factor, or name the solver to a law:
+ * `MPC law{res, AdmmSolver{}}`.
+ *
+ * @code
+ * // An LP: the largest x₀ + x₁ with x₀ + 2·x₁ ≤ 4, x₀ ≤ 3, x₀ ≥ 0 and x₁ ≥ 0, at x = [3, 0.5]
+ * constexpr Matrix H{{0.0, 0.0}, {0.0, 0.0}};
+ * constexpr ColVec f{-1.0, -1.0};
+ * constexpr Matrix A{{1.0, 2.0}, {1.0, 0.0}, {-1.0, 0.0}, {0.0, -1.0}};
+ * constexpr ColVec b{4.0, 3.0, 0.0, 0.0};
+ * const auto answer = design::solve_qp_admm(H, f, A, b);
+ * @endcode
+ *
+ * @param H               Hessian (NV × NV, symmetric positive semidefinite).
+ * @param f               Linear cost (NV).
+ * @param A               Constraint matrix (NI × NV), one constraint aᵢᵀx ≤ bᵢ per row.
+ * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
+ * @param max_iterations  Largest number of ADMM iterations (default 4000).
+ * @param settings        Penalty, tolerances and relaxation (default `AdmmSettings{}`, tolerances of √ε).
+ * @return Solution (@ref QPResult) holding the minimizer, the multiplier of each row, the cost, the
+ *         iterations used and the `QPStatus`.
+ *
+ * @par Errors
+ * - `QPStatus::MaxIterations`: the budget ran out before the residuals met the tolerance. `x` is the
+ *   last iterate, and may violate the constraints.
+ * - `QPStatus::Infeasible`: no `x` meets every constraint, with a certificate.
+ * - `QPStatus::Unbounded`: the cost decreases without bound on the feasible set, along a direction
+ *   where H is singular. `design::solve_qp` and `design::solve_qp_interior_point` report
+ *   `NotPositiveDefinite` there.
+ * - `QPStatus::NotPositiveDefinite`: @f$ H + \sigma I + \rho A^\top A @f$ did not factor, so H is not
+ *   positive semidefinite. Not every indefinite H is caught.
+ * - `QPStatus::NonFinite`: an entry of the data or a setting is NaN or ±Inf, or the iterates
+ *   overflowed. `x`, `lambda` and `objective` are zero.
+ *
+ * @par Algorithm
+ * The operator splitting of OSQP: one factorization of @f$ H + \sigma I + \rho A^\top A @f$, then
+ * iterations of a pair of triangular solves and a projection onto the bounds. `AdmmSolver` gives the
+ * update of the penalty ρ, the infeasibility certificates and the cost per iteration.
+ *
+ * @see AdmmSolver, AdmmSettings, design::solve_qp()
+ * @see "OSQP: an operator splitting solver for quadratic programs" (Stellato et al., 2020),
+ *      Mathematical Programming Computation 12, https://doi.org/10.1007/s12532-020-00179-2
  */
 template<size_t NV, size_t NI, typename T = double>
 [[nodiscard]] constexpr QPResult<NV, NI, T> solve_qp_admm(
@@ -215,34 +300,65 @@ template<size_t NV, size_t NI, typename T = double>
 }
 
 /**
- * @brief Interior-point QP solver (primal-dual path following)
+ * @brief Solves a quadratic program by an interior-point method.
  *
- * Solves the same problem as solve_qp() by damped Newton steps on the
- * perturbed KKT system with slacks s > 0 and multipliers λ > 0:
+ * Solves a quadratic program in about the same number of steps however many constraints bind,
+ * typically 10 to 30. The Hessian must be positive definite.
+ *
+ * The problem is the one `design::solve_qp` solves,
  * @f[
- *   Hx + f + A^\top\lambda = 0,\quad Ax + s = b,\quad s_i\lambda_i = \sigma\mu,
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b.
  * @f]
- * with fixed centering σ = 0.1 and fraction-to-boundary step τ = 0.995. Each
- * iteration solves one NV×NV SPD system @f$ (H + A^\top \mathrm{diag}(\lambda/s) A)\,\Delta x @f$;
- * convergence is superlinear near the solution and typically takes 10–30
- * iterations regardless of how many constraints are active — the preferred
- * profile when many constraints bind at once. Iterates approach feasibility
- * from the first few steps, so a budget-exhausted stop is near-feasible
- * (unlike the dual active-set method). Infeasible problems are detected by
- * step-length collapse (heuristic, not a certificate).
+ * A row whose bound is at or above `design::unbounded_bound()`/4 is skipped.
+ *
+ * Pick it when many constraints bind at once, where an active-set method takes a step for each, or
+ * when a solve that runs out of iterations must still come close to feasible. `design::solve_qp` is
+ * otherwise the one to start with: it is exact, and its page compares the four QP solvers. To run this
+ * one on a tick, name it to a law: `MPC law{res, InteriorPointSolver{}}`.
+ *
+ * @code
+ * constexpr Matrix H{{1.0, -1.0}, {-1.0, 2.0}};
+ * constexpr ColVec f{-2.0, -6.0};
+ * constexpr Matrix A{{1.0, 1.0}, {-1.0, 2.0}, {2.0, 1.0}};
+ * constexpr ColVec b{2.0, 2.0, 3.0};
+ * constexpr auto kAnswer = design::solve_qp_interior_point(H, f, A, b); // x = [2/3, 4/3]
+ * static_assert(kAnswer.success);
+ * @endcode
  *
  * @note Compare with MATLAB®'s mpcInteriorPointSolver / quadprog
  *       'interior-point-convex'.
- * @see solve_qp, InteriorPointSolver
- * @see Nocedal & Wright, "Numerical Optimization," 2nd ed., 2006, ch. 16.6
- *      (predictor-corrector variants) and ch. 19 (interior methods)
  *
- * @param H               Hessian (NV × NV, symmetric positive definite)
- * @param f               Linear cost term (NV)
- * @param A               Inequality constraint matrix (NI × NV), rows aᵢᵀx ≤ bᵢ
- * @param b               Inequality bounds; sentinel rows (≥ max/4) are skipped; a NaN or ±Inf one refuses the solve (NonFinite)
- * @param max_iterations  Newton-step budget (default 50)
- * @return QPResult with minimizer, multipliers, objective, and status
+ * @param H               Hessian (NV × NV, symmetric positive definite).
+ * @param f               Linear cost (NV).
+ * @param A               Constraint matrix (NI × NV), one constraint aᵢᵀx ≤ bᵢ per row.
+ * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
+ * @param max_iterations  Largest number of Newton steps (default 50).
+ * @return Solution (@ref QPResult) holding the minimizer, the multiplier of each row, the cost, the
+ *         iterations used and the `QPStatus`. A solution meets the optimality conditions to √ε of
+ *         their terms.
+ *
+ * @par Errors
+ * - `QPStatus::MaxIterations`: the budget ran out. After the first few steps `x` is close to feasible.
+ * - `QPStatus::Infeasible`: the step length collapsed, below 1e-10 three times in a row. It is a
+ *   heuristic, not a certificate, so an infeasible problem may end another way.
+ * - `QPStatus::Degenerate`: the matrix of a Newton step did not factor.
+ * - `QPStatus::NotPositiveDefinite`: H did not factor.
+ * - `QPStatus::NonFinite`: an entry of the data is NaN or ±Inf, or an iterate overflowed. `x`,
+ *   `lambda` and `objective` are zero.
+ *
+ * @par Algorithm
+ * Primal-dual path following: damped Newton steps on the perturbed optimality conditions, with slacks
+ * @f$ s > 0 @f$ and multipliers @f$ \lambda > 0 @f$,
+ * @f[
+ *   Hx + f + A^\top\lambda = 0,\quad Ax + s = b,\quad s_i\lambda_i = \sigma\mu,
+ * @f]
+ * with the centering fixed at @f$ \sigma = 0.1 @f$ and a step of at most @f$ \tau = 0.995 @f$ of the
+ * way to the boundary. Each step solves one positive definite system of NV unknowns,
+ * @f$ H + A^\top \mathrm{diag}(\lambda/s) A @f$.
+ *
+ * @see design::solve_qp(), InteriorPointSolver
+ * @see "Numerical Optimization" (Nocedal & Wright, 2006), §16.6
+ *      (predictor-corrector variants) and ch. 19 (interior methods)
  */
 template<size_t NV, size_t NI, typename T = double>
     requires damp::is_floating_point_v<T>
@@ -257,42 +373,70 @@ template<size_t NV, size_t NI, typename T = double>
 }
 
 /**
- * @brief Mixed-integer QP by branch and bound over the active-set relaxation
+ * @brief Solves a quadratic program whose marked variables must be integers.
  *
- * Solves @f$ \min \tfrac{1}{2}x^\top H x + f^\top x @f$ s.t. @f$ Ax \le b @f$
- * with selected variables restricted to integers. Depth-first branch and
- * bound: each node's continuous relaxation (solve_qp with the node's integer
- * bounds appended as box rows) provides the lower bound; branching splits the
- * most fractional integer variable into floor/ceil children; nodes whose
- * relaxation cannot beat the incumbent are pruned.
+ * Solves a quadratic program in which the variables you mark must be integers. The Hessian must be
+ * positive definite.
  *
- * The node stack is fixed-size (MaxNodes); if it overflows or the node budget
- * is exhausted, the best integer-feasible solution found so far is returned
- * with status MaxIterations (anytime behaviour). `iterations` reports the
- * number of relaxations solved.
+ * The problem is
+ * @f[
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b,\quad
+ *   x_i \in \mathbb{Z} \;\text{ for each marked } i.
+ * @f]
+ * Each step of the search solves the problem without the integer condition (a relaxation) with
+ * `design::solve_qp`, so it costs many times a plain QP. `iterations` is the number of relaxations
+ * solved.
  *
- * For integer manipulated variables in damp::MPC, restrict the Δu decision
- * variables through a custom solver policy wrapping this function, and keep
- * the input scale factors at 1 (integrality is not preserved by rescaling) —
- * i.e. unbounded u limits or a constraint span of exactly 1.
+ * The search may stop early, at `max_nodes` relaxations or when its stack of `MaxNodes` is full. It
+ * then returns the best integer point found so far, with the status `QPStatus::MaxIterations` and
+ * `success` true. Test `status` when you need the proven optimum, and `success` when any integer point
+ * will do.
+ *
+ * @code
+ * // The integer point nearest (2.4, 1.6) with x₀ + x₁ ≤ 3: x = [2, 1]
+ * const auto H = Matrix<2, 2>::identity();
+ * const ColVec f{-2.4, -1.6};
+ * const Matrix A{{1.0, 1.0}};
+ * const ColVec b{3.0};
+ * const auto answer = design::solve_miqp(H, f, A, b, damp::array<bool, 2>{true, true});
+ * @endcode
+ *
+ * For integer moves in an `MPC`, wrap this function in a solver of your own (`ActiveSetSolver` gives
+ * the call shape) that marks the moves Δu. Keep the law's input scaling at 1, with unbounded limits on
+ * `u` or a range of exactly 1, because a scaled move is no longer an integer.
  *
  * @note Compare with MATLAB®'s mpc integer MV support (BranchBound options).
- * @see solve_qp
- * @see Floudas, "Nonlinear and Mixed-Integer Optimization," Oxford, 1995, ch. 5
- *      (branch and bound); Bemporad & Morari, "Control of systems integrating
- *      logic, dynamics, and constraints," Automatica 35(3), 1999 (hybrid MPC)
  *
- * @tparam MaxNodes   Node-stack capacity (compile-time; default 64)
- * @param H           Hessian (NV × NV, symmetric positive definite)
- * @param f           Linear cost term (NV)
- * @param A           Inequality constraint matrix (NI × NV)
- * @param b           Inequality bounds; sentinel rows are skipped
- * @param is_integer  Per-variable integrality mask
- * @param max_nodes   Relaxation budget (default: explore up to 16·NV nodes)
- * @param integer_tol Distance from an integer treated as integral, plus 8·(NV+1)·ε of the
- *                    value (the relaxation's roundoff at that magnitude), capped at 0.25
- * @return QPResult over the original variables (lambda reports the incumbent's
- *         relaxation multipliers for the original NI rows); NonFinite for non-finite data or integer_tol
+ * @tparam MaxNodes   Room for the subproblems that wait their turn
+ * @param H           Hessian (NV × NV, symmetric positive definite).
+ * @param f           Linear cost (NV).
+ * @param A           Constraint matrix (NI × NV), one constraint aᵢᵀx ≤ bᵢ per row.
+ * @param b           Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
+ * @param is_integer  Which variables must be integers, one flag per variable.
+ * @param max_nodes   Largest number of relaxations solved (default 16·NV).
+ * @param integer_tol Distance from an integer that counts as one (default 1e-6). The relaxation's roundoff,
+ *                    8·(NV + 1)·ε of the value and at most 0.25, is added to it.
+ * @return Solution (@ref QPResult) over the NV variables, with the multipliers of the relaxation that
+ *         gave it for the NI rows of A.
+ *
+ * @par Errors
+ * - `QPStatus::MaxIterations`: the search stopped before it was complete. `success` is true when `x`
+ *   holds an integer point. It is false when none was found, also when no relaxation could be solved,
+ *   for example with an H that is not positive definite.
+ * - `QPStatus::Infeasible`: no integer point meets every constraint.
+ * - `QPStatus::NonFinite`: an entry of the data or `integer_tol` is NaN or ±Inf. `x`, `lambda` and
+ *   `objective` are zero.
+ *
+ * @par Algorithm
+ * Depth-first branch and bound. The relaxation at each node bounds the cost of every integer point
+ * below it, so a node whose relaxation does not beat the best point so far is dropped. Otherwise the
+ * most fractional marked variable is split into two nodes, one at or below the integer under it and
+ * one at or above the integer over it, the nearer explored first.
+ *
+ * @see design::solve_qp()
+ * @see "Nonlinear and Mixed-Integer Optimization" (Floudas, 1995), ch. 5: branch and bound
+ * @see "Control of systems integrating logic, dynamics, and constraints" (Bemporad & Morari, 1999),
+ *      Automatica 35(3): hybrid MPC
  */
 template<size_t MaxNodes = 64, size_t NV, size_t NI, typename T>
     requires damp::is_floating_point_v<T>

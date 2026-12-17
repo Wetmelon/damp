@@ -7,7 +7,7 @@
 
 /**
  * @file impulse.hpp
- * @brief Impulse excitation — design payload and runtime generator
+ * @brief Impulse excitation: design::impulse and its generator Impulse
  */
 
 
@@ -22,19 +22,19 @@ namespace design {
 
 /**
  * @struct ImpulseConfig
- * @brief Configuration for a one-shot rectangular impulse (Dirac stand-in).
+ * @brief Sets an impulse's height and its width.
  *
- * Emits `amplitude` for `width_s` seconds, rounded to whole samples (at least one), then zero.
- * The default width, 0, is one sample: a unit sample pulse scaled by the amplitude.
+ * The pulse is `amplitude` for `width_s`, rounded to whole samples (at least one), then 0. The default
+ * width, 0, is one sample.
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct ImpulseConfig {
-    T amplitude{T{1}}; ///< Pulse height (finite)
-    T width_s{T{0}};   ///< [s] How long the pulse lasts (≥ 0): round(width_s/Ts) samples, at least one (0: one sample)
+    T amplitude{T{1}}; ///< Height of the pulse [units of u], finite (default 1)
+    T width_s{T{0}};   ///< Width of the pulse [s], finite and ≥ 0: width_s/Ts samples, rounded, and at least one (default 0: one sample)
 
-    /** @brief True when the amplitude is finite and the width finite and non-negative. */
+    /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const { return damp::isfinite(amplitude) && damp::finite_non_negative(width_s); }
 
     /** @brief The same configuration in another scalar. */
@@ -46,16 +46,16 @@ struct ImpulseConfig {
 
 /**
  * @struct ImpulseResult
- * @brief Impulse design payload: the configuration, the samples the pulse lasts at Ts, and whether
- *        and why the design failed
+ * @brief Design result for an impulse: its configuration, the samples the pulse lasts at Ts, and
+ *        whether and why it failed. Impulse runs it.
  */
 template<typename T = double>
 struct [[nodiscard]] ImpulseResult {
-    ImpulseConfig<T> config{};                                ///< Validated impulse configuration
-    size_t           width_samples{0};                        ///< The samples at amplitude: width_s/Ts rounded, at least one
-    T                Ts{0};                                   ///< [s] Sample period of the runtime's step() clock
-    bool             success{false};                          ///< status == DesignStatus::ok
-    DesignStatus     status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    ImpulseConfig<T> config{};                                ///< The configuration, as given
+    size_t           width_samples{0};                        ///< Width of the pulse in samples: width_s/Ts rounded, at least one
+    T                Ts{0};                                   ///< Sample period of step() [s]
+    bool             success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus     status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -68,17 +68,31 @@ struct [[nodiscard]] ImpulseResult {
 };
 
 /**
- * @brief Build an impulse design: the pulse's width in whole samples at @p Ts
+ * @brief Designs an impulse from its height and its width, at the sample period Ts.
  *
- * The width is rounded to the nearest whole number of samples, a width within roundoff of a whole
- * number read as that number, as an InputDelay's θ is, and at least one: `impulse({.amplitude =
- * 2.0, .width_s = 3e-3}, 1e-3)` is 3 samples at 2.
+ * Designs an impulse, a rectangular pulse of a set height and width, then 0. It stands in for a Dirac
+ * impulse whose area is the height times the width. Use it to record a plant's impulse response.
+ * Deploy the result as `Impulse excitation{res.as<float>()}`, and call `step()` once per tick.
  *
- * @param config The amplitude (finite) and the width [s] (≥ 0)
- * @param Ts     [s] Sample period of the runtime's step() clock (finite and positive)
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for an amplitude that is not finite, or a width negative, not
- *         finite, or past the range of a sample count
+ * The width is rounded to the nearest whole number of samples, at least one. A width within rounding
+ * error of a whole number is read as that number, as an `InputDelay`'s is: 3 ms at a `Ts` of 1 ms is
+ * 3 samples.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kPulse = design::impulse({.amplitude = 2.0, .width_s = 3e-3}, kTs);
+ * static constinit Impulse excitation{kPulse.as<float>()}; // Impulse<float>
+ * // each tick: u = excitation.step();
+ * @endcode
+ *
+ * @param config Height and width.
+ * @param Ts     Sample period of `step()` [s], finite and positive.
+ * @return Design result (@ref ImpulseResult) holding the configuration, the width in samples, Ts and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `amplitude` is not finite, or `width_s` is negative, not finite, or more
+ *   samples than a count holds.
  */
 template<typename T = double>
 [[nodiscard]] constexpr ImpulseResult<T> impulse(const ImpulseConfig<T>& config, T Ts) {
@@ -101,19 +115,26 @@ template<typename T = double>
 
 /**
  * @ingroup discrete_controllers
- * @brief Rectangular impulse (finite-width Dirac stand-in).
+ * @brief Generates an impulse, a rectangular pulse of a set height and width, then 0.
  *
- * Emits @c amplitude for the design's @c width_samples ticks of step, then zero.
- * @ref done is true after the pulse has finished.
+ * Call `step()` once per tick: it returns the height for the design's `width_samples` ticks, then 0.
  *
- * @tparam T Scalar type.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kPulse = design::impulse({.amplitude = 2.0, .width_s = 3e-3}, kTs);
+ * static constinit Impulse excitation{kPulse.as<float>()}; // Impulse<float>
+ * // each tick: u = excitation.step();
+ * @endcode
+ *
+ * @tparam T Scalar type (float for embedded deployment)
  */
 template<typename T = float>
 class Impulse {
 public:
+    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Impulse() = default;
 
-    /** @brief From its design: a failed one does not compile when constant-evaluated, and at run time emits zero. */
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr explicit Impulse(const design::ImpulseResult<T>& design)
         : amplitude_(design.config.amplitude),
           width_(design.width_samples),
@@ -123,9 +144,7 @@ public:
         }
     }
 
-    /**
-     * @brief Emit the next impulse sample and advance the sample count.
-     */
+    /** @brief Returns the next sample of the impulse, and 0 once the pulse is over. */
     [[nodiscard]] constexpr T step() {
         if (!valid_ || done()) {
             return T{0};
@@ -135,10 +154,12 @@ public:
         return out;
     }
 
+    /** @brief True once the pulse is over, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_ || count_ >= width_;
     }
 
+    /** @brief Restarts the impulse from its first sample. */
     constexpr void reset() { count_ = 0; }
 
 private:

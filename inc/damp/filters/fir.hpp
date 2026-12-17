@@ -7,18 +7,8 @@
 
 /**
  * @file fir.hpp
- * @brief Direct-form FIR runtime and window-method coefficient design (`design::fir`)
- *
- * Example: low-pass FIR for a 1 kHz sample rate, 100 Hz cutoff
- * @code
- * #include "damp/filters/fir.hpp"
- * using namespace damp;
- *
- * constexpr double kTs = 1e-3;
- * constexpr auto des = design::fir<64>({.taps = 31, .cutoff = 100.0, .window = design::FirWindow::Hamming}, kTs);
- * static constinit FirFilter<64, float> fir{des.as<float>()}; // a failed design does not compile
- * // In ISR: float y = fir.step(x);
- * @endcode
+ * @brief Designs FIR filters by the window method and runs them: design::fir, FirFilter, and the adaptive
+ *        NlmsFilter
  */
 
 
@@ -35,9 +25,7 @@
 namespace damp {
 namespace design {
 
-/**
- * @brief Ideal frequency-selective response for design::fir (and matlab::fir1)
- */
+/** @brief Names the band a FIR design passes, for design::fir and matlab::fir1. */
 enum class FirType {
     Lowpass,  ///< Pass [0, fc], stop above fc to Nyquist
     Highpass, ///< Stop [0, fc], pass above fc to Nyquist
@@ -46,55 +34,73 @@ enum class FirType {
 };
 
 /**
- * @brief Window applied to the ideal truncated impulse response
+ * @brief Names the window that shapes the truncated impulse response of a FIR design.
  *
- * @see Oppenheim & Schafer, "Discrete-Time Signal Processing", window method
+ * FirSpec compares them by stopband attenuation and transition width.
+ *
+ * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer), window method
  */
 enum class FirWindow {
-    Rectangular, ///< w[n] = 1 (narrowest main lobe, highest sidelobes)
-    Hann,        ///< raised-cosine, 0 endpoints (a.k.a. Hanning)
+    Rectangular, ///< w[n] = 1: the narrowest transition, the least attenuation
+    Hann,        ///< 0.5 − 0.5 cos: a raised cosine, 0 at both ends (also called Hanning)
     Hamming,     ///< 0.54 − 0.46 cos (MATLAB® fir1 default)
-    Blackman     ///< three-term cosine window
+    Blackman     ///< 0.42 − 0.5 cos + 0.08 cos of twice the angle: the widest transition, the most attenuation
 };
 
 /**
  * @struct FirSpec
- * @brief Sets a low-pass or high-pass FIR: its length, its cutoff and its window.
+ * @brief Sets the length, the cutoff, and the window of a low-pass or high-pass FIR.
+ *
+ * `cutoff` is the middle of the transition band, where the gain is about 1/2 (−6 dB), not −3 dB as for an
+ * IIR filter. The window sets the attenuation of the stopband. The window and the number of taps N set
+ * the width of the transition band:
+ *
+ * | Window | Stopband attenuation | Transition width [Hz] |
+ * | --- | --- | --- |
+ * | Rectangular | 21 dB | 0.9 / ((N − 1)·Ts) |
+ * | Hann | 44 dB | 3.1 / ((N − 1)·Ts) |
+ * | Hamming | 54 dB | 3.3 / ((N − 1)·Ts) |
+ * | Blackman | 75 dB | 5.6 / ((N − 1)·Ts) |
+ *
+ * For example, a Hamming low-pass at 1 kHz with a 100 Hz wide transition needs 34 taps.
  */
 template<typename T = double>
 struct FirSpec {
-    size_t    taps{0};                    ///< The number of taps, 1 to MaxTaps: more are steeper and later, by (taps − 1)/2 samples
-    T         cutoff{};                   ///< [Hz] The cutoff, > 0 and below Nyquist
-    FirType   type{FirType::Lowpass};     ///< Lowpass (left out) or Highpass
-    FirWindow window{FirWindow::Hamming}; ///< The window (left out, Hamming)
+    size_t    taps{0};                    ///< The number of taps N, 1 to MaxTaps. More taps narrow the transition and add delay, (N − 1)/2 samples. A Highpass needs an odd number, and design::fir makes an even one odd
+    T         cutoff{};                   ///< [Hz] The cutoff, where the gain is about 1/2, > 0 and below Nyquist
+    FirType   type{FirType::Lowpass};     ///< Lowpass, the default, or Highpass
+    FirWindow window{FirWindow::Hamming}; ///< Rectangular, Hann, Hamming (the default), or Blackman
 };
 
 /**
  * @struct FirBandSpec
- * @brief Sets a band-pass or band-stop FIR: its length, its band and its window.
+ * @brief Sets the length, the band, and the window of a band-pass or band-stop FIR.
+ *
+ * The edges are the middles of the two transition bands, where the gain is about 1/2 (−6 dB). `FirSpec`
+ * gives the attenuation and the transition width of each window.
  */
 template<typename T = double>
 struct FirBandSpec {
-    size_t    taps{0};                    ///< The number of taps, 1 to MaxTaps
-    T         lower{};                    ///< [Hz] The band's lower edge, > 0
-    T         upper{};                    ///< [Hz] Its upper edge, above the lower one and below Nyquist
-    FirType   type{FirType::Bandpass};    ///< Bandpass (left out) or Bandstop
-    FirWindow window{FirWindow::Hamming}; ///< The window (left out, Hamming)
+    size_t    taps{0};                    ///< The number of taps N, 1 to MaxTaps. A Bandstop needs an odd number, and design::fir makes an even one odd
+    T         lower{};                    ///< [Hz] The lower edge of the band, > 0
+    T         upper{};                    ///< [Hz] The upper edge of the band, above the lower one and below Nyquist
+    FirType   type{FirType::Bandpass};    ///< Bandpass, the default, or Bandstop
+    FirWindow window{FirWindow::Hamming}; ///< Rectangular, Hann, Hamming (the default), or Blackman
 };
 
 /**
- * @brief Window-method FIR design result
+ * @brief Holds the taps of a FIR filter, which FirFilter runs.
  *
- * Coefficients are stored b[0]…b[n_taps−1] with b[0] on the newest sample
- * (same convention as @ref FirFilter). Passband gain is normalized to ≈ 1.
+ * b[0] multiplies the newest sample. To run taps of your own, set `b`, `n_taps`, and `Ts`, with
+ * `success` true and `status` DesignStatus::ok.
  *
  * @tparam MaxTaps Storage capacity for coefficients
  * @tparam T       Scalar type
  */
 template<size_t MaxTaps, typename T = double>
 struct [[nodiscard]] FirResult {
-    damp::array<T, MaxTaps> b{};                                 ///< FIR coefficients (only first n_taps used)
-    size_t                  n_taps{0};                           ///< Active length (1…MaxTaps when success)
+    damp::array<T, MaxTaps> b{};                                 ///< The taps: b[k] multiplies x[n−k], and only the first n_taps are used
+    size_t                  n_taps{0};                           ///< The number of taps in use, 1 to MaxTaps
     T                       Ts{};                                ///< [s] The sample time, > 0
     bool                    success{false};                      ///< status == DesignStatus::ok
     DesignStatus            status{DesignStatus::not_converged}; ///< ok, or why the design failed
@@ -103,15 +109,15 @@ struct [[nodiscard]] FirResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /**
-     * @brief Convert coefficients to a different scalar type
-     * @tparam U Target scalar type
+     * @brief Converts the taps to the scalar U.
+     * @tparam U The scalar to convert to
      */
     template<typename U>
     [[nodiscard]] constexpr FirResult<MaxTaps, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 
-    /** @brief The filter as a discrete state-space block: the last MaxTaps − 1 inputs as its state. */
+    /** @brief Returns the filter as a discrete state-space model, with the last MaxTaps − 1 inputs as its state. */
     [[nodiscard]] constexpr StateSpace<MaxTaps - 1, 1, 1, T> to_state_space() const {
         StateSpace<MaxTaps - 1, 1, 1, T> out{.Ts = Ts};
         out.D(0, 0) = b[0];
@@ -373,31 +379,46 @@ template<size_t MaxTaps, typename T>
 } // namespace detail
 
 /**
- * @brief Window-method FIR design from a cutoff in Hz and the sample time
+ * @brief Designs a low-pass or a high-pass FIR from its cutoff.
  *
- * Designs a linear-phase FIR by truncating the ideal impulse response and multiplying it by a
- * window, at the cutoff of a filter sampled every @p Ts. A Highpass with an even
- * number of taps takes the nearest odd length ≤ MaxTaps (Type I linear phase needs a centre tap for
- * spectral inversion); Bandpass and Bandstop take a FirBandSpec. The taps are scaled so the
- * passband-centre gain is 1 (DC for a low-pass, Nyquist for a high-pass).
+ * Designs a FIR filter with linear phase by the window method. It delays every frequency by the same
+ * (N − 1)/2 samples, N being the number of taps, so a signal in the passband keeps its shape.
+ *
+ * This form designs a low-pass, the default, or a high-pass. The gain is exactly 1 at DC for a low-pass
+ * and at Nyquist for a high-pass. A high-pass needs an odd number of taps: an even number becomes the
+ * next odd one, or the one below where `MaxTaps` leaves no room. `n_taps` in the result says how many it
+ * has.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kFir = design::fir<64>({.taps = 31, .cutoff = 100.0}, kTs);  // 31 taps, 100 Hz low-pass at 1 kHz
- * static constinit FirFilter<64, float> fir{kFir};        // a failed design does not compile
+ * constexpr auto   kFir = design::fir<64>({.taps = 31, .cutoff = 100.0}, kTs); // 100 Hz low-pass at 1 kHz
+ * static constinit Law<kFir, float> fir; // each tick: y = fir.step(x);
  * @endcode
  *
- * @note Compare with MATLAB®'s fir1(n_taps − 1, 2·cutoff·Ts), spelled matlab::fir1 with its order
- *       and Wn (1 = Nyquist).
- * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer), FIR window method
+ * @tparam MaxTaps The most taps the result can hold. `Law<kRes, T>` stores only the taps of the design.
+ * @tparam T       Scalar type, deduced from Ts.
+ * @param spec     The number of taps, the cutoff [Hz], Lowpass or Highpass, and the window.
+ * @param Ts       The sample time [s], finite and positive.
+ * @return The taps, their number, and the sample time (@ref FirResult).
  *
- * @tparam MaxTaps Coefficient storage capacity
- * @tparam T       Scalar type (deduced from Ts)
- * @param spec     The length, the cutoff, the type and the window
- * @param Ts       [s] Sample time (finite and positive)
- * @return FirResult; refused with invalid_sample_time for a Ts that is not finite and
- *         positive, with invalid_parameter for an out-of-range length or cutoff or a two-cutoff
- *         type, and singular if the normalizing gain vanishes
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the number of taps is not 1 to `MaxTaps`, the cutoff is not inside (0, Nyquist),
+ *   or the type is Bandpass or Bandstop.
+ * - `singular`: the gain the taps are scaled by is 0 to rounding, as for a high-pass of one tap.
+ *
+ * @par Algorithm
+ * The taps are the impulse response of the ideal low-pass, truncated to @f$N@f$ taps and multiplied by the
+ * window @f$w[n]@f$:
+ * @f[
+ *   h[n] = w[n]\,\frac{\sin\left(2 \pi f_c T_s\,(n - \alpha)\right)}{\pi\,(n - \alpha)},\qquad \alpha = \frac{N - 1}{2}.
+ * @f]
+ * A high-pass is @f$\delta[n - \alpha] - h[n]@f$, which needs @f$\alpha@f$ to be a whole number. A band-pass is
+ * the difference of two low-passes, and a band-stop is @f$\delta[n - \alpha]@f$ less that band-pass.
+ *
+ * @note Compare with MATLAB®'s `fir1(N - 1, 2 * fc * Ts)`. `matlab::fir1` takes the order and Wn as MATLAB®
+ *       does.
+ * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer), FIR window method
  */
 template<size_t MaxTaps, typename T = double>
 [[nodiscard]] constexpr FirResult<MaxTaps, T> fir(const FirSpec<T>& spec, T Ts) {
@@ -408,9 +429,27 @@ template<size_t MaxTaps, typename T = double>
 }
 
 /**
- * @brief Window-method FIR design of a band in Hz (Bandpass or Bandstop), sampled every @p Ts [s]:
- *        `design::fir<64>(design::FirBandSpec{.taps = 51, .lower = 50.0, .upper = 150.0}, kTs)`;
- *        refused as the one-cutoff form
+ * @brief Designs a band-pass or a band-stop FIR from the two edges of its band.
+ *
+ * The gain is exactly 1 at the middle of the band for a band-pass and at DC for a band-stop. A band-stop
+ * needs an odd number of taps, as a high-pass does. A bad `Ts`, or a gain of 0 to rounding, is refused as
+ * in the form above.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kBand = design::fir<64>(design::FirBandSpec{.taps = 51, .lower = 50.0, .upper = 150.0}, kTs);
+ * static constinit Law<kBand, float> band; // each tick: y = band.step(x);
+ * @endcode
+ *
+ * @tparam MaxTaps The most taps the result can hold. `Law<kRes, T>` stores only the taps of the design.
+ * @tparam T       Scalar type, deduced from Ts.
+ * @param spec     The number of taps, the edges of the band [Hz], Bandpass or Bandstop, and the window.
+ * @param Ts       The sample time [s], finite and positive.
+ * @return The taps, their number, and the sample time (@ref FirResult).
+ *
+ * @par Errors
+ * - `invalid_parameter`: the number of taps is not 1 to `MaxTaps`, an edge is not inside (0, Nyquist), the
+ *   lower edge is not below the upper one, or the type is Lowpass or Highpass.
  */
 template<size_t MaxTaps, typename T = double>
 [[nodiscard]] constexpr FirResult<MaxTaps, T> fir(const FirBandSpec<T>& spec, T Ts) {
@@ -482,24 +521,39 @@ template<size_t Capacity, typename T, bool Checked = false, size_t MaxTaps, type
 } // namespace detail
 
 /**
- * @brief Direct-form FIR filter runtime (tapped delay line + dot product)
+ * @brief Runs a FIR filter, such as a low-pass with linear phase.
  *
- * Implements
+ * Call `step(x)` once per sample period. `design::fir` designs the taps. To run taps of your own, fill a
+ * `FirResult`.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kFir = design::fir<64>({.taps = 31, .cutoff = 100.0}, kTs);
+ *
+ * static constinit Law<kFir, float> fir; // the taps are constants of the type, the delay line 31 samples
+ * float y = fir.step(x);                 // once per sample
+ *
+ * static constinit FirFilter<64, float> tunable{kFir}; // the taps are members, which set_gains changes
+ * @endcode
+ *
+ * The delay line starts at 0, as if the input had been 0 before the first sample. A design that failed
+ * does not compile where the filter is constant-evaluated, as above. At run time the filter outputs 0 and
+ * valid() is false.
+ *
+ * @note The tick does not test its input. A sample that is not finite makes the output NaN until it has
+ *       left the delay line, n_taps() samples later, or until reset(). Check the readings before the
+ *       filter, with damp::isfinite.
+ *
+ * @par Algorithm
+ * The output is the dot product of the taps and the last @f$N@f$ samples:
  * @f[
- *   y[n] = \sum_{k=0}^{N-1} b[k]\,x[n-k]
+ *   y[n] = \sum_{k=0}^{N-1} b[k]\,x[n-k].
  * @f]
- * with a fixed-capacity circular buffer. @p MaxTaps bounds storage at compile
- * time; the active length @p N may be set at runtime with @p N ≤ MaxTaps.
  *
- * Pair with @ref design::fir for coefficients, or
- * load an arbitrary coefficient array.
- *
- * @note A sample that is not finite is filtered as it is, with no test on the tick: the output is NaN until it has left the delay line, n_taps() samples later, or until reset(). The application checks its readings, with damp::isfinite.
- *
- * @tparam MaxTaps Maximum number of taps (buffer capacity)
- * @tparam T       Scalar type (default float for embedded)
- * @tparam Gains Where the coefficients live: void, the default, for members, or the constants of a
- *               `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam MaxTaps The most taps it can run, and the length of its delay line.
+ * @tparam T       Scalar type, float or double.
+ * @tparam Gains   Where the taps live. Leave it out for members. `Law<kRes, T>` sets it to the constants of
+ *                 its design.
  */
 template<size_t MaxTaps, typename T = float, typename Gains = void>
 class FirFilter {
@@ -509,10 +563,15 @@ class FirFilter {
 public:
     static_assert(MaxTaps >= 1, "FirFilter needs MaxTaps >= 1");
 
-    /** @brief Zero output (a single tap b0 = 0), and not valid(), until it is assigned a design or set_gains installs one. */
+    /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr FirFilter() = default;
 
-    /** @brief From a design result in any scalar, of any capacity its taps fit. A design set_gains refuses does not compile when constant-evaluated; at run time it leaves a zero tap, zero output, and the filter is not valid(). */
+    /**
+     * @brief Constructs the filter from its design, in any scalar and of any capacity whose taps fit.
+     *
+     * A design that set_gains would refuse does not compile when constant-evaluated. At run time the filter
+     * outputs 0 and is not valid().
+     */
     template<size_t M, typename U>
     constexpr FirFilter(const design::FirResult<M, U>& result) { // NOLINT(google-explicit-constructor): assign-from-design
         if constexpr (kHeld) {
@@ -522,23 +581,30 @@ public:
         }
     }
 
-    /** @brief Whether it runs a design: false default-constructed, and on one it refused, whose output is 0. */
+    /** @brief Returns true when the filter runs a design, false when default-constructed or built from a design it refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief The taps in force and their period, as set_gains takes them: a failed design where the filter is not valid(). */
+    /**
+     * @brief Returns the taps in force and their sample time, as set_gains takes them.
+     *
+     * Its `success` is false while the filter is not valid().
+     */
     [[nodiscard]] constexpr design::FirResult<MaxTaps, T> gains() const {
         design::FirResult<MaxTaps, T> out{.b = k_->b, .n_taps = k_->n_taps, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
-    /** @brief [s] The period its design was made for. */
+    /** @brief Returns the sample time its design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /**
-     * @brief Install the taps of another design, in any scalar: of the same length the delay line is
-     *        kept, of another it is cleared
-     * @return false, nothing changed, for a failed design, one longer than MaxTaps, a tap that is
-     *         not finite, or a Ts that is not finite and positive
+     * @brief Installs the taps of another design, in any scalar.
+     *
+     * A design with the same number of taps keeps the delay line. Another number clears it.
+     *
+     * @param result The design to install.
+     * @return True when it is installed. False, with nothing changed, for a failed design, one with more taps
+     *         than MaxTaps, a tap that is not finite, or a Ts that is not finite and positive.
      */
     template<size_t M, typename U>
         requires kHeld
@@ -556,13 +622,7 @@ public:
         return true;
     }
 
-    /**
-     * @brief Process one sample
-     *
-     * The taps run newest first in two contiguous stretches of the delay line, from the newest
-     * sample down to x_[0], then from x_[N−1] down past the newest, the coefficients carrying on
-     * across both: no wrap test and no division per tap, and the sum in the same order as one pass.
-     */
+    /** @brief Filters one sample and returns the output. */
     constexpr T step(T x) {
         x_[write_] = x;
         const T y = detail::fir_dot(k_->b, x_, write_, k_->n_taps);
@@ -570,15 +630,16 @@ public:
         return y;
     }
 
-    /** @brief Clear the delay line (coefficients unchanged) */
+    /** @brief Clears the delay line and keeps the taps. */
     constexpr void reset() {
         x_ = {};
         write_ = 0;
     }
 
+    /** @brief Returns the number of taps in force. */
     [[nodiscard]] constexpr size_t n_taps() const { return k_->n_taps; }
 
-    /** @brief Read coefficient b[k] (0 if k ≥ n_taps) */
+    /** @brief Returns the tap b[k], or 0 for a k past the last one. */
     [[nodiscard]] constexpr T coefficient(size_t k) const {
         return (k < k_->n_taps) ? k_->b[k] : T{0};
     }
@@ -598,56 +659,76 @@ namespace design {
 
 /**
  * @struct NlmsSpec
- * @brief Sets a normalized LMS filter: how many weights it learns and how fast.
- *
- * NlmsFilter's gains and set_gains read and write it.
+ * @brief Sets the length and the adaptation rate of an NlmsFilter.
  */
 template<typename T = double>
 struct NlmsSpec {
     size_t                   taps{0};                        ///< The number of weights, 1 to MaxTaps
-    T                        step_size{static_cast<T>(0.5)}; ///< The step size μ, ≥ 0, below 2 for stability: larger adapts faster and follows more noise, 0 holds the weights; left out, 0.5
-    damp::type_identity_t<T> regularization{};               ///< ε, ≥ 0 in the input's units squared: it bounds the step on a small input; left out, 0
+    T                        step_size{static_cast<T>(0.5)}; ///< The step size μ, ≥ 0 and below 2 for stability, which set_gains does not check. A larger one adapts faster and follows more noise, and 0 holds the weights; left out, 0.5
+    damp::type_identity_t<T> regularization{};               ///< ε, ≥ 0, in the input's units squared. It limits the step on a small input; left out, 0
 };
 
 } // namespace design
 
 /**
- * @brief Normalized LMS adaptive FIR filter
+ * @brief Runs a FIR filter that learns its weights from a desired signal (normalized LMS).
  *
- * Updates coefficients each sample with the normalized LMS rule
+ * Call `step(x, d)` once per sample period with the input x and the desired output d. The filter adapts its
+ * weights so that its output follows d. Use it to identify the impulse response of a system (x is its
+ * input, d its output), or to cancel interference (x is a reference for the interference, d the signal
+ * that contains it, and last_error() the signal without it).
+ *
+ * There is no design. The filter starts with MaxTaps weights, all 0, and a step size of 0.5, which
+ * set_gains changes. A larger step size adapts faster and follows more noise. Keep it below 2 for
+ * stability, which set_gains does not check. `coefficients(Ts)` returns the weights as a design, which a
+ * `FirFilter` runs without adapting.
+ *
+ * @code
+ * NlmsFilter<32> canceller;
+ * if (!canceller.set_gains({.taps = 16, .step_size = 0.1f})) { } // refused: nothing changed
+ *
+ * static_cast<void>(canceller.step(reference, measured)); // once per sample
+ * float clean = canceller.last_error();
+ * @endcode
+ *
+ * With the default regularization of 0 the adaptation does not depend on the scale of the input. A tick
+ * whose last samples are all 0 leaves the weights as they are.
+ *
+ * @note The tick does not test its inputs. An x or a d that is not finite can make every weight NaN, until
+ *       reset(). Check the readings before the filter, with damp::isfinite.
+ *
+ * @par Algorithm
+ * Each tick computes the output and its error, then moves the weights along the input:
  * @f[
- *   \mathbf{b} \leftarrow \mathbf{b} + \frac{\mu\,e[n]}
- *     {\varepsilon + \|\mathbf{x}\|^2}\,\mathbf{x},\quad
- *   e[n] = d[n] - \mathbf{b}^\top\mathbf{x}
+ *   y[n] = \mathbf{b}^\top \mathbf{x},\qquad e[n] = d[n] - y[n],\qquad
+ *   \mathbf{b} \leftarrow \mathbf{b} + \frac{\mu\,e[n]}{\varepsilon + \|\mathbf{x}\|^2}\,\mathbf{x},
  * @f]
- * where @p d is the desired response and @p x is the tapped input vector.
- * Useful for system identification, adaptive noise cancellation, and line
- * enhancement. With the default ε = 0 the update is independent of the input
- * scale; a sample whose tapped input is all zero leaves the weights unchanged.
- *
- * It is a primitive with no design: it learns its weights, and set_gains(spec) sets how many and how
- * fast (MaxTaps at μ = 0.5 until then). coefficients(Ts) freezes them as a design a FirFilter runs.
- *
- * @tparam MaxTaps Maximum taps
- * @tparam T       Scalar type
+ * where @f$\mathbf{x}@f$ holds the last samples of the input, the newest first.
  *
  * @see "Adaptive Filter Theory" (Haykin), NLMS algorithm
+ *
+ * @tparam MaxTaps The most weights it can have.
+ * @tparam T       Scalar type, float or double.
  */
 template<size_t MaxTaps, typename T = float>
 class NlmsFilter {
 public:
     static_assert(MaxTaps >= 1, "NlmsFilter needs MaxTaps >= 1");
 
+    /** @brief Constructs a filter with MaxTaps weights, all 0, and a step size of 0.5. */
     constexpr NlmsFilter() = default;
 
-    /** @brief The length, the step size and the regularization in force. */
+    /** @brief Returns the length, the step size, and the regularization in force. */
     [[nodiscard]] constexpr design::NlmsSpec<T> gains() const { return gains_; }
 
     /**
-     * @brief Set the length, the step size and the regularization: at the same length the weights and
-     *        the delay line are kept, at another they are cleared
-     * @return false, nothing changed, for a length outside 1 to MaxTaps, or a step size or a
-     *         regularization that is negative or not finite
+     * @brief Sets the length, the step size, and the regularization.
+     *
+     * The same length keeps the weights and the delay line. Another length clears them.
+     *
+     * @param spec The settings (`design::NlmsSpec`).
+     * @return True when they are set. False, with nothing changed, for a length that is not 1 to MaxTaps, or a
+     *         step size or a regularization that is negative or not finite.
      */
     [[nodiscard]] constexpr bool set_gains(const design::NlmsSpec<T>& spec) {
         if (spec.taps < 1 || spec.taps > MaxTaps || !damp::finite_non_negative(spec.step_size) || !damp::finite_non_negative(spec.regularization)) {
@@ -662,11 +743,11 @@ public:
     }
 
     /**
-     * @brief Filter @p x toward desired @p d; update weights; return output y
+     * @brief Filters one sample, then adapts the weights toward the desired output.
      *
-     * @param x Input sample (pushed into the tapped delay line)
-     * @param d Desired response for this sample
-     * @return Filter output y = bᵀx before the weight update
+     * @param x The input sample.
+     * @param d The desired output for this sample.
+     * @return The output, from the weights before they adapt.
      */
     constexpr T step(T x, T d) {
         x_[write_] = x;
@@ -702,7 +783,7 @@ public:
         return y;
     }
 
-    /** @brief Zero coefficients and delay line */
+    /** @brief Clears the weights, the delay line, and the last error, and keeps the settings. */
     constexpr void reset() {
         b_ = {};
         x_ = {};
@@ -710,13 +791,21 @@ public:
         last_error_ = T{0};
     }
 
+    /** @brief Returns the number of weights in force. */
     [[nodiscard]] constexpr size_t n_taps() const { return gains_.taps; }
-    [[nodiscard]] constexpr T      last_error() const { return last_error_; }
-    [[nodiscard]] constexpr T      coefficient(size_t k) const {
+    /** @brief Returns the error of the last tick, the desired output less the output. */
+    [[nodiscard]] constexpr T last_error() const { return last_error_; }
+    /** @brief Returns the weight of the sample k ticks ago, or 0 for a k past the last one. */
+    [[nodiscard]] constexpr T coefficient(size_t k) const {
         return (k < gains_.taps) ? b_[k] : T{0};
     }
 
-    /** @brief The weights as they are now, as the design a FirFilter runs at the period @p Ts [s], which the adaptation does not need. */
+    /**
+     * @brief Returns the weights as a design that a FirFilter runs.
+     *
+     * @param Ts The sample time of the design [s], which the adaptation does not need.
+     * @return The weights as they are now (`design::FirResult`).
+     */
     [[nodiscard]] constexpr design::FirResult<MaxTaps, T> coefficients(T Ts) const {
         design::FirResult<MaxTaps, T> out{.n_taps = gains_.taps, .Ts = Ts};
         for (size_t i = 0; i < gains_.taps; ++i) {

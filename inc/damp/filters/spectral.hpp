@@ -7,20 +7,11 @@
 
 /**
  * @file spectral.hpp
- * @brief Single-frequency spectral primitives for control: a generalized
- *        Goertzel single-bin DFT and a thin harmonic analyzer (THD / RMS).
+ * @brief Amplitude and phase of a signal at one known frequency (Goertzel), and at a fundamental and
+ *        its harmonics, with their THD (HarmonicAnalyzer)
  *
- * Deliberately *basic* — this is the controls layer, not a DSP library. The use
- * case is measuring a *known* frequency component (the grid fundamental and its
- * harmonics, a motor's electrical/mechanical ripple order) cheaply, in an ISR,
- * without a full FFT. For general spectral analysis use a dedicated DSP library.
- *
- * The Goertzel algorithm computes one DFT bin with a two-state recurrence — no
- * sample buffer, O(1) memory, O(N) per block. It is exact for *coherent*
- * sampling (an integer number of cycles of the target frequency in the block);
- * choose the block length N ≈ integer/(f·Ts) for the best results.
- *
- * All constexpr, allocation-free, float/double.
+ * They measure a frequency you know, such as a grid's fundamental and its harmonics or a motor's ripple
+ * order, in an ISR and without an FFT. For general spectral analysis use a DSP library.
  */
 
 
@@ -31,39 +22,47 @@ namespace damp {
 
 /**
  * @ingroup filters
- * @brief Generalized Goertzel single-bin DFT — amplitude/phase at one frequency.
+ * @brief Measures a signal's amplitude and phase at one known frequency, over blocks of samples.
  *
- * Feed samples one at a time with @ref push; when it returns true a block of N
- * samples is complete and @ref amplitude / @ref phase / @ref power are valid
- * until the next @ref push (which begins the next block). Detecting the same
- * frequency continuously is just a loop of `if (g.push(x)) { use g.amplitude() }`.
+ * Call `push(x)` with each sample. It returns true when a block of N samples is complete, and
+ * `amplitude()`, `phase()` and the others then read that block. They hold its results until the next
+ * block completes, which the next `push(x)` starts. It stores no samples, so it fits an ISR.
  *
- * The recurrence is Reinsch's form of s[n] = x[n] + 2cos ω·s[n−1] − s[n−2]: it carries
- * d[n] = s[n] ∓ s[n−1] and the coefficient ∓4 sin²(ω/2) / 4 cos²(ω/2), which keep the
- * bin frequency to full precision near ω = 0 and ω = π, where 2cos ω does not (in float
- * at f·Ts = 1e-4, 1 − cos ω is about three float spacings below 1).
+ * It has no design: its frequency, sample time and block size set it whole. The result is exact when the
+ * block holds a whole number of cycles, so choose N close to a whole number over f·Ts.
  *
- * It is a primitive with no design: its frequency, sample time and block size set it whole.
- *
- * @see "Introduction to Numerical Analysis" (Stoer & Bulirsch, 2002), §2.3.3 (the algorithms of Goertzel and Reinsch)
+ * @code
+ * constexpr float kTs = 1e-3f;
+ * Goertzel<float> tone{50.0f, kTs, 200}; // 50 Hz over blocks of 200 ms, 10 cycles
+ * // each tick: if (tone.push(x)) { a = tone.amplitude(); phi = tone.phase(); }
+ * @endcode
  *
  * @tparam T Scalar type (float or double)
+ *
+ * @par Algorithm
+ * It computes one bin of the DFT, @f$X(\omega) = \sum_n x_n e^{-j\omega n}@f$, by the recurrence
+ * @f$s_n = x_n + 2\cos\omega\; s_{n-1} - s_{n-2}@f$, in Reinsch's form. That form carries
+ * @f$d_n = s_n \mp s_{n-1}@f$ with the coefficient @f$-4\sin^2(\omega/2)@f$ or
+ * @f$4\cos^2(\omega/2)@f$, which keep the frequency to full precision near @f$\omega = 0@f$ and
+ * @f$\omega = \pi@f$, where @f$2\cos\omega@f$ does not.
+ *
+ * @see "Introduction to Numerical Analysis" (Stoer & Bulirsch, 2002), §2.3.3 (the algorithms of Goertzel and Reinsch)
  */
 template<typename T = float>
 class Goertzel {
 public:
+    /** @brief A detector of the 0 Hz level over blocks of one sample. */
     constexpr Goertzel() = default;
 
     /**
-     * @brief Configure for @p freq_hz sampled every @p Ts over @p block_size samples.
+     * @brief From the frequency to measure, the sample period and the block size.
      *
-     * Requires @p Ts > 0 (finite), @p block_size ≥ 1, and 0 ≤ @p freq_hz < 1/(2·Ts) (Nyquist).
-     * Invalid arguments leave the detector inert: @ref push never completes and
-     * @ref amplitude returns 0 (no division by zero when N = 0).
+     * An argument out of its range leaves the detector inert: push() never completes a block, and the
+     * amplitude is 0.
      *
-     * @param freq_hz    Target frequency [Hz]
-     * @param Ts         Sample time [s]
-     * @param block_size Samples per block, N (≥ 1)
+     * @param freq_hz    Frequency to measure [Hz], ≥ 0 and below the Nyquist frequency 1/(2·Ts)
+     * @param Ts         Sample period [s], finite and positive
+     * @param block_size Samples per block, N ≥ 1
      */
     constexpr Goertzel(T freq_hz, T Ts, size_t block_size)
         : n_(block_size) {
@@ -92,10 +91,7 @@ public:
         amp_scale_ = ((freq_hz > T{0}) ? T{2} : T{1}) / static_cast<T>(block_size);
     }
 
-    /**
-     * @brief Feed one sample.
-     * @return true when the block just completed (results valid until next push).
-     */
+    /** @brief Adds one sample, and returns true when it completes a block. */
     constexpr bool push(T x) {
         if (n_ == 0) {
             return false;
@@ -130,34 +126,36 @@ public:
         return false;
     }
 
-    /** @brief True once a full block has been accumulated. */
+    /** @brief True from the sample that completes a block until the next push(). */
     [[nodiscard]] constexpr bool complete() const { return complete_; }
 
-    /** @brief Magnitude of the DFT bin, |X_k|. */
+    /** @brief Magnitude of the DFT bin, |X(ω)|, over the last complete block. */
     [[nodiscard]] constexpr T magnitude() const { return damp::hypot(real_, imag_); }
 
-    /** @brief Power, |X_k|². */
+    /** @brief Power of the DFT bin, |X(ω)|². */
     [[nodiscard]] constexpr T power() const { return (real_ * real_) + (imag_ * imag_); }
 
     /**
-     * @brief Peak amplitude of a sinusoid at the bin frequency (2·|X_k| / N; the DC level
-     * |X₀| / N for a 0 Hz bin). Zero if N = 0.
+     * @brief Peak amplitude of the sine at the measured frequency, in the signal's units; 0 for an inert detector.
+     *
+     * It is 2·|X(ω)| / N, or the level |X(0)| / N at 0 Hz.
      */
     [[nodiscard]] constexpr T amplitude() const { return amp_scale_ * magnitude(); }
 
     /**
-     * @brief Phase of the bin [rad]: φ for x[n] = A·cos(ωn + φ) on a coherent block,
-     * with n = 0 at the first sample of the block.
+     * @brief Phase of the sine at the measured frequency [rad], from −π to π.
+     *
+     * It is φ for x[n] = A·cos(ω·n + φ), with n = 0 at the first sample of the block.
      */
     [[nodiscard]] constexpr T phase() const { return damp::atan2(imag_, real_); }
 
-    /** @brief Real part of the DFT bin X(ω) = Σ x[n]·e^{−jωn} (valid after @ref complete). */
+    /** @brief Real part of the DFT bin X(ω) over the last complete block. */
     [[nodiscard]] constexpr T real() const { return real_; }
 
-    /** @brief Imaginary part of the DFT bin X(ω) (valid after @ref complete). */
+    /** @brief Imaginary part of the DFT bin X(ω) over the last complete block. */
     [[nodiscard]] constexpr T imag() const { return imag_; }
 
-    /** @brief Discard the in-progress block and start over. */
+    /** @brief Discards the block in progress and the last results. */
     constexpr void reset() {
         s_ = T{0};
         d_ = T{0};
@@ -167,6 +165,7 @@ public:
         imag_ = T{0};
     }
 
+    /** @brief Samples per block, N; 0 for an inert detector. */
     [[nodiscard]] constexpr size_t block_size() const { return n_; }
 
 private:
@@ -190,15 +189,24 @@ private:
 
 /**
  * @ingroup filters
- * @brief Harmonic analyzer — a Goertzel bank over a fundamental and K−1 harmonics.
+ * @brief Measures a signal's fundamental and its harmonics, with their total harmonic distortion, over blocks of samples.
  *
- * Measures the amplitude/phase of the fundamental f0 and its harmonics 2·f0 …
- * K·f0 in one pass, and reports total harmonic distortion and RMS. The headline
- * uses are grid voltage/current THD and motor torque-ripple order analysis. The
- * fundamental @ref rms is leakage-immune on a coherently-sampled block (unlike a
- * boxcar RMS, which sees the harmonics). It is a primitive with no design, as @ref Goertzel is.
+ * Call `push(x)` with each sample. It returns true when a block is complete, and `amplitude(h)`,
+ * `phase(h)`, `rms()` and `thd()` then read that block, until the next one completes. Harmonic 1 is the
+ * fundamental, and K is the highest one tracked.
  *
- * @tparam K Number of harmonics tracked, including the fundamental (K ≥ 1)
+ * Use it for the THD of a grid's voltage or current, or for the orders of a motor's torque ripple. It
+ * runs one `Goertzel` per harmonic and has no design either: choose a block that holds a whole number of
+ * cycles of the fundamental. `rms()` then reads the fundamental alone, where the RMS of the samples
+ * contains the harmonics. A harmonic at or above the Nyquist frequency reads 0.
+ *
+ * @code
+ * constexpr float kTs = 1e-3f;
+ * HarmonicAnalyzer<5> grid{50.0f, kTs, 200}; // 50 to 250 Hz over blocks of 200 ms
+ * // each tick: if (grid.push(v)) { thd = grid.thd(); v3 = grid.amplitude(3); }
+ * @endcode
+ *
+ * @tparam K Number of harmonics tracked, the fundamental included (≥ 1)
  * @tparam T Scalar type (float or double)
  */
 template<size_t K, typename T = float>
@@ -206,10 +214,17 @@ class HarmonicAnalyzer {
 public:
     static_assert(K >= 1, "HarmonicAnalyzer needs at least the fundamental (K >= 1)");
 
+    /** @brief An analyzer without a fundamental: every harmonic reads the 0 Hz level over blocks of one sample. */
     constexpr HarmonicAnalyzer() = default;
 
     /**
-     * @brief Configure for fundamental @p f0_hz [Hz] sampled every @p Ts [s] over @p block_size samples.
+     * @brief From the fundamental frequency, the sample period and the block size.
+     *
+     * An argument out of its range leaves the analyzer inert: push() never completes a block.
+     *
+     * @param f0_hz      Fundamental frequency [Hz], ≥ 0 and below the Nyquist frequency 1/(2·Ts)
+     * @param Ts         Sample period [s], finite and positive
+     * @param block_size Samples per block, N ≥ 1
      */
     constexpr HarmonicAnalyzer(T f0_hz, T Ts, size_t block_size) {
         for (size_t h = 0; h < K; ++h) {
@@ -217,10 +232,7 @@ public:
         }
     }
 
-    /**
-     * @brief Feed one sample to every harmonic bin.
-     * @return true when the block just completed (results valid until next push).
-     */
+    /** @brief Adds one sample to every harmonic, and returns true when it completes a block. */
     constexpr bool push(T x) {
         // Every live bin shares the block length, so the fundamental's flag is the
         // block flag (a harmonic at/above Nyquist is inert and never completes).
@@ -231,7 +243,7 @@ public:
         return done;
     }
 
-    /** @brief Peak amplitude of harmonic @p harmonic (1 = fundamental, … K). Zero if out of range. */
+    /** @brief Peak amplitude of a harmonic, in the signal's units: 1 is the fundamental, and 0 is returned above K. */
     [[nodiscard]] constexpr T amplitude(size_t harmonic) const {
         if (harmonic < 1 || harmonic > K) {
             return T{0};
@@ -239,7 +251,7 @@ public:
         return bins_[harmonic - 1].amplitude();
     }
 
-    /** @brief Phase of harmonic @p harmonic [rad] (1 = fundamental, … K). Zero if out of range. */
+    /** @brief Phase of a harmonic [rad], as Goertzel::phase(): 1 is the fundamental, and 0 is returned above K. */
     [[nodiscard]] constexpr T phase(size_t harmonic) const {
         if (harmonic < 1 || harmonic > K) {
             return T{0};
@@ -247,12 +259,12 @@ public:
         return bins_[harmonic - 1].phase();
     }
 
-    /** @brief RMS of the fundamental (A₁ / √2). */
+    /** @brief RMS of the fundamental, A₁/√2. */
     [[nodiscard]] constexpr T rms() const {
         return bins_[0].amplitude() / damp::numbers::sqrt2_v<T>;
     }
 
-    /** @brief RMS of the harmonics above the fundamental, √(Σ_{h≥2} (Aₕ/√2)²). */
+    /** @brief RMS of the harmonics above the fundamental together, √(A₂² + … + A_K²)/√2. */
     [[nodiscard]] constexpr T total_harmonic_rms() const {
         T sum_sq = T{0};
         for (size_t h = 1; h < K; ++h) {
@@ -262,7 +274,7 @@ public:
         return damp::sqrt(sum_sq) / damp::numbers::sqrt2_v<T>;
     }
 
-    /** @brief Total harmonic distortion, √(Σ_{h≥2} Aₕ²) / A₁ (0 if the fundamental is 0). */
+    /** @brief Total harmonic distortion, √(A₂² + … + A_K²)/A₁, as a ratio; 0 when the fundamental is 0. */
     [[nodiscard]] constexpr T thd() const {
         const T fundamental = bins_[0].amplitude();
         if (!(fundamental > T{0})) {
@@ -271,8 +283,10 @@ public:
         return (total_harmonic_rms() * damp::numbers::sqrt2_v<T>) / fundamental;
     }
 
+    /** @brief True from the sample that completes a block until the next push(). */
     [[nodiscard]] constexpr bool complete() const { return bins_[0].complete(); }
 
+    /** @brief Discards the block in progress and the last results. */
     constexpr void reset() {
         for (size_t h = 0; h < K; ++h) {
             bins_[h].reset();

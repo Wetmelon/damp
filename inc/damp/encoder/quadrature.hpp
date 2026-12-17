@@ -7,13 +7,10 @@
 
 /**
  * @file damp/encoder/quadrature.hpp
- * @brief Quadrature decoding and wrap-safe counter deltas.
+ * @brief Decodes the A and B channels of an incremental encoder into a position, and takes the
+ *        difference of two counter readings across a wrap.
  *
- * Software A/B quadrature decode — the incremental-encoder front end for
- * motion control. Speed from the counts is @ref damp::EncoderTracker. `constexpr`, allocation-free.
- * Counter wrap is handled deliberately (see wrapped_delta): position deltas
- * are computed in the unsigned domain and reinterpreted as signed so a rollover
- * never produces a spurious jump.
+ * Speed from the counts is @ref damp::EncoderTracker. `constexpr`, allocation-free.
  *
  * @see encoder/unwrap.hpp to unwrap a single-turn absolute reading,
  *      encoder/tracker.hpp for a smooth speed from the counts.
@@ -25,15 +22,17 @@
 namespace damp {
 
 /**
- * @brief Signed difference between two unsigned counter readings, wrap-safe.
+ * @brief Computes the signed difference between two readings of an unsigned counter, correct when the
+ *        counter wraps between them.
  *
- * Computes `curr − prev` in modular (unsigned) arithmetic and reinterprets the
- * result as signed, so a hardware counter rolling over its range yields the
- * correct small signed delta rather than a huge jump. Valid while the true
- * motion between reads is less than half the counter range.
+ * `curr − prev` is taken in modular (unsigned) arithmetic and read as signed, so a counter that rolls
+ * over gives the small signed difference and no jump. It is right while the true motion between the two
+ * readings is less than half the counter's range.
  *
- * @tparam U Unsigned counter type (e.g. `uint16_t`, `uint32_t`).
- * @return The signed change, in the matching signed type.
+ * @tparam U Unsigned counter type, such as `uint16_t` or `uint32_t`.
+ * @param prev Previous reading.
+ * @param curr Current reading.
+ * @return The change from the previous reading to the current one, in the signed type of the same width.
  */
 template<typename U>
 [[nodiscard]] constexpr damp::make_signed_t<U> wrapped_delta(U prev, U curr) {
@@ -41,45 +40,48 @@ template<typename U>
     return static_cast<damp::make_signed_t<U>>(static_cast<U>(curr - prev));
 }
 
-/** @brief Quadrature decode resolution (edges counted per A/B cycle). */
+/** @brief Selects how many edges of the A and B channels a decoder counts per cycle. */
 enum class QuadMode {
-    X1, ///< Count one edge per cycle.
-    X2, ///< Count A edges on both transitions.
-    X4, ///< Count every A and B transition (full resolution).
+    X1, ///< One count per cycle, on one edge of A.
+    X2, ///< Two counts per cycle, on both edges of A.
+    X4, ///< Four counts per cycle, on every edge of A and B (full resolution).
 };
 
 /**
- * @brief Software A/B quadrature decoder with optional index.
+ * @brief Decodes the A and B channels of an incremental encoder into a signed position, in software.
  *
- * Feed the raw A and B channel levels each sample; the decoder tracks the
- * 2-bit Gray-coded state and accumulates a signed position. B leading A
- * (AB: 00 → 01 → 11 → 10) counts up; A leading B counts down — swap the A/B
- * arguments to flip the sense. Invalid transitions (both bits changing at
- * once — a missed sample) are ignored rather than corrupting the count. The
- * position is a fixed-width signed integer and wraps modulo 2³² by design
- * (computed in unsigned arithmetic, so no signed overflow); use wrapped_delta
- * on it for rates.
+ * Call `update` with the levels of A and B at every sample, often enough that at most one of them changes
+ * between two samples. B leading A (AB: 00, 01, 11, 10) counts up, and A leading B counts down. Swap the
+ * two arguments to reverse the direction. A transition where both channels change is a missed sample, and
+ * is ignored.
  *
- * X1 counts forward steps on the rising A edge and reverse steps on the
- * falling A edge — the same physical edge in both directions — so dithering
- * across one edge cannot accumulate counts.
+ * The position is an `int32_t` and wraps modulo 2³², without signed overflow. Take its rate with
+ * `wrapped_delta`, or the position and speed of a shaft with EncoderTracker. The count is exact, so
+ * `update` returns the position and there is no `last_status()`.
  *
- * Not an estimator: the count is decoded exactly from the levels, with no noise, no estimate and
- * no reading refused, so update returns the position it holds, as a filter's tick returns its output,
- * and has no last_status().
+ * In mode X1 a forward step counts on the rising edge of A and a reverse step on its falling edge. These
+ * are the same physical edge, so a shaft that dithers across it accumulates no counts.
  *
  * @code
  * QuadratureDecoder dec{QuadMode::X4};
- * // each sample: dec.update(a_pin, b_pin);
+ * // each sample:
+ * dec.update(a_pin, b_pin);
  * int32_t pos = dec.position();
  * @endcode
  */
 class QuadratureDecoder {
 public:
+    /** @brief Constructs a decoder in mode X4, at position 0. */
     constexpr QuadratureDecoder() = default;
+    /** @brief Constructs a decoder in the given mode, at position 0. */
     constexpr explicit QuadratureDecoder(QuadMode mode) : mode_(mode) {}
 
-    /** @brief Process one sample of the A and B channels; returns the new position. */
+    /**
+     * @brief Takes one sample of the A and B channels and returns the new position.
+     *
+     * The first sample is compared with A and B both low. If one of them is high, that sample can count one
+     * step.
+     */
     constexpr int32_t update(bool a, bool b) {
         const uint8_t state = static_cast<uint8_t>((static_cast<uint8_t>(a) << 1) | static_cast<uint8_t>(b));
         // Transition index: (previous << 2) | current, into a 16-entry table of
@@ -111,15 +113,17 @@ public:
         return position_;
     }
 
-    /** @brief Latch the index/zero mark: reset position to 0 when @p z is true. */
+    /** @brief Sets the position to 0 when the index (zero) mark `z` is true. */
     constexpr void index(bool z) {
         if (z) {
             position_ = 0;
         }
     }
 
+    /** @brief Returns the position, in counts of the mode. */
     [[nodiscard]] constexpr int32_t position() const { return position_; }
 
+    /** @brief Sets the position to 0 and the remembered levels of A and B to low. */
     constexpr void reset() {
         position_ = 0;
         prev_ = 0;

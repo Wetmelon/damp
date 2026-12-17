@@ -7,7 +7,7 @@
 
 /**
  * @file chirp.hpp
- * @brief Chirp excitation — design payload and runtime generator
+ * @brief Chirp excitation: design::chirp and its generator Chirp
  */
 
 
@@ -20,34 +20,31 @@
 namespace damp {
 namespace design {
 
-/**
- * @brief Chirp sweep law.
- */
+/** @brief Selects how a chirp's frequency moves from its start to its end. */
 enum class ChirpMode : uint8_t {
-    Linear, ///< Frequency increases linearly in time.
-    Log,    ///< Frequency increases exponentially (constant ratio per unit time).
+    Linear, ///< The frequency changes linearly with time
+    Log,    ///< The frequency changes by a constant ratio per unit of time
 };
 
 /**
  * @struct ChirpConfig
- * @brief Configuration for a sine chirp excitation.
+ * @brief Sets a chirp's amplitude, the two frequencies it sweeps between, its duration and its sweep law.
  *
- * Defines `u(t) = amplitude * sin(phi(t))` with linear or logarithmic sweep.
+ * An end frequency below the start sweeps down. With `ChirpMode::Linear` the frequency changes by the
+ * same number of Hz each second. With `ChirpMode::Log` it changes by the same ratio each second, so
+ * every octave takes the same time, and both frequencies must be above 0.
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct ChirpConfig {
-    T         amplitude{T{1}};         ///< Signal amplitude (> 0)
-    T         f_start_hz{T{1}};        ///< Start frequency in Hz (>= 0; > 0 for log mode)
-    T         f_end_hz{T{10}};         ///< End frequency in Hz (>= 0; > 0 for log mode)
-    T         duration_s{T{1}};        ///< Sweep duration in seconds (> 0)
-    ChirpMode mode{ChirpMode::Linear}; ///< Sweep law (linear or logarithmic)
+    T         amplitude{T{1}};         ///< Peak of the sine [units of u], finite and > 0 (default 1)
+    T         f_start_hz{T{1}};        ///< Frequency at time 0 [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 1)
+    T         f_end_hz{T{10}};         ///< Frequency at duration_s [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 10)
+    T         duration_s{T{1}};        ///< Time the sweep takes [s], finite and > 0 (default 1)
+    ChirpMode mode{ChirpMode::Linear}; ///< Sweep law: ChirpMode::Linear (default) or ChirpMode::Log
 
-    /**
-     * @brief Validate chirp configuration.
-     * @return true if all parameters are finite and physically valid.
-     */
+    /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
@@ -78,28 +75,21 @@ struct ChirpConfig {
 
 /**
  * @struct ChirpResult
- * @brief Chirp design payload.
+ * @brief Design result for a chirp: its configuration, its period, and whether and why it failed. Chirp runs it.
  *
- * Carries a validated chirp configuration into the runtime generator. Use
- * `.as<float>()` for embedded deployment after host-side design in double.
- *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] ChirpResult {
-    ChirpConfig<T> config{};                                ///< Validated chirp configuration
-    bool           success{false};                          ///< status == DesignStatus::ok
-    T              Ts{0};                                   ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
-    DesignStatus   status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    ChirpConfig<T> config{};                                ///< The configuration, as given
+    bool           success{false};                          ///< True when status == DesignStatus::ok
+    T              Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus   status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /**
-     * @brief Convert design payload to another scalar type.
-     * @tparam U Target scalar type.
-     * @return ChirpResult\<U\> converted element-wise.
-     */
+    /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ChirpResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -107,12 +97,41 @@ struct [[nodiscard]] ChirpResult {
 };
 
 /**
- * @brief Build a chirp design payload from a configuration.
+ * @brief Designs a chirp from its amplitude, its two frequencies and its duration, at the sample period Ts.
  *
- * @param config Chirp configuration.
- * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
- * @return ChirpResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter), a valid Ts (else invalid_sample_time), and (for Ts > 0) both
- *         sweep ends below the Nyquist frequency 1/(2·Ts).
+ * Designs a chirp, a sine whose frequency sweeps from one value to another over a set time. Use it to
+ * excite a plant over a band of frequencies while you identify it, with a `FirstOrderPlantEstimator`
+ * for example. The sweep is linear or logarithmic in time. Deploy the result as
+ * `Chirp excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration_s = 10.0}, kTs);
+ * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
+ * // each tick, until excitation.done(): u = excitation.step();
+ * @endcode
+ *
+ * @param config Amplitude, start and end frequencies, duration and sweep law.
+ * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
+ * @return Design result (@ref ChirpResult) holding the configuration, Ts and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is negative or not finite.
+ * - `invalid_parameter`: `amplitude` or `duration_s` is not finite and positive, or a frequency is
+ *   negative or not finite, is 0 with `ChirpMode::Log`, or, when `Ts` is above 0, is not below the
+ *   Nyquist frequency 1/(2·Ts).
+ *
+ * @par Algorithm
+ * The signal is @f$u(t) = A \sin\varphi(t)@f$ for @f$0 \le t < T@f$ and 0 after that. With the start
+ * frequency @f$f_0@f$ and the end frequency @f$f_1@f$, the phase of the linear sweep is
+ * @f[
+ *   \varphi(t) = 2\pi\left(f_0 t + \frac{f_1 - f_0}{2T}\,t^2\right),
+ * @f]
+ * and that of the logarithmic sweep is
+ * @f[
+ *   \varphi(t) = \frac{2\pi f_0}{\beta}\left(e^{\beta t} - 1\right), \qquad
+ *   \beta = \frac{\ln(f_1/f_0)}{T}.
+ * @f]
  */
 template<typename T = double>
 [[nodiscard]] constexpr ChirpResult<T>
@@ -126,19 +145,25 @@ chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
 
 /**
  * @ingroup discrete_controllers
- * @brief Linear or logarithmic chirp runtime generator.
+ * @brief Generates a chirp, a sine whose frequency sweeps from one value to another over a set time.
  *
- * Generates a bounded-time sinusoid with either linear or logarithmic
- * instantaneous frequency sweep. Supports absolute-time evaluation (`step(t)`)
- * and internal-sample-clock evaluation (`step()`). The sweep's coefficients (its rate, f₁/f₀ and
- * the log sweep's β) are formed from the design when the generator is built: a sample divides by
- * nothing.
+ * Call `step()` once per tick: it returns the chirp's value until the sweep is over, then 0. `step(t)`
+ * evaluates the signal at a time you give and does not move the internal time. The sweep's
+ * coefficients are computed when the generator is built, so a sample divides by nothing.
  *
- * @tparam T Scalar type.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration_s = 10.0}, kTs);
+ * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
+ * // each tick, until excitation.done(): u = excitation.step();
+ * @endcode
+ *
+ * @tparam T Scalar type (float for embedded deployment)
  */
 template<typename T = float>
 class Chirp {
 public:
+    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Chirp() = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -147,10 +172,7 @@ public:
     constexpr Chirp(const design::ChirpResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : Chirp(result.template as<T>()) {}
 
-    /**
-     * @brief Construct from a chirp design payload.
-     * @param design Validated design payload.
-     */
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr Chirp(const design::ChirpResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : amplitude_(design.config.amplitude), duration_(design.config.duration_s), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -162,9 +184,9 @@ public:
     }
 
     /**
-     * @brief Evaluate chirp at absolute time.
-     * @param t Time in seconds.
-     * @return Excitation value at `t` (a negative t evaluates at 0), or 0 once `t >= duration_s`.
+     * @brief Returns the chirp's value at the time @p t, and does not move the internal time.
+     * @param t Time [s]; a negative one reads as 0
+     * @return The chirp's value, or 0 from duration_s on
      */
     [[nodiscard]] constexpr T step(T t) const {
         if (!valid_ || done(t)) {
@@ -176,10 +198,7 @@ public:
         return amplitude_ * damp::sin(phase);
     }
 
-    /**
-     * @brief Evaluate chirp at internal time and advance by `Ts`.
-     * @return Excitation value at current internal time.
-     */
+    /** @brief Returns the chirp's value at the internal time, and advances that time by Ts. */
     [[nodiscard]] constexpr T step() {
         const T out = step(time());
         if (Ts_ > T{0} && !done()) {
@@ -188,11 +207,7 @@ public:
         return out;
     }
 
-    /**
-     * @brief Query whether the chirp duration has elapsed.
-     * @param t Time in seconds.
-     * @return true if generator is invalid or `t >= duration_s`.
-     */
+    /** @brief True when the sweep is over at the time @p t [s], t ≥ duration_s, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
@@ -200,25 +215,17 @@ public:
         return t >= duration_;
     }
 
-    /**
-     * @brief Query whether internal time has reached completion.
-     * @return true if internal time has elapsed.
-     */
+    /** @brief True when the sweep is over at the internal time, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return done(time());
     }
 
-    /**
-     * @brief Reset internal time to zero.
-     */
+    /** @brief Restarts the chirp from time 0. */
     constexpr void reset() {
         k_ = 0;
     }
 
-    /**
-     * @brief Read current internal time.
-     * @return Internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts).
-     */
+    /** @brief The internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
     [[nodiscard]] constexpr T time() const {
         return static_cast<T>(k_) * Ts_;
     }

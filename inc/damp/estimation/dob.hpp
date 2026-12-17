@@ -211,8 +211,9 @@ template<typename T, typename... Opts>
  * @brief Designs a first-order disturbance observer updated every Ts, tuned in physical units by a
  *        bandwidth and a leak time.
  *
- * Each update moves the estimate d̂ by a share of the innovation ν = y − ŷ, which the caller forms. When
- * the caller's prediction ŷ carries d̂, d̂ follows d as a first-order lag at the bandwidth. This observer
+ * Designs a first-order disturbance observer (DOB), which estimates a disturbance from the error of your own
+ * model's prediction. Each update moves the estimate d̂ by a share of the innovation ν = y − ŷ, which the
+ * caller forms. When the caller's prediction ŷ carries d̂, d̂ follows d as a first-order lag at the bandwidth. This observer
  * takes no plant model, where `design::classical_dob` inverts a nominal plant. The result runs on DOB,
  * `DOB<float> dob{res.as<float>()}` or `Law<kRes, float>`: each tick `dob.update(y_model, y)`, then
  * `u = dob.compensate(u_nominal)`.
@@ -563,9 +564,9 @@ template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typen
  * @brief Designs the classical disturbance observer of a continuous nominal plant sampled at Ts, with a
  *        Q filter of NQ first-order sections.
  *
- * The classical Pₙ⁻¹·Q disturbance observer (Ohnishi's DOB) adds on to an existing controller. It
- * estimates the lumped disturbance at the plant's input from a nominal plant model and a low-pass Q
- * filter, and subtracts it from the command. `design::dob` is the observer that takes a bandwidth and no
+ * Designs a classical disturbance observer (Ohnishi's DOB, Pₙ⁻¹·Q), which adds to an existing controller an
+ * estimate of the disturbance at the plant's input. It forms that estimate from a nominal plant model and a
+ * low-pass Q filter, and subtracts it from the command. `design::dob` is the observer that takes a bandwidth and no
  * plant model, and `design::eso` the extended-state observer (ADRC is that observer plus a PD law). The
  * result runs on ClassicalDOB, `ClassicalDOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick
  * `u = dob.step(y, u_command)`.
@@ -740,34 +741,62 @@ struct ClassicalDOBGainSet {
 
 } // namespace detail
 
-/** @brief What a DOB holds between ticks: the estimate, the last innovation, and whether it has run. */
+/** @brief Holds a DOB's memory between ticks: the estimate, the last innovation, and whether it has run. */
 template<typename T = float>
 struct DOBState {
 
-    T    disturbance_hat{};  ///< d̂
-    T    innovation{};       ///< The last innovation, after the deadband
-    bool initialized{false}; ///< An update has run since construction or reset
+    T    disturbance_hat{};  ///< Estimate of the disturbance, d̂
+    T    innovation{};       ///< Last innovation, after the deadband
+    bool initialized{false}; ///< True when an update was taken since construction or reset
 };
 
 /**
- * @brief Lightweight SISO disturbance observer runtime, from design::dob
+ * @brief Runs a first-order disturbance observer, which estimates a disturbance from the error of your
+ *        model's prediction and subtracts it from the command.
  *
- * Each update(ŷ, y) takes the innovation ν = y − ŷ (0 inside the deadband) and runs
- * d̂ ← (1 − leak)·d̂ + innovation_weight·ν, then clamps d̂ into limits().disturbance; compensate(u) is u − d̂.
+ * Each tick, predict the output with your own model, call `update` with the prediction and the reading, and
+ * pass the command through `compensate`:
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+ * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
+ * // each tick:
+ * dob.update(y_model, y);
+ * u = dob.compensate(u_nominal);
+ * @endcode
+ *
+ * The estimate, `state().disturbance_hat`, settles at the disturbance only when your prediction includes it.
+ * It is in the units of the innovation, and `compensate` subtracts it as it is: give the prediction and the
+ * reading in the command's units.
  *
  * | Member | What it is |
  * | --- | --- |
- * | update(ŷ, y) | one sample: refused, d̂ unchanged, on a failed design or an innovation that is not finite (last_status() says so) |
- * | compensate(u) | u − d̂ |
- * | gains(), set_gains(g) | the bandwidth and leak time in force (design::DOBSpec): the per-sample innovation weight and leak recomputed at the design's Ts |
- * | limits(), set_limits(lim) | the box d̂ is clamped into (design::DOBLimits) |
+ * | update(y_predicted, y_measured) | one sample: moves the estimate by a share of the innovation |
+ * | compensate(u_nominal) | the command less the estimate |
+ * | state() | the estimate, the last innovation, and whether an update was taken |
+ * | gains(), set_gains(g) | the bandwidth and the leak time in force (design::DOBSpec), changed at run time |
+ * | limits(), set_limits(lim) | the box that the estimate is clamped into (design::DOBLimits), changed at run time |
+ * | innovation_weight(), leak(), deadband() | the share of the innovation an update takes, the share of the estimate it forgets, and the innovation below which it takes 0 |
+ * | sample_time(), valid(), last_status(), reset() | the design's period; whether the design succeeded; whether the last update was taken; back to an estimate of 0 |
  *
- * A failed design does not compile when constant-evaluated, the error naming its status; at run
- * time valid() is false, every update is refused (last_status()) and compensate() passes the command through.
+ * An update whose innovation is not finite is refused: the estimate stays as it was, and `last_status()`
+ * says so.
  *
- * @tparam T     Scalar type (float or double)
- * @tparam Gains Where the gains and limits live: void, the default, for members, or the constants of
- *               a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * A failed design does not compile when constant-evaluated, and the error names its status. At run time
+ * `valid()` is false, every update is refused, and `compensate` returns the command as it is.
+ *
+ * @par Algorithm
+ * With the innovation @f$\nu = y - \hat y@f$, taken as 0 inside the deadband, each update computes
+ * @f[
+ *   \hat d \leftarrow (1 - \text{leak})\,\hat d + w\,\nu, \qquad
+ *   w = 1 - e^{-\omega_b T_s}, \qquad \text{leak} = 1 - e^{-T_s/\tau},
+ * @f]
+ * then clamps @f$\hat d@f$ into its box. w is `innovation_weight()`.
+ *
+ * @tparam T     Scalar type (default: float).
+ * @tparam Gains Where the gains and the limits are stored: `void` (the default) for members that `set_gains`
+ *               and `set_limits` change. `Law<kRes, T>` names the type that holds them as constants.
  */
 template<typename T = float, typename Gains = void>
 class DOB {
@@ -777,16 +806,16 @@ class DOB {
 public:
     using scalar_type = T; ///< The scalar
 
-    /** @brief An observer with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one. */
     constexpr DOB() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the observer from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr DOB(const design::DOBResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : DOB(result.template as<T>()) {}
 
-    /** @brief From its design. */
+    /** @brief Constructs the observer from its design, at an estimate of 0. */
     constexpr DOB(const design::DOBResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status, detail::dob_rates(design.gains, design.Ts).has_value())) {
         if constexpr (kHeld) {
@@ -800,10 +829,13 @@ public:
     }
 
     /**
-     * @brief Update the disturbance estimate from the predicted and measured outputs
+     * @brief Moves the estimate by a share of the innovation, then clamps it into its box.
      *
-     * Refused (last_status()), the estimate unchanged, when the design failed or the innovation is
-     * not finite.
+     * It is refused, with the estimate unchanged, when the design failed or the innovation is not finite.
+     * `last_status()` says so.
+     *
+     * @param y_predicted Your model's prediction of the output, with the estimate in it.
+     * @param y_measured  The reading.
      */
     constexpr void update(T y_predicted, T y_measured) {
         T innovation = y_measured - y_predicted;
@@ -820,23 +852,26 @@ public:
         record(true);
     }
 
-    /** @brief Disturbance-compensated command, u = u_nominal − d̂. */
+    /** @brief Returns the command less the estimate of the disturbance. */
     [[nodiscard]] constexpr T compensate(const T& u_nominal) const { return u_nominal - state_.disturbance_hat; }
 
-    /** @brief Clear the estimate and the last innovation. */
+    /** @brief Sets the estimate and the innovation to 0, and forgets the last status. */
     constexpr void reset() {
         state_ = DOBState<T>{};
         last_status_ = UpdateStatus::ok;
     }
 
-    /** @brief The bandwidth ω_b and leak time τ in force. */
+    /** @brief Returns the bandwidth and the leak time in force. */
     [[nodiscard]] constexpr design::DOBSpec<T> gains() const { return k_->gains; }
 
     /**
-     * @brief Retune the bandwidth and the leak time: the per-sample innovation weight and leak recomputed at the
-     *        design's Ts, d̂ kept
-     * @return false, nothing changed, on an observer that is not valid() or for a tuning design::dob
-     *         would refuse
+     * @brief Changes the bandwidth and the leak time, with the estimate kept.
+     *
+     * The share of the innovation and the leak per update are computed again at the design's Ts.
+     *
+     * @param g The new tuning, a DOBSpec.
+     * @return True when it is in force. False, with nothing changed, on an observer that is not valid() or for a
+     *         tuning that `design::dob` would refuse.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::DOBSpec<T>& g)
@@ -853,10 +888,14 @@ public:
     }
 
     /**
-     * @brief Install another design, in any scalar: the bandwidth, the leak time and the deadband
+     * @brief Installs another design, in any scalar, with the estimate and its box kept.
      *
-     * d̂ and the box on it stay. It starts a runtime that is not valid(), as one built from the design.
-     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
+     * It takes the bandwidth, the leak time and the deadband. On an observer that is not valid() it starts the
+     * observer, as the constructor does.
+     *
+     * @param result The design, at the same Ts.
+     * @return True when it is in force. False, with nothing changed, for a failed design, one for another
+     *         `sample_time()`, or one that this scalar cannot hold.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -870,13 +909,16 @@ public:
         return true;
     }
 
-    /** @brief The box d̂ is clamped into. */
+    /** @brief Returns the box that the estimate is clamped into. */
     [[nodiscard]] constexpr design::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
 
     /**
-     * @brief Move the box d̂ is clamped into; d̂ is clamped into it at once
-     * @return false, nothing changed, for a box that is not one (an end NaN or ±Inf, or a lower end
-     *         above its upper one), or, on a `constexpr` design's ::Tunable, one its design left out
+     * @brief Changes the box that the estimate is clamped into, and clamps the estimate into it at once.
+     *
+     * @param lim The new box, a DOBLimits.
+     * @return True when it is in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
+     *         end above its upper one, and, on a `constexpr` design's `::Tunable`, for a limit that its design
+     *         left out.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::DOBLimits<T>& lim)
@@ -889,19 +931,19 @@ public:
         return true;
     }
 
-    /** @brief 1 − e^{−ω_b·Ts}, the share of the innovation an update takes: the per-sample weight gains() sets, not a gain of its own. */
+    /** @brief Returns the share of the innovation that an update takes, which the bandwidth sets. */
     [[nodiscard]] constexpr T innovation_weight() const { return k_->weight; }
-    /** @brief 1 − e^{−Ts/τ}, the share of d̂ an update forgets (0: an integrator). */
+    /** @brief Returns the share of the estimate that an update forgets, which the leak time sets (0: no leak). */
     [[nodiscard]] constexpr T leak() const { return k_->leak; }
-    /** @brief An innovation smaller than this is taken as 0. */
+    /** @brief Returns the deadband: an innovation smaller than it is taken as 0. */
     [[nodiscard]] constexpr T deadband() const { return k_->deadband; }
-    /** @brief [s] The period between updates the design was made for. */
+    /** @brief Returns the period between updates that the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
-    /** @brief The estimate, the last innovation, and whether it has run. */
+    /** @brief Returns the estimate, the last innovation, and whether an update was taken, as a DOBState. */
     [[nodiscard]] constexpr const auto& state() const { return state_; }
-    /** @brief False when it was built from a failed design (or default-constructed). */
+    /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief What the last update did: taken, or refused (d̂ unchanged). */
+    /** @brief Returns whether the last update was taken (`ok`) or refused, with the estimate unchanged (`refused`). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
@@ -920,32 +962,50 @@ DOB(const design::DOBResult<T>&) -> DOB<T>;
 
 /**
  * @ingroup estimators
- * @brief Classical Pn^-1·Q disturbance observer runtime (bolt-on compensator), from design::classical_dob
+ * @brief Runs a classical disturbance observer, which estimates the disturbance at the plant's input and
+ *        subtracts it from your controller's command.
  *
- * Drop it around an existing controller: feed it the measurement and your
- * controller's command each tick, and it returns the disturbance-compensated
- * command to apply. The Q·u path uses the command returned on the previous
- * tick, which is the one-sample plant delay classical_dob removes from Pn.
+ * Put it between an existing controller and the plant. Each tick, `step` takes the reading and the
+ * controller's command, and returns the command to apply:
  *
- * It runs d̂ = Q·(Pn⁻¹·y − u_prev): Pn⁻¹ as a Direct-Form-II filter of the plant's polynomials, then
- * Q as its NQ first-order sections, each s ← s + (1 − p)·(x − s) with the design's step 1 − p. That
- * is the design's Fy(y) − Fu(u) to rounding, and keeps float's accuracy where the expanded
- * (1 − p·z⁻¹)^NQ would not: a slow Q (ω_q·T_s ≪ 1) of two or more sections.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kDob = design::classical_dob<2>(plant, kTs, design::ClassicalDOBSpec{.q_bandwidth = 200.0});
+ * static constinit ClassicalDOB dob{kDob.as<float>()}; // a failed design does not compile
+ * // each tick:
+ * u = dob.step(y, u_command);
+ * @endcode
  *
- * A failed design does not compile when constant-evaluated, the error naming its status; at run
- * time valid() is false and step() passes the command through. d̂ is clamped into
- * limits().disturbance (the design's DisturbanceLimits), which set_limits() moves.
+ * The observer takes the command it returned as the plant's input on the next tick. If a later stage clamps
+ * that command, report the input applied with `back_calculate(u_sat)`, so that the estimate does not absorb
+ * what the clamp cut off. The estimate, `disturbance()`, is clamped into the design's DisturbanceLimits, which
+ * `set_limits` changes.
  *
- * last_status() says what the last step did with its measurement: taken, or refused. A
- * measurement that is not finite (a NaN or ±Inf), or any on an observer that is not valid(), is
- * refused: both filters and d̂ stay as they were, and the step returns the command less the d̂ it
- * holds. A command that is not finite is returned as it is but never held for the Q·u path, so a
- * NaN cannot reach the filters' state.
+ * A reading that is not finite is refused: the filters and the estimate stay as they were, the step returns
+ * the command less that estimate, and `last_status()` says so. A command that is not finite is returned as it
+ * is, and is not kept for the next tick.
  *
- * @tparam NBn,NAn,NQn,NQd Plant/Q sizes (must match the design result)
- * @tparam T     Scalar type (float or double)
- * @tparam Gains Where the filters' coefficients and the limits live: void, the default, for members,
- *               or the constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * A failed design does not compile when constant-evaluated, and the error names its status. At run time
+ * `valid()` is false and `step` returns the command as it is.
+ *
+ * @par Algorithm
+ * Each step computes
+ * @f[
+ *   \hat d = Q\,\bigl(P_n^{-1} y - u_{k-1}\bigr), \qquad u = u_{\text{command}} - \hat d ,
+ * @f]
+ * with @f$P_n@f$ the sampled nominal plant without its one-sample delay, which the previous input
+ * @f$u_{k-1}@f$ supplies. @f$P_n^{-1}@f$ runs in direct form II on the plant's polynomials. Q runs as its
+ * first-order sections, each @f$s \leftarrow s + (1 - p)(x - s)@f$, which keeps its accuracy in float for a
+ * slow Q of two or more sections.
+ *
+ * @tparam NBn   Coefficients of the nominal plant's numerator.
+ * @tparam NAn   Coefficients of the nominal plant's denominator.
+ * @tparam NQn   Coefficients of Q's numerator, 1.
+ * @tparam NQd   Coefficients of Q's denominator: one more than its sections.
+ * @tparam T     Scalar type (default: float).
+ * @tparam Gains Where the filters and the limits are stored: `void` (the default) for members that
+ *               `set_gains` and `set_limits` change. `Law<kRes, T>` names the type that holds them as
+ *               constants.
  */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = float, typename Gains = void>
 class ClassicalDOB {
@@ -955,21 +1015,21 @@ class ClassicalDOB {
 public:
     using result_type = design::ClassicalDOBResult<NBn, NAn, NQn, NQd, T>; ///< The design it runs
 
-    /** @brief An observer with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one. */
     constexpr ClassicalDOB() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the observer from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr ClassicalDOB(const design::ClassicalDOBResult<NBn, NAn, NQn, NQd, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : ClassicalDOB(design.template as<T>()) {}
 
     /**
-     * @brief From its design: Pₙ⁻¹ divided through by the plant's leading coefficient here, once, so
-     *        a tick divides by nothing
+     * @brief Constructs the observer from its design, at an estimate of 0.
      *
-     * A design whose Pₙ⁻¹ cannot be held so in T (a leading coefficient that underflows, a
-     * coefficient that overflows) does not compile when constant-evaluated; at run time valid() is false.
+     * A failed design, or one whose plant inverse cannot be held in this scalar (a leading coefficient that
+     * underflows, or a coefficient that overflows), does not compile when constant-evaluated. At run time
+     * `valid()` is false.
      */
     constexpr ClassicalDOB(const result_type& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status)) {
@@ -984,17 +1044,19 @@ public:
         }
     }
 
-    /** @brief The Q filter's corner ω_q in force. */
+    /** @brief Returns the corner of the Q filter in force. */
     [[nodiscard]] constexpr design::ClassicalDOBSpec<T> gains() const { return k_->gains; }
 
-    /** @brief [s] The period the design was made for. */
+    /** @brief Returns the period the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /**
-     * @brief Retune the Q filter's corner: the step of its sections recomputed at the design's Ts, the
-     *        nominal plant, the filters' states and the box on d̂ kept
-     * @return false, nothing changed, on an observer that is not valid() or for a spec
-     *         design::classical_dob would refuse
+     * @brief Changes the corner of the Q filter, with the nominal plant, the filters' states and the box on the
+     *        estimate kept.
+     *
+     * @param spec The new corner, a ClassicalDOBSpec.
+     * @return True when it is in force. False, with nothing changed, on an observer that is not valid() or for a
+     *         corner that `design::classical_dob` would refuse.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::ClassicalDOBSpec<T>& spec)
@@ -1010,13 +1072,15 @@ public:
     }
 
     /**
-     * @brief Install a redesign of the same sizes, @p result in any scalar: another Q bandwidth or
-     *        nominal plant
+     * @brief Installs another design of the same sizes, in any scalar: another Q filter or nominal plant.
      *
-     * The box on d̂ and the filters' states stay, so a large change of the plant moves d̂ for as long as
-     * Q takes to settle. It starts an observer that is not valid(), as one built from the design.
-     * @return false, nothing changed, for a failed design, one for another sample_time(), or one whose
-     *         Pₙ⁻¹ cannot be held in T
+     * The box on the estimate and the filters' states stay, so a large change of the plant moves the estimate
+     * for as long as Q takes to settle. On an observer that is not valid() it starts the observer, as the
+     * constructor does.
+     *
+     * @param result The design, at the same Ts.
+     * @return True when it is in force. False, with nothing changed, for a failed design, one for another
+     *         `sample_time()`, or one whose plant inverse cannot be held in this scalar.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -1037,16 +1101,14 @@ public:
     }
 
     /**
-     * @brief One tick: estimate d̂ from measurement @p y and return the command to apply,
-     * u = u_command − d̂.
+     * @brief Runs one tick: estimates the disturbance from the reading, and returns the command to apply.
      *
-     * The Q·u path takes the command returned on the previous tick, so apply the returned
-     * value. d̂ is read back with @ref disturbance. A measurement that is not finite is refused
-     * (last_status()): the filters and d̂ stay, and the command is u_command less the d̂ held.
+     * Apply the value it returns, as the next tick takes it for the plant's input. If a later stage changes it,
+     * call `back_calculate`.
      *
-     * @param y         Measurement this tick
-     * @param u_command Controller command this tick
-     * @return u_command − d̂ (u_command unchanged when the design failed)
+     * @param y         The reading.
+     * @param u_command Your controller's command.
+     * @return The command less the estimate of the disturbance, or the command as it is when the design failed.
      */
     [[nodiscard]] constexpr T step(T y, T u_command) {
         if (!valid_) {
@@ -1070,12 +1132,12 @@ public:
     }
 
     /**
-     * @brief Record the input the plant received, @p u_sat, when a stage after the observer
-     *        clamped the command step() returned
+     * @brief Records the input the plant received, when a stage after the observer clamped the command.
      *
-     * The Q·u path takes @p u_sat on the next tick, so the estimate d̂ does not absorb what the
-     * clamp cut off. Same signature as the laws' back_calculate: a feedforward added before the
-     * clamp is already part of @p u_sat, so @p u_ff does not enter.
+     * The next tick takes it for the plant's input, so the estimate does not absorb what the clamp cut off.
+     *
+     * @param u_sat The input applied, with any feedforward added before the clamp in it.
+     * @param u_ff  Not used: it is here so that the signature is that of the laws.
      */
     constexpr void back_calculate(T u_sat, [[maybe_unused]] T u_ff = T{0}) {
         if (valid_) {
@@ -1083,17 +1145,21 @@ public:
         }
     }
 
-    /** @brief The disturbance estimate d̂ of the last step, clamped into limits().disturbance. */
+    /** @brief Returns the estimate of the disturbance, clamped into its box. */
     [[nodiscard]] constexpr T disturbance() const { return d_hat_; }
 
-    /** @brief The box d̂ is clamped into. */
+    /** @brief Returns the box that the estimate is clamped into. */
     [[nodiscard]] constexpr design::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
 
     /**
-     * @brief Move the box d̂ is clamped into; d̂ is clamped into it at once (the filters' states are
-     *        not: the box bounds the compensation, not what the filters have seen)
-     * @return false, nothing changed, for a box that is not one, or, on a `constexpr` design's
-     *         ::Tunable, one its design left out
+     * @brief Changes the box that the estimate is clamped into, and clamps the estimate into it at once.
+     *
+     * The filters' states are not clamped: the box bounds the compensation, not what the filters have seen.
+     *
+     * @param lim The new box, a DOBLimits.
+     * @return True when it is in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
+     *         end above its upper one, and, on a `constexpr` design's `::Tunable`, for a limit that its design
+     *         left out.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::DOBLimits<T>& lim)
@@ -1105,12 +1171,12 @@ public:
         d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
         return true;
     }
-    /** @brief False when it was built from a failed design (or default-constructed). */
+    /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief What the last step did with its measurement: taken, or refused (an observer that is not valid(), a measurement that is not finite). */
+    /** @brief Returns whether the last step took its reading (`ok`) or refused it (`refused`). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Clear both filters, the estimate, the held command and the last status. */
+    /** @brief Clears the filters, the estimate, the last input and the last status. */
     constexpr void reset() {
         inverse_.reset();
         q_ = damp::array<T, NQ>{};

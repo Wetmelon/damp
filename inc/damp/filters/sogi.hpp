@@ -7,7 +7,8 @@
 
 /**
  * @file sogi.hpp
- * @brief Second-order generalized integrator (SOGI) filters
+ * @brief Quadrature generators on a second-order generalized integrator (SOGI, MSTOGI), and the
+ *        frequency-locked loop on one (design::sogi_fll → SOGIFLL)
  */
 
 #include "damp/backend.hpp"
@@ -59,11 +60,14 @@ template<size_t NX, typename T>
 /**
  * @struct SOGISpec
  * @brief Sets a generalized integrator's center frequency and damping gain.
+ *
+ * Pass it to `design::sogi` and `design::mstogi`, and to every tick of `SOGI` and `MSTOGI`. A lower
+ * gain filters harder and settles later.
  */
 template<typename T = double>
 struct SOGISpec {
-    T                        frequency{};                     ///< [Hz] The center frequency f₀, > 0
-    damp::type_identity_t<T> gain{damp::numbers::sqrt2_v<T>}; ///< The damping gain α, > 0, typically 1 to 2; left out, √2
+    T                        frequency{};                     ///< Center frequency f₀ [Hz], finite and > 0
+    damp::type_identity_t<T> gain{damp::numbers::sqrt2_v<T>}; ///< Damping gain α, finite and > 0, typically 1 to 2 (default √2)
 };
 
 /** @brief SOGISpec{…}: the scalar is its first field's, double for an integer. */
@@ -76,18 +80,30 @@ template<typename T = double>
 SOGISpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SOGISpec<detail::literal_scalar_t<T>>;
 
 /**
- * @brief Second-Order Generalized Integrator (SOGI) design
+ * @brief Designs the generator as a continuous-time state-space model.
  *
- * SOGI provides bandpass filtering for grid synchronization.
- * Produces quadrature signals (90° phase shift).
+ * Designs a second-order generalized integrator (SOGI) as a state-space model, which band-passes a
+ * signal about one frequency and gives the same signal 90° behind. Its input is the signal `v`, and its
+ * two outputs are the band-passed signal `v′` and its quadrature `qv′`. Both have unity gain at the
+ * center frequency. Grid synchronization reads a single-phase signal's phase from the pair. The model
+ * is for simulation and analysis. On a target, run a `SOGI`, which takes its frequency on every tick,
+ * or design a `design::sogi_fll`, which tracks it.
  *
- * Transfer functions, ω₀ = 2π f0:
- * H_bp(s) = (alpha*ω₀*s) / (s² + alpha*ω₀*s + ω₀²)    [bandpass]
- * H_q(s) = (alpha*ω₀²) / (s² + alpha*ω₀*s + ω₀²)     [quadrature]
- * H_notch(s) = (s² + ω₀²) / (s² + alpha*ω₀*s + ω₀²) [notch]
+ * @param spec Center frequency f₀ [Hz] and damping gain α.
+ * @return Design result (@ref StateSpaceResult) holding the model, with the outputs [v′, qv′], and the status.
  *
- * @param spec The center frequency and the damping gain
- * @return StateSpaceResult with the SOGI system; refused (invalid_parameter) if f0 or alpha is not positive
+ * @par Errors
+ * - `invalid_parameter`: `frequency` or `gain` is not finite and positive.
+ *
+ * @par Algorithm
+ * With @f$\omega_0 = 2\pi f_0@f$, the transfer functions from @f$v@f$ are
+ * @f[
+ *   \frac{v'}{v} = \frac{\alpha\omega_0 s}{s^2 + \alpha\omega_0 s + \omega_0^2}, \qquad
+ *   \frac{qv'}{v} = \frac{\alpha\omega_0^2}{s^2 + \alpha\omega_0 s + \omega_0^2}.
+ * @f]
+ * The error @f$v - v'@f$ is a notch at @f$\omega_0@f$,
+ * @f$(s^2 + \omega_0^2) / (s^2 + \alpha\omega_0 s + \omega_0^2)@f$. The quadrature passes a DC offset of
+ * the input with the gain @f$\alpha@f$. `design::mstogi` removes it.
  */
 template<typename T = double>
 [[nodiscard]] constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec) {
@@ -118,16 +134,24 @@ template<typename T = double>
 }
 
 /**
- * @brief Second-Order Generalized Integrator (SOGI) design (discrete-time)
+ * @brief Designs the generator as a discrete-time state-space model at the sample period Ts.
  *
- * Exact ZOH discretization of the continuous SOGI for simulation/analysis at a
- * fixed sample rate. (The runtime @ref SOGI class rebuilds its own resonator each
- * tick from the live frequency and does not use this.)
+ * The model is the exact ZOH discretization of the continuous one. `SOGI` does not run it: it forms its
+ * own resonator from the frequency each tick gives it.
  *
- * @param spec The center frequency and the damping gain
- * @param Ts Sample time [s]
- * @return StateSpaceResult with the discrete SOGI system; refused with invalid_sample_time if
- *         Ts ≤ 0, invalid_parameter for f0 / alpha, singular if the discretization fails
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kSogi = design::sogi({.frequency = 50.0}, kTs); // the gain left out: √2
+ * // each sample of a simulation: y = kSogi.sys.C * x; x = (kSogi.sys.A * x) + (kSogi.sys.B * v);
+ * @endcode
+ *
+ * @param spec Center frequency f₀ [Hz] and damping gain α.
+ * @param Ts Sample period [s], finite and positive.
+ * @return Design result (@ref StateSpaceResult) holding the model, with the outputs [v′, qv′], and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `singular`: the discretization failed.
  */
 template<typename T = float>
 [[nodiscard]] constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec, T Ts) {
@@ -135,43 +159,39 @@ template<typename T = float>
 }
 
 /**
- * @brief Mixed Second/Third-Order Generalized Integrator (MSTOGI)
+ * @brief Designs the generator as a continuous-time state-space model.
  *
- * A standard SOGI-QSG augmented with a Third-Order Generalized Integrator
- * (TOGI) that estimates and removes the DC / offset component the plain
- * SOGI-QSG quadrature output would otherwise pass. The plain `qv′` channel of a
- * SOGI-QSG is a low-pass that has unity gain at DC; a biased or offset grid
- * signal therefore corrupts the quadrature estimate. The MSTOGI subtracts a
- * co-tuned TOGI estimate so the quadrature channel rejects DC.
+ * Designs a mixed second- and third-order generalized integrator (MSTOGI) as a state-space model, which
+ * band-passes a signal about one frequency and gives the same signal 90° behind, free of the input's DC
+ * offset. The quadrature of a `design::sogi` passes an offset with the gain α, which corrupts a phase
+ * read from the pair. This one tracks the offset with a third integrator and subtracts it. Its input is
+ * the signal `v`, and its two outputs are the band-passed signal `v′` and the quadrature. Both have unity
+ * gain at the center frequency. The model is for simulation and analysis. On a target, run an `MSTOGI`,
+ * which takes its frequency on every tick.
  *
- * States `[v′, v″, v‴]` = [in-phase, quadrature, TOGI-tracker]. With ω₀ = 2π f0 and the
- * post-gain bus `w = alpha·ω₀·(v − v′)`:
+ * @param spec Center frequency f₀ [Hz] and damping gain α.
+ * @return Design result (@ref StateSpaceResult) holding the model, with the outputs [v′, quadrature], and the status.
  *
- *     v̇′  = alpha·ω₀·(v − v′) − ω₀·v″   (SOGI in-phase integrator)
- *     v̇″  = ω₀·v′                   (SOGI quadrature integrator)
- *     v̇‴  = alpha·ω₀·(v − v′) − ω₀·v‴   (TOGI first-order, self-damped)
+ * @par Errors
+ * - `invalid_parameter`: `frequency` or `gain` is not finite and positive.
  *
- * Outputs: `v_o = v′` (band-pass, unity at ω₀) and `q·v_o = v″ − v‴`
- * (DC-rejecting quadrature). The transfer functions are
+ * @par Algorithm
+ * The states are the in-phase signal @f$v'@f$, the quadrature @f$v''@f$ and the offset's tracker
+ * @f$o@f$. With @f$\omega_0 = 2\pi f_0@f$,
+ * @f[
+ *   \dot v' = \alpha\omega_0 (v - v') - \omega_0 v'', \qquad
+ *   \dot v'' = \omega_0 v', \qquad
+ *   \dot o = \alpha\omega_0 (v - v') - \omega_0 o.
+ * @f]
+ * The outputs are @f$v'@f$ and @f$qv' = v'' - o@f$:
+ * @f[
+ *   \frac{v'}{v} = \frac{\alpha\omega_0 s}{s^2 + \alpha\omega_0 s + \omega_0^2}, \qquad
+ *   \frac{qv'}{v} = \frac{\alpha\omega_0 s\,(\omega_0 - s)}{(s + \omega_0)(s^2 + \alpha\omega_0 s + \omega_0^2)}.
+ * @f]
+ * The zero at @f$s = 0@f$ rejects the offset. At @f$\omega_0@f$ the two outputs are 1 and 1 at −90°.
  *
- *     v_o / v   = alpha·ω₀·s / (s² + alpha·ω₀·s + ω₀²)
- *     q·v_o / v = alpha·ω₀·s·(ω₀ − s) / [ (s + ω₀)·(s² + alpha·ω₀·s + ω₀²) ]
- *
- * The q·v_o numerator has a zero at s = 0 (DC rejection) and the pair evaluates
- * to (1∠0°, 1∠−90°) at s = jω₀ — a clean unity-magnitude quadrature pair.
- *
- * @note The discrete `mstogi({.frequency = f0, .gain = alpha}, Ts)` overload is the exact ZOH
- *       discretization for simulation/analysis. The runtime @ref MSTOGI class uses
- *       a separate, lighter realization (open-loop resonator + forward-Euler
- *       washout) and does not share this state-space.
- *
- * @see Rodríguez et al., "Discrete-time implementation of second order
- *      generalized integrators for grid converters," IECON 2008,
- *      https://doi.org/10.1109/IECON.2008.4757983
- *
- * @param spec The center frequency and the damping gain
- * @return StateSpaceResult with the MSTOGI system (outputs: v_o, q·v_o); refused
- *         (invalid_parameter) if f0 or alpha is not positive
+ * @see "Discrete-time implementation of second order generalized integrators for grid converters"
+ *      (Rodríguez et al., 2008), IECON, https://doi.org/10.1109/IECON.2008.4757983
  */
 template<typename T = double>
 [[nodiscard]] constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec) {
@@ -206,15 +226,25 @@ template<typename T = double>
 }
 
 /**
- * @brief Mixed Second/Third-Order Generalized Integrator (MSTOGI) design (discrete-time)
+ * @brief Designs the generator as a discrete-time state-space model at the sample period Ts.
  *
- * Exact ZOH discretization of the continuous MSTOGI for simulation/analysis at a
- * fixed sample rate (no Tustin frequency warping).
+ * The model is the exact ZOH discretization of the continuous one, so its center frequency is not
+ * warped. `MSTOGI` does not run it: it uses a lighter realization, the undamped resonator with a
+ * forward-Euler step for the offset's tracker.
  *
- * @param spec The center frequency and the damping gain
- * @param Ts Sample time [s]
- * @return StateSpaceResult with the discrete MSTOGI system; refused with invalid_sample_time if
- *         Ts ≤ 0, invalid_parameter for f0 / alpha, singular if the discretization fails
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kMstogi = design::mstogi({.frequency = 50.0}, kTs); // the gain left out: √2
+ * // each sample of a simulation: y = kMstogi.sys.C * x; x = (kMstogi.sys.A * x) + (kMstogi.sys.B * v);
+ * @endcode
+ *
+ * @param spec Center frequency f₀ [Hz] and damping gain α.
+ * @param Ts Sample period [s], finite and positive.
+ * @return Design result (@ref StateSpaceResult) holding the model, with the outputs [v′, quadrature], and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `singular`: the discretization failed.
  */
 template<typename T = float>
 [[nodiscard]] constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec, T Ts) {
@@ -300,13 +330,13 @@ template<typename T, bool Washout>
 class LiveQuadratureGenerator {
 public:
     /**
-     * @brief One tick: {v′ (band-pass), qv′ (quadrature, 90° behind)}, the resonator advanced at @p at over @p Ts
+     * @brief Advances the generator one sample and returns the pair {v′, qv′}, the band-passed signal and its quadrature 90° behind.
      *
-     * Refused (last_status()), the state held, for a sample, a frequency, a gain or a Ts that is not
-     * finite, or a negative Ts.
+     * A sample, a frequency, a gain or a period that is not finite, or a negative period, is refused
+     * (`last_status()`): the state holds, and the pair returned is the one it holds.
      *
      * @param in Input sample
-     * @param at The center frequency f₀ [Hz] and the damping gain α this tick: `{.frequency = f, .gain = a}`, α √2 when left out (stable while α < cot(π f₀ Ts), and an MSTOGI's washout while π f₀ Ts < 1)
+     * @param at Center frequency f₀ [Hz] and damping gain α of this tick: `{.frequency = f, .gain = a}`, α √2 when left out
      * @param Ts Time since the last sample [s]
      */
     [[nodiscard]] constexpr damp::pair<T, T> step(T in, const design::SOGISpec<T>& at, T Ts) {
@@ -315,10 +345,10 @@ public:
         return taken ? generator_.step(in, at.gain, ResonatorTurn<T>::of(at.frequency, Ts)) : generator_.held();
     }
 
-    /** @brief What the last step did with its sample: taken, or refused (a sample, a frequency, a gain or a Ts that is not finite, or a negative Ts), the state held. */
+    /** @brief What the last step did with its sample: taken, or refused and the state held. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Back to rest, the last status forgotten. */
+    /** @brief Clears the generator's state and the last status. */
     constexpr void reset() {
         generator_ = {};
         last_status_ = UpdateStatus::ok;
@@ -332,54 +362,74 @@ private:
 } // namespace detail
 
 /**
- * @brief Runtime SOGI quadrature-signal generator (live-frequency resonator)
+ * @brief Generates a signal's in-phase and quadrature pair about one frequency, which each tick sets.
  *
- * This minimal runtime object stores state and performs one-step updates each
- * call:
+ * It is a second-order generalized integrator (SOGI): it band-passes its input about the center
+ * frequency and gives the same signal 90° behind. Call `step(in, {.frequency, .gain}, Ts)` once per
+ * sample. It returns the pair `{v′, qv′}`.
  *
- *   y = Cx
- *   x = Ax + Bu,   u = alpha·(in − v′)
+ * It has no design. The frequency, the damping gain and the period are arguments of its tick, because
+ * the PLL or FLL around it moves them. `design::sogi_fll` designs a tracker built on it. A DC offset of
+ * the input passes into the quadrature: use `MSTOGI` where there is one.
  *
- * where A = [[cos ω₀Ts, sin ω₀Ts], [−sin ω₀Ts, cos ω₀Ts]] and B = [1 − cos ω₀Ts, sin ω₀Ts]
- * are the exact ZOH step of the undamped resonator at ω₀ = 2π·f₀, rebuilt
- * each tick so f₀ may track a PLL/FLL estimate. The damping term enters
- * through u, held over the step (so this is not the same realization as
- * `design::sogi({.frequency = f0}, Ts)`, which discretizes the damped system).
- * `sogi.step(v, {.frequency = f0, .gain = alpha}, Ts)` returns {v′ (band-pass), qv′ (quadrature, 90° lag)}.
+ * @code
+ * SOGI<float> sogi;
+ * // each tick, at the frequency f [Hz] of the loop around it, Ts the period [s]:
+ * const auto [v, qv] = sogi.step(in, {.frequency = f}, Ts); // the gain left out: √2
+ * @endcode
  *
- * It is a primitive with no gains to set: the frequency, α and Ts are arguments of its tick, because
- * the PLL or FLL around it moves them. design::sogi_fll is the designed tracker built on it.
- *
- * Feeding u back from the previous sample bounds the damping gain: the closed loop
- * z² + (α sin ω₀Ts − 2 cos ω₀Ts) z + (1 − α sin ω₀Ts) is stable only while
- * α < cot(ω₀Ts / 2), i.e. ω₀Ts < 2 atan(1/α) (f/fs < 0.196 for α = √2).
- *
- * @see "Understanding Digital Signal Processing" (Lyons, 2011), §13.36
+ * The generator is stable only while α < cot(π·f₀·Ts), or f₀·Ts < 0.196 at α = √2. The tick does not
+ * check it.
  *
  * @tparam T Scalar type (float for embedded deployment)
+ *
+ * @par Algorithm
+ * The tick steps the undamped resonator at @f$\omega_0 = 2\pi f_0@f$ exactly, its input held over the
+ * period. With @f$\theta = \omega_0 T_s@f$ and @f$u = \alpha\,(v - v')@f$,
+ * @f[
+ *   qv' \leftarrow \cos\theta\; qv' + \sin\theta\; v' + (1 - \cos\theta)\,u, \qquad
+ *   v' \leftarrow -\sin\theta\; qv' + \cos\theta\; v' + \sin\theta\; u.
+ * @f]
+ * The pair returned is the one held before the step.
+ * The damping enters through @f$u@f$, so this is not the realization of `design::sogi(spec, Ts)`, which
+ * discretizes the damped system. The closed loop's characteristic polynomial is
+ * @f$z^2 + (\alpha\sin\theta - 2\cos\theta)\,z + (1 - \alpha\sin\theta)@f$, which gives the bound on
+ * @f$\alpha@f$.
+ *
+ * @see "Understanding Digital Signal Processing" (Lyons, 2011), §13.36
  */
 template<typename T = float>
 class SOGI : public detail::LiveQuadratureGenerator<T, false> {};
 
 /**
- * @brief Runtime MSTOGI with exact resonator and forward-Euler washout
+ * @brief Generates a signal's in-phase and quadrature pair about one frequency, the quadrature free of the input's DC offset.
  *
- * @ref SOGI with a washout that takes a DC offset of the input out of the quadrature, with the same
- * tick, `mstogi.step(v, {.frequency = f0, .gain = alpha}, Ts)`.
+ * It is a `SOGI` with a tracker that takes a DC offset of the input out of the quadrature, a mixed
+ * second- and third-order generalized integrator (MSTOGI). Its tick is the same:
+ * `step(in, {.frequency, .gain}, Ts)` returns the pair `{v′, qv′}`. It has no design either.
  *
- * Runtime keeps the resonator on the exact sin/cos discretization and uses a
- * forward-Euler step for the TOGI washout branch:
+ * @code
+ * MSTOGI<float> mstogi;
+ * // each tick, at the frequency f [Hz] of the loop around it, Ts the period [s]:
+ * const auto [v, qv] = mstogi.step(in, {.frequency = f}, Ts); // the gain left out: √2
+ * @endcode
  *
- *   x_t[k+1] = (1 - w0*Ts) * x_t[k] + alpha*w0*Ts * (u[k] - bp[k])
- *
- * This removes the per-sample exp() from the hot path while preserving DC
- * rejection behavior for practical sample rates (w0*Ts << 1). The resonator loop
- * is the one of @ref SOGI, stable while alpha < cot(w0*Ts / 2), and the washout while w0*Ts < 2.
- *
- * @see design::mstogi() for the discrete design model and transfer functions
- * @see Rodríguez et al., IECON 2008, https://doi.org/10.1109/IECON.2008.4757983
+ * The generator is stable only while α < cot(π·f₀·Ts), as `SOGI` is, and its tracker while π·f₀·Ts < 1.
+ * The tick does not check them.
  *
  * @tparam T Scalar type (float for embedded deployment)
+ *
+ * @par Algorithm
+ * The resonator is the exact one of `SOGI`. The offset's estimate @f$o@f$ takes a forward-Euler step,
+ * which needs no exponential on the tick and holds while @f$\omega_0 T_s \ll 1@f$:
+ * @f[
+ *   o \leftarrow (1 - \omega_0 T_s)\,o + \omega_0 T_s\,\alpha\,(v - v').
+ * @f]
+ * The quadrature returned is the resonator's less @f$o@f$.
+ *
+ * @see design::mstogi, the model and its transfer functions
+ * @see "Discrete-time implementation of second order generalized integrators for grid converters"
+ *      (Rodríguez et al., 2008), IECON, https://doi.org/10.1109/IECON.2008.4757983
  */
 template<typename T = float>
 class MSTOGI : public detail::LiveQuadratureGenerator<T, true> {};
@@ -585,47 +635,38 @@ template<typename T, typename... Opts>
 
 /**
  * @ingroup filters
- * @brief SOGI with a Frequency-Locked Loop — self-tuning single-tone tracker.
+ * @brief Runs a frequency-locked loop on a quadrature generator, which tracks and filters its input's dominant tone.
  *
- * A SOGI quadrature generator whose center frequency ω *adapts* to lock onto the
- * dominant frequency of the input, with no sweep and no prior knowledge beyond an
- * initial guess. Outputs the locked frequency, the in-phase (band-pass) and
- * quadrature signals, and the amplitude. Unlike the fixed-ω `SOGI`, you don't tell
- * it the frequency — it finds it.
+ * Call `step(v)` once per sample. It returns the tone's frequency `f̂` [Hz], and `in_phase()`,
+ * `quadrature()`, `amplitude()` and `phase()` give the tone itself. A sample that is not finite is
+ * refused (`last_status()`), and the resonator and `f̂` hold. The loop needs a starting frequency, not
+ * the tone's own.
  *
- * Uses:
- *  - Grid synchronization: lock to the line frequency for a single-phase PLL
- *    under frequency drift.
- *  - Online resonance tracking: lock onto a structure's vibratory mode and
- *    follow it as it drifts (temperature, payload), e.g. to re-tune an input
- *    shaper or a notch online — the streaming counterpart to an offline
- *    Goertzel/DFT sweep (filters/spectral.hpp), which needs the frequency known.
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kFll = design::sogi_fll({.frequency = 50.0}, kTs, design::FrequencyLimits{.lower = 45.0, .upper = 65.0});
+ * static constinit Law<kFll, float> fll;
+ * // each tick: f = fll.step(v); a = fll.amplitude();
+ * @endcode
  *
- * SOGI band-pass D(s)=v′/v and quadrature Q(s)=qv′/v at center ω:
+ * Use it to lock to the line frequency of a single-phase grid as it drifts, or to follow a structure's
+ * vibration mode as temperature or payload moves it, and retune a notch from it. For a frequency you
+ * know, a `Goertzel` measures the amplitude and the phase at it.
  *
- *     D(s) = k·ω·s / (s² + k·ω·s + ω²),   Q(s) = k·ω² / (s² + k·ω·s + ω²)
- *
- * The FLL drives ω from the frequency-error signal ε_f = ε·qv′ (ε = v − v′), whose
- * DC component vanishes at lock. The update is amplitude-normalized so the lock
- * dynamics are independent of input level:
- *
- *     ω̇ = −Γ·ω·(ε·qv′) / (v′² + qv′²)
- *
- * @note The SOGI step uses the exact discrete resonator at the current ω each tick,
- *       with the damping fed back from the previous sample, which is stable only for
- *       ω·Ts < 2·atan(1/k) (f/fs < 0.196 at k = √2). The upper clamp is held to 90 %
- *       of that bound; the FLL integrates ω by forward Euler. All constexpr,
- *       allocation-free.
- *
- * @see "Multiresonant Frequency-Locked Loops" (P. Rodriguez et al., IEEE TIE),
- *      https://doi.org/10.1109/TIE.2010.2042420
- *
- * Built from design::sogi_fll. gains() and set_gains(spec) read and retune it, limits() and
- * set_limits(lim) the band f̂ is clamped into.
+ * `gains()` and `set_gains(spec)` read and retune the loop. `limits()` and `set_limits(lim)` read and
+ * move the band `f̂` is clamped into.
  *
  * @tparam T     Scalar type (float for embedded deployment)
  * @tparam Gains Where the gains and the band live: void, the default, for members, or the constants of
  *               a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ *
+ * @par Algorithm
+ * Each tick steps the exact discrete resonator of `SOGI` at the current frequency, then the frequency by
+ * forward Euler, @f$\dot\omega = -\Gamma\,\omega\,\varepsilon\,qv' / (v'^2 + qv'^2)@f$ with
+ * @f$\varepsilon = v - v'@f$. `design::sogi_fll` gives the method.
+ *
+ * @see "Multiresonant Frequency-Locked Loops" (P. Rodriguez et al., 2011), IEEE TIE 58(1),
+ *      https://doi.org/10.1109/TIE.2010.2042420
  */
 template<typename T = float, typename Gains = void>
 class SOGIFLL {
@@ -642,7 +683,7 @@ public:
     constexpr SOGIFLL(const design::SOGIFLLResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SOGIFLL(result.template as<T>()) {}
 
-    /** @brief From its design, at its starting frequency clamped to the band, as reset() starts it. A failed design does not compile when constant-evaluated. */
+    /** @brief From its design, at its starting frequency clamped into the band. A failed design does not compile when constant-evaluated. */
     constexpr SOGIFLL(const design::SOGIFLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status)) {
         if constexpr (kHeld) {
@@ -662,8 +703,10 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /**
-     * @brief Retune both loops; the resonator and f̂ stay, f̂ clamped into the band, whose upper end
-     *        moves with k's stability bound. A new starting frequency is the next reset()'s.
+     * @brief Retunes both loops, the resonator and f̂ kept.
+     *
+     * The band's upper end moves with the stability bound of the new gain k, and f̂ is clamped into the
+     * band. A new starting frequency is the one the next reset() starts from.
      * @return false, nothing changed, on a tracker that is not valid() or for a spec design::sogi_fll
      *         would refuse
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
@@ -675,7 +718,7 @@ public:
     }
 
     /**
-     * @brief Install another design, in any scalar: the starting frequency and both loops' gains
+     * @brief Installs another design, in any scalar: the starting frequency and both loops' gains
      *
      * The resonator, the tracked frequency and the band stay. It starts a runtime that is not valid(), as one built from the design.
      * @return false, nothing changed, for a failed design, one for another sample_time(), one that does not fit the band in force, or one this scalar cannot hold
@@ -691,7 +734,7 @@ public:
     [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
 
     /**
-     * @brief Move the band; f̂ is clamped into it at once
+     * @brief Moves the band; f̂ is clamped into it at once
      * @return false, nothing changed, on a tracker that is not valid(), for a band that is not one, or
      *         one that leaves the starting frequency above it
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
@@ -702,7 +745,14 @@ public:
         return take(k_->gains, lim);
     }
 
-    /** @brief One tick with a new input sample: advance the resonator, then the FLL frequency. Returns the locked frequency f̂ [Hz], frequency(); a sample that is not finite, or any on a tracker that is not valid(), is refused (last_status()) and nothing changes. */
+    /**
+     * @brief Advances the resonator and the frequency one sample, and returns the locked frequency f̂ [Hz].
+     *
+     * A sample that is not finite, or any on a tracker that is not valid(), is refused (last_status()) and
+     * nothing changes.
+     *
+     * @param in Input sample
+     */
     constexpr T step(T in) {
         if (!valid_ || !damp::isfinite(in)) {
             last_status_ = UpdateStatus::refused; // the resonator and f̂ hold: no NaN enters
@@ -733,26 +783,27 @@ public:
     /** @brief The locked frequency f̂ [Hz]. */
     [[nodiscard]] constexpr T frequency() const { return frequency_; }
 
-    /** @brief In-phase (band-pass) output — the input filtered to the locked frequency. */
+    /** @brief In-phase output v′: the input band-passed about the locked frequency. */
     [[nodiscard]] constexpr T in_phase() const { return x_(1); }
 
-    /** @brief Quadrature output (90° lag). */
+    /** @brief Quadrature output qv′, 90° behind the in-phase one. */
     [[nodiscard]] constexpr T quadrature() const { return x_(0); }
 
-    /** @brief Estimated amplitude of the tracked tone. */
+    /** @brief Estimated amplitude of the tone, √(v′² + qv′²) [units of the input]. */
     [[nodiscard]] constexpr T amplitude() const { return damp::hypot(x_(0), x_(1)); }
 
-    /** @brief Estimated phase of the tracked tone [rad]. */
-    [[nodiscard]] constexpr T    phase() const { return damp::atan2(x_(0), x_(1)); }
+    /** @brief Estimated phase of the tone [rad], from −π to π: 0 at the peak of the in-phase output. */
+    [[nodiscard]] constexpr T phase() const { return damp::atan2(x_(0), x_(1)); }
+    /** @brief False when it was built from a failed design (or default-constructed): every sample is refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief What the last step did with its sample: taken, or refused (a tracker that is not valid(), a sample that is not finite), the resonator and f̂ held. */
+    /** @brief What the last step did with its sample: taken, or refused and everything held. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Clear the resonator, restart at the design's frequency, and forget the last status. */
+    /** @brief Clears the resonator and the last status, and restarts at the design's frequency. */
     constexpr void reset() { reset(k_->gains.frequency); }
 
-    /** @brief Clear the resonator, restart at @p frequency [Hz], clamped to the band, and forget the last status. */
+    /** @brief Clears the resonator and the last status, and restarts at @p frequency [Hz], clamped into the band. */
     constexpr void reset(T frequency) {
         x_ = ColVec<2, T>{};
         last_status_ = UpdateStatus::ok;

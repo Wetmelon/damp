@@ -7,7 +7,7 @@
 
 /**
  * @file first_order_section.hpp
- * @brief First-order IIR section runtime (the first-order counterpart of Biquad)
+ * @brief Runs a first-order IIR section: FirstOrderSection, and the design result it runs
  */
 
 #include "damp/backend.hpp"
@@ -51,11 +51,19 @@ template<typename U, typename T>
 } // namespace detail
 
 /**
- * @brief DSP coefficients for first-order IIR filter
+ * @brief Holds the coefficients of a first-order section, which FirstOrderSection runs.
+ *
+ * The section is
+ * @f[
+ *   y[n] = b_0\,x[n] + b_1\,x[n-1] - a_1\,y[n-1],\qquad H(z) = \frac{b_0 + b_1 z^{-1}}{1 + a_1 z^{-1}}.
+ * @f]
+ * a1 is the coefficient of the denominator, as in MATLAB®, and the recursion subtracts it. Some filter
+ * libraries store the negated value: negate a1 for them.
  */
 template<typename T = float>
 struct [[nodiscard]] FirstOrderSectionResult {
-    T b0{0}, b1{0}, a1{0};
+    T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ a1{0}; ///< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹: the tick subtracts a1·y[n−1]
+
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
     bool         success{true};            ///< status == DesignStatus::ok (a hand-built set is a valid design)
@@ -65,13 +73,13 @@ struct [[nodiscard]] FirstOrderSectionResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /**
-     * @brief Convert coefficients to different scalar type
+     * @brief Converts the coefficients to the scalar U.
      *
-     * Refused (invalid_parameter) where U loses a pole next to z = 1, as a low-pass's far below the sample
+     * Refused (invalid_parameter) where U loses a pole next to z = 1, as of a low-pass far below the sample
      * rate: 1 + a1 is off by half or more.
      *
-     * @tparam U Target scalar type
-     * @return FirstOrderSectionResult\<U\> with converted coefficients
+     * @tparam U The scalar to convert to
+     * @return The same design in U
      */
     template<typename U>
     [[nodiscard]] constexpr FirstOrderSectionResult<U> as() const {
@@ -79,11 +87,10 @@ struct [[nodiscard]] FirstOrderSectionResult {
     }
 
     /**
-     * @brief Discrete state-space realization (controllable canonical form).
+     * @brief Returns the section as a discrete state-space model, in controllable canonical form.
      *
-     * Returns the z-domain biquad H(z) = (b0 + b1·z⁻¹)/(1 + a1·z⁻¹) as a discrete
-     * StateSpace<1,1,1> (Ts > 0) so the design drops into the discrete analysis /
-     * simulation tooling. Inverse of `to_coeffs`.
+     * The model is H(z) = (b0 + b1·z⁻¹)/(1 + a1·z⁻¹) at the design's Ts, for an analysis or a simulation in
+     * discrete time. `design::to_coeffs` is the inverse.
      */
     [[nodiscard]] constexpr StateSpace<1, 1, 1, T> to_state_space() const {
         return StateSpace{
@@ -121,33 +128,40 @@ template<typename T, bool Checked = false, typename U>
 } // namespace detail
 
 /**
- * @brief First-order IIR section runtime, Direct Form I.
+ * @brief Runs a first-order IIR section, such as a high-pass (washout) or a low-pass.
  *
- * Runs any first-order design (design::FirstOrderSectionResult):
- *
- *   y[n] = b0·x[n] + b1·x[n−1] − a1·y[n−1]
- *
- * The design names the shape: design::highpass_1st gives the washout H(s) = s/(s+ωc)
- * (zero DC gain, "remove the DC / slow drift, keep the changes"), design::lowpass_1st
- * the first-order low-pass. A refused design (fc ≤ 0, fc ≥ Nyquist or Ts ≤ 0) does not
- * compile under constant evaluation and outputs 0 at run time.
- *
- * Use the washout to drift-compensate an integrating sensor, AC-couple a signal, or
- * extract a perturbation from its operating point (the same role the
- * extremum-seeking controller uses internally).
+ * Call `step(x)` once per sample period. The design sets the shape: `design::highpass_1st` removes the DC
+ * part and the slow drift of a signal, `design::lowpass_1st` smooths it, and `design::to_coeffs` converts
+ * a first-order model of your own. Use a high-pass to remove the drift of an integrating sensor, to
+ * AC-couple a signal, or to take a perturbation from its operating point.
  *
  * @code
- * constexpr float kTs = 1.0f / 1000.0f;
- * FirstOrderSection<float> hp{design::highpass_1st({.cutoff = 2.0f}, kTs)}; // 2 Hz washout @ 1 kHz
- * float ac = hp.step(sample);
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kWashout = design::highpass_1st({.cutoff = 2.0}, kTs); // 2 Hz at 1 kHz
+ *
+ * static constinit Law<kWashout, float> washout; // the coefficients are constants of the type
+ * float ac = washout.step(sample);               // once per sample
+ *
+ * static constinit FirstOrderSection<float> tunable{kWashout}; // the coefficients are members, which set_gains changes
  * @endcode
  *
- * @note A sample that is not finite is filtered as it is, with no test on the tick: its NaN stays in the delay line, and in every output, until reset(). The application checks its readings, with damp::isfinite.
+ * The delay line starts at 0, as if the input had been 0 before the first sample. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
+ * the filter outputs 0 and valid() is false.
+ *
+ * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
+ *       every output, until reset(). Check the readings before the filter, with damp::isfinite.
+ *
+ * @par Algorithm
+ * The section runs in Direct Form I:
+ * @f[
+ *   y[n] = b_0\,x[n] + b_1\,x[n-1] - a_1\,y[n-1].
+ * @f]
  *
  * @see design::highpass_1st, design::lowpass_1st, Biquad
  *
- * @tparam Gains Where the coefficients live: void, the default, for members, or the constants of a
- *               `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam T Scalar type, float or double.
+ * @tparam Gains Where the coefficients live. Leave it out for members. `Law<kRes, T>` sets it to the
+ *               constants of its design.
  */
 template<typename T = float, typename Gains = void>
 class FirstOrderSection {
@@ -155,16 +169,21 @@ class FirstOrderSection {
     static constexpr bool kHeld = !Store::constant;                      ///< They are members: set_gains changes them
 
 public:
-    /** @brief Outputs 0, and is not valid(), until it is assigned a design or set_gains installs one. */
+    /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr FirstOrderSection() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the filter from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr FirstOrderSection(const design::FirstOrderSectionResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : FirstOrderSection(result.template as<T>()) {}
 
-    /** @brief Construct from first-order design coefficients (design::highpass_1st, design::lowpass_1st). One set_gains refuses does not compile when constant-evaluated; at run time it outputs 0 and is not valid(). */
+    /**
+     * @brief Constructs the filter from its design.
+     *
+     * A design that set_gains would refuse does not compile when constant-evaluated. At run time the filter
+     * outputs 0 and is not valid().
+     */
     constexpr FirstOrderSection(const design::FirstOrderSectionResult<T>& c) // NOLINT(google-explicit-constructor): assign-from-design
     {
         if constexpr (kHeld) {
@@ -174,19 +193,29 @@ public:
         }
     }
 
-    /** @brief Whether it runs a design: false default-constructed, and on one it refused, whose output is 0. */
+    /** @brief Returns true when the filter runs a design, false when default-constructed or built from a design it refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief The coefficients in force and their period, as set_gains takes them: a failed design where the filter is not valid(). */
+    /**
+     * @brief Returns the coefficients in force and their sample time, as set_gains takes them.
+     *
+     * Its `success` is false while the filter is not valid().
+     */
     [[nodiscard]] constexpr design::FirstOrderSectionResult<T> gains() const {
         design::FirstOrderSectionResult<T> out{.b0 = k_->b0, .b1 = k_->b1, .a1 = k_->a1, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
-    /** @brief [s] The period its design was made for. */
+    /** @brief Returns the sample time its design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /** @brief Install the coefficients of another design, in any scalar, the delay line kept: false, nothing changed, for a failed one, an entry that is not finite or a Ts that is not finite and positive. */
+    /**
+     * @brief Installs the coefficients of another design, in any scalar, and keeps the delay line.
+     *
+     * @param c The design to install.
+     * @return True when it is installed. False, with nothing changed, for a failed design, a coefficient that
+     *         is not finite, or a Ts that is not finite and positive.
+     */
     template<typename U>
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::FirstOrderSectionResult<U>& c) {
@@ -198,7 +227,7 @@ public:
         return set.has_value();
     }
 
-    /** @brief Process one sample (Direct Form I). */
+    /** @brief Filters one sample and returns the output. */
     constexpr T step(T x) {
         const T y = (k_->b0 * x) + (k_->b1 * x1_) - (k_->a1 * y1_);
         x1_ = x;
@@ -206,7 +235,7 @@ public:
         return y;
     }
 
-    /** @brief Clear the delay line, the coefficients kept. */
+    /** @brief Clears the delay line and keeps the coefficients. */
     constexpr void reset() {
         x1_ = T{0};
         y1_ = T{0};

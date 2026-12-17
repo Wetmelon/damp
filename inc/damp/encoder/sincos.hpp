@@ -7,7 +7,8 @@
 
 /**
  * @file damp/encoder/sincos.hpp
- * @brief Sine/cosine position decoding for resolvers, sin/cos encoders and linear scales.
+ * @brief Decodes the sine and cosine channels of a resolver, a sin/cos encoder or a linear scale into a
+ *        position.
  *
  * Resolvers, analog (1 Vpp) sin/cos encoders and sin/cos linear scales all deliver
  * two quadrature channels @f$ (\sin\phi,\ \cos\phi) @f$ whose phase @f$ \phi @f$
@@ -25,7 +26,7 @@
  *      axis moves less than half a period between samples — fine for a resolver
  *      (one period per turn), not for a 2048-line encoder at speed.
  *
- * The result is a measurement. Filter it with an EncoderTracker (or a Kalman filter)
+ * The result is a measurement. Pass it to an EncoderTracker (or a Kalman filter)
  * for a smooth angle and speed between samples:
  *
  * @code
@@ -53,39 +54,52 @@
 namespace damp {
 
 /**
- * @brief Per-channel gain/offset trims for the sin/cos front end (hardware calibration).
+ * @brief Holds the gain and offset trims of a sine and cosine channel pair.
  *
- * Corrects the channels so the trimmed pair traces a unit circle: subtract the DC
- * offset, then scale by the gain. Commission once against a slow reference move (fit
- * the offsets to the channel midpoints and the gains to equalize the amplitudes).
+ * Each channel has its DC offset subtracted and is then scaled by its gain, so that the trimmed pair
+ * traces a unit circle. Fit them once on a slow move over a full period: the offsets to the midpoints of
+ * the channels, and the gains to the reciprocals of their amplitudes.
  *
  * @tparam T Scalar type.
  */
 template<typename T = float>
 struct SinCosCalibration {
-    T sin_gain{T{1}};   ///< [-] sine-channel scale (equalizes amplitude)
-    T cos_gain{T{1}};   ///< [-] cosine-channel scale
-    T sin_offset{T{0}}; ///< sine-channel DC offset to subtract
-    T cos_offset{T{0}}; ///< cosine-channel DC offset to subtract
+    T sin_gain{T{1}};   ///< Gain of the sine channel, the reciprocal of its amplitude (default 1)
+    T cos_gain{T{1}};   ///< Gain of the cosine channel, the reciprocal of its amplitude (default 1)
+    T sin_offset{T{0}}; ///< DC offset of the sine channel, subtracted before the gain (default 0)
+    T cos_offset{T{0}}; ///< DC offset of the cosine channel, subtracted before the gain (default 0)
 };
 
 /**
- * @brief One decoded sin/cos sample: the fine phase and the signal amplitude.
+ * @brief Holds one decoded sine and cosine sample: the phase in the period and the signal's amplitude.
+ *
  * @tparam T Scalar type.
  */
 template<typename T = float>
 struct SinCosSample {
-    T frac{T{0}};      ///< [periods] phase within the current period, in [−0.5, 0.5)
-    T amplitude{T{0}}; ///< [-] √(sin²+cos²) of the trimmed channels; ≈1 when healthy, → 0 on signal loss
+    T frac{T{0}};      ///< Phase within the current period [periods], from −0.5 to below 0.5
+    T amplitude{T{0}}; ///< Amplitude √(sin² + cos²) of the trimmed channels: about 1 on a good signal, near 0 when the signal is lost
 };
 
 /**
- * @brief Trim a (sin, cos) pair and decode its phase.
+ * @brief Decodes a sine and cosine pair into its phase and its amplitude.
  *
- * @param sin_raw sine-channel reading
- * @param cos_raw cosine-channel reading
- * @param cal     channel gain/offset trims
- * @return the phase in periods (atan2 / 2π, in [−0.5, 0.5)) and the trimmed amplitude
+ * The phase is the position within one signal period: one turn of a 1-speed resolver, one line of an
+ * encoder, or one pitch of a scale. Check the amplitude for a lost signal. For the period the axis is in,
+ * pass the phase to `combine_quadrature` with a hardware counter, or to PhaseUnwrapper without one. The
+ * carrier of a resolver is demodulated before this function, for example by sampling at the carrier's peak.
+ *
+ * @code
+ * const auto s   = decode_sincos(adc_sin, adc_cos, cal);    // the phase
+ * const auto pos = combine_quadrature(timer_count, s.frac); // the absolute position, in periods
+ * tracker.predict(dt);                                      // an EncoderTracker, for the speed
+ * tracker.update(pos, dt);
+ * @endcode
+ *
+ * @param sin_raw Reading of the sine channel.
+ * @param cos_raw Reading of the cosine channel.
+ * @param cal     Gain and offset trims of the channels (none by default).
+ * @return The phase atan2(sin, cos) / 2π of the trimmed channels [periods], from −0.5 to below 0.5, and their amplitude.
  */
 template<typename T>
 [[nodiscard]] constexpr SinCosSample<T> decode_sincos(T sin_raw, T cos_raw, const SinCosCalibration<T>& cal = {}) {
@@ -98,22 +112,21 @@ template<typename T>
 }
 
 /**
- * @brief Absolute position from a quadrature edge counter and the fine phase.
+ * @brief Combines a quadrature counter with the phase inside the period into an absolute position.
  *
- * The comparator square waves of the sin and cos channels clock a quadrature counter:
- * four counts per period, at any speed. The counter alone resolves a quarter period;
- * the fine phase alone does not know which period. Rounding
- * @f$ \lfloor q/4 \rfloor + (q \bmod 4)/4 + 1/8 - \phi @f$ to an integer gives the period,
- * and the fine phase supplies the position inside it; the 1/8 is the mean lag of q/4 behind
- * the position. The rounding absorbs comparator edges that switch early or late relative to
- * the ADC sample, up to ±3/8 period.
+ * The comparator square waves of the sine and cosine channels clock a quadrature counter, four counts per
+ * period, at any speed. The counter resolves a quarter of a period, and the phase does not say which
+ * period it is in. Rounding @f$\lfloor q/4 \rfloor + (q \bmod 4)/4 + 1/8 - \phi@f$ to an integer gives the
+ * period, and the phase gives the position inside it. The 1/8 is the mean lag of q/4 behind the position.
+ * The rounding absorbs comparator edges that switch early or late relative to the ADC sample, up to ±3/8
+ * of a period.
  *
- * The counter must be zeroed so that count @c q means position ≈ q/4 periods, i.e.
- * at a phase of 0 (reset it on the index pulse, or at commissioning).
+ * Zero the counter so that a count q means a position of about q/4 periods, at a phase of 0. Reset it on
+ * the index pulse or at commissioning.
  *
- * @param quarter_count quadrature counter value (4 counts per period), sign-extended
- * @param frac          [periods] fine phase from @ref decode_sincos, in [−0.5, 0.5)
- * @return absolute position in periods
+ * @param quarter_count Value of the quadrature counter, 4 counts per period, sign-extended.
+ * @param frac          Phase from `decode_sincos` [periods], from −0.5 to below 0.5.
+ * @return The absolute position, in periods.
  */
 template<typename T>
 [[nodiscard]] constexpr SplitReal<T> combine_quadrature(int64_t quarter_count, T frac) {

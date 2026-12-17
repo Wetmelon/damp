@@ -7,7 +7,8 @@
 
 /**
  * @file lowpass.hpp
- * @brief The direct-form low-pass runtime LowPass, the design result it runs, and a continuous low-pass's exact step
+ * @brief Runs a low-pass as one difference equation: LowPass, the design result it runs, and the exact step
+ *        of a continuous first-order low-pass
  *
  * The design is design::lowpass, in filters/iir_design.hpp.
  */
@@ -23,16 +24,20 @@
 
 namespace damp {
 /**
- * @brief Exact step of continuous first-order LPF ẏ = −ω_c (y − u)
+ * @brief Steps a continuous first-order low-pass exactly over a segment with its input held.
  *
- * With @p u held over `h`: @f$ y(h) = u + (y_0 - u)\,e^{-\omega_c h} @f$.
- * Use on event-driven SILs (PWM edges) where sample time is irregular.
+ * The filter is ẏ = −ω_c·(y − u), and with u held its solution is
+ * @f[
+ *   y(h) = u + (y(0) - u)\,e^{-\omega_c h}.
+ * @f]
+ * Use it in an event-driven simulation, such as one that steps from one PWM edge to the next, where the
+ * sample time varies.
  *
- * @param y       Filter state at segment start
- * @param u       Held input over the segment
- * @param omega_c Cutoff [rad/s] (2pi f_c)
- * @param h       Segment duration [s]
- * @return        State at segment end
+ * @param y       The filter's state at the start of the segment
+ * @param u       The input, held over the segment
+ * @param omega_c The cutoff [rad/s], 2π·f_c
+ * @param h       The length of the segment [s]
+ * @return The state at the end of the segment; y itself where h or omega_c is not finite and positive
  */
 template<typename T = double>
 [[nodiscard]] constexpr T continuous_lpf_exact_step(T y, T u, T omega_c, T h) {
@@ -46,17 +51,18 @@ namespace design {
 
 /**
  * @struct LowPassResult
- * @brief Direct-form coefficients of an Nth-order low-pass, with success / status
+ * @brief Holds the coefficients of a low-pass of order N as one difference equation, which LowPass runs.
  *
- * y[k] = Σ bᵢ x[k−i] − Σ aᵢ y[k−i]: b holds b₀…b_N, a holds a₁…a_N (a₀ = 1).
+ * The filter is y[k] = Σ bᵢ·x[k−i] − Σ aᵢ·y[k−i]. `b` holds b₀ to b_N and `a` holds a₁ to a_N, with
+ * a₀ = 1. The aᵢ are the coefficients of the denominator, as in MATLAB®, and the recursion subtracts them.
  *
  * @tparam N Filter order
  * @tparam T Scalar type
  */
 template<size_t N, typename T = double>
 struct [[nodiscard]] LowPassResult {
-    damp::array<T, N + 1> b{};                                 ///< Numerator taps b₀…b_N
-    damp::array<T, N>     a{};                                 ///< Denominator taps a₁…a_N (a₀ = 1)
+    damp::array<T, N + 1> b{};                                 ///< The numerator b₀ to b_N: b[i] multiplies x[k−i]
+    damp::array<T, N>     a{};                                 ///< The denominator a₁ to a_N, with a₀ = 1: the tick subtracts a[i]·y[k−i−1]
     T                     Ts{};                                ///< [s] The sample time, > 0
     bool                  success{false};                      ///< status == DesignStatus::ok
     DesignStatus          status{DesignStatus::not_converged}; ///< ok, or why the design failed
@@ -65,12 +71,18 @@ struct [[nodiscard]] LowPassResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /**
-     * @brief The design in another scalar. In a coarser one the numerator keeps the DC gain on the
-     *        rounded denominator, and a filter whose poles the rounding moves out of the unit circle
-     *        is refused (invalid_parameter), as design::lowpass refuses it in that scalar.
+     * @brief Converts the design to the scalar U.
      *
-     * Far below the sample rate 1 + Σa nearly cancels, as (2π fc Ts)^N: a fourth-order filter at
-     * fc = fs/1000 does not fit a float direct form, and one at fs/200 would gain 30% at DC.
+     * In a coarser scalar the numerator is rescaled to keep the DC gain on the rounded denominator. A filter
+     * whose poles the rounding moves out of the unit circle is refused (invalid_parameter), as
+     * `design::lowpass` refuses it in that scalar.
+     *
+     * Far below the sample rate, 1 + Σa nearly cancels, as (2π·fc·Ts)^N. A fourth-order filter at
+     * fc = fs/1000 does not fit a float direct form, and one at fs/200 would gain 30 % at DC without the
+     * rescaling.
+     *
+     * @tparam U The scalar to convert to
+     * @return The same design in U
      */
     template<typename U>
     [[nodiscard]] constexpr LowPassResult<N, U> as() const {
@@ -94,7 +106,7 @@ struct [[nodiscard]] LowPassResult {
         return out;
     }
 
-    /** @brief The filter as a discrete state-space block (controllable canonical form). */
+    /** @brief Returns the filter as a discrete state-space model, in controllable canonical form. */
     [[nodiscard]] constexpr StateSpace<N, 1, 1, T> to_state_space() const {
         StateSpace<N, 1, 1, T> out{.Ts = Ts};
         for (size_t i = 0; i < N; ++i) {
@@ -140,15 +152,38 @@ template<typename T, bool Checked = false, size_t N, typename U>
 } // namespace detail
 
 /**
- * @brief Nth-order low-pass filter (direct form I)
+ * @brief Runs a low-pass of order N as one difference equation.
  *
- * Built from a design::lowpass result, `LowPass lpf{design::lowpass<1>({.cutoff = fc}, Ts)}`.
+ * Call `step(x)` once per sample period. `design::lowpass` designs it, a Butterworth of order 1 to 4. For a
+ * higher order, or for order 3 or 4 in float with a cutoff below about a hundredth of the sample rate,
+ * use `design::lowpass_sections`, which runs as a `BiquadCascade`.
  *
- * @note A sample that is not finite is filtered as it is, with no test on the tick: its NaN stays in the delay line, and in every output, until reset(). The application checks its readings, with damp::isfinite.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kSmooth = design::lowpass<2>({.cutoff = 10.0}, kTs); // 10 Hz at 1 kHz
  *
- * @tparam N filter order
- * @tparam Gains Where the coefficients live: void, the default, for members, or the constants of a
- *               `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * static constinit Law<kSmooth, float> lpf; // the coefficients are constants of the type
+ * float smooth = lpf.step(sample);          // once per sample
+ *
+ * static constinit LowPass<2, float> tunable{kSmooth}; // the coefficients are members, which set_gains changes
+ * @endcode
+ *
+ * The delay lines start at 0, so the output rises from 0 to the signal over the first samples. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
+ * the filter outputs 0 and valid() is false.
+ *
+ * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
+ *       every output, until reset(). Check the readings before the filter, with damp::isfinite.
+ *
+ * @par Algorithm
+ * The filter runs in Direct Form I:
+ * @f[
+ *   y[n] = \sum_{i=0}^{N} b_i\,x[n-i] - \sum_{i=1}^{N} a_i\,y[n-i].
+ * @f]
+ *
+ * @tparam N Filter order.
+ * @tparam T Scalar type, float or double.
+ * @tparam Gains Where the coefficients live. Leave it out for members. `Law<kRes, T>` sets it to the
+ *               constants of its design.
  */
 template<size_t N, typename T = float, typename Gains = void>
 class LowPass {
@@ -164,10 +199,10 @@ class LowPass {
 
 public:
     /**
-     * @brief From a design::lowpass result (any scalar); converts the taps to T.
+     * @brief Constructs the filter from its design, in any scalar.
      *
-     * One set_gains refuses does not compile when constant-evaluated; at run time it leaves the
-     * taps zero (zero output), and the filter is not valid().
+     * A design that set_gains would refuse does not compile when constant-evaluated. At run time the filter
+     * outputs 0 and is not valid().
      */
     template<typename U>
     constexpr LowPass(const design::LowPassResult<N, U>& result) { // NOLINT(google-explicit-constructor): assign-from-design
@@ -178,19 +213,29 @@ public:
         }
     }
 
-    /** @brief Whether it runs a design: false default-constructed, and on one it refused, whose output is 0. */
+    /** @brief Returns true when the filter runs a design, false when default-constructed or built from a design it refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief The taps in force and their period, as set_gains takes them: a failed design where the filter is not valid(). */
+    /**
+     * @brief Returns the coefficients in force and their sample time, as set_gains takes them.
+     *
+     * Its `success` is false while the filter is not valid().
+     */
     [[nodiscard]] constexpr design::LowPassResult<N, T> gains() const {
         design::LowPassResult<N, T> out{.b = k_->b, .a = k_->a, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
-    /** @brief [s] The period its design was made for. */
+    /** @brief Returns the sample time its design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /** @brief Install the taps of another design of this order, in any scalar, the delay lines kept: false, nothing changed, for a failed one, one this scalar cannot hold stable (LowPassResult::as), a tap that is not finite or a Ts that is not finite and positive. */
+    /**
+     * @brief Installs the coefficients of another design of this order, in any scalar, and keeps the delay lines.
+     *
+     * @param result The design to install.
+     * @return True when it is installed. False, with nothing changed, for a failed design, one that is not
+     *         stable in this scalar, a coefficient that is not finite, or a Ts that is not finite and positive.
+     */
     template<typename U>
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::LowPassResult<N, U>& result) {
@@ -202,6 +247,7 @@ public:
         return set.has_value();
     }
 
+    /** @brief Filters one sample and returns the output. */
     constexpr T step(T x) {
         T y = k_->b[0] * x;
         for (size_t i = 0; i < N; ++i) {
@@ -222,13 +268,13 @@ public:
         return y;
     }
 
-    /** @brief Clear the delay lines, the taps kept. */
+    /** @brief Clears the delay lines and keeps the coefficients. */
     constexpr void reset() {
         x_prev = {};
         y_prev = {};
     }
 
-    /** @brief Outputs 0, and is not valid(), until it is assigned a design or set_gains installs one. */
+    /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr LowPass() = default;
 
     // Copy constructors

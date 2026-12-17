@@ -7,7 +7,7 @@
 
 /**
  * @file delay.hpp
- * @brief Discrete-time delay buffer runtime
+ * @brief Delays a signal by a whole number of samples: Delay
  */
 
 
@@ -17,16 +17,26 @@
 
 namespace damp {
 /**
- * @brief Discrete-time delay buffer
+ * @brief Delays a signal by a whole number of samples.
  *
- * Circular buffer of capacity @p MaxDelay. Realizable delay is
- * @f$ 0 \le d \le \texttt{MaxDelay}-1 @f$ samples: @f$ d = \texttt{MaxDelay} @f$
- * collides read and write indices and is clamped down. Prefer sizing
- * @p MaxDelay as one more than the largest delay you need.
+ * Call `step(x)` once per sample period. It returns the input of delay_samples() ticks ago, and 0 until
+ * that many have passed. The delay is 1 sample until set_delay changes it.
  *
- * It is a primitive with no design: its one setting is the delay, 1 sample until set_delay(samples)
- * or set_delay(seconds, Ts) changes it. The samples held stay, so the next output is the one from
- * the new delay ago; reset() clears them.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * Delay<16> line;                      // up to 15 samples
+ * if (!line.set_delay(3e-3, kTs)) { }  // 3 samples; refused past 15: nothing changed
+ * float delayed = line.step(x);        // once per sample
+ * @endcode
+ *
+ * The longest delay is MaxDelay − 1 samples, because the buffer also holds the newest one. Make MaxDelay
+ * one more than the longest delay you need.
+ *
+ * It delays a signal in the firmware. For a delay in the plant, give the law's design an `InputDelay` or
+ * an `OutputDelay`. For a fraction of a sample, use `fractional_delay`, a Thiran all-pass.
+ *
+ * @tparam MaxDelay The length of the buffer, 1 or more. With 1, the delay is 0.
+ * @tparam T        Scalar type, float or double.
  */
 template<size_t MaxDelay, typename T = float>
 class Delay {
@@ -39,8 +49,12 @@ private:
 
 public:
     /**
-     * @brief Set the delay to @p samples, the samples held kept
-     * @return false, nothing changed, past MaxDelay − 1 samples
+     * @brief Sets the delay in samples.
+     *
+     * The samples held stay, so the next output is the input from the new delay ago.
+     *
+     * @param samples The delay, 0 to MaxDelay − 1 samples.
+     * @return True when it is set. False, with nothing changed, for a delay past MaxDelay − 1 samples.
      */
     [[nodiscard]] constexpr bool set_delay(size_t samples) {
         if (samples > MaxDelay - 1) { // MaxDelay makes read_idx == write_idx (zero delay after write)
@@ -51,15 +65,17 @@ public:
     }
 
     /**
-     * @brief Set the delay from a time, the samples held kept: @p seconds at the sample time @p Ts, a
-     *        whole number of samples
+     * @brief Sets the delay from a time, which must be a whole number of samples.
      *
-     * A delay within 16·eps·max(θ, Ts) of a whole number of samples is that number, as an
-     * InputDelay's θ is read (0.003 s at 1 kHz is 3 samples). A fractional delay is refused, never
-     * rounded: a fraction of a sample is a fractional_delay's (Thiran) or an InputDelay's.
+     * A delay within 16·eps·max(θ, Ts) of a whole number of samples is that number, as for the θ of an
+     * `InputDelay`: 0.003 s at 1 kHz is 3 samples. Any other delay is refused, never rounded. The samples held
+     * stay.
      *
-     * @return false, nothing changed, for a delay that is not a whole number of samples, negative,
-     *         not finite or past MaxDelay − 1 samples, or a Ts that is not finite and positive
+     * @param seconds The delay θ [s].
+     * @param Ts      The sample time [s], finite and positive.
+     * @return True when it is set. False, with nothing changed, for a delay that is not a whole number of
+     *         samples, is negative, not finite or past MaxDelay − 1 samples, or for a Ts that is not finite
+     *         and positive.
      */
     template<typename S>
         requires damp::floating_point<S>
@@ -69,10 +85,9 @@ public:
     }
 
     /**
-     * @brief Process input sample and return delayed output
-     * @param input Current input sample
-     * @return Sample from @c delay_samples ticks ago (zero before that many inputs;
-     *         a 0-sample delay returns @p input)
+     * @brief Stores one sample and returns the one from delay_samples() ticks ago.
+     *
+     * It returns 0 until that many samples have passed. A delay of 0 returns the input.
      */
     constexpr T step(T input) {
         // Store current input
@@ -84,15 +99,13 @@ public:
         return output;
     }
 
-    /**
-     * @brief Clear the buffer, the delay kept
-     */
+    /** @brief Clears the samples held and keeps the delay. */
     constexpr void reset() {
         buffer_ = {};
         write_idx_ = 0;
     }
 
-    /** @brief The delay in force, in samples (SmithPredictor::delay_samples() reads its own the same way). */
+    /** @brief Returns the delay in force, in samples. */
     [[nodiscard]] constexpr size_t delay_samples() const { return delay_samples_; }
 };
 } // namespace damp

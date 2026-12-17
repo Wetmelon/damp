@@ -1018,16 +1018,30 @@ template<typename T, typename... Opts>
 }
 
 /**
- * @brief Map percent overshoot target to equivalent damping ratio
+ * @brief Converts a percent overshoot to the damping ratio of the second-order response that has
+ *        it.
  *
- * Uses the standard second-order relation:
+ * Converts the overshoot you allow in a step response to a damping ratio, for a rule that takes
+ * one, such as `design::PolePlacement`. It is the ratio of a second-order response with that
+ * overshoot. A loop of higher order overshoots somewhat differently.
  *
- *   OS = exp(-zeta*pi/sqrt(1-zeta^2))
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr double zeta = design::damping_ratio_from_overshoot_percent(5.0); // 0.69
+ * constexpr auto kPid = design::pid(plant, kTs, design::PolePlacement{.omega = 40.0, .zeta = zeta});
+ * @endcode
  *
- * with OS as a unit fraction (e.g. 10% -> 0.10).
+ * @param overshoot_percent Overshoot of a step response in percent, at least 0 and below 100: 10 for 10 %.
+ * @return Damping ratio ζ: 1 for an overshoot of 0 or less, and the value at 99.9 % for one of 100
+ *         % or more.
  *
- * @param overshoot_percent Desired percent overshoot in [0, 100)
- * @return Estimated damping ratio zeta
+ * @par Algorithm
+ * With the overshoot @f$M@f$ as a fraction,
+ * @f[
+ *   M = e^{-\pi\zeta/\sqrt{1 - \zeta^2}}
+ *   \quad\Longleftrightarrow\quad
+ *   \zeta = \frac{-\ln M}{\sqrt{\pi^2 + \ln^2 M}} .
+ * @f]
  */
 template<typename T = double>
 [[nodiscard]] constexpr T damping_ratio_from_overshoot_percent(T overshoot_percent) {
@@ -1047,17 +1061,27 @@ template<typename T = double>
 }
 
 /**
- * @brief Approximate phase margin from damping ratio
+ * @brief Converts a damping ratio to the phase margin of the second-order loop that has it.
  *
- * Exact for the standard second-order loop L(s) = ωₙ²/(s(s + 2ζωₙ)):
+ * Converts the damping ratio you want of the closed loop to a phase margin, for a rule that takes
+ * one, such as `design::LoopShape`. It is exact for the standard second-order loop, and an
+ * approximation for a loop dominated by one pair of poles.
  *
- *   PM = atan(2*zeta / sqrt(sqrt(1 + 4*zeta^4) - 2*zeta^2))
+ * @code
+ * constexpr double zeta = design::damping_ratio_from_overshoot_percent(10.0); // 0.59
+ * constexpr double pm = design::phase_margin_from_damping_ratio(zeta);        // 58.6 degrees
+ * @endcode
  *
- * valid for every ζ > 0 (PM → 90° as ζ → ∞). The inner difference is evaluated
- * as 1/(√(1+4ζ⁴) + 2ζ²) to avoid cancellation at large ζ.
+ * @param zeta Damping ratio ζ, finite and positive.
+ * @return Phase margin [degrees], below 90. A ζ that is not finite and positive gives 30.
  *
- * @param zeta Damping ratio
- * @return Phase margin in degrees; 30° fallback for ζ ≤ 0 or not finite
+ * @par Algorithm
+ * For the open loop @f$L(s) = \omega_n^2 / (s(s + 2\zeta\omega_n))@f$,
+ * @f[
+ *   \mathrm{PM} = \arctan \frac{2\zeta}{\sqrt{\sqrt{1 + 4\zeta^4} - 2\zeta^2}} .
+ * @f]
+ * The difference under the root is computed as @f$1/(\sqrt{1 + 4\zeta^4} + 2\zeta^2)@f$, which
+ * loses no digits at a large @f$\zeta@f$.
  */
 template<typename T = double>
 [[nodiscard]] constexpr T phase_margin_from_damping_ratio(T zeta) {

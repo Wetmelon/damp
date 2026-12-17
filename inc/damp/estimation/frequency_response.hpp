@@ -7,35 +7,20 @@
 
 /**
  * @file frequency_response.hpp
- * @brief On-target FRF estimation and modal feature extraction.
+ * @brief Measures a plant's frequency response on the target, and reads its resonances and margins
  *
- * Stage 2–3 of the excite → measure → reduce → map → commit commissioning
- * pipeline. Allocation-free, fixed-size tables so the
- * full FRF lives on the target.
+ * - FrequencyResponseEstimator measures the response at a table of frequencies from the plant's input
+ *   and output samples, with the coherence of each point. A SteppedSine excites one frequency at a time,
+ *   and a MultiSine all of them at once.
+ * - design::extract_modes, design::extract_valleys and design::extract_frf_features find the resonances
+ *   and anti-resonances of the table, with the frequency, damping ratio and gain of each.
+ * - design::margins_from_frf reads the gain and phase margins of a measured open loop.
  *
- * - FrequencyResponseEstimator — lock-in demodulation of (u, y) against a
- *   unit phasor at each bin frequency, H1 estimate G = S_yu / S_uu,
- *   coherence γ². Sequential path for SteppedSine; parallel bank for MultiSine.
- * - extract_modes / ModeExtractorResult — reduce an FRF table to
- *   resonances (ωₙ, ζ, peak gain) via half-power bandwidth. Feeds
- *   `input_shaper` and harmonic suppressors.
+ * Everything is of fixed size and allocates nothing, so the whole table lives on the target.
  *
- * Example: stepped-sine FRF of a known first-order plant, then mode pick.
- * @code
- * #include "damp/estimation/frequency_response.hpp"
- * #include "damp/estimation/excitation.hpp"
- *
- * using namespace damp;
- *
- * constexpr std::size_t Nf = 8;
- * FrequencyResponseEstimator<Nf, float> frf(1000.0f);
- * // For each frequency f: begin_bin (true) → push(u,y) until true → table filled.
- * // Then: auto modes = design::extract_modes<Nf, 2>(frf.table());
- * @endcode
- *
- * @see excitation.hpp for SteppedSine / MultiSine stimuli
+ * @see excitation.hpp for SteppedSine and MultiSine
  * @see "System Identification" (Ljung, 1999), §6 (frequency-domain ID)
- * @see "Vibration Testing" (McConnell, 1995) — half-power bandwidth damping
+ * @see "Vibration Testing" (McConnell, 1995): the damping ratio from the half-power bandwidth
  */
 
 
@@ -46,24 +31,19 @@
 namespace damp {
 
 /**
- * @brief One measured frequency-response point (on-target FRF table entry).
+ * @brief Holds one measured point G(j2πf) of a frequency response: its magnitude, phase and coherence.
  *
- * Stores G(j2πf) as magnitude / phase with an H1 coherence gate.
- *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = float>
 struct FrfPoint {
     T    freq_hz{T{0}};   ///< Frequency [Hz]
-    T    magnitude{T{0}}; ///< |G(jω)|
+    T    magnitude{T{0}}; ///< |G(jω)| [units of y per unit of u]
     T    phase_rad{T{0}}; ///< arg(G) [rad]
-    T    coherence{T{0}}; ///< γ² ∈ [0, 1] (H1 single-input coherence); 0 = not measured (fewer than two blocks)
-    bool valid{false};    ///< true if |U| power was sufficient to form G
+    T    coherence{T{0}}; ///< Coherence γ², from 0 to 1; 0 is also a point measured over one block, which shows none
+    bool valid{false};    ///< True once the point is measured: false until then, and when the input had no power at f
 
-    /**
-     * @brief Convert to another scalar type.
-     * @tparam U Target scalar type.
-     */
+    /** @brief The same point in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr FrfPoint<U> as() const {
         return detail::convert<T, U>(*this);
@@ -132,53 +112,68 @@ struct FrfLockIn {
 } // namespace detail
 
 /**
- * @brief Lock-in FRF estimator over a fixed table of NFreq bins.
+ * @brief Measures a plant's frequency response at a table of frequencies, from its input and output samples.
  *
- * Accumulates the classical H1 estimate from single-bin DFTs of the applied
- * input u and measured output y over blocks of samples (both multiplied by the
- * same unit phasor e^{−jωn}, rotated each sample, and summed):
+ * It has no design: give it the sample rate, then measure in one of two ways.
  *
- *     S_yu = Σ Y · conj(U),   S_uu = Σ |U|²,   S_yy = Σ |Y|²
- *     G    = S_yu / S_uu
- *     γ²   = |S_yu|² / (S_uu · S_yy)
+ * - One frequency at a time, with a `SteppedSine`: `begin_bin()` starts a point of the table, and
+ *   `push(u, y)` takes each sample until it returns true.
+ * - All frequencies at once, with a `MultiSine`: `configure_bin()` sets each point, and
+ *   `push_bank(u, y)` takes each sample. Every block updates all the points.
  *
- * γ² needs two or more blocks: over one block |Y·conj(U)|² = |U|²·|Y|² for any
- * data, so a single-block point reports coherence 0 (not measured).
+ * `table()` then holds the magnitude, the phase and the coherence of each point. Pass it to
+ * `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of an
+ * open loop.
  *
- * Two usage modes:
+ * @code
+ * FrequencyResponseEstimator<8> frf{1000.0f}; // 8 points, sampled at 1 kHz
+ * // for each point i, at f [Hz]: discard 5 cycles, then average two blocks of 10 cycles
+ * const size_t settle = frf.coherent_block_size(f, 5);
+ * const size_t block = frf.coherent_block_size(f, 10);
+ * if (frf.begin_bin(i, f, block, 2, settle)) { } // false: refused
+ * // each tick, until it returns true: frf.push(u, y);
+ * // with the table full: const auto modes = design::extract_modes<8, 2>(frf.table());
+ * @endcode
  *
- * 1. Sequential (stepped sine) — @ref begin_bin then @ref push until it
- *    returns true; repeat for each frequency index.
- * 2. Parallel bank (multi-sine) — @ref configure_bin for each tone, then
- *    @ref push_bank; one coherent block updates every configured bin.
+ * A block must hold a whole number of cycles of its frequency. `coherent_block_size(freq_hz, cycles)`
+ * gives its length, and so does the static `coherent_block_size(freq_hz, fs_hz, cycles)` without an
+ * estimator. The coherence needs two blocks or more. A point measured over one block
+ * reports 0, because one block gives 1 for any data.
  *
- * O(1) memory per frequency: the table is `array<FrfPoint, NFreq>`.
+ * @tparam NFreq Number of points in the table (≥ 1)
+ * @tparam T     Scalar type (float for embedded deployment)
  *
- * @tparam NFreq Number of frequency bins in the table.
- * @tparam T     Scalar type (default float for target).
+ * @par Algorithm
+ * Over each block, the input and the output are multiplied by the same unit phasor
+ * @f$e^{-j\omega n}@f$ and summed, which gives their DFTs @f$U@f$ and @f$Y@f$ at the frequency. Summed over
+ * the blocks, with @f$\bar U@f$ the conjugate, they give the H1 estimate and the coherence:
+ * @f[
+ *   S_{yu} = \sum Y \bar U, \quad S_{uu} = \sum |U|^2, \quad S_{yy} = \sum |Y|^2, \qquad
+ *   G = \frac{S_{yu}}{S_{uu}}, \qquad \gamma^2 = \frac{|S_{yu}|^2}{S_{uu} S_{yy}}.
+ * @f]
+ *
+ * @see "System Identification" (Ljung, 1999), §6 (frequency-domain ID)
  */
 template<size_t NFreq, typename T = float>
 class FrequencyResponseEstimator {
 public:
     static_assert(NFreq >= 1, "FrequencyResponseEstimator needs at least one bin");
 
+    /** @brief An estimator with no sample rate: it refuses every point until set_sample_rate() gives it one. */
     constexpr FrequencyResponseEstimator() = default;
 
-    /**
-     * @brief Construct with sample rate.
-     * @param fs_hz Sample rate [Hz] (> 0). Used by @ref coherent_block_size helpers.
-     */
+    /** @brief From the sample rate [Hz], finite and positive. */
     constexpr explicit FrequencyResponseEstimator(T fs_hz) : fs_(fs_hz) {}
 
     /**
-     * @brief Coherent block length for an integer number of cycles.
+     * @brief Returns the block length that holds @p cycles periods of a frequency, round(cycles·fs/f) samples.
      *
-     * N = round(cycles · fs / f). Prefer frequencies that make this exact.
+     * Prefer frequencies that make the length a whole number before the rounding.
      *
-     * @param freq_hz Target frequency [Hz]
-     * @param fs_hz   Sample rate [Hz]
-     * @param cycles  Periods in the block (>= 1)
-     * @return Block length in samples (>= 1)
+     * @param freq_hz Frequency [Hz], finite and positive
+     * @param fs_hz   Sample rate [Hz], finite and positive
+     * @param cycles  Periods in the block, ≥ 1
+     * @return Block length in samples, at least 1; 1 for an argument out of its range
      */
     [[nodiscard]] static constexpr size_t coherent_block_size(T freq_hz, T fs_hz, size_t cycles) {
         if (!damp::finite_positive(freq_hz) || !damp::finite_positive(fs_hz) || cycles == 0) {
@@ -192,27 +187,23 @@ public:
         return N;
     }
 
-    /**
-     * @brief Coherent block length using the estimator's sample rate.
-     */
+    /** @brief Returns the block length that holds @p cycles periods of a frequency, at the estimator's sample rate. */
     [[nodiscard]] constexpr size_t coherent_block_size(T freq_hz, size_t cycles) const {
         return coherent_block_size(freq_hz, fs_, cycles);
     }
 
     /**
-     * @brief Start sequential measurement of table bin @p index.
+     * @brief Starts the measurement of one point of the table, the samples given to push().
      *
-     * Averages @p num_blocks successive blocks of @p block_size samples (after
-     * discarding @p settle_samples). Call @ref push until it returns true. One
-     * block gives no coherence (0); two or more measure it.
+     * It discards `settle_samples`, then averages `num_blocks` successive blocks. It clears the point first,
+     * and replaces a measurement in progress.
      *
-     * @param index          Table index in [0, NFreq)
-     * @param freq_hz        Bin frequency [Hz], in (0, fs/2)
-     * @param block_size     Samples per block
-     * @param num_blocks     Blocks to average for H1 (>= 1; >= 2 for coherence)
-     * @param settle_samples Leading samples discarded (transients)
-     * @return false if refused (bad index, frequency at or above Nyquist, sample rate unset,
-     *         zero block size or count); no measurement is then active.
+     * @param index          Index of the point in the table, below NFreq
+     * @param freq_hz        Frequency [Hz], above 0 and below half the sample rate
+     * @param block_size     Samples per block, ≥ 1
+     * @param num_blocks     Blocks to average, ≥ 1; two or more measure the coherence
+     * @param settle_samples Samples discarded first, while the plant's transient dies out
+     * @return False for an argument out of its range or a sample rate not set; no measurement is then active
      */
     [[nodiscard]] constexpr bool begin_bin(
         size_t index,
@@ -242,17 +233,15 @@ public:
     }
 
     /**
-     * @brief Configure a parallel-bank bin (MultiSine path).
+     * @brief Sets one point of the table for the bank that push_bank() feeds, and clears it.
      *
-     * All bank bins should use the same @p block_size so @ref push_bank
-     * completes them together. Single-block H1 (no multi-block average), so
-     * bank points report no coherence (0).
+     * Give every point the same `block_size`, so that push_bank() completes them together. Each block is an
+     * estimate of its own, without an average over blocks, so these points report a coherence of 0.
      *
-     * @param index      Table index in [0, NFreq)
-     * @param freq_hz    Bin frequency [Hz], in (0, fs/2)
-     * @param block_size Samples per block
-     * @return false if refused (bad index, frequency at or above Nyquist, sample rate unset,
-     *         zero block size); the bin is then left as it was.
+     * @param index      Index of the point in the table, below NFreq
+     * @param freq_hz    Frequency [Hz], above 0 and below half the sample rate
+     * @param block_size Samples per block, ≥ 1
+     * @return False, the point left as it was, for an argument out of its range or a sample rate not set
      */
     [[nodiscard]] constexpr bool configure_bin(size_t index, T freq_hz, size_t block_size) {
         if (!bin_ok(index, freq_hz, block_size)) {
@@ -266,8 +255,9 @@ public:
     }
 
     /**
-     * @brief Sequential path: feed one (u, y) sample pair.
-     * @return true when the active bin has finished all averaging blocks.
+     * @brief Adds one sample pair to the point begin_bin() started, and returns true when the point is measured.
+     * @param u Plant input of this sample
+     * @param y Plant output of this sample
      */
     [[nodiscard]] constexpr bool push(T u, T y) {
         if (!sequential_active_) {
@@ -291,9 +281,13 @@ public:
     }
 
     /**
-     * @brief Parallel path: feed one sample into every configured bank bin.
-     * @return true when at least one bin completed a block on this sample (its table entry
-     *         was updated); bins with equal block sizes complete together.
+     * @brief Adds one sample pair to every point configure_bin() set, and returns true when one of them completes a block.
+     *
+     * Points of the same block size complete together. The next block then starts, and replaces their results
+     * when it completes.
+     *
+     * @param u Plant input of this sample
+     * @param y Plant output of this sample
      */
     [[nodiscard]] constexpr bool push_bank(T u, T y) {
         bool any_active = false;
@@ -317,19 +311,19 @@ public:
         return any_active && completed;
     }
 
-    /** @brief FRF table (fixed size; check @c FrfPoint::valid per entry). */
+    /** @brief The table of measured points; check each one's `valid`. */
     [[nodiscard]] constexpr const damp::array<FrfPoint<T>, NFreq>& table() const { return table_; }
 
-    /** @brief Mutable table (e.g. host post-processing). */
+    /** @brief The same table, to change, such as in post-processing on a host. */
     [[nodiscard]] constexpr damp::array<FrfPoint<T>, NFreq>& table() { return table_; }
 
-    /** @brief One table entry. */
+    /** @brief The point @p i of the table, i below size(). */
     [[nodiscard]] constexpr const FrfPoint<T>& point(size_t i) const { return table_[i]; }
 
-    /** @brief Number of table slots (template size). */
+    /** @brief Number of points in the table, NFreq. */
     [[nodiscard]] static constexpr size_t size() { return NFreq; }
 
-    /** @brief Count of currently valid points. */
+    /** @brief Number of points measured so far. */
     [[nodiscard]] constexpr size_t valid_count() const {
         size_t n = 0;
         for (size_t i = 0; i < NFreq; ++i) {
@@ -340,13 +334,13 @@ public:
         return n;
     }
 
-    /** @brief Sample rate [Hz] (0 if unset). */
+    /** @brief The sample rate [Hz]; 0 when it is not set. */
     [[nodiscard]] constexpr T sample_rate() const { return fs_; }
 
-    /** @brief Set sample rate [Hz] (must be > 0 before begin_bin / configure_bin). */
+    /** @brief Sets the sample rate [Hz] for the points started or set from now on. */
     constexpr void set_sample_rate(T fs_hz) { fs_ = fs_hz; }
 
-    /** @brief Clear the table and abort any in-progress measurement. */
+    /** @brief Clears the table and the bank, and stops a measurement in progress; the sample rate stays. */
     constexpr void reset() {
         sequential_active_ = false;
         blocks_done_ = 0;
@@ -424,28 +418,27 @@ private:
     damp::array<bool, NFreq>                 bank_active_{};
 };
 
-/**
- * @brief Peak (resonance) or valley (anti-resonance) on an FRF magnitude curve.
- */
+/** @brief Tells a peak of |G| (a resonance) from a valley (an anti-resonance). */
 enum class FrfFeatureKind : uint8_t {
-    Peak,  ///< Local |G| maximum — mechanical / filter resonance
-    Valley ///< Local |G| minimum — anti-resonance / transmission zero
+    Peak,  ///< Local maximum of |G|: a resonance
+    Valley ///< Local minimum of |G|: an anti-resonance, or transmission zero
 };
 
 /**
- * @brief One extracted FRF extremum (peak or valley).
+ * @brief Holds one resonance or anti-resonance of a measured frequency response.
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = float>
 struct ResonantMode {
-    FrfFeatureKind kind{FrfFeatureKind::Peak}; ///< Peak vs valley
-    T              omega_n{T{0}};              ///< Natural frequency [rad/s]
-    T              frequency_hz{T{0}};         ///< Natural frequency [Hz]
-    T              zeta{T{0}};                 ///< Damping ratio (half-power / double-power BW); 0 = not estimated
-    T              peak_gain{T{0}};            ///< |G| at the extremum
-    bool           valid{false};               ///< Extremum found, with ζ estimated (or with ζ = 0 when require_valid_zeta is false)
+    FrfFeatureKind kind{FrfFeatureKind::Peak}; ///< Peak or valley
+    T              omega_n{T{0}};              ///< Frequency of the extremum [rad/s], one of the table's
+    T              frequency_hz{T{0}};         ///< The same frequency [Hz]
+    T              zeta{T{0}};                 ///< Damping ratio ζ from the bandwidth, from 0 to 1; 0 when it is not estimated
+    T              peak_gain{T{0}};            ///< |G| there
+    bool           valid{false};               ///< True for an extremum found
 
+    /** @brief The same mode in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ResonantMode<U> as() const {
         return detail::convert<T, U>(*this);
@@ -453,36 +446,38 @@ struct ResonantMode {
 };
 
 /**
- * @brief Configuration for FRF peak / valley extraction.
+ * @brief Sets which peaks and valleys the extraction keeps from a measured frequency response.
  *
- * @tparam T Scalar type.
+ * Without it every local extremum whose bandwidth the table shows is kept. On a noisy table, raise
+ * `min_prominence` or, for points measured over two blocks or more, `min_coherence`.
+ *
+ * @tparam T Scalar type
  */
 template<typename T = float>
 struct ModeExtractorConfig {
-    T    min_peak_gain{T{0}};      ///< Peaks: ignore if |G| below this
-    T    max_valley_gain{T{0}};    ///< Valleys: if > 0, ignore if |G| above this (0 = no cap)
-    T    min_prominence{T{0}};     ///< Extremum must differ from neighbors by this amount
-    T    min_coherence{T{0}};      ///< If > 0, require point.coherence >= this
-    bool require_valid_zeta{true}; ///< Drop extrema without a half-power BW; if false they are kept, valid, with ζ = 0 (not estimated)
+    T    min_peak_gain{T{0}};      ///< Smallest |G| of a peak that is kept (default 0)
+    T    max_valley_gain{T{0}};    ///< Largest |G| of a valley that is kept; 0 (default) is no limit
+    T    min_prominence{T{0}};     ///< Least difference in |G| between an extremum and each of its two neighbors (default 0)
+    T    min_coherence{T{0}};      ///< Least coherence γ² of an extremum and of its two neighbors, up to 1; 0 (default) does not check it
+    bool require_valid_zeta{true}; ///< Whether an extremum whose bandwidth the table does not show is dropped (default true); false keeps it, with ζ = 0
 };
 
 /**
- * @brief Result of reducing an FRF table to at most MaxModes peaks (resonances).
+ * @brief The peaks or the valleys of a measured frequency response, at most MaxModes of them.
  *
- * Sorted by descending |G|. Feeds input shapers and notch compensators.
- *
- * @tparam MaxModes Capacity of the mode table.
- * @tparam T        Scalar type.
+ * @tparam MaxModes Capacity of the list
+ * @tparam T        Scalar type
  */
 template<size_t MaxModes, typename T = float>
 struct [[nodiscard]] ModeExtractorResult {
-    damp::array<ResonantMode<T>, MaxModes> modes{};
-    size_t                                 count{0};
-    bool                                   success{false};
+    damp::array<ResonantMode<T>, MaxModes> modes{};        ///< The modes found, the first count entries: peaks from the highest |G| down, valleys from the lowest up
+    size_t                                 count{0};       ///< Number of modes found, at most MaxModes
+    bool                                   success{false}; ///< True when at least one mode was found
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
+    /** @brief The same modes in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ModeExtractorResult<MaxModes, U> as() const {
         return detail::convert<T, U>(*this);
@@ -490,23 +485,24 @@ struct [[nodiscard]] ModeExtractorResult {
 };
 
 /**
- * @brief Combined peak + valley reduction of an FRF table.
+ * @brief The peaks and the valleys of a measured frequency response.
  *
- * @tparam MaxPeaks   Capacity for resonances
- * @tparam MaxValleys Capacity for anti-resonances
+ * @tparam MaxPeaks   Capacity for the resonances
+ * @tparam MaxValleys Capacity for the anti-resonances
  * @tparam T          Scalar type
  */
 template<size_t MaxPeaks, size_t MaxValleys, typename T = float>
 struct [[nodiscard]] FrfFeatureResult {
-    damp::array<ResonantMode<T>, MaxPeaks>   peaks{};
-    damp::array<ResonantMode<T>, MaxValleys> valleys{};
-    size_t                                   peak_count{0};
-    size_t                                   valley_count{0};
-    bool                                     success{false};
+    damp::array<ResonantMode<T>, MaxPeaks>   peaks{};         ///< The resonances found, from the highest |G| down
+    damp::array<ResonantMode<T>, MaxValleys> valleys{};       ///< The anti-resonances found, from the lowest |G| up
+    size_t                                   peak_count{0};   ///< Number of resonances found, at most MaxPeaks
+    size_t                                   valley_count{0}; ///< Number of anti-resonances found, at most MaxValleys
+    bool                                     success{false};  ///< True when at least one of either was found
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
+    /** @brief The same features in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr FrfFeatureResult<MaxPeaks, MaxValleys, U> as() const {
         return detail::convert<T, U>(*this);
@@ -514,23 +510,21 @@ struct [[nodiscard]] FrfFeatureResult {
 };
 
 /**
- * @brief Open-loop margins read from a discrete FRF table (on-target).
+ * @brief The stability margins of a measured open loop.
  *
- * Frequencies are in Hz (table units). Phase margins in degrees; gain margin
- * in dB (positive ⇒ stable for classical loop).
- *
- * @tparam T Scalar type.
+ * @tparam T Scalar type
  */
 template<typename T = float>
 struct FrfMargins {
-    T    phase_margin_deg{T{0}};   ///< PM at gain crossover, in (−180°, 180°] (negative: closed loop unstable)
-    T    gain_crossover_hz{T{0}};  ///< |G| = 1 crossing
-    T    gain_margin_db{T{0}};     ///< GM at phase crossover (−180°)
-    T    phase_crossover_hz{T{0}}; ///< phase = −π crossing
-    bool has_phase_margin{false};
-    bool has_gain_margin{false};
-    bool success{false}; ///< true if at least one margin was found
+    T    phase_margin_deg{T{0}};   ///< Phase margin at the gain crossover [deg], from −180 to 180; negative on an unstable closed loop
+    T    gain_crossover_hz{T{0}};  ///< Frequency where |L| falls through 1 [Hz]
+    T    gain_margin_db{T{0}};     ///< Gain margin at the phase crossover [dB]; positive when |L| is below 1 there
+    T    phase_crossover_hz{T{0}}; ///< Frequency where the phase crosses −180° [Hz]
+    bool has_phase_margin{false};  ///< True when the table holds a gain crossover
+    bool has_gain_margin{false};   ///< True when the table holds a phase crossover
+    bool success{false};           ///< True when at least one margin was found
 
+    /** @brief The same margins in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr FrfMargins<U> as() const {
         return detail::convert<T, U>(*this);
@@ -737,9 +731,33 @@ template<size_t NFreq, size_t MaxModes, typename T>
 } // namespace detail
 
 /**
- * @brief Extract resonant peaks (local |G| maxima) from an FRF table.
+ * @brief Finds at most MaxModes local maxima of |G| in the table, the highest first.
  *
- * Half-power bandwidth → ζ ≈ Δf / (2 fₙ). Strongest peaks first.
+ * Extracts the resonances of a measured frequency response, with the frequency, the damping ratio and
+ * the gain of each. Use them to place a `design::notch`, for example. The table is the one a
+ * `FrequencyResponseEstimator` measured, its frequencies in ascending order.
+ *
+ * @code
+ * // frf is a FrequencyResponseEstimator<41> whose table is measured
+ * const auto modes = design::extract_modes<41, 2>(frf.table(), {.min_prominence = 0.1f}); // at most 2 of 41 points
+ * // if (modes.success): modes.modes[0].frequency_hz, .zeta and .peak_gain are the strongest resonance's
+ * @endcode
+ *
+ * A resonance is a point whose |G| is above its left neighbor's and not below its right one's. Its
+ * frequency is the point's own, so space the table's points closely around a resonance.
+ *
+ * @tparam NFreq    Number of points in the table, given before MaxModes
+ * @tparam MaxModes Most resonances to keep. The call gives the table's length first: `extract_modes<NFreq, MaxModes>(table)`.
+ * @tparam T        Scalar type
+ * @param table The measured points, in ascending order of frequency, at least 3.
+ * @param cfg   Which peaks are kept; left out, every one whose bandwidth the table shows.
+ * @return The resonances (@ref ModeExtractorResult), the highest |G| first. `success` is false when there is none.
+ *
+ * @par Algorithm
+ * The damping ratio comes from the half-power bandwidth,
+ * @f$\zeta \approx \Delta f / (2 f_n)@f$, with @f$\Delta f@f$ the width of the peak where
+ * @f$|G| = |G|_{peak}/\sqrt{2}@f$, interpolated linearly between the points. It is approximate on a
+ * coarse table and holds for light damping.
  *
  * @see "Vibration Testing: Theory and Practice" (McConnell, 1995)
  */
@@ -752,10 +770,33 @@ template<size_t NFreq, size_t MaxModes, typename T = float>
 }
 
 /**
- * @brief Extract anti-resonance valleys (local |G| minima) from an FRF table.
+ * @brief Finds at most MaxModes local minima of |G| in the table, the deepest first.
  *
- * Double-power (+3 dB) bandwidth → ζ. Deepest valleys first.
- * Feeds band-pass / peaking compensators and two-mass zero placement.
+ * Extracts the anti-resonances of a measured frequency response, with the frequency, the damping ratio
+ * and the gain of each. Use them to place the zeros of a two-mass model, or a `design::peaking` filter,
+ * for example. The table is the one a `FrequencyResponseEstimator` measured, its frequencies in
+ * ascending order.
+ *
+ * @code
+ * // frf is a FrequencyResponseEstimator<41> whose table is measured
+ * const auto valleys = design::extract_valleys<41, 2>(frf.table(), {.max_valley_gain = 0.2f}); // at most 2 of 41 points
+ * // if (valleys.success): valleys.modes[0].frequency_hz, .zeta and .peak_gain are the deepest one's
+ * @endcode
+ *
+ * An anti-resonance is a point whose |G| is below its left neighbor's and not above its right one's. Its
+ * frequency is the point's own, so space the table's points closely around it.
+ *
+ * @tparam NFreq    Number of points in the table, given before MaxModes
+ * @tparam MaxModes Most anti-resonances to keep. The call gives the table's length first: `extract_valleys<NFreq, MaxModes>(table)`.
+ * @tparam T        Scalar type
+ * @param table The measured points, in ascending order of frequency, at least 3.
+ * @param cfg   Which valleys are kept; left out, every one whose bandwidth the table shows.
+ * @return The anti-resonances (@ref ModeExtractorResult), the lowest |G| first. `success` is false when there is none.
+ *
+ * @par Algorithm
+ * The damping ratio comes from the double-power bandwidth,
+ * @f$\zeta \approx \Delta f / (2 f_n)@f$, with @f$\Delta f@f$ the width of the valley where
+ * @f$|G| = \sqrt{2}\,|G|_{min}@f$, interpolated linearly between the points.
  */
 template<size_t NFreq, size_t MaxModes, typename T = float>
 [[nodiscard]] constexpr ModeExtractorResult<MaxModes, T> extract_valleys(
@@ -766,7 +807,25 @@ template<size_t NFreq, size_t MaxModes, typename T = float>
 }
 
 /**
- * @brief Extract peaks and valleys in one pass over the FRF table.
+ * @brief Finds at most MaxPeaks local maxima and MaxValleys local minima of |G| in the table.
+ *
+ * Extracts the resonances and the anti-resonances of a measured frequency response in one call. It is
+ * `design::extract_modes` and `design::extract_valleys` on the same table with the same settings, and
+ * their pages give the method.
+ *
+ * @code
+ * // frf is a FrequencyResponseEstimator<41> whose table is measured
+ * const auto features = design::extract_frf_features<41, 2, 2>(frf.table());
+ * // features.peaks[i] for i < features.peak_count, features.valleys[i] for i < features.valley_count
+ * @endcode
+ *
+ * @tparam NFreq      Number of points in the table, given first
+ * @tparam MaxPeaks   Most resonances to keep. The call gives the table's length first: `extract_frf_features<NFreq, MaxPeaks, MaxValleys>(table)`.
+ * @tparam MaxValleys Most anti-resonances to keep
+ * @tparam T          Scalar type
+ * @param table The measured points, in ascending order of frequency, at least 3.
+ * @param cfg   Which peaks and valleys are kept; left out, every one whose bandwidth the table shows.
+ * @return Both lists (@ref FrfFeatureResult). `success` is false when both are empty.
  */
 template<size_t NFreq, size_t MaxPeaks, size_t MaxValleys, typename T = float>
 [[nodiscard]] constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
@@ -785,20 +844,33 @@ template<size_t NFreq, size_t MaxPeaks, size_t MaxValleys, typename T = float>
 }
 
 /**
- * @brief Gain / phase margins from a fixed on-target FRF table.
+ * @brief Finds the gain crossover and the phase crossover of the table, and the margin at each.
  *
- * Treats the table as open-loop L(jω) (or plant G if that is what was measured).
- * - Gain crossover: |G| crosses 1 (descending). PM = 180° + ∠G at that f, wrapped to (−180°, 180°].
- * - Phase crossover: ∠G crosses −π. GM_dB = −20 log₁₀(|G|) at that f.
+ * Computes the gain and phase margins of a loop from its measured frequency response. Give it the
+ * open loop L, the controller times the plant. A table of the plant alone gives the margins of unity
+ * feedback around it.
  *
- * Stored phases may be wrapped to (−π, π]: consecutive valid bins are unwrapped
- * on the fly (each step taken as the shortest arc), so bins must be dense
- * enough that the true phase moves less than π between neighbours.
+ * @code
+ * // frf is a FrequencyResponseEstimator<41> whose table holds the open loop
+ * const auto margins = design::margins_from_frf(frf.table());
+ * // if (margins.has_phase_margin): margins.phase_margin_deg, at margins.gain_crossover_hz
+ * @endcode
  *
- * @tparam NFreq Table length
+ * Each margin is read at the first crossing in the table. The phases may be wrapped into one turn:
+ * successive points are unwrapped by the shortest arc. Space the points so that the true phase moves by
+ * less than 180° between two of them. A point that is not `valid` is skipped, and so is a crossing next
+ * to it.
+ *
+ * @tparam NFreq Number of points in the table
  * @tparam T     Scalar type
- * @param table  FRF points
- * @return FrfMargins
+ * @param table The measured points of the open loop, in ascending order of frequency, at least 2.
+ * @return The margins found (@ref FrfMargins). `success` is false when the table holds neither crossover.
+ *
+ * @par Algorithm
+ * The gain crossover is where @f$|L|@f$ falls through 1, and the phase margin is
+ * @f$180^\circ + \angle L@f$ there. The phase crossover is where @f$\angle L@f$ crosses
+ * @f$-180^\circ@f$, and the gain margin is @f$-20\log_{10}|L|@f$ there. Both are interpolated linearly
+ * between two points.
  */
 template<size_t NFreq, typename T = float>
 [[nodiscard]] constexpr FrfMargins<T> margins_from_frf(const damp::array<FrfPoint<T>, NFreq>& table) {

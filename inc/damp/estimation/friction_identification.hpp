@@ -7,23 +7,10 @@
 
 /**
  * @file friction_identification.hpp
- * @brief Stribeck friction parameters from steady-velocity data.
+ * @brief Fits the Stribeck friction curve of an axis to steady-speed data (design::fit_friction)
  *
- * Run the axis at a set of constant speeds in both directions (a velocity loop is
- * enough) and record the steady force or torque it takes at each: that is the
- * friction curve. fit_friction returns its static part (Fc, Fs, vs, Fv) as
- * FrictionParams, ready for stribeck_force. LuGre also needs the presliding
- * stiffness σ₀ and damping σ₁, which steady-speed data do not show: they come
- * from a small-displacement experiment (with σ₀ = 0, LuGre outputs Fv·v only).
- *
- * @code
- * damp::array<double, 24> v = {...}, F = {...};      // speeds and steady torques, both directions
- * const auto fit = design::fit_friction(v, F);
- * if (fit.success) { const double F_ff = stribeck_force(fit.params, v_ref); }
- * @endcode
- *
- * The data are fixed-size arrays, so the fit also runs on the
- * target after a commissioning sweep, or in a constant expression.
+ * The data are arrays of fixed size, so the fit also runs on the target after a commissioning sweep, or
+ * in a constant expression.
  */
 
 #include "damp/backend.hpp"
@@ -37,20 +24,23 @@
 namespace damp::design {
 
 /**
- * @brief Result of fit_friction.
- * @tparam T Scalar type.
+ * @brief Result of a friction fit: the curve's parameters, the offset in the data, the residual, and
+ *        whether and why the fit failed.
+ *
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] FrictionFitResult {
-    FrictionParams<T> params{}; ///< Fc, Fs, vs, Fv fitted; σ₀, σ₁, vd left at 0 (not seen at steady speed)
+    FrictionParams<T> params{}; ///< Fc, Fs, vs and Fv fitted; σ₀, σ₁ and vd are 0, since steady speed does not show them
     /**
-     * @brief Direction-independent force in the data (gravity on a vertical axis, a sensor offset); equivalently an
-     * asymmetric Coulomb level, Fc ± offset in the two directions. Not part of the friction.
+     * @brief Force in the data that does not depend on the direction, such as gravity on a vertical axis or
+     *        a sensor's offset. It is the same as a Coulomb level that differs between the directions,
+     *        Fc ± offset, and is not part of `params`.
      */
     T            offset{};
-    T            rms_residual{};                          ///< RMS of the fit residual, in the force unit (the noise left over)
-    bool         success{false};                          ///< status == DesignStatus::ok
-    DesignStatus status{DesignStatus::invalid_parameter}; ///< ok; invalid_parameter: too few usable samples; singular: the speeds do not identify the curve
+    T            rms_residual{};                          ///< RMS of what the curve does not explain, in the force's unit
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the fit failed
 
     /** @brief True when the fit succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -252,42 +242,63 @@ template<typename T, size_t N>
 } // namespace detail
 
 /**
- * @brief Fit the steady friction curve F(v) = (Fc + (Fs − Fc)·e^{−(v/vs)²})·sign(v) + Fv·v + offset.
+ * @brief Fits Fc, Fs, vs, Fv and an offset to the forces measured at a set of steady speeds.
  *
- * For a fixed Stribeck speed @f$ v_s @f$ the curve is linear in @f$ F_c @f$,
- * @f$ F_s - F_c @f$, @f$ F_v @f$ and the offset, so those come from a least-squares solve
- * (with @f$ F_c,\ F_s - F_c,\ F_v \ge 0 @f$ enforced exactly). @f$ v_s @f$ is the one
- * nonlinear parameter: a 1-D search over it, a log-spaced grid from half the slowest to the
- * fastest measured speed, then a golden-section refinement around the best grid point — a
- * fixed number of evaluations, so the cost is bounded and there is nothing to diverge. The
- * error is least squares throughout, so zero-mean noise averages out; more points at low
- * speed sharpen @f$ v_s @f$.
+ * Fits the Stribeck friction curve of an axis to the forces that hold it at a set of steady speeds. Run
+ * the axis at constant speeds in both directions, under a velocity loop, and record the steady force or
+ * torque at each. The result is a `FrictionParams`: the Coulomb level @f$F_c@f$, the breakaway level
+ * @f$F_s@f$, the Stribeck speed @f$v_s@f$ and the viscous coefficient @f$F_v@f$. Use it with
+ * `stribeck_force`, for friction feedforward for example.
  *
- * A Stribeck dip is reported only when the data resolve it: measured speeds on both sides
- * of @f$ v_s @f$, and a fit enough better than the curve without a dip to pay for its two
- * extra parameters (Bayesian information criterion). Otherwise — the dip is below the
- * slowest measurement, or what looks like one is noise — the curve has none:
- * @f$ F_s = F_c @f$. A resolved dip also needs measured speeds past @f$ 2 v_s @f$, where the
- * Stribeck term has fallen below 2 % of @f$ F_s - F_c @f$: without data in the Coulomb regime
- * @f$ F_c @f$ and @f$ F_v @f$ are not identifiable, and the fit fails (singular). On
- * dip-free data the noise draws that pass the information criterion (about 1/n of them)
- * report a dip, or fail when their @f$ v_s @f$ lies above half the fastest speed.
+ * @code
+ * damp::array<double, 24> v{}; // speeds, in both directions
+ * damp::array<double, 24> F{}; // the steady force at each
+ * // after the sweep has filled both:
+ * const auto fit = design::fit_friction(v, F);
+ * if (fit.success) { const double F_ff = stribeck_force(fit.params, v_ref); }
+ * @endcode
  *
- * Samples at zero speed or not finite are skipped (at rest the force is anything up to the
- * breakaway level, which is not a steady-sliding measurement).
+ * `LuGre` also needs the presliding stiffness σ₀ and damping σ₁, which steady speeds do not show. They
+ * come from a test at small displacements. With σ₀ = 0 its `step()` returns @f$F_v v@f$ alone.
  *
- * @param speed sliding speeds (both directions; any unit)
- * @param force steady friction force or torque at each speed (the effort to hold the speed)
- * @return @ref FrictionFitResult
+ * Samples at zero speed or that are not finite are skipped. At rest the force is anything up to the
+ * breakaway level, which does not measure steady sliding.
+ *
+ * The fit reports a Stribeck dip (@f$F_s > F_c@f$) only when the data resolve one: measured speeds on both
+ * sides of @f$v_s@f$, and a fit enough better than the curve without a dip to pay for its two extra
+ * parameters. Otherwise the dip is below the slowest speed measured, or is noise, and the fit gives
+ * @f$F_s = F_c@f$. A dip also needs measured speeds past @f$2 v_s@f$, where its term is below 2 % of
+ * @f$F_s - F_c@f$. Without them @f$F_c@f$ and @f$F_v@f$ cannot be told apart, and the fit fails. More
+ * points at low speed sharpen @f$v_s@f$.
+ *
+ * On data without a dip, the noise passes for one in about one sweep out of n, with n the number of
+ * samples. The fit then reports a dip, or fails when its @f$v_s@f$ is above half the fastest speed.
+ *
+ * @param speed Steady speeds, in both directions, in any unit.
+ * @param force Steady force or torque that holds each speed, in any unit.
+ * @return Fit (@ref FrictionFitResult) holding the parameters, the offset, the residual and the status.
  *
  * @par Errors
- * - `invalid_parameter`: fewer than two usable samples in a direction, or five in all.
- * - `singular`: one speed alone in each direction, which cannot tell Fc from Fv; a Stribeck dip with no speed
- *   past it, or on fewer than four speeds or five counted with their direction, which fit any vs; or a dip down
- *   to Fc = 0, which no friction model has.
+ * - `invalid_parameter`: fewer than two usable samples in one of the directions, or fewer than five in
+ *   all.
+ * - `singular`: the speeds do not identify the curve. Either there is one speed alone in each direction,
+ *   which cannot tell @f$F_c@f$ from @f$F_v@f$, or there is a Stribeck dip with no speed past
+ *   @f$2 v_s@f$, on fewer than four speeds, on fewer than five counted with their direction, or down to
+ *   @f$F_c = 0@f$, which no friction model has.
+ *
+ * @par Algorithm
+ * The curve is
+ * @f[
+ *   F(v) = \left(F_c + (F_s - F_c)\,e^{-(v/v_s)^2}\right)\operatorname{sign}(v) + F_v v + F_0,
+ * @f]
+ * with @f$F_0@f$ the offset. At a fixed @f$v_s@f$ it is linear in @f$F_c@f$, @f$F_s - F_c@f$, @f$F_v@f$ and
+ * @f$F_0@f$, which a least-squares solve gives, with the first three held at 0 or above exactly. The fit
+ * searches for @f$v_s@f$ over a logarithmic grid from half the slowest to the fastest measured speed, then
+ * refines it by golden section around the best grid point. The number of evaluations is fixed. The
+ * Bayesian information criterion decides whether the data resolve a dip.
  *
  * @see "Friction Models and Friction Compensation" (Olsson, Åström, Canudas de Wit, Gäfvert,
- *      Lischinsky, 1998), Eur. J. Control 4(3) — the static map and its steady-velocity identification
+ *      Lischinsky, 1998), Eur. J. Control 4(3): the static map and its steady-velocity identification
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr FrictionFitResult<T> fit_friction(const damp::array<T, N>& speed, const damp::array<T, N>& force) {

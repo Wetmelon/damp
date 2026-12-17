@@ -32,7 +32,7 @@ namespace damp {
 
 namespace design {
 
-/** @brief an LQI design's result: the gain on [x; xi] and the integral action; with an input delay, on [x; v(k−1); …; v(k−NID); xi]. */
+/** @brief Names the result of an LQI design: the gain on [x; ξ], with the delay states of an input delay before ξ, and the integral action. */
 template<size_t NX, size_t NU, size_t NI, typename T = double, size_t NY = NX, size_t NID = 0>
 using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, NI, NID>;
 
@@ -40,50 +40,52 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, NI, NID>;
 
 /**
  * @ingroup discrete_controllers
- * @brief Linear-quadratic regulator with integral action, on the measured state: the StateFeedback of a design with integrators and no filter
+ * @brief Runs an LQI on the measured state: the `StateFeedback` of a design with integrators and no
+ *        estimator.
  *
- * Runs design::state_feedback with an IntegralAction. xi integrates y_ref − Ci·C·x; the law is u = u* − K·[x − x*; xi]. The tick is
- * step(y_ref, x), or update(x), control(y_ref), back_calculate, predict() (predict advances xi), with
- * (x*, u*) the steady state for y_ref at the design's IntegralAction::reference_weight; feedforward from a planned
- * trajectory (x_ref, u_ref) is control(y_ref, x_ref, u_ref), or step(y_ref, x_ref, u_ref, x). The
- * command is clamped into the design's ActuatorLimits, its move into an ActuatorRateLimits, and xi into
- * IntegralAction::limits (unbounded by default; limits() reads them and set_limits() moves them at
- * run time), and predict() holds the integrators against those clamps; back_calculate(u_sat) before it reports a stage that clamps after
- * the law.
+ * `LQI law{res.as<float>()}` refuses a design without an `IntegralAction` or with an estimator,
+ * with a message. `StateFeedback` lists the members, the order of the tick and the limits.
  *
- * A design with an InputDelay (NID > 0) runs on [x; v(k−1); …; v(k−NID); xi]: update takes the
- * plant state x, and predict shifts the input back_calculate recorded (else the last command)
- * into the delay states, so it runs every tick. x_ref is the plant's; the delay states' reference is u_ref.
+ * @code
+ * static constinit LQI law{kRes.as<float>()};
+ * // each tick:
+ * u = law.step(y_ref, x);
+ * @endcode
+ *
+ * The integrators ξ accumulate `y_ref − Ci·y`, with y the plant's output at the state x. The law is
+ * `u = u* − K·[x − x*; ξ]`, where `(x*, u*)` is the steady state for `y_ref` at the design's
+ * `IntegralAction::reference_weight`. `predict()` advances ξ, so it has to run every tick. A
+ * planned trajectory goes after `y_ref`: `step(y_ref, x_ref, u_ref, x)`.
+ *
+ * `predict()` holds the integrators against the clamps on the command and on its move, and ξ stays
+ * inside `IntegralAction::limits`. Call `back_calculate(u_sat)` before it where a stage after the
+ * law clamps.
+ *
+ * With a `MeasuredDisturbance`, each form takes d before the measurement. The law feeds d forward
+ * through the steady state that holds the integrated outputs at 0 under it, and the integrators
+ * take up what the model leaves.
+ *
+ * With an `InputDelay`, `update(x)` still takes the plant's state, and the law holds the commands
+ * on their way itself.
+ *
+ * `track(u, …)` preloads ξ so that `control` at this state would return u, clamped into the
+ * actuator limits. That is exact with at least as many integrators as inputs, and the nearest
+ * command to u with fewer. ξ is then clamped into its own limits. A `design::Handover` fades what
+ * the preload leaves.
  *
  * @note Compare with MATLAB®'s lqi.
- *
- * A design with a MeasuredDisturbance (NM > 0) feeds d forward through the steady state under it
- * that holds the integrated outputs at 0, u = u_t(d) − K·[x − x_t(d); xi], and the integrators
- * hold y_ref and take up what the model leaves: control(y_ref, d), step(y_ref, d, x), control(y_ref, x_ref,
- * u_ref, d), step(y_ref, x_ref, u_ref, d, x).
- *
- * While another source drives the plant (an operator, another law), track(u, …) takes the place of
- * each step(…), its arguments step's with the input applied first: track(u, y_ref, x),
- * track(u, y_ref, x_ref, u_ref, x), track(u, y_ref, d, x), track(u, y_ref, x_ref, u_ref, d, x). It holds the
- * state, the delay states take u, and ξ is preloaded through (∂u/∂ξ)⁺ so that control here would
- * return u (u clamped into its actuator limits): exactly with NI ≥ NU, the least-squares ξ with fewer,
- * then clamped into the integrators' limits. The first step after it moves from u by what the
- * period changed, at most an ActuatorRateLimits' rate times T_s. A design::Handover fades what the preload
- * leaves.
- *
- * The alias takes integrators (NI > 0) on the measured state, so `LQI law{res}` refuses a design
- * without them or with a filter. StateFeedback lists the members and the tick.
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs
  * @tparam NI    Integrators (at least one)
  * @tparam T     Scalar
  * @tparam NY    Measured outputs, the ones the integrators read through C
- * @tparam Store Where the matrices live (detail::HeldGains: members)
+ * @tparam Store Where the matrices live (in the object by default)
  * @tparam NID   Input delay states per input the law holds (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
- * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false: none)
+ * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false:
+ *               none)
  * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  * @tparam NZ    Tracked outputs, y_ref's: NI, or more with integrators on some of them
  */

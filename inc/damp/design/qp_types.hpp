@@ -54,26 +54,39 @@ template<typename T>
 
 namespace design {
 
-/**
- * @brief Termination status of a QP solve, or Refused for a tick a runtime could not solve on
- */
+/** @brief Says how a QP solve ended, or that a tick had no solve to run (Refused). */
 enum class QPStatus : uint8_t {
-    Success,             ///< KKT point found: primal feasible, dual feasible, complementary
-    MaxIterations,       ///< Iteration budget exhausted — x is NOT guaranteed primal feasible (dual method)
-    Infeasible,          ///< Constraints admit no solution
-    Degenerate,          ///< Active-set normals became numerically dependent
-    NotPositiveDefinite, ///< H failed its Cholesky factorization
-    Unbounded,           ///< (ADMM) The objective decreases without bound on the feasible set: H d = 0, A d ≤ 0, fᵀd < 0
+    Success,             ///< Solved: x meets every constraint and no other point costs less, to the solver's tolerance
+    MaxIterations,       ///< The iteration budget ran out: x may violate the constraints
+    Infeasible,          ///< No x meets every constraint
+    Degenerate,          ///< The numerics broke down: the active constraints are too close to dependent, or an interior-point step did not factor
+    NotPositiveDefinite, ///< H did not factor, so it is not positive definite (for ADMM, not positive semidefinite)
+    Unbounded,           ///< The cost decreases without bound on the feasible set: H d = 0, A d ≤ 0, fᵀd < 0 for some d (only ADMM reports it)
     NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported (x, λ and the objective zero)
     Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid() (no solver returns it)
 };
 
 /**
- * @brief Sentinel bound treated as "no constraint" on that row
+ * @brief Returns the sentinel to write in a bound vector where a row has no limit.
  *
- * Any row with @f$ b_i \ge @f$ unbounded_bound()/4 is skipped entirely, so
- * the arithmetic @f$ n_i^\top x - b_i @f$ is never evaluated on sentinel rows
- * (finite-math safe). +Inf is not one: a solver refuses a NaN or ±Inf bound (NonFinite).
+ * Returns the sentinel to write in a bound vector where a row has no limit: the largest finite value
+ * of `T`. A QP then has the same size whichever of its limits are in use, and a limit switches on or
+ * off by its bound alone.
+ *
+ * @code
+ * const Matrix A{{1.0, 0.0}, {0.0, 1.0}};
+ * const ColVec b{2.0, design::unbounded_bound<double>()}; // x₀ ≤ 2, and x₁ has no limit
+ * @endcode
+ *
+ * The QP solvers, `design::project_affine`, `ActionGovernor` and `design::maximal_invariant_set` skip
+ * a row whose bound is at or above a quarter of it, so a sentinel that has been scaled a little still
+ * counts. A lower limit, as in a `Bounds`, is absent at its negative. A `Bounds` end left out is
+ * already unbounded.
+ *
+ * +Inf is not a sentinel. A solver refuses a bound that is NaN or ±Inf (`QPStatus::NonFinite`).
+ *
+ * @tparam T Scalar type of the bound vector (`float` or `double`)
+ * @return The largest finite value of T.
  */
 template<typename T>
 [[nodiscard]] constexpr T unbounded_bound() {
@@ -82,23 +95,22 @@ template<typename T>
 
 /**
  * @struct QPResult
- * @brief Result of a dense QP solve
+ * @brief Holds the answer of a QP solve: the minimizer, the multipliers, the cost and how it ended.
  *
- * Contains the minimizer x, the Lagrange multipliers of the inequality
- * constraints, the objective value, and the iteration count actually used.
- * Use .as<float>() to convert for embedded deployment.
+ * `as<float>()` converts it to another scalar.
  *
  * @note Compare with MATLAB®'s [x, fval, exitflag, ~, lambda] = quadprog(...) outputs.
  */
 template<size_t NV, size_t NI, typename T = double>
 struct [[nodiscard]] QPResult {
-    ColVec<NV, T> x{};                             ///< Minimizer
-    ColVec<NI, T> lambda{};                        ///< Multipliers: λᵢ ≥ 0, λᵢ·(Ax − b)ᵢ = 0
-    T             objective{};                     ///< ½xᵀHx + fᵀx at x
-    size_t        iterations{0};                   ///< Active-set changes performed
-    QPStatus      status{QPStatus::MaxIterations}; ///< Termination status
-    bool          success{false};                  ///< true iff status == Success
+    ColVec<NV, T> x{};                             ///< The minimizer; on a failed solve the last point reached, which may violate the constraints, or zero where there is none
+    ColVec<NI, T> lambda{};                        ///< Multipliers of the constraints, one per row: λᵢ ≥ 0, and 0 on a row that does not bind
+    T             objective{};                     ///< The cost ½xᵀHx + fᵀx at x
+    size_t        iterations{0};                   ///< Iterations used, in the solver's own unit: active-set changes, ADMM iterations, Newton steps, or the relaxations of a mixed-integer solve
+    QPStatus      status{QPStatus::MaxIterations}; ///< How the solve ended (QPStatus)
+    bool          success{false};                  ///< True when status is Success, and for a mixed-integer solve also when it stopped early with an integer point in x
 
+    /** @brief The same answer in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr QPResult<NV, NI, U> as() const {
         return detail::convert<T, U>(*this);

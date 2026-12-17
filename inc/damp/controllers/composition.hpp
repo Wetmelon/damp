@@ -34,69 +34,76 @@
 namespace damp {
 
 /**
- * @brief Series cascade of two SISO controllers: outer → inner reference.
+ * @brief Runs two SISO controllers in cascade: the outer one's command is the inner one's
+ *        reference.
  *
- * Tick:
+ * It is for an outer position or voltage loop around an inner velocity or current loop. Each loop
+ * has its own measurement, so a cascade is not itself a SISO controller.
  *
- *     u_outer = outer.step(r, y_outer)
- *     u       = inner.step(u_outer, y_inner)
+ * @code
+ * constexpr double kTs = 1e-3;
+ * static constexpr auto kSpeed = design::pid(design::Parallel{.Kp = 4.0, .Ki = 2.0}, kTs);
+ * static constexpr auto kCurrent = design::pid(design::Parallel{.Kp = 1.0, .Ki = 50.0}, kTs);
+ * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade;
+ * // each tick:
+ * float u = cascade.step(speed_ref, speed, current);
+ * @endcode
  *
- * While the inner law's command is clamped, at its own output limit, on its move limit or by a
- * clamp reported with back_calculate, the inner loop cannot follow its reference, and the outer
- * law is told its command was held at the last one the inner loop could follow, the outer command
- * of the last tick that went out uncut: back_calculate of it. Its memory holds as against a clamp
- * of its own (an outer PI's integral gives back what each tick added past it), where it ran on for
- * as long as the inner loop could not follow and overshot when it could. The inner law's output
- * limit is its limits().actuator, and its move limit its actuator_move(), limits().actuator_rate times its
- * sample_time() formed where the limit was set, a move from the input applied last tick (the last
- * command, u_sat − u_ff after a back_calculate, the u of a track) that reaches either end, to a
- * few ulps; an inner law without limits() tells only through back_calculate. A `constexpr`
- * design's Law without one of these limits holds no code for it, and neither does the cascade.
+ * @par Limits and anti-windup
+ * The cascade's command is the inner law's, so its limits are too: `limits()` and `set_limits()`
+ * forward to the inner law. The outer law's limits bound the inner reference (a current command, a
+ * speed command), and are set on it, `outer().set_limits(…)`.
+ *
+ * While the inner command is clamped, the inner loop cannot follow its reference. The cascade then
+ * tells the outer law that its command was held at the last one the inner loop could follow, and
+ * the outer law holds as against a clamp of its own. This happens when the inner law is at its
+ * output limit (`limits().actuator`), when its move is at its move limit (`limits().actuator_rate`
+ * times its sample period), and when a clamp is reported with `back_calculate`. An inner law
+ * without `limits()` tells only through `back_calculate`.
+ *
+ * @par Handing over
+ * While another source drives the plant (an operator, another law), call
+ * `track(u, r, y_outer, y_inner)` in place of `step`. The inner reference follows the inner
+ * measurement, as in the manual mode of a process cascade: the outer law tracks `y_inner`, and the
+ * inner law tracks u. The next `step` at the same readings returns u where both laws have an
+ * integral to preload and stay inside their limits. An outer law with nothing to preload starts
+ * from its own command.
  *
  * | Member | What it is |
  * | --- | --- |
  * | step(r, y_outer, y_inner) | one tick: the outer law, then the inner law on its command |
- * | track(u, r, y_outer, y_inner) | in place of step while another source drives the plant |
- * | back_calculate(u_sat, u_ff) | a clamp after the cascade: the inner law takes it, the outer holds |
- * | limits(), set_limits(lim) | the inner law's: the cascade's command is the inner law's |
- * | last_command(), valid(), reset() | the last command; whether both laws run; reset both |
- * | outer(), inner() | the two laws: the outer's own limits are outer().limits() |
- *
- * The cascade's limits are the inner law's (limits() and set_limits() forward to it), since its
- * command is the inner law's; the outer law's limits, which bound the inner reference (a rate
- * command, a current command), are its own, `outer().set_limits(…)`.
- *
- * While another source drives the plant, track(u, r, y_outer, y_inner) takes the place of
- * step: as in manual mode on a process cascade, the inner reference follows the inner
- * measurement, so the outer law tracks y_inner at (r, y_outer) and the inner law tracks u at
- * (y_inner, y_inner). The next step at the same readings returns u when the outer law lands on
- * y_inner (an outer law with an integral to preload, inside its limits) and the inner law on u
- * (inside its limits); an outer law with nothing to preload starts from its own command.
- *
- * Typical use: outer position / voltage loop, inner velocity / current.
- * Alias CascadePPI for PI+PI when both loops are PIController.
+ * | track(u, r, y_outer, y_inner) | in place of `step` while another source drives the plant |
+ * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the cascade clamped the command |
+ * | limits(), set_limits(lim) | the inner law's limits; changes them at run time |
+ * | last_command(), valid(), reset() | the last command; whether both laws run; resets both |
+ * | outer(), inner() | the two laws |
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: anti-windup by conditional
  *      integration and by tracking, and bumpless transfer
  *
- * @tparam Outer Outer controller type (SisoController)
- * @tparam Inner Inner controller type (SisoController)
- * @tparam T     Scalar type
+ * @tparam Outer The outer controller, a SISO controller
+ * @tparam Inner The inner controller, a SISO controller
+ * @tparam T     Scalar type (default: float)
  */
 template<typename Outer, typename Inner, typename T = float>
     requires SisoController<Outer, T> && SisoController<Inner, T>
 class Cascade {
 public:
+    /** @brief Constructs a cascade of two default-constructed laws. */
     constexpr Cascade() = default;
 
+    /** @brief Runs the outer law @p outer around the inner law @p inner. */
     constexpr Cascade(const Outer& outer, const Inner& inner)
         : outer_(outer), inner_(inner) {}
 
     /**
-     * @brief One cascade tick.
-     * @param r       Outer reference
-     * @param y_outer Outer measurement (e.g. position, voltage)
-     * @param y_inner Inner measurement (e.g. velocity, current)
+     * @brief Runs one tick, the outer law and then the inner law on its command, and returns the
+     *        command.
+     *
+     * @param r       Reference of the outer loop
+     * @param y_outer Measurement of the outer loop, such as a position or a voltage
+     * @param y_inner Measurement of the inner loop, such as a velocity or a current
+     * @return The inner law's command
      */
     [[nodiscard]] constexpr T step(T r, T y_outer, T y_inner) {
         if (!cut_) {
@@ -131,11 +138,16 @@ public:
     }
 
     /**
-     * @brief In place of step(@p r, @p y_outer, @p y_inner) while another source drives the plant, @p u the input applied
+     * @brief Takes the place of `step` while another source drives the plant, so that the next
+     *        command starts from @p u.
      *
-     * The inner reference follows the inner measurement: the outer law tracks @p y_inner at
-     * (@p r, @p y_outer), the inner law tracks @p u at (@p y_inner, @p y_inner), so the next step
-     * at these readings starts from u (see the class). @p u is recorded as the command applied.
+     * The outer law tracks @p y_inner at (@p r, @p y_outer), and the inner law tracks @p u at
+     * (@p y_inner, @p y_inner).
+     *
+     * @param u       The input applied to the plant
+     * @param r       Reference of the outer loop
+     * @param y_outer Measurement of the outer loop
+     * @param y_inner Measurement of the inner loop
      */
     constexpr void track(T u, T r, T y_outer, T y_inner)
         requires SisoTracking<Outer, T> && SisoTracking<Inner, T>
@@ -150,11 +162,14 @@ public:
     }
 
     /**
-     * @brief Record the input the plant received, @p u_sat, when a stage after the cascade
-     *        clamped its command, and the feedforward @p u_ff added to it before that clamp
+     * @brief Records the input the plant received, so that neither law winds up against a clamp
+     *        after the cascade.
      *
-     * The inner law takes it; when the clamp cut the command off, the outer law holds as
-     * against the inner law's own limit. The inner law's next move is from u_sat − u_ff.
+     * The inner law takes it. Where the clamp cut the command off, the outer law holds too, as
+     * against the inner law's own limit.
+     *
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to the command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         inner_.back_calculate(u_sat, u_ff);
@@ -165,7 +180,7 @@ public:
         }
     }
 
-    /** @brief The inner law's limits: the cascade's command is the inner law's. */
+    /** @brief Returns the inner law's limits, which are the cascade's: its command is the inner law's. */
     [[nodiscard]] constexpr auto limits() const
         requires ReadsLimits<Inner>
     {
@@ -173,8 +188,13 @@ public:
     }
 
     /**
-     * @brief Set the inner law's limits at run time; refused (false, nothing changed) as the inner law refuses them. The outer law's are outer().set_limits(…).
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @brief Changes the inner law's limits, from the next tick on.
+     *
+     * Refused (false, nothing changed) as the inner law refuses them. The outer law's are set with
+     * `outer().set_limits(…)`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     template<typename Limits>
         requires HoldsLimits<Inner> && requires(Inner& in, const Limits& l) { in.set_limits(l); }
@@ -182,9 +202,10 @@ public:
         return inner_.set_limits(lim);
     }
 
-    /** @brief Whether both laws run: each one's valid(), a law without one counted as running (a law of the library's default-constructed is not valid(): it has no design). */
+    /** @brief Returns whether both laws run: each one's `valid()`, with a law that has none counted as running. */
     [[nodiscard]] constexpr bool valid() const { return detail::runs(outer_) && detail::runs(inner_); }
 
+    /** @brief Resets both laws and the last command. */
     constexpr void reset() {
         outer_.reset();
         inner_.reset();
@@ -195,11 +216,13 @@ public:
         cut_ = false;
     }
 
-    /** @brief The command the last step() returned, or the input the last track() recorded. */
+    /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
 
+    /** @brief Returns the outer law, to retune it or to read its state. */
     [[nodiscard]] constexpr Outer&       outer() { return outer_; }
     [[nodiscard]] constexpr const Outer& outer() const { return outer_; }
+    /** @brief Returns the inner law, to retune it or to read its state. */
     [[nodiscard]] constexpr Inner&       inner() { return inner_; }
     [[nodiscard]] constexpr const Inner& inner() const { return inner_; }
 
@@ -226,26 +249,22 @@ private:
     bool  cut_{false};    ///< The last tick's inner command was cut off
 };
 
-/**
- * @brief Two PI (or any Siso) loops in cascade — roadmap name CascadePPI.
- */
+/** @brief Names a `Cascade`, of two PI controllers or of any two SISO controllers. */
 template<typename Outer, typename Inner, typename T = float>
 using CascadePPI = Cascade<Outer, Inner, T>;
 
-/**
- * @brief Which path owns the plant command.
- */
+/** @brief Names the law of a `SwitchedController` that drives the plant. */
 enum class SwitchMode : uint8_t {
-    Normal,     ///< Primary closed-loop controller
-    Experiment, ///< Commissioning / autotune experiment owns u
-    Backup,     ///< Safe fallback controller
+    Normal,     ///< The normal controller
+    Experiment, ///< The experiment, for commissioning or autotuning
+    Backup,     ///< The backup controller
 };
 
 /**
- * @brief The limits of a SwitchedController: on the command, which every law it holds drives, and
- *        on its move
+ * @brief Holds the limits of a `SwitchedController`, on its command and on the command's move.
  *
- * SwitchedController::limits reads the active law's; set_limits sets them on every law.
+ * Unbounded by default. `SwitchedController::limits` reads the active law's, and `set_limits` sets
+ * them on every law.
  */
 template<typename T = float>
 struct SwitchedLimits {
@@ -260,54 +279,78 @@ struct SwitchedLimits {
 };
 
 /**
- * @brief Switch between normal, experiment, and backup SISO laws.
+ * @brief Switches one command between three SISO controllers, a normal one, an experiment and a
+ *        backup, without a bump.
  *
- * All three slots are SisoControllers. On mode change the newly active law is @c reset(), so
- * integrators do not inherit foreign state. A law with `track(u, r, y)` (every SisoLaw) then
- * tracks, at the next tick's reference and measurement, the command the plant last received, and
- * that tick's step starts from it: the first command is the last applied input wherever the law
- * has the memory to land there (a PID's integral, a super-twisting law's v). A law without track
- * starts from its reset state. back_calculate goes to the active law. The experiment path is
- * still a controller shape: wrap relay/FRF drivers with a small adapter if needed, or set mode to
- * Experiment and call @ref inject when u comes from outside.
+ * One of the three is active and drives the plant. It is itself a SISO controller, so it nests in a
+ * `Cascade` or another switch.
+ *
+ * @code
+ * // Normal, Relay and Backup are SISO controllers, such as a PIController<float> or a Law<kRes, float>
+ * static constinit SwitchedController<Normal, Relay, Backup> ctrl;
+ * // each tick:
+ * float u = ctrl.step(r, y);
+ * // on a fault:
+ * ctrl.set_mode(SwitchMode::Backup);
+ * @endcode
+ *
+ * @par Switching
+ * `set_mode(m)` resets the law it switches to, so no old state drives the plant. At the next tick,
+ * a law with `track(u, r, y)` first tracks the input the plant last received, and then runs. Its
+ * first command is that input where the law can preload it: a PID's integral, a super-twisting
+ * law's v. A law without `track` starts from its reset state.
+ *
+ * @par An experiment from outside
+ * The experiment is a controller too: wrap a relay or a frequency-response driver in a small
+ * adapter with `step(r, y)`. Where its command comes from elsewhere, switch to
+ * `SwitchMode::Experiment` and record each command with `inject(u)`.
+ *
+ * @par Limits
+ * The three laws drive one actuator. `limits()` reads the active law's limits on the command and on
+ * its move, and `set_limits()` sets them on every law that holds them. A law's other limits, such
+ * as a PID's on its integral, are its own: set them with `normal().set_limits(…)`.
  *
  * | Member | What it is |
  * | --- | --- |
- * | set_mode(m), mode() | the active path; a law switched in tracks the last applied input |
+ * | set_mode(m), mode() | switches to another law; the active one |
  * | step(r, y) | one tick of the active law |
- * | track(u, r, y) | in place of step while another source drives the plant: the active law tracks u |
- * | back_calculate(u_sat, u_ff) | a clamp after the switch: to the active law |
- * | limits(), set_limits(lim) | the command's and its move's limits (SwitchedLimits): the active law's; set on every law |
- * | inject(u), last_command(), valid(), reset() | an external command in Experiment mode; the last command; whether every law runs; reset all three |
- *
- * The three laws drive one actuator, so the switch's limits are the ones on its command and its
- * move: limits() reads the active law's limits().actuator and limits().actuator_rate, and
- * set_limits(lim) sets lim.actuator and lim.actuator_rate on every law that holds them, each law's other
- * limits (a PID's integral) its own. A law's own limits are still set on it directly,
- * normal().set_limits(…). A law switched in tracks the last applied input, so its first move is
- * from it.
+ * | track(u, r, y) | in place of `step` while another source drives the plant: the active law tracks u |
+ * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the switch clamped the command |
+ * | limits(), set_limits(lim) | the limits on the command and its move (`SwitchedLimits`); changes them on every law |
+ * | inject(u) | records a command from outside, in experiment mode |
+ * | normal() | the normal controller, to retune it or to read its state |
+ * | experiment() | the experiment's controller, to set it up or to read its result |
+ * | backup() | the backup controller, to retune it or to read its state |
+ * | last_command(), valid(), reset() | the last command; whether all three laws run; resets all three |
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: bumpless transfer by tracking
  *
- * @tparam Normal     Primary controller
- * @tparam Experiment Experiment-period controller (or dummy passthrough)
- * @tparam Backup     Safe fallback
- * @tparam T          Scalar type
+ * @tparam Normal     The normal controller
+ * @tparam Experiment The controller that runs the experiment
+ * @tparam Backup     The controller to fall back on
+ * @tparam T          Scalar type (default: float)
  */
 template<typename Normal, typename Experiment, typename Backup, typename T = float>
     requires SisoController<Normal, T> && SisoController<Experiment, T> && SisoController<Backup, T>
 class SwitchedController {
 public:
+    /** @brief Constructs a switch of three default-constructed laws, the normal one active. */
     constexpr SwitchedController() = default;
 
+    /** @brief Switches between the laws @p n, @p e and @p b, with the normal one active. */
     constexpr SwitchedController(const Normal& n, const Experiment& e, const Backup& b)
         : normal_(n), experiment_(e), backup_(b) {}
 
+    /** @brief Returns which law is active. */
     [[nodiscard]] constexpr SwitchMode mode() const { return mode_; }
 
     /**
-     * @brief Select active path; resets the newly selected controller, and preloads one with
-     *        track(u, r, y) at the next tick.
+     * @brief Switches to the law of mode @p m, which starts from the input the plant last received.
+     *
+     * It resets that law. The preload comes with the next tick, which has the reference and the
+     * measurement. The mode already active changes nothing.
+     *
+     * @param m The mode to switch to
      */
     constexpr void set_mode(SwitchMode m) {
         if (m == mode_) {
@@ -319,7 +362,11 @@ public:
     }
 
     /**
-     * @brief One tick of the active controller.
+     * @brief Runs one tick of the active law and returns its command.
+     *
+     * @param r Reference
+     * @param y Measurement
+     * @return The active law's command
      */
     [[nodiscard]] constexpr T step(T r, T y) {
         on_active([&](auto& law) {
@@ -336,11 +383,15 @@ public:
     }
 
     /**
-     * @brief In place of step(@p r, @p y) while another source drives the plant, @p u the input applied
+     * @brief Takes the place of `step(r, y)` while another source drives the plant, so that the
+     *        next command starts from @p u.
      *
-     * The active law tracks @p u at (@p r, @p y), so its next step starts from u; a law without
-     * track keeps its state. @p u is recorded as the command applied, and a law switched in next
-     * starts from it.
+     * The active law tracks @p u at (@p r, @p y), and one without `track` keeps its state. @p u is
+     * recorded as the command applied, and a law switched in next starts from it.
+     *
+     * @param u The input applied to the plant
+     * @param r Reference
+     * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
         on_active([&](auto& law) {
@@ -354,9 +405,13 @@ public:
     }
 
     /**
-     * @brief Record the input the plant received, @p u_sat, after a clamp downstream, and the
-     *        feedforward @p u_ff added before it: the active law takes it, and a law switched in
-     *        next starts from u_sat − u_ff.
+     * @brief Records the input the plant received, where a stage after the switch clamped the
+     *        command.
+     *
+     * The active law takes it, and a law switched in next starts from `u_sat − u_ff`.
+     *
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to the command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         on_active([&](auto& law) { law.back_calculate(u_sat, u_ff); });
@@ -364,9 +419,12 @@ public:
     }
 
     /**
-     * @brief Override the command when the experiment is an external command source.
+     * @brief Records the command of an experiment that runs outside the switch.
      *
-     * Only applied in Experiment mode; stores @p u as last command.
+     * It applies in `SwitchMode::Experiment` alone, and does nothing in another mode. A law
+     * switched in next starts from @p u.
+     *
+     * @param u The command the experiment applied
      */
     constexpr void inject(T u) {
         if (mode_ == SwitchMode::Experiment) {
@@ -375,10 +433,10 @@ public:
         }
     }
 
-    /** @brief The command the last step() returned, the one inject() set, or the input track() recorded. */
+    /** @brief Returns the command of the last `step()`, the one the last `inject()` set, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return last_u_; }
 
-    /** @brief The command's limits and its move's: the active law's limits().actuator and limits().actuator_rate (unbounded for a law without them). */
+    /** @brief Returns the active law's limits on the command and on its move, unbounded for a law without them. */
     [[nodiscard]] constexpr SwitchedLimits<T> limits() const {
         SwitchedLimits<T> out{};
         on_active([&](const auto& law) {
@@ -393,14 +451,15 @@ public:
     }
 
     /**
-     * @brief Set the command's limits and its move's on every law that holds them, each law's
-     *        other limits kept
+     * @brief Changes the limits on the command and on its move, on every law that holds them.
      *
-     * Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its
-     * upper one. A law whose limits are constants of its type (a `constexpr` design's
-     * Law<kRes, T>) keeps them, and a `constexpr` design's Law refuses one its design
-     * left out, keeping its own.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * Each law keeps its other limits. Refused (false, nothing changed) for an end that is NaN or
+     * ±Inf, or a lower end above its upper one. A `Law<kRes, T>`, whose limits are constants of the
+     * type, keeps them, and so does a `::Tunable` whose design left out a limit that @p lim bounds.
+     * The call still returns true.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const SwitchedLimits<T>& lim) {
         if (!lim.actuator.valid() || !lim.actuator_rate.valid()) {
@@ -422,9 +481,10 @@ public:
         return true;
     }
 
-    /** @brief Whether every law runs: each one's valid(), a law without one counted as running (a law of the library's default-constructed is not valid(): it has no design). */
+    /** @brief Returns whether all three laws run: each one's `valid()`, with a law that has none counted as running. */
     [[nodiscard]] constexpr bool valid() const { return detail::runs(normal_) && detail::runs(experiment_) && detail::runs(backup_); }
 
+    /** @brief Resets all three laws and the last command, and keeps the mode. */
     constexpr void reset() {
         normal_.reset();
         experiment_.reset();
@@ -434,6 +494,7 @@ public:
         handover_ = false;
     }
 
+    // Documented in the class's Member table: a comment between these lines would break their alignment.
     [[nodiscard]] constexpr Normal&           normal() { return normal_; }
     [[nodiscard]] constexpr const Normal&     normal() const { return normal_; }
     [[nodiscard]] constexpr Experiment&       experiment() { return experiment_; }

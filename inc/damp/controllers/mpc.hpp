@@ -210,8 +210,9 @@ namespace design {
  * @brief Designs a constrained linear MPC on a discrete plant, its cost weights per prediction
  *        step.
  *
- * Each tick, the law solves a quadratic program (QP) in the moves `Δu`, over a prediction horizon
- * of `NP` steps and a control horizon of `NC` moves: the template arguments of
+ * Designs a model-predictive controller (MPC), which plans the moves `Δu` each tick by solving a
+ * quadratic program (QP) within the limits on the plant. The plan covers a prediction horizon of
+ * `NP` steps and a control horizon of `NC` moves: the template arguments of
  * `design::mpc<NP, NC>`. The limits on `u` and `Δu` are hard, and the limits on outputs and states
  * are soft by default. The options pick the kind of law: an MPC on the measured state, an MPC
  * through a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`), or an MPC with a filter and
@@ -553,42 +554,59 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
 
 /**
  * @struct MPCHorizonSuggestion
- * @brief Advisory NP/NC horizon values from suggest_mpc_horizon()
+ * @brief Holds the horizons `suggest_mpc_horizon` suggests for an MPC.
  *
- * NP and NC are template parameters of mpc, so they cannot be
- * chosen at runtime — read the suggestion once at design time and plug the
- * numbers back in as template arguments. When the plant model is constexpr the
- * whole round trip is compile-time:
+ * `NP` and `NC` are template arguments of `design::mpc`, so they are read once, at compile time,
+ * from a `constexpr` suggestion:
  *
  * @code
  * constexpr auto h = design::suggest_mpc_horizon(sys);
  * static_assert(h.success);
- * constexpr auto art = design::mpc<h.prediction_horizon, h.control_horizon>(sys, design::MPCCost{});
+ * constexpr auto kMpc = design::mpc<h.prediction_horizon, h.control_horizon>(sys, design::MPCCost{});
  * @endcode
+ *
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct MPCHorizonSuggestion {
-    size_t prediction_horizon{0}; ///< Suggested NP
-    size_t control_horizon{0};    ///< Suggested NC
-    T      time_constant{};       ///< Dominant open-loop time constant τ [s] (pole-based overload)
-    T      settling_time{};       ///< Settling-time target the horizon covers [s]
-    bool   success{false};        ///< false: no usable dominant pole — use the settling-time overload
+    size_t prediction_horizon{0}; ///< Suggested prediction horizon NP [steps], at least 2
+    size_t control_horizon{0};    ///< Suggested control horizon NC [moves], at least 2
+    T      time_constant{};       ///< Slowest stable time constant τ of the plant [s]; 0 from a settling time you give
+    T      settling_time{};       ///< Settling time the prediction horizon covers [s], the plant's dead time included
+    bool   success{false};        ///< True when there is a suggestion; false leaves both horizons at 0
 };
 
 /**
- * @brief Suggest MPC horizons from an explicit settling-time target
+ * @brief Suggests an MPC's horizons from the settling time you want of the closed loop.
  *
- * The prediction horizon covers the target settling time
- * (@f$ NP = \lceil t_s / T_s \rceil @f$, at least 2) and the control horizon is
- * the standard 20% of it (at least 2) — moves beyond that have little effect
- * on the first move but cost QP size. A very large NP suggests the controller
- * rate is faster than the plant needs; consider a slower MPC tick.
+ * Suggests the prediction and control horizons, `NP` and `NC`, of a `design::mpc`. The prediction
+ * horizon covers the settling time, and the control horizon is 20% of it. More moves than that
+ * change the first move little, and make the QP larger. A very large `NP` means that `Ts` is
+ * shorter than the plant needs: consider a slower tick.
  *
- * @note Compare with the MPC Toolbox™ guidelines for choosing p and m.
+ * This form takes the settling time. It is the one for a plant with no settling time of its own,
+ * such as a double integrator or an unstable plant.
  *
- * @param settling_time  Closed-loop settling-time target [s]
- * @param Ts             Controller sample time [s]
- * @return Advisory horizon values (success = false if inputs are non-positive)
+ * @code
+ * constexpr double kTs = 0.01;
+ * constexpr auto   h = design::suggest_mpc_horizon(0.5, kTs); // 0.5 s: NP = 50, NC = 10
+ * static_assert(h.success);
+ * constexpr auto kMpc = design::mpc<h.prediction_horizon, h.control_horizon>(sys, design::MPCCost{});
+ * @endcode
+ *
+ * @param settling_time Settling time the closed loop should reach [s], finite and positive.
+ * @param Ts Sample period of the controller [s], finite and positive.
+ * @return An @ref MPCHorizonSuggestion. Its `success` is false when an argument is not finite and
+ *         positive, or when `settling_time / Ts` is too large for a `size_t`.
+ *
+ * @par Algorithm
+ * @f[
+ *   NP = \max\!\left(\left\lceil \frac{t_s}{T_s} \right\rceil,\, 2\right),\qquad
+ *   NC = \max\!\left(\left\lceil \frac{NP}{5} \right\rceil,\, 2\right) .
+ * @f]
+ *
+ * @note Compare with MATLAB®'s Model Predictive Control Toolbox™ guidelines for choosing `p` and
+ *       `m`.
  */
 template<typename T>
 [[nodiscard]] constexpr MPCHorizonSuggestion<T> suggest_mpc_horizon(T settling_time, T Ts) {
@@ -615,22 +633,27 @@ template<typename T>
 }
 
 /**
- * @brief Suggest MPC horizons from the plant's dominant time constant
+ * @brief Suggests an MPC's horizons from the slowest stable time constant of a discrete plant.
  *
- * Finds the slowest strictly stable discrete pole of A, converts it to a time
- * constant @f$ \tau = -T_s / \ln|\lambda| @f$, and sizes the horizon to cover
- * @f$ k \cdot \tau @f$ (default k = 4, the ~2% settling criterion) plus the dead time: the
- * steps before every input's move reaches an output, an input delay's delay states included, which
- * design::mpc needs the horizon to cover.
+ * This form reads the settling time off the plant: `settle_time_constants` times its slowest stable
+ * time constant, plus its dead time. The dead time is the steps before the move of every input has
+ * reached an output, the delay states of an input delay included. An MPC with a `TerminalCost`
+ * needs a horizon that covers it.
  *
- * Fails (success = false) when the plant has no strictly stable pole to read a
- * timescale from — pure integrator chains (e.g. the double integrator) and
- * unstable plants have no intrinsic settling time. Use the explicit
- * settling-time overload there with your closed-loop target.
+ * A plant with no strictly stable pole has no settling time to read, such as a chain of integrators
+ * or a plant whose poles are all unstable. The suggestion then fails: give the settling time you
+ * want instead.
  *
- * @param sys                    Discrete-time plant (Ts > 0)
- * @param settle_time_constants  Settling target in time constants (default 4 ≈ 2%)
- * @return Advisory horizon values
+ * @param sys Discrete plant.
+ * @param settle_time_constants Time constants in the settling time. The default, 4, is settling to
+ *                              about 2%.
+ * @return An @ref MPCHorizonSuggestion. Its `success` is false when the plant is continuous, or has
+ *         no strictly stable pole.
+ *
+ * @par Algorithm
+ * A pole @f$\lambda@f$ of @f$A@f$ has the time constant @f$\tau = -T_s / \ln|\lambda|@f$. Poles at
+ * the origin, on the unit circle and outside it are left out, and so is a cluster of computed poles
+ * that rounding has moved off @f$z = 1@f$.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr MPCHorizonSuggestion<T> suggest_mpc_horizon(
@@ -706,70 +729,143 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
 /**
  * @ingroup discrete_controllers
- * @brief Constrained linear MPC (design::mpc): on the measured state, or on the outputs through a
- *        filter (a Kalman gain, placed or given), offset-free when it estimates a disturbance
+ * @brief Runs a model-predictive controller on the measured state, or on an estimator's estimate of
+ *        it.
  *
- * One runtime for every design::mpc, over its estimator, the last template parameter. The tick is
- * update(m) then control(y_ref), or step(y_ref, m) for both; @p y_ref is the reference of the outputs the
- * target holds (held, or a Preview over the horizon), and m is what the design reads:
- *
- * - On the measured state (Estimator = NoEstimator), m is the plant's state x; a design with an
- *   InputDelay holds the delay states itself.
- * - With a filter (a KalmanNoise, ObserverPoles or an ObserverGain), m is the plant's outputs y,
- *   and the public member estimator, a FixedGainObserver with the filter's fixed gain
- *   (design::observer's), reconstructs the state state_estimate() reads. Without a disturbance
- *   model the QP is posed about the target of the reference, as on the measured state.
- * - With a filter and a disturbance model, the filter is on [x; d], holding
- *   deviations from the steady-state target under d̂, and the law is offset-free. update() clamps
- *   d̂ into MPCLimits::disturbance (a DisturbanceLimits among the design's options; unbounded by default), in d's units, as
- *   an LQG's: limits() reads it and set_limits() moves it at run time, with the QP's limits.
- *   disturbance_estimate() reads d̂.
- *
- * A design with a measured disturbance (ND > 0; through a filter, its inputs after u) takes d each
- * tick, after the reference and its feedforward: control(y_ref, d) and step(y_ref, d, m), and the next
- * predict moves a filter with it. One without has no d argument. Feedforward from a planned
- * trajectory (x_ref, u_ref) adds to the target, as on the LQ laws: control(y_ref, x_ref, u_ref) and
- * step(y_ref, x_ref, u_ref, m), or control(y_ref, x_ref, u_ref, d) and step(y_ref, x_ref, u_ref, d, m), the
- * reference and its feedforward first, then what was measured. A design with neither a
- * TrackedOutputs nor a disturbance model is a regulator (NH = 0), as LQR and LQG are, on the
- * measured state or through a filter: it takes no y_ref, control() and step(m), control(d) and
- * step(d, m) about the steady state under d, and the feedforward forms without y_ref; it stores no map
- * of y_ref. A disturbance model holds the outputs it lists at y_ref, every output when it lists none, so an
- * offset-free MPC always takes y_ref.
- *
- * A design about an operating point (the linearization as the plant, or an OperatingPoint option)
- * runs in absolute units: the state or the readings, y_ref, the command and the limits are the plant's
- * own, the QP's deviations from the point formed inside, and operating_point() reads the point.
- * set_operating_point(op) moves it, the limits kept absolute, where everything it moves is a
- * member: on the measured state, and with a filter on ::Tunable and ::Dense.
- *
- * What a design does not have is not there to call: the d forms need a measured disturbance,
- * state_estimate() a filter and disturbance_estimate() an estimated disturbance. estimator is a
- * member of every MPC, an empty NoEstimator with no storage on the measured state.
- *
- * The forms of control, step and track are StateFeedback's, spelled once (detail::TickForms). On a
- * law with one input (NU = 1) the command is a number, as a SISO law's: control and step return T,
- * and applied() and input_target() read one; u, u_ref and back_calculate's u_sat and u_ff take one.
- * With more inputs the command is a ColVec<NU, T>.
- *
- * back_calculate(u_sat) records what went out, predict() holds it as the base of the next move and
- * moves the filter with it. A failed design does not compile when constant-evaluated. While
- * another source drives the plant, track(u, y_ref, m) takes the place of step(y_ref, m), and so in each of
- * its forms, the regulator's track(u, m) too, u the input applied first: a filter predicts with u,
- * so d̂ learns the load the other source holds against, and the next move plans from u_prev = u,
- * so Rdu and, with an ActuatorRateLimits, the Δu box shape the moves away from it. No QP is solved
- * while tracking, and the solver's warm start is left as the last solve left it.
+ * One type runs every design of `design::mpc`. Each tick solves the design's QP for the planned
+ * moves and applies the first. `MPC law{res.as<float>()}` deduces the law from the result, and
+ * `Law<kRes, float>` names it for a struct member.
  *
  * @code
- * static constinit MPC law{kRes.as<float>()}; // design::mpc<NP, NC>(plant, w, TrackedOutputs{})
- * law.update(x);                              // the state, or the outputs y with a filter
- * u = law.control(y_ref);
+ * constexpr double kTs = 0.1;
+ * static constexpr auto kRes = design::mpc<15, 5>(plant, kTs, design::MPCCost{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{});
+ * static constinit MPC law{kRes.as<float>()};
+ * // each tick:
+ * u = law.step(y_ref, x);
  * @endcode
  *
- * The QP is solved by the warm-started active set. `MPC law{res, AdmmSolver{}}` names another solver
- * (qp_solvers.hpp) without a size: the law sizes it on the design's QP.
+ * @par What it reads
+ * - With no estimator, `update(m)` takes the plant's state x. With an `InputDelay`, the law holds
+ *   the delay states itself.
+ * - With an estimator (a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`), it takes the plant's
+ *   outputs y. The member `estimator` is the `FixedGainObserver` that estimates the state, which
+ *   `state_estimate()` reads.
+ * - With an estimator and a disturbance model, the estimator is on `[x; d]`, and the law holds
+ *   `y_ref` without offset. `disturbance_estimate()` reads d̂.
+ *
+ * What a design does not have is not there to call: the function does not compile.
+ *
+ * @par Tick order
+ * `step()` is one tick: `predict()`, then `update(m)`, then `control()`, which solves the QP. To
+ * write the command as soon as it is computed, call the parts yourself: `update(m)`, `control(…)`,
+ * write the command, `back_calculate(u_sat)` where a stage after the law clamps it, then
+ * `predict()`. `predict()` takes the input applied as the base of the next move, and moves the
+ * estimator and the delay states with it.
+ *
+ * @par Arguments
+ * The arguments go in one order: `y_ref`, then a planned trajectory `x_ref, u_ref`, then the
+ * measured disturbance `d`, then the measurement `m`. `control()` takes the ones before `m`. They
+ * are the forms of `StateFeedback`.
+ *
+ * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
+ * `applied()` and `input_target()` return. `u`, `u_ref`, `u_sat` and `u_ff` take a number too. With
+ * more inputs the command is a `ColVec<NU, T>`.
+ *
+ * @par Reference
+ * With `TrackedOutputs` or a disturbance model, the law takes `y_ref` and holds those outputs at
+ * it. `y_ref` is one value per output, held over the horizon, or a `Preview`: the reference at each
+ * of the `NP` steps ahead. Without either, the law is a regulator and takes no `y_ref`.
+ *
+ * `x_ref` and `u_ref` feed a planned trajectory forward. Beside `y_ref` they are a difference,
+ * which adds to the target's steady state. On a regulator they are the trajectory itself. The plan
+ * carries `x_ref` forward on the model, so it follows without lag a trajectory that the model
+ * follows. The limits on outputs and states stay on the plant's own values.
+ *
+ * With a `MeasuredDisturbance`, each tick takes d, holds it over the horizon, and gives it to the
+ * estimator at the next `predict()`.
+ *
+ * @par Input target
+ * `Ru` pulls each input toward the input that holds `y_ref`. `set_input_target(u)` sets another
+ * target, such as a preferred valve opening or the cheaper of two actuators. `Ru` then trades it
+ * against the outputs, so a target off the input that holds `y_ref` leaves an offset.
+ * `clear_input_target()` returns to the default.
+ *
+ * @par Limits
+ * The limits are the design's, and `set_limits()` changes them at run time. The ones on `u` and
+ * `Δu` are hard, and the command is clamped into them whatever the solver returns. The ones on
+ * outputs and states are soft by default. A limit on d̂ (a `DisturbanceLimits`) is not in the QP:
+ * `update()` clamps the estimate into it.
+ *
+ * @par Operating point
+ * A design on a linearization, or with an `OperatingPoint` option, runs in absolute units: the
+ * state or the readings, `y_ref`, the command, the limits and the input target are the plant's own.
+ *
+ * @par Handing over
+ * While another source drives the plant (an operator, another law), call `track(u, …)` in place of
+ * `step(…)`: the same arguments, after the input applied u. An estimator predicts with u, so d̂
+ * learns the load that the other source holds against. The next move then starts from u, so `Rdu`
+ * and an `ActuatorRateLimits` shape the moves away from it. `track()` solves no QP.
+ *
+ * @par A design that failed
+ * A failed design does not compile when it is constant-evaluated. At run time it leaves `valid()`
+ * false: `control()` holds the last input applied, and `last_qp_status()` is `Refused`.
+ *
+ * @par Solver
+ * The law solves its QP with a `WarmStartActiveSetSolver`, which starts from the last tick's active
+ * set. `MPC law{res, AdmmSolver{}}` names another, without a size: `ActiveSetSolver`, `AdmmSolver`
+ * or `InteriorPointSolver`.
+ *
+ * | Member | What it is | Present |
+ * | --- | --- | --- |
+ * | `update(m)` | the measurement update: holds the state x, or corrects the estimate with the outputs y | Always |
+ * | `control(…)`, `step(…)` | the command u; one whole tick, which takes the measurement m last | in the forms below |
+ * | `control()`, `step(m)` | the regulator | no `y_ref` and no measured d |
+ * | `control(x_ref, u_ref)`, `step(x_ref, u_ref, m)` | the regulator about a planned trajectory, absolute about an operating point | no `y_ref` and no measured d |
+ * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref`, held or a `Preview` | outputs held at `y_ref` (`NH > 0`) |
+ * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | outputs held at `y_ref` |
+ * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | a `MeasuredDisturbance` (`ND > 0`), in place of the forms without d |
+ * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
+ * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
+ * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it | Always |
+ * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | Always |
+ * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs or states other than the one in force | Always |
+ * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
+ * | `set_operating_point(op)` | moves that point and keeps the absolute limits and the memory. Refused for an entry that is not finite, and with an `InvariantSet` | a design about a point, except on a `Law<kRes, T>` with an estimator |
+ * | `set_input_target(u)` | sets the input `Ru` pulls toward, held or one per move. Refused for an entry that is not finite | Always |
+ * | `input_target()`, `input_target_preview()` | the input target of the first move; of each of the `NC` moves | Always |
+ * | `clear_input_target()` | undoes `set_input_target`: `Ru` pulls toward the target's input again | Always |
+ * | `state_estimate()` | the estimate of the model's state, with the delay states of an `InputDelay` after the plant's | an estimator |
+ * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
+ * | `estimator` | the `FixedGainObserver` that estimates the state. Retune it with `estimator.set_gains(M)`, restart it with `estimator.reset(x0)` | an estimator; an empty `NoEstimator` otherwise |
+ * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that | except on the `Law` of a design with no limits, which solves no QP |
+ * | `last_qp_status()` | the status of the last solve (`design::QPStatus`) | Always |
+ * | `last_iterations()` | the iterations of the last solve | Always |
+ * | `last_cost()` | the QP's objective at the last solve | Always |
+ * | `last_slack()` | how far the last solve relaxed the soft limits, 0 for not at all | Always |
+ * | `reset()` | returns the input applied to 0, or to the operating point's u, and clears what the last solve reported. The estimate stays: restart it with `estimator.reset(x0)` | Always |
+ * | `valid()` | whether the law has a design it runs | Always |
  *
  * @note Compare with MATLAB®'s mpcmove(mpcobj, xc, ym, r, v).
+ *
+ * @tparam NX        States of the prediction model: the plant's, then NU per period of an
+ *                   InputDelay
+ * @tparam NU        Inputs
+ * @tparam NY        Outputs the QP predicts and weights: every row of the plant's C
+ * @tparam NP        Prediction horizon [steps]
+ * @tparam NC        Control horizon [moves]
+ * @tparam ND        Measured-disturbance inputs (0: none)
+ * @tparam T         Scalar type
+ * @tparam Solver    QP solver, named without a size
+ * @tparam NT_max    Rows held for the terminal set of an InvariantSet (0: none)
+ * @tparam NXC       States with limits (a StateLimits; 0: none)
+ * @tparam NYC       Outputs with limits (an OutputLimits; 0: none)
+ * @tparam NID       Input delay states per input (0: none)
+ * @tparam NH        Outputs held at y_ref (0: none, the regulator)
+ * @tparam NDU       Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
+ * @tparam Estimator The estimator: a FixedGainObserver, or NoEstimator on the measured state
+ * @tparam OP        Whether the design runs about an operating point
+ * @tparam NUC       Inputs with limits: NU, or 0 on the Law and the ::Tunable of a `constexpr`
+ *                   design without an ActuatorLimits
  */
 template<
     size_t NX,
@@ -797,6 +893,8 @@ class MPC
     using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP, NUC>;
     using Forms = detail::TickForms<MPC, typename Core::TickShape>; ///< The tick forms, shared with StateFeedback
 
+    // detail::MPCCore's comment says how the QP is posed and how a design about a point is formed.
+
 public:
     using Reference = Core::Reference;       ///< y_ref held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place
     using Preview = Core::Preview;           ///< The reference at steps 1 … NP
@@ -810,14 +908,22 @@ public:
     static constexpr size_t NI1 = Core::NI1; ///< QP constraint rows, two-sided
     static_assert(NDE == 0 || NH > 0, "An MPC whose filter estimates a disturbance holds the outputs its disturbance model lists at y_ref, every output when it lists none: it takes y_ref.");
 
+    /** @brief Constructs a law with no design: `valid()` is false until a design is assigned. */
     constexpr MPC() = default;
 
-    /** @brief From design::mpc: on the measured state, or with its filter (any noise inputs). A failed design is a compile error when constant-evaluated. The result is in the runtime's scalar: `MPC law{res.as<float>()};`. @p solver is the QP's solver, for another than the default or one with settings. */
+    /**
+     * @brief Runs a design of `design::mpc` in the runtime's scalar, `MPC law{res.as<float>()};`.
+     *
+     * A failed design does not compile when it is constant-evaluated.
+     *
+     * @param result The design, with its estimator and its limits.
+     * @param solver The QP's solver, to name another than the default or to give one its settings.
+     */
     template<typename Observer>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
     constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH, (OP ? NY : 0)>& result, const Solver& solver = Solver{}) : Core(result, solver) {}
 
-    /** @brief The measurement update with `m`: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
+    /** @brief Takes the measurement @p m: the plant's state, or its outputs with an estimator. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
 
     using Forms::control;

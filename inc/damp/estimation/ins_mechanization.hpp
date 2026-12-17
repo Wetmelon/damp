@@ -7,13 +7,13 @@
 
 /**
  * @file damp/estimation/ins_mechanization.hpp
- * @brief Strapdown INS step: IMU samples → attitude, velocity, position (NED or ENU)
+ * @brief Integrates IMU samples into an attitude, a velocity and a position (strapdown mechanization), in NED or ENU
  *
  * ## What “mechanization” means
  *
- * In inertial navigation, mechanization is the open-loop physics recipe that
- * turns a stream of IMU readings into a navigation state — not a Kalman filter
- * and not GPS. Each step:
+ * In inertial navigation, mechanization is the open-loop integration that
+ * turns a stream of IMU readings into a navigation state, without a Kalman
+ * filter or a GNSS reading. Each step:
  *
  * 1. Integrate the gyro → update orientation
  * 2. Rotate the accelerometer (specific force) into the map frame
@@ -21,8 +21,8 @@
  * 4. Integrate once → velocity, twice → position
  *
  * The textbook name is “strapdown inertial mechanization” (sensors fixed to the
- * vehicle; the rotation is done in software). Plain language: dead-reckoning
- * from gyro + accel. mechanize_step is one discrete sample of that recipe.
+ * vehicle; the rotation is done in software), or dead reckoning. mechanize_step
+ * is one discrete sample of it.
  *
  * There is no aiding here. Biases and noise make position drift without bound;
  * absolute corrections (GPS, camera/mocap pose, ZUPT, dual-antenna heading, …)
@@ -69,14 +69,14 @@
 namespace damp {
 
 /**
- * @brief Local-level navigation frame for strapdown mechanization
+ * @brief Selects the local level navigation frame: NED or ENU
  *
  * Selects gravity direction and axis labeling only. One code path for NED and ENU
  * (MATLAB-style option; default documentation uses NED).
  */
 enum class NavFrame : uint8_t {
-    NED, ///< North-East-Down — g_n = (0,0,+g)
-    ENU, ///< East-North-Up — g_n = (0,0,-g)
+    NED, ///< North, east, down: gravity is (0, 0, +g)
+    ENU, ///< East, north, up: gravity is (0, 0, −g)
 };
 
 /** @brief Standard gravity magnitude [m/s²] (CGPM conventional value). */
@@ -84,7 +84,7 @@ template<typename T = double>
 inline constexpr T kStandardGravity = static_cast<T>(9.80665);
 
 /**
- * @brief Gravity vector in the local-level frame [m/s²]
+ * @brief Returns the gravity vector in the local level frame [m/s²]
  *
  * @param frame NED or ENU
  * @param g     gravity magnitude (default @ref kStandardGravity)
@@ -98,7 +98,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Map an ENU vector into NED (axis permute)
+ * @brief Converts an ENU vector to NED
  *
  * ENU @f$ (E,N,U) @f$ → NED @f$ (N,E,D) = (N,E,-U) @f$.
  */
@@ -108,7 +108,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Map a NED vector into ENU (axis permute)
+ * @brief Converts a NED vector to ENU
  *
  * NED @f$ (N,E,D) @f$ → ENU @f$ (E,N,U) = (E,N,-D) @f$.
  */
@@ -118,17 +118,17 @@ template<typename T = double>
 }
 
 /**
- * @brief IMU sample in the body frame
+ * @brief Holds one IMU sample in the body frame
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct ImuSample {
-    Vec3<T> gyro{};  ///< [rad/s] angular rate (body)
-    Vec3<T> accel{}; ///< [m/s²] specific force (body); includes gravity reaction at rest
+    Vec3<T> gyro{};  ///< Angular rate in the body frame [rad/s]
+    Vec3<T> accel{}; ///< Specific force in the body frame [m/s²], the accelerometer's output: it reads the reaction to gravity at rest
 };
 
 /**
- * @brief Nominal strapdown navigation state (external to the ESKF error state)
+ * @brief Holds a strapdown navigation state: orientation, velocity, position and the IMU's biases
  *
  * @tparam T Scalar type
  *
@@ -137,15 +137,15 @@ struct ImuSample {
  */
 template<typename T = double>
 struct InsState {
-    Quaternion<T> q{Quaternion<T>::identity()}; ///< body → nav orientation
-    Vec3<T>       v{};                          ///< [m/s] velocity in nav
-    Vec3<T>       p{};                          ///< [m] position in nav
-    Vec3<T>       b_g{};                        ///< [rad/s] gyro bias (body)
-    Vec3<T>       b_a{};                        ///< [m/s²] accelerometer bias (body)
+    Quaternion<T> q{Quaternion<T>::identity()}; ///< Orientation, body to navigation frame
+    Vec3<T>       v{};                          ///< Velocity in the navigation frame [m/s]
+    Vec3<T>       p{};                          ///< Position in the navigation frame [m]
+    Vec3<T>       b_g{};                        ///< Gyroscope bias in the body frame [rad/s]
+    Vec3<T>       b_a{};                        ///< Accelerometer bias in the body frame [m/s²]
 };
 
 /**
- * @brief One dead-reckoning step from an IMU sample (strapdown mechanization)
+ * @brief Integrates one bias-corrected IMU sample into the navigation state (strapdown mechanization)
  *
  * Open-loop only: updates @c q, @c v, @c p from gyro/accel. No GPS or other aid.
  *
@@ -194,7 +194,7 @@ template<typename T = double>
 }
 
 /**
- * @brief One dead-reckoning step from a raw IMU sample (subtracts the state's biases)
+ * @brief Integrates one raw IMU sample into the navigation state, less the state's biases
  *
  * Equivalent to @ref mechanize_step_from_corrected with
  * @f$ \omega = \omega_m - b_g @f$ and @f$ a_b = a_m - b_a @f$.
@@ -218,7 +218,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Specific force [m/s²] a stationary IMU measures for the given orientation
+ * @brief Returns the specific force [m/s²] that an IMU at rest reads in a given orientation
  *
  * At rest @f$ a_n = 0 @f$ ⇒ @f$ a_b = -R(q)^\top g_n @f$ (body reading counters gravity).
  * Useful for synthetic IMU generation in tests and SIL.

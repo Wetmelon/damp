@@ -31,17 +31,15 @@
 namespace damp {
 
 /**
- * @brief Compile-time selection of the PID control-law structure.
+ * @brief Picks the terms a `PIDController` computes.
  *
- * Picks which terms PIDController computes: the P term always, the integral with PI and PID,
- * the filtered derivative with PD and PID. A design with a gain the mode does not compute is
- * refused.
+ * A design with a gain the mode does not compute is refused.
  */
 enum class PIDMode : uint8_t {
-    P,
-    PI,
-    PD,
-    PID,
+    P,   ///< Proportional
+    PI,  ///< Proportional and integral
+    PD,  ///< Proportional and filtered derivative
+    PID, ///< Proportional, integral and filtered derivative
 };
 
 namespace detail {
@@ -291,7 +289,8 @@ namespace design {
 
 /**
  * @struct PIDLimits
- * @brief The limits of a PID law: on its command, on the command's move and on its integral term
+ * @brief Holds the limits of a PID law: on its command, on the command's move and on its integral
+ *        term.
  *
  * Unbounded by default. design::pid sets the ones a law starts with from its options (ActuatorLimits,
  * ActuatorRateLimits, AntiWindup::limits), and the law reads and changes them at run time with
@@ -321,7 +320,8 @@ struct PIDLimits {
 
 /**
  * @struct PIDGains
- * @brief 2-DOF continuous-time PID gains, setpoint weights, derivative filter and tracking time
+ * @brief Holds a PID's continuous-time gains, its setpoint weights, its derivative filter and its
+ *        tracking time.
  *
  * The gains a design hands its runtime (PIDResult::gains), and the ones the runtime takes at run
  * time (PIDController::gains, set_gains), with the analysis maps of the continuous law:
@@ -475,7 +475,8 @@ private:
 
 /**
  * @struct PIDResult
- * @brief A PID design deployed at a sample period: the continuous gains, the limits the law starts with, and T_s
+ * @brief Holds a PID design deployed at a sample period: the continuous gains, the limits the law
+ *        starts with, and Ts.
  *
  * Produced by design::pid, and by matlab::c2d of continuous PIDGains. The runtime computes its
  * per-tick coefficients from the continuous gains and T_s (backward-Euler integral, filtered
@@ -644,48 +645,42 @@ using ::damp::detail::pid_gain_set;
 
 /**
  * @ingroup discrete_controllers
- * @brief 2-DOF PID runtime: fixed-rate step(r, y), measured-period step(r, y, dt), gains and limits settable at run time
+ * @brief Runs a PID controller with two degrees of freedom, or the P, the PI or the PD within it.
  *
- * One runtime for the four laws: @ref PIDMode picks the terms the tick computes (P, PI, PD, PID),
- * and the aliases PController, PIController and PDController name the narrower ones. A design
- * with a gain its mode does not compute (K_d ≠ 0 on a PI, Kᵢ ≠ 0 on a P or a PD), a failed
- * design, a non-finite gain, a T_f or tracking time below 0, a T_s that is not positive or a
- * limit that is not a box is refused at construction: ill-formed under constant evaluation
- * (`constinit` deploy); at run time it leaves the controller invalid (valid() false, output 0),
- * as every law does.
+ * One type runs the four laws. `Mode` picks the terms the tick computes, and the aliases
+ * `PController`, `PIController` and `PDController` name the narrower ones. A law built from a
+ * design runs on its gains, its limits and its sample period.
  *
- * | Member | What it is |
- * | --- | --- |
- * | step(r, y) | one tick at the design's T_s, on coefficients computed when the gains were set |
- * | step(r, y, dt) | one tick over a measured period dt [s] (jitter, a variable-rate loop) |
- * | track(u, r, y), track(u, r, y, dt) | in place of each step while another source drives the plant |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: the input the plant received |
- * | gains(), set_gains(g) | the continuous gains in force (design::PIDGains); change them at run time |
- * | limits(), set_limits(lim) | the command's, its move's and the integral's limits (design::PIDLimits); change them at run time |
- * | i_term(), d_term(), set_i_term(v) | the integral term I and the filtered derivative D, both in u's units |
- * | last_command(), sample_time(), valid(), reset() | the last command; T_s; whether the design ran; clear I, D and the last command |
+ * @code
+ * constexpr double kTs = 0.01;
+ * static constinit PIDController pid{design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, kTs).as<float>()};
+ * // each tick:
+ * float u = pid.step(r, y);
+ * @endcode
  *
- * Control law, at T_s or at dt in its place:
- * @f[
- *   I \leftarrow I + K_i T_s\,e,\quad
- *   D \leftarrow \tfrac{T_f}{T_s + T_f} D + \tfrac{K_d}{T_s + T_f}\,\Delta(c r - y),\quad
- *   u = \mathrm{sat}\big(K_p(b r - y) + I + D\big)
- * @f]
- * The first tick seeds Δ with zero (no derivative kick). The integral is clamped into
- * limits().integral, the command's move from the last one into limits().actuator_rate·T_s, then the
- * command into limits().actuator, and the integral holds against those clamps (it gives back what
- * the tick added, up to what they cut off: conditional integration), or with a tracking time
- * T_t > 0 unwinds by back-calculation, ΔI = min(T_s/T_t, 1)·(u − u_unsat). The move is from the
- * law's share of the input applied last tick: its last command, or u_sat − u_ff after a
- * back_calculate, or the u a track handed over from (0 after construction and reset). The move
- * limit is a rate, in u's units per second: the move is at most actuator_rate·T_s on step(r, y), and
- * actuator_rate·dt on step(r, y, dt).
- * The fixed-rate tick divides by nothing and converts no rate: its coefficients are computed when
- * the gains are set, and 1/T_t with them, and its move box, actuator_rate·T_s, when the limits are
- * set. The measured tick takes one reciprocal, 1/(dt + T_f), for the derivative, and none without
- * one, and forms its move box at dt.
+ * @par Ticks
+ * `step(r, y)` runs at the design's sample period Ts. Its coefficients are computed when the gains
+ * and the limits are set, so it divides by nothing. `step(r, y, dt)` runs over a measured period
+ * `dt`, for a loop with jitter or a variable rate. It takes one division where the law has a
+ * derivative.
  *
- * Gains and limits are tunable at run time, get-modify-set, and take effect at the next tick:
+ * A law ticked only by `step(r, y, dt)` needs no sample period. Default-construct it, then call
+ * `set_gains` and `set_limits`. A `step(r, y)` then has no period to integrate or differentiate
+ * over: the integral and the derivative hold, and a bounded move limit allows no move.
+ *
+ * @par Limits and anti-windup
+ * The integral is clamped into `limits().integral`, then the command's move into
+ * `limits().actuator_rate` times the period, then the command into `limits().actuator`. Against
+ * those two clamps, and one reported with `back_calculate`, the integral gives back what the tick
+ * added, up to what the clamp cut off (conditional integration). With a tracking time it unwinds
+ * instead, by `min(Ts/tracking_time, 1)` of what the clamp cut off (back-calculation).
+ *
+ * The move is from the law's share of the input applied last tick: its last command, `u_sat − u_ff`
+ * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
+ * it is from 0.
+ *
+ * @par Changing gains and limits
+ * Read the gains or the limits, change them, and set them. They take effect at the next tick:
  * @code
  * auto g = pid.gains();
  * g.Kp = 2.5f;
@@ -694,44 +689,58 @@ using ::damp::detail::pid_gain_set;
  * lim.actuator = {.lower = -v_bus, .upper = v_bus};
  * if (!pid.set_limits(lim)) { }
  * @endcode
- * The integral is held as the I term, in u's units, not as ∫e, so a new Kᵢ changes its rate
- * and not its value: retuning does not bump the command.
+ * The law holds the integral term in u's units, not the integral of the error, so a new `Ki`
+ * changes its rate and not its value. Retuning does not bump the command.
  *
- * While another source drives the plant (an operator, another law), track(u, r, y) takes the
- * place of step(r, y): the tick's derivative memory, then the integral preloaded so that
- * step(r, y) at this r and y returns u clamped into the actuator limits, and u recorded as the
- * command applied, the base of the first move. There is no mode: the law tracks for as long as
- * the caller calls track, and the first step after it hands over. A P or a PD has nothing to
- * preload; track keeps its derivative memory current, so the first step has no kick.
+ * @par Handing over
+ * While another source drives the plant (an operator, another law), call `track(u, r, y)` in place
+ * of `step(r, y)`. It preloads the integral so that the first `step` starts from u. A P or a PD has
+ * nothing to preload: `track` keeps its derivative memory current, so the first `step` has no kick.
  *
- * @code
- * constexpr double kTs = 0.01;
- * constinit auto c = PIDController{
- *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, kTs).as<float>()};
- * float u = c.step(r, y);
- * @endcode
+ * @par Angles
+ * On an angle axis, pass the reference nearest to the measurement,
+ * `pid.step(y + wrap_pi(r - y), y)`, so that the P and the I terms see the error the short way
+ * round. With `c` other than 1 the D term also reads y, so unwrap y first with a
+ * @ref PhaseUnwrapper. Keep `b = 1`: otherwise the P term holds `−Kp·(1 − b)·y`, which depends on
+ * the absolute angle and not on the error.
  *
- * A law only ever ticked by step(r, y, dt) needs no T_s: default-construct it and set_gains,
- * set_limits. Default-constructed it has no gains, so it is not valid() and commands 0 until
- * set_gains takes some. Its step(r, y) then has no period to integrate or differentiate over: the
- * integral and the derivative hold, and a bounded move limit allows no move.
+ * @par A design that failed
+ * A failed design does not compile when it is constant-evaluated. The same goes for one with a gain
+ * its mode does not compute, such as a `Kd` on a PI, a gain or a filter time out of its domain, a
+ * sample period that is not positive, or a limit that is not a box. At run time it leaves `valid()`
+ * false, and `step()` returns 0.
  *
- * Angle input: pass r′ = y + wrap_pi(r − y), the reference nearest the measurement,
- * `pid.step(y + wrap_pi(r - y), y)`, so P and I see the short-way error. With c ≠ 1
- * (derivative on measurement) D also reads y, so unwrap y first with @ref PhaseUnwrapper.
- * Keep b = 1 on an angle axis: with b ≠ 1, P carries −Kₚ(1 − b)·y, which depends on the
- * absolute angle and the turn count rather than on the error.
+ * | Member | What it is |
+ * | --- | --- |
+ * | step(r, y) | one tick at the design's sample period |
+ * | step(r, y, dt) | one tick over a measured period `dt` [s] |
+ * | track(u, r, y), track(u, r, y, dt) | in place of each `step` while another source drives the plant |
+ * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
+ * | gains(), set_gains(g) | the gains in force (`design::PIDGains`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the command, its move and the integral (`design::PIDLimits`); changes them at run time |
+ * | actuator_move() | the limits on one tick's move |
+ * | i_term(), d_term(), set_i_term(value) | the integral and the derivative terms, in u's units; sets the integral term |
+ * | last_command(), sample_time() | the last command; the sample period |
+ * | valid(), reset() | whether the law runs; clears the integral, the derivative and the last command |
  *
- * MATLAB® equivalent: design with `pid(...)` then `c2d` (matlab::pid, matlab::c2d); runtime is the
- * discrete law.
- * @see Åström & Hägglund, "Advanced PID Control" (2006), Sec. 3.3–4.4, §3.5 (anti-windup, bumpless transfer)
+ * @par Algorithm
+ * At the sample period @f$T_s@f$, or at `dt` in its place,
+ * @f[
+ *   I \leftarrow I + K_i T_s\,e,\quad
+ *   D \leftarrow \tfrac{T_f}{T_s + T_f} D + \tfrac{K_d}{T_s + T_f}\,\Delta(c r - y),\quad
+ *   u = \mathrm{sat}\big(K_p(b r - y) + I + D\big) ,
+ * @f]
+ * with @f$e = r - y@f$. The first tick takes @f$\Delta = 0@f$, so the derivative has no kick.
+ *
+ * @note Compare with MATLAB®'s `pid(…)` then `c2d` (`matlab::pid`, `matlab::c2d`), which design the
+ *       discrete law this runs.
+ * @see Åström & Hägglund, "Advanced PID Control" (2006), Sec. 3.3–4.4, §3.5 (anti-windup, bumpless
+ *      transfer)
  *
  * @tparam T     Scalar
  * @tparam Mode  The terms the tick computes
- * @tparam Gains Where the gains live: void, the default, for members, every term held
- *               (detail::PIDGainSet, settable); the members of the terms a `constexpr` design holds
- *               (detail::PIDGainSet of its detail::PIDStructure, Law<kRes, T>::Tunable); or that design's
- *               constants (detail::ConstantGainSet, Law<kRes, T>)
+ * @tparam Gains Where the gains live: in the object, every term held (void, the default), or as
+ *               `Law<kRes, T>` and its `::Tunable` name it, which hold the terms of their design
  */
 // The default is void, not detail::PIDGainSet<T, Mode>: a default that names T and Mode crashes clang 23 deducing through the PIController alias.
 template<typename T = float, PIDMode Mode = PIDMode::PID, typename Gains = void>
@@ -754,18 +763,26 @@ class PIDController {
     friend class PIDController;
 
 public:
-    /** @brief No gains: not valid(), step() returns 0, until a design is assigned or set_gains takes gains (T_s 0: the measured tick's). */
+    /**
+     * @brief Constructs a law with no gains: `valid()` is false and `step()` returns 0, until a
+     *        design is assigned or `set_gains` takes gains.
+     *
+     * It has no sample period, so after `set_gains` it is ticked with `step(r, y, dt)`.
+     */
     constexpr PIDController() noexcept = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr PIDController(const design::PIDResult<U>& r) // NOLINT(google-explicit-constructor): assign-from-design
         : PIDController(r.template as<T>()) {}
 
     /**
-     * @brief From a design result. Non-explicit for assign-from-design:
-     * `PIController c = design::pid(model, Ts, rule).as<float>();`
+     * @brief Runs a design of `design::pid`, with its gains, its limits and its sample period.
+     *
+     * A design can be assigned too: `PIController c = design::pid(model, kTs, rule).as<float>();`.
+     * One the law refuses does not compile when it is constant-evaluated, and at run time leaves
+     * `valid()` false.
      */
     constexpr PIDController(const design::PIDResult<T>& r) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(r.limits.actuator, r.limits.actuator_rate, r.Ts), i_(integral_within(r.limits.integral)) {
@@ -785,12 +802,12 @@ public:
     }
 
     /**
-     * @brief The same law, with its live state, in another scalar, off a Law<kRes, T>'s gains onto
-     *        members, or into a mode with more terms
+     * @brief Copies a law, with its live state, from another scalar, from a `Law<kRes, T>`, or into
+     *        a mode with more terms.
      *
-     * A term @p o does not compute starts at rest: a PI made a PID keeps its integral, and its
-     * derivative seeds on the next tick, with no kick. The gains @p o reads (0 for its missing
-     * terms) are the new law's until a set_gains.
+     * A term @p o does not compute starts at rest. A PI copied into a PID keeps its integral, and
+     * its derivative starts on the next tick with no kick. The terms @p o does not have get a gain
+     * of 0.
      */
     template<typename U, PIDMode M, typename G>
         requires(kHeld && detail::pid_mode_covers(Mode, M))
@@ -812,12 +829,20 @@ public:
     }
 
     /**
-     * @brief False when default-constructed, until a design is assigned or set_gains takes gains,
-     *        and when built from a design it refuses: step() returns 0
+     * @brief Returns whether the law runs.
+     *
+     * False when default-constructed, until a design is assigned or `set_gains` takes gains, and
+     * when built from a design it refuses. `step()` then returns 0.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief One fixed-rate tick at sample_time(): u from the reference @p r and the measurement @p y. */
+    /**
+     * @brief Runs one tick at the design's sample period and returns the command.
+     *
+     * @param r Reference
+     * @param y Measurement
+     * @return The command u, inside the limits; 0 on a law that is not `valid()`
+     */
     [[nodiscard]] constexpr T step(T r, T y) {
         if (!valid_) {
             return T{0};
@@ -826,12 +851,16 @@ public:
     }
 
     /**
-     * @brief One tick over the measured period @p dt [s]
+     * @brief Runs one tick over the measured period @p dt and returns the command.
      *
-     * Kᵢ·dt and the derivative's coefficients for this dt, one reciprocal 1/(dt + T_f) shared by
-     * both (none without a derivative). A @p dt that is not finite and positive holds the state
-     * and returns the last command; a back_calculate after it is a no-op. A back_calculate after
-     * a measured tick charges that tick's dt. The move is clamped into limits().actuator_rate·dt.
+     * The move limit is `limits().actuator_rate` times @p dt. A `back_calculate` after it counts
+     * with that @p dt too. A @p dt that is not finite and positive holds the state and returns the
+     * last command, and a `back_calculate` after it leaves the integral as it is.
+     *
+     * @param r  Reference
+     * @param y  Measurement
+     * @param dt Time since the last tick [s], finite and positive
+     * @return The command u, inside the limits; 0 on a law that is not `valid()`
      */
     [[nodiscard]] constexpr T step(T r, T y, T dt) {
         if (!valid_) {
@@ -845,14 +874,18 @@ public:
     }
 
     /**
-     * @brief In place of step(@p r, @p y) while another source drives the plant: the memory that starts the next command from @p u, the input applied
+     * @brief Takes the place of `step(r, y)` while another source drives the plant, so that the
+     *        next command starts from @p u.
      *
-     * The derivative memory moves as the tick's, then the integral is preloaded so that
-     * step(@p r, @p y) at this same r and y returns @p u clamped into the actuator limits (the
-     * setpoint weight b included), then clamped into the integral limits, which leaves the command
-     * short of u by what that clamp took. @p u is recorded as the command applied, so a
-     * back_calculate of it finds no excess, and the first step's move is from it. A P or a PD has
-     * nothing to preload: its derivative memory is kept current, so the first step has no kick.
+     * The derivative's memory moves as in a tick. Then the integral is preloaded so that a `step`
+     * at the same @p r and @p y returns @p u clamped into the actuator limits. The integral limits
+     * clamp it last, and leave the command short of @p u by what they took. With `Ki = 0` the
+     * integral stays as it is. @p u is recorded as the command applied, so the first move is from
+     * it.
+     *
+     * @param u The input applied to the plant
+     * @param r Reference
+     * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
         if (!valid_) {
@@ -862,10 +895,16 @@ public:
     }
 
     /**
-     * @brief In place of step(@p r, @p y, @p dt): track(@p u, @p r, @p y) for the next measured tick
+     * @brief Takes the place of `step(r, y, dt)` while another source drives the plant.
      *
-     * The preload is exact for a next tick of the same @p dt. A @p dt that is not finite and
-     * positive holds the state and records @p u.
+     * It is `track(u, r, y)` over the measured period @p dt. The preload is exact where the next
+     * tick has the same @p dt. A @p dt that is not finite and positive holds the state and records
+     * @p u.
+     *
+     * @param u  The input applied to the plant
+     * @param r  Reference
+     * @param y  Measurement
+     * @param dt Time since the last tick [s], finite and positive
      */
     constexpr void track(T u, T r, T y, T dt) {
         if (!valid_) {
@@ -880,16 +919,17 @@ public:
     }
 
     /**
-     * @brief Anti-windup after a downstream clamp: the integral holds against the excess
-     *        u_sat − (u + u_ff), or with a tracking time unwinds by min(h/T_t, 1) of it, and the
-     *        next move is from u_sat − u_ff
+     * @brief Records the input the plant received, so that the integral does not wind up against a
+     *        clamp after the law.
      *
-     * Call after the stage that clamps the summed command, in the same tick as step(): @p u_sat
-     * is what the plant received, @p u_ff whatever was added to this law's command before the
-     * clamp, u the command step() returned (@ref last_command) and h that tick's period, T_s or
-     * the measured dt. With T_t = 0 the integral gives back what the last tick added, up to the
-     * excess. The move limit's next box is about u_sat − u_ff, the law's share of what went out.
-     * A P or a PD has nothing to wind up: it records only that.
+     * Call it in the same tick as `step()`, after the stage that clamps. The clamp cut off
+     * `u_sat − (u + u_ff)`, with u the command `step()` returned. The integral gives back what the
+     * last tick added, up to that excess. With a tracking time it unwinds by
+     * `min(h/tracking_time, 1)` of the excess instead, with h the period of that tick. The next
+     * move is from `u_sat − u_ff`. A P or a PD has nothing to wind up, and records only that.
+     *
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to the law's command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         if constexpr (kI) {
@@ -900,10 +940,10 @@ public:
         cmd_.applied(u_sat, u_ff);
     }
 
-    /** @brief The command the last step() returned, or the input the last track() recorded. */
+    /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clear the integral, the derivative and the last command, the next move's base 0; keeps the gains and the limits. */
+    /** @brief Clears the integral, the derivative and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
         if constexpr (kI) {
             i_.value = T{0};
@@ -919,11 +959,11 @@ public:
     }
 
     /**
-     * @brief The continuous gains in force: the design's, or the last set_gains
+     * @brief Returns the gains in force: the design's, or the last ones `set_gains` took.
      *
-     * A term the mode does not compute reads at its default: Kᵢ = 0 and T_t = 0 on a P or a PD,
-     * K_d = 0, T_f = 0 and c = 1 on a P or a PI. A term the structure leaves out reads at the value
-     * its design gave it: K_p, T_f or T_t 0, b or c its 1 or 0.
+     * A term the mode does not compute reads at its default: `Ki = 0` and `tracking_time = 0` on a
+     * P or a PD, and `Kd = 0`, `Tf = 0` and `c = 1` on a P or a PI. A term a `Law<kRes, T>` leaves
+     * out reads at the value its design gave it.
      */
     [[nodiscard]] constexpr design::PIDGains<T> gains() const {
         design::PIDGains<T> g{};
@@ -948,26 +988,23 @@ public:
     }
 
     /**
-     * @brief Change the gains at run time; the next tick uses them
+     * @brief Changes the gains, from the next tick on.
      *
-     * Recomputes the fixed-rate coefficients at sample_time() and keeps the integral I: it is the
-     * I term, in u's units, so a new Kᵢ changes its rate and not its value, and the command does
-     * not jump. Refused (false, nothing changed) for a non-finite gain, a Tf or a
-     * tracking_time below 0 or not finite, a gain the mode does not compute (K_d ≠ 0 on a PI,
-     * Kᵢ ≠ 0 on a P or a PD), one a `constexpr` design's Law left out (a T_f ≠ 0 on a law designed
-     * without a filter, a b ≠ 1 on one designed at b = 1; detail::PIDStructure), or a coefficient
-     * that overflows at sample_time().
+     * The integral term keeps its value, so the command does not jump. A law default-constructed,
+     * or built from a refused design, is `valid()` after gains it takes, where its sample period is
+     * finite and not negative and its limits are boxes.
      *
-     * The gains are all a PID runs on, with T_s (0 for a law only ticked at a measured dt) and its
-     * limits: a law default-constructed, or built from a refused design, is valid() after gains it
-     * takes, when its T_s is finite and not negative and its limits are boxes.
+     * Refused (false, nothing changed) for:
+     * - a gain that is not finite, or a `Tf` or a `tracking_time` below 0;
+     * - a gain the mode does not compute, such as a `Kd` on a PI;
+     * - a coefficient that overflows at the sample period;
+     * - on a `Law<kRes, T>::Tunable`, a term its design left out, such as a `Tf` on a design
+     *   without a derivative filter, or a `b` other than 1 on one at `b = 1`. `::Dense` takes it.
      *
-     * @code
-     * auto g = pid.gains();
-     * g.Kp = 2.5f;
-     * if (!pid.set_gains(g)) { } // refused: nothing changed
-     * @endcode
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * A `Law<kRes, T>`, whose gains are constants of the type, has no `set_gains`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::PIDGains<T>& g)
         requires kHeld
@@ -979,7 +1016,11 @@ public:
         return true;
     }
 
-    /** @brief The limits in force: the design's, or the last set_limits (unbounded where none is held; the integral's on a P or a PD). */
+    /**
+     * @brief Returns the limits in force: the design's, or the last ones `set_limits` took.
+     *
+     * A limit the law does not hold reads unbounded, as does the integral's on a P or a PD.
+     */
     [[nodiscard]] constexpr design::PIDLimits<T> limits() const {
         design::PIDLimits<T> lim{};
         lim.actuator = cmd_.actuator();
@@ -991,15 +1032,16 @@ public:
     }
 
     /**
-     * @brief Change the limits at run time; the next tick clamps into them
+     * @brief Changes the limits, from the next tick on.
      *
-     * The integral is clamped into the new integral limits at once, and the next move is from the
-     * last command as before. Refused (false, nothing changed) when an end is NaN or ±Inf, or a
-     * lower end is above its upper one, and on a `constexpr` design's ::Tunable for a limit its design
-     * left out that bounds something: it holds no code for it (the runtime, `::Dense`, takes any).
-     * A P or a PD has no integral: its integral limits are checked and not kept. Absent on a
-     * `constexpr` design's Law, whose limits are constants of the type, as its gains are.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * The integral is clamped into its new limits at once. A P or a PD checks the integral's limits
+     * and does not keep them. Refused (false, nothing changed) for an end that is NaN or ±Inf, or a
+     * lower end above its upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its
+     * design left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of
+     * the type, has no `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim)
         requires kLimitsHeld
@@ -1024,10 +1066,10 @@ public:
     /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
     static constexpr bool holds_move_limit = Command::holds_actuator_rate;
 
-    /** @brief The limits on one tick's move at sample_time(): limits().actuator_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
-    /** @brief The integral term I (u's units; 0 on a P or a PD). */
+    /** @brief Returns the integral term, in u's units: 0 on a P or a PD. */
     [[nodiscard]] constexpr T i_term() const {
         if constexpr (kI) {
             return i_.value;
@@ -1036,7 +1078,7 @@ public:
         }
     }
 
-    /** @brief I ← @p value clamped into the integral limits: a preload, or a leak an outer loop applies. */
+    /** @brief Sets the integral term to @p value, clamped into its limits: a preload, or a leak an outer loop applies. */
     constexpr void set_i_term(T value)
         requires kI
     {
@@ -1044,7 +1086,7 @@ public:
         i_.base = i_.value;
     }
 
-    /** @brief The filtered derivative term D (u's units; 0 on a P or a PI). */
+    /** @brief Returns the filtered derivative term, in u's units: 0 on a P or a PI. */
     [[nodiscard]] constexpr T d_term() const {
         if constexpr (kD) {
             return d_.value;
@@ -1053,7 +1095,7 @@ public:
         }
     }
 
-    /** @brief [s] The fixed-rate tick's sample period T_s (0 for a law with no fixed period). */
+    /** @brief Returns the sample period Ts [s]: 0 for a law with no fixed period. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:
@@ -1287,12 +1329,15 @@ private:
 template<typename T, PIDMode Mode = PIDMode::PID>
 PIDController(const design::PIDResult<T>&) -> PIDController<T, Mode>;
 
+/** @brief Names the proportional controller, a `PIDController` without an integral or a derivative. */
 template<typename T = float>
 using PController = PIDController<T, PIDMode::P>;
 
+/** @brief Names the PI controller, a `PIDController` without a derivative. */
 template<typename T = float>
 using PIController = PIDController<T, PIDMode::PI>;
 
+/** @brief Names the PD controller, a `PIDController` without an integral. */
 template<typename T = float>
 using PDController = PIDController<T, PIDMode::PD>;
 

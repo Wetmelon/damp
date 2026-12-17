@@ -7,22 +7,17 @@
 
 /**
  * @file trajectory_types.hpp
- * @brief Shared value types and low-level helpers for the trajectory generators.
+ * @brief Defines the value types that describe a motion profile: its kinematic limits, its position, velocity and acceleration at a time, and the derivative chain and boundary conditions of a polynomial profile.
  *
- * Defines the data structures that appear across multiple profile families:
- * - TrajectoryLimits — kinematic bounds (Vmax, Amax, Dmax, Jmax)
- * - TrajectoryState — time-domain command (position…jerk) for servo / PTP / S-curve
- * - Jet — order-N derivative chain (scales past jerk for high-order polys / cams)
- * - TrajectoryBoundary — fixed-size endpoint BCs (p…jerk) for common poly orders
- * - design::detail::factorial / design::detail::falling_factorial — shared
- *   polynomial-coefficient helpers for the motion pack's polynomial and spline
- *   profiles (not yet public)
- * - detail::segment_at — the bounded binary search the piecewise evaluators use
- *   to find the segment that holds a time
+ * - TrajectoryLimits holds the kinematic bounds (Vmax, Amax, Dmax, Jmax).
+ * - TrajectoryState holds the time-domain command (position to jerk) of a servo,
+ *   point-to-point or S-curve profile.
+ * - Jet holds an order-N derivative chain, for polynomials and cams of order beyond
+ *   jerk.
+ * - TrajectoryBoundary holds the fixed-size endpoint conditions (position to jerk) of
+ *   the common polynomial orders.
  *
- * The profile families themselves (S-curve, polynomial, spline) are in the motion
- * pack, not yet public; each of its profile headers pulls this one in. In this tree,
- * include it for the shared types, e.g. a TrajectoryState for toolbox/actuator.hpp.
+ * Include it for these types, for example a TrajectoryState for toolbox/actuator.hpp.
  */
 
 
@@ -33,10 +28,11 @@
 namespace damp {
 
 /**
- * @brief Asymmetric kinematic limits for a trapezoidal or S-curve motion profile.
+ * @brief Holds the velocity, acceleration, deceleration and jerk limits of a trapezoidal or S-curve motion profile.
  *
  * @p max_acceleration bounds the approach-to-cruise ramp and @p max_deceleration
- * the approach-to-target ramp (they may differ). All three must be > 0.
+ * the approach-to-target ramp (they may differ). The velocity, acceleration and
+ * deceleration limits must be > 0, and the jerk limit too for an S-curve.
  *
  * Units are consistent with the caller's length unit LU: velocity LU/s,
  * acceleration LU/s², jerk LU/s³. Profile times (`Ta`, `duration`, and
@@ -47,33 +43,33 @@ namespace damp {
 template<typename T = double>
 struct TrajectoryLimits {
 
-    T max_velocity{T{0}};     ///< |v| ≤ max_velocity [LU/s] (> 0)
-    T max_acceleration{T{0}}; ///< accel-region bound Amax [LU/s²] (> 0)
-    T max_deceleration{T{0}}; ///< decel-region bound Dmax [LU/s²] (> 0)
-    T max_jerk{T{0}};         ///< |j| ≤ max_jerk [LU/s³] (> 0; S-curve only, ignored by trapezoidal)
+    T max_velocity{T{0}};     ///< Velocity limit, |v| ≤ max_velocity [LU/s] (> 0)
+    T max_acceleration{T{0}}; ///< Acceleration limit Amax of the approach-to-cruise ramp [LU/s²] (> 0)
+    T max_deceleration{T{0}}; ///< Deceleration limit Dmax of the approach-to-target ramp [LU/s²] (> 0)
+    T max_jerk{T{0}};         ///< Jerk limit, |j| ≤ max_jerk [LU/s³] (> 0; S-curve only, ignored by a trapezoidal profile)
 
-    /** @brief Trapezoidal validity: positive v/a/d limits (jerk is not required). */
+    /** @brief Returns true if the velocity, acceleration and deceleration limits are finite and positive (the jerk limit is not required). */
     [[nodiscard]] constexpr bool valid() const {
         return damp::finite_positive(max_velocity) && damp::finite_positive(max_acceleration) && damp::finite_positive(max_deceleration);
     }
 
-    /** @brief S-curve validity: additionally requires a positive jerk limit. */
+    /** @brief Returns true if the limits are valid and the jerk limit is also finite and positive (an S-curve). */
     [[nodiscard]] constexpr bool valid_jerk_limited() const { return valid() && damp::finite_positive(max_jerk); }
 };
 
 /**
- * @brief A point on a motion profile: commanded position, velocity, acceleration.
+ * @brief Holds the commanded position, velocity, acceleration and jerk of a motion profile at one time.
  *
- * Time-domain servo command (feedforward slot). Caps at jerk — enough for
- * trapezoid / S-curve / cascade FF. Higher-order polys (nonic, …) use Jet
- * so the type does not grow a snap/crackle field list.
+ * It is a time-domain servo command for the feedforward inputs, and it stops at jerk,
+ * which is enough for a trapezoidal profile, an S-curve and cascade feedforward.
+ * Polynomials of higher order (nonic and above) use Jet.
  *
  * Units match TrajectoryLimits: position [LU], velocity [LU/s], acceleration
  * [LU/s²], jerk [LU/s³]. Time arguments that produce a TrajectoryState are
  * in seconds.
  *
  * @tparam T Scalar type
- * @see Jet for order-N derivative chains (design / high-order eval)
+ * @see Jet for order-N derivative chains
  */
 template<typename T = double>
 struct TrajectoryState {
@@ -85,11 +81,11 @@ struct TrajectoryState {
 };
 
 /**
- * @brief Truncated jet of a scalar motion sample: d[k] = s⁽ᵏ⁾.
+ * @brief Holds the position and its first N − 1 time derivatives of a scalar motion sample, d[k] = s⁽ᵏ⁾.
  *
- * @f$ d[0] @f$ is position, @f$ d[1] @f$ velocity, @f$ d[2] @f$ acceleration, …
- * Scales with @p N so septic/nonic (and cam parameter maps) can carry snap and
- * beyond without extending TrajectoryState.
+ * @f$ d[0] @f$ is position, @f$ d[1] @f$ velocity, @f$ d[2] @f$ acceleration, and so
+ * on. @p N sets the order, so septic and nonic profiles and cam parameter maps can
+ * carry snap and beyond, which TrajectoryState cannot.
  *
  * @tparam N Number of stored derivatives (including position as order 0)
  * @tparam T Scalar type
@@ -102,10 +98,14 @@ struct Jet {
 
     damp::array<T, N> d{}; ///< d[k] = k-th derivative of the scalar sample
 
-    [[nodiscard]] constexpr T&       operator[](size_t i) { return d[i]; }
+    /** @brief Returns a reference to the derivative of order @p i. */
+    [[nodiscard]] constexpr T& operator[](size_t i) { return d[i]; }
+    /** @brief Returns the derivative of order @p i. */
     [[nodiscard]] constexpr const T& operator[](size_t i) const { return d[i]; }
 
+    /** @brief Returns the position, order 0. */
     [[nodiscard]] constexpr T position() const { return d[0]; }
+    /** @brief Returns the velocity, order 1, or 0 if the jet stores none. */
     [[nodiscard]] constexpr T velocity() const {
         if constexpr (N > 1) {
             return d[1];
@@ -113,6 +113,7 @@ struct Jet {
         return T{0};
     }
 
+    /** @brief Returns the acceleration, order 2, or 0 if the jet stores none. */
     [[nodiscard]] constexpr T acceleration() const {
         if constexpr (N > 2) {
             return d[2];
@@ -120,6 +121,7 @@ struct Jet {
         return T{0};
     }
 
+    /** @brief Returns the jerk, order 3, or 0 if the jet stores none. */
     [[nodiscard]] constexpr T jerk() const {
         if constexpr (N > 3) {
             return d[3];
@@ -127,6 +129,7 @@ struct Jet {
         return T{0};
     }
 
+    /** @brief Returns the snap, order 4, or 0 if the jet stores none. */
     [[nodiscard]] constexpr T snap() const {
         if constexpr (N > 4) {
             return d[4];
@@ -134,7 +137,7 @@ struct Jet {
         return T{0};
     }
 
-    /** @brief Truncate or zero-pad into the time-domain command type (drops order ≥ 4). */
+    /** @brief Converts the jet to a TrajectoryState, dropping the orders from 4 up and leaving the orders the jet lacks at 0. */
     [[nodiscard]] constexpr TrajectoryState<T> as_trajectory_state() const {
         if constexpr (N > 3) {
             return TrajectoryState<T>{
@@ -156,6 +159,7 @@ struct Jet {
         }
     }
 
+    /** @brief Converts the jet to scalar type U. */
     template<typename U>
     [[nodiscard]] constexpr Jet<N, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
@@ -163,23 +167,22 @@ struct Jet {
 };
 
 /**
- * @brief Boundary conditions at one endpoint of a polynomial trajectory: a
- *        position and its time derivatives through jerk.
+ * @brief Holds the position and its time derivatives through jerk at one endpoint of a polynomial trajectory.
  *
- * Convenience for cubic…septic (design::poly_trajectory with Order ≤ 7).
- * For nonic and above, pass a Jet of length @f$ (Order+1)/2 @f$ instead.
+ * It serves the cubic to septic polynomials (order up to 7). For nonic and above, use
+ * a Jet of length @f$ (\text{order}+1)/2 @f$ instead.
  *
  * @tparam T Scalar type
  * @see Jet
  */
 template<typename T = double>
 struct TrajectoryBoundary {
-    T position{T{0}};
-    T velocity{T{0}};
-    T acceleration{T{0}};
-    T jerk{T{0}};
+    T position{T{0}};     ///< Position at the endpoint [LU]
+    T velocity{T{0}};     ///< Velocity at the endpoint [LU/s]
+    T acceleration{T{0}}; ///< Acceleration at the endpoint [LU/s²]
+    T jerk{T{0}};         ///< Jerk at the endpoint [LU/s³]
 
-    /** @brief Pack into a jet of length @p N (extra slots stay zero; N > 4 ignores snap+). */
+    /** @brief Packs the conditions into a jet of length @p N; slots beyond jerk stay 0 and orders past @p N are dropped. */
     template<size_t N>
     [[nodiscard]] constexpr Jet<N, T> as_jet() const {
         Jet<N, T> j{};

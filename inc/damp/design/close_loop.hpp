@@ -101,8 +101,8 @@ struct InnerTicks {
 };
 
 /**
- * @brief A closed inner loop as the plant of an outer design: a discrete model from the driven
- *        inner references to the outputs the outer law reads
+ * @brief Holds a closed inner loop as the plant of an outer design: a discrete model from the
+ *        driven inner references to the outputs the outer law reads.
  *
  * `design::close_loop` returns it. It is a `PlantModel`, so an outer design takes it like any
  * discrete plant, in its form without `Ts`. Its states are the plant's, then the delay states of an
@@ -404,8 +404,9 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * @brief Closes a designed inner controller around its plant to form a discrete plant model for
  *        outer-loop design.
  *
- * An outer loop drives the inner loop's reference, so its plant is the closed inner loop and not
- * the plant behind it. The model combines the inner law's discrete tick (its result's
+ * Closes a designed inner law on its plant, and gives the closed loop as the plant of an outer
+ * design. An outer loop drives the inner loop's reference, so its plant is the closed inner loop and
+ * not the plant behind it. The model combines the inner law's discrete tick (its result's
  * `to_state_space()`) with the sampled plant and its delays. Its inputs are the inner references
  * the outer command drives, and its outputs are the plant outputs the outer law reads. Pass it to
  * the outer design as a discrete plant, with no `Ts`. An inner `MPC` enters as its unconstrained

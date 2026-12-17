@@ -93,7 +93,7 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Smith predictor design result: the primary PID at Ts, the discretized first-order plant
+ * @brief Holds a Smith predictor design: the primary PID at Ts, the discretized first-order plant
  *        model, and the input delay.
  *
  * Produced by `design::smith_predictor`. Its `PIDResult` is the primary, designed on the delay-free
@@ -391,41 +391,60 @@ template<typename T, size_t N, typename S>
 
 /**
  * @ingroup discrete_controllers
- * @brief Smith predictor runtime: a SISO primary law + a first-order model run delay-free and delayed
+ * @brief Runs a Smith predictor: a primary controller on the plant's output with the dead time
+ *        taken out of the feedback.
  *
- * Per-tick dead-time compensator. Stores any SisoLaw primary (default PIController) and the
- * design's first-order ZOH model, run twice on the commands: delay-free, ŷ, and through the
- * input delay, ŷ_d, which reads the commands in flight from a ring of the last N + 1.
+ * It runs the design's first-order model twice on the commands, without the delay (ŷ) and with it
+ * (ŷ_d). The primary controller ticks on `y + ŷ − ŷ_d`, the measurement as it would be without the
+ * dead time.
+ *
+ * @code
+ * constexpr double kTs = 0.1;
+ * static constexpr auto kRes = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, design::InputDelay<20>{2.0});
+ * static constinit SmithPredictor smith{kRes.as<float>()};
+ * // each tick:
+ * float u = smith.step(r, y);
+ * @endcode
+ *
+ * @par The primary
+ * `SmithPredictor smith{res}` runs the design's PID as a `PIController`, and refuses one with a
+ * derivative. For a full PID, name the primary or use `Law<kRes, T>`, whose primary has the terms
+ * the design needs. `SmithPredictor smith{primary, res}` runs any other SISO law, such as an ADRC,
+ * on the design's model, and the design's own PID is not used.
+ *
+ * The predictor's command is its primary's, so the limits are the primary's: `limits()` and
+ * `set_limits()` forward to it. The gains are retuned through it too,
+ * `smith.primary().set_gains(g)`. The models run on the clamped command.
+ *
+ * @par Handing over
+ * While another source drives the plant (an operator, another law), call `track(u, r, y)` in place
+ * of `step(r, y)`. Both models run on u, and the primary tracks u at the prediction the next `step`
+ * forms.
+ *
+ * @par A design that failed
+ * A failed design does not compile when it is constant-evaluated. At run time it leaves `valid()`
+ * false, and `step()` returns 0.
  *
  * | Member | What it is |
  * | --- | --- |
  * | step(r, y) | one tick: the primary on y + ŷ − ŷ_d, then both models on its command |
- * | track(u, r, y) | in place of step while another source drives the plant |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: the models and the primary take the input applied |
- * | limits(), set_limits(lim) | the primary's: its command is the predictor's |
- * | last_command(), valid(), reset() | the last command; whether the design ran and the primary runs; clear the models and the primary |
- * | model_output(), delayed_model_output(), primary() | ŷ; ŷ_d; the primary law |
+ * | track(u, r, y) | in place of `step` while another source drives the plant |
+ * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command: the models and the primary take it |
+ * | limits(), set_limits(lim) | the primary's limits; changes them at run time |
+ * | actuator_move() | the primary's limits on one tick's move |
+ * | primary() | the primary controller |
+ * | model_output(), delayed_model_output() | ŷ, the model's output without the delay; ŷ_d, with it |
+ * | model_pole(), model_gain(), model_gains(), delay_samples() | the model: its pole a, its gain b, its gains with the delay, and the delay in whole samples |
+ * | commands_in_flight(), ring_head() | the last `N + 1` commands; the slot of the newest |
+ * | last_command(), sample_time() | the last command; the primary's sample period |
+ * | valid(), reset() | whether the design and the primary run; clears the models, the commands and the primary |
  *
- * Matches the Cascade composition style: the Smith residual feeds
- * @c primary.step(r, y_pred); the primary type is a template parameter.
- *
- * The limits are the primary's (limits() and set_limits() forward to it): the predictor's
- * command is the primary's, clamped where the primary clamps (its ActuatorLimits, and its move into
- * an ActuatorRateLimits), and the models run on that clamped command. It has no gains() or
- * set_gains() of its own: the primary's are retuned through primary().set_gains(g).
- * back_calculate tells the primary too, so its next move is from the input applied. While another
- * source drives the plant, track(u, r, y) takes the place of
- * step(r, y): both models step on u, then the primary tracks u at the prediction the next
- * step forms from y, so step(r, y) at this r and y returns what the primary's own track lands on
- * (u clamped, for a PID primary). u is recorded as the command applied.
- *
- * @tparam N        Delay states: the longest delay it holds, in samples (the design's InputDelay<N>)
- * @tparam T        Scalar type (embedded default: float)
- * @tparam Primary  Primary controller (SisoLaw). Default:
- *                  PIController for the FOPDT/SIMC process path. Use
- *                  PIDController (full PID), ADRC, SMC, etc. when needed.
- * @tparam Gains    Where the model lives: void, the default, for members (detail::SmithGainSet), or the
- *                  constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam N        Delay states: the longest delay it holds, in samples (the design's
+ *                  InputDelay<N>)
+ * @tparam T        Scalar type (default: float)
+ * @tparam Primary  The primary controller, any SISO law (default: a PIController)
+ * @tparam Gains    Where the model lives: in the object (void, the default), or as `Law<kRes, T>`
+ *                  and its `::Tunable` name it
  *
  * @see design::smith_predictor
  * @see SisoLaw
@@ -479,22 +498,21 @@ class SmithPredictor {
     }
 
 public:
+    /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr SmithPredictor() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U, size_t M>
         requires(!damp::is_same_v<U, T>) && (M <= N) && damp::constructible_from<Primary, const design::PIDResult<T>&>
     constexpr SmithPredictor(const design::SmithPredictorResult<U, M>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SmithPredictor(result.template as<T>()) {}
 
     /**
-     * @brief From a design result: its PID as the primary and its model
+     * @brief Runs a design of `design::smith_predictor`, its PID as the primary.
      *
-     * Requires @p Primary to be constructible from @ref design::PIDResult (true for PIController,
-     * PIDController and @ref PController). A design of M ≤ N delay states fits.
-     *
-     * A failed design does not compile under constant evaluation; at run time the controller is
-     * left invalid and @ref step returns zero.
+     * The primary has to be a PID type, and one of fewer terms refuses a design that needs more. A
+     * design of fewer delay states than `N` fits. A failed design does not compile when it is
+     * constant-evaluated. At run time it leaves `valid()` false, and `step()` returns 0.
      */
     template<size_t M>
         requires(M <= N) && damp::constructible_from<Primary, const design::PIDResult<T>&>
@@ -502,10 +520,10 @@ public:
         : SmithPredictor(Primary(result.pid), result) {}
 
     /**
-     * @brief From any primary law and a design's model: the design's PID is not used
+     * @brief Runs a primary controller of your own on a design's model.
      *
-     * @param primary Primary controller instance (any SisoLaw: ADRC, SMC, a custom law, …)
-     * @param model   The design whose model, delay and T_s the predictor runs on
+     * @param primary The primary controller, any SISO law. The design's PID is not used.
+     * @param model   The design whose model, delay and sample period the predictor runs on
      */
     template<size_t M>
         requires(M <= N)
@@ -520,16 +538,13 @@ public:
     }
 
     /**
-     * @brief Cross-precision converting constructor
-     *
-     * Copies the primary, the models with the commands in flight, via public accessors (no
-     * friend injection: a constrained friend redeclares this class without the @c requires
-     * clause).
+     * @brief Copies a predictor, with its live state, from another scalar or from a `Law<kRes, T>`.
      *
      * @tparam U         Source scalar type
-     * @tparam PrimaryU  Source primary type (must convert into @p Primary)
-     * @tparam G         Source model storage: members, or a Law<kRes, T>'s
+     * @tparam PrimaryU  Source primary type, which @p Primary can be built from
+     * @tparam G         Where the source's model lives
      */
+    // Through the public accessors: a constrained friend redeclares this class without its requires clause.
     template<typename U, typename PrimaryU, typename G>
     constexpr explicit SmithPredictor(const SmithPredictor<N, U, PrimaryU, G>& other)
         requires(damp::constructible_from<Primary, const PrimaryU&> && kHeld)
@@ -547,14 +562,13 @@ public:
     }
 
     /**
-     * @brief One fixed-rate Smith predictor tick
+     * @brief Runs one tick and returns the command.
      *
-     * Forms the delay-compensated measurement y_pred = y + ŷ − ŷ_d, runs the primary
-     * controller, then queues the command and steps both models on it.
+     * The primary runs on `y + ŷ − ŷ_d`, then both models step on its command.
      *
      * @param r Reference
-     * @param y Plant measurement (includes true dead time)
-     * @return Control command u (zero if the design was invalid)
+     * @param y Measurement of the plant, with its dead time
+     * @return The command u; 0 on a predictor that is not `valid()`
      */
     [[nodiscard]] constexpr T step(T r, T y) {
         if (!valid_) {
@@ -567,12 +581,16 @@ public:
     }
 
     /**
-     * @brief In place of step(@p r, @p y) while another source drives the plant, @p u the input applied
+     * @brief Takes the place of `step(r, y)` while another source drives the plant, so that the
+     *        next command starts from @p u.
      *
-     * Both models step on @p u, then the primary tracks @p u at the prediction the next step forms
-     * from @p y, y + ŷ − ŷ_d after the models moved, so step(@p r, @p y) at this r and y returns
-     * what the primary's track lands on (u clamped into its limits, for a PID primary). @p u is
-     * recorded as the command applied.
+     * Both models step on @p u, then the primary tracks @p u at the prediction the next `step`
+     * forms from @p y. A `step` at the same @p r and @p y then returns what the primary's own
+     * `track` lands on: @p u clamped into its limits, for a primary with an integral.
+     *
+     * @param u The input applied to the plant
+     * @param r Reference
+     * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
         if (!valid_) {
@@ -584,15 +602,15 @@ public:
     }
 
     /**
-     * @brief Record the input the plant received, @p u_sat, when a stage after this law clamped
-     *        its command, and the feedforward @p u_ff added to the command before that clamp
+     * @brief Records the input the plant received, so that the models follow the plant and the
+     *        primary does not wind up.
      *
-     * The internal models run on the input that reached the plant: the command just queued is
-     * replaced by @p u_sat, and a model that has already stepped on it (the delay-free one, and
-     * the delayed one with no whole sample of delay) is corrected, so the prediction ŷ − ŷ_d
-     * stays the plant's, where a clamp the model did not see left it predicting an output the
-     * plant never produced. The primary controller is told the same. last_command() keeps the
-     * command step() returned.
+     * The models take @p u_sat in place of the command just sent. Otherwise they would predict an
+     * output the plant never produces. The primary is told the same. `last_command()` keeps the
+     * command `step()` returned.
+     *
+     * @param u_sat The input the plant received
+     * @param u_ff  What was added to the law's command before the clamp
      *
      * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.5
      */
@@ -609,13 +627,13 @@ public:
         primary_.back_calculate(u_sat, u_ff);
     }
 
-    /** @brief The command the last step() returned, or the input the last track() recorded. */
+    /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
 
-    /** @brief The primary's limits: the predictor's command is the primary's. */
+    /** @brief Returns the primary's limits, which are the predictor's: its command is the primary's. */
     [[nodiscard]] constexpr auto limits() const { return primary_.limits(); }
 
-    /** @brief [s] The primary's sample period, the predictor's tick: what its move limit, a rate, moves over. */
+    /** @brief Returns the primary's sample period [s], at which the predictor ticks. */
     [[nodiscard]] constexpr T sample_time() const
         requires requires(const Primary& p) { p.sample_time(); }
     {
@@ -628,7 +646,7 @@ public:
     /** @brief Whether the predictor holds a limit on its command's move: its primary's (detail::holds_move_limit_v). */
     static constexpr bool holds_move_limit = detail::holds_move_limit_v<Primary>;
 
-    /** @brief The primary's limits on one tick's move: limits().actuator_rate·T_s, formed where the limit was set. */
+    /** @brief Returns the primary's limits on one tick's move, `limits().actuator_rate` times Ts. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const
         requires requires(const Primary& p) { p.actuator_move(); }
     {
@@ -636,8 +654,12 @@ public:
     }
 
     /**
-     * @brief Set the primary's limits at run time; refused (false, nothing changed) as the primary refuses them.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @brief Changes the primary's limits, from the next tick on.
+     *
+     * Refused (false, nothing changed) as the primary refuses them.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     template<typename Limits>
         requires requires(Primary& p, const Limits& l) { p.set_limits(l); }
@@ -645,7 +667,7 @@ public:
         return primary_.set_limits(lim);
     }
 
-    /** @brief Clear the primary, the commands in flight and both models. */
+    /** @brief Clears the primary, the commands in flight and both models. */
     constexpr void reset() {
         primary_.reset();
         for (auto& u : ring_) {
@@ -657,24 +679,28 @@ public:
         u_cmd_ = T{0};
     }
 
-    /** @brief Whether the design succeeded, its delay fits N and the primary runs; false when default-constructed (no design): step() returns 0. */
+    /**
+     * @brief Returns whether the predictor and its primary run.
+     *
+     * False when default-constructed, and when built from a failed design: `step()` then returns 0.
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_ && primary_.valid(); }
-    /** @brief ŷ: the delay-free model's output, which the next tick adds to y. */
+    /** @brief Returns ŷ, the output of the model without the delay, which the next tick adds to y. */
     [[nodiscard]] constexpr T model_output() const { return y_hat_; }
-    /** @brief ŷ_d: the delayed model's output, what the measurement matches when the model is exact. */
+    /** @brief Returns ŷ_d, the output of the model with the delay: the measurement itself where the model is exact. */
     [[nodiscard]] constexpr T delayed_model_output() const { return y_delayed_; }
-    /** @brief Discrete FO pole a. */
+    /** @brief Returns the model's discrete pole a. */
     [[nodiscard]] constexpr T model_pole() const { return k_->a; }
-    /** @brief The delay-free model's gain b = K(1 − a). */
+    /** @brief Returns the gain of the model without the delay, b = K(1 − a). */
     [[nodiscard]] constexpr T model_gain() const { return k_->b; }
 
-    /** @brief The delayed model's gains: on u_{k−d} and on u_{k−d−1}. */
+    /** @brief Holds the gains of the model with the delay, on the commands d and d + 1 samples ago. */
     struct DelayedGains {
-        T fresh{T{0}}; ///< On u_{k−d}
-        T stale{T{0}}; ///< On u_{k−d−1}
+        T fresh{T{0}}; ///< On the command d samples ago
+        T stale{T{0}}; ///< On the command d + 1 samples ago: 0 for a delay of whole samples
     };
 
-    /** @brief The delayed model's gains on u_{k−d} and u_{k−d−1}. */
+    /** @brief Returns the gains of the model with the delay. */
     [[nodiscard]] constexpr DelayedGains model_gains() const {
         if constexpr (GainSet::stale) {
             return {k_->b_fresh, k_->b_stale};
@@ -682,15 +708,15 @@ public:
             return {k_->b_fresh, T{0}};
         }
     }
-    /** @brief Delay d in whole samples. */
+    /** @brief Returns the delay in whole samples, d. */
     [[nodiscard]] constexpr size_t delay_samples() const { return k_->delay_samples; }
-    /** @brief The commands in flight: the last N + 1, the newest at ring_head(). */
+    /** @brief Returns the last `N + 1` commands, the newest in slot `ring_head()`. */
     [[nodiscard]] constexpr const damp::array<T, N + 1>& commands_in_flight() const { return ring_; }
-    /** @brief The slot of the newest command in flight. */
+    /** @brief Returns the slot of the newest command in `commands_in_flight()`. */
     [[nodiscard]] constexpr size_t ring_head() const { return head_; }
-    /** @brief The primary controller. */
+    /** @brief Returns the primary controller, to retune it or to read its state. */
     [[nodiscard]] constexpr Primary& primary() { return primary_; }
-    /** @brief The primary controller. */
+    /** @brief Returns the primary controller, to retune it or to read its state. */
     [[nodiscard]] constexpr const Primary& primary() const { return primary_; }
 };
 

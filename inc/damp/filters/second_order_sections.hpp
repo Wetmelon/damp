@@ -304,36 +304,43 @@ template<size_t NS, size_t MZ, size_t MP, typename T>
 } // namespace detail
 
 /**
- * @brief Factor a discrete transfer function in z into second-order sections, for BiquadCascade
+ * @brief Factors a transfer function in z into sections, which BiquadCascade runs.
  *
- * A single direct form of order N ≳ 3 loses accuracy as its poles crowd near z = 1: the
- * coefficients' rounding moves the poles by much more than the rounding itself. The same filter
- * as a cascade of second-order sections keeps each pole pair in its own two coefficients.
+ * Factors a discrete filter of any order into a cascade of second-order sections. A filter of order 3 or
+ * more that runs as one difference equation loses accuracy as its poles crowd near z = 1, because the
+ * rounding of the coefficients moves the poles by much more than the rounding itself. A cascade keeps
+ * each pole pair in two coefficients of its own, which the rounding moves little.
  *
- * Pairing and order follow MATLAB®'s zp2sos defaults: the poles closest to the unit circle take
- * the zeros closest to them, the sections run from the poles farthest from the unit circle to the
- * closest ('up'), and the gain is in the first section (scale 'none').
- *
- * @p tf is in z, highest power first and aligned on the constant term, as TransferFunction
- * stores it. A numerator of lower degree than the denominator is a delay, kept: the sections
- * without zeros carry it (b = {0, 0, 1} for two poles, none of them zeros). Leading exact zeros
- * lower a polynomial's degree.
+ * The transfer function is in z. Discretize a model in s first, or convert one of first or second order
+ * with `design::to_coeffs`. A numerator of lower degree than the denominator is a delay, and the sections
+ * with fewer zeros than poles carry it: a section with two poles and no zero has b = {0, 0, 1}. Leading
+ * coefficients that are exactly 0 lower the degree of a polynomial.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto delay = fractional_delay<5>(4.6e-3, kTs);            // Thiran, 4.6 samples
- * constexpr auto sos   = design::second_order_sections(*delay, kTs);  // 3 sections
- * static constinit BiquadCascade<3, float> line{sos};
+ * constexpr auto   kDelay = fractional_delay<5>(4.6e-3, kTs);                // an all-pass delay of 4.6 samples
+ * constexpr auto   kLine = design::second_order_sections(*kDelay, kTs);      // 3 sections
+ * static constinit Law<kLine, float> line; // each tick: y = line.step(x);
  * @endcode
  *
- * @note Compare with MATLAB®'s tf2sos (matlab::tf2sos takes MATLAB®'s z⁻¹ vectors).
- * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer, 3rd ed., 2010), §6.3.2 (cascade form)
+ * @param tf The transfer function in z, highest power first, of order 1 or more. Its numerator has no more
+ *           coefficients than its denominator.
+ * @param Ts The sample time [s] that the transfer function is for, finite and positive.
+ * @return The sections, one for each two poles, and their sample time (@ref SecondOrderSectionsResult).
  *
- * @param tf Transfer function in z, order Nden − 1 ≥ 1, no more numerator than denominator coefficients
- * @param Ts [s] The sample time @p tf is at, finite and positive
- * @return Nden / 2 sections; invalid_sample_time for a Ts that is not finite and positive; invalid_parameter if a coefficient is not finite, the denominator is
- *         zero, or its leading zeros leave it of lower degree than the numerator (not causal);
- *         not_converged if a root solve fails
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: a coefficient is not finite, the denominator is 0, or the numerator is of higher
+ *   degree than the denominator (not causal).
+ * - `not_converged`: the search for the roots failed, or a complex root has no conjugate.
+ *
+ * @par Algorithm
+ * The pairing and the order are the defaults of MATLAB®'s `zp2sos`. The poles closest to the unit circle
+ * take the zeros closest to them. The sections run from the poles farthest from the unit circle to the
+ * closest, and the first one holds the overall gain.
+ *
+ * @note Compare with MATLAB®'s `tf2sos`. `matlab::tf2sos` takes MATLAB®'s vectors in powers of 1/z.
+ * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer, 3rd ed., 2010), §6.3.2 (cascade form)
  */
 template<size_t Nnum, size_t Nden, typename T>
     requires(Nnum >= 1 && Nnum <= Nden && Nden >= 2)
@@ -365,16 +372,21 @@ template<size_t Nnum, size_t Nden, typename T>
 }
 
 /**
- * @brief Second-order sections of a discrete ZPK, H(z) = k·Π(z − zᵢ)/Π(z − pⱼ), for BiquadCascade
+ * @brief Factors a discrete filter given by its zeros, poles, and gain into sections, which BiquadCascade
+ *        runs.
  *
- * As the transfer-function form: fewer zeros than poles is a delay, kept in the sections.
+ * The filter is @f$H(z) = k \prod_i (z - z_i) / \prod_j (z - p_j)@f$, with its roots given, so there is
+ * none to search for. Fewer zeros than poles is a delay, and a bad `Ts` is refused, as in the form above.
  *
- * @note Compare with MATLAB®'s zp2sos(z, p, k).
+ * @param sys The zeros, the poles, and the gain in z, with one pole or more and no more zeros than poles.
+ * @param Ts The sample time [s] that the zeros and poles are for, finite and positive.
+ * @return The sections, one for each two poles, and their sample time (@ref SecondOrderSectionsResult).
  *
- * @param sys Zeros, poles (at least one, and no fewer than zeros) and gain in z
- * @param Ts [s] The sample time @p sys is at, finite and positive
- * @return (Np + 1) / 2 sections; invalid_sample_time for a Ts that is not finite and positive; invalid_parameter if a root or the gain is not finite;
- *         not_converged if a complex root has no conjugate
+ * @par Errors
+ * - `invalid_parameter`: a zero, a pole, or the gain is not finite.
+ * - `not_converged`: a complex root has no conjugate.
+ *
+ * @note Compare with MATLAB®'s `zp2sos(z, p, k)`.
  */
 template<size_t Nz, size_t Np, typename T>
     requires(Nz <= Np && Np >= 1)

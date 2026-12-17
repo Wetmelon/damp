@@ -7,21 +7,21 @@
 
 /**
  * @file bounds.hpp
- * @brief Per-channel interval limits — the one primitive for box constraints on
- *        a state, output, or input vector.
+ * @brief Holds the closed-interval limits of a state, output or input vector, one interval per channel.
  *
- * Every "limit" in the library is the same shape: a closed interval
- * @f$[\,\text{lower}_i,\ \text{upper}_i\,]@f$ per channel. A state-limit set is a
- * `Bounds\<Nx\>`; an output or actuator limit set is a `Bounds\<Nu\>` — same type, different
- * vector. The ends are column vectors, so they enter matrix expressions directly.
- * A scalar saturation pair is a `Bounds<1>`, written `{lo, hi}`: the PID output and
- * integrator limits, the ESC and relay-autotune clamps, the SOGI-FLL frequency range.
- * The vector form carries the MPC input, move and output limits and the MHE state
- * limits. The symmetric @f$|x_i|\le \text{max}_i@f$ convention is Bounds::symmetric.
+ * Every limit in the library has the same shape: a closed interval
+ * @f$[\,\text{lower}_i,\ \text{upper}_i\,]@f$ per channel. A set of state limits is a
+ * `Bounds<Nx>` and a set of output or actuator limits is a `Bounds<Nu>`: the same type
+ * on a different vector. The ends are column vectors, so they enter matrix expressions
+ * directly. A scalar saturation pair is a `Bounds<1>`, written `{lo, hi}`: the PID
+ * output and integrator limits, the ESC and relay-autotune clamps and the SOGI-FLL
+ * frequency range. The vector form carries the MPC input, move and output limits and
+ * the MHE state limits. Bounds::symmetric builds the symmetric box
+ * @f$|x_i|\le \text{max}_i@f$.
  *
- * Scope is just the hard constraint. A soft/weighted constraint (MPC: a `Q`/`R`
- * cost coefficient or a slack penalty per channel) composes a `Bounds` with a
- * weight; it is not a member here.
+ * It holds hard constraints only. A soft or weighted constraint (an MPC cost
+ * coefficient or a slack penalty per channel) pairs a `Bounds` with a weight, which
+ * `Bounds` does not hold.
  *
  * @see controllers/pid.hpp (Bounds<1> on output + integrator),
  *      design/actuator_limits.hpp (ActuatorLimits), design/state_limits.hpp (StateLimits),
@@ -74,23 +74,23 @@ template<typename U, typename T>
 } // namespace detail
 
 /**
- * @brief A per-channel closed-interval box constraint.
+ * @brief Limits each channel of a vector to a closed interval.
  *
- * An aggregate: `{.lower = -12.0, .upper = 12.0}` for one channel (a ColVec<1> takes its
+ * An aggregate: `{.lower = -12.0, .upper = 12.0}` for one channel (a one-element ColVec takes its
  * scalar), `{.lower = {-1.0, -2.0}, .upper = {1.0, 2.0}}` for two. An end left out stays
- * unbounded. The default is unbounded: every end at the widest finite value, ∓max(). The
- * library builds under -ffinite-math-only, where producing ±inf is undefined, so
- * the ends are never ±inf; a zero-initialised box would clamp every channel to 0.
+ * unbounded. The default is unbounded: every end at the widest finite value, ∓max().
+ * The ends are never ±Inf, because the library builds under -ffinite-math-only,
+ * where producing ±Inf is undefined. A zero-initialised box would clamp every channel to 0.
  *
  * @tparam N Number of channels
  * @tparam T Scalar type (floating point)
  */
 template<size_t N, typename T = double>
 struct Bounds {
-    ColVec<N, T> lower = Matrix<N, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< lower(i) ≤ x(i)
-    ColVec<N, T> upper = Matrix<N, 1, T>::constant(damp::numeric_limits<T>::max());  ///< x(i) ≤ upper(i)
+    ColVec<N, T> lower = Matrix<N, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< Lower end of each channel's interval, lower(i) ≤ x(i).
+    ColVec<N, T> upper = Matrix<N, 1, T>::constant(damp::numeric_limits<T>::max());  ///< Upper end of each channel's interval, x(i) ≤ upper(i).
 
-    /** @brief Symmetric box [−mag, +mag] per channel (the |xᵢ| ≤ magᵢ convention). */
+    /** @brief Builds the symmetric box [−mag, +mag] per channel, the |xᵢ| ≤ magᵢ convention. */
     [[nodiscard]] static constexpr Bounds symmetric(const ColVec<N, T>& mag) {
         return Bounds{
             .lower = -mag,
@@ -99,9 +99,9 @@ struct Bounds {
     }
 
     /**
-     * @brief Per-channel clamp into the box.
+     * @brief Clamps each channel of @p x into its interval.
      *
-     * damp::clamp per channel, which has no precondition: an interval whose lower end is above its
+     * It is damp::clamp per channel, which has no precondition: an interval whose lower end is above its
      * upper one (which valid() refuses at design, but a member set at run time can hold) returns its
      * upper end on every backend.
      */
@@ -113,7 +113,7 @@ struct Bounds {
         return out;
     }
 
-    /** @brief True iff every channel is within its interval. */
+    /** @brief Returns true if every channel of @p x is within its interval. */
     [[nodiscard]] constexpr bool contains(const ColVec<N, T>& x) const {
         for (size_t i = 0; i < N; ++i) {
             if (x(i) < lower(i) || x(i) > upper(i)) {
@@ -123,7 +123,7 @@ struct Bounds {
         return true;
     }
 
-    /** @brief True iff the box is usable: every end finite (∓max() for none) and no lower end above its upper one. */
+    /** @brief Returns true if the box is usable: every end finite (∓max() for none) and no lower end above its upper one. */
     [[nodiscard]] constexpr bool valid() const {
         for (size_t i = 0; i < N; ++i) {
             if (!damp::isfinite(lower(i)) || !damp::isfinite(upper(i)) || !(lower(i) <= upper(i))) {
@@ -133,14 +133,14 @@ struct Bounds {
         return true;
     }
 
-    /** @brief Clamp of a scalar into the SISO interval. */
+    /** @brief Clamps a scalar into the interval of a single-channel box. */
     [[nodiscard]] constexpr T saturate(T x) const
         requires(N == 1)
     {
         return damp::clamp(x, lower(0), upper(0));
     }
 
-    /** @brief True iff the scalar is within the SISO interval. */
+    /** @brief Returns true if a scalar is within the interval of a single-channel box. */
     [[nodiscard]] constexpr bool contains(T x) const
         requires(N == 1)
     {
@@ -148,7 +148,7 @@ struct Bounds {
     }
 
     /**
-     * @brief The same box in scalar type U, end by end (detail::bound_as). A finite end at or beyond
+     * @brief Converts the box to scalar type U, end by end. A finite end at or beyond
      * max()/4 in T is unbounded and becomes ±max() of U, and so does a finite end past the range of a
      * narrower U: a plain cast of either to float would overflow. A NaN or ±Inf end stays one, for
      * valid() to refuse.
@@ -193,8 +193,7 @@ template<size_t N, typename T>
 namespace design {
 
 /**
- * @brief Caps what a state-feedback law's outer terms ask of one of its states, as an outer loop's
- *        limit does in a cascade.
+ * @brief Caps what the outer terms of a state-feedback law may ask of one of its states, as an outer loop's limit does in a cascade.
  *
  * Read the law @f$u = u^* - K z@f$, with @f$z = [x - x^*;\; \xi]@f$, as a cascade on the state
  * @f$s@f$: @f$u = -K_s (z_s - z_c) - (\text{the other terms})@f$. The outer terms are the plant
@@ -234,13 +233,13 @@ namespace design {
  * limits. For a bound on the state with a guarantee, use `StateLimits` on `design::mpc`, or an
  * `ActionGovernor` around the law.
  *
- * Published work has each part of this method: pole-placed state feedback read as an equivalent
+ * Published work covers each part of this method: pole-placed state feedback read as an equivalent
  * cascade, to protect the actuator with an override; a saturated pitch setpoint from an outer
  * position loop, with an anti-windup compensator from sector conditions; and nested saturations
- * that keep a chain of integrators provably stable. It does not have the combination used here,
- * where the setpoint is read out of one finished optimal gain and clamped per input, with the
- * integrators held against it. `docs/demand_lim.md` derives the construction and the loop it makes,
- * and a regional certificate that Damp does not compute yet.
+ * that keep a chain of integrators provably stable. The combination used here is not published: the
+ * setpoint is read out of one finished optimal gain and clamped per input, with the integrators held
+ * against it. `docs/demand_lim.md` derives the construction and the loop it makes, and a regional
+ * certificate that Damp does not compute.
  *
  * Give it among a design's trailing options, with the outer terms listed by index in `outer`: the
  * plant states `0 ... NX - 1`, then the integrators `NX ... NX + NI - 1`. The delay states of an

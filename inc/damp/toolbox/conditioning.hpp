@@ -7,18 +7,15 @@
 
 /**
  * @file toolbox/conditioning.hpp
- * @brief Nonlinear signal-shaping primitives for real control loops.
+ * @brief Shapes command and feedback signals with dead zones, inverse dead zones, an expo curve, a slew-rate limiter, a hysteresis comparator and an analog range monitor.
  *
- * The everyday command/feedback conditioning blocks that aren't filters and
- * aren't calibration math: dead zones, their inverse (hard step, soft
- * sine / tanh-like), rate limiting,
- * and a Schmitt-trigger hysteresis comparator. All `constexpr` and
- * allocation-free — drop them straight into an ISR.
+ * These blocks are nonlinear and are neither filters nor calibration maps. All are
+ * `constexpr` and allocation-free, so they run in an interrupt handler.
  *
- * Forward deadband/expo live on the stick path (reject noise). inverse
- * deadband lives on the actuator command after the online motion planner
- * (valve overlap, stiction) — not on the stick. Friction feedforward
- * (a Stribeck or LuGre model added to the command) is in systems/friction.hpp.
+ * The forward dead zone and the expo curve act on an operator's stick, to reject noise.
+ * The inverse dead zone acts on the actuator command after the motion planner, to
+ * overcome valve overlap or stiction. Friction feedforward (a Stribeck or LuGre model
+ * added to the command) is in systems/friction.hpp.
  *
  * @see toolbox/scaling.hpp for stateless range/affine calibration helpers.
  * @see filters/filters.hpp for the linear filter runtimes.
@@ -31,12 +28,11 @@
 namespace damp {
 
 /**
- * @brief Dead zone over `[lower, upper]`, matching Simulink®'s Dead Zone block.
+ * @brief Applies a dead zone over `[lower, upper]`, as Simulink®'s Dead Zone block does.
  *
- * Output is 0 inside the band and the signed distance past the edge outside it
- * (`x − lower` below, `x − upper` above) — continuous through both edges. The
- * standard joystick / valve-command dead zone that suppresses noise around
- * neutral without introducing a step.
+ * The output is 0 inside the band and the signed distance past the edge outside it
+ * (`x − lower` below, `x − upper` above), so it is continuous through both edges. It
+ * suppresses noise around neutral (a joystick or a valve command) without a step.
  *
  * @param x     Input.
  * @param lower Lower edge of the dead zone.
@@ -54,21 +50,20 @@ template<typename T>
     return T{0};
 }
 
-/** @brief Symmetric dead zone of half-width @p band (i.e. `[−band, band]`). */
+/** @brief Applies a symmetric dead zone of half-width @p band, that is `[−band, band]`. */
 template<typename T>
 [[nodiscard]] constexpr T deadband(T x, T band) {
     return deadband(x, -band, band);
 }
 
 /**
- * @brief Inverse dead zone: add an offset to overcome a physical dead zone
- *        (valve overlap, static friction, motor stiction), with independent
- *        negative/positive offsets.
+ * @brief Adds an offset to a command to overcome a physical dead zone, with separate offsets for negative and positive commands.
  *
- * A positive command is boosted by @p upper, a negative one by @p lower (use a
- * negative @p lower for a symmetric-feeling boost), so the actuator actually
- * starts moving. Commands within ±@p threshold are forced to 0 so sensor noise
- * doesn't cause jitter/dither. This is the compensating inverse of @ref deadband.
+ * The dead zone is valve overlap, static friction or motor stiction. A positive command
+ * is boosted by @p upper and a negative one by @p lower (a negative @p lower boosts a
+ * negative command in its own direction), so the actuator starts moving. Commands
+ * within ±@p threshold give 0, so sensor noise does not cause dither. It compensates
+ * for @ref deadband.
  *
  * @param x         Input command.
  * @param lower     Offset added to negative commands (typically ≤ 0).
@@ -83,23 +78,24 @@ template<typename T>
     return x + (x > T{0} ? upper : lower);
 }
 
-/** @brief Symmetric inverse dead zone: boost by @p band in the command's direction. */
+/** @brief Boosts a command by @p band in its own direction, with no threshold (an inverse dead zone symmetric about 0). */
 template<typename T>
 [[nodiscard]] constexpr T inverse_deadband(T x, T band) {
     return inverse_deadband(x, -band, band, T{0});
 }
 
 /**
- * @brief Smooth unit direction x / √(x²+ε²) ∈ (−1,1)
+ * @brief Returns a smooth sign of @p x, x / √(x²+ε²), in (−1, 1).
  *
- * Algebraic soft-sign (C∞, no transcendental overflow). As @f$\varepsilon \to 0@f$
- * this approaches @f$\mathrm{sgn}(x)@f$ (@p eps = 0 is exactly the hard sign,
- * with soft_sign(0, 0) = 0); larger @p eps softens the transition. Evaluated in
+ * It is an algebraic soft sign (C∞, no transcendental overflow). As @f$\varepsilon \to 0@f$
+ * this approaches @f$\mathrm{sgn}(x)@f$ (an @p eps of 0 gives exactly the hard sign,
+ * and `soft_sign(0, 0)` is 0); larger @p eps softens the transition. Evaluated in
  * scaled form so x² never overflows. Used for smooth Coulomb / stiction maps
  * (tanh-like shape).
  *
  * @param x   Input (velocity or command).
  * @param eps Softness scale (same units as @p x); ≥ 0.
+ * @return The smooth sign, 0 for `x = 0`.
  */
 template<typename T>
 [[nodiscard]] constexpr T soft_sign(T x, T eps) {
@@ -117,7 +113,7 @@ template<typename T>
 }
 
 /**
- * @brief Smooth inverse dead zone via soft-sign (tanh-like Coulomb boost)
+ * @brief Adds a smooth boost to a command to overcome a dead zone, shaped by @ref soft_sign (a tanh-like Coulomb boost).
  *
  * @f[
  *   y = x + b\,\mathrm{soft\_sign}(x,\varepsilon)
@@ -126,11 +122,11 @@ template<typename T>
  * As @p eps → 0 this matches @ref inverse_deadband (hard ±band). Larger @p eps
  * eases the boost in near zero (less dither, softer breakaway).
  *
- * Apply on the actuator command after OTG, not on the stick.
+ * Apply it on the actuator command after the motion planner, not on the stick.
  *
- * @param x         Desired command (after planner).
+ * @param x         Desired command (after the planner).
  * @param band      Asymptotic boost magnitude (same units as @p x).
- * @param eps       Softness of the sign (same units); ∼ 0.01·scale.
+ * @param eps       Softness of the sign (same units as @p x); about 0.01 of the command's scale.
  * @param threshold Magnitude below which output is forced to 0 (default 0).
  * @see soft_sign, inverse_deadband, inverse_deadband_sine
  */
@@ -143,7 +139,7 @@ template<typename T>
 }
 
 /**
- * @brief Sine-shaped inverse dead zone (full boost once |x|≥w)
+ * @brief Adds a sine-shaped boost to a command to overcome a dead zone, reaching full boost once the command's magnitude is at least the width.
  *
  * @f[
  *   y = x + b\,\sin\bigl(\tfrac{\pi}{2}\,\mathrm{sat}(x/w)\bigr)
@@ -155,7 +151,7 @@ template<typename T>
  * @param x         Desired command.
  * @param band      Full boost once past @p width.
  * @param width     Half-width of the sine ramp (0 = hard step, as @ref inverse_deadband).
- * @param threshold Center hold; output 0 when |x| ≤ threshold.
+ * @param threshold Center hold; the output is 0 when abs(x) ≤ threshold.
  * @see inverse_deadband_soft, inverse_deadband
  */
 template<typename T>
@@ -170,14 +166,15 @@ template<typename T>
 }
 
 /**
- * @brief Center dead zone that rescales the surviving range back to full span.
+ * @brief Applies a center dead zone and rescales the remaining range back to full span.
  *
- * Unlike @ref deadband (which returns the raw distance past the edge), this maps
- * the dead-zone edge to 0 and the input extreme ±1 back to ±1 — the joystick/RC
- * convention, so removing the dead zone doesn't shrink the usable range.
+ * Unlike @ref deadband, which returns the raw distance past the edge, this maps the
+ * dead-zone edge to 0 and the input extreme ±1 to ±1, as joysticks and RC
+ * transmitters do, so the usable range does not shrink. A dead zone that is not
+ * finite or is at least 1 passes nothing (the output is 0).
  *
  * @param x        Normalized input, expected in `[-1, 1]`.
- * @param deadzone Dead-zone half-width as a fraction in `[0, 1)`.
+ * @param deadzone Dead-zone half-width as a fraction, 0 up to but not including 1.
  */
 template<typename T>
 [[nodiscard]] constexpr T scaled_deadband(T x, T deadzone) {
@@ -189,9 +186,9 @@ template<typename T>
 }
 
 /**
- * @brief Exponential response curve `y = (1−k)·x + k·x³` (RC "expo").
+ * @brief Applies the response curve `y = (1−k)·x + k·x³` (RC "expo").
  *
- * Softens response near center for fine control while keeping full authority at
+ * It softens the response near center for fine control and keeps full authority at
  * the extremes: `k = 0` is linear, `k = 1` is fully cubic. Endpoints (±1) and
  * sign are preserved and the curve is monotonic for `k ∈ [0, 1]`.
  *
@@ -204,30 +201,29 @@ template<typename T>
 }
 
 /**
- * @brief Slew-rate limiter: bound how fast the output may follow the target.
+ * @brief Limits how fast a value may follow its target.
  *
- * Caps the per-step change at `rate·dt`, with independent up/down rates so you
- * can, e.g., ramp a command on slowly but allow a fast retreat. Rates are
- * positive magnitudes in units/second, as an ActuatorRateLimits' are, and each
- * step's bound is the same product (detail::move_bound); the default, max(),
- * is pass-through over any dt. The
- * first sample seeds the state to the target (no start-up ramp). A non-positive
- * `dt` holds the output (no reverse step from a negative interval).
+ * It caps the change per step at `rate·dt`, with separate rising and falling rates, for
+ * example to ramp a command on slowly and let it retreat fast. Rates are positive
+ * magnitudes in units/second, as an ActuatorRateLimits' are. The default, max(), passes
+ * the target through over any dt. The first sample seeds the output to the target, with
+ * no start-up ramp. A `dt` that is not finite and positive holds the output.
  *
  * @tparam T Scalar type.
  */
 template<typename T = float>
 class SlewLimiter {
 public:
+    /** @brief Constructs a limiter with no rate limit. */
     constexpr SlewLimiter() = default;
 
-    /** @brief Symmetric rate limit [units/s]. */
+    /** @brief Constructs a limiter with the same rate limit @p rate [units/s] rising and falling. */
     constexpr explicit SlewLimiter(T rate) : rate_up_(rate), rate_down_(rate) {}
 
-    /** @brief Independent rising/falling rate limits [units/s]. */
+    /** @brief Constructs a limiter with separate rising and falling rate limits [units/s]. */
     constexpr SlewLimiter(T rate_up, T rate_down) : rate_up_(rate_up), rate_down_(rate_down) {}
 
-    /** @brief Advance one step toward @p target over @p dt seconds; holds when dt ≤ 0. */
+    /** @brief Moves the output toward @p target over @p dt seconds and returns it; holds when @p dt is not finite and positive. */
     constexpr T operator()(T target, T dt) {
         if (!init_) {
             y_ = target;
@@ -250,14 +246,16 @@ public:
         return y_;
     }
 
+    /** @brief Returns the current output. */
     [[nodiscard]] constexpr T value() const { return y_; }
 
+    /** @brief Clears the output to 0 and seeds it to the target of the next call. */
     constexpr void reset() {
         y_ = T{0};
         init_ = false;
     }
 
-    /** @brief Pre-seed the output (and mark initialized) for bumpless start. */
+    /** @brief Sets the output to @p y, so the next call ramps from it (a bumpless start). */
     constexpr void reset(T y) {
         y_ = y;
         init_ = true;
@@ -271,24 +269,27 @@ private:
 };
 
 /**
- * @brief Hysteresis comparator (Schmitt trigger): bool output with separate
- *        on/off thresholds to reject chatter.
+ * @brief Compares a signal with separate on and off thresholds, so noise on a crossing does not chatter the output (a Schmitt trigger).
  *
- * Output latches true once the input rises above @p high and stays true until
- * it falls below @p low (`low ≤ high`); between the thresholds it holds. The
- * standard cure for relay chatter on a noisy threshold crossing.
+ * The output becomes true once the input rises above @p high and stays true until it
+ * falls below @p low (`low ≤ high`); between the thresholds it holds.
  *
  * @tparam T Scalar type.
  */
 template<typename T = float>
 class Hysteresis {
 public:
+    /** @brief Constructs a comparator with both thresholds 0 and the output false. */
     constexpr Hysteresis() = default;
 
-    /** @param low Falling (release) threshold. @param high Rising (trip) threshold. */
+    /**
+     * @brief Constructs a comparator with the given thresholds and the output false.
+     * @param low  Falling (release) threshold.
+     * @param high Rising (trip) threshold.
+     */
     constexpr Hysteresis(T low, T high) : low_(low), high_(high) {}
 
-    /** @brief Update with one sample, return the latched state. */
+    /** @brief Updates with one sample and returns the output. */
     constexpr bool operator()(T x) {
         if (state_) {
             if (x < low_) {
@@ -300,8 +301,10 @@ public:
         return state_;
     }
 
+    /** @brief Returns the current output. */
     [[nodiscard]] constexpr bool state() const { return state_; }
 
+    /** @brief Sets the output to @p state (false by default). */
     constexpr void reset(bool state = false) { state_ = state; }
 
 private:
@@ -311,32 +314,31 @@ private:
 };
 
 /**
- * @brief Classification of an analog input against its valid/fault bands.
+ * @brief Names the band of an analog input: in span, saturated or a wire fault.
  *
- * Models NAMUR NE43-style signal-range monitoring: the live-zero margins of a
- * ratiometric (0.5–4.5 V) or 4–20 mA sensor let a genuine reading be told apart
- * from a wire fault.
+ * It follows NAMUR NE43 signal-range monitoring: the live-zero margins of a
+ * ratiometric (0.5–4.5 V) or 4–20 mA sensor tell a genuine reading from a wire fault.
  */
 enum class SignalStatus : uint8_t {
-    Valid,      ///< within the nominal measuring span
-    UnderRange, ///< below span but not a wire fault (saturated low)
-    OverRange,  ///< above span but not a wire fault (saturated high)
-    FaultLow,   ///< below the fault floor — open circuit / short to ground
-    FaultHigh,  ///< above the fault ceiling — short to supply
+    Valid,      ///< The reading is within the nominal measuring span.
+    UnderRange, ///< The reading is below the span but not a wire fault (saturated low).
+    OverRange,  ///< The reading is above the span but not a wire fault (saturated high).
+    FaultLow,   ///< The reading is below the fault floor: an open circuit or a short to ground.
+    FaultHigh,  ///< The reading is above the fault ceiling: a short to supply.
 };
 
-/** @brief True only for the in-span status. */
+/** @brief Returns true only for the in-span status. */
 [[nodiscard]] constexpr bool is_valid(SignalStatus s) {
     return s == SignalStatus::Valid;
 }
 
-/** @brief True for a wire fault (FaultLow/FaultHigh) — i.e. not a real reading at all. */
+/** @brief Returns true for a wire fault (FaultLow or FaultHigh), which is not a real reading. */
 [[nodiscard]] constexpr bool is_fault(SignalStatus s) {
     return s == SignalStatus::FaultLow || s == SignalStatus::FaultHigh;
 }
 
 /**
- * @brief The measuring span and wire-fault limits of an analog input (NAMUR NE43 pattern).
+ * @brief Holds the measuring span and the wire-fault limits of an analog input (NAMUR NE43 pattern).
  *
  * Two intervals, the fault band containing the valid span:
  * `fault.lower ≤ valid.lower ≤ valid.upper ≤ fault.upper`. A ratiometric 0.5–4.5 V
@@ -355,11 +357,12 @@ struct SignalRange {
 };
 
 /**
- * @brief Classify @p x against the valid span and the wire-fault limits of @p range.
+ * @brief Classifies @p x against the valid span and the wire-fault limits of @p range.
  *
- * Bands: `x < fault.lower` → FaultLow; `[fault.lower, valid.lower)` → UnderRange;
- * `[valid.lower, valid.upper]` → Valid; `(valid.upper, fault.upper]` → OverRange;
- * `x > fault.upper` → FaultHigh. Pure/stateless.
+ * The status is FaultLow below `fault.lower`, UnderRange from `fault.lower` up to but
+ * not including `valid.lower`, Valid from `valid.lower` to `valid.upper` inclusive,
+ * OverRange above `valid.upper` up to `fault.upper` inclusive, and FaultHigh above
+ * `fault.upper`. It keeps no state.
  *
  * @code
  * const SignalStatus s = classify_range(volts, {.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}});
@@ -383,16 +386,15 @@ template<typename T>
 }
 
 /**
- * @brief Analog-input range/fault monitor (NAMUR NE43 pattern).
+ * @brief Classifies an analog reading as valid, out of range or a wire fault (NAMUR NE43 pattern).
  *
- * Classifies a reading into valid / out-of-range / wire-fault bands so a broken
- * wire (short to ground/supply) is distinguished from a real low/high reading —
- * the standard front-end check before scaling a 0.5–4.5 V or 4–20 mA sensor.
+ * A broken wire (short to ground or supply) is told apart from a real low or high
+ * reading, a check to run before scaling a 0.5–4.5 V or 4–20 mA sensor.
  *
  * With a nonzero @p hysteresis the current band is widened by that margin, so a
  * signal hovering on an edge must move `hysteresis` past it to re-classify (no
  * boundary chatter). `hysteresis = 0` (default) is a plain per-call classifier.
- * For *time*-based fault qualification, compose `faulted()` with a `Debounce`.
+ * For time-based fault qualification, compose `faulted()` with a `Debounce`.
  *
  * @code
  * RangeMonitor<float> ai{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}};
@@ -402,16 +404,18 @@ template<typename T>
 template<typename T = float>
 class RangeMonitor {
 public:
+    /** @brief Constructs a monitor with an unbounded range, which classifies every reading Valid. */
     constexpr RangeMonitor() = default;
 
     /**
+     * @brief Constructs a monitor for a range.
      * @param range      Valid span and wire-fault limits (an unset fault band: no wire faults).
      * @param hysteresis Re-classification margin (≥ 0; 0 = none).
      */
     constexpr explicit RangeMonitor(const SignalRange<T>& range, T hysteresis = T{0})
         : range_(range), hyst_(hysteresis) {}
 
-    /** @brief Classify one sample (applies hysteresis around the previous status). */
+    /** @brief Classifies one sample, applying the hysteresis around the previous status, and returns it. */
     constexpr SignalStatus operator()(T x) {
         // Bias the current band's edges outward by hyst_ so leaving it costs an
         // extra margin; entering bands keep their nominal edges.
@@ -440,12 +444,15 @@ public:
         return status_;
     }
 
-    /** @brief Convenience predicates that also advance the monitor with @p x. */
+    /** @brief Classifies @p x as operator() does and returns true if the status is Valid. */
     constexpr bool valid(T x) { return is_valid((*this)(x)); }
+    /** @brief Classifies @p x as operator() does and returns true if the status is a wire fault. */
     constexpr bool faulted(T x) { return is_fault((*this)(x)); }
 
+    /** @brief Returns the status of the last sample. */
     [[nodiscard]] constexpr SignalStatus value() const { return status_; }
-    constexpr void                       reset() { status_ = SignalStatus::Valid; }
+    /** @brief Sets the status back to Valid. */
+    constexpr void reset() { status_ = SignalStatus::Valid; }
 
 private:
     SignalRange<T> range_{};
@@ -454,7 +461,7 @@ private:
 };
 
 /**
- * @brief How two redundant analog channels should relate in engineering units.
+ * @brief Names how two redundant analog channels relate in engineering units.
  *
  * After each channel is calibrated, the pair is either:
  * - SameSlope — both read the same quantity (@f$ a \approx b @f$), or
@@ -465,68 +472,70 @@ private:
  * report the same engineering direction) use SameSlope after calibration.
  */
 enum class AnalogCrossMode : uint8_t {
-    SameSlope,     ///< a ≈ b
-    OppositeSlope, ///< a + b ≈ span
+    SameSlope,     ///< The channels read the same quantity, a ≈ b.
+    OppositeSlope, ///< The channels sum to the span, a + b ≈ span.
 };
 
 /**
- * @brief Result of comparing two redundant analog channels.
+ * @brief Names the outcome of comparing two redundant analog channels.
  */
 enum class AnalogCrossStatus : uint8_t {
-    Agree,        ///< both usable and within tolerance
-    Disagree,     ///< both usable but disagree (no silent average as “truth”)
-    ChannelAOnly, ///< A usable, B not — value from A (degraded)
-    ChannelBOnly, ///< B usable, A not — value from B (degraded)
-    BothUnusable, ///< neither channel is Valid/over/under usable
+    Agree,        ///< Both channels are usable and within tolerance.
+    Disagree,     ///< Both channels are usable but disagree, so no value is given.
+    ChannelAOnly, ///< Only A is usable, and the value is A's (degraded).
+    ChannelBOnly, ///< Only B is usable, and the value is B's (degraded).
+    BothUnusable, ///< neither channel is usable (both have a wire fault)
 };
 
 /**
- * @brief Output of @ref cross_check_analog.
+ * @brief Holds the value and the status that @ref cross_check_analog returns.
  *
  * @tparam T Scalar type.
  */
 template<typename T = float>
 struct [[nodiscard]] AnalogCrossResult {
-    T                 value{};                                 ///< fused or single-channel engineering value when @ref has_value
-    bool              has_value{false};                        ///< true when a usable value is provided
-    AnalogCrossStatus status{AnalogCrossStatus::BothUnusable}; ///< voting outcome
-    SignalStatus      status_a{SignalStatus::Valid};           ///< channel A range/fault class
-    SignalStatus      status_b{SignalStatus::Valid};           ///< channel B range/fault class
+    T                 value{};                                 ///< The fused or single-channel engineering value, valid when @ref has_value is true.
+    bool              has_value{false};                        ///< True if a usable value is provided.
+    AnalogCrossStatus status{AnalogCrossStatus::BothUnusable}; ///< The outcome of the comparison.
+    SignalStatus      status_a{SignalStatus::Valid};           ///< The range and fault class of channel A.
+    SignalStatus      status_b{SignalStatus::Valid};           ///< The range and fault class of channel B.
 
+    /** @brief Returns true if both channels were usable and agreed. */
     [[nodiscard]] constexpr bool agree() const { return status == AnalogCrossStatus::Agree; }
+    /** @brief Returns true if only one channel was usable. */
     [[nodiscard]] constexpr bool degraded() const {
         return status == AnalogCrossStatus::ChannelAOnly || status == AnalogCrossStatus::ChannelBOnly;
     }
 };
 
 /**
- * @brief True when a channel reading may still be used (in-span or saturated).
+ * @brief Returns true if a channel reading may still be used, in span or saturated.
  *
- * Wire faults are excluded. Over/under range are treated as usable-but-saturated
- * for dual-channel voting (the peer can still disagree on the engineering value).
+ * Wire faults are excluded. Over-range and under-range count as usable but saturated
+ * for dual-channel voting, where the other channel can still disagree on the value.
  */
 [[nodiscard]] constexpr bool is_usable(SignalStatus s) {
     return s == SignalStatus::Valid || s == SignalStatus::UnderRange || s == SignalStatus::OverRange;
 }
 
 /**
- * @brief Cross-check two calibrated analog readings for redundant sensors.
+ * @brief Compares two calibrated readings of redundant sensors and returns their agreed value, or why there is none.
  *
  * Validity is decided first (per-channel @ref SignalStatus); only then is the
  * same-slope or opposite-slope relationship tested. When both channels are usable
  * and agree, the returned value is the average of the two estimates of the
  * quantity: @f$ (a + b)/2 @f$ (same slope) or @f$ (a + (S-b))/2 @f$ (opposite
  * slope). When they disagree,
- * @ref AnalogCrossResult::has_value is false — the caller must not treat a mid-point
- * of disagreeing sensors as truth. When only one channel is usable, that channel's
+ * @ref AnalogCrossResult::has_value is false: the mid-point of disagreeing sensors
+ * is not a measurement. When only one channel is usable, that channel's
  * value is returned with a degraded status.
  *
- * @param eng_a   Channel A in engineering units (after affine cal).
- * @param status_a Channel A range/fault class (from @ref RangeMonitor / AnalogInput).
+ * @param eng_a   Channel A in engineering units (after affine calibration).
+ * @param status_a Channel A range/fault class (from @ref RangeMonitor or AnalogInput).
  * @param eng_b   Channel B in engineering units.
  * @param status_b Channel B range/fault class.
  * @param mode    @ref AnalogCrossMode::SameSlope or @ref AnalogCrossMode::OppositeSlope.
- * @param tol     Allowed absolute mismatch (|a-b| or |a+b-S|).
+ * @param tol     Allowed absolute mismatch, abs(a − b) or abs(a + b − S).
  * @param span    Expected a+b for opposite-slope mode (ignored for same-slope).
  * @return Cross-check result with optional fused value.
  *

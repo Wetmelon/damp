@@ -23,7 +23,7 @@ namespace design {
 
 /**
  * @struct DelaySpec
- * @brief Sets the delay a Padé approximation models.
+ * @brief Sets the time delay that a Padé approximation models.
  */
 template<typename T = double>
 struct DelaySpec {
@@ -36,13 +36,33 @@ template<typename T = double>
 DelaySpec(T) -> DelaySpec<detail::literal_scalar_t<T>>;
 
 /**
- * @brief First-order Pade approximation of time delay
+ * @brief Approximates a time delay by a first-order transfer function in s.
  *
- * Approximates e^(-sT) with a first-order rational transfer function:
- * H(s) = (1 - sT/2) / (1 + sT/2)
+ * Approximates a time delay by a first-order rational transfer function (Padé). The gain is exactly 1 at
+ * every frequency. The phase is within 5° of the delay's up to ω·delay = 1 rad. `design::pade_delay_2nd`
+ * is closer at higher frequencies.
  *
- * @param spec The delay
- * @return TransferFunctionResult<2, 2, T> with the delay approximation; refused (invalid_parameter) unless 0 < T_delay < ∞
+ * Use it to analyze a loop with a delay in s, where the delay itself is not a rational function. A design
+ * at a sample time takes a delay of the plant exactly, as an `InputDelay` or an `OutputDelay`.
+ *
+ * @code
+ * constexpr auto kDelay = design::pade_delay_1st(design::DelaySpec{.delay = 2e-3}); // kDelay.tf is H(s)
+ * @endcode
+ *
+ * @param spec The delay [s], finite and positive.
+ * @return The approximation in `tf`, a transfer function in s, or in z with `Ts`
+ *         (@ref TransferFunctionResult).
+ *
+ * @par Errors
+ * - `invalid_parameter`: the delay is not finite and positive.
+ *
+ * @par Algorithm
+ * For a delay @f$\theta@f$,
+ * @f[
+ *   e^{-s\theta} \approx \frac{1 - s\theta/2}{1 + s\theta/2}.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `pade(theta, 1)`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec) {
@@ -58,15 +78,21 @@ template<typename T = double>
 }
 
 /**
- * @brief First-order Pade approximation of time delay (discrete-time)
+ * @brief Approximates a time delay by a first-order transfer function in z.
  *
- * Discrete-time version of the first-order Pade delay approximation.
+ * With `Ts`, the approximation in s is discretized with the bilinear (Tustin) transform, without
+ * prewarping. A delay of exactly one sample gives 1/z, the exact delay. For a delay in the firmware, use
+ * a `Delay`, or `fractional_delay` for a fraction of a sample.
  *
- * @param spec The delay
- * @param Ts Sample time [s]
- * @return TransferFunctionResult<2, 2, T> with the discrete-time delay approximation; refused with
- *         invalid_sample_time if Ts ≤ 0, invalid_parameter unless 0 < T_delay < ∞, singular if the
- *         realization fails
+ * @param spec The delay [s], finite and positive.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The approximation as a transfer function in z, highest power first, in `tf`
+ *         (@ref TransferFunctionResult). It does not hold `Ts`.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the delay is not finite and positive.
+ * - `singular`: the delay and `Ts` are so extreme that the bilinear transform leaves the range of `T`.
  */
 template<typename T = float>
 [[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec, T Ts) {
@@ -90,13 +116,33 @@ template<typename T = float>
 }
 
 /**
- * @brief Second-order Pade approximation of time delay
+ * @brief Approximates a time delay by a second-order transfer function in s.
  *
- * Approximates e^(-sT) with a second-order rational transfer function:
- * H(s) = (1 - sT/2 + (sT)²/12) / (1 + sT/2 + (sT)²/12)
+ * Approximates a time delay by a second-order rational transfer function (Padé). The gain is exactly 1 at
+ * every frequency. The phase is within 2° of the delay's up to ω·delay = 2 rad. `design::pade_delay_1st`
+ * has one state less.
  *
- * @param spec The delay
- * @return TransferFunctionResult<3, 3, T> with the delay approximation; refused (invalid_parameter) unless 0 < T_delay < ∞ and its square is in T's range
+ * Use it to analyze a loop with a delay in s, where the delay itself is not a rational function. A design
+ * at a sample time takes a delay of the plant exactly, as an `InputDelay` or an `OutputDelay`.
+ *
+ * @code
+ * constexpr auto kDelay = design::pade_delay_2nd(design::DelaySpec{.delay = 2e-3}); // kDelay.tf is H(s)
+ * @endcode
+ *
+ * @param spec The delay [s], finite and positive.
+ * @return The approximation in `tf`, a transfer function in s, or in z with `Ts`
+ *         (@ref TransferFunctionResult).
+ *
+ * @par Errors
+ * - `invalid_parameter`: the delay is not finite and positive, or its square is out of the range of `T`.
+ *
+ * @par Algorithm
+ * For a delay @f$\theta@f$,
+ * @f[
+ *   e^{-s\theta} \approx \frac{1 - s\theta/2 + (s\theta)^2/12}{1 + s\theta/2 + (s\theta)^2/12}.
+ * @f]
+ *
+ * @note Compare with MATLAB®'s `pade(theta, 2)`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec) {
@@ -113,15 +159,21 @@ template<typename T = double>
 }
 
 /**
- * @brief Second-order Pade approximation of time delay (discrete-time)
+ * @brief Approximates a time delay by a second-order transfer function in z.
  *
- * Discrete-time version of the second-order Pade delay approximation.
+ * With `Ts`, the approximation in s is discretized with the bilinear (Tustin) transform, without
+ * prewarping. For a delay in the firmware, use a `Delay`, or `fractional_delay` for a fraction of a
+ * sample.
  *
- * @param spec The delay
- * @param Ts Sample time [s]
- * @return TransferFunctionResult<3, 3, T> with the discrete-time delay approximation; refused with
- *         invalid_sample_time if Ts ≤ 0, invalid_parameter unless 0 < T_delay < ∞, singular if the
- *         realization fails
+ * @param spec The delay [s], finite and positive.
+ * @param Ts The sample time [s], finite and positive.
+ * @return The approximation as a transfer function in z, highest power first, in `tf`
+ *         (@ref TransferFunctionResult). It does not hold `Ts`.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the delay is not finite and positive, or its square is out of the range of `T`.
+ * - `singular`: the delay and `Ts` are so extreme that the bilinear transform leaves the range of `T`.
  */
 template<typename T = float>
 [[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec, T Ts) {

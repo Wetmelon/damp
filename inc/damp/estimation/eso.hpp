@@ -109,6 +109,7 @@ struct [[nodiscard]] ESOResult {
         return detail::current_estimator(Phi, Matrix<NX + 1, 1, T>(Gamma), C, Matrix<1, 1, T>{}, Matrix<NX + 1, 1, T>(L), Ts);
     }
 
+    /** @brief The same design in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ESOResult<NX, U> as() const {
         return detail::convert<T, U>(*this);
@@ -185,9 +186,9 @@ using eso_options = option_set<>;
  * @brief Designs an extended-state observer of a first- or second-order chain, every pole at −ωo,
  *        deployed at Ts.
  *
- * This is the Han–Gao extended-state observer (ESO) for the SISO chain y⁽ⁿ⁾ = f + b₀u. It estimates the
- * output, its derivatives and the lumped disturbance f (model error, load, unknown input), and needs no
- * plant matrices A, B, C. ADRC is this observer plus a PD law that cancels f̂ (see `design::adrc`). The
+ * Designs an extended-state observer (ESO), which estimates a plant's output, its derivatives and the lumped
+ * disturbance on it (model error, load, unknown input). It is the Han–Gao observer for the SISO chain
+ * y⁽ⁿ⁾ = f + b₀u, with f the disturbance, and needs no plant matrices A, B, C. ADRC is this observer plus a PD law that cancels f̂ (see `design::adrc`). The
  * observer also serves on its own, as a differentiator or a disturbance estimate. The result runs on ESO,
  * `ESO obs{res.as<float>()}` or `Law<kRes, T>`. Its `predict` advances the state, `update` corrects it
  * with the measurement, and `step` does both.
@@ -243,7 +244,7 @@ using eso_options = option_set<>;
  * poles stay at @f$e^{-\omega_o T_s}@f$ for any @f$\omega_o T_s@f$. Those of a forward-Euler step of the
  * continuous ESO, @f$1 - \omega_o T_s@f$, leave the unit circle for @f$\omega_o T_s > 2@f$.
  *
- * @see "From PID to Active Disturbance Rejection Control" (Han, 1998)
+ * @see "From PID to Active Disturbance Rejection Control" (Han, 2009), IEEE Transactions on Industrial Electronics 56(3)
  * @see "Discrete implementation and generalization of the extended state observer"
  *      (Miklosovic, Radke & Gao, 2006), ACC: the current discrete ESO and its gains
  * @see design::adrc — this observer plus a PD law that cancels f̂
@@ -336,25 +337,43 @@ struct ESOStore {
 
 /**
  * @ingroup discrete_estimators
- * @brief Extended-state observer (ESO)
+ * @brief Runs an extended-state observer, which estimates a plant's output, its derivative and the lumped
+ *        disturbance on it.
  *
- * Discrete Han–Gao ESO for y⁽ⁿ⁾ = f + b₀ u. State is [ŷ, (ẏ,) f̂]. The tick is the
- * ZOH current estimator design::eso builds, in innovation form.
+ * Call `step(y, u)` once per period, with the reading and the input applied over the period before it:
  *
- * It ticks as the other estimators do. predict(u) advances the state one period with the input the
- * plant holds over it; call it alone through a missed sample. update(y) corrects the state without
- * advancing time, and last_status() says whether it took the reading. A reading that is not finite, or
- * any reading on an ESO that is not valid(), is refused, and the state is left as it was. step(y, u) is
- * the fused tick, with u the input applied over the last period. innovation() is the last reading's
- * y − ŷ, kept as FixedGainObserver keeps its own: one scalar of RAM, on every store.
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kRes = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs);
+ * static constinit ESO obs{kRes.as<float>()}; // a failed design does not compile
+ * // each tick:
+ * const auto& z = obs.step(y, u_previous);    // [ŷ, ẏ, f̂]
+ * const float load = obs.disturbance();       // f̂
+ * @endcode
  *
- * A low-latency ISR runs update(y), computes and writes the command, then back_calculate(u_sat) and
- * predict(). step(y) is predict() then update(y).
+ * The estimate is [ŷ, f̂] on a plant of order 1 and [ŷ, ẏ, f̂] on one of order 2, with the disturbance f in
+ * the units of the output's highest derivative, y⁽ⁿ⁾ = f + b₀u.
+ *
+ * `predict(u)` and `update(y)` are the two halves of a step. For low latency, call `update(y)`, compute and
+ * write the command, then `back_calculate(u_sat)` with the input the plant received, and `predict()`.
+ * Through a missed sample, call `predict` alone.
+ *
+ * A reading that is not finite, or any reading on an observer that is not valid(), is refused: the estimate
+ * stays as it was, and `last_status()` says so.
+ *
+ * @par Algorithm
+ * The observer runs the discrete current estimator that `design::eso` builds:
+ * @f[
+ *   \bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1}, \qquad
+ *   \hat z_k = \bar z_k + L\,(y_k - \bar z_{k,0}) .
+ * @f]
  *
  * @see "Discrete implementation and generalization of the extended state observer"
  *      (Miklosovic, Radke & Gao, 2006), ACC
- * @tparam NX Plant order: 1 or 2 (ESO dimension NX+1)
- * @tparam T  Scalar type (default: float)
+ *
+ * @tparam NX    Order of the plant, 1 or 2. The observer estimates NX + 1 states.
+ * @tparam T     Scalar type (default: float).
+ * @tparam Store Where Φ, Γ and L are stored: members by default. `Law<kRes, T>` names the type that holds them as constants.
  */
 template<size_t NX, typename T = float, typename Store = detail::HeldESO<NX, T>>
 class ESO {
@@ -388,21 +407,20 @@ class ESO {
     }
 
 public:
+    /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one; a `Law<kRes, T>` is valid. */
     constexpr ESO() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the observer from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr ESO(const design::ESOResult<NX, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : ESO(result.template as<T>()) {}
 
     /**
-     * @brief From the design result, which carries the sample time.
+     * @brief Constructs the observer from its design, at an estimate of 0.
      *
-     * A failed design, or one whose Ts is not finite and positive or with a map that is not finite in T, is ill-formed under constant
-     * evaluation; at run time it leaves the observer invalid (valid() false, state held). On a
-     * `constexpr` design's Law<kRes, T>::Tunable the maps hold the design's nonzeros; on its Law
-     * they are the type's, and nothing is taken.
+     * A failed design does not compile when constant-evaluated, and the error names its status. At run time
+     * `valid()` is false and the estimate is held.
      */
     constexpr ESO(const design::ESOResult<NX, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(result.success && damp::finite_positive(result.Ts)) {
@@ -418,7 +436,7 @@ public:
         }
     }
 
-    /** @brief The same observer, with its state, in another scalar, or off a `constexpr` design's Law<kRes, T> or its ::Tunable onto dense members. */
+    /** @brief Constructs the same observer, with its state, in another scalar, or from a Law<kRes, T> onto members. */
     template<typename U, typename S>
         requires(damp::is_same_v<Store, detail::HeldESO<NX, T>>)
     constexpr ESO(const ESO<NX, U, S>& other)
@@ -431,7 +449,7 @@ public:
           last_status_(other.last_status_),
           valid_(other.valid_) {}
 
-    /** @brief Time update with the input the plant holds over the period: ẑ ← Φ ẑ + Γ u. */
+    /** @brief Advances the estimate by one period, with the input `u` that the plant receives over it. */
     constexpr void predict(const ColVec<1, T>& u) {
         if (valid_) {
             u_prev_ = u[0];
@@ -439,7 +457,7 @@ public:
         }
     }
 
-    /** @brief Time update with the last applied input (back_calculate or the last predict's u). */
+    /** @brief Advances the estimate by one period, with the last input: that of `back_calculate`, or of the last `predict`. */
     constexpr void predict() {
         if (valid_) {
             z_ = ColVec<NX + 1, T>((Phi_ * z_) + (Gamma_ * ColVec<1, T>{u_prev_}));
@@ -447,11 +465,10 @@ public:
     }
 
     /**
-     * @brief Measurement update: ẑ ← ẑ + L (y − ẑ₀), on one stored ẑ (detail::correct_estimate).
-     *        Does not advance time.
+     * @brief Corrects the estimate with the reading `y`, without advancing time.
      *
-     * Refused, the state left as it was, on an ESO that is not valid() and for an innovation that
-     * is not finite (a NaN or ±Inf reading): last_status() says which happened.
+     * A reading that is not finite, or any reading on an observer that is not valid(), is refused: the
+     * estimate stays as it was, and `last_status()` says so.
      */
     constexpr void update(const ColVec<1, T>& y) {
         if (!valid_) {
@@ -470,20 +487,22 @@ public:
         });
     }
 
-    /** @brief What the last measurement update did: taken, or refused (an ESO that is not valid(), a reading that is not finite). */
+    /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief The last innovation y − ŷ the update took: as it was before a refused one, 0 before the first. */
+    /** @brief Returns the innovation y − ŷ of the last reading that was taken, 0 before the first. */
     [[nodiscard]] constexpr const ColVec<1, T>& innovation() const { return innov_; }
 
     /**
-     * @brief Install a redesign of the same order: Φ, Γ and L of @p result (any scalar), a new ω_o
-     *        or b₀
+     * @brief Installs another design of the same order, in any scalar, such as one with another bandwidth.
      *
-     * The state and the held input stay. Refused (false, nothing changed) for a failed or
-     * continuous design, an entry that is not finite, and on a `constexpr` design's Law<kRes, T>
-     * a nonzero where its design has an exact 0 (the chain of integrators keeps its zeros on any
-     * ω_o and b₀ at the same Ts). Law<kRes, T> has no set_gains.
+     * The estimate and the last input stay. `Law<kRes, T>` has no `set_gains`, since its maps are constants of
+     * the type.
+     *
+     * @param result The design, from `design::eso`.
+     * @return True when it is in force. False, with nothing changed, for a failed design, an entry that is not
+     *         finite, and, on a `constexpr` design's `::Tunable`, for a nonzero where its design has an exact 0:
+     *         a b₀ other than 0 where that design's is 0.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -499,10 +518,11 @@ public:
     }
 
     /**
-     * @brief Fused tick: predict with @p u, correct with @p y, return [ŷ, (ẏ,) f̂]
+     * @brief Runs one tick: predicts with the input `u`, then corrects with the reading `y`.
      *
-     * @param y Measurement taken now
-     * @param u Input applied over the previous interval
+     * @param y The reading taken now.
+     * @param u The input applied over the period before it.
+     * @return The estimate, as `state()` gives it.
      */
     constexpr const ColVec<NX + 1, T>& step(const ColVec<1, T>& y, const ColVec<1, T>& u) {
         predict(u);
@@ -510,7 +530,7 @@ public:
         return z_;
     }
 
-    /** @brief Fused tick with the last applied input (back_calculate or the last step's u). */
+    /** @brief Runs one tick with the last input: that of `back_calculate`, or of the last `step(y, u)`. */
     constexpr const ColVec<NX + 1, T>& step(T y) {
         predict();
         update(y);
@@ -518,31 +538,36 @@ public:
     }
 
     /**
-     * @brief Record the input the plant received, for the next predict() / step(y)
+     * @brief Records the input the plant received, for the next `predict()` or `step(y)`.
      *
-     * Same signature as the laws' back_calculate. A feedforward added downstream is already
-     * part of @p u_sat, so @p u_ff does not enter.
+     * @param u_sat The input applied, with any feedforward added after the law in it.
+     * @param u_ff  Not used: it is here so that the signature is that of the laws.
      */
     constexpr void back_calculate(T u_sat, [[maybe_unused]] T u_ff = T{0}) { u_prev_ = u_sat; }
 
+    /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief ESO state [ŷ, (ẏ,) f̂]. */
+    /** @brief Returns the estimate, [ŷ, f̂] on a plant of order 1 and [ŷ, ẏ, f̂] on one of order 2. */
     [[nodiscard]] constexpr const ColVec<NX + 1, T>& state() const { return z_; }
 
-    /** @brief Estimated output ŷ = z₀. */
+    /** @brief Returns the estimate of the output, ŷ. */
     [[nodiscard]] constexpr T output() const { return z_[0]; }
 
-    /** @brief Lumped-disturbance estimate f̂ = z_{NX}. */
+    /** @brief Returns the estimate of the lumped disturbance, f̂. */
     [[nodiscard]] constexpr T disturbance() const { return z_[NX]; }
 
-    /** @brief Command the ESO used last tick (post-back_calculate if you called it). */
+    /** @brief Returns the input that the next `predict()` uses: that of `back_calculate`, or of the last tick. */
     [[nodiscard]] constexpr T last_command() const { return u_prev_; }
 
-    /** @brief Zero the state, the innovation and the held input, and forget the last status. */
+    /** @brief Sets the estimate, the innovation and the last input to 0, and forgets the last status. */
     constexpr void reset() { reset(ColVec<NX + 1, T>{}); }
 
-    /** @brief Start from @p z0 with no held input or innovation and the last status forgotten: e.g. [y₀, 0, 0] avoids the startup transient from ẑ = 0. */
+    /**
+     * @brief Restarts the observer from the estimate `z0`, with the innovation and the last input at 0.
+     *
+     * A start from the first reading, [y₀, 0, 0], avoids the transient of a start from 0.
+     */
     constexpr void reset(const ColVec<NX + 1, T>& z0) {
         z_ = z0;
         innov_ = ColVec<1, T>{};

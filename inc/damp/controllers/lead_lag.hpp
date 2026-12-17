@@ -135,7 +135,7 @@ struct LeadLagSpec {
 
 /**
  * @struct LeadLagLimits
- * @brief The limits of a lead-lag law: on its output and on the output's move
+ * @brief Holds the limits of a lead-lag law: on its output and on the output's move.
  *
  * Unbounded by default. The design sets the ones a law starts with from its options (ActuatorLimits,
  * ActuatorRateLimits), and the law reads and changes them at run time with LeadLagController::limits
@@ -158,8 +158,8 @@ struct LeadLagLimits {
 
 /**
  * @struct LeadLagResult
- * @brief A lead-lag design deployed at a sample period: its sections in series, the limits the law
- *        starts with, and T_s
+ * @brief Holds a lead-lag design deployed at a sample period: its sections in series, the limits
+ *        the law starts with, and Ts.
  *
  * C(s) = Π K_i(s + z_i)/(s + p_i), section 0 first. LeadLagController runs each section by Tustin
  * at T_s, the map of a product being the product of the maps.
@@ -447,45 +447,60 @@ template<typename T = double, typename... Opts>
 
 /**
  * @ingroup discrete_controllers
- * @brief Discrete lead-lag compensator: NS first-order sections in series, each K(s + z)/(s + p) by
- *        Tustin at the design's T_s, the gains and limits settable at run time
+ * @brief Runs a lead-lag compensator, first-order sections in series, on the tracking error.
  *
- * | Member | What it is |
- * | --- | --- |
- * | step(e), step(r, y) | one tick at the design's T_s on the error e = r − y |
- * | track(u, e), track(u, r, y) | in place of each step while another source drives the plant |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: the output that went out |
- * | gains(), set_gains(g) | each section's K, z, p (design::LeadLagGains); change them at run time |
- * | limits(), set_limits(lim) | the output's and its move's limits (design::LeadLagLimits); change them at run time |
- * | last_command(), sample_time(), valid(), reset() | the last output; T_s; whether the design ran; clear the memory |
+ * Each section is @f$K(s + z)/(s + p)@f$, discretized by Tustin at the design's sample period.
  *
- * A failed design, a T_s that is not positive, a section out of its domain or a limit that is not a
- * box is refused at construction: ill-formed under constant evaluation; at run time it constructs
- * an invalid controller that emits zero and holds state (fail-closed).
+ * @code
+ * constexpr double kTs = 1e-3;
+ * static constinit LeadLagController ll{design::lead({.phase_max = 0.8, .wc = 100.0}, kTs).as<float>()};
+ * // each tick:
+ * float u = ll.step(r - y);
+ * @endcode
  *
- * The output's move from the last one is clamped into limits().actuator_rate·T_s, then the output into
- * limits().actuator, and the last section's recursion runs on that clamped output: a lag section's
- * slow pole then holds against the clamp where it kept charging towards its DC gain behind it. For
- * a stage that clamps after this one, back_calculate(u_sat) puts the recursion on the output that
- * went out, and the next move is from it. The sections before the last run on their own outputs.
- * The move is from the law's share of the output applied last tick: its last output, u_sat − u_ff
- * after a back_calculate, or the u a track handed over from (0 after construction and reset).
+ * @par Limits and anti-windup
+ * The output's move is clamped into `limits().actuator_rate` times Ts, then the output into
+ * `limits().actuator`. The last section's recursion runs on the clamped output, so the slow pole of
+ * a lag does not charge toward its DC gain behind the clamp. The sections before the last run on
+ * their own outputs. Where a stage after the compensator clamps, `back_calculate(u_sat)` puts the
+ * recursion on the output that went out.
  *
- * Gains and limits are tunable at run time, get-modify-set, and take effect at the next tick; a
- * retune keeps each section's memory:
+ * The move is from the law's share of the output applied last tick: its last output, `u_sat − u_ff`
+ * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
+ * it is from 0.
+ *
+ * @par Changing gains and limits
+ * Read them, change them, and set them. They take effect at the next tick, and a retune keeps each
+ * section's memory:
  * @code
  * auto g = ll.gains();
  * g[0].z = 12.0f;
  * if (!ll.set_gains(g)) { } // refused: nothing changed
  * @endcode
  *
- * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the controller's recursion
- *      driven by the saturated output
+ * @par A design that failed
+ * A failed design does not compile when it is constant-evaluated. The same goes for a sample period
+ * that is not positive, a section out of its domain or a limit that is not a box. At run time it
+ * leaves `valid()` false, and `step()` returns 0 and holds its state.
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | step(e), step(r, y) | one tick on the error e = r − y |
+ * | track(u, e), track(u, r, y) | in place of each `step` while another source drives the plant |
+ * | back_calculate(u_sat, u_ff) | records the output that went out, where a stage after the compensator clamped it |
+ * | gains(), set_gains(g) | each section's K, z and p (`design::LeadLagGains`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the output and its move (`design::LeadLagLimits`); changes them at run time |
+ * | actuator_move() | the limits on one tick's move |
+ * | last_command(), sample_time() | the last output; the sample period |
+ * | valid(), reset() | whether the compensator runs; clears the sections and the last output |
+ *
+ * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the controller's recursion driven
+ *      by the saturated output
  *
  * @tparam T     Scalar type (default: float)
  * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's)
- * @tparam Gains Where the sections live: void, the default, for members (detail::LeadLagGainSet, settable), or
- *               the constants of a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam Gains Where the sections live: in the object (void, the default), or as `Law<kRes, T>`
+ *               and its `::Tunable` name it
  */
 template<typename T = float, size_t NS = 1, typename Gains = void>
 class LeadLagController {
@@ -501,15 +516,23 @@ class LeadLagController {
     friend class LeadLagController;
 
 public:
+    /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr LeadLagController() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr LeadLagController(const design::LeadLagResult<U, NS>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : LeadLagController(result.template as<T>()) {}
 
-    /** @brief From a design result. Non-explicit for assign-from-design: `LeadLagController<float> c = design::lead(spec, Ts).as<float>();` */
+    /**
+     * @brief Runs a design of `design::lead`, `design::lag`, `design::lead_lag` or
+     *        `design::lead_lag_direct`.
+     *
+     * A design can be assigned too:
+     * `LeadLagController<float> c = design::lead(spec, kTs).as<float>();`. One the law refuses does
+     * not compile when it is constant-evaluated, and at run time leaves `valid()` false.
+     */
     constexpr LeadLagController(const design::LeadLagResult<T, NS>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
@@ -524,7 +547,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live memory, in another scalar (or off a Law<kRes, T>'s sections, onto members). */
+    /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit LeadLagController(const LeadLagController<U, NS, G>& o) : cmd_(o.cmd_, static_cast<T>(o.sample_time())) {
@@ -536,12 +559,20 @@ public:
         valid_ = o.valid_ && Command::admits(o.limits().actuator.template as<T>(), o.limits().actuator_rate.template as<T>()) && take(g, static_cast<T>(o.sample_time()));
     }
 
-    /** @brief False when default-constructed (no design: its T_s is a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
+    /**
+     * @brief Returns whether the law has a design it runs.
+     *
+     * False when default-constructed, and when built from a design it refuses: `step()` then
+     * returns 0. `set_gains` alone does not make it valid, since the sample period comes from a
+     * design.
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief One tick on the compensator's input @p e (typically the tracking error)
-     * @return The output, its move clamped into limits().actuator_rate·T_s, then into limits().actuator (zero if the design was invalid)
+     * @brief Runs one tick on the input @p e and returns the output.
+     *
+     * @param e The compensator's input, usually the error r − y
+     * @return The output, inside the limits; 0 on a compensator that is not `valid()`
      */
     [[nodiscard]] constexpr T step(T e) {
         if (!valid_) {
@@ -555,18 +586,21 @@ public:
         return u;
     }
 
-    /** @brief One tick on the reference @p r and the measurement `y`: step(r − y), so the law drops into a Cascade or any (r, y) consumer. */
+    /** @brief Runs one tick on the reference @p r and the measurement @p y, as `step(r - y)`, the form a `Cascade` takes. */
     [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
 
     /**
-     * @brief In place of step(@p e) while another source drives the plant: the memory that starts the next output from @p u, the output applied
+     * @brief Takes the place of `step(e)` while another source drives the plant, so that the next
+     *        output starts from @p u.
      *
-     * The sections before the last run on e, so their memory is current; the last one's memory is
-     * preloaded so that step(@p e) at this same e returns @p u clamped into limits().actuator: its
-     * previous input is this tick's, and its previous output the value that, fed back, makes the
-     * next output u. A last section with its pole at z = 0 (p = 2/T_s) has no memory of its output
-     * to preload: the next step is the law's own output. @p u is recorded as the output applied, so
-     * a back_calculate of it finds no clamp, and the first step's move is from it.
+     * The sections before the last run on @p e. The last one's memory is preloaded so that a `step`
+     * at the same @p e returns @p u clamped into `limits().actuator`. @p u is recorded as the
+     * output applied, so the first move is from it. A last section with its pole at `z = 0`
+     * (`p = 2/Ts`) has no memory of its output to preload: the next `step` returns the law's own
+     * output.
+     *
+     * @param u The output applied
+     * @param e The compensator's input
      */
     constexpr void track(T u, T e) {
         if (!valid_) {
@@ -582,17 +616,19 @@ public:
         cmd_.hand_over(u);
     }
 
-    /** @brief In place of step(@p r, @p y): track(@p u, @p r − @p y). */
+    /** @brief Takes the place of `step(r, y)` while another source drives the plant, as `track(u, r - y)`. */
     constexpr void track(T u, T r, T y) { track(u, r - y); }
 
     /**
-     * @brief Record the output that went out, @p u_sat, when a stage after this one clamped it,
-     *        and the feedforward @p u_ff added to this output before that clamp
+     * @brief Records the output that went out, so that the last section does not wind up against a
+     *        clamp after the compensator.
      *
-     * When u_sat − u_ff is not this law's last output (beyond rounding), the last section's
-     * recursion continues from u_sat − u_ff, this compensator's share of what was applied, so it
-     * holds against that clamp as against its own, and the next move is from it. Without a clamp
-     * nothing changes.
+     * Where `u_sat − u_ff`, the compensator's share of what was applied, is not its last output
+     * (beyond rounding), the last section's recursion continues from it, and so does the next move.
+     * Without a clamp nothing changes.
+     *
+     * @param u_sat The output that went out
+     * @param u_ff  What was added to the output before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         if (!valid_) {
@@ -606,10 +642,10 @@ public:
         cmd_.applied(u_sat, u_ff);
     }
 
-    /** @brief The output the last step() returned, or the output the last track() recorded. */
+    /** @brief Returns the output of the last `step()`, or the one the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clear every section's memory and the last output, the next move's base 0; keeps the gains and the limits. */
+    /** @brief Clears every section's memory and the last output, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
         for (size_t i = 0; i < NS; ++i) {
             stages_[i].reset();
@@ -617,7 +653,7 @@ public:
         cmd_.reset();
     }
 
-    /** @brief Each section's K, z, p in force: the design's, or the last set_gains. */
+    /** @brief Returns each section's K, z and p in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr damp::array<design::LeadLagGains<T>, NS> gains() const {
         damp::array<design::LeadLagGains<T>, NS> g{};
         for (size_t i = 0; i < NS; ++i) {
@@ -627,13 +663,14 @@ public:
     }
 
     /**
-     * @brief Change the sections at run time; the next tick uses them
+     * @brief Changes the sections, from the next tick on, and keeps each section's memory.
      *
-     * Recomputes the Tustin coefficients at sample_time() and keeps each section's memory.
-     * Refused (false, nothing changed) for a K that is not finite, a z or p that is not finite and
-     * positive, or a coefficient that overflows. A `constexpr` design's Law<kRes, T>, whose sections are the
-     * type's, has none.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * Refused (false, nothing changed) for a K that is not finite, a z or a p that is not finite
+     * and positive, or a coefficient that overflows at the sample period. A `Law<kRes, T>`, whose
+     * sections are constants of the type, has no `set_gains`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const damp::array<design::LeadLagGains<T>, NS>& g)
         requires kHeld
@@ -641,16 +678,19 @@ public:
         return take(g, k_->Ts);
     }
 
-    /** @brief The limits in force: the design's, or the last set_limits. */
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
     [[nodiscard]] constexpr design::LeadLagLimits<T> limits() const { return design::LeadLagLimits<T>{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
-     * @brief Change the limits at run time; the next tick clamps into them
+     * @brief Changes the limits, from the next tick on.
      *
-     * Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper
-     * one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something
-     * (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
+     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
+     * `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim)
         requires kLimitsHeld
@@ -664,10 +704,10 @@ public:
     /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
     static constexpr bool holds_move_limit = Command::holds_actuator_rate;
 
-    /** @brief The limits on one tick's move at sample_time(): limits().actuator_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
-    /** @brief [s] The tick's sample period T_s. */
+    /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:

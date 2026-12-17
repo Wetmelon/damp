@@ -55,18 +55,18 @@ namespace damp {
 namespace design {
 
 /**
- * @brief How balanced_reduction and eliminate_states eliminate states
+ * @brief Selects how a reduction eliminates states: drop them, or hold them at their steady state.
  *
- * Truncate drops states outright. MatchDC residualizes them (singular
- * perturbation) so the reduced model matches the full-order DC gain.
+ * Truncate drops the states outright. MatchDC residualizes them (singular perturbation), so the
+ * reduced model keeps the full-order DC gain.
  */
 enum class ModelReductionMethod {
-    Truncate, ///< Drop states; D unchanged
-    MatchDC   ///< Residualize (ẋ₂ = 0 or x₂⁺ = x₂); exact DC gain
+    Truncate, ///< Drop the states with their rows and columns; D unchanged
+    MatchDC   ///< Hold the states at steady state (ẋ₂ = 0, or x₂⁺ = x₂ when discrete); exact DC gain
 };
 
 /**
- * @brief Balanced realization result (Moore square-root method)
+ * @brief Holds a balanced realization: the model, its Hankel singular values and the transform.
  *
  * In balanced coordinates the Gramians equal @f$ W_c = W_o = \mathrm{diag}(\sigma) @f$
  * where @f$ \sigma @f$ are the Hankel singular values (descending). The original
@@ -77,9 +77,9 @@ enum class ModelReductionMethod {
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 struct [[nodiscard]] BalancedRealizationResult {
-    StateSpace<NX, NU, NY, T, NW, NV> balanced{};                          ///< Balanced state-space model
-    ColVec<NX, T>                     sigma{};                             ///< Hankel singular values (descending)
-    Matrix<NX, NX, T>                 transform{};                         ///< Balancing transform: x = T x_b
+    StateSpace<NX, NU, NY, T, NW, NV> balanced{};                          ///< The model in balanced coordinates
+    ColVec<NX, T>                     sigma{};                             ///< Hankel singular values σ, in descending order
+    Matrix<NX, NX, T>                 transform{};                         ///< Balancing transform T: x = T·x_b, with x the original state and x_b the balanced one
     bool                              success{false};                      ///< status == DesignStatus::ok
     DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the realization is refused
 
@@ -94,7 +94,7 @@ struct [[nodiscard]] BalancedRealizationResult {
 };
 
 /**
- * @brief Reduced-order model from balanced truncation or residualization
+ * @brief Holds a reduced-order model from balanced truncation or residualization, and its error bound.
  *
  * @tparam NR Reduced state dimension
  *
@@ -104,8 +104,8 @@ struct [[nodiscard]] BalancedRealizationResult {
 template<size_t NR, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 struct [[nodiscard]] BalancedReductionResult {
     StateSpace<NR, NU, NY, T, NW, NV> reduced{};                           ///< Reduced-order model
-    ColVec<NR, T>                     sigma_kept{};                        ///< Hankel SV of retained states
-    T                                 error_bound{T{0}};                   ///< 2 Σ σ_discarded (truncation a-priori ‖·‖∞ bound)
+    ColVec<NR, T>                     sigma_kept{};                        ///< Hankel singular values of the states kept, in descending order
+    T                                 error_bound{T{0}};                   ///< Twice the sum of the discarded σ: with Truncate, a bound on the largest gain error over frequency, ‖G − G_r‖∞
     bool                              success{false};                      ///< status == DesignStatus::ok
     DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the reduction is refused
 
@@ -446,28 +446,50 @@ template<size_t NX, typename T>
 } // namespace detail
 
 /**
- * @brief Balanced realization via the square-root (Moore / Laub) method
+ * @brief Transforms a stable model to balanced coordinates, its states in order of their Hankel
+ *        singular values.
  *
- * Computes the Cholesky factors of the controllability/observability Gramians,
- * @f$ W_c = L_c L_c^\top @f$, @f$ W_o = L_o L_o^\top @f$, directly by Hammarling's method
- * (lyapunov_cholesky; the Gramians themselves are never formed), the SVD
- * @f$ L_o^\top L_c = U \Sigma V^\top @f$, and the balancing transform
- * @f$ T = L_c V \Sigma^{-1/2} @f$ so that in coordinates @f$ x = T x_b @f$
- * both Gramians equal @f$ \mathrm{diag}(\sigma) @f$.
+ * Transforms a stable model to balanced coordinates, where each state is as controllable as it is
+ * observable. There both Gramians equal the same diagonal matrix @f$ \mathrm{diag}(\sigma) @f$ of the
+ * Hankel singular values, in descending order. A state with a small σ carries little from input to
+ * output, and `design::balanced_reduction` removes such states.
  *
- * Continuous or discrete is selected from @p sys.Ts. Requires a stable,
- * minimal realization (positive-definite Gramians). Refused with DesignStatus::bad_weights
- * for a non-finite model, DesignStatus::not_converged when the Gramian factors (an unstable
- * model) or the SVD fail, and DesignStatus::singular when a σᵢ is lost to roundoff of σ₁
- * (a non-minimal model: balanced_reduction() by truncation still reduces it).
+ * The original state is @f$ x = T x_b @f$, with T in the result's `transform`. The model must be
+ * stable and minimal, and is continuous or discrete by its `Ts`.
+ *
+ * @code
+ * constexpr StateSpace sys{.A = {{-1.0, 0.0}, {0.0, -10.0}}, .B = {{1.0}, {1.0}}, .C = {{1.0, 0.1}}};
+ * constexpr auto kBalanced = design::balanced_realization(sys);
+ * static_assert(kBalanced.success); // kBalanced.sigma in descending order, kBalanced.balanced the model
+ * @endcode
  *
  * @note Compare with MATLAB®'s `[sysb, g] = balreal(sys)`.
- * @see hankel_singular_values(), balanced_reduction(), eliminate_states(), minreal()
- * @see Moore (1981); Laub et al., "Computation of system balancing
- *      transformations," IEEE TAC 32(2), 1987
  *
- * @param sys Stable state-space system (continuous if Ts == 0, else discrete)
- * @return Balanced model, Hankel singular values, transform T, success and status
+ * @param sys Stable and minimal model, continuous or discrete.
+ * @return Balanced realization (@ref BalancedRealizationResult) holding the balanced model, its Hankel
+ *         singular values and the transform.
+ *
+ * @par Errors
+ * - `bad_weights`: an entry of `A`, `B`, `C` or `D` is not finite.
+ * - `invalid_sample_time`: `sys.Ts` is negative or not finite.
+ * - `not_converged`: the model is not stable, or its Schur reduction or the SVD did not converge.
+ * - `singular`: the smallest Hankel singular value is lost to the roundoff of the largest,
+ *   @f$ \sigma_i \le 64 N_X \varepsilon\, \sigma_1 @f$, so the model is not minimal. Make it minimal
+ *   first with `design::minreal`, or reduce it as it is with `design::balanced_reduction` by
+ *   truncation.
+ *
+ * @par Algorithm
+ * The square-root method. Hammarling's method gives the Cholesky factors of the Gramians,
+ * @f$ W_c = L_c L_c^\top @f$ and @f$ W_o = L_o L_o^\top @f$, directly. The Gramians are never formed,
+ * because the factorization of a computed one loses its small eigenvalues. The SVD
+ * @f$ L_o^\top L_c = U \Sigma V^\top @f$ then gives the Hankel singular values and the transform
+ * @f$ T = L_c V \Sigma^{-1/2} @f$, whose inverse is @f$ \Sigma^{-1/2} U^\top L_o^\top @f$.
+ *
+ * @see design::hankel_singular_values(), design::balanced_reduction(), design::eliminate_states(),
+ *      design::minreal()
+ * @see "Principal Component Analysis in Linear Systems" (Moore, 1981), IEEE TAC 26(1),
+ *      https://doi.org/10.1109/TAC.1981.1102568
+ * @see "Computation of system balancing transformations" (Laub et al., 1987), IEEE TAC 32(2)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 [[nodiscard]] constexpr BalancedRealizationResult<NX, NU, NY, T, NW, NV>
@@ -486,18 +508,35 @@ balanced_realization(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
 }
 
 /**
- * @brief Hankel singular values of a stable state-space system
+ * @brief Computes the Hankel singular values of a stable model.
  *
- * Reuses the square-root Gramian path of balanced_realization without forming the
- * balanced realization. Values are non-increasing and non-negative, small ones
- * included: a non-minimal model has σᵢ at roundoff of σ₁.
+ * Computes the Hankel singular values of a stable model, which measure how much each balanced state
+ * carries from input to output. Read them to pick the order `NR` of a `design::balanced_reduction`:
+ * truncation to `NR` states changes the frequency response by at most twice the sum of the values left
+ * out.
+ *
+ * They are in descending order and never negative. A model that is not minimal is accepted, and its
+ * extra values come out at the roundoff of the largest one.
+ *
+ * @code
+ * constexpr StateSpace sys{.A = {{-1.0, 0.0}, {0.0, -10.0}}, .B = {{1.0}, {1.0}}, .C = {{1.0, 0.1}}};
+ * constexpr auto kSigma = design::hankel_singular_values(sys);
+ * static_assert(kSigma.has_value()); // (*kSigma)(1) is small: one state is enough
+ * @endcode
  *
  * @note Compare with MATLAB®'s `hsv = hankelsv(sys)` / `hsvd(sys)`.
- * @see balanced_realization(), balanced_reduction()
  *
- * @param sys Stable state-space system
- * @return σ vector, or damp::nullopt for a non-finite model or when the Gramian factors
- *         (an unstable model) or the SVD fail
+ * @param sys Stable model, continuous or discrete.
+ * @return The values σ, or an empty optional when an entry of the model is not finite, its `Ts` is
+ *         negative or not finite, the model is not stable, or its Schur reduction or the SVD did not
+ *         converge. `design::balanced_realization` refuses the same models with a status that says
+ *         which.
+ *
+ * @par Algorithm
+ * The singular values of @f$ L_o^\top L_c @f$, the product of the Gramians' Cholesky factors, as in
+ * `design::balanced_realization` but without forming the transform.
+ *
+ * @see design::balanced_realization(), design::balanced_reduction()
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 [[nodiscard]] constexpr damp::optional<ColVec<NX, T>>
@@ -510,35 +549,61 @@ hankel_singular_values(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
 }
 
 /**
- * @brief Balanced reduction to @p NR states, by truncation or DC-matched residualization
+ * @brief Reduces a stable model to `NR` balanced states.
  *
- * Balances @p sys, which orders the states by descending Hankel singular value,
- * then eliminates the trailing @f$ n - \mathrm{NR} @f$ states:
- * - @ref ModelReductionMethod::Truncate (default) drops them. The a-priori error bound is
- *   @f$ \lVert G - G_r \rVert_\infty \le 2 \sum_{k=\mathrm{NR}+1}^{n} \sigma_k @f$
- *   (stored in @c error_bound). Only the leading NR singular vectors are used (square-root
- *   truncation), so σ_NR must be above roundoff of σ₁ and the discarded σ need not be: a
- *   non-minimal model reduces.
- * - @ref ModelReductionMethod::MatchDC residualizes them (singular perturbation), so
- *   the reduced DC gain equals the full-order one. It needs the full balanced
- *   realization, so every σᵢ above roundoff (balanced_realization()).
+ * Reduces a stable model to `NR` states, the ones that carry the most from input to output. The model
+ * is balanced, which orders its states by descending Hankel singular value σ, and the states after the
+ * first `NR` are eliminated.
  *
- * Balanced states mix the original ones. To eliminate chosen states and keep the
- * others physical, use eliminate_states().
+ * `method` says how:
+ * - `ModelReductionMethod::Truncate`, the default, drops them. The frequency response then changes by
+ *   at most @f$ \lVert G - G_r \rVert_\infty \le 2 \sum_{k > N_R} \sigma_k @f$, which the result gives
+ *   as `error_bound`. The DC gain changes too.
+ * - `ModelReductionMethod::MatchDC` holds them at their steady state (residualization), so the DC gain
+ *   stays exact.
  *
- * Refused as balanced_realization(), plus DesignStatus::singular when σ_NR is lost to
- * roundoff or MatchDC meets a singular A₂₂ (I − A₂₂ discrete).
+ * `Truncate` also reduces a model that is not minimal. `MatchDC` needs the full balanced realization,
+ * and so a minimal model.
  *
- * @tparam NR Reduced order (1 … NX)
+ * Balanced states mix the original ones. To eliminate chosen states and keep the others physical, use
+ * `design::eliminate_states`. `design::hankel_singular_values` gives the σ to pick `NR` from.
+ *
+ * @code
+ * constexpr StateSpace sys{.A = {{-1.0, 0.0}, {0.0, -10.0}}, .B = {{1.0}, {1.0}}, .C = {{1.0, 0.1}}};
+ * constexpr auto kReduced = design::balanced_reduction<1>(sys);
+ * static_assert(kReduced.success); // kReduced.reduced, off by at most kReduced.error_bound
+ * @endcode
+ *
+ * @tparam NR Number of states kept, from 1 to the model's `NX`
+ *
  * @note Compare with MATLAB®'s `balred(sys, NR, balredOptions('StateElimMethod', …))`,
  *       whose default is MatchDC.
- * @see balanced_realization(), eliminate_states(), hankel_singular_values()
+ *
+ * @param sys    Stable model, continuous or discrete.
+ * @param method How the other states are eliminated: `Truncate` (default) or `MatchDC`.
+ * @return Reduction (@ref BalancedReductionResult) holding the reduced model, the Hankel singular
+ *         values kept and the error bound. With `MatchDC` the bound is the same sum, given for
+ *         information.
+ *
+ * @par Errors
+ * - `bad_weights`: an entry of `A`, `B`, `C` or `D` is not finite.
+ * - `invalid_sample_time`: `sys.Ts` is negative or not finite.
+ * - `not_converged`: the model is not stable, or its Schur reduction or the SVD did not converge.
+ * - `singular`: the Hankel singular value of a state the method needs is lost to the roundoff of the
+ *   largest (one of the first `NR` for `Truncate`, any of them for `MatchDC`), or `MatchDC` finds no
+ *   steady state for the eliminated states.
+ *
+ * @par Algorithm
+ * With @f$ L_c, L_o, U, \Sigma, V @f$ as in `design::balanced_realization` and the subscript 1 for the
+ * leading `NR` singular values and vectors, `Truncate` projects with
+ * @f$ T_1 = L_c V_1 \Sigma_1^{-1/2} @f$ and @f$ \Sigma_1^{-1/2} U_1^\top L_o^\top @f$ (square-root
+ * truncation), and so never divides by a small discarded σ. `MatchDC` forms the whole balanced
+ * realization and eliminates its trailing states with the equations of `design::eliminate_states`.
+ *
+ * @see design::balanced_realization(), design::eliminate_states(), design::hankel_singular_values()
  * @see "Singular perturbation approximation of balanced systems" (Liu & Anderson, 1989)
  * @see "Truncated balanced realization of a stable non-minimal state-space system" (Tombs & Postlethwaite, 1987)
- *
- * @param sys    Stable full-order system
- * @param method Truncate (default) or MatchDC
- * @return Reduced model, kept σ, error bound (informative for MatchDC), success and status
+ * @see "All optimal Hankel-norm approximations…" (Glover, 1984), Int. J. Control 39(6)
  */
 template<
     size_t NR,
@@ -583,40 +648,52 @@ template<
 }
 
 /**
- * @brief Eliminate the listed states, by DC-matched residualization or truncation
+ * @brief Eliminates the listed states of a model and keeps the others as they are.
  *
- * Works in the coordinates of @p sys, so the kept states stay physical (currents,
- * pressures, positions) and the reduced model still matches the sensors, weights and
- * observers written for them. The reduced states are the kept ones in their original
- * order.
+ * Eliminates chosen states of a model, such as a motor's fast electrical pole, and keeps the others
+ * physical. The kept states stay in the model's own coordinates and their original order, so the
+ * reduced model still fits the sensors, weights and observers written for them.
  *
- * With @f$ x_1 @f$ kept and @f$ x_2 @f$ eliminated:
- * - @ref ModelReductionMethod::MatchDC (default) sets @f$ \dot x_2 = 0 @f$ and
- *   substitutes the solution for @f$ x_2 @f$, so the DC gain equals the full-order one:
- *   @f[ A_r = A_{11} - A_{12} A_{22}^{-1} A_{21},\quad B_r = B_1 - A_{12} A_{22}^{-1} B_2, @f]
- *   @f[ C_r = C_1 - C_2 A_{22}^{-1} A_{21},\quad D_r = D - C_2 A_{22}^{-1} B_2. @f]
- *   A discrete model sets @f$ x_2^+ = x_2 @f$, which replaces @f$ -A_{22}^{-1} @f$
- *   with @f$ (I - A_{22})^{-1} @f$.
- * - @ref ModelReductionMethod::Truncate drops @f$ x_2 @f$ with its rows and columns.
+ * List the states to eliminate as template arguments, by their indices from 0:
+ * `design::eliminate_states<0, 2>(sys)`. An index past the model's states, one listed twice, or a list
+ * that keeps no state does not compile.
  *
- * The approximation holds when the eliminated states are stable and much faster than
- * the kept ones. That is the caller's judgment and is not checked.
+ * `method` says how:
+ * - `ModelReductionMethod::MatchDC`, the default, holds them at their steady state, so the DC gain
+ *   stays exact.
+ * - `ModelReductionMethod::Truncate` drops them with their rows and columns.
+ *
+ * The approximation is good when the eliminated states are stable and much faster than the kept ones.
+ * That is your judgment: it is not checked. `design::balanced_reduction` picks the states by Hankel
+ * singular value instead.
  *
  * @code
- * // x = [i, ω]: drop the electrical pole of a DC motor, keep the speed
- * constexpr auto speed = design::eliminate_states<0>(motor);
- * static_assert(speed.has_value());
+ * // x = [i, ω]: eliminate the electrical pole of a DC motor, keep the speed
+ * constexpr auto kSpeed = design::eliminate_states<0>(motor);
+ * static_assert(kSpeed.has_value());
  * @endcode
  *
- * @tparam Elim Indices of the states to eliminate: distinct, each below NX, at least one state kept
- * @note Compare with MATLAB®'s `modred(sys, elim, 'MatchDC'|'Truncate')`; MATLAB® indices are 1-based.
- * @see balanced_reduction() to reduce by Hankel singular value instead
- * @see "Singular Perturbation Methods in Control: Analysis and Design" (Kokotović, Khalil & O'Reilly, 1986)
+ * @tparam Elim Indices of the states to eliminate, counted from 0: each below `NX` and listed once,
+ *              with at least one state kept. Any other list does not compile.
  *
- * @param sys    Full-order system
- * @param method MatchDC (default) or Truncate
- * @return Reduced model, or nullopt when MatchDC meets a singular A₂₂ (I − A₂₂ discrete),
- *         i.e. an integrator among the eliminated states
+ * @note Compare with MATLAB®'s `modred(sys, elim, 'MatchDC'|'Truncate')`; MATLAB® indices are 1-based.
+ *
+ * @param sys    Model to reduce, continuous or discrete.
+ * @param method How the states are eliminated: `MatchDC` (default) or `Truncate`.
+ * @return The reduced model as a `StateSpace`, or an empty optional when `MatchDC` finds no steady
+ *         state for the eliminated states (an integrator is among them), or when `sys.Ts` is negative
+ *         or not finite under `MatchDC`. `Truncate` always returns a model.
+ *
+ * @par Algorithm
+ * With @f$ x_1 @f$ kept and @f$ x_2 @f$ eliminated, `MatchDC` sets @f$ \dot x_2 = 0 @f$ and
+ * substitutes the solution for @f$ x_2 @f$ (singular perturbation):
+ * @f[ A_r = A_{11} - A_{12} A_{22}^{-1} A_{21},\quad B_r = B_1 - A_{12} A_{22}^{-1} B_2, @f]
+ * @f[ C_r = C_1 - C_2 A_{22}^{-1} A_{21},\quad D_r = D - C_2 A_{22}^{-1} B_2. @f]
+ * A discrete model sets @f$ x_2^+ = x_2 @f$, which puts @f$ (I - A_{22})^{-1} @f$ in place of
+ * @f$ -A_{22}^{-1} @f$. The noise input `G` is reduced as `B` is.
+ *
+ * @see design::balanced_reduction()
+ * @see "Singular Perturbation Methods in Control: Analysis and Design" (Kokotović, Khalil & O'Reilly, 1986)
  */
 template<size_t... Elim, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     requires(detail::valid_elimination<NX, Elim...>())

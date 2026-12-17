@@ -1201,7 +1201,8 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * @brief Designs a moving-horizon estimator on a discrete plant, a window QP over the last NH + 1
  *        states with Q per step.
  *
- * A moving-horizon estimator (MHE) is the estimation counterpart of MPC. Instead of the Kalman
+ * Designs a moving-horizon estimator (MHE), which fits the last NH + 1 states to the readings and holds the
+ * estimate inside limits. It is the estimation counterpart of MPC. Instead of the Kalman
  * filter's recursive update, each tick solves a weighted least-squares problem over the last NH + 1
  * window states, subject to the limits on the states that a StateLimits lists and to those of a
  * DisturbanceLimits. Unlike a Kalman filter, it can enforce limits on the estimate: a level, a
@@ -1410,17 +1411,30 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
 } // namespace design
 
 /**
- * @brief Runtime moving-horizon estimator (fixed per-tick iteration budget)
+ * @brief Runs a moving-horizon estimator, which fits the states over a window of samples to the readings and
+ *        holds the estimate inside limits.
  *
- * It ticks as the recursive filters do. predict(u) takes the input applied now, held over the coming
- * period, and update(y) takes the reading at its end. update slides the window by one sample (the
- * reading, and the input of the last predict), rebuilds the QP gradient from its ring buffers, solves
- * under the iteration budget and holds the constrained estimate of the current state. step(y, u) is
- * predict(u) then update(y), with u the input applied over the previous interval. The low-latency tick
- * runs update(y) → control → write → back_calculate → predict(u). Call one predict and one update per
- * sample. An update without a predict slides the window with the input of the last one, which the plant
- * still holds, and a second predict replaces the input the next update takes.
+ * Call `step(y, u)` once per sample, with the reading and the input applied over the period before it:
  *
+ * @code
+ * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}};
+ * constexpr auto kRes = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level);
+ * static constinit MHE estimator{kRes.as<float>()}; // a failed design does not compile
+ * // each tick:
+ * const auto& x_hat = estimator.step(y, u_previous);
+ * // or, for low latency:
+ * estimator.update(y);
+ * u = law.step(estimator.state());
+ * estimator.predict(u);
+ * @endcode
+ *
+ * `predict(u)` takes the input applied now, held over the coming period, and `update(y)` the reading at its
+ * end. `update` slides the window by one sample, solves the QP within the design's iteration budget, and
+ * holds the estimate of the current state. Call one `predict` and one `update` per sample. An update without a
+ * predict slides the window with the input of the last one, which the plant still holds, and a second predict
+ * replaces the input the next update takes.
+ *
+ * @par Start-up
  * The window grows from the first sample to its NH + 1, and is the full-information estimator until
  * then. The prior of its first state is the seed (0, or reset(x0)'s) taken over the period to that
  * sample. Its covariance is P∞, or with a RecursiveArrival the P₀ of reset(x0, P0). With no limit active
@@ -1431,6 +1445,7 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * from the rest and unbounded, and each of those ticks factors one block of the Hessian, its first
  * state's.
  *
+ * @par What it reports
  * state() is the estimate on the design's model, [x; v; late readings; d]. After update it is the
  * window's last state, and after predict its prediction A x̂ + B u, as KalmanFilter's. The delay states
  * of an InputDelay are the inputs applied, which predict shifts in (the window estimates them when an
@@ -1442,17 +1457,20 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * (last_qp_status() is then neither Success nor MaxIterations). The prediction then stands,
  * last_status() is refused, and the window moves on with the prediction as its last state.
  *
+ * @par Limits
  * limits() and set_limits() read and move the bounds on the listed states and on d̂ at run time
  * (design::MHELimits), and last_slack() reports how far the last solve relaxed the soft ones. After each
  * update the window is projected onto its hard ends (a softness of 0, and d̂'s bounds), which it can
  * leave by a little through rounding on an active bound, or through a solve cut short by the iteration
  * budget. A soft end is left as the QP gave it.
  *
+ * @par Disturbance model
  * With a disturbance model the window estimates d with x. state() holds both, state_estimate() reads
  * the model's states without d, and disturbance_estimate() reads d̂, as on FixedGainObserver. The
  * estimate is absolute, as KalmanFilter's on [x; d]. There is no target anchor: a law holds that (the
  * FixedGainObserver of an LQG or MPC with a disturbance model).
  *
+ * @par Arrival cost
  * The arrival step is the Kalman step on the sample leaving the window. It refuses a departing input
  * that is not finite (the arrival holds) and a reading that is not finite (the prediction stands). A
  * reading dropped as NaN therefore costs the NH + 1 ticks it spends in the window, each QP NonFinite and
@@ -1460,6 +1478,7 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * arrival covariance, and the weight with it (design::RecursiveArrival). last_arrival_status() says
  * whether the last step was taken.
  *
+ * @par Operating point
  * About an operating point (a design on a linearization, or with an OperatingPoint option) the window
  * works in deviations from the point, and everything the estimator takes or reports is absolute:
  * predict and step take the absolute input, update and step the absolute reading, and state(),
@@ -1469,22 +1488,21 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * window's data where they are, in absolute units. The point is a member, as the QP's data are, and a
  * design without a point has none.
  *
- * The window never holds an absolute value. Each reading, input and seed comes to it less the point,
- * and that difference is formed first (detail::formed), so a term of the window's own size is not
- * rounded at the point's resolution, under -ffast-math either. The point is added once, to what the
- * estimator reports. The limits less the point are formed where the limits or the point are set, not on
- * a tick.
+ * The window holds deviations from the point, so it keeps its precision in float far from zero.
  *
  * @tparam NX     Plant states
  * @tparam NU     Plant inputs u; step() and predict() take [u; d], NU + NM
- * @tparam NXC    States with bounds (the design's StateLimits; 0: none, no rows)
- * @tparam NID    Input delay states per input (InputDelay<NID>; 0: none)
- * @tparam NOD    Delay states per output of a late reading (OutputDelay<NOD>; 0: none)
+ * @tparam NY     Outputs
+ * @tparam NH     Estimation horizon: the window holds NH + 1 samples
+ * @tparam T      Scalar type (default: float)
+ * @tparam NXC    States with bounds, from the design's StateLimits (0: none, no rows)
+ * @tparam NID    Input delay states per input, from the design's InputDelay (0: none)
+ * @tparam NOD    Delay states per output of a late reading, from the design's OutputDelay (0: none)
  * @tparam NM     Measured-disturbance inputs after u (0: none)
  * @tparam ND     Disturbance states of the design's disturbance model, last in the estimate (0: none)
- * @tparam HoldsInputDelay The input delay states are held, not estimated (false: an InputDisturbance rides them)
- * @tparam Solver The QP solver policy, named without a size: the warm-started active set, or another of
- *                qp_solvers.hpp, `MHE estimator{res, AdmmSolver{}}`, which the estimator sizes
+ * @tparam HoldsInputDelay The input delay states are held, not estimated (false: an InputDisturbance adds d to them)
+ * @tparam Solver The QP solver, named without a size: the warm-started active set (the default), or another
+ *                such as `MHE estimator{res, AdmmSolver{}}`, which the estimator sizes
  * @tparam OP     Whether the design runs about an operating point (false: none)
  * @tparam NDC    Disturbance states with rows on d̂: ND, or 0 on a `constexpr` design's Law<kRes, T>
  *                without a DisturbanceLimits
@@ -1513,11 +1531,16 @@ public:
     static constexpr size_t NXR = NOD * NY;                                                               ///< The late readings' delay states, which the window's states read
     static constexpr size_t NUW = Result::nuw;                                                            ///< Inputs the window reads, [u; d; v]
 
+    /** @brief Constructs an estimator with no design, which is not `valid()` until it is assigned one. */
     constexpr MHE() = default;
     /**
-     * @brief From design::mhe. A failed design does not compile when constant-evaluated; at run
-     *        time valid() is false and step() holds the last estimate, skipping the QP (last_status() refused).
-     *        @p solver is the QP's solver, for another than the default or one with settings.
+     * @brief Constructs the estimator from its design, at an estimate of 0 or at its operating point.
+     *
+     * A failed design does not compile when constant-evaluated, and the error names its status. At run time
+     * `valid()` is false, `step` holds the estimate without solving, and `last_status()` is refused.
+     *
+     * @param result The design, from `design::mhe`.
+     * @param solver The QP's solver, for another than the warm-started active set or one with settings.
      */
     constexpr MHE(const Result& result, const Solver& solver = Solver{})                                                                                                                                                                                // NOLINT(google-explicit-constructor): assign-from-design
         : art(result), qp_(sized(solver)), Ma_(result.M_a), S_(result.arrival_factor), arrival_scale_(detail::reading_noise_scale(result.reading_factor)), valid_(result.success && result.limits.state.valid() && result.limits.disturbance.valid()) { // limits edited on the result are tested as set_limits tests them
@@ -1535,12 +1558,10 @@ public:
     }
 
     /**
-     * @brief Restart at @p x0, on the design's model: reset(), then the arrival-state prior and the
-     *        estimate seeded with it, the input delay states the inputs applied before it. Absolute
-     *        about an operating point.
+     * @brief Restarts the estimator from the state `x0`, and forgets the window.
      *
-     * The window is forgotten, as every estimator's reset(x0) forgets what it held: readings taken
-     * before a restart say nothing about a state set by hand.
+     * The state is that of the design's model, as `state()` reports it: the input delay states are the inputs
+     * applied before the restart.
      */
     constexpr void reset(const ColVec<NXE, T>& x0) {
         reset();
@@ -1585,18 +1606,17 @@ private:
 
 public:
     /**
-     * @brief Restart at @p x0 with the arrival prior's covariance @p P0 as well, on the design's
-     *        model: the weight of a RecursiveArrival, from which it propagates (call before the
-     *        first step, or after an event that moved the state by an amount @p P0 describes)
+     * @brief Restarts the estimator from a state and its covariance, on a design with a RecursiveArrival.
      *
-     * P₀'s block on the window's states is taken as the design takes its noise, P₀ + δ I with
-     * δ = √ε·max diag(P₀), and factored; the input delay states the runtime holds are the inputs
-     * applied, known exactly, and their rows and columns are not read.
+     * Call it before the first step with the uncertainty of the first guess, or after an event that moved the
+     * state by an unknown amount. The covariance then propagates from there. It is taken as P₀ + δ·I, with
+     * δ = √ε times its largest diagonal entry, as the design takes its noise. The rows and columns of an
+     * InputDelay's states are not read, since the inputs applied are known.
      *
-     * @return false, and nothing changed, on a steady-state arrival (no RecursiveArrival: its weight
-     *         is P∞⁻¹), on an estimator that is not valid(), or when that block is not positive
-     *         definite or not finite, or the Hessian of the first sample does not factor with its
-     *         inverse: a restart refuses the P₀ a new estimator does
+     * @param x0 The state of the design's model, as `state()` reports it.
+     * @param P0 Its covariance.
+     * @return True when it was taken. False, with nothing changed, on a design without a RecursiveArrival, on an
+     *         estimator that is not valid(), and for a covariance that is not finite or that does not factor.
      */
     [[nodiscard]] constexpr bool reset(const ColVec<NXE, T>& x0, const Matrix<NXE, NXE, T>& P0) {
         if (!valid_ || !art.recursive_arrival) {
@@ -1622,15 +1642,15 @@ public:
         return true;
     }
 
-    /** @brief true if constructed from a successful design::mhe result */
+    /** @brief Returns true when the estimator was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief Time update with the input applied now, held over the coming period: state() becomes
-     *        the prediction A x̂ + B u, the input delay states shifted, and the next update slides
-     *        the window with @p u. An estimator that is not valid() changes nothing.
+     * @brief Takes the input that the plant holds over the coming period, and predicts the state at its end.
      *
-     * @param u The input [u; d] (with a measured disturbance, d after u; absolute about an operating point)
+     * The next `update` slides the window with this input. An estimator that is not valid() changes nothing.
+     *
+     * @param u The input applied, with a measured disturbance after it.
      */
     constexpr void predict(const ColVec<NUT, T>& u) {
         if (!valid_) {
@@ -1643,15 +1663,14 @@ public:
     }
 
     /**
-     * @brief Measurement update: slide the window with @p y and the input of the last predict,
-     *        and solve for the current state
+     * @brief Slides the window with the reading and the last input, and solves for the current state.
      *
-     * last_status() says what it did: ok when the QP gave the estimate, last_qp_status() then Success,
-     * or MaxIterations (the minimizer on the last active set, held to the hard limits); refused when
-     * it gave none, the prediction then standing, or, nothing else changed, on an estimator that is not
-     * valid().
+     * `last_status()` is `ok` when the QP gave the estimate. `last_qp_status()` is then Success, or
+     * MaxIterations, where the estimate is the minimizer on the last active set, held to the hard limits. It is
+     * `refused` when the QP gave none, and the prediction stands. On an estimator that is not valid() it is
+     * `refused` and nothing else changes.
      *
-     * @param y Measurement taken now (the reading as it arrives, with an OutputDelay; absolute about an operating point)
+     * @param y The reading, as it arrives where the design has an OutputDelay.
      */
     constexpr void update(const ColVec<NY, T>& y) {
         if (!valid_) {
@@ -1701,11 +1720,11 @@ public:
     }
 
     /**
-     * @brief One tick: predict(u), then update(y)
+     * @brief Runs one tick: predicts with the last input, then updates with the reading.
      *
-     * @param y  Measurement taken now
-     * @param u  Input [u; d] applied over the previous interval (drove the plant to now)
-     * @return Constrained estimate of the current state, on the design's model
+     * @param y The reading taken now.
+     * @param u The input applied over the period before it, with a measured disturbance after it.
+     * @return The estimate, as `state()` gives it.
      */
     constexpr const ColVec<NXE, T>& step(const ColVec<NY, T>& y, const ColVec<NUT, T>& u) {
         predict(u);
@@ -1713,15 +1732,16 @@ public:
         return x_hat_;
     }
 
-    /** @brief The estimate on the design's model, [x; v; late readings; d]: the window's last state after update, the prediction after predict; absolute about an operating point. */
+    /**
+     * @brief Returns the estimate of the states of the design's model: the plant's, then the delay states, then
+     *        the disturbance's.
+     *
+     * It is the window's last state after `update`, and the prediction after `predict`.
+     */
     [[nodiscard]] constexpr const ColVec<NXE, T>& state() const { return x_hat_; }
 
     /**
-     * @brief The estimate of the model's states without d, [x; v; late readings]: state()'s first
-     *        NXE − ND entries, the whole of it without a disturbance model, as
-     *        FixedGainObserver::state_estimate(); d̂ is disturbance_estimate()
-     *
-     * Like state(), the window's last state after update and the prediction after predict.
+     * @brief Returns the estimate of the model's states without the disturbance's, `state()`'s first entries.
      */
     [[nodiscard]] constexpr ColVec<NXE - ND, T> state_estimate() const {
         ColVec<NXE - ND, T> x{};
@@ -1731,7 +1751,7 @@ public:
         return x;
     }
 
-    /** @brief The disturbance estimate d̂, the last ND entries of state(), as FixedGainObserver::disturbance_estimate(); no entries without a disturbance model. */
+    /** @brief Returns the estimate of the disturbance, the last ND entries of `state()`, with no entries without a disturbance model. */
     [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const {
         ColVec<ND, T> d{};
         for (size_t i = 0; i < ND; ++i) {
@@ -1740,7 +1760,7 @@ public:
         return d;
     }
 
-    /** @brief Smoothed window state k on the design's model (0 = oldest, NH = current); absolute about an operating point */
+    /** @brief Returns the smoothed state `k` of the window, 0 the oldest and NH the current estimate. A larger index reads the current one. */
     [[nodiscard]] constexpr ColVec<NXE, T> window_state(size_t k) const {
         const size_t   kk = (k <= NH) ? k : NH;
         ColVec<NXD, T> v = v_;
@@ -1753,15 +1773,15 @@ public:
     }
 
     /**
-     * @brief Move the bounds on the listed states (design::MHELimits::state, in the order of the
-     *        design's StateLimits::states) and on d̂ (MHELimits::disturbance, hard; its design's
-     *        DisturbanceLimits)
+     * @brief Changes the limits on the listed states and on the disturbance, from the next step.
      *
-     * The QP keeps its Hessian, constraint rows, scaling and softness; the bound vector takes the
-     * new limits from the next step, about an operating point less x_op. Refused (false, limits
-     * unchanged) when an end is NaN or ±Inf or a lower end is above its upper one, and on a
-     * `constexpr` design's Law<kRes, T> for a bound on d̂ where the design gave no DisturbanceLimits:
-     * it holds no rows for it.
+     * The states' limits are in the order of the design's `StateLimits::states`, and keep the design's
+     * softness. Those on the disturbance are hard.
+     *
+     * @param lim The new limits, a design::MHELimits: read `limits()`, change an end, and pass it back.
+     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
+     *         end above its upper one, and, on a `constexpr` design's `Law<kRes, T>`, for a limit on the
+     *         disturbance where the design gave no DisturbanceLimits.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
@@ -1776,7 +1796,7 @@ public:
         return true;
     }
 
-    /** @brief The operating point the estimator runs about, the plant's. */
+    /** @brief Returns the operating point the estimator runs about: the plant's states, inputs and outputs there. */
     [[nodiscard]] constexpr const design::OperatingPoint<NX, NU, NY, T>& operating_point() const
         requires OP
     {
@@ -1784,24 +1804,19 @@ public:
     }
 
     /**
-     * @brief Move the operating point to @p op, the plant's (any scalar): the readings and inputs
-     *        the estimator takes from then on are about it, and the estimate, the window and the
-     *        limits stay where they are, absolute
+     * @brief Moves the operating point of the estimator's model, with the estimate, the window and the limits
+     *        kept.
      *
-     * @p op is the point the design took, the plant's x, u and y, as design::linearize and
-     * design::trim hold it and operating_point() returns it. The estimator places it on its own
-     * model: u_op in each input delay state, y_op in each late reading's, and nothing on d
-     * (detail::filter_point). .x or .u left out is 0; the estimator reads the point's y, its
-     * readings' offset, so a point without .y does not compile, and neither does a .x or a .u of
-     * another size than the plant's.
+     * The readings and the inputs from then on are about the new point. It is the plant's point, as
+     * `design::linearize` and `design::trim` hold it: the estimator places it on its own model, u in each input
+     * delay state, y in each late reading's and 0 on the disturbance. `.x` or `.u` left out is 0. The estimator
+     * reads `.y`, so a point without it does not compile, and neither does a `.x` or a `.u` of another size than
+     * the plant's. The model stays the one the design linearized, and is then read at the new point.
      *
-     * Each stored deviation moves by the point's change, so the window's readings, inputs and
-     * states keep their absolute values, and the QP's rows become the limits less the new x_op
-     * (hold_limits): limits() reads the same box. The window's model is the deviation model the
-     * design linearized; a point far from the one it was designed at reads that model there.
+     * The function is absent on a design without a point.
      *
-     * Refused (false, nothing changed) for an entry that is not finite. Absent on a design without
-     * a point.
+     * @param op The new point, in any scalar.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
@@ -1854,7 +1869,7 @@ public:
         return true;
     }
 
-    /** @brief The limits in force (the design's, or the last set_limits). */
+    /** @brief Returns the limits in force: the design's, or those of the last `set_limits`. */
     [[nodiscard]] constexpr Limits limits() const {
         Limits out{.state = art.limits.state};
         if constexpr (NDC > 0) {
@@ -1863,7 +1878,7 @@ public:
         return out;
     }
 
-    /** @brief Forget the window, the estimate, the held input and the statuses; a RecursiveArrival starts again from the design's P∞. */
+    /** @brief Forgets the window, the estimate, the last input and the statuses. A RecursiveArrival starts again from the design's steady-state covariance. */
     constexpr void reset() {
         forget_window();
         if (art.recursive_arrival) {
@@ -1872,24 +1887,29 @@ public:
         }
     }
 
-    /** @brief What the last update did, as on every estimator: ok when the window gave an estimate with its reading, refused when it gave none and the prediction stands (last_qp_status() says why). */
+    /** @brief Returns whether the last update gave an estimate (`ok`), or gave none and the prediction stands (`refused`). `last_qp_status()` says why. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
-    /** @brief The status of the last QP solve, or Refused for a reading handed to an estimator that is not valid(). */
+    /** @brief Returns the status of the last QP solve, or Refused for a reading given to an estimator that is not valid(). */
     [[nodiscard]] constexpr design::QPStatus last_qp_status() const { return last_qp_status_; }
-    /** @brief The iterations of the last QP solve. */
+    /** @brief Returns the iterations of the last QP solve. */
     [[nodiscard]] constexpr size_t last_iterations() const { return last_iterations_; }
-    /** @brief Soft-limit slack ε from the last solve, a limit exceeded by up to its softness times ε in the state's units: 0 when no soft limit was relaxed (and always without a StateLimits). */
+    /**
+     * @brief Returns how far the last solve relaxed the soft limits: the slack ε, or 0 when none was relaxed.
+     *
+     * A limit is exceeded by up to its softness times ε, in the state's units.
+     */
     [[nodiscard]] constexpr T last_slack() const { return last_slack_; }
     /**
-     * @brief What the last arrival step did with the sample that left the window: taken, or refused
-     *        (an input or a reading not finite, a reading the covariance update refuses, a weight
-     *        that is not finite or whose Hessian does not factor), the arrival then holding what it
-     *        could (see the class description)
+     * @brief Returns whether the arrival cost took the last sample that left the window (`ok`) or refused a part
+     *        of it (`refused`).
+     *
+     * It refuses an input or a reading that is not finite, a reading that the covariance update refuses, and a
+     * weight that is not finite or whose Hessian does not factor. See Arrival cost for what it then holds.
      */
     [[nodiscard]] constexpr UpdateStatus last_arrival_status() const { return arrival_status_; }
-    /** @brief The arrival covariance P of the window's first state, P = S Sᵀ (S its factor): P∞ for a steady-state arrival, the propagated one with a RecursiveArrival. */
+    /** @brief Returns the covariance of the window's first state in the arrival cost: the steady-state one, or with a RecursiveArrival the propagated one. */
     [[nodiscard]] constexpr Matrix<Result::nxw, Result::nxw, T> arrival_covariance() const { return detail::covariance_of_factor(S_); }
-    /** @brief The QP's solver, sized: the default one's warm start, or the policy's own, with its settings or caches. */
+    /** @brief Returns the QP's solver, writable in place, with its settings and its warm start. */
     [[nodiscard]] constexpr auto& qp_solver() {
         if constexpr (kHoldsFactor) {
             return qp_;

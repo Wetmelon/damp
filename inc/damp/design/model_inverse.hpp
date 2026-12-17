@@ -23,9 +23,10 @@
  *
  * The plant is a StateSpace or a linearization, which carries its operating point (an
  * OperatingPoint option names one for a StateSpace). About a point the maps are the deviation
- * model's and x*, u* and y* are absolute, so they feed a law about the same point as they come:
- * each result holds the point, and the runtime takes it off what it reads, runs the maps on the
- * deviations, and adds it to what it returns.
+ * model's and x*, u* and y* are absolute, as a regulator about the same point takes x_ref and u_ref
+ * (beside y_ref a law takes them as a difference from its target): each result holds the point, and
+ * the runtime takes it off what it reads, runs the maps on the deviations, and adds it to what it
+ * returns.
  *
  * @code
  * inline constexpr double kTs = 0.01;
@@ -112,8 +113,8 @@ using ::damp::detail::InversePlant;
 
 /**
  * @struct StateFeedforwardResult
- * @brief The plant-inversion feedforward of a discrete model: the maps B⁺ and B⁺(A − I) that give
- *        the input u* from a state reference.
+ * @brief Holds the plant-inversion feedforward of a discrete model: the maps B⁺ and B⁺(A − I) that
+ *        give the input u* from a state reference.
  *
  * The input is
  * @f$ u^\star_k = B^+ (x^\star_{k+1} - x^\star_k) - B^+ (A - I)\, x^\star_k @f$. The two maps give
@@ -361,7 +362,7 @@ template<PlantModel P, typename... Opts>
 
 /**
  * @struct OutputInverseResult
- * @brief The stable inverse of a discrete model over a preview of NP output samples.
+ * @brief Holds the stable inverse of a discrete model over a preview of NP output samples.
  *
  * With d the preview steps stacked, @f$ d_l = y^\star_{k+l} - y^\star_k @f$ for l = 1 … NP − 1,
  * and s the state of the stable zero dynamics in the model's coordinates (zero at rest),
@@ -1048,9 +1049,10 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * @brief Designs a stable preview-based inverse of a discrete model, computing the state and input
  *        trajectory that tracks output reference y* over a preview of NP samples.
  *
- * Computes a stable model inverse. From a reference `y*` on the controlled outputs, given now and
- * at `NP − 1` samples ahead (`design::output_inverse<NP>`), it gives the state `x*` and input `u*`
- * of the model's trajectory through it: the reference point that the LQ laws and MPC take as
+ * Computes a stable inverse of a model, which gives the state and the input that make its outputs
+ * follow a reference. From a reference `y*` on the controlled outputs, given now and at `NP − 1`
+ * samples ahead (`design::output_inverse<NP>`), it gives the state `x*` and input `u*` of the
+ * model's trajectory through it: the reference point that the LQ laws and MPC take as
  * `x_ref` and `u_ref`. Zeros inside the unit circle run forward as the runtime's state, and zeros
  * outside it are solved over the preview, so a non-minimum-phase model has an inverse too. Deploy
  * it as an `OutputInverse` (`OutputInverse inverse{res}` or `Law<kRes, T>`).
@@ -1326,16 +1328,41 @@ struct OutputInverseStore : OutputInverseMatrices<Res, T> {
 } // namespace detail
 
 /**
- * @brief The plant-inversion feedforward at run time: u* = B⁺·(x*ₖ₊₁ − x*ₖ) − B⁺(A − I)·x*ₖ, two
- *        matrix–vector products
+ * @brief Runs a plant-inversion feedforward: the input that moves the model from one state
+ *        reference to the next.
  *
- * Runs design::state_feedforward. It holds no state. About an operating point (a design on a
- * linearization, or with an OperatingPoint option) x* and u* are absolute and the maps run on
- * deviations: x*ₖ less x_op, formed first (detail::formed), goes to B⁺(A − I), and u_op is added to
- * the input they give, so no term is rounded at the point's size but the input returned. The
- * point is a member on dense members and ::Tunable, which set_operating_point(op) moves to the
- * plant's point op, and on a `constexpr` design's Law constants of the type, its zeros no code.
- * Without a point it has none.
+ * Runs a design of `design::state_feedforward`. Each tick takes the state reference now and one
+ * sample ahead, and costs two matrix–vector products. It holds no state.
+ * `StateFeedforward ff{res.as<float>()}` deduces the type from the result, and `Law<kRes, float>`
+ * names it for a struct member.
+ *
+ * @code
+ * constexpr double kTs = 0.01;
+ * static constexpr auto kFf = design::state_feedforward(plant, kTs);
+ * static constinit StateFeedforward ff{kFf.as<float>()};
+ * // each tick:
+ * const auto u_ref = ff.control(x_ref, x_ref_next); // x_ref_next is one sample ahead
+ * u = law.control(x_ref, u_ref);
+ * @endcode
+ *
+ * About an operating point (a design on a linearization, or with an `OperatingPoint` option), `x*`
+ * and `u*` are absolute.
+ *
+ * A failed design does not compile when it is constant-evaluated. At run time it leaves `valid()`
+ * false, and `control()` returns 0.
+ *
+ * @par Algorithm
+ * @f[
+ *   u^\star_k = B^+ (x^\star_{k+1} - x^\star_k) - B^+ (A - I)\, x^\star_k .
+ * @f]
+ * About an operating point, the second product takes @f$ x^\star_k - x_{op} @f$, and @f$ u_{op} @f$
+ * is added to the result.
+ *
+ * @tparam NX    States of the model: the plant's, then NU per period of an InputDelay
+ * @tparam NU    Inputs
+ * @tparam T     Scalar type
+ * @tparam Store Where the maps live: in the object, dense (the default), or on a `constexpr`
+ *               design's nonzeros, as `Law<kRes, T>` and its `::Tunable` name it
  */
 template<size_t NX, size_t NU, typename T = float, typename Store = detail::HeldFeedforward<NX, NU, T>>
 struct StateFeedforward {
@@ -1346,17 +1373,21 @@ struct StateFeedforward {
     };
     using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::inverse_offset>; ///< The operating point, where the design took one
 
+    // The differences from the point are formed before a map multiplies them (detail::formed), so no
+    // term is rounded at the point's size but the input returned.
+
     [[no_unique_address]] Store::B_pinv B_pinv{}; ///< B⁺: u* per unit state step
     [[no_unique_address]] Store::drift  drift{};  ///< B⁺(A − I): u* per unit state
     [[no_unique_address]] Point         point{};  ///< The operating point x* and u* are absolute about (a design that took one)
 
+    /** @brief Constructs a feedforward with no design: `valid()` is false and `control()` returns 0, until a design is assigned or `set_gains` installs one. */
     constexpr StateFeedforward() = default;
 
     /**
-     * @brief From design::state_feedforward (any scalar), into the maps' stores: dense, or a
-     *        `constexpr` design's nonzeros (its Law's are the type's, and take nothing). A
-     *        failed design, or a map a store has no place for, does not compile when
-     *        constant-evaluated.
+     * @brief Runs a design of `design::state_feedforward`, in any scalar.
+     *
+     * A failed design does not compile when it is constant-evaluated. At run time it leaves
+     * `valid()` false. A `Law<kRes, T>` reads the maps from its type instead.
      */
     template<typename U, auto OP>
     constexpr StateFeedforward(const design::StateFeedforwardResult<NX, NU, U, OP>& result) { // NOLINT
@@ -1373,20 +1404,26 @@ struct StateFeedforward {
     }
 
     /**
-     * @brief False when default-constructed, until a design is assigned or a set_gains installs one,
-     *        and when built from a design it refuses (failed, an entry that is not finite, or a map
-     *        the store has no place for): its maps are zero, and so is what it returns
+     * @brief Returns whether it has a design it runs.
+     *
+     * False when default-constructed, until a design is assigned or `set_gains` installs one, and
+     * when built from a design it refuses: one that failed, or with an entry that is not finite. It
+     * then returns 0.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief Install a redesign of the same shape: B⁺ and B⁺(A − I) of @p result (any scalar), for a
-     *        plant re-identified at run time, and its operating point
+     * @brief Installs a redesign of the same shape, with its operating point.
      *
-     * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
-     * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
-     * Law<kRes, T> has no set_gains.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * For a plant re-identified at run time. Refused (false, nothing changed) for a failed design,
+     * an entry that is not finite, and on a `Law<kRes, T>::Tunable` for a nonzero where its design
+     * has an exact 0. A `Law<kRes, T>` has no `set_gains`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     *
+     * @param result The redesign, in any scalar.
+     * @return Whether it was installed.
      */
     template<typename U>
         requires(!Store::constant)
@@ -1400,7 +1437,9 @@ struct StateFeedforward {
     }
 
     /**
-     * @brief The operating point the maps run about, the plant's .x and .u (a design that took one; its y is not read)
+     * @brief Returns the operating point the maps run about, the plant's `.x` and `.u`.
+     *
+     * Present on a design that took a point. The point's y is not read, and is left empty.
      */
     [[nodiscard]] constexpr auto operating_point() const
         requires(Store::point)
@@ -1410,14 +1449,18 @@ struct StateFeedforward {
     }
 
     /**
-     * @brief Move the operating point to the plant's point @p op: x_op on the plant's states and
-     *        each input delay state at u_op, as design::state_feedforward places a point; the maps
-     *        stay
+     * @brief Moves the operating point to the plant's point @p op and keeps the maps.
      *
-     * A field left out is 0, and @p op's y is not read. Refused (false, nothing changed) for an
-     * entry that is not finite, and while not valid(). Absent on a `constexpr` design's Law<kRes, T>, whose point is a
-     * constant of the type, and on a feedforward whose design took no point.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * A field left out is 0, and the point's y is not read. Each input delay state goes to the
+     * point's u. Refused (false, nothing changed) for an entry that is not finite, and on a
+     * feedforward that is not `valid()`. Absent on a `Law<kRes, T>`, whose point is a constant of
+     * the type, and on a design that took no point.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     *
+     * @param op The plant's operating point, in any scalar.
+     * @return Whether the point was moved.
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
         requires(Store::point && !Store::constant)
@@ -1434,10 +1477,14 @@ struct StateFeedforward {
     }
 
     /**
-     * @brief The input that moves the model from @p x_ref to @p x_ref_next in one sample (least squares)
+     * @brief Returns the input that moves the model from @p x_ref to @p x_ref_next in one sample.
+     *
+     * Where no input does so exactly, it is the least-squares one.
+     *
      * @param x_ref      State reference now, x*ₖ (absolute about an operating point)
      * @param x_ref_next State reference one sample ahead, x*ₖ₊₁
-     * @return u*, a number on a plant with one input (a law's u_ref takes it), else a ColVec; absolute about an operating point
+     * @return The input u*, for a law's `u_ref`: a number on a plant with one input, else a ColVec;
+     *         absolute about an operating point
      */
     [[nodiscard]] constexpr detail::command_t<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
         ColVec<NU, T> u((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * about_point(x_ref)));
@@ -1491,7 +1538,7 @@ private:
 template<size_t NX, size_t NU, typename T, auto OP>
 StateFeedforward(const design::StateFeedforwardResult<NX, NU, T, OP>&) -> StateFeedforward<NX, NU, T, detail::HeldFeedforward<NX, NU, T, OP>>;
 
-/** @brief A state and the input at it: a point of a reference trajectory returned by OutputInverse::step(). */
+/** @brief Holds one point of a reference trajectory, a state and the input at it, as `OutputInverse::step` returns it. */
 template<size_t NX, size_t NU, typename T>
 struct TargetPoint {
     ColVec<NX, T> x{}; ///< x*
@@ -1499,30 +1546,63 @@ struct TargetPoint {
 };
 
 /**
- * @brief The stable inverse at run time: the reference point (x*, u*) from the output reference
- *        over the preview, seven matrix–vector products and the zero dynamics' state
+ * @brief Runs a stable inverse of a model: the state and the input that make its outputs follow a
+ *        reference over a preview.
  *
- * Runs design::output_inverse. Each tick takes y*ₖ … y*ₖ₊NP₋₁ and returns x*ₖ and u*ₖ, the
- * state and the input now of the model's trajectory through them. A law takes them as its
- * reference point: `law.control({}, p.x, p.u)` for a law with a target (an LQG with a disturbance model), whose y_ref is then
- * zero. The preview advances one sample per tick. The zero dynamics start at rest, and reset()
- * returns them there, so start with the reference at rest over the whole first preview: with a
- * zero outside the unit circle, a step already in it n samples ahead is missed as by a preview of
- * n + 1 samples (OutputInverseResult::output_miss).
+ * Runs a design of `design::output_inverse`. Each tick takes the reference `y*` of the controlled
+ * outputs, now and at `NP − 1` samples ahead, and returns `x*` and `u*`: the state and the input
+ * now of the model's trajectory through it. A law takes them as its `x_ref` and `u_ref`. A tick
+ * costs seven matrix–vector products.
  *
- * With an InputDelay, x* is the model's state, the plant's then its delay states. A law's x_ref is
- * the plant's: it takes the leading entries of p.x and puts u_ref in its own delay states, which
- * is exact at a steady state and not in a transient, where the inputs on their way are not u*.
+ * @code
+ * constexpr double kTs = 0.01;
+ * static constexpr auto kInverse = design::output_inverse<14>(plant, kTs, design::TrackedOutputs{{0, 1}});
+ * static constinit OutputInverse inverse{kInverse.as<float>()};
+ * // each tick:
+ * const auto p = inverse.step(preview); // preview[j] is y* j samples ahead, preview[0] now
+ * u = law.control(p.x, p.u);            // a regulator
+ * u = law.control({}, p.x, p.u);        // a law that takes y_ref: 0, since p adds to its target
+ * @endcode
  *
- * About an operating point (a design on a linearization, or with an OperatingPoint option) y*, x*
- * and u* are absolute and the maps run on deviations: the reference now less the controlled
- * outputs' y_op, formed first (detail::formed), and x_op and u_op added to what the maps give, so
- * no term is rounded at the point's size but x* and u* as returned. The point is a member on
- * dense members and ::Tunable, which set_operating_point(op) moves to the plant's point op, and on
- * a `constexpr` design's Law constants of the type, its zeros no code. Without a point it has
- * none.
+ * @par Preview
+ * Move the preview on by one sample each tick. The zero dynamics of the model are a state of the
+ * runtime. They start at rest, and `reset()` returns them there, so start with a reference that is
+ * constant over the whole first preview. With a zero outside the unit circle, a step that is
+ * already `n` samples ahead in the first preview is missed as by a preview of `n + 1` samples
+ * (`OutputInverseResult::output_miss`).
  *
- * @tparam NX States of the model; NU Inputs and controlled outputs; NP Preview samples
+ * @par Input delay
+ * With an `InputDelay`, `x*` is the model's state: the plant's, then the delay states. A law's
+ * `x_ref` is the plant's, so give it the leading entries of `p.x`. The law puts `u_ref` in its own
+ * delay states. That is exact at a steady state and not in a transient, where the inputs on their
+ * way are not `u*`.
+ *
+ * @par Operating point
+ * About an operating point (a design on a linearization, or with an `OperatingPoint` option), `y*`,
+ * `x*` and `u*` are absolute, as a regulator about that point takes `x_ref` and `u_ref`. Beside
+ * `y_ref`, a law takes them as a difference from its target.
+ *
+ * @par A design that failed
+ * A failed design does not compile when it is constant-evaluated. At run time it leaves `valid()`
+ * false, and `step()` returns 0.
+ *
+ * @par Algorithm
+ * With @f$ d_l = y^\star_{k+l} - y^\star_k @f$ the preview's steps, stacked for
+ * @f$ l = 1 \ldots NP - 1 @f$, and @f$ s @f$ the state of the zero dynamics,
+ * @f[
+ *   x^\star_k = X_h y^\star_k + X_p d + s_k,\qquad
+ *   u^\star_k = U_h y^\star_k + U_p d + U_s s_k,\qquad
+ *   s_{k+1} = S s_k + S_p d .
+ * @f]
+ * About an operating point, the maps take @f$ y^\star_k - y_{op} @f$, and @f$ x_{op} @f$ and
+ * @f$ u_{op} @f$ are added to the results.
+ *
+ * @tparam NX    States of the model: the plant's, then NU per period of an InputDelay
+ * @tparam NU    Inputs, and as many controlled outputs
+ * @tparam NP    Samples in the preview: the reference now and NP − 1 ahead
+ * @tparam T     Scalar type
+ * @tparam Store Where the maps live: in the object, dense (the default), or on a `constexpr`
+ *               design's nonzeros, as `Law<kRes, T>` and its `::Tunable` name it
  */
 template<size_t NX, size_t NU, size_t NP, typename T = float, typename Store = detail::HeldOutputInverse<NX, NU, NP, T>>
 struct OutputInverse {
@@ -1550,13 +1630,14 @@ struct OutputInverse {
     [[no_unique_address]] Point                point{};               ///< The operating point y*, x* and u* are absolute about (a design that took one)
     ColVec<NX, T>                              zero_dynamics_state{}; ///< The stable zero dynamics' state (0 at rest)
 
+    /** @brief Constructs an inverse with no design: `valid()` is false and `step()` returns 0, until a design is assigned or `set_gains` installs one. */
     constexpr OutputInverse() = default;
 
     /**
-     * @brief From design::output_inverse (any scalar), into the maps' stores: dense, or a
-     *        `constexpr` design's nonzeros (its Law's are the type's, and take nothing). A
-     *        failed design, or a map a store has no place for, does not compile when
-     *        constant-evaluated.
+     * @brief Runs a design of `design::output_inverse`, in any scalar.
+     *
+     * A failed design does not compile when it is constant-evaluated. At run time it leaves
+     * `valid()` false. A `Law<kRes, T>` reads the maps from its type instead.
      */
     template<typename U, auto OP>
     constexpr OutputInverse(const design::OutputInverseResult<NX, NU, NP, U, OP>& result) { // NOLINT
@@ -1573,20 +1654,27 @@ struct OutputInverse {
     }
 
     /**
-     * @brief False when default-constructed, until a design is assigned or a set_gains installs one,
-     *        and when built from a design it refuses (failed, an entry that is not finite, or a map
-     *        the store has no place for): its maps are zero, and so is what it returns
+     * @brief Returns whether it has a design it runs.
+     *
+     * False when default-constructed, until a design is assigned or `set_gains` installs one, and
+     * when built from a design it refuses: one that failed, or with an entry that is not finite. It
+     * then returns 0.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief Install a redesign of the same shape: every map of @p result (any scalar), for a plant
-     *        re-identified at run time, and its operating point. The zero dynamics' state stays.
+     * @brief Installs a redesign of the same shape, with its operating point, and keeps the state
+     *        of the zero dynamics.
      *
-     * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
-     * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
-     * Law<kRes, T> has no set_gains.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * For a plant re-identified at run time. Refused (false, nothing changed) for a failed design,
+     * an entry that is not finite, and on a `Law<kRes, T>::Tunable` for a nonzero where its design
+     * has an exact 0. A `Law<kRes, T>` has no `set_gains`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     *
+     * @param result The redesign, in any scalar.
+     * @return Whether it was installed.
      */
     template<typename U>
         requires(!Store::constant)
@@ -1600,7 +1688,9 @@ struct OutputInverse {
     }
 
     /**
-     * @brief The operating point the maps run about, the plant's .x and .u (a design that took one; the controlled outputs' y_op are point.y)
+     * @brief Returns the operating point the maps run about, the plant's `.x` and `.u`.
+     *
+     * Present on a design that took a point. The y of the controlled outputs there is `point.y`.
      */
     [[nodiscard]] constexpr auto operating_point() const
         requires(Store::point)
@@ -1610,15 +1700,19 @@ struct OutputInverse {
     }
 
     /**
-     * @brief Move the operating point to the plant's point @p op: x_op on the plant's states and
-     *        each input delay state at u_op, u_op, and y_op on the controlled outputs, as
-     *        design::output_inverse places a point; the maps and the zero dynamics' state stay
+     * @brief Moves the operating point to the plant's point @p op and keeps the maps and the state
+     *        of the zero dynamics.
      *
-     * .x and .u left out are 0; the inverse reads the point's y, so a point without .y does not
-     * compile. Refused (false, nothing changed) for an entry that is not finite, and while not
-     * valid(). Absent on a `constexpr` design's Law<kRes, T>, whose point is a constant of the type, and on an inverse
-     * whose design took no point.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * `.x` and `.u` left out are 0. The inverse reads the point's y, so a point without `.y` does
+     * not compile. Each input delay state goes to the point's u. Refused (false, nothing changed)
+     * for an entry that is not finite, and on an inverse that is not `valid()`. Absent on a
+     * `Law<kRes, T>`, whose point is a constant of the type, and on a design that took no point.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     *
+     * @param op The plant's operating point, in any scalar.
+     * @return Whether the point was moved.
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
         requires(Store::point && !Store::constant)
@@ -1639,9 +1733,12 @@ struct OutputInverse {
     }
 
     /**
-     * @brief One tick: the reference point now from the preview, then the zero dynamics advance
-     * @param y_ref The controlled outputs' reference, y_ref[j] = y*ₖ₊ⱼ (y_ref[0] now; absolute about an operating point)
-     * @return x*ₖ and u*ₖ, absolute about an operating point
+     * @brief Returns the state and the input of the trajectory now, then moves the zero dynamics on
+     *        by one sample.
+     *
+     * @param y_ref Reference of the controlled outputs, y_ref[j] at j samples ahead and y_ref[0]
+     *              now (absolute about an operating point)
+     * @return x* and u* now, absolute about an operating point
      */
     [[nodiscard]] constexpr TargetPoint<NX, NU, T> step(const Preview& y_ref) {
         ColVec<ND, T> steps{};
@@ -1665,7 +1762,7 @@ struct OutputInverse {
         return p;
     }
 
-    /** @brief Return the zero dynamics to rest. */
+    /** @brief Returns the zero dynamics to rest. */
     constexpr void reset() { zero_dynamics_state = ColVec<NX, T>{}; }
 
 private:

@@ -7,7 +7,7 @@
 
 /**
  * @file invariant_set.hpp
- * @brief Maximal positively invariant polytopes of x⁺ = A x under G₀ x ≤ h₀
+ * @brief The largest positively invariant polytope of x⁺ = A x inside G₀ x ≤ h₀
  *
  * Gilbert & Tan iteration: start from the finite rows of G₀ x ≤ h₀ and add
  * G₀ Aᵏ rows until a full step is redundant. Storage is a fixed-capacity
@@ -31,22 +31,24 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Maximal positively invariant polytope G e ≤ h of x⁺ = A x
+ * @brief Holds the polytope G x ≤ h that `design::maximal_invariant_set` computed, and its status.
  *
- * `n_rows` of `G` / `h` are the live facets; unused capacity is the unbounded
- * sentinel so a fixed-size QP can skip it.
+ * The first `n_rows` rows of `G` and `h` are the set's facets. The unused entries of `h` hold the
+ * unbounded sentinel (`design::unbounded_bound`), so a fixed-size QP can take all `NT_max` rows and
+ * skip them.
  */
 template<size_t NT_max, size_t NX, size_t NG, typename T = double, size_t K_max = 32>
 struct [[nodiscard]] InvariantSetResult {
-    Matrix<NT_max, NX, T> G{};                                 ///< Facet normals; first n_rows used
-    ColVec<NT_max, T>     h{};                                 ///< Facet offsets
-    size_t                n_rows{0};                           ///< Live row count
+    Matrix<NT_max, NX, T> G{};                                 ///< Facet normals, one per row, the first n_rows in use
+    ColVec<NT_max, T>     h{};                                 ///< Facet offsets, unbounded past the first n_rows
+    size_t                n_rows{0};                           ///< Number of facets; 0 when no row of G₀ is a limit
     bool                  success{false};                      ///< status == DesignStatus::ok
     DesignStatus          status{DesignStatus::not_converged}; ///< ok, or why the set failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
+    /** @brief The same set in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
         static_assert(detail::member_count<InvariantSetResult> == 5, "InvariantSetResult: a member added here needs a line in as<U>()");
@@ -228,25 +230,56 @@ template<size_t NT_max, size_t NX, typename T>
 } // namespace detail
 
 /**
- * @brief Maximal positively invariant set of x⁺ = A x under G₀ x ≤ h₀
+ * @brief Computes the largest set of states from which x⁺ = A x stays inside G₀ x ≤ h₀.
  *
- * Skips unbounded G₀ rows (hᵢ ≥ unbounded_bound()/4). A zero row with a
- * negative offset is empty. Iteration cap is @p K_max (default 32); storage
- * cap is @p NT_max. The returned polytope is certified non-empty by a
- * Chebyshev-center LP (r > 0).
+ * Computes the largest set of states from which a closed loop keeps its limits at every later step.
+ * The loop is @f$ x^+ = A x @f$ and its limits are the rows @f$ G_0 x \le h_0 @f$, for example a
+ * state's own limits and the command's, @f$ -K x @f$ between its bounds. The set is a polytope
+ * @f$ G x \le h @f$: a state inside it is inside the limits, and so is every state that follows it.
+ *
+ * A predictive controller can use it as its terminal set. `design::mpc` computes one itself when it is
+ * given an `InvariantSet`. Call this function for a set of your own.
+ *
+ * A row with @f$ h_{0,i} \ge @f$ `design::unbounded_bound()`/4 is no limit, and is left out. A row of
+ * zeros is left out too, unless its offset is negative: then no state meets it.
+ *
+ * @code
+ * // |x₀| ≤ 1 and |x₁| ≤ 1 on a stable loop
+ * const Matrix A{{0.8, 0.5}, {0.0, 0.8}};
+ * const Matrix G0{{1.0, 0.0}, {-1.0, 0.0}, {0.0, 1.0}, {0.0, -1.0}};
+ * const ColVec h0{1.0, 1.0, 1.0, 1.0};
+ * const auto set = design::maximal_invariant_set<64>(A, G0, h0); // adds ±(0.8·x₀ + 0.5·x₁) ≤ 1, …
+ * @endcode
  *
  * @note Compare with MATLAB®'s mpc TerminalSet / setTerminalSet.
+ *
+ * @tparam NT_max Room for the set's facets. A set that needs more ends `not_converged`.
+ * @tparam K_max  Largest number of steps of the iteration
+ *
+ * @param A   Closed-loop state matrix of x⁺ = A x (NX × NX). Its eigenvalues should be inside the unit
+ *            circle, which is not checked. A state that holds still, such as a constant target, may
+ *            have an eigenvalue of 1.
+ * @param G0  Normals of the limits G₀ (NG × NX), one per row.
+ * @param h0  Offsets of the limits h₀ (NG), ≥ `unbounded_bound()`/4 for a row without one.
+ * @return The set (@ref InvariantSetResult) as its facets `G` and `h` and their number `n_rows`. Use
+ *         them only when `success` is true: the rows of a failed design are not an invariant set.
+ *
+ * @par Errors
+ * - `bad_weights`: an entry of `A`, `G0` or `h0` is NaN or ±Inf.
+ * - `not_converged`: the limits leave no set with an interior, the set needs more than `NT_max`
+ *   facets, or the iteration did not close in `K_max` steps.
+ *
+ * @par Algorithm
+ * The iteration of Gilbert and Tan. It starts from the rows of @f$ G_0 x \le h_0 @f$. Step k adds the
+ * rows of @f$ G_0 A^k x \le h_0 @f$ that the set so far does not already imply, and the first step
+ * that adds none ends it: the set is then invariant, and the largest one. Whether a row is implied is
+ * a small QP (`design::solve_qp`) that maximizes the row over the set, posed in units where the set
+ * has size 1, so the answer does not depend on the scale of @f$ h_0 @f$. The set is returned only when
+ * its Chebyshev radius, the radius of the largest ball inside it, is positive.
+ *
+ * @see design::mpc(), design::InvariantSet
  * @see "Linear Systems with State and Control Constraints: The Theory and
  *      Application of Maximal Output Admissible Sets" (Gilbert & Tan, 1991)
- *
- * @tparam NT_max Facet capacity
- * @tparam K_max  Maximum propagation steps (default 32)
- * @param A   Discrete dynamics (should be Schur; not checked here)
- * @param G0  Initial facet normals G₀
- * @param h0  Initial facet offsets h₀ (≥ unbounded_bound()/4 for a row without one)
- * @return G, h, n_rows; success only when the iteration closed and the set is non-empty;
- *         bad_weights, the set empty, for a NaN or ±Inf in A, G₀ or h₀ (tested by its bits:
- *         under -ffinite-math-only the sentinel test may read a NaN hᵢ as unbounded)
  */
 template<size_t NT_max, size_t K_max = 32, size_t NX, size_t NG, typename T>
 [[nodiscard]] constexpr InvariantSetResult<NT_max, NX, NG, T, K_max>
@@ -254,6 +287,7 @@ maximal_invariant_set(const Matrix<NX, NX, T>& A, const Matrix<NG, NX, T>& G0, c
     using Result = InvariantSetResult<NT_max, NX, NG, T, K_max>;
     Result out{};
     detail::set_unbounded_offsets(out.h);
+    // By its bits: under -ffinite-math-only the sentinel test below may read a NaN hᵢ as unbounded.
     if (!detail::all_finite(A) || !detail::all_finite(G0) || !detail::all_finite(h0)) {
         return detail::set_status(out, DesignStatus::bad_weights);
     }

@@ -32,52 +32,43 @@ namespace damp {
 
 /**
  * @ingroup discrete_controllers
- * @brief Linear-quadratic regulator on the measured state, u = u* − K·(x − x*): the StateFeedback of a design with no integrators or filter
+ * @brief Runs an LQR on the measured state: the `StateFeedback` of a design with no integrators and
+ *        no estimator.
  *
- * Runs design::state_feedback, with LQRCost, Poles or a Gain, or a gain K of its own: `LQR law{res.as<float>()}`, or
- * `Law<kRes, float>` for a struct member. step(x) is predict, update(x), control; predict is empty
- * without an InputDelay, and step hands x straight to the law without keeping it for a later control(). The regulator is x* = 0 and u* = 0. A design with
- * TrackedOutputs holds those outputs at y_ref through its steady-state target: control(y_ref), step(y_ref, x).
- * Feedforward from a planned trajectory (x_ref, u_ref) adds to it: control([y_ref,] x_ref, u_ref),
- * step([y_ref,] x_ref, u_ref, x). The command is clamped into design::state_feedback's ActuatorLimits, and
- * its move into an ActuatorRateLimits (unbounded by default, and for a gain K of its own), and a
- * DemandLimit bounds what the outer terms ask of a state: limits() reads them and set_limits()
- * moves them at run time, as on an MPC. A failed or continuous design does not compile when
- * constant-evaluated.
+ * `LQR law{res.as<float>()}` refuses any other kind of design, with a message. `LQR law{K}` runs a
+ * gain of your own. `StateFeedback` lists the members, the order of the tick and the limits.
  *
  * @code
  * static constinit LQR law{kRes.as<float>()};
- * law.update(x);
- * u = law.control(); // the regulator
+ * // each tick:
+ * u = law.step(x); // the regulator
  * @endcode
  *
+ * The regulator drives the state to 0, or to the operating point of a design about one:
+ * `control()`, `step(x)`. With `TrackedOutputs` the law holds those outputs at `y_ref`:
+ * `control(y_ref)`, `step(y_ref, x)`. A planned trajectory goes after `y_ref` in each form:
+ * `step([y_ref,] x_ref, u_ref, x)`.
+ *
+ * With a `MeasuredDisturbance`, each form takes d before the measurement, and the law holds the
+ * target under it, `u = u_t(y_ref, d) − K·(x − x_t(y_ref, d))`. A regulator then holds every output
+ * at 0 under d.
+ *
+ * With an `InputDelay`, `update(x)` still takes the plant's state, and the law holds the commands
+ * on their way itself. `predict()` shifts the applied input into them, so it has to run every tick.
+ * Without one it does nothing.
+ *
+ * `track(u, …)` has nothing to preload on a regulator, so the first `step` after it returns the
+ * law's own command, within the move limit about u. With a `design::Handover` that command is u,
+ * and the difference from the law's own decays by `exp(−Ts/fade_time)` each tick.
+ *
  * @note Compare with MATLAB®'s lqr / lqrd.
- *
- * A design with an InputDelay (NID > 0) runs on [x; v(k−1); …; v(k−NID)]: update takes the plant
- * state, and predict shifts the applied input into the delay states, so it is no longer empty.
- *
- * A design with a MeasuredDisturbance (NM > 0) takes d each tick and holds the target under it,
- * u = u_t(y_ref, d) − K·(x − x_t(y_ref, d)): control(y_ref, d), step(y_ref, d, x), and with feedforward
- * control(y_ref, x_ref, u_ref, d), step(y_ref, x_ref, u_ref, d, x). The regulator (NZ = 0) holds every
- * output at 0 under d: control(d), step(d, x), control(x_ref, u_ref, d), step(x_ref, u_ref, d, x).
- *
- * While another source drives the plant (an operator, another law), track(u, …) takes the place of
- * each step(…), its arguments step's with the input applied first: track(u, x), track(u, y_ref, x),
- * track(u, x_ref, u_ref, x), track(u, d, x), …. It holds the state, the delay states take u, and an
- * ActuatorRateLimits' first move is from u. The regulator has nothing to preload, so its first step
- * after a track is its own command, unless the design took a design::Handover: then that command is
- * u, and the mismatch with the law's own decays by exp(−Ts/fade_time) each tick, within its input
- * limits.
- *
- * The alias's pattern is its constraint: no integrators and no filter, so `LQR law{res}` refuses
- * any other kind of design. StateFeedback lists the members and the tick.
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs
  * @tparam T     Scalar
  * @tparam NY    Measured outputs
  * @tparam NZ    Tracked outputs: the size of y_ref (0: none, the regulator)
- * @tparam Store Where the matrices live (detail::HeldGains: members)
+ * @tparam Store Where the matrices live (in the object by default)
  * @tparam NID   Input delay states per input the law holds (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)

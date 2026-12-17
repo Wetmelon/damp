@@ -7,7 +7,8 @@
 
 /**
  * @file moving_average.hpp
- * @brief Moving-average (boxcar / comb-notch) runtime
+ * @brief Averages a signal over a sliding window: MovingAverage, and comb_notch_window for the window that
+ *        removes a ripple and its harmonics
  */
 
 
@@ -17,19 +18,20 @@
 
 namespace damp {
 /**
- * @brief Window length for a moving-average *comb* that notches @p f_notch and
- *        all its harmonics: N = round(1 / (f_notch·Ts)).
+ * @brief Returns the MovingAverage window that removes a ripple and all its harmonics.
  *
- * An N-tap moving average has spectral nulls at every harmonic of 1/(N·Ts) and unity
- * gain at DC — so choosing N = 1/(f_notch·Ts) nulls f_notch, 2·f_notch, 3·f_notch, …
- * while preserving the DC level. Example: a HV DC bus with 2f/4f/6f… rectifier
- * ripple is cleaned with `comb_notch_window(2*f_line, Ts)` (the ripple
- * fundamental), which nulls every even line harmonic and keeps the bus average.
+ * An average over N samples has a gain of 1 at DC and 0 at every multiple of 1/(N·Ts). The window
+ * N = 1/(f·Ts), rounded to the nearest whole number, puts the first null on the ripple's frequency f. The
+ * null is exact where 1/(f·Ts) is a whole number.
+ *
+ * The DC bus of a rectifier is an example. Its ripple is at twice the line frequency and the multiples of
+ * that, so `comb_notch_window(2 * f_line, Ts)` removes the ripple and keeps the average.
  *
  * @tparam T Scalar type
- * @param f_notch_hz Lowest frequency to null [Hz] (its harmonics are nulled too)
- * @param Ts         Sample time [s]
- * @return N (≥ 1); 0 if the arguments are invalid (f_notch_hz ≤ 0, Ts ≤ 0, or f_notch_hz·Ts ≥ 1).
+ * @param f_notch_hz The lowest frequency to remove [Hz]
+ * @param Ts         The sample time [s]
+ * @return The window N, 1 or more; 0 where f_notch_hz or Ts is not finite and positive, f_notch_hz·Ts is
+ *         not below 1, or N would be 2³¹ or more
  */
 template<typename T>
 [[nodiscard]] constexpr size_t comb_notch_window(T f_notch_hz, T Ts) {
@@ -46,46 +48,50 @@ template<typename T>
 
 /**
  * @ingroup filters
- * @brief Moving-average (boxcar) filter — also a DC-preserving harmonic-notch comb.
+ * @brief Averages the last N samples, which smooths a signal and removes a ripple with its harmonics.
  *
- * Returns the mean of the most recent N samples, `y[k] = (1/N)·Σ_{i<N} x[k-i]`,
- * updated in O(1) with a running sum over a fixed-size circular buffer. Two ways
- * to think about it:
- *  - Smoother: an FIR low-pass with a flat (boxcar) impulse response.
- *  - Comb notch: spectral nulls at every harmonic of fs/N, unity gain at DC
- *    — the cheapest way to strip a periodic ripple (and *all* its harmonics)
- *    from a signal while keeping its average (see @ref comb_notch_window).
+ * Call `step(x)` once per sample period. The gain is 1 at DC and 0 at every multiple of 1/(N·Ts), so a
+ * window as long as a ripple's period removes the ripple and all its harmonics, and keeps the average.
+ * `comb_notch_window` returns that window. The filter delays the signal by (N − 1)/2 samples.
  *
- * `MaxN` bounds the buffer at compile time (allocation-free). Default active
- * window is @p MaxN; override at construction or via @ref set_window
- * (clamped to [1, MaxN]). The first N samples are a warm-up (the window fills
- * against an initial zero buffer). The window's 1/N is formed when the window is set, so a tick
- * multiplies the sum by it: no division in the tick.
+ * @code
+ * constexpr double kTs = 1.0 / 12000.0;
+ * MovingAverage<128> average{comb_notch_window(120.0, kTs)}; // 100 samples: nulls 120 Hz, 240 Hz, ...
+ * float v_dc = average.step(v_bus);                          // once per sample
+ * @endcode
  *
- * It is a primitive with no design: its one setting is the window.
+ * The window is MaxN samples, unless the constructor or set_window makes it shorter. A longer one is
+ * clamped to MaxN, which moves the nulls, so make MaxN large enough for it. The window starts full of
+ * zeros, so the output rises to the signal over the first N samples.
  *
- * @tparam MaxN Buffer capacity (largest supported window)
- * @tparam T    Scalar type (float or double)
+ * A tick adds the newest sample to a running sum and subtracts the oldest. Once every N ticks it adds up
+ * the whole window instead, so that rounding errors do not accumulate.
+ *
+ * @note The tick does not test its input. After a sample that is not finite, the output is NaN for up to
+ *       2N − 1 ticks, or until reset(). Check the readings before the filter, with damp::isfinite.
+ *
+ * @tparam MaxN The longest window it can have.
+ * @tparam T    Scalar type, float or double.
  */
 template<size_t MaxN, typename T = float>
 class MovingAverage {
 public:
     static_assert(MaxN >= 1, "MovingAverage needs MaxN >= 1");
 
-    /** @brief Active window = MaxN. */
+    /** @brief Constructs a filter with a window of MaxN samples. */
     constexpr MovingAverage() = default;
 
-    /** @brief Construct with an active window of @p window samples (clamped to [1, MaxN]). */
+    /** @brief Constructs a filter with a window of the given number of samples, clamped to 1 to MaxN. */
     constexpr explicit MovingAverage(size_t window) { set_window(window); }
 
-    /** @brief Set the active window length (clamped to [1, MaxN]) and clear state. */
+    /** @brief Sets the length of the window, clamped to 1 to MaxN samples, and clears the samples held. */
     constexpr void set_window(size_t window) {
         n_ = damp::clamp(window, size_t{1}, MaxN);
         inv_n_ = T{1} / static_cast<T>(n_);
         reset();
     }
 
-    /** @brief Push one sample, return the current N-sample average. */
+    /** @brief Adds one sample to the window and returns the average. */
     constexpr T step(T x) {
         const T old = buffer_[idx_];
         buffer_[idx_] = x;
@@ -105,12 +111,14 @@ public:
         return sum_ * inv_n_;
     }
 
+    /** @brief Clears the samples held and keeps the length of the window. */
     constexpr void reset() {
         buffer_ = {};
         sum_ = T{0};
         idx_ = 0;
     }
 
+    /** @brief Returns the length of the window, in samples. */
     [[nodiscard]] constexpr size_t window() const { return n_; }
 
 private:

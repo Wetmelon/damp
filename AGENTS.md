@@ -23,7 +23,7 @@ tree.
 | Public API table | [REFERENCE.md](REFERENCE.md) (regen: `make refs` or `python3 tools/gen_reference.py`) |
 | API shape: design calls, delays, ticks, limits, errors, the `Law` spellings | [docs/architecture.md](docs/architecture.md) |
 | Option matrices, one line per design | [docs/design_calls.md](docs/design_calls.md) |
-| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/guide.md, examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design and option from the headers |
+| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/guide.md, examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design function, option, spec and runtime from the headers |
 | Developer front door | [README.md](README.md) (a short blurb for users, then how Damp is built and checked), [docs/architecture.md](docs/architecture.md), [docs/design_calls.md](docs/design_calls.md) |
 
 ## Build and test
@@ -223,11 +223,11 @@ A runtime about a point works in deviations inside, and the user sees none of th
 
 ### Reference pages
 
-`make site` (`tools/gen_site.py`) writes a page per design, per option and per spec from the headers, through MrDocs. It reads these, so every design, option and spec follows them:
+`make site` (`tools/gen_site.py`) writes a page per public `design::` function, per option, per spec and per runtime from the headers, through MrDocs, and a page per group of small blocks (the toolbox, the encoders' decoding). It stops on one its `CATEGORIES` or `BLOCKS` does not place. The sidebar's top level holds only what a topic is for, its main designs: a helper, a conversion or a variant (`suggest_mpc_horizon`, `to_coeffs`) goes in `MORE`, which folds it under More functions. The full lists are the Reference and Reference index pages, `REFERENCE.md` and `REFERENCE_INDEX.md` written by the same script (`tools/gen_reference.py`) from the headers as they are. It reads these, so every one of them follows them:
 
 - **A design's overloads:**
   - `@brief`: one sentence on what that form designs, shown beside the form's call under Description and as the call builder's tooltip on the form.
-  - The body: what that form does. The first overload in the header opens with one paragraph on the design as a whole, the page's lede.
+  - The body: what that form does. The first overload in the header opens with one paragraph on the design as a whole, the page's lede. The lede's first sentence is the design's line in the index and the sidebar's tooltip, so it starts with its verb and says what the design gives (`Designs a notch, which removes a narrow band around one frequency.`), never a formula, a refusal or a detail of the method.
   - `@param` for each positional argument (the plant, `Ts`, the spec) and one for `opts`: Input arguments, a row each with the argument's type. The type of a spec slot shows as the spec types it takes, each linked to its page. The `opts` text's "in any order, at most one of each kind" is the rule the Options section states, and the row links there.
   - The two forms `fn(sys, …)` and `fn(plant, Ts, …)` show as one, `fn(sys, [Ts,] …)`. Each overload's `@param` says what that overload takes, so an editor's hover is exact: the form without `Ts` a discrete plant (or a continuous one where it designs the gain alone), the form with `Ts` a continuous one. Where the two texts differ, the row shows both, labelled Without `Ts` and With `Ts`. The form with `Ts` says only what `Ts` changes, under "With Ts"; a delay, which only it takes, needs no note saying so: the page says it under the delay.
   - `@tparam` for each template argument the caller spells, shown under Input arguments.
@@ -236,14 +236,21 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - `@par Errors`, then a list with one item per status, each starting with it in code (`` `bad_weights`: … ``).
   - `@par Algorithm`, and `@see` for the papers (References). An `@see` that opens with a name of Damp's goes under See also instead, its names linked to their pages.
   - What a spec type means (its fields, their units, its time domain) goes on the spec type; the design says only what differs on it.
+- **A design function without options** (`design::notch`, `design::minreal`, `design::chirp`) follows the same conventions, without the Options. A `design::` function that is no use to a caller goes in `design::detail` instead of getting a page.
+- **A runtime:** a public type with member functions in `controllers/`, `estimation/`, `filters/` or `design/`. The page links the designs whose result its constructors take, and each of those design pages links back.
+  - `@brief`: one sentence in the voice below, with what it runs (`Runs a second-order IIR section, such as a notch or a band-pass.`). The body says how to use it: the tick, its order where it matters, and an `@code` with the design and the tick.
+  - Every public constructor and member function has a one-sentence `@brief`, and a `@param` or a `@return` where the name does not say it all. A `@return` gives what comes back, not its type.
+  - A table headed `| Member | What it is |` (or with a third column) in the body leads the page's Object functions. A type takes one when its functions come from a `detail` base, which MrDocs does not see, or when its members read better in pairs (`limits(), set_limits(lim)`). `make site` warns of a public function with neither a `@brief` nor a row.
+  - `@tparam` for each template argument.
+- **A block:** a type or a function of `toolbox/`, `encoder/` or `trajectory/`. Its page shows a header's types and functions (`BLOCKS`), and opens with the header's own `@brief`, under its `@file`.
 - **An option type:** a one-sentence `@brief`, its summary line on every design page and its tooltip in the call builder; a body with what it means on every design that takes it, written once; and a `///<` on each field for the user: its meaning, units and default. A note for maintainers is a `//` comment. Its page shows the body, the type as a call spells it with its fields, and every design that takes it, each with its note.
 - **A spec type** (a cost, poles, a gain, a rule, a design's `*Spec` or `*Gains`, the models a PID rule tunes on): as an option type, and its page lists the designs that take it, by the argument it fills. `make site` finds them in the `<design>_spec` lists, `SLOT_TYPES` and the designs' parameter types, and stops on one `CATEGORIES` does not place.
-- **A brief's voice** (a design's, an option's or a spec's): a whole sentence that starts with its verb and says what the thing does, in words an engineer uses (`Designs a lead section that adds phase at a crossover, deployed at Ts.`, `Bounds the command u, per input.`, `Models an unmeasured offset on each reading, …`). It never restates the name it documents, which the page's heading or the button already shows, and never opens with a noun and a colon (`A measured disturbance: a known input …`).
-- MrDocs does not parse Markdown headings or tables in a comment: they come out as plain text. Use `@par` and lists.
+- **A brief's voice** (a design's, an option's, a spec's, a runtime's or a block's): a whole sentence that starts with its verb and says what the thing does, in words an engineer uses (`Designs a lead section that adds phase at a crossover, deployed at Ts.`, `Bounds the command u, per input.`, `Models an unmeasured offset on each reading, …`). It never restates the name it documents, which the page's heading or the button already shows, and never opens with a noun and a colon (`A measured disturbance: a known input …`).
+- MrDocs does not parse Markdown headings in a comment: they come out as plain text. Use `@par`. `make site` carries a Markdown table past it: each row on one line, a `|` in a cell written `\|`.
 - MrDocs reads a comment as Markdown, so:
   - an underscore after a non-ASCII letter starts emphasis (`ω_bw … ω_bw`): use `@f$\omega_{bw}@f$` or a plain name;
   - code goes in backticks, each span on one line, with spaces around a `*` in it (`2*Ki` becomes emphasis); a `*` before a non-ASCII subscript (`u*ₖ`) opens emphasis too: write `x^\star` in a body, words in a one-liner;
-  - a colon right after `@c X`, `@p X` or `@ref X` is dropped, and a comma lands inside the code span: use backticks before either;
+  - a colon right after `@ref X` is dropped: use backticks there (`make site` reads `@c X` and `@p X` as backticks, which keep it);
   - an `@ref` on a list item's last line takes the next item into it: use backticks there;
   - a pair of `^` makes a superscript of what is between them (`e^{−a} … z^N`): write such a formula in `@f$`;
   - in the first paragraph under a `@par` heading or in a list item, the space before an inline `@f$` is dropped: `make site` puts it back, so write it as usual;

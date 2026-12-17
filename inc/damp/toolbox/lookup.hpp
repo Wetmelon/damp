@@ -7,21 +7,20 @@
 
 /**
  * @file damp/toolbox/lookup.hpp
- * @brief Breakpoint lookup tables with interpolation and online adaptation.
+ * @brief Interpolates fixed-size breakpoint tables in one, two and three dimensions, and adapts the cell values of a table online.
  *
- * Fixed-size, `constexpr`, allocation-free interpolation tables for the
- * non-affine "raw → engineering" mappings that a AffineCal can't capture:
- * sensor linearization, gain-scheduling maps, fan / efficiency / torque-speed
- * curves, motor (id,iq) maps, hydraulic 3-parameter efficiency maps. 1-D
- * (linear / cubic / nearest), 2-D (bilinear), and 3-D (trilinear) over
- * monotonic breakpoints; optional adaptive cell updates for online maps.
+ * The tables are `constexpr` and allocation-free. They map a raw reading to an
+ * engineering value where an AffineCal cannot: sensor linearization, gain-scheduling
+ * maps, fan, efficiency and torque-speed curves, motor (id, iq) maps and
+ * three-parameter efficiency maps. The 1-D table interpolates linearly or with a
+ * cubic, or takes the nearest value, the 2-D table is bilinear, and the 3-D table is
+ * trilinear, all over increasing breakpoints. A 2-D spline surface gives a smooth
+ * alternative, and the adaptive tables update their cells from measurements.
  *
- * Breakpoints and grids are stored as the library's own ColVec / Matrix
- * types (3-D values as a flat damp::array) rather than raw heap arrays, so a
- * table composes with the linear-algebra core.
+ * Breakpoints and grids are ColVec and Matrix (3-D values are a flat damp::array),
+ * so a table composes with the linear-algebra core.
  *
- * @see toolbox/scaling.hpp for the affine / polynomial conversions.
- * @see roadmap #30 (cubic, 2-D extrapolate, adaptive tables, Lut3D)
+ * @see toolbox/scaling.hpp for the affine and polynomial conversions.
  */
 
 
@@ -31,26 +30,26 @@
 
 namespace damp {
 
-/** @brief Out-of-range behaviour for a @ref Lut1D / @ref Lut2D / @ref Lut3D query beyond its breakpoints. */
+/** @brief Selects what a @ref Lut1D, @ref Lut2D or @ref Lut3D query beyond its breakpoints returns. */
 enum class Extrapolation {
     Clamp, ///< Hold the nearest endpoint value.
     Linear ///< Continue the slope of the nearest end segment.
 };
 
-/** @brief In-range interpolant for @ref Lut1D (2-D stays bilinear; use @ref SplineSurface for C¹ grids). */
+/** @brief Selects how @ref Lut1D interpolates between breakpoints (a 2-D table stays bilinear; @ref SplineSurface gives a C¹ grid). */
 enum class Interpolation {
     Linear, ///< Piecewise-linear between breakpoints.
     Cubic,  ///< Non-uniform Catmull-Rom through the nodes (C¹, local; uses @ref catmull_1d).
 };
 
-/** @brief How @ref AdaptiveLut1D / @ref AdaptiveLut2D treat samples outside the breakpoint span. */
+/** @brief Selects what @ref AdaptiveLut1D and @ref AdaptiveLut2D do with a sample outside the breakpoint span. */
 enum class AdaptOutOfRange {
     Ignore,      ///< Drop the sample (no cell update).
     NearestCell, ///< Update the nearest endpoint cell.
 };
 
 /**
- * @brief Index of the interpolation segment containing @p x.
+ * @brief Returns the index of the interpolation segment that contains @p x.
  *
  * For strictly increasing breakpoints @p xs, returns the largest `i` with
  * `xs[i] <= x`, clamped to `[0, N-2]` so `i` and `i+1` always bracket a valid
@@ -87,12 +86,12 @@ template<size_t N, typename T, typename Yf>
 [[nodiscard]] constexpr T catmull_1d(const ColVec<N, T>& xs, Yf y, T q);
 
 /**
- * @brief 1-D interpolating lookup table over monotonic breakpoints.
+ * @brief Interpolates a value from a table of increasing breakpoints in one dimension.
  *
- * Stores `N` strictly-increasing breakpoints @ref xs and their values @ref ys
- * as ColVec. `operator()` does linear interpolation; @ref nearest does
- * nearest-neighbour. Queries outside `[xs[0], xs[N-1]]` follow the @ref oob
- * policy (clamp or linear extrapolation).
+ * It stores `N` strictly increasing breakpoints @ref xs and their values @ref ys
+ * as ColVec. `operator()` interpolates as @ref interp says (linear by default);
+ * @ref nearest returns the nearest value. Queries outside `[xs[0], xs[N-1]]` follow
+ * the @ref oob policy (clamp or linear extrapolation).
  *
  * @code
  * // NTC: resistance (kΩ) -> temperature (°C). Breakpoints must increase, so a
@@ -113,7 +112,7 @@ struct Lut1D {
     Extrapolation oob{Extrapolation::Clamp};     ///< Out-of-range policy.
     Interpolation interp{Interpolation::Linear}; ///< In-range interpolant.
 
-    /** @brief Interpolated value at @p x (mode @ref interp; extrapolation per @ref oob). */
+    /** @brief Returns the value interpolated at @p x as @ref interp says, extrapolating per @ref oob. */
     [[nodiscard]] constexpr T operator()(T x) const {
         if constexpr (N == 1) {
             return ys[0];
@@ -141,7 +140,7 @@ struct Lut1D {
         }
     }
 
-    /** @brief Nearest-neighbour value at @p x (always clamps to the breakpoint range). */
+    /** @brief Returns the value of the breakpoint nearest to @p x, clamping to the breakpoint range. */
     [[nodiscard]] constexpr T nearest(T x) const {
         if constexpr (N == 1) {
             return ys[0];
@@ -157,7 +156,7 @@ struct Lut1D {
         }
     }
 
-    /** @brief Index of the nearest breakpoint (for adaptive cell updates). */
+    /** @brief Returns the index of the breakpoint nearest to @p x. */
     [[nodiscard]] constexpr size_t nearest_index(T x) const {
         if constexpr (N == 1) {
             return 0;
@@ -175,13 +174,13 @@ struct Lut1D {
 };
 
 /**
- * @brief 2-D bilinear interpolating lookup table over a regular grid.
+ * @brief Interpolates a value bilinearly from a grid of breakpoints in two dimensions.
  *
  * Row breakpoints @ref rows (length `R`) and column breakpoints @ref cols
  * (length `C`) index a grid of values @ref z (`z(r, c)`), stored as a
  * Matrix. `operator()(r, c)` bilinearly interpolates. Queries outside the
- * grid follow @ref oob per axis (clamp or linear end-segment extrapolation) —
- * the same policy as @ref Lut1D / @ref Lut3D.
+ * grid follow @ref oob per axis (clamp or linear end-segment extrapolation),
+ * as @ref Lut1D and @ref Lut3D do.
  *
  * @code
  * // Efficiency map vs (speed, torque):
@@ -194,7 +193,7 @@ struct Lut1D {
  * @tparam C Number of column breakpoints (must be ≥ 1).
  * @tparam T Scalar type (default: float)
  *
- * @see Lut1D, Lut3D for 1-D / 3-D partners with the same @ref Extrapolation policy
+ * @see Lut1D, Lut3D for the 1-D and 3-D tables with the same @ref Extrapolation policy
  */
 template<size_t R, size_t C, typename T = float>
 struct Lut2D {
@@ -205,7 +204,7 @@ struct Lut2D {
     Matrix<R, C, T> z{};                       ///< Grid values, z(row, col).
     Extrapolation   oob{Extrapolation::Clamp}; ///< Out-of-range policy (applied per axis).
 
-    /** @brief Bilinearly interpolated value at (@p r, @p c); out-of-grid per @ref oob. */
+    /** @brief Returns the value bilinearly interpolated at (@p r, @p c), extrapolating per @ref oob. */
     [[nodiscard]] constexpr T operator()(T r, T c) const {
         const T rc = (oob == Extrapolation::Clamp) ? damp::clamp(r, rows[0], rows[R - 1]) : r;
         const T cc = (oob == Extrapolation::Clamp) ? damp::clamp(c, cols[0], cols[C - 1]) : c;
@@ -227,7 +226,7 @@ struct Lut2D {
 };
 
 /**
- * @brief 3-D trilinear interpolating lookup table over a regular grid.
+ * @brief Interpolates a value trilinearly from a grid of breakpoints in three dimensions.
  *
  * Axis breakpoints @ref xs / @ref ys / @ref zs (lengths `NX` / `NY` / `NZ`) index
  * a dense value tensor @ref v with layout
@@ -236,9 +235,9 @@ struct Lut2D {
  * the same @ref inverse_lerp / @ref lerp path as @ref Lut2D. Queries outside the
  * grid follow @ref oob per axis (clamp or linear end-segment extrapolation).
  *
- * Typical use: a three-parameter map such as hydraulic pump volumetric
- * efficiency @f$ \eta_v = f(V_g, \omega, p) @f$. Axis roles are caller-defined;
- * a hydraulic-shaped layout that matches the literature is:
+ * A typical use is a three-parameter map such as the volumetric efficiency of a
+ * hydraulic pump, @f$ \eta_v = f(V_g, \omega, p) @f$. The axis roles are yours; for
+ * that map:
  * - @ref xs = displacement fraction @f$ V_g @f$ (or swash fraction) ∈ [0, 1]
  * - @ref ys = shaft speed @f$ \omega @f$ [rad/s] (or rpm if the grid is in rpm)
  * - @ref zs = differential pressure @f$ p @f$ [Pa] (or bar if the grid is in bar)
@@ -267,8 +266,7 @@ struct Lut2D {
  * @tparam NZ Number of z-axis breakpoints (must be ≥ 1).
  * @tparam T  Scalar type (default: float)
  *
- * @see Lut2D for the 2-D bilinear analog
- * @see roadmap #30
+ * @see Lut2D for the 2-D bilinear table
  */
 template<size_t NX, size_t NY, size_t NZ, typename T = float>
 struct Lut3D {
@@ -280,20 +278,20 @@ struct Lut3D {
     damp::array<T, NX * NY * NZ> v{};                       ///< Dense values; see @ref at for (i,j,k).
     Extrapolation                oob{Extrapolation::Clamp}; ///< Out-of-range policy (applied per axis).
 
-    /** @brief Flat index for grid node (@p i, @p j, @p k); x slowest, z fastest. */
+    /** @brief Returns the flat index of grid node (@p i, @p j, @p k); x slowest, z fastest. */
     [[nodiscard]] static constexpr size_t index(size_t i, size_t j, size_t k) {
         return (i * (NY * NZ)) + (j * NZ) + k;
     }
 
-    /** @brief Mutable value at grid node (@p i, @p j, @p k). */
+    /** @brief Returns a reference to the value at grid node (@p i, @p j, @p k). */
     [[nodiscard]] constexpr T& at(size_t i, size_t j, size_t k) { return v[index(i, j, k)]; }
 
-    /** @brief Const value at grid node (@p i, @p j, @p k). */
+    /** @brief Returns the value at grid node (@p i, @p j, @p k). */
     [[nodiscard]] constexpr const T& at(size_t i, size_t j, size_t k) const {
         return v[index(i, j, k)];
     }
 
-    /** @brief Trilinearly interpolated value at (@p x, @p y, @p z); out-of-grid per @ref oob. */
+    /** @brief Returns the value trilinearly interpolated at (@p x, @p y, @p z), extrapolating per @ref oob. */
     [[nodiscard]] constexpr T operator()(T x, T y, T z) const {
         const T xc = (oob == Extrapolation::Clamp) ? damp::clamp(x, xs[0], xs[NX - 1]) : x;
         const T yc = (oob == Extrapolation::Clamp) ? damp::clamp(y, ys[0], ys[NY - 1]) : y;
@@ -323,16 +321,16 @@ struct Lut3D {
 };
 
 /**
- * @brief 1-D non-uniform Catmull-Rom (cubic Hermite) evaluation.
+ * @brief Evaluates a non-uniform Catmull-Rom (cubic Hermite) curve through values at increasing breakpoints.
  *
- * Interpolates the values @p y (indexed `y(i)`) at strictly-increasing
- * breakpoints @p xs, querying at @p q (clamped to the breakpoint range). Uses
+ * It interpolates the values @p y (indexed `y(i)`) at strictly increasing
+ * breakpoints @p xs, at the query @p q (clamped to the breakpoint range). It uses
  * local finite-difference tangents scaled for non-uniform spacing, so the curve
- * passes through every node (C¹, interpolating) with no linear solve — unlike a
- * natural cubic spline. Two breakpoints degrade to linear; one returns the value.
+ * passes through every node (C¹) with no linear solve, unlike a natural cubic spline. Two breakpoints degrade to linear; one returns the value.
  * Used by @ref Lut1D with @ref Interpolation::Cubic.
  *
  * @tparam N  Number of breakpoints.
+ * @tparam T  Scalar type.
  * @tparam Yf Callable `size_t -> T` giving the value at breakpoint i.
  */
 template<size_t N, typename T, typename Yf>
@@ -376,18 +374,22 @@ template<size_t N, typename T, typename Yf>
 }
 
 /**
- * @brief 2-D interpolating surface with smooth (Catmull-Rom spline) blending.
+ * @brief Interpolates a smooth surface through a grid of values with a Catmull-Rom spline.
  *
- * Same shape and query interface as @ref Lut2D — strictly-increasing @ref rows /
- * @ref cols breakpoints and a @ref z grid, `operator()(r, c)` — but interpolates
- * with a separable non-uniform Catmull-Rom spline instead of bilinear, giving a
- * C¹ surface that passes through every grid point. A drop-in surface anywhere a
- * callable `(r, c) -> T` is wanted (e.g. @ref damp::io::steer_map) when the coarse
+ * It has the shape and query interface of @ref Lut2D (strictly increasing @ref rows
+ * and @ref cols breakpoints, a @ref z grid and `operator()(r, c)`), but interpolates
+ * with a separable non-uniform Catmull-Rom spline instead of a bilinear one. The
+ * surface is C¹ and passes through every grid point. It can stand wherever a
+ * callable `(r, c) -> T` is wanted (for example @ref damp::io::steer_map) when the
  * facets of bilinear interpolation are undesirable. Queries clamp to the grid.
  *
- * Local (4-point-per-axis) and allocation-free — no spline pre-solve — so it
- * stays constexpr and on-target friendly. Interior overshoot is possible (as with
- * any Catmull-Rom); clamp downstream if the output must stay bounded.
+ * The spline is local (4 points per axis) and needs no pre-solve, so it is
+ * `constexpr` and allocation-free. It can overshoot between grid points, as any
+ * Catmull-Rom spline does; clamp the output if it must stay bounded.
+ *
+ * @tparam R Number of row breakpoints (must be ≥ 1).
+ * @tparam C Number of column breakpoints (must be ≥ 1).
+ * @tparam T Scalar type (default: float)
  */
 template<size_t R, size_t C, typename T = float>
 struct SplineSurface {
@@ -397,7 +399,7 @@ struct SplineSurface {
     ColVec<C, T>    cols{}; ///< Strictly increasing column breakpoints.
     Matrix<R, C, T> z{};    ///< Grid values, z(row, col).
 
-    /** @brief Catmull-Rom interpolated value at (@p r, @p c), clamped to the grid edges. */
+    /** @brief Returns the Catmull-Rom interpolated value at (@p r, @p c), clamped to the grid edges. */
     [[nodiscard]] constexpr T operator()(T r, T c) const {
         return catmull_1d(
             rows, [&](size_t i) { return catmull_1d(cols, [&](size_t j) { return z(i, j); }, c); }, r
@@ -406,19 +408,21 @@ struct SplineSurface {
 };
 
 /**
- * @brief Adaptive 1-D lookup: fixed breakpoints, online-updated cell values.
+ * @brief Updates the values of a 1-D lookup table online from measurements, with the breakpoints fixed.
  *
- * Breakpoints @ref xs stay fixed. Each sample `(x, measured)` updates the
- * nearest cell (@ref Lut1D::nearest_index). Two update laws:
- * - Running mean (`forgetting == false`): @f$ y \leftarrow y + (m-y)/n @f$ with
- *   per-cell sample count @ref n.
- * - Forgetting (`forgetting == true`): @f$ y \leftarrow (1-\alpha)y + \alpha m @f$
- *   with adaptation gain @ref alpha ∈ (0, 1].
+ * Each sample `(x, measured)` updates the
+ * nearest cell (@ref Lut1D::nearest_index) by one of two laws. With
+ * `forgetting == false` the cell keeps a running mean,
+ * @f$ y \leftarrow y + (m-y)/n @f$ with the per-cell sample count @ref n. With
+ * `forgetting == true` it forgets exponentially,
+ * @f$ y \leftarrow (1-\alpha)y + \alpha m @f$ with the adaptation gain @ref alpha
+ * in (0, 1].
  *
- * @ref enabled freezes updates; @ref reset restores @ref ys_init and clears counts;
- * @ref locked skips a cell when true. Out-of-range samples follow @ref adapt_oob.
+ * @ref enabled false freezes updates; @ref reset restores @ref ys_init and clears the
+ * counts; a nonzero entry of @ref locked skips that cell. Out-of-range samples follow
+ * @ref adapt_oob.
  *
- * Query uses the same interpolant/extrapolation as @ref Lut1D via @ref table().
+ * A query uses the interpolant and extrapolation of @ref Lut1D through @ref table().
  *
  * @tparam N Number of breakpoints.
  * @tparam T Scalar type.
@@ -429,17 +433,17 @@ struct AdaptiveLut1D {
 
     ColVec<N, T>    xs{};                               ///< Strictly increasing breakpoints (fixed).
     ColVec<N, T>    ys{};                               ///< Adapted value at each breakpoint.
-    ColVec<N, T>    ys_init{};                          ///< Snapshot for @ref reset
-    ColVec<N, T>    n{};                                ///< Sample counts (running-mean mode)
-    ColVec<N, T>    locked{};                           ///< nonzero ⇒ cell does not adapt
+    ColVec<N, T>    ys_init{};                          ///< Initial values restored by @ref reset.
+    ColVec<N, T>    n{};                                ///< Sample counts (running-mean mode).
+    ColVec<N, T>    locked{};                           ///< A nonzero entry means the cell does not adapt.
     Extrapolation   oob{Extrapolation::Clamp};          ///< Query out-of-range policy.
     Interpolation   interp{Interpolation::Linear};      ///< Query interpolant.
     AdaptOutOfRange adapt_oob{AdaptOutOfRange::Ignore}; ///< Out-of-range sample policy.
-    T               alpha{T{1}};                        ///< Forgetting gain ∈ (0, 1]; ignored if !forgetting
-    bool            forgetting{false};                  ///< true: exponential forgetting; false: running mean.
-    bool            enabled{true};                      ///< false freezes adaptation.
+    T               alpha{T{1}};                        ///< Forgetting gain in (0, 1]; ignored if `forgetting` is false.
+    bool            forgetting{false};                  ///< True: exponential forgetting; false: running mean.
+    bool            enabled{true};                      ///< False freezes the adaptation.
 
-    /** @brief Build from a static table (initial ys copied for reset). */
+    /** @brief Builds an adaptive table from a static one, keeping its values for @ref reset. */
     [[nodiscard]] static constexpr AdaptiveLut1D from_lut(const Lut1D<N, T>& lut) {
         return AdaptiveLut1D{
             .xs = lut.xs,
@@ -450,22 +454,28 @@ struct AdaptiveLut1D {
         };
     }
 
+    /** @brief Returns the current table as a Lut1D. */
     [[nodiscard]] constexpr Lut1D<N, T> table() const {
         return Lut1D<N, T>{.xs = xs, .ys = ys, .oob = oob, .interp = interp};
     }
 
+    /** @brief Returns the value interpolated from the current table at @p x. */
     [[nodiscard]] constexpr T operator()(T x) const { return table()(x); }
 
+    /** @brief Enables or freezes the adaptation. */
     constexpr void set_enabled(bool on) { enabled = on; }
+    /** @brief Restores the initial values and clears the sample counts. */
     constexpr void reset() {
         ys = ys_init;
         n = ColVec<N, T>{};
     }
 
+    /** @brief Returns true if cell @p i does not adapt. */
     [[nodiscard]] constexpr bool is_locked(size_t i) const { return locked[i] != T{0}; }
-    constexpr void               set_locked(size_t i, bool on) { locked[i] = on ? T{1} : T{0}; }
+    /** @brief Locks or unlocks cell @p i. */
+    constexpr void set_locked(size_t i, bool on) { locked[i] = on ? T{1} : T{0}; }
 
-    /** @brief Incorporate one measurement; no-op if disabled or cell locked / ignored OOR. */
+    /** @brief Updates the cell nearest to @p x with the @p measured value; it does nothing if adaptation is disabled, the cell is locked, or @p x is out of range and ignored. */
     constexpr void observe(T x, T measured) {
         if (!enabled) {
             return;
@@ -488,12 +498,13 @@ struct AdaptiveLut1D {
 };
 
 /**
- * @brief Adaptive 2-D lookup: fixed grid, online-updated cells (nearest grid node).
+ * @brief Updates the values of a 2-D lookup table online from measurements, with the grid fixed.
  *
- * Same adaptation knobs as @ref AdaptiveLut1D; query is bilinear via @ref table().
+ * Each sample updates the nearest grid node, with the adaptation laws and settings of
+ * @ref AdaptiveLut1D. A query is bilinear through @ref table().
  *
- * @tparam R Row breakpoints.
- * @tparam C Column breakpoints.
+ * @tparam R Number of row breakpoints.
+ * @tparam C Number of column breakpoints.
  * @tparam T Scalar type.
  */
 template<size_t R, size_t C, typename T = float>
@@ -503,15 +514,16 @@ struct AdaptiveLut2D {
     ColVec<R, T>    rows{};                             ///< Strictly increasing row breakpoints (fixed).
     ColVec<C, T>    cols{};                             ///< Strictly increasing column breakpoints (fixed).
     Matrix<R, C, T> z{};                                ///< Adapted grid values.
-    Matrix<R, C, T> z_init{};                           ///< Snapshot for @ref reset
-    Matrix<R, C, T> n{};                                ///< Sample counts (running-mean mode)
-    Matrix<R, C, T> lock{};                             ///< nonzero ⇒ locked (0/1 in T keeps it POD-friendly)
+    Matrix<R, C, T> z_init{};                           ///< Initial values restored by @ref reset.
+    Matrix<R, C, T> n{};                                ///< Sample counts (running-mean mode).
+    Matrix<R, C, T> lock{};                             ///< A nonzero entry means the node does not adapt.
     Extrapolation   oob{Extrapolation::Clamp};          ///< Query out-of-range policy.
     AdaptOutOfRange adapt_oob{AdaptOutOfRange::Ignore}; ///< Out-of-range sample policy.
-    T               alpha{T{1}};                        ///< Forgetting gain ∈ (0, 1]; ignored if !forgetting
-    bool            forgetting{false};                  ///< true: exponential forgetting; false: running mean.
-    bool            enabled{true};                      ///< false freezes adaptation.
+    T               alpha{T{1}};                        ///< Forgetting gain in (0, 1]; ignored if `forgetting` is false.
+    bool            forgetting{false};                  ///< True: exponential forgetting; false: running mean.
+    bool            enabled{true};                      ///< False freezes the adaptation.
 
+    /** @brief Builds an adaptive table from a static one, keeping its values for @ref reset. */
     [[nodiscard]] static constexpr AdaptiveLut2D from_lut(const Lut2D<R, C, T>& lut) {
         return AdaptiveLut2D{
             .rows = lut.rows,
@@ -522,21 +534,28 @@ struct AdaptiveLut2D {
         };
     }
 
+    /** @brief Returns the current table as a Lut2D. */
     [[nodiscard]] constexpr Lut2D<R, C, T> table() const {
         return Lut2D<R, C, T>{.rows = rows, .cols = cols, .z = z, .oob = oob};
     }
 
+    /** @brief Returns the value interpolated from the current table at (@p r, @p c). */
     [[nodiscard]] constexpr T operator()(T r, T c) const { return table()(r, c); }
 
+    /** @brief Enables or freezes the adaptation. */
     constexpr void set_enabled(bool on) { enabled = on; }
+    /** @brief Restores the initial values and clears the sample counts. */
     constexpr void reset() {
         z = z_init;
         n = Matrix<R, C, T>{};
     }
 
+    /** @brief Returns true if cell (@p i, @p j) does not adapt. */
     [[nodiscard]] constexpr bool is_locked(size_t i, size_t j) const { return lock(i, j) != T{0}; }
-    constexpr void               set_locked(size_t i, size_t j, bool on) { lock(i, j) = on ? T{1} : T{0}; }
+    /** @brief Locks or unlocks cell (@p i, @p j). */
+    constexpr void set_locked(size_t i, size_t j, bool on) { lock(i, j) = on ? T{1} : T{0}; }
 
+    /** @brief Updates the node nearest to (@p r, @p c) with the @p measured value; it does nothing if adaptation is disabled, the node is locked, or the point is out of range and ignored. */
     constexpr void observe(T r, T c, T measured) {
         if (!enabled) {
             return;

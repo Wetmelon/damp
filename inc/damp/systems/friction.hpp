@@ -40,18 +40,22 @@
 namespace damp {
 
 /**
- * @brief Friction parameters shared by stribeck_force and LuGre.
- * @tparam T Scalar type.
+ * @brief Sets the parameters of a friction model, shared by stribeck_force and LuGre.
+ *
+ * Use one set of units throughout: force and speed (N, m/s) for a linear axis, torque and speed (N·m and
+ * rad/s or turns/s) for a rotary one. `design::fit_friction` finds the first four from measurements.
+ *
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct FrictionParams {
-    T Fc{T{0}};     ///< Coulomb level (sliding friction at speed)
-    T Fs{T{0}};     ///< static level (breakaway), ≥ Fc
-    T vs{T{1}};     ///< Stribeck speed: how fast the level falls from Fs to Fc
-    T Fv{T{0}};     ///< viscous coefficient (σ₂): force per unit speed
-    T sigma0{T{0}}; ///< bristle stiffness: presliding force per unit displacement
-    T sigma1{T{0}}; ///< bristle damping
-    T vd{T{0}};     ///< speed over which σ₁ fades for passivity (σ₁·e^{−(v/vd)²}); ≤ 0 keeps σ₁ constant
+    T Fc{T{0}};     ///< Coulomb level: the sliding friction away from zero speed, ≥ 0 (default 0)
+    T Fs{T{0}};     ///< Breakaway level: the friction at which sliding starts, ≥ Fc (default 0)
+    T vs{T{1}};     ///< Stribeck speed: the speed over which the level falls from Fs to Fc, > 0 (default 1)
+    T Fv{T{0}};     ///< Viscous coefficient σ₂: force per unit of speed, ≥ 0 (default 0)
+    T sigma0{T{0}}; ///< Bristle stiffness σ₀: presliding force per unit of displacement, ≥ 0 (default 0)
+    T sigma1{T{0}}; ///< Bristle damping σ₁: force per unit of the bristles' speed, ≥ 0 (default 0)
+    T vd{T{0}};     ///< Speed over which σ₁ fades, as σ₁·e^{−(v/vd)²}, which keeps the model passive; ≤ 0 (default 0) keeps σ₁ constant
 
     /**
      * @brief True for parameters a contact can have: finite, none negative, vs above 0, the
@@ -107,29 +111,26 @@ template<typename T>
 }
 
 /**
- * @brief LuGre dynamic friction model.
+ * @brief Runs the LuGre friction model, which covers presliding and breakaway as well as steady sliding.
  *
- * @f[
- *   \dot z = v - \frac{\sigma_0 |v|}{g(v)} z, \qquad
- *   F = \sigma_0 z + \sigma_1(v)\,\dot z + F_v v, \qquad
- *   \sigma_1(v) = \sigma_1 e^{-(v/v_d)^2}.
- * @f]
- * For a speed held over the step, @f$ \dot z @f$ is linear in @f$ z @f$, so the update is
- * the exact exponential: stable at any dt however stiff σ₀ is (an explicit Euler step of
- * a 10⁶ N/m bristle at 1 ms would ring or diverge). It is written as
- * @f$ z \leftarrow z + (z_{ss} - z)(1 - e^{-a\,dt}) @f$, with
- * @f$ z_{ss} = \operatorname{sign}(v)\,g(v)/\sigma_0 @f$ and the factor formed without
- * cancellation, so the per-step increment at creep speeds (a·dt near eps) keeps its digits in
- * float.
+ * Its one state is the average deflection z of the contact's bristles. Before breakaway the contact acts
+ * as a stiff spring. At a steady speed the friction is the Stribeck curve, `stribeck_force`. The force is
+ * continuous through zero speed, with no smoothing. Call `step(v, dt)` once per tick with the sliding
+ * speed: it returns the friction force, which opposes the motion. Use it as a plant model in a
+ * simulation, or run it on the reference speed and add its force to the command as feedforward.
  *
- * The velocity-dependent σ₁ (@ref FrictionParams::vd) keeps the model passive, which
- * matters when it sits in a feedback loop; vd ≤ 0 is the original constant-σ₁ model.
+ * @code
+ * constexpr float kTs = 1e-3f;
+ * static constinit LuGre friction{FrictionParams{.Fc = 0.5f, .Fs = 0.7f, .vs = 0.005f, .sigma0 = 1e5f, .sigma1 = 300.0f}};
+ * // each tick, as feedforward: u += friction.step(v_ref, kTs);
+ * @endcode
  *
- * A call with a state and an input, `friction(z, v)`, is the model itself, ż of the first equation,
- * and `friction.force(z, v)` its output F: the Dynamics and the Measurement that design::linearize,
- * an ExtendedKalmanFilter or a simulation take, alone or inside the model of an axis. They read and
- * change nothing of the runtime's own state. The bristles relax at @f$ \sigma_0|v|/g @f$, so an
- * explicit integrator needs a step well below @f$ g/(\sigma_0|v|) @f$, which step(v, dt) does not.
+ * A call with a state and an input, `friction(z, v)`, is the model itself, @f$\dot z@f$, and
+ * `friction.force(z, v)` is its output F. They are the `Dynamics` and the `Measurement` that
+ * `design::linearize`, an `ExtendedKalmanFilter` or a simulation take, alone or inside the model of an
+ * axis. They do not read or change the state `step()` runs on. The bristles relax at the rate
+ * @f$\sigma_0 |v| / g(v)@f$, so an explicit integrator needs a step well below its inverse. `step()` does
+ * not.
  *
  * @code
  * const LuGre friction{FrictionParams{.Fc = 0.5, .Fs = 0.7, .vs = 0.005, .sigma0 = 1e5, .sigma1 = 300.0}};
@@ -139,19 +140,39 @@ template<typename T>
  * };
  * @endcode
  *
- * Parameters that are not valid() do not compile where the model is constant-evaluated; at run
- * time the model is not valid() and its force is 0. A speed that is not finite is refused: the
- * force and the bristles stay as they were.
+ * Parameters that are not valid() do not compile where the model is constant-evaluated. At run time the
+ * model is then not valid() and its force is 0. With σ₀ = 0 or Fc = 0 there are no bristles, and `step()`
+ * returns @f$F_v v@f$ alone.
  *
- * @tparam T Scalar type.
+ * @tparam T Scalar type (float for embedded deployment)
+ *
+ * @par Algorithm
+ * With the sliding level @f$g(v) = F_c + (F_s - F_c)\,e^{-(v/v_s)^2}@f$ (`stribeck_level`), the model is
+ * @f[
+ *   \dot z = v - \frac{\sigma_0 |v|}{g(v)}\, z, \qquad
+ *   F = \sigma_0 z + \sigma_1(v)\,\dot z + F_v v, \qquad
+ *   \sigma_1(v) = \sigma_1 e^{-(v/v_d)^2}.
+ * @f]
+ * The fading @f$\sigma_1(v)@f$ keeps the model passive, which matters inside a feedback loop.
+ * `vd` at 0 or below is the original model, with a constant @f$\sigma_1@f$.
+ *
+ * At a speed held over the step, @f$\dot z@f$ is linear in @f$z@f$, and `step()` takes the exact
+ * exponential @f$z \leftarrow z + (z_{ss} - z)(1 - e^{-a\,dt})@f$, with
+ * @f$a = \sigma_0 |v| / g(v)@f$ and @f$z_{ss} = \operatorname{sign}(v)\, g(v)/\sigma_0@f$. It is stable at
+ * any dt, however stiff the bristles are.
+ *
+ * @see "A New Model for Control of Systems with Friction" (Canudas de Wit, Olsson, Åström,
+ *      Lischinsky, 1995), IEEE TAC 40(3), https://doi.org/10.1109/9.376053
+ * @see "Friction Models and Friction Compensation" (Olsson, Åström, Canudas de Wit,
+ *      Gäfvert, Lischinsky, 1998), Eur. J. Control 4(3), §3.6: the velocity-dependent σ₁
  */
 template<typename T = float>
 class LuGre {
 public:
-    /** @brief No friction: every parameter 0. */
+    /** @brief A model without friction: its force is 0. */
     constexpr LuGre() = default;
 
-    /** @brief From its parameters, at rest with the bristles relaxed. */
+    /** @brief From its parameters, at rest with the bristles relaxed. Parameters that are not valid() do not compile when constant-evaluated. */
     constexpr explicit LuGre(const FrictionParams<T>& params)
         : p_(params),
           per_vs_(reciprocal(params.vs)),
@@ -163,8 +184,8 @@ public:
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief Advance by @p dt at speed @p v; returns the friction force (it opposes motion)
-     * @param v  Relative sliding speed; one that is not finite returns the current force without advancing
+     * @brief Advances the model over @p dt at the speed @p v, and returns the friction force, which opposes the motion.
+     * @param v  Sliding speed; one that is not finite returns the current force without advancing
      * @param dt Step [s]; one that is not finite and positive returns the current force without advancing
      */
     constexpr T step(T v, T dt) {
@@ -178,6 +199,8 @@ public:
         const T g = level(v);
         const T a = p_.sigma0 * damp::abs(v) / g; // [1/s] bristle relaxation rate at this speed
         const T z_ss = static_cast<T>(sgn(v)) * g * per_sigma0_;
+        // The factor 1 − e^{−a·dt} is formed without cancellation, so the increment at creep speeds
+        // (a·dt near eps) keeps its digits in float.
         const T x = damp::min(a * dt, T{50}); // e⁻⁵⁰ is below any ulp of 1: settled
         const T z = z_ + ((z_ss - z_) * (x * detail::one_minus_exp_neg_over_x(x)));
         // Settled, z is z_ss and ż is 0 as they are: a may be past T's range, and ∞·0 is NaN.
@@ -189,27 +212,31 @@ public:
     }
 
     /**
-     * @brief The model as a Dynamics, ż = f(z, v): the bristles' rate at deflection @p z and sliding speed @p v, 0 without bristles
+     * @brief The model as a Dynamics, ż = f(z, v): the bristles' rate at the deflection @p z and the sliding speed @p v.
      *
-     * It neither reads nor changes the runtime's own state.
+     * It neither reads nor changes the state step() runs on. It is 0 without bristles.
      */
     [[nodiscard]] constexpr ColVec<1, T> operator()(const ColVec<1, T>& z, const ColVec<1, T>& v) const {
         return ColVec<1, T>{bristle_rate(z[0], v[0])};
     }
 
-    /** @brief The model's output F = h(z, v): the friction force at deflection @p z and sliding speed @p v, whatever the runtime's own state is. */
+    /** @brief The model's output F = h(z, v): the friction force at the deflection @p z and the sliding speed @p v, whatever state step() runs on. */
     [[nodiscard]] constexpr T force(T z, T v) const {
         return valid_ ? (p_.sigma0 * z) + (damping(v) * bristle_rate(z, v)) + (p_.Fv * v) : T{0};
     }
 
-    /** @brief Force from the last step. */
+    /** @brief The friction force the last step() returned. */
     [[nodiscard]] constexpr T force() const { return force_; }
-    /** @brief Bristle deflection z. */
+    /** @brief The bristles' deflection z [units of v times s]. */
     [[nodiscard]] constexpr T deflection() const { return z_; }
     /** @brief The parameters it runs. */
     [[nodiscard]] constexpr const FrictionParams<T>& params() const { return p_; }
 
-    /** @brief Restart with bristle deflection @p z0 (0: relaxed); false with nothing changed for one that is not finite. */
+    /**
+     * @brief Restarts from a deflection of the bristles, 0 (relaxed) when left out.
+     * @param z0 Deflection to start from
+     * @return False, nothing changed, for one that is not finite
+     */
     constexpr bool reset(T z0 = T{0}) {
         if (!damp::isfinite(z0)) {
             return false;

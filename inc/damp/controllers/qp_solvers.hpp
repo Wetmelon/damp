@@ -29,19 +29,33 @@
 namespace damp {
 
 /**
- * @brief Solves a tick's QP by the Goldfarb–Idnani active set, as solve_qp() does: H factored on each
- *        call, nothing kept between calls
+ * @brief Solves a tick's QP by the active set from the beginning, and keeps nothing between ticks.
  *
- * A solver policy of damp::MPC and damp::MHE, named without a size: `MPC law{res, ActiveSetSolver{}}`.
- * A policy of your own has this call shape, `solver(H, f, A, b, max_iterations)` to a
- * design::QPResult, the rows aᵀx ≤ b both sides of each of the runtime's two-sided rows (the upper
- * ones, then the lower ones), formed once where the runtime is built. One that keeps state sized on
- * the QP puts the class that holds it in a member template `On<NV, NI, T>`, as AdmmSolver does, and
- * the runtime names its sizes; qp_solver() reads it.
+ * A solver policy of `MPC` and `MHE`, named without a size:
  *
- * @see design::solve_qp, damp::MPC, damp::MHE
+ * @code
+ * MPC law{res, ActiveSetSolver{}};
+ * @endcode
+ *
+ * Each call runs `design::solve_qp`,
+ * @f[
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b.
+ * @f]
+ * It factors H and starts from the unconstrained minimum. The default, `WarmStartActiveSetSolver`,
+ * gives the same answer with less work per tick. Pick this one when a tick must keep nothing from the
+ * one before it, for example to check the default against it. It does not save RAM in a law: the law
+ * then holds both sides of every limit as rows of their own, which the default does not need.
+ *
+ * A solver of your own has the same call, `solver(H, f, A, b, max_iterations)`, and returns a
+ * `design::QPResult`. Its rows @f$ A x \le b @f$ are the law's limits, the upper side of each one and
+ * then the lower side of each one. The law forms `A` once, when it is built. A solver that keeps state
+ * sized on the QP puts the class that holds it in a member template `On<NV, NI, T>`, as `AdmmSolver`
+ * does. The law sizes it, and its `qp_solver()` gives access to it.
+ *
+ * @see design::solve_qp(), WarmStartActiveSetSolver, AdmmSolver, InteriorPointSolver
  */
 struct ActiveSetSolver {
+    /** @brief Solves the QP of H, f, A and b, and returns its `design::QPResult`. */
     template<size_t NV, size_t NI, typename T>
     [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
@@ -55,36 +69,64 @@ struct ActiveSetSolver {
 };
 
 /**
- * @brief Solves a tick's QP by the Goldfarb–Idnani active set from the last tick's: the default of
- *        damp::MPC and damp::MHE
+ * @brief Solves a tick's QP by the active set, starting from the last tick's: the default of `MPC` and
+ *        `MHE`.
  *
- * `On<NV, NI, T>` is the solver on a QP of NV variables and NI rows, which the runtimes size
- * themselves. Same Goldfarb–Idnani algorithm as solve_qp(), with the cross-call savings that matter on a
- * small microcontroller:
+ * `MPC law{res}` and `MHE estimator{res}` run on this solver without naming it, and `Law<kRes, T>`
+ * always does. It solves the QP of `design::solve_qp` exactly,
+ * @f[
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b.
+ * @f]
+ * It keeps between ticks what the next solve can use. Its answer does not depend on the last tick: a
+ * poor starting set costs iterations, never correctness.
  *
- * - the Cholesky factor of H is computed once and cached with the reciprocals of its diagonal,
- *   removing the O(NV³) factorization and every division of the substitutions from each tick;
- * - what the scan reads of A is formed once with it (detail::QPRows): each row's 1-norm and
- *   whether A is finite;
- * - the active set of the previous solve seeds the next one, so each
- *   constraint pick costs O(NV) against the hint instead of an O(NI·NV)
- *   most-violated scan, and add/drop churn from picking the wrong
- *   constraints first is avoided.
+ * Name another solver when you build the law, as in `MPC law{res, AdmmSolver{}}`:
  *
- * A hint is only ever a hint — a stale or wrong one costs iterations, never
- * correctness. The cache assumes H and A are constant across calls (true for
- * damp::MPC, whose QP matrices are fixed at synthesis); call reset() if they
- * change. RAM cost over the stateless policy: one NV×NV factor and its diagonal's reciprocals,
- * NI row weights and the hint's sides.
+ * | Solver | Pick it when |
+ * | --- | --- |
+ * | `WarmStartActiveSetSolver` | by default |
+ * | `ActiveSetSolver` | a tick must keep nothing from the one before it, for example to check the default |
+ * | `AdmmSolver` | every iteration must cost the same, and an answer to a set tolerance is accurate enough |
+ * | `InteriorPointSolver` | many limits bind at once, or a tick that runs out of iterations must still come close to feasible |
  *
- * solve_active_set() takes two-sided rows (TwoSidedRows), each limit l ≤ aᵀz ≤ u one row whose
- * product aᵀz the scan forms once for both sides, and hands back the active set
- * (ActiveSetResult): the solve damp::MPC runs. damp::MHE runs the same active set on the factor of its
- * window's blocks, which it holds in place of a dense one. operator() takes rows aᵀx ≤ b and
- * forms the multiplier of every row, the call shape the other policies have. An instance solves one
- * problem or the other: the caches are of the rows it was first given.
+ * With any of the others the law also holds both sides of every limit as rows of their own.
  *
- * @see design::solve_qp, ActiveSetSolver, damp::MPC
+ * `WarmStartActiveSetSolver::On<NV, NI, T>` is the solver itself, for a QP of `NV` variables and `NI`
+ * rows. Hold one to solve a QP of your own on each tick (its members are under Object functions):
+ *
+ * @code
+ * WarmStartActiveSetSolver::On<2, 3> solver; // 2 variables, 3 rows; keep it between ticks
+ *
+ * const auto answer = solver(H, f, A, b, 50); // each tick: f and b change, H and A do not
+ * @endcode
+ *
+ * H and A must stay the same from call to call, as they do in an `MPC`. Call `reset()` when they
+ * change. One solver takes one form of rows, the one it was first given.
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `design::QPResult` with a multiplier per row |
+ * | solve_active_set(H, f, rows, b, max_iterations) | solves on two-sided rows, `l ≤ aᵀx ≤ u` (`design::TwoSidedRows` and a `Bounds`), and returns the active sides and their multipliers (`design::ActiveSetResult`) |
+ * | prepare(H, rows) | factors H and reads the rows before the first solve; false when H does not factor |
+ * | reset() | forgets the last active set, the factor and the rows; call it when H or A changes |
+ *
+ * @par Algorithm
+ * The dual method of Goldfarb and Idnani, as `design::solve_qp` runs it, with three savings between
+ * calls:
+ * - The Cholesky factor of H is computed once and kept, with the reciprocals of its diagonal. A tick
+ *   has no @f$ O(N_V^3) @f$ factorization, and its triangular solves have no divisions.
+ * - The 1-norm of each row, and whether A is finite, are found once.
+ * - The last active set is tried first. While one of its constraints is violated, the next one is
+ *   picked among them at a cost of @f$ O(N_V) @f$ each, in place of a scan of all @f$ N_I N_V @f$
+ *   entries, and fewer wrong constraints join and leave again.
+ *
+ * It keeps one NV × NV factor, the reciprocals of its diagonal, a weight per row and the last active
+ * set. On two-sided rows the scan forms each product @f$ a^\top x @f$ once for both sides. An `MHE`
+ * runs the same method on the factor of its window's blocks, which it holds in place of a dense one.
+ *
+ * @see design::solve_qp(), ActiveSetSolver, AdmmSolver, InteriorPointSolver
+ * @see "A numerically stable dual method for solving strictly convex quadratic programs"
+ *      (Goldfarb & Idnani, 1983), Mathematical Programming 27, https://doi.org/10.1007/BF02591962
  */
 struct WarmStartActiveSetSolver {
     template<size_t NV, size_t NI, typename T = double>
@@ -106,7 +148,7 @@ public:
 
     constexpr On() = default;
 
-    /** @brief The solve on rows aᵀx ≤ b, a multiplier per row (the policies' call shape). */
+    /** @brief Solves on rows aᵀx ≤ b, and returns a multiplier per row (the policies' call shape). */
     [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
@@ -118,10 +160,11 @@ public:
     }
 
     /**
-     * @brief The solve on the two-sided rows @p rows inside @p b, its active set handed back: the
-     *        sides and their multipliers, side i the upper one of row i and NI + i its lower one
-     *        (dense<2 * NI>() gives a multiplier per side). The sides with a positive multiplier seed
-     *        the next call.
+     * @brief Solves on the two-sided rows @p rows inside @p b, and returns the active sides and their
+     *        multipliers.
+     *
+     * Side i is the upper one of row i and NI + i its lower one (dense<2 * NI>() gives a multiplier per
+     * side). The sides with a positive multiplier start the next call.
      */
     [[nodiscard]] constexpr design::ActiveSetResult<NV, KMAX, T> solve_active_set(
         const Matrix<NV, NV, T>&               H,
@@ -134,11 +177,13 @@ public:
     }
 
     /**
-     * @brief Form the caches a solve on @p H and @p rows reads, where they are missing: the factor of H
-     *        and what the scan reads of A. damp::MPC calls it where it is built, so
-     *        a law built at compile time (constinit) does this work there, not on its first tick.
+     * @brief Forms what a solve on @p H and @p rows reads and no tick changes, where it is missing: the
+     *        factor of H, and the norms of the rows.
      *
-     * @return Whether H factored (false: no factor cached, and a solve reports why)
+     * damp::MPC calls it where it is built, so a law built at compile time (constinit) does this work
+     * there, not on its first tick.
+     *
+     * @return Whether H factored (false: no factor is kept, and a solve reports why)
      */
     [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const design::TwoSidedRows<NV, NI, T>& rows) {
         constexpr Bounds<NI, T> free{}; // what is cached reads no bound
@@ -172,7 +217,7 @@ private:
     }
 
 public:
-    /** @brief Drop the warm start and the cached factorization (call when H or A change) */
+    /** @brief Forgets the last active set, the factor of H and the rows (call it when H or A changes). */
     constexpr void reset() {
         factored_ = false;
         warm_.reset();
@@ -186,28 +231,28 @@ private:
 
 /**
  * @struct AdmmSettings
- * @brief Tuning parameters for the ADMM QP solver
+ * @brief Sets the penalty, the tolerances and the relaxation of an ADMM solve.
  *
- * The defaults follow OSQP's, with tighter tolerances so results agree with
- * the exact active-set solver at test precision: eps_abs and eps_rel default to
- * √ε (ε the machine epsilon of T), 1.5e-8 in double and 3.4e-4 in float, which
- * float iterates can reach. Loosen them (e.g. to 1e-4) when a cheaper
- * moderate-accuracy solve is acceptable.
+ * `design::solve_qp_admm` and `AdmmSolver` take it. The defaults follow OSQP's, with tighter
+ * tolerances: `eps_abs` and `eps_rel` are √ε of the scalar type, 1.5e-8 in `double` and 3.4e-4 in
+ * `float`, which iterates in that type can reach. Loosen them, to 1e-4 for example, for a cheaper
+ * solve.
  *
- * eps_infeasible is relative: each infeasibility certificate test compares a
- * residual with the magnitude of the terms that form it (see AdmmSolver). Its
- * default √ε keeps half the digits of T. A setting that is not finite refuses every solve
- * (NonFinite).
+ * An `AdmmSolver` needs its settings in the scalar of its law:
+ * `AdmmSolver{AdmmSettings<float>{.rho = 0.5F}}` for a `float` one. A setting that is NaN or ±Inf
+ * refuses every solve (`design::QPStatus::NonFinite`). The ranges below are not checked otherwise.
+ *
+ * @tparam T Scalar type of the solve (`float` or `double`)
  */
 template<typename T = double>
 struct AdmmSettings {
-    T      rho{static_cast<T>(0.1)};             ///< Constraint penalty ρ, where it starts unless adapt_every is 0
-    T      sigma{static_cast<T>(1.0e-6)};        ///< Primal regularization σ
-    T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α ∈ (0, 2)
-    T      eps_abs{damp::sqrt(eps<T>())};        ///< Absolute residual tolerance
-    T      eps_rel{damp::sqrt(eps<T>())};        ///< Relative residual tolerance
-    T      eps_infeasible{damp::sqrt(eps<T>())}; ///< Relative tolerance of the primal and dual infeasibility certificates
-    size_t adapt_every{25};                      ///< Iterations between updates of ρ from the residuals; 0 keeps rho as given
+    T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, > 0 (default 0.1). The solve adapts it from here, unless adapt_every is 0
+    T      sigma{static_cast<T>(1.0e-6)};        ///< Regularization σ added to H, > 0 (default 1e-6)
+    T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α, between 0 and 2 (default 1.6)
+    T      eps_abs{damp::sqrt(eps<T>())};        ///< Absolute tolerance on both residuals, ≥ 0 (default √ε)
+    T      eps_rel{damp::sqrt(eps<T>())};        ///< Tolerance on both residuals relative to the size of their terms, ≥ 0 (default √ε)
+    T      eps_infeasible{damp::sqrt(eps<T>())}; ///< Tolerance of the certificates that a problem is infeasible or unbounded, relative to the size of their terms, ≥ 0 (default √ε)
+    size_t adapt_every{25};                      ///< Iterations between updates of ρ (default 25); 0 keeps rho as given
 };
 
 /** @brief No settings given: AdmmSettings' defaults in the scalar of the QP solved (`AdmmSolver{}`). */
@@ -215,40 +260,62 @@ template<>
 struct AdmmSettings<void> {};
 
 /**
- * @brief Solves a tick's QP by ADMM (OSQP-style): warm-started, with iterations of a fixed cost
+ * @brief Solves a tick's QP by ADMM to a set tolerance, starting from the last tick's solution.
  *
- * Operator-splitting solver for the same problem as solve_qp():
- * @f$ \min \tfrac{1}{2}x^\top H x + f^\top x @f$ s.t. @f$ Ax \le b @f$. One
- * Cholesky factorization of @f$ K = H + \sigma I + \rho A^\top A @f$ is cached
- * on the first call; each iteration then costs a fixed pair of triangular
- * solves plus a projection — the deterministic-per-tick embedded workhorse.
- * The primal/dual iterates persist across calls (warm start), so a receding-
- * horizon problem that changes little between ticks converges in fewer
- * iterations.
+ * A solver policy of `MPC` and `MHE`, named without a size. The settings are in the law's scalar, and
+ * left out they are the defaults of `AdmmSettings` in it.
+ *
+ * @code
+ * MPC law{res, AdmmSolver{}};
+ * MHE estimator{res.as<float>(), AdmmSolver{AdmmSettings<float>{.rho = 0.5F}}};
+ * @endcode
+ *
+ * It solves the QP of `design::solve_qp`,
+ * @f[
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b.
+ * @f]
+ * Pick it when every iteration must cost the same and an answer to a set tolerance is accurate enough.
+ * The default, `WarmStartActiveSetSolver`, is exact, and an iteration of it changes one constraint.
+ * ADMM also takes an H that is only positive semidefinite.
+ *
+ * The design's own iteration budget is sized for the default solver. ADMM may need more: give the
+ * design a `QPIterations`, or loosen `eps_abs` and `eps_rel`. It starts each tick from the last
+ * solution, so a problem that changes little between ticks takes fewer iterations.
+ *
+ * `AdmmSolver<>::On<NV, NI, T>` is the solver itself, for a QP of `NV` variables and `NI` rows. Hold
+ * one to solve a QP of your own on each tick. H and A must stay the same from call to call, as they do
+ * in an `MPC`. Call `reset()` when they change. Its members are under Object functions.
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `design::QPResult` with a multiplier per row |
+ * | reset() | forgets the last solution, the penalty ρ it adapted and the factor; call it when H or A changes |
+ *
+ * @tparam S Scalar type of the settings, deduced from them; `void` for the defaults
+ *
+ * @par Algorithm
+ * The operator splitting of OSQP. The factor of @f$ K = H + \sigma I + \rho A^\top A @f$ is kept, and
+ * an iteration is a pair of triangular solves and a projection onto the bounds. It stops when the
+ * residuals @f$ Ax - z @f$ and @f$ Hx + f + A^\top y @f$ are within `eps_abs` plus `eps_rel` times the
+ * size of their terms.
  *
  * The best ρ depends on the sizes of H, A and b, over six decades between an MPC and an MHE, and a
- * wrong one does not converge. So every adapt_every iterations ρ moves to balance the residuals
+ * wrong one does not converge. So every `adapt_every` iterations ρ moves to balance the residuals
  * (OSQP, §5.2),
  * @f[
  *   \rho \leftarrow \rho \sqrt{\frac{\|Ax - z\|_\infty / \max(\|Ax\|_\infty, \|z\|_\infty)}
  *                           {\|Hx + f + A^\top y\|_\infty / s_d}},
  * @f]
- * with @f$ s_d @f$ the largest sum of the sizes of the terms of @f$ Hx + f + A^\top y @f$ in one row,
- * where that changes it fivefold or more, and K is factored again. ρ persists across calls as the
- * iterates do, so a law settles on its own in its first ticks and seldom factors after.
+ * with @f$ s_d @f$ the largest sum of the sizes of the terms of @f$ Hx + f + A^\top y @f$ in one row.
+ * It moves only where that changes it fivefold or more, and K is then factored again. ρ persists
+ * across calls as the iterates do, so a law settles on its own in its first ticks and seldom factors
+ * after.
  *
- * The cached factorization assumes H and A are constant across calls (true for
- * damp::MPC, whose QP matrices are fixed at synthesis); call reset() if they
- * change. Compared with the active-set solver: solutions are accurate to the
- * configured tolerance rather than exact. Because σ > 0 keeps K positive
- * definite, H may be positive semidefinite (H = 0 is an LP).
- *
- * Infeasibility is detected from the successive iterate differences
- * @f$ \delta y^k = y^k - y^{k-1} @f$ and @f$ \delta x^k = x^k - x^{k-1} @f$,
- * which converge on every convex QP; a nonzero limit is a certificate. With
- * @f$ \hat y = \Pi(\delta y) @f$, δy with negative entries and sentinel rows
- * zeroed (the projection onto the polar of the constraint set's recession
- * cone), each iteration that fails the convergence test checks
+ * Infeasibility is detected from the differences of successive iterates,
+ * @f$ \delta y^k = y^k - y^{k-1} @f$ and @f$ \delta x^k = x^k - x^{k-1} @f$, which converge on every
+ * convex QP; a nonzero limit is a certificate. With @f$ \hat y = \Pi(\delta y) @f$, which is
+ * @f$ \delta y @f$ with its negative entries and the rows without a bound zeroed, each iteration that
+ * fails the convergence test checks
  * @f[
  *   \text{primal: } \|A^\top \hat y\|_\infty \le \epsilon \textstyle\sum_i \|a_i\|_\infty \hat y_i,
  *   \quad b^\top \hat y < -\epsilon \textstyle\sum_i |b_i| \hat y_i ,
@@ -258,42 +325,24 @@ struct AdmmSettings<void> {};
  *   \quad a_i^\top \delta x \le \epsilon \|a_i\|_\infty \|\delta x\|_\infty,
  *   \quad f^\top \delta x < -\epsilon \textstyle\sum_j |f_j \delta x_j| ,
  * @f]
- * the middle dual test on bounded rows only, with ε = eps_infeasible. The
- * primal test runs first. A primal certificate (no x satisfies Ax ≤ b) is
- * reported as Infeasible. A dual certificate (a direction along which H is
- * singular and the objective decreases without bound on the feasible set) is
- * reported as Unbounded; solve_qp() and solve_qp_interior_point() report
- * NotPositiveDefinite for the same problem, because they cannot factor H. Each
- * test is relative to the constraint rows and the cost, so scaling a row
- * (aᵢ, bᵢ) or the whole problem does not change its outcome for given
- * iterates; the variables are assumed comparably scaled (damp::MPC scales its
- * moves). The iteration itself is not row-scale invariant (one ρ for every
- * row): a badly scaled row slows detection as it slows convergence. A
- * certificate also clears the warm start and puts ρ back where it starts (both
- * diverge on an infeasible problem), so the next call factors again.
+ * the middle dual test on bounded rows only, with @f$ \epsilon @f$ the setting `eps_infeasible`. The
+ * primal test runs first. Where it holds, no `x` meets the constraints, and the status is
+ * `Infeasible`. Where the dual one holds, the cost decreases without bound along a direction in which
+ * H is singular, and the status is `Unbounded`. Scaling a row @f$ (a_i, b_i) @f$ or the whole problem
+ * does not change either test for given iterates. The variables are assumed to be of comparable size,
+ * as an `MPC` scales its moves. The iteration itself does depend on the rows' scale, since one ρ
+ * serves every row: a badly scaled row slows it. A certificate also clears the iterates and puts ρ
+ * back where it starts, since both diverge on such a problem, so the next call factors again.
  *
- * Worst-case time: an iteration costs four passes over A, one over H and the
- * two triangular solves, about 4·NI·NV + 2·NV² multiply-adds. In an iteration
- * that fails the convergence test, the certificates add at most two passes
- * over A and one over H (2·NI·NV + NV²), each behind an O(NI) or O(NV) sign
- * test that usually skips it. A new ρ costs one more factorization, about NI·NV² + NV³/3
- * multiply-adds, at most once every adapt_every iterations. Budget the worst case at 1.5× the
- * iteration cost times max_iterations, and a factorization per adapt_every of them.
+ * Worst-case time: an iteration costs about @f$ 4 N_I N_V + 2 N_V^2 @f$ multiply-adds. The
+ * certificates add at most half as much, behind a test that usually skips them. A new ρ costs one more
+ * factorization, about @f$ N_I N_V^2 + N_V^3/3 @f$, at most once every `adapt_every` iterations. So
+ * budget 1.5 times the cost of an iteration for each of the `max_iterations`, and a factorization for
+ * every `adapt_every` of them.
  *
- * Named without a size, as every policy: the runtime sizes the iterates. Settings are in the law's
- * scalar, and left out they are AdmmSettings' defaults in it.
- * @code
- * MPC law{res, AdmmSolver{}};
- * MHE estimator{res.as<float>(), AdmmSolver{AdmmSettings<float>{.rho = 0.5F}}};
- * @endcode
- * `On<NV, NI, T>` is the solver on a QP of NV variables and NI rows, to hold on its own.
- *
- * @tparam S The settings' scalar; void for the defaults
- *
- * @see solve_qp_admm() for one-shot use, ActiveSetSolver for the exact default
- * @see Stellato et al., "OSQP: an operator splitting solver for quadratic
- *      programs," Mathematical Programming Computation 12, 2020,
- *      https://doi.org/10.1007/s12532-020-00179-2
+ * @see design::solve_qp_admm(), AdmmSettings, WarmStartActiveSetSolver
+ * @see "OSQP: an operator splitting solver for quadratic programs" (Stellato et al., 2020),
+ *      Mathematical Programming Computation 12, https://doi.org/10.1007/s12532-020-00179-2
  * @see "Infeasibility detection in the alternating direction method of
  *      multipliers for convex optimization" (Banjac, Goulart, Stellato & Boyd,
  *      2019), §3.2 Prop. 3.1 (certificates), §5.1 Thm. 5.1 (limits of δx, δy),
@@ -302,10 +351,10 @@ struct AdmmSettings<void> {};
  */
 template<typename S = void>
 struct AdmmSolver {
-    AdmmSettings<S> settings{}; ///< Its tuning
+    AdmmSettings<S> settings{}; ///< Penalty, tolerances and relaxation
 
     constexpr AdmmSolver() = default;
-    /** @brief With the settings @p s, in the scalar of the QPs it solves. */
+    /** @brief Takes its settings from @p s, in the scalar of the law it runs in. */
     constexpr explicit AdmmSolver(const AdmmSettings<S>& s) : settings(s) {}
 
     template<size_t NV, size_t NI, typename T = damp::conditional_t<damp::is_same_v<S, void>, double, S>>
@@ -336,6 +385,7 @@ public:
         }
     }
 
+    /** @brief Solves on rows aᵀx ≤ b from the last solution, and returns a multiplier per row (the policies' call shape). */
     [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
@@ -488,7 +538,7 @@ public:
         return result;
     }
 
-    /** @brief Drop the warm start, ρ's adaptation and the cached factorization (call when H or A change) */
+    /** @brief Forgets the last solution, the ρ it adapted and the factor (call it when H or A changes). */
     constexpr void reset() {
         x_ = ColVec<NV, T>{};
         z_ = ColVec<NI, T>{};
@@ -645,16 +695,31 @@ private:
 };
 
 /**
- * @brief Solves a tick's QP by the interior-point method
+ * @brief Solves a tick's QP by an interior-point method, in about as many steps however many limits
+ *        bind.
  *
- * Stateless (interior-point methods do not warm start well); each call runs
- * solve_qp_interior_point(). Prefer this over the active-set default when many
- * constraints bind at once, or when a budget-exhausted stop must still be
- * near-feasible.
+ * A solver policy of `MPC` and `MHE`, named without a size:
  *
- * @see solve_qp_interior_point, ActiveSetSolver, AdmmSolver
+ * @code
+ * MPC law{res, InteriorPointSolver{}};
+ * @endcode
+ *
+ * Each call runs `design::solve_qp_interior_point`,
+ * @f[
+ *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b.
+ * @f]
+ * Pick it in place of the default, `WarmStartActiveSetSolver`, when many limits bind at once, or when
+ * a tick that runs out of iterations must still come close to feasible. It keeps nothing between
+ * ticks, because an interior-point method gains little from the last solution.
+ *
+ * A tick takes at most 50 Newton steps, or the design's iteration budget (`QPIterations`) where that
+ * is less. Each step factors a matrix of the size of H. The answer is to √ε of the scalar type, not
+ * exact.
+ *
+ * @see design::solve_qp_interior_point(), WarmStartActiveSetSolver, AdmmSolver
  */
 struct InteriorPointSolver {
+    /** @brief Solves the QP of H, f, A and b in at most 50 Newton steps, and returns its `design::QPResult`. */
     template<size_t NV, size_t NI, typename T>
     [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,

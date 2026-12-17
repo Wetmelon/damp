@@ -165,7 +165,7 @@
     if (side) {
         const cats = [...side.querySelectorAll("details.cat")];
         const name = d => d.querySelector("summary").textContent, key = d => d.dataset.key;
-        const links = [...side.querySelectorAll("a:not(.navh)")];
+        const links = [...side.querySelectorAll("a:not(.navh)")].filter(a => !a.closest(".none"));
         const about = new Map(links.map(a => [a, a.title || a.dataset.tip || ""]));
         let kept = [];
         try { kept = JSON.parse(sessionStorage.getItem("damp-nav") || "[]"); } catch (e) { }
@@ -181,7 +181,7 @@
             try { sessionStorage.setItem("damp-nav", JSON.stringify(open)); } catch (err) { }
         }, true);
         const on = side.querySelector("a.on");
-        if (on) side.scrollTop = Math.max(0, on.offsetTop - side.clientHeight / 2);
+        if (on && on.offsetTop + on.offsetHeight > side.clientHeight) side.scrollTop = on.offsetTop - side.clientHeight / 2; // only when it is out of view
         if (q) {
             const none = document.getElementById("qnone");
             q.addEventListener("input", () => {

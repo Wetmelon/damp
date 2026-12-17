@@ -392,8 +392,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * @brief Designs a state-feedback law in the plant's own time domain, its gain from an LQ cost,
  *        placed at poles, or given.
  *
- * The law is linear state feedback, `u = u* − K·(x − x*)`, about zero or about a steady state that
- * holds `y_ref`. The options pick its kind: an LQR on the measured state, an LQI with an
+ * Designs a linear state-feedback law, `u = u* − K·(x − x*)`, about zero or about a steady state
+ * that holds `y_ref`. The options pick its kind: an LQR on the measured state, an LQI with an
  * `IntegralAction`, an LQG or LQGI with a filter (`KalmanNoise`, `ObserverPoles` or
  * `ObserverGain`), and an LQG with a filter and a disturbance model, which holds `y_ref` without
  * offset. Every kind deploys as `StateFeedback`: `Law<kRes, T>` or `StateFeedback law{res}`. The

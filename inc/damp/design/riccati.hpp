@@ -1649,41 +1649,64 @@ struct [[nodiscard]] LQRResult {
 };
 
 /**
- * @brief Discretize a continuous LQR cost integral over one sample (Van Loan)
+ * @brief Converts a continuous LQ cost to the exact weights per step of its sampled form.
  *
- * Maps the continuous running cost
+ * Converts a continuous LQ cost to the weights per step that give the same cost when the input is held
+ * over each period. The result is an `LQRCost` in discrete time.
+ *
+ * The continuous cost and its sampled form are
  * @f[
  *   J = \int_0^\infty \big( x^\top Q x + 2 x^\top N u + u^\top R u \big)\, dt
+ *     = \sum_k \big( x_k^\top Q_d x_k + 2 x_k^\top N_d u_k + u_k^\top R_d u_k \big).
  * @f]
- * to its exact discrete equivalent @f$ \sum (x^\top Q_d x + 2 x^\top N_d u + u^\top R_d u) @f$
- * for a zero-order-hold input. Naively reusing the continuous @f$ (Q,R,N) @f$ on
- * the discretized dynamics is only first-order accurate in @f$ T_s @f$; this is exact.
+ * The conversion is exact for a zero-order hold. The continuous weights used as they are on the
+ * discretized plant are accurate only to first order in @f$ T_s @f$. Even with @f$ N = 0 @f$ the
+ * sampled cost has a cross term @f$ N_d @f$, because the state moves under the held input within a
+ * period.
  *
- * Augmenting the held input as constant states @f$ \bar A = [A\;B;\,0\;0] @f$ with
- * weight @f$ \bar Q = [Q\;N;\,N^\top\;R] @f$, the discrete weights follow from a
- * single matrix exponential (Van Loan, 1978):
+ * `design::state_feedback` and `design::mpc` do this themselves for a continuous plant. Call it when
+ * you need the weights per step on their own, for example for `dare()`.
+ *
+ * @code
+ * constexpr double kTs = 0.01;
+ * constexpr Matrix A{{0.0, 1.0}, {0.0, 0.0}};
+ * constexpr Matrix B{{0.0}, {1.0}};
+ * constexpr auto kStep = design::discretize_lqr_cost(A, B, Matrix{{1.0, 0.0}, {0.0, 0.1}}, Matrix{{0.5}}, kTs);
+ * static_assert(kStep.has_value()); // kStep->Q, kStep->R and kStep->N, the weights per step
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s lqrd(A, B, Q, R, Ts), which discretizes its cost in this way.
+ *
+ * @param A   Continuous state matrix (NX × NX).
+ * @param B   Continuous input matrix (NX × NU).
+ * @param Q   Continuous state cost (NX × NX, positive semidefinite).
+ * @param R   Continuous input cost (NU × NU, positive definite).
+ * @param Ts  Sample period [s], > 0 (not checked).
+ * @param N   Continuous cross-term cost (NX × NU, default zero).
+ * @return The weights per step as an @ref LQRCost, or an empty optional when an entry or `Ts` is not
+ *         finite, or when an unstable mode overflows over the period. The weights' definiteness is not
+ *         checked here: the design that takes them does.
+ *
+ * @par Algorithm
+ * The held input joins the state as constant states, @f$ \bar A = [A\;B;\,0\;0] @f$ with the weight
+ * @f$ \bar Q = [Q\;N;\,N^\top\;R] @f$, and the weights per step are the blocks of one integral:
+ * @f[
+ *   \begin{bmatrix} Q_d & N_d \\ N_d^\top & R_d \end{bmatrix}
+ *     = \int_0^{T_s} e^{\bar A^\top \tau}\, \bar Q\, e^{\bar A \tau}\, d\tau.
+ * @f]
+ * Van Loan's method reads it off a single matrix exponential,
  * @f[
  *   \exp\!\left( \begin{bmatrix} -\bar A^\top & \bar Q \\ 0 & \bar A \end{bmatrix} T_s \right)
  *     = \begin{bmatrix} M_{11} & M_{12} \\ 0 & M_{22} \end{bmatrix}, \quad
- *   \begin{bmatrix} Q_d & N_d \\ N_d^\top & R_d \end{bmatrix} = M_{22}^\top M_{12}.
+ *   \begin{bmatrix} Q_d & N_d \\ N_d^\top & R_d \end{bmatrix} = M_{22}^\top M_{12},
  * @f]
- * They are computed without that exponential, whose product cancels on a fast stable mode: by the
- * integral's own series over a fraction of the period, then doubled up to @f$ T_s @f$
- * (detail::van_loan()), so a model that keeps such a mode (an electrical pole under a slowly
- * sampled outer loop) gets its weights to working precision.
+ * but that product cancels on a fast stable mode. The integral is computed here from its own series
+ * over a fraction of the period, then doubled up to @f$ T_s @f$. The weights are then accurate to
+ * working precision even for a model that keeps a fast mode, such as an electrical pole under a slowly
+ * sampled outer loop.
  *
- * @note This is the cost-discretization step of MATLAB®'s lqrd(A, B, Q, R, Ts).
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978),
  *      IEEE TAC 23(3), https://doi.org/10.1109/TAC.1978.1101743
- *
- * @param A   State transition matrix (continuous-time, NX × NX)
- * @param B   Control input matrix (continuous-time, NX × NU)
- * @param Q   Continuous state cost (NX × NX, positive semidefinite)
- * @param R   Continuous input cost (NU × NU, positive definite)
- * @param Ts  Sampling time [s]
- * @param N   Continuous cross-term cost (NX × NU, default: zero)
- * @return Discrete cost weights {Q_d, R_d, N_d}, or damp::nullopt on a non-finite entry or
- *         result
  */
 template<size_t NX, size_t NU, typename T = double>
 [[nodiscard]] constexpr damp::optional<LQRCost<NX, NU, T>> discretize_lqr_cost(

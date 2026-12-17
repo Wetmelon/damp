@@ -108,91 +108,79 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
 
 /**
  * @ingroup discrete_estimators
- * @brief The fixed-gain state observer: the innovation gain M held, the current form, and the
- *        optional disturbance anchor
+ * @brief Runs a state observer with a constant gain: a steady-state Kalman gain, one that places the error
+ *        poles, or one you give.
  *
- * Built from design::observer, whatever its gain spec (the steady-state Kalman gain of
- * design::kalman, a gain placed at ObserverPoles or one given as an ObserverGain), or from the
- * model and a gain. Every result carries the innovation gain M (MATLAB®'s Mx) and the predictor
- * gain L = A M (MATLAB®'s L); the observer runs M. It is the estimator inside LQG, LQGI and
- * an MPC through a filter. A fixed Kalman gain costs about 2–13 % of the recursive filter's
- * multiply-accumulates per tick (2.4 % at 10 states, 6 outputs), with no per-tick solve; for a
- * covariance that updates (R or C changing per reading, a reading at no fixed rate) use
- * KalmanFilter.
+ * It runs any design of `design::kalman` or `design::observer`, and it is the estimator inside an LQG, an
+ * LQGI and an MPC with a filter. Each tick costs two matrix-vector products for the prediction and two for
+ * the correction: at 10 states and 6 outputs, about 6 % of the multiply-accumulates of the recursive
+ * KalmanFilter, with no square root. Use KalmanFilter where the noise or C changes from one reading to the
+ * next, or where readings arrive at no fixed rate.
  *
- * The tick is the current form:
+ * @code
+ * constexpr double kTs = 0.01;
+ * constexpr auto kRes = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2});
+ * static constinit FixedGainObserver obs{kRes.as<float>()}; // a failed design does not compile
+ * // each tick:
+ * const auto& x_hat = obs.step(y, u_previous);
+ * // or, for low latency:
+ * obs.update(y);
+ * u = law.step(obs.state());
+ * obs.predict(u);
+ * @endcode
  *
- * - predict(u): @f$ \hat x \leftarrow A \hat x + B u @f$, u the input the plant received over the
- *   last period;
- * - update(y[, u]): @f$ \hat x \leftarrow \hat x + M (y - C \hat x - D u) @f$, the feedthrough on
- *   the held input unless @p u is given; last_status() says whether the reading was taken;
- * - step(y, u): predict(u), then update(y, u) (StateEstimator).
+ * `predict(u)` takes the input the plant receives over the period, and `update(y)` the reading at its end.
+ * `step(y, u)` is both in one call. Call `predict` every tick, and `update` only when a reading arrives. A
+ * sensor read every few ticks then works with the same gain, and the estimate follows the model between
+ * readings.
  *
- * predict() runs every tick and update() only when a reading arrives, so a sensor read at a fraction
- * of the tick rate takes predict() alone between readings: the estimate moves on the model, its
- * states together, and the next update corrects them together through M. A reading that cannot be
- * used, a NaN or ±Inf in it or in the innovation, or any reading on an observer that is not
- * valid(), is refused: the estimate stays where predict left it and last_status() is refused.
+ * A reading that is not finite, or whose innovation is not, is refused, and so is any reading on an observer
+ * that is not valid(). The estimate stays where `predict` left it, and `last_status()` says so. The last
+ * innovation, `innovation()`, is the first signal to check on a filter: compare its variance with the
+ * design's.
  *
- * The error after an update evolves as @f$ e[k|k] = (I - M C) A\, e[k-1|k-1] @f$: its eigenvalues
- * are the design's error poles, ObserverResult::e (for a placed gain, the poles it placed for
- * A − L C: A M = L makes the two similar).
+ * A failed design, or a continuous model (Ts = 0), does not compile when constant-evaluated. At run time
+ * `valid()` is false, the gain is zero, and the observer follows its model alone.
  *
- * The model is [x; d]: x the law's model (NXE states) and d the ND disturbance states.
+ * @par Disturbance model
+ * A design with a disturbance model has the disturbance's ND states last. `state_estimate()` reads the
+ * model's states and `disturbance_estimate()` d. The observer stores the difference between the estimate and
+ * an anchor, a steady state near which the plant runs, so that what it stores stays small however far the
+ * plant is from zero. A law moves the anchor to its target (`anchor`), and everything the observer reports
+ * is absolute. `limit_disturbance` clamps d.
  *
- * @p Store says where the model and gain live: dense members by default; on a `constexpr`
- * design's Law<kRes, T>::Tunable the nonzeros of the design's A, B, C, D and M as members
- * and on its Law<kRes, T> as constants of the type (detail::ObserverStore). Every product with them is masked by the design's zeros
- * (detail::sparse_mul), so an entry that is exactly 0 is no code under any floating-point flags: a
- * chain of integrators, a block-diagonal plant, a delay state, a measurement of one state.
+ * @par Delays and measured disturbances
+ * A design with an InputDelay holds the delayed inputs v(k−1) … v(k−N) among its states, after the plant's.
+ * A design with a MeasuredDisturbance takes it as inputs after u: `predict` takes [u; d], with the d that the
+ * plant receives over the period.
  *
- * The gain retunes with set_gains(M), and a redesign of the same shape installs with
- * set_gains(res), its model and gain: each refused (false, nothing changed) for an entry that is
- * not finite, and on a masked store for a nonzero where the design has an exact 0. The estimate and
- * the anchor stay.
+ * @par Operating point
+ * On a design about an operating point (a linearization as the plant, or an OperatingPoint option) the
+ * observer takes and reports absolute values: readings, inputs, estimates, limits and anchor. Inside it works
+ * in deviations from the point, which keep their precision in float far from zero.
+ * `set_operating_point(op)` moves the point and keeps the estimate.
  *
- * - ND = 0: the observer stores the state itself (its deviation from the operating point about
- *   one), and the input the plant holds (for the feedthrough).
- * - ND > 0: the observer holds @f$ [\hat x - x_a;\; \hat d - d_a] @f$, deviations from an anchor
- *   @f$ (x_a, u_a, d_a) @f$: measurements enter as @f$ y - C x_a - C_d d_a - D u_a @f$ and inputs
- *   as @f$ u - u_a @f$, so the state it stores, and whatever a law forms from it, stay small
- *   however far the plant sits from zero. @ref anchor moves the anchor (SteadyStateTarget::anchor
- *   moves it to the target): it shifts the deviation by the anchor's change, exactly. state(),
- *   step()'s return, state_estimate() and disturbance_estimate() add the anchor back: they are
- *   the estimate, never the deviation, which at_command() reads for the laws. Between
- *   anchors the deviation carries the reference point's own motion over the period,
- *   @f$ A x^* + B u^* - x^* @f$, so a reference need not be a trajectory of the model; at a
- *   setpoint that term is zero and the deviation observer is the absolute one in exact arithmetic.
- * - An input delay is in the model discretize(plant, Ts, design::InputDelay<N>{θ}) returns: its delay states
- *   v(k−1) … v(k−N) are states like any other, the first loaded through B.
- * - A design with a MeasuredDisturbance takes it as inputs after u (NU counts both): predict([u; d]),
- *   the d the plant held over the period, and an anchor's input is [u_a; d_a].
+ * @par Constant model
+ * `Law<kRes, T>` of a `constexpr` design is this observer with its model and gain as constants of the type,
+ * and `Law<kRes, T>::Tunable` holds their nonzeros as members. An entry that is exactly zero in the design
+ * has no code in either, such as those of a chain of integrators, a delay state or a reading of one state.
  *
- * On a design about an operating point (design::observer on a linearization, or with an
- * OperatingPoint option) the model is the deviation's, and everything the observer takes and
- * reports is absolute: the reading and the input, state(), step()'s return, state_estimate(),
- * set_state(x), reset(x0) and limit_disturbance, and anchor(), anchor_state() and anchor_input(),
- * as a target about the same point gives them. Inside it stores the deviation from the point (and
- * from the anchor), which at_command() reads in place for the laws: y − y_op and u − u_op are each
- * formed once (detail::formed), before fast-math can regroup them with C·x̂, and x_op is added
- * back only where the estimate is read out. So state() and step() return by value where the
- * stored state is a deviation (a point, or ND > 0), and by const reference otherwise. The input
- * held for the feedthrough starts at u_op. set_operating_point(op) takes the plant's point and
- * keeps the estimate where it is. A `constexpr` design's Law holds the point as constants of the
- * type, its zeros no code; without a point the observer has none and runs as before.
+ * @par Algorithm
+ * The observer runs the innovation gain M in the current form:
+ * @f[
+ *   \hat x \leftarrow A \hat x + B u, \qquad
+ *   \hat x \leftarrow \hat x + M\,(y - C \hat x - D u) .
+ * @f]
+ * The error after an update evolves as @f$e[k|k] = (I - M C) A\, e[k-1|k-1]@f$, and the eigenvalues of that
+ * matrix are the design's error poles, `ObserverResult::e`. The predictor gain is @f$L = A M@f$, and
+ * @f$A - L C@f$ has the same eigenvalues.
  *
- * The last innovation is kept for innovation() on every store: the update forms it anyway to
- * correct x̂, so keeping it is one store per reading and NY scalars of RAM, and it is the first
- * signal to check on a filter (a log, a residual threshold, R against its variance).
- *
- * A failed or continuous (Ts = 0) design, or a continuous model, does not compile when
- * constant-evaluated; at run time it installs M = 0 (an open-loop predictor) and valid() is false.
- *
- * @tparam NX Observer states: the law's model, then ND disturbance states
- * @tparam NU Inputs
- * @tparam NY Outputs
- * @tparam T  Scalar type (default: float for embedded deployment)
- * @tparam ND Disturbance states among the NX (0: none)
+ * @tparam NX    States of the observer: the model's, then the ND disturbance states.
+ * @tparam NU    Inputs of the model, a measured disturbance's after u.
+ * @tparam NY    Outputs of the model.
+ * @tparam T     Scalar type (default: float).
+ * @tparam ND    Disturbance states among the NX, last (default: 0).
+ * @tparam Store Where the model and the gain are stored: members by default. `Law<kRes, T>` names the type that holds them as constants.
  *
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings, 2003), AIChE Journal 49(2)
@@ -204,15 +192,18 @@ public:
     static_assert(ND <= NX, "The disturbance states are among the observer's.");
     static constexpr size_t NXE = NX - ND; ///< The law's model: the states before the disturbance
 
+    /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one; a `Law<kRes, T>` is valid. */
     constexpr FixedGainObserver() = default;
 
     /**
-     * @brief From design::observer (any scalar, any kind of gain spec: the steady-state Kalman gain
-     *        of design::kalman, a gain placed or given): the innovation gain M, held.
+     * @brief Constructs the observer from its design, in any scalar, at an estimate of 0.
      *
-     * ND = 0 accepts a design that augments a disturbance and runs it as an absolute observer on
-     * [x; d]; ND > 0 is that design's anchor. A failed design does not compile when
-     * constant-evaluated; at run time it installs M = 0 and valid() = false.
+     * The estimate of a design about an operating point starts at the point. A design with a disturbance
+     * model gives an observer of its ND disturbance states, or, on an observer declared with ND = 0, states
+     * like any other. A failed design does not compile when constant-evaluated, and the error names its
+     * status. At run time `valid()` is false and the gain is 0.
+     *
+     * @param result The design, from `design::kalman` or `design::observer`.
      */
     template<typename U, size_t NW, size_t NV, size_t NDR, typename Spec, auto OP>
     constexpr FixedGainObserver(const design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec, OP>& result) // NOLINT(google-explicit-constructor): assign-from-design
@@ -227,11 +218,15 @@ public:
     }
 
     /**
-     * @brief From the model and an innovation gain from any source, with the initial estimate x̂₀.
+     * @brief Constructs the observer from a discrete model and an innovation gain of your own.
      *
-     * @p M is MATLAB®'s Mx, the innovation gain: x̂ ← x̂ + M (y − C x̂ − D u). The predictor gain is
-     * L = A M. A continuous model (Ts = 0) does not compile when constant-evaluated; at run time it
-     * installs M = 0 and valid() = false.
+     * A continuous model (Ts = 0) does not compile when constant-evaluated. At run time `valid()` is false and
+     * the gain is 0. The constructor does not check that the gain is stabilizing: `design::observer` with an
+     * ObserverGain does.
+     *
+     * @param model The discrete model.
+     * @param M     The innovation gain, x̂ ← x̂ + M·(y − C·x̂ − D·u), which is MATLAB®'s Mx. The predictor gain is A·M.
+     * @param x0    Initial estimate (default: 0).
      */
     template<size_t NW, size_t NV>
         requires(!Store::constant)
@@ -240,7 +235,7 @@ public:
         take(model, M);
     }
 
-    /** @brief The same observer, with its state, in another scalar, or off a `constexpr` design's Law<kRes, T> or its ::Tunable onto dense members. */
+    /** @brief Constructs the same observer, with its state, in another scalar, or from a Law<kRes, T> onto members. */
     template<typename U, typename S>
         requires(damp::is_same_v<Store, detail::HeldObserver<NX, NU, NY, T, S::about>>)
     constexpr FixedGainObserver(const FixedGainObserver<NX, NU, NY, U, ND, S>& other) // NOLINT(google-explicit-constructor): a scalar conversion
@@ -262,7 +257,11 @@ public:
         }
     }
 
-    /** @brief Time update with the input the plant received over the last period (absolute units): x̂ ← A x̂ + B u. */
+    /**
+     * @brief Propagates the estimate over one period with the input the plant receives over it.
+     *
+     * @param u_applied The input applied, with a measured disturbance after it.
+     */
     constexpr void predict(const ColVec<NU, T>& u_applied) {
         if constexpr (Store::feedthrough) {
             u_prev_ = u_applied;
@@ -274,20 +273,28 @@ public:
         x_ = next;
     }
 
-    /** @brief Measurement update with @p y (absolute units); the feedthrough takes the input the plant holds now. last_status() says whether it was taken. */
+    /**
+     * @brief Corrects the estimate with a reading, whose feedthrough takes the input of the last predict.
+     *
+     * A reading that is not finite, or any reading on an observer that is not valid(), is refused: the estimate
+     * and the innovation stay as they were, and `last_status()` says so.
+     *
+     * @param y The reading.
+     */
     constexpr void update(const ColVec<NY, T>& y) { update(y, held_input()); }
 
     /**
-     * @brief Measurement update with an explicit feedthrough input (absolute units):
-     *        x̂ ← x̂ + M (y − C x̂ − D u), on one stored x̂ (detail::EstimateFence).
+     * @brief Corrects the estimate with a reading, whose feedthrough takes the input you give.
      *
-     * Refused, the estimate and the innovation left as they were, on an observer that is not
-     * valid() and for an innovation that is not finite (a NaN or ±Inf in the reading or in u):
-     * last_status() says which happened. The update runs here, not in a callable the compiler
-     * could leave out of line; with a disturbance model the anchor is read in place, and the
-     * finite test is one branch for the whole innovation (detail::entries_finite).
+     * An input that is not finite is refused as a reading that is not finite is.
+     *
+     * @param y The reading.
+     * @param u The input the plant holds when the reading is taken.
      */
     constexpr void update(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
+        // The update runs here, not in a callable the compiler could leave out of line. With a disturbance
+        // model the anchor is read in place, and the finite test is one branch for the whole innovation
+        // (detail::entries_finite).
         detail::EstimateFence<ColVec<NX, T>> fence{x_}; // the innovation and the correction read one stored x̂
         ColVec<NX, T>&                       xhat = fence.estimate();
         const ColVec<NY, T>                  innovation = innovation_at(xhat, y, u);
@@ -304,13 +311,11 @@ public:
     using Estimate = damp::conditional_t<kDeviation, ColVec<NX, T>, const ColVec<NX, T>&>; ///< What step() and state() return: the estimate the observer holds, by const reference, or where it stores a deviation the absolute estimate, formed on the call
 
     /**
-     * @brief Fused tick: predict with @p u, correct with @p y, return the estimate.
+     * @brief Runs one tick: predicts with the last input, then corrects with the reading.
      *
-     * One call is one complete observer tick (StateEstimator).
-     *
-     * @param y Measurement taken now (absolute units)
-     * @param u Input applied over the previous interval (absolute units)
-     * @return The updated estimate, state(): [x̂; d̂] in absolute units
+     * @param y The reading taken now.
+     * @param u The input applied over the period before it.
+     * @return The estimate, as `state()` gives it.
      */
     constexpr Estimate step(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
         predict(u);
@@ -319,18 +324,17 @@ public:
     }
 
     /**
-     * @brief Move the anchor to (@p x_t, @p u_t) under the current d̂, the reference point
-     *        (@p x_ref, @p u_ref) the target is taken about (zero at a setpoint)
+     * @brief Moves the anchor that the observer stores its estimate relative to, with the estimate kept.
      *
-     * The deviation shifts by the anchor's change, exactly, and the disturbance deviation returns
-     * to zero. The reference point's motion A x* + B u* − x* is carried into the next predict.
-     * About an operating point @p x_t and @p u_t are absolute, and the observer holds them less the
-     * point; @p x_ref and @p u_ref are a difference from the target, no point in them.
+     * A law with a disturbance model calls this with its steady-state target. The anchor's disturbance
+     * becomes the current estimate of d. With a planned trajectory the target is taken about a reference
+     * point, whose own motion over the period goes into the next `predict`, so it need not be a trajectory of
+     * the model.
      *
-     * A state and an input given absolute carry the point's rounding: in float at x_op = 4096 the
-     * anchor is held to 2.4e-4, and a law's gain multiplies the deviation from it. A target about
-     * the same point hands its move from the point over as it is (SteadyStateTarget::anchor,
-     * through anchor_from_point), which rounds nothing.
+     * @param x_t   State of the anchor, the target's, absolute about an operating point.
+     * @param u_t   Input of the anchor, the target's, absolute about an operating point.
+     * @param x_ref State of the reference point, a difference from the target (default: 0, a setpoint).
+     * @param u_ref Input of the reference point, a difference from the target (default: 0).
      */
     constexpr void anchor(
         const ColVec<NXE, T>& x_t,
@@ -340,6 +344,10 @@ public:
     )
         requires(ND > 0)
     {
+        // A state and an input given absolute carry the point's rounding: in float at x_op = 4096 the anchor is
+        // held to 2.4e-4, and a law's gain multiplies the deviation from it. A target about the same point hands
+        // its move from the point over as it is (SteadyStateTarget::anchor, through anchor_from_point), which
+        // rounds nothing.
         if constexpr (Store::point) {
             move_anchor(detail::formed(detail::minus_column(x_t, point_.x))); // the deviation by the anchor's change, in one pass
             anchor_.u = detail::formed(detail::minus_column(u_t, point_.u));
@@ -351,14 +359,15 @@ public:
     }
 
     /**
-     * @brief anchor() with the anchor given as its move from the operating point, (@p x_move,
-     *        @p u_move) = (x_t − x_op, u_t − u_op): what a steady-state target about the same point
-     *        gives (SteadyStateTarget::shift), held as it is. Without a point it is anchor().
+     * @brief Moves the anchor as `anchor` does, given its difference from the operating point.
      *
-     * The observer stores its anchor less the point, so a target's move from the point is the
-     * anchor itself, to the last bit: x_op is never added to it and taken off again. A target hands
-     * it over here (SteadyStateTarget::anchor), and anchor_state() and anchor_input() still report
-     * the anchor absolute.
+     * A steady-state target about the same point has this difference already, and it is taken with no
+     * rounding. Without an operating point it is the same as `anchor`.
+     *
+     * @param x_move State of the anchor less the point's.
+     * @param u_move Input of the anchor less the point's.
+     * @param x_ref  State of the reference point, a difference from the target (default: 0, a setpoint).
+     * @param u_ref  Input of the reference point, a difference from the target (default: 0).
      */
     constexpr void anchor_from_point(
         const ColVec<NXE, T>& x_move,
@@ -374,22 +383,20 @@ public:
     }
 
     /**
-     * @brief The state as the observer stores it, [x; d], read in place: what the command decided
-     *        now acts on. A deviation from the operating point about one, and from the anchor when
-     *        ND > 0; the estimate itself with neither.
+     * @brief Returns the estimate as the observer stores it, a deviation from the operating point and from the
+     *        anchor where it has them.
      *
-     * The one name the stored deviation is read under: the laws read it here (an LQ law's K
-     * multiplies it, an MPC's QP starts from it), with no copy and no point added and taken off
-     * again. User code reads state(), state_estimate() and disturbance_estimate(), absolute.
+     * It is for a law that runs on the deviation. Read `state()`, `state_estimate()` or
+     * `disturbance_estimate()` instead, which are absolute.
      */
     [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x_; }
 
     /**
-     * @brief The estimate [x̂; d̂] in absolute units: state_estimate(), then disturbance_estimate()
+     * @brief Returns the estimate of the observer's states, the ND disturbance states last, in absolute units.
      *
-     * Where the observer stores a deviation (about an operating point, or from the anchor when
-     * ND > 0) the point and the anchor are added on the call and the estimate returns by value;
-     * otherwise it is the stored state, by const reference.
+     * With an operating point or a disturbance model it is formed on the call and returned by value.
+     * Otherwise it is returned by reference.
+     *
      * @note Compare with MATLAB®'s mpcstate, whose Plant states are in engineering units with the model's Nominal offsets added, and with MHE::state().
      */
     [[nodiscard]] constexpr Estimate state() const {
@@ -402,7 +409,7 @@ public:
         }
     }
 
-    /** @brief The estimate of the law's model x (absolute: the anchor plus the deviation when ND > 0, and the operating point's x about one). */
+    /** @brief Returns the estimate of the model's states, without the ND disturbance states, in absolute units. */
     [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const {
         ColVec<NXE, T> xe = x_.template segment<NXE>(0);
         if constexpr (ND > 0) {
@@ -418,13 +425,10 @@ public:
     static constexpr size_t NUP = Store::plant.inputs; ///< The plant's inputs, before a measured disturbance's
 
     /**
-     * @brief The operating point the observer runs about, the plant's: x_op on the plant's states,
-     *        u_op on its inputs, and y_op
+     * @brief Returns the operating point the observer runs about: the plant's states, inputs and outputs there.
      *
-     * The point the design took and set_operating_point takes, whatever the observer's model adds
-     * to the plant (input delay states, a late reading's, a measured disturbance's input): the
-     * observer holds it on its model, u_op in each input delay state, y_op in each late reading's
-     * and 0 for a measured disturbance's input.
+     * It is the point the design took, or the last `set_operating_point`. It has the plant's sizes, without
+     * the delay states and the measured disturbance that the observer's model adds.
      */
     [[nodiscard]] constexpr design::OperatingPoint<NXP, NUP, NY, T> operating_point() const
         requires Store::point
@@ -433,24 +437,22 @@ public:
     }
 
     /**
-     * @brief Move the operating point to @p op, the plant's (any scalar): the readings and inputs
-     *        the observer takes from then on are about it, and the estimate stays where it is (the
-     *        stored deviation moves by the point's change)
+     * @brief Moves the operating point of the observer's model, with the estimate kept.
      *
-     * @p op is the point the design took, the plant's x, u and y, as design::linearize and
-     * design::trim hold it and operating_point() returns it: the observer places it on its own
-     * model (u_op in each input delay state, y_op in each late reading's, 0 for a measured
-     * disturbance's input: detail::filter_point). .x or .u left out is 0; the observer reads the
-     * point's y, its readings' offset, so one without .y does not compile, and neither does a .x
-     * or a .u of another size than the plant's. A law that holds the observer passes it the
-     * plant's point as it took it.
+     * The readings and the inputs from then on are about the new point. It is the plant's point, as
+     * `design::linearize` and `design::trim` hold it: the observer places it on its own model, u in each input
+     * delay state, y in each late reading's and 0 for a measured disturbance. `.x` or `.u` left out is 0. The
+     * observer reads `.y`, so a point without it does not compile, and neither does a `.x` or a `.u` of another
+     * size than the plant's.
      *
-     * With a disturbance model the anchor keeps its offset from the point, a steady state of the
-     * deviation model about any point, so its absolute value moves with the point until the next
-     * anchor() (a law's next control) moves it to the target.
+     * With a disturbance model the anchor keeps its difference from the point, and so moves with it until the
+     * next `anchor`.
      *
-     * Refused (false, nothing changed) for an entry that is not finite. Absent on a `constexpr`
-     * design's Law, whose point is a constant of the type, and on a design without a point.
+     * The function is absent on a design without a point, and on `Law<kRes, T>`, whose point is a constant of
+     * the type.
+     *
+     * @param op The new point, in any scalar.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
@@ -463,7 +465,7 @@ public:
         }
     }
 
-    /** @brief The estimated disturbance d̂ (absolute); no entries when ND = 0. */
+    /** @brief Returns the estimate of the disturbance, with no entries when ND = 0. */
     [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const {
         ColVec<ND, T> d{};
         if constexpr (ND > 0) {
@@ -473,7 +475,7 @@ public:
         return d;
     }
 
-    /** @brief x_a: the target the deviation is relative to (ND > 0), absolute about an operating point. */
+    /** @brief Returns the anchor's state, absolute about an operating point (with a disturbance model). */
     [[nodiscard]] constexpr decltype(auto) anchor_state() const
         requires(ND > 0)
     {
@@ -484,7 +486,7 @@ public:
         }
     }
 
-    /** @brief u_a: the anchor's input (ND > 0), absolute about an operating point. */
+    /** @brief Returns the anchor's input, absolute about an operating point (with a disturbance model). */
     [[nodiscard]] constexpr decltype(auto) anchor_input() const
         requires(ND > 0)
     {
@@ -495,14 +497,14 @@ public:
         }
     }
 
-    /** @brief d_a: the disturbance the anchor holds under (ND > 0). */
+    /** @brief Returns the anchor's disturbance (with a disturbance model). */
     [[nodiscard]] constexpr const ColVec<ND, T>& anchor_disturbance() const
         requires(ND > 0)
     {
         return anchor_.d;
     }
 
-    /** @brief The observer's model (A, B, C, D and Ts), dense. */
+    /** @brief Returns the observer's discrete model, dense. */
     [[nodiscard]] constexpr StateSpace<NX, NU, NY, T> model() const {
         if constexpr (Store::constant) {
             return Store::model;
@@ -513,37 +515,39 @@ public:
         }
     }
 
-    /** @brief The innovation gain M (MATLAB®'s Mx), dense; the predictor gain is A M. */
+    /** @brief Returns the innovation gain M in force (MATLAB®'s Mx), dense. The predictor gain is A·M. */
     [[nodiscard]] constexpr Matrix<NX, NY, T> gains() const { return detail::dense_of(M_); }
 
-    /** @brief The last innovation y − C x̂ − D u the update took, the same in absolute units and in the deviations it is formed from: as it was before a refused one, 0 before the first. */
+    /**
+     * @brief Returns the innovation y − C·x̂ − D·u of the last reading that was taken.
+     *
+     * It is 0 before the first, and a refused reading leaves it as it was.
+     */
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
 
-    /** @brief What the last measurement update did: taken, or refused (an observer that is not valid(), a reading or an input that is not finite), the estimate then as predict left it. */
+    /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`), with the estimate left as the last predict gave it. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief True if built from a successful discrete design, or a discrete model and its gain. */
+    /** @brief Returns true when the observer was built from a successful design, or from a discrete model and a gain. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief Overwrite the state estimate with @p x_new, [x̂; d̂] as state() reports it, in
-     *        absolute units (constraint enforcement).
+     * @brief Overwrites the estimate, as `state()` reports it, with the innovation, the last input and the
+     *        anchor kept.
      *
-     * Use after a tick to clamp the estimate to a physically meaningful range, wrap an angle, or
-     * zero a non-physical state before the next predict propagates from it. Unlike reset(x0),
-     * this is for per-tick constraint projection, not re-initialization: the innovation, the
-     * held input and the anchor stay.
+     * Use it after a tick to clamp the estimate to a physical range or to wrap an angle. To restart the
+     * observer, use `reset(x0)`.
      */
     constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = stored(x_new); }
 
-    /** @brief Overwrite entry @p i of the estimate, as state() reports it (absolute units); an index past the state changes nothing. */
+    /** @brief Overwrites entry `i` of the estimate, as `state()` reports it. An index past the state changes nothing. */
     constexpr void set_state(size_t i, T value) {
         if (i < NX) {
             x_[i] = value - offset_of(i);
         }
     }
 
-    /** @brief Clamp the disturbance estimate d̂ (absolute) into `lim`: its deviation moves, the anchor stays (the point has no d). */
+    /** @brief Clamps the disturbance estimate into `lim`, with the anchor kept (with a disturbance model). */
     constexpr void limit_disturbance(const Bounds<ND, T>& lim)
         requires(ND > 0)
     {
@@ -551,12 +555,14 @@ public:
     }
 
     /**
-     * @brief Replace the innovation gain M: a new noise or new poles on the same model
+     * @brief Replaces the innovation gain, such as one for another noise or other poles on the same model.
      *
-     * Refused (false, nothing changed) when an entry of @p M_new is not finite, and on a
-     * `constexpr` design's Law<kRes, T>, whose M holds the design's nonzeros only, when @p M_new
-     * needs a nonzero where the design's M is exactly 0 (a delay state's row: no reading reaches
-     * it). Law<kRes, T> has no set_gains.
+     * The estimate stays. `Law<kRes, T>` has no `set_gains`, since its gain is a constant of the type.
+     *
+     * @param M_new The innovation gain.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite, and, on a
+     *         `constexpr` design's `::Tunable`, for a nonzero where the design's gain is exactly 0 (such as the
+     *         row of a delay state).
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const Matrix<NX, NY, T>& M_new)
@@ -570,14 +576,14 @@ public:
     }
 
     /**
-     * @brief Install a redesign of the same shape: the model and the innovation gain of
-     *        @p result, design::observer's of any kind (any scalar)
+     * @brief Installs another design of the same sizes, in any scalar, with its model and its gain.
      *
-     * For a plant re-identified, or a noise retuned, at run time. The estimate, the anchor and the
-     * held input stay. Refused (false, nothing changed) for a failed or continuous design, an entry
-     * that is not finite, and on a `constexpr` design's Law<kRes, T> a nonzero where its design has
-     * an exact 0. An observer that was not valid() is valid after one it takes, and about a point
-     * starts as the constructor starts it: the estimate at the point, the held input u_op.
+     * Use it for a plant identified again or a noise tuned again at run time. The estimate, the anchor and the
+     * last input stay. An observer that was not valid() starts on the design, as the constructor does.
+     *
+     * @param result The design, from `design::kalman` or `design::observer`.
+     * @return True when it is in force. False, with nothing changed, for a failed design, an entry that is not
+     *         finite, and, on a `constexpr` design's `::Tunable`, for a nonzero where its design has an exact 0.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename R>
@@ -606,16 +612,23 @@ public:
         return true;
     }
 
-    /** @brief Forget the applied input (the point's u about one, as before any predict) and the last status; the estimate and its anchor are left in place. */
+    /**
+     * @brief Forgets the last input and the last status, with the estimate and the anchor kept.
+     *
+     * The input returns to 0, or to the operating point's.
+     */
     constexpr void reset() {
         u_prev_ = start_input();
         last_status_ = UpdateStatus::ok;
     }
 
     /**
-     * @brief Restart the estimate at @p x0 on the law's model and @p d0 on the disturbance (ND > 0),
-     *        absolute as state_estimate() and disturbance_estimate() report them, and clear the
-     *        innovation and the held input. The model, M and the anchor stay.
+     * @brief Restarts the observer from an estimate, with the model, the gain and the anchor kept.
+     *
+     * The last input, the innovation and the last status are forgotten.
+     *
+     * @param x0 The estimate of the model's states, as `state_estimate()` reports it.
+     * @param d0 The estimate of the disturbance, as `disturbance_estimate()` reports it (default: 0).
      */
     constexpr void reset(const ColVec<NXE, T>& x0, const ColVec<ND, T>& d0 = {}) {
         x_ = stored(detail::stacked(x0, d0));
