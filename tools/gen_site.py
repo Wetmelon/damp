@@ -125,7 +125,6 @@ SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29
 
 GITHUB = "https://github.com/Wetmelon/damp"
 PLATFORMIO = "https://registry.platformio.org/libraries/wetmelon/damp"
-DISCORD = "https://discord.gg/CEF3n5g"  # "Control Engineering", the r/ControlTheory community's server: not Damp's own
 
 
 def library_zip() -> str:
@@ -1957,9 +1956,9 @@ def landing() -> tuple[str, list[tuple[str, str]]]:
     section("topics", "What's in it", topic_cards() + INDEX_LINKS, toc, body)
     asks = [
         (DOCS[1][2], "Find the right tool", "Look up a task, or the name you know from MATLAB®. The search at the top left covers both."),
-        (f"{GITHUB}/issues/new", "Ask a question or report a bug", "Open a GitHub issue. For a bug, give the Damp version, the compiler and its flags, and the smallest code that shows it."),
+        (f"{GITHUB}/discussions/categories/q-a", "Ask a question", "How to model a plant, which design to use, or why a law behaves as it does: ask in the Q&A on GitHub Discussions."),
+        (f"{GITHUB}/issues/new", "Report a bug", "Open a GitHub issue with the Damp version, the compiler and its flags, and the smallest code that shows it."),
         ("known-issues.html", "Known issues", "Compiler bugs that change results, and how to avoid them. What Damp doesn't do is under known limitations."),
-        (DISCORD, "Talk control engineering", "The Control Engineering server on Discord, for questions about control in general. It isn't run by Damp."),
     ]
     section("help", "Get help", '<div class="cards two">' + "".join(f'<a href="{h}"><b>{esc(t)}</b><span>{esc(x)}</span></a>' for h, t, x in asks) + "</div>", toc, body)
     return "\n".join(body), toc
