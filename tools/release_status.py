@@ -51,7 +51,7 @@ def online(version: str) -> list[tuple[str, str, bool]]:
 
     def release() -> tuple[str, bool]:
         r = json.loads(get(f"https://api.github.com/repos/{REPO}/releases/latest"))
-        missing = {"damp-docs.zip", "damp-docs.html"} - {a["name"] for a in r["assets"]}
+        missing = {"damp-docs.zip", "damp-docs.tar.gz", "damp-docs.html"} - {a["name"] for a in r["assets"]}
         return r["tag_name"] + (f", without {' and '.join(sorted(missing))}" if missing else ""), r["tag_name"] == f"v{version}" and not missing
 
     def platformio() -> tuple[str, bool]:

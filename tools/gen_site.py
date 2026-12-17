@@ -11,7 +11,7 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
     docs/site/build/reference.html         every public name by domain, REFERENCE.md (tools/gen_reference.py)
     docs/site/build/reference-index.html   every public name from A to Z, REFERENCE_INDEX.md
     docs/site/build/guide.html, …          the Markdown docs in DOCS, so the site reads offline (markdown-it-py)
-    docs/site/build/damp-docs.html         every page on one page, to read or print; damp-docs.zip, the whole site
+    docs/site/build/damp-docs.html         every page on one page, to read or print; damp-docs.zip and damp-docs.tar.gz, the whole site
     docs/site/build/sitemap.xml            every page but the single-page edition, for search engines
     docs/site/build/<page>.md              each page as Markdown, without the site around it, for AI assistants
     docs/site/build/llms.txt               docs/site/llms.md: how to write Damp code, and a line on each page (llmstxt.org)
@@ -53,9 +53,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.parse
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -133,9 +135,12 @@ GOOGLE_TAG = "2qO4K1dL3XXwGFw5GuV4lfOg26wLafETc6cKAR1zS8k"  # shows Google Searc
 PLATFORMIO = "https://registry.platformio.org/libraries/wetmelon/damp"
 
 
-def library_zip() -> str:
-    """The source archive of the release README.md names: inc/ is the library."""
-    return f"{GITHUB}/archive/refs/tags/v{readme()['version']}.zip"
+LATEST = f"{GITHUB}/releases/latest"  # the release page: its notes, GitHub's .zip and .tar.gz of the source, and the docs
+
+
+def library(ext: str) -> str:
+    """The source archive of the release README.md names, "zip" or "tar.gz", which GitHub makes: inc/ is the library."""
+    return f"{GITHUB}/archive/refs/tags/v{readme()['version']}.{ext}"
 
 
 # --- The site's map ----------------------------------------------------------------------------
@@ -940,7 +945,7 @@ MATHJAX_URL = "https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.
 VENDOR_CSS, VENDOR_JS = FONTS_URL, MATHJAX_URL  # vendor() points them at the build's own copies
 
 
-ZIP_NAME, ONE_PAGE = "damp-docs.zip", "damp-docs.html"
+ARCHIVE, ONE_PAGE = "damp-docs", "damp-docs.html"  # ARCHIVE as .zip and as .tar.gz
 
 
 def one_page(pages: list[tuple[str, str, str]]) -> tuple[str, list[tuple[str, str]]]:
@@ -1043,7 +1048,7 @@ def check_links() -> None:
     for name, text in pages.items():
         for href in re.findall(r'href="([^"]+)"', text):
             href = html.unescape(href)
-            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".js", ".svg", ".md", ".txt")):
+            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".tar.gz", ".js", ".svg", ".md", ".txt")):
                 continue
             path, _, frag = href.partition("#")
             target = path.split("?")[0] or name
@@ -1053,14 +1058,22 @@ def check_links() -> None:
                 warn(f"{name} links to {href}, an anchor {target} does not have")
 
 
-def package(pages: list[tuple[str, str, str]]) -> None:
-    """The site as damp-docs.zip, in a damp-docs/ folder: every page, the stylesheet, the script, and the vendored fonts and MathJax."""
-    import zipfile
+def nobody(t: tarfile.TarInfo) -> tarfile.TarInfo:
+    """@p t without the name of the user who built the site, which a tar holds for each file."""
+    t.uid = t.gid = 0
+    t.uname = t.gname = ""
+    t.mode = 0o644
+    return t
 
-    with zipfile.ZipFile(BUILD / ZIP_NAME, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(BUILD.rglob("*")):
-            if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2"):
-                z.write(f, "damp-docs/" + f.relative_to(BUILD).as_posix())
+
+def package(pages: list[tuple[str, str, str]]) -> None:
+    """The site as damp-docs.zip and damp-docs.tar.gz, in a damp-docs/ folder: every page, the stylesheet, the script, and the vendored fonts and MathJax."""
+    files = [f for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2")]
+    with zipfile.ZipFile(BUILD / f"{ARCHIVE}.zip", "w", zipfile.ZIP_DEFLATED) as z, tarfile.open(BUILD / f"{ARCHIVE}.tar.gz", "w:gz") as t:
+        for f in files:
+            name = f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()
+            z.write(f, name)
+            t.add(f, name, filter=nobody)
 
 
 def vendor() -> None:
@@ -1143,7 +1156,7 @@ def layout(file: str, title: str, crumb: str, body: str, nav: str, toc: list[tup
 <header class="top">
   <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
-  <details class="dl"><summary>Download</summary><div><b>Damp</b><a href="{library_zip()}">Library v{esc(readme()["version"])} (.zip)</a><a href="index.html#get">PlatformIO, CMake</a><a href="{GITHUB}/releases">All releases</a><b>These docs</b><a href="{ZIP_NAME}" download>Offline archive (.zip)</a><a href="{ONE_PAGE}">Single page (read or print)</a></div></details>
+  <details class="dl"><summary>Download</summary><div><b>Damp</b><a href="{LATEST}">Latest release</a><a href="index.html#get">PlatformIO, CMake</a><b>These docs</b><a href="{ARCHIVE}.zip" download>Offline archive (.zip)</a><a href="{ARCHIVE}.tar.gz" download>Offline archive (.tar.gz)</a><a href="{ONE_PAGE}">Single page (read or print)</a></div></details>
   <button type="button" class="tips" aria-pressed="true">Tooltips</button>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
   <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
@@ -2044,13 +2057,13 @@ def landing() -> tuple[str, list[tuple[str, str]]]:
     """The front page of the library, not only of its docs: what it is, how to get it, what's in it, and where to get help."""
     r = readme()
     body = ['<h1 class="home">Damp</h1>', f'<p class="lede">{md_inline(r["tagline"])}</p>', f'<p class="intro">{FRONT_INTRO}</p>',
-            f'<div class="links"><a class="main" href="{DOCS[0][2]}">Get started</a><a href="{library_zip()}">Download v{esc(r["version"])}</a><a href="{GITHUB}">GitHub</a></div>',
+            f'<div class="links"><a class="main" href="{DOCS[0][2]}">Get started</a> <a href="{LATEST}">Download</a> <a href="{GITHUB}">GitHub</a></div>',
             '<p class="note">Alpha: the API can change between 0.x versions, so pin one. Boost Software License 1.0: free in commercial products, with no notice needed in a binary.</p>']
     toc: list[tuple[str, str]] = []
     sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])}</p>'
     section("sample", r["title"], sample, toc, body)
     body.append('<div class="cards two points">' + "".join(f"<div><b>{esc(h)}</b><span>{esc(t)}</span></div>" for h, t in FRONT_POINTS) + "</div>")
-    get = (f'<div class="ways"><div><h3>Download</h3><p><a href="{library_zip()}">damp-{esc(r["version"])}.zip</a>, or any of the <a href="{GITHUB}/releases">releases</a>. Add its <code>inc/</code> folder to your include path. There is nothing to build or link.</p></div>'
+    get = (f'<div class="ways"><div><h3>Download</h3><p>Version {esc(r["version"])} as a <a href="{library("zip")}">.zip</a> or a <a href="{library("tar.gz")}">.tar.gz</a>. Add its <code>inc/</code> folder to your include path. There is nothing to build or link. The <a href="{LATEST}">latest release</a> says what changed.</p></div>'
            f'<div><h3>CMake</h3><p>With <code>FetchContent</code>:</p><pre><code>FetchContent_Declare(damp\n    GIT_REPOSITORY {GITHUB}.git\n    GIT_TAG v{esc(r["version"])}\n    GIT_SUBMODULES "")\nFetchContent_MakeAvailable(damp)\ntarget_link_libraries(your_fw\n    PRIVATE wetmelon::damp)</code></pre></div>'
            f'<div><h3>PlatformIO</h3><p>From the <a href="{PLATFORMIO}">registry</a>, in <code>platformio.ini</code>:</p><pre><code>lib_deps = wetmelon/damp@{esc(r["version"])}</code></pre></div></div>'
            f'<p>Flags, compilers, and ETL are under <a href="{DOCS[0][2]}#build-setup">Build setup</a>.</p>')
