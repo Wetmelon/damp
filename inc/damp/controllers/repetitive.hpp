@@ -85,7 +85,7 @@ struct RepetitiveSpec {
 
 /**
  * @brief Holds a repetitive controller's configuration: its period, its learning gain, its
- *        robustness filter and its phase lead.
+ *        robustness filter, and its phase lead.
  *
  * The filter is Q(z), with the center tap `q_filter` and `q_half` taps on each side of it, the same
  * on both: `q_side[i - 1]` is the i-th. With `q_half = 0` it is a scalar Q.
@@ -176,7 +176,7 @@ namespace detail {
 /**
  * @brief The result for @p config at `Ts`: invalid_sample_time for a Ts that is not finite and
  *        positive, invalid_parameter for a lead that is not a time (@p lead_ok false), a tuning
- *        that does not run or, with a MaxPeriod, a period and filter that do not fit that buffer;
+ *        that does not run, or, with a MaxPeriod, a period and filter that do not fit that buffer;
  *        else ok.
  */
 template<size_t MaxPeriod, typename T, size_t MaxQHalf>
@@ -540,7 +540,7 @@ public:
         u_cmd_ = T{0};
     }
 
-    /** @brief Returns the configuration in force: the period, the learning gain, the filter's taps and the phase lead. */
+    /** @brief Returns the configuration in force: the period, the learning gain, the filter's taps, and the phase lead. */
     [[nodiscard]] constexpr const auto& config() const { return k_->config; }
     /**
      * @brief Returns whether the controller runs a design.

@@ -54,7 +54,7 @@
  * only when it was (a pose update stops at a refused position).
  *
  * Every Jacobian here is a PatternMatrix: its zeros and ones are known at compile time, so predict,
- * update and reset have no term for what they do not read.
+ * update, and reset have no term for what they do not read.
  *
  * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017), §5–6
  * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013)
@@ -207,7 +207,7 @@ struct InsNoise {
 /**
  * @brief Designs the filter of a strapdown inertial navigator from the noise of its IMU and of a position reading.
  *
- * Designs the filter of a strapdown inertial navigator, which estimates position, velocity, orientation and
+ * Designs the filter of a strapdown inertial navigator, which estimates position, velocity, orientation, and
  * the IMU's biases. The IMU carries the estimate from one sample to the next, and aiding readings (a GNSS or
  * camera position, a velocity, a heading, an orientation) correct it when they arrive. The estimator is an
  * error-state Kalman filter with 15 states. For an orientation alone, see `design::eskf_imu` and
@@ -662,7 +662,7 @@ constexpr void ins_update_pose_heading(
 // =============================================================================
 
 /**
- * @brief Runs a strapdown inertial navigator, which estimates position, velocity, orientation and the IMU's
+ * @brief Runs a strapdown inertial navigator, which estimates position, velocity, orientation, and the IMU's
  *        biases from an IMU and aiding readings.
  *
  * Call `predict(imu, dt)` at every IMU sample, with the time since the previous one, and the update of each
@@ -696,11 +696,11 @@ constexpr void ins_update_pose_heading(
  * negative or not finite.
  *
  * `valid()` is false for a navigator built from a failed design, or from a noise density, an initial
- * covariance or a position covariance that is not positive semidefinite and finite. None of these compiles
+ * covariance, or a position covariance that is not positive semidefinite and finite. None of these compiles
  * when constant-evaluated. At run time the navigator then changes nothing and refuses every reading.
  *
  * @par Algorithm
- * The navigator integrates the nominal state with @f$\omega = \omega_m - b_g@f$, @f$a_b = a_m - b_a@f$ and
+ * The navigator integrates the nominal state with @f$\omega = \omega_m - b_g@f$, @f$a_b = a_m - b_a@f$, and
  * @f$a_n = R(q)\,a_b + g_n@f$:
  * @f[
  *   p \leftarrow p + v\,\Delta t + \tfrac12 a_n \Delta t^2, \qquad
@@ -731,7 +731,7 @@ public:
     constexpr InsNavigator() = default;
 
     /**
-     * @brief Constructs the navigator from its design, in any scalar, at the origin, at rest and at the identity.
+     * @brief Constructs the navigator from its design, in any scalar, at the origin, at rest, and at the identity.
      *
      * A failed design does not compile when constant-evaluated, and the error names its status. At run time
      * the navigator is not valid().
@@ -777,7 +777,7 @@ public:
         x_.q = Quaternion<T>::identity();
     }
 
-    /** @brief Constructs the same navigator in another scalar, with its state, covariance and last status. */
+    /** @brief Constructs the same navigator in another scalar, with its state, covariance, and last status. */
     template<typename U>
     constexpr explicit InsNavigator(const InsNavigator<U>& other)
         : eskf_(other.filter()),
@@ -974,11 +974,11 @@ public:
         record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
-    /** @brief Returns the state: orientation, velocity, position and the two biases. */
+    /** @brief Returns the state: orientation, velocity, position, and the two biases. */
     [[nodiscard]] constexpr const InsState<T>& state() const { return x_; }
     /** @brief Returns the state, writable in place. The covariance does not follow a change. */
     [[nodiscard]] constexpr InsState<T>& state() { return x_; }
-    /** @brief Returns the error-state filter, whose `covariance()` is that of the orientation's, velocity's, position's and two biases' errors. */
+    /** @brief Returns the error-state filter, whose `covariance()` is that of the orientation's, velocity's, position's, and two biases' errors. */
     [[nodiscard]] constexpr const auto& filter() const { return eskf_; }
     /** @brief Returns the error-state filter, writable in place. */
     [[nodiscard]] constexpr auto& filter() { return eskf_; }
@@ -1004,7 +1004,7 @@ public:
     /**
      * @brief Restarts the navigator from a state and a covariance, and forgets the last status.
      *
-     * The noise, the frame and the gravity stay. A covariance that is not positive semidefinite and finite
+     * The noise, the frame, and the gravity stay. A covariance that is not positive semidefinite and finite
      * leaves the navigator not valid() until a reset with one that is.
      *
      * @param x0 The state.

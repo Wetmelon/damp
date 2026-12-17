@@ -92,7 +92,7 @@ struct [[nodiscard]] StepResult {
 };
 
 /**
- * @brief Designs a step from its level, its hold times and its settling tolerance, at the sample period Ts.
+ * @brief Designs a step from its level, its hold times, and its settling tolerance, at the sample period Ts.
  *
  * Designs a single step of a command, held for a set time or until the plant's output settles. Use it
  * to record a plant's step response. With a `settle_rate_tol`, the generator watches the plant's
@@ -106,9 +106,9 @@ struct [[nodiscard]] StepResult {
  * // each tick, until excitation.done(): u = excitation.step(); excitation.observe(y);
  * @endcode
  *
- * @param config Level, hold times and settling tolerance.
+ * @param config Level, hold times, and settling tolerance.
  * @param Ts     Sample period of `step()` [s], finite and positive.
- * @return Design result (@ref StepResult) holding the configuration, Ts and the status.
+ * @return Design result (@ref StepResult) holding the configuration, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.

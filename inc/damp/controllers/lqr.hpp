@@ -10,7 +10,7 @@
  * @brief The linear-quadratic regulator: LQR, the StateFeedback of design::state_feedback's law on the measured state
  *
  * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, Poles{…} or Gain{.K}[, TrackedOutputs{{i, …}}][, MeasuredDisturbance{Bd}][, InputDelay<N>{θ}])
- * (state_feedback.hpp) → StateFeedbackResult → LQR. matlab::lqr, dlqr and place are MATLAB®'s bare
+ * (state_feedback.hpp) → StateFeedbackResult → LQR. matlab::lqr, dlqr, and place are MATLAB®'s bare
  * gains: no runtime takes their results.
  * With an InputDelay the LQR holds the inputs still on their way. step(x) is predict, update(x), control
  * (predict is empty on LQR without an InputDelay). The low-latency tick is update(x), control(),
@@ -36,7 +36,7 @@ namespace damp {
  *        no estimator.
  *
  * `LQR law{res.as<float>()}` refuses any other kind of design, with a message. `LQR law{K}` runs a
- * gain of your own. `StateFeedback` lists the members, the order of the tick and the limits.
+ * gain of your own. `StateFeedback` lists the members, the order of the tick, and the limits.
  *
  * @code
  * static constinit LQR law{kRes.as<float>()};

@@ -21,7 +21,7 @@ namespace design {
 
 /**
  * @struct SteppedSineConfig
- * @brief Sets a stepped sine's table of frequencies, its amplitude and how many cycles of each it runs.
+ * @brief Sets a stepped sine's table of frequencies, its amplitude, and how many cycles of each it runs.
  *
  * The generator runs `cycles_per_freq` periods of each frequency in `frequencies_hz`, in the order of
  * the table, at the same amplitude.
@@ -90,7 +90,7 @@ struct [[nodiscard]] SteppedSineResult {
 };
 
 /**
- * @brief Designs a stepped sine from its table of frequencies, its amplitude and its cycles per frequency, at the sample period Ts.
+ * @brief Designs a stepped sine from its table of frequencies, its amplitude, and its cycles per frequency, at the sample period Ts.
  *
  * Designs a stepped sine, which runs a sine at one frequency after another from a table. Use it to
  * measure a plant's frequency response one frequency at a time, with `begin_bin()` and `push()` of a
@@ -107,9 +107,9 @@ struct [[nodiscard]] SteppedSineResult {
  *
  * @tparam NFreq Number of frequencies
  * @tparam T     Scalar type
- * @param config Frequencies, amplitude, cycles per frequency and start phase.
+ * @param config Frequencies, amplitude, cycles per frequency, and start phase.
  * @param Ts     Sample period of `step()` [s], finite and positive.
- * @return Design result (@ref SteppedSineResult) holding the configuration, Ts and the status.
+ * @return Design result (@ref SteppedSineResult) holding the configuration, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.

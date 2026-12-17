@@ -107,7 +107,7 @@ template<typename T = double>
 /**
  * @brief Max positive i_q for an SPM (i_d = 0) at electrical speed.
  *
- * 0 when a limit, Lq or λ is not finite and positive, or the speed is not finite.
+ * 0 when a limit, Lq, or λ is not finite and positive, or the speed is not finite.
  */
 template<typename T = double>
 [[nodiscard]] constexpr T max_iq(T omega_e, T Vmax, T Imax, T Lq, T R, T lambda) {

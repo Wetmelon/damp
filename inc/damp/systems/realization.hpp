@@ -18,7 +18,7 @@
  *
  * Companion-type forms (canonical, companion) carry the characteristic polynomial's
  * coefficients, so their sensitivity to rounding grows quickly with the order: use them for
- * small models and analysis; deploy a physical, modal or balanced realization.
+ * small models and analysis; deploy a physical, modal, or balanced realization.
  */
 
 
@@ -60,7 +60,7 @@ struct [[nodiscard]] StateScaling {
 };
 
 /**
- * @brief Balance a model by a diagonal state scaling, so A, B and C have comparable magnitudes
+ * @brief Balance a model by a diagonal state scaling, so A, B, and C have comparable magnitudes
  *
  * Applies the Parlett–Reinsch / LAPACK xGEBAL iteration (mat::detail::balance_exponents) to
  * @f$ \left[\begin{smallmatrix} A & B \\ C & 0 \end{smallmatrix}\right] @f$ with the inputs
@@ -70,7 +70,7 @@ struct [[nodiscard]] StateScaling {
  * diagonal, then have 2-norms within a factor of two of each other. The scaling is kept only
  * where it pays (mat::detail::balance_block), so a state whose own dynamics dominate its
  * couplings is left alone. A state in counts beside one in metres stops
- * costing digits in eigenvalue, Riccati and frequency-response computations. The scaling is
+ * costing digits in eigenvalue, Riccati, and frequency-response computations. The scaling is
  * a similarity by powers of two, so it is exact and the transfer function does not change.
  *
  * A model with a non-finite entry is returned unscaled.

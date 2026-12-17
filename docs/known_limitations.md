@@ -19,7 +19,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 
 - The core compiles on ETL with `ETL_NO_STL`, and with `DAMP_MATH_BACKEND_FREESTANDING` or your own `DAMP_MATH_BACKEND_HEADER` for the math ([guide](guide.md#etl-instead-of-the-standard-library)).
 - `make nostd-check` emulates this with `-nostdinc++` on GCC.
-- It has also been checked by hand on Clang 19, Clang 23 and `arm-none-eabi-g++`.
+- It has also been checked by hand on Clang 19, Clang 23, and `arm-none-eabi-g++`.
 - It has not been tried on a toolchain that ships no C++ headers at all, such as `avr-gcc`.
 - `damp/workbench.hpp` always needs the standard library.
 
@@ -32,7 +32,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 
 **Measurement delay:**
 
-- `kalman`, `observer` and `mhe` take a `design::OutputDelay<M>{θ}`. So do `state_feedback` and `mpc` with a filter (a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`).
+- `kalman`, `observer`, and `mhe` take a `design::OutputDelay<M>{θ}`. So do `state_feedback` and `mpc` with a filter (a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`).
 - Its `M·NY` delay states belong to the filter alone.
 - `discretize(sys, Ts, design::InputDelay<N>{θ}, design::OutputDelay<M>{θ})` returns the model with both, which has `NX + N·NU + M·NY` states.
 - The integrators of an LQGI integrate the late reading. They agree with the gain's model at steady state, but not in a transient.
@@ -71,22 +71,22 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with these gaps:
 
 - On a mode switch, `SwitchedController` starts a law that has no `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
-- The disturbance estimate has a limit on an LQG or an MPC with a disturbance model, on an `MHE` and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` at run time (`limits().disturbance`). The estimates of `ESO` and `ADRCController` have none.
+- The disturbance estimate has a limit on an LQG or an MPC with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` at run time (`limits().disturbance`). The estimates of `ESO` and `ADRCController` have none.
 - The integral state of `STSMCController` holds against its `ActuatorLimits` and `ActuatorRateLimits`, but has no limit of its own.
 - A `DemandLimit` is a heuristic on the gain. It has no stability certificate while it binds.
 
 **Units:**
 
 - An integrator limit is in the units of the state it bounds: the I term in output units on a PID (`PIDLimits::integral`), and `ξ ≈ ∫e·dt` on the LQ laws (`IntegralAction::limits`).
-- An `ActuatorRateLimits` is a rate per second, like the rates of a `SlewLimiter`. An MPC, the LQ laws and every SISO law but the ESC take one. On an ESC, a move limit would clip its dither.
+- An `ActuatorRateLimits` is a rate per second, like the rates of a `SlewLimiter`. An MPC, the LQ laws, and every SISO law but the ESC take one. On an ESC, a move limit would clip its dither.
 - The law multiplies the rate by `Ts` for each tick, or by the measured `dt` on `PIDController::step(r, y, dt)`.
 
 ## NaN and ±Inf
 
-- A parameter (a gain, cutoff, time constant, sample time, limit or config field) that is NaN or ±Inf is refused, as each one documents. This holds under `-ffast-math` too.
+- A parameter (a gain, cutoff, time constant, sample time, limit, or config field) that is NaN or ±Inf is refused, as each one documents. This holds under `-ffast-math` too.
 - `+Inf` is refused wherever the value must be finite. An unbounded limit is `numeric_limits::max()`.
-- A `StateSpace` whose `Ts` is NaN, ±Inf or negative is neither discrete nor continuous, and the designs refuse it (`invalid_sample_time`).
-- A filter refuses a reading that is not finite and holds its estimate ([#187](https://github.com/Wetmelon/damp/issues/187)), so a law that runs on a filter keeps a finite command. Nothing else on a tick is checked: a NaN reference, measured state or input to a law without a filter gives a NaN command.
+- A `StateSpace` whose `Ts` is NaN, ±Inf, or negative is neither discrete nor continuous, and the designs refuse it (`invalid_sample_time`).
+- A filter refuses a reading that is not finite and holds its estimate ([#187](https://github.com/Wetmelon/damp/issues/187)), so a law that runs on a filter keeps a finite command. Nothing else on a tick is checked: a NaN reference, measured state, or input to a law without a filter gives a NaN command.
 - Check your readings in firmware with `damp::isfinite`, which holds under `-ffast-math`, before you tick a law.
 
 ## A large operating point in float
@@ -121,7 +121,7 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
   | LQG, 4 states, 2 readings | 3.5 M | 0.44 M |
   | LQG with an `InputDisturbance` and `InputDelay<3>` (8 filter states) | 15 M | 1.7 M |
   | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DareCost` (9 filter states) | 21 M | 2.4 M |
-  | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs and 40 QP iterations | 24 M | 2.8 M |
+  | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs, and 40 QP iterations | 24 M | 2.8 M |
   | `mpc<8, 8>` with `InvariantSet<128>`, 2 states | 130 M | 19 M |
 
   - On g++, every design above but the last fits the default. The MPC with a disturbance model and 4 readings fits it with about 29% to spare.
@@ -130,23 +130,23 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
   - In the MPC with a disturbance model and 2 readings, the filter's design takes about 10 M operations. The MPC samples one model for the filter and the QP. The cost over a period and the terminal DARE take most of the rest.
   - An `InvariantSet` takes most of its design's budget, because it solves a QP for each candidate row.
 - **GCC older than 13.3 (not supported):**
-  - GCC 11 and 12 do not deduce a law through `LQR`, `LQI`, `LQG` or `LQGI` (`LQG law{res}`). `Law<kRes, T>` and `StateFeedback law{res}` do deduce.
+  - GCC 11 and 12 do not deduce a law through `LQR`, `LQI`, `LQG`, or `LQGI` (`LQG law{res}`). `Law<kRes, T>` and `StateFeedback law{res}` do deduce.
   - GCC 11 and 13.2 cannot constant-evaluate `std::bit_cast` of some `float` constants ("cannot be encoded"). A `float` design does this to test them with `damp::isfinite`. GCC 13.3 can.
-- **Clang 18 to 23 inside a template** (a function template, a member of a class template or a generic lambda):
+- **Clang 18 to 23 inside a template** (a function template, a member of a class template, or a generic lambda):
   - There, a type without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)).
   - For example, `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile.
   - `MPCCost` and `Bounds` fail in the same way. Name their types there: `MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}`. An `MPCCost` that does not deduce is refused with a message that says so. It has no deduction guide, because a guide reads the fields in order and not by name: it could not tell `.Rdu = 0.1` from `.Qy = 0.1`.
   - `OutputLimits` and `StateLimits` fail in the same way when an end is set to a `ColVec` declared outside the template. A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
-  - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q` or a local `ColVec`) deduces, and so does an index list in braces. A field set directly to a `ColVec{…}` literal does not on clang.
-  - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `ClassicalDOBSpec`, `PLLSpec`, `StateVariableFilterSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay` and the disturbance models with their `.walk` (`CustomDisturbance` too). So do the lists `TrackedOutputs{0, 2}`, the `.outputs` of a disturbance model, `Harmonics` and `InitialEstimate`, in one pair of braces or two.
+  - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, or a local `ColVec`) deduces, and so does an index list in braces. A field set directly to a `ColVec{…}` literal does not on clang.
+  - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `ClassicalDOBSpec`, `PLLSpec`, `StateVariableFilterSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, and the disturbance models with their `.walk` (`CustomDisturbance` too). So do the lists `TrackedOutputs{0, 2}`, the `.outputs` of a disturbance model, `Harmonics`, and `InitialEstimate`, in one pair of braces or two.
   - The guides of `CustomDisturbance` read its fields in order (`Bd`, `Cd`, `outputs`, `walk`), not by name. With two or more disturbances, a square `ND × ND` matrix right after `Bd` is the walk and any other shape is `Cd`, so `{.Bd = Bd, .walk = q}` deduces. With one disturbance, a `1 × 1` matrix there is `Cd` (the `D` of a SISO plant), and the walk is a scalar. A scalar walk deduces in every form. Name the type for a square `Cd` of two or more rows with neither a walk nor outputs, which only a design without a Kalman filter takes.
-  - The guides of `LQRCost` also read `Q`, `R` and `N` in order, and tell them apart by their shapes. A lone `.Q` or `.R` is square, so it sets both sizes, `NX = NU`. On a plant with as many states as inputs, `LQRCost{.R = R}` is therefore the cost with `Q` zero. On any other plant, give both or name the type: `LQRCost<3, 2>{.R = R}`.
+  - The guides of `LQRCost` also read `Q`, `R`, and `N` in order, and tell them apart by their shapes. A lone `.Q` or `.R` is square, so it sets both sizes, `NX = NU`. On a plant with as many states as inputs, `LQRCost{.R = R}` is therefore the cost with `Q` zero. On any other plant, give both or name the type: `LQRCost<3, 2>{.R = R}`.
   - `ActuatorLimits` and `ActuatorRateLimits` deduce everywhere on both compilers. Their ends are C arrays, so the braces give the count and the scalar, even in `ActuatorLimits{.upper = {kUpper, kUpper}}`.
   - In a template on clang, name the type of the others: `IntegralAction<double>{.Q = 80.0}`, with a list its length too (`IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`), and `DemandLimit<2, float>{…}`.
   - GCC deduces all of them.
 - **Clang 23 with `-ffast-math` on x86:** `float` `asin` and `acos` have errors up to `1.4e-6` near `|x| = 1`. Clang 19, and builds without fast-math, keep the documented `3.1e-7` and `4.8e-7`.
 - **Recursive filters, covariance in float:**
-  - `KalmanFilter`, `ExtendedKalmanFilter` and `UnscentedKalmanFilter` carry the triangular factor `S` of their covariance (`P = S Sᵀ`, `estimation/sqrt_covariance.hpp`). In `float`, it holds a prior 10¹² times the variance of a reading.
+  - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` carry the triangular factor `S` of their covariance (`P = S Sᵀ`, `estimation/sqrt_covariance.hpp`). In `float`, it holds a prior 10¹² times the variance of a reading.
   - `ErrorStateKalmanFilter` (Joseph form) and the INS filters built on it (`sensor_fusion.hpp`, `ins_eskf.hpp`) store `P` itself. This form fails in `float` once `cond(P)` passes about `1/ε`. When `KalmanFilter` still stored `P`, a prior about 10⁵ times the variance of a reading was enough, on a state plus its sensor's bias: `P` became indefinite within a few ticks, and nearly every later update was refused.
   - The ESKF keeps the Joseph form by choice. What fails is a reading of a state plus its own sensor's bias (`C = [1 1]`). The ESKF's IMU biases enter through the propagation, and its aiding readings carry none. In `float`, the shipped INS and MARG filters tracked the `double` filter from priors up to 100 km.
   - A square-root draft of the ESKF cost 1.8 to 5.7 times the cycles on a Cortex-M4F. `F` mixes the bias rows into the dynamic ones, so the triangularization of `[F S, Q½]` is dense, whereas `F P Fᵀ` runs on the pattern of `F`.
@@ -156,7 +156,7 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
   - `KalmanFilter::step` returns the state. `last_status()` says whether its update was refused.
   - A filter that is not `valid()` (a failed design, a model with no sample time, or a noise or `P₀` that does not factor) returns the state unchanged.
   - A reading that is not finite is refused with the estimate and the covariance unchanged, as on the fixed-gain filters ([#187](https://github.com/Wetmelon/damp/issues/187)). A NaN in `C` or `R` is refused too.
-  - `KalmanFilter` and a `FixedGainObserver` keep their last innovation for `innovation()`, the fixed-gain one on every store of its `Law`. The EKF, the UKF and the MHE have none. No filter computes its normalized innovation squared (NIS).
+  - `KalmanFilter` and a `FixedGainObserver` keep their last innovation for `innovation()`, the fixed-gain one on every store of its `Law`. The EKF, the UKF, and the MHE have none. No filter computes its normalized innovation squared (NIS).
 - **Arduino:** you can include Damp's headers before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro, so name the controller `PIController`. A sketch's `abs()` is then the standard library's, because Damp undefines Arduino's macro.
 - **ESKF and Kalman, large Δt:** the ESKF uses a thin-`H` Joseph update. Some Kalman and ESKF transitions assume a small `Δt`; the headers say where.
 - **Host analysis:** some frequency-response helpers take continuous models only, unless you go through a discrete `StateSpace`.
@@ -172,7 +172,7 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
 - **MPC, outputs with feedthrough:**
   - The QP weights and predicts every output of the plant as `y = C·x`, so an output that it weights or bounds must have `D = 0` (`bad_weights` otherwise).
   - The filter can still read an output with feedthrough if the cost leaves it out: a zero row and column in `Qy` (and in the `Qy` of a `TerminalCost`), and no `OutputLimits` row.
-  - `unconstrained_law()` is the law while no limit is active and `y_ref` is held. It leaves out a preview, an input target set at run time and the filter, so its `x` and `d` are `x̂` and `d̂`. `to_state_space()` includes the filter.
+  - `unconstrained_law()` is the law while no limit is active and `y_ref` is held. It leaves out a preview, an input target set at run time, and the filter, so its `x` and `d` are `x̂` and `d̂`. `to_state_space()` includes the filter.
 - **Measured disturbance (`MeasuredDisturbance`):**
   - `d` is held over each period, as the input is, and on an MPC over its horizon too.
   - There is no preview for a `d` known ahead. The law uses the steady state under the `d` it reads now.
@@ -190,7 +190,7 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
   - The design certifies the loop with no limit active (`not_stabilizable` otherwise). An active limit leaves that region. On an unstable plant, only an `InvariantSet` keeps the constrained loop stable and its QP feasible.
   - The default DARE terminal cost needs `RΔu + Ru` positive definite, and a cost that weights every mode on the unit circle. An input combination that moves no weighted output at steady state while `Ru = 0` (possible with more inputs than weighted outputs) is refused (`bad_weights`), because the cost would let it drift. A `TerminalCost` design is refused in the same way.
 - **MPC, a QP that does not finish:**
-  - With a hard output or state limit, or a terminal set, an iterate that ends `MaxIterations`, `Degenerate` or `Infeasible` and is not primal feasible is not applied. The law holds the last applied input, which does not make the outputs or the terminal set feasible again.
+  - With a hard output or state limit, or a terminal set, an iterate that ends `MaxIterations`, `Degenerate`, or `Infeasible` and is not primal feasible is not applied. The law holds the last applied input, which does not make the outputs or the terminal set feasible again.
   - With soft limits only, the law applies the unfinished iterate, clamped to the box on `u`. `last_qp_status()` is the only sign of it.
 - **MPC in `float`:**
   - You can raise `slack_weight` to about 100 times its default of `1e5`. Above that, some ticks end `Degenerate`.

@@ -7,7 +7,7 @@
 
 /**
  * @file toolbox/logic.hpp
- * @brief Provides edge detectors, set and reset latches, on-delay, off-delay and pulse timers, a debounce, a toggle and an up/down counter as blocks whose call returns their output.
+ * @brief Provides edge detectors, set and reset latches, on-delay, off-delay, and pulse timers, a debounce, a toggle, and an up/down counter as blocks whose call returns their output.
  *
  * These are value-returning counterparts of the PLC function blocks: `operator()`
  * returns the primary output, the state is private with named accessors, and
@@ -209,7 +209,7 @@ public:
     [[nodiscard]] constexpr bool value() const { return out_; }
     /** @brief Returns the time elapsed in the current pulse, up to the width. */
     [[nodiscard]] constexpr T elapsed() const { return elapsed_; }
-    /** @brief Clears the output, the elapsed time and the remembered input. */
+    /** @brief Clears the output, the elapsed time, and the remembered input. */
     constexpr void reset() {
         elapsed_ = T{0};
         out_ = false;

@@ -23,7 +23,7 @@ tree.
 | Public API table | [REFERENCE.md](REFERENCE.md) (regen: `make refs` or `python3 tools/gen_reference.py`) |
 | API shape: design calls, delays, ticks, limits, errors, the `Law` spellings | [docs/architecture.md](docs/architecture.md) |
 | Option matrices, one line per design | [docs/design_calls.md](docs/design_calls.md) |
-| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/guide.md, examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design function, option, spec and runtime from the headers |
+| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/guide.md, examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design function, option, spec, and runtime from the headers |
 | Developer front door | [README.md](README.md) (a short blurb for users, then how Damp is built and checked), [docs/architecture.md](docs/architecture.md), [docs/design_calls.md](docs/design_calls.md) |
 
 ## Build and test
@@ -54,12 +54,12 @@ tup --quiet compiledb  # refresh compile_commands.json, no full rebuild
 formatting, the test runner, the backend runners, examples (built *and* run),
 the embedded/freestanding/workbench/no-C++-headers contract checks, the
 runtime-includes check (`law.hpp` and the LQ and MPC runtime cores reach no
-eigensolver, matrix function or discretization), the option matrices of `docs/design_calls.md` against the
+eigensolver, matrix function, or discretization), the option matrices of `docs/design_calls.md` against the
 headers and the codegen budget. It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
 don't conflict on them, and `make refs` regenerates them on `main` after merges.
 `tup tests`, `test_runner`, or a hand-built subset are for iterating, not a
 substitute. `make` builds with g++ (and checks that the product sketches fit
-clang's constexpr budget); a change to deduction, templates or NaN handling
+clang's constexpr budget); a change to deduction, templates, or NaN handling
 also wants `make clang-tests`, which builds the runners with clang
 (`clang-tests/`, skipped without clang++ 19+ on PATH). A check whose tool is
 missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA, g++ 13.3) passes
@@ -67,7 +67,7 @@ without running, and `make` names it on its last lines: a pass covers only
 what ran. `make STRICT=1` fails on a skip instead, and `make release-check`
 always does: run it before tagging, not per change. There is no CI.
 
-**Codegen budget** (`checks/codegen/`, #307): a reference tick per family (PID, LQR, LQI, an LQG and an MPC with a disturbance model, a Kalman and an ESKF update, a biquad, a FIR), each an `extern "C"` function in its own file, compiled with `arm-none-eabi-g++` at -O2, -O3 and -Os and with clang 19 and the newest clang at -O2, for a Cortex-M33, M4F and M7. `make` fails when a tick's static instruction count or `cycle_guesser.py` estimate grows more than 2% past `checks/codegen/budget.txt`, when it gains a VDIV, a VSQRT or a library call, or when it calls a soft-float routine. A change that moves a tick on purpose runs `make codegen-budget` and commits the table with it; a conflict in the table is resolved the same way. A compiler that is missing, or of another version than the table's, is skipped and named on `make`'s last lines; `CONFIG_CODEGEN_CLANG19` and `CONFIG_CODEGEN_CLANG` in `tup.config` name the two clangs. `make codegen-release-check` compares the rows `make` leaves out: the ticks about an operating point but for one build, a soft-float Cortex-M3, and TI's compilers for a Cortex-R5F and a C29 (`CONFIG_TI_ARM_CLANG`, `CONFIG_TI_C29_CLANG`).
+**Codegen budget** (`checks/codegen/`, #307): a reference tick per family (PID, LQR, LQI, an LQG and an MPC with a disturbance model, a Kalman and an ESKF update, a biquad, a FIR), each an `extern "C"` function in its own file, compiled with `arm-none-eabi-g++` at -O2, -O3, and -Os and with clang 19 and the newest clang at -O2, for a Cortex-M33, M4F, and M7. `make` fails when a tick's static instruction count or `cycle_guesser.py` estimate grows more than 2% past `checks/codegen/budget.txt`, when it gains a VDIV, a VSQRT, or a library call, or when it calls a soft-float routine. A change that moves a tick on purpose runs `make codegen-budget` and commits the table with it; a conflict in the table is resolved the same way. A compiler that is missing, or of another version than the table's, is skipped and named on `make`'s last lines; `CONFIG_CODEGEN_CLANG19` and `CONFIG_CODEGEN_CLANG` in `tup.config` name the two clangs. `make codegen-release-check` compares the rows `make` leaves out: the ticks about an operating point but for one build, a soft-float Cortex-M3, and TI's compilers for a Cortex-R5F and a C29 (`CONFIG_TI_ARM_CLANG`, `CONFIG_TI_C29_CLANG`).
 
 **Windows: run `make` from PowerShell or cmd, not Git Bash.** Git Bash puts MSYS `sh` first on PATH, whose tools write `*-pipe-nt-*` files that tup rejects ("was written to, but is not in .tup/db") and whose coreutils go missing inside tup jobs (`basename: command not found`). From PowerShell, `sh` is `C:\Tools\binutils\bin\sh.exe` (busybox), which works.
 
@@ -96,14 +96,14 @@ of both with the g++ at `CONFIG_GCC_FLOOR` in `tup.config` (`tools/gcc_floor_che
 | `damp/workbench.hpp` | Host: analysis, sim, `matlab::` |
 
 - `damp::design::` — heavy CST synthesis only (not PWM-rate).
-- **Design calls:** the plant, `Ts` for a continuous one and the spec (a cost, a gain spec or a rule) are positional; everything else is a trailing pack of typed options, at most one per kind, refused at compile time otherwise.
+- **Design calls:** the plant, `Ts` for a continuous one, and the spec (a cost, a gain spec, or a rule) are positional; everything else is a trailing pack of typed options, at most one per kind, refused at compile time otherwise.
 - **Delays:** a delay is a model of the plant, an `InputDelay<N>{θ}` or `OutputDelay<M>{θ}` option of the sampled design, never a parameter of a law's tick.
 - **Noise:** on a continuous plant `KalmanNoise{.Q, .R}` is a density and a variance, the continuous-discrete Kalman filter: the design integrates `.Q` over the period, and `.R` is each reading's variance, which no design scales by `Ts`.
 - **Ticks:** estimators `predict` / `update`, controllers `control`, and `step` is predict, update, control; a SISO law's `step(r, y)` is its whole tick. An estimator's `predict` and `update` return nothing (`last_status()` says what the update did), and its `step` returns the estimate. `back_calculate(u_sat, u_ff = {})` records the input applied, and `track(u, …)` replaces `step` while another source drives the plant.
 - **Limits:** a law's limits are `Bounds` from its design's options, read with `limits()` and set with `set_limits(lim)`, and the tick returns a command inside them.
 - **Operating point:** a design about a point (a linearization as the plant, or a `design::OperatingPoint` option) gives a runtime whose every argument and accessor is absolute, its limits and `set_operating_point(op)` on the plant's point included; a deviation is internal, under an internal name (`at_command()`), and each difference from the point is formed once, fenced (`detail::formed`).
 - **Errors:** no exceptions and no run-time faults: a refusal is a compile error only under constant evaluation, and at run time a `DesignStatus` or `valid()`, for the application to decide.
-- **Deploy:** a `constexpr` design deploys as `Law<kRes, T>` (constants of the type), `::Tunable` (members) or `::Dense`, and a design made at start-up as `::Dense`.
+- **Deploy:** a `constexpr` design deploys as `Law<kRes, T>` (constants of the type), `::Tunable` (members), or `::Dense`, and a design made at start-up as `::Dense`.
 
 The narrative behind each line, and the vocabulary types: [docs/architecture.md](docs/architecture.md).
 
@@ -129,17 +129,17 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 - An option a design leaves out costs its `Law` no code and no RAM: `checks/pay_for_use.cpp` fails `make` where it costs code, and the tests, comparing sizes as relations and never byte counts, where it costs RAM (#274).
 - Every product with a matrix of a `constexpr` design's `Law` goes through `detail::sparse_mul`. A new runtime with a matrix gets the three stores through it: dense members, and one `Store<Res, T, Constant>` template whose matrices are `detail::OnDesign<kM, Constant>` (the nonzeros as members or as constants of the type).
 - `Law` is written once, in `controllers/law.hpp`. A family registers its result with a `detail::law_family` specialization and writes no `Law` of its own (`controllers/detail/law_family.hpp`):
-  - a family of matrices names its runtime on each store, `dense`, `tunable` and `constant`;
+  - a family of matrices names its runtime on each store, `dense`, `tunable`, and `constant`;
   - a family of scalar gains derives from `detail::gain_set_family` and gives `runtime<Res, T, Gains>` and the checked `gain_set<Res, T>()` on the design's structure, which its runtime reads through the store, `k_->Kp`.
 
 ### Operating points
 
-A runtime about a point works in deviations inside, and the user sees none of them. [docs/architecture.md](docs/architecture.md#operating-point) gives the frames and the reasons; `tests/test_operating_point_design.cpp` (the LQ laws and the filters), `tests/test_operating_point_qp.cpp` (MPC), `tests/test_operating_point_mhe.cpp` (MHE) and `tests/test_operating_point_inverse.cpp` (model inverses and linearizations) check each rule against the hand-offset design, the same design without the point ticked on the deviations.
+A runtime about a point works in deviations inside, and the user sees none of them. [docs/architecture.md](docs/architecture.md#operating-point) gives the frames and the reasons; `tests/test_operating_point_design.cpp` (the LQ laws and the filters), `tests/test_operating_point_qp.cpp` (MPC), `tests/test_operating_point_mhe.cpp` (MHE), and `tests/test_operating_point_inverse.cpp` (model inverses and linearizations) check each rule against the hand-offset design, the same design without the point ticked on the deviations.
 
 - A law or an estimator about a point is absolute at every boundary:
-  - in: readings, inputs, references, a planned trajectory, `reset(x0)` and `set_state(x)`;
+  - in: readings, inputs, references, a planned trajectory, `reset(x0)`, and `set_state(x)`;
   - out: the command, `applied()`, `state()`, `step()`'s return and every estimate;
-  - limits: in the design's options, `limits()` and `set_limits(lim)` alike. One the tick reads as a deviation is shifted where the limit or the point is set (`detail::bounds_less`, `detail::demand_box_about`), never on the tick.
+  - limits: in the design's options, `limits()`, and `set_limits(lim)` alike. One the tick reads as a deviation is shifted where the limit or the point is set (`detail::bounds_less`, `detail::demand_box_about`), never on the tick.
 - `set_operating_point(op)` takes the plant's point, the `design::OperatingPoint` the design took, on every runtime:
   - `.x` and `.u` left out are 0, and `.y` left out does not compile on a runtime that reads it (a filter's readings, y_ref in y's units, output limits);
   - a runtime whose model holds more than the plant (delay states, a measured disturbance's input) places the point on it itself (`detail::filter_point`), and `operating_point()` returns the plant's point. A filter's type names the plant its point is of (`detail::PointPlant`, the last parameter of `design::ObserverResult`), so a point of another size does not compile;
@@ -157,7 +157,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - a `StateSpace` with an `OperatingPoint` option has no model to ask. The caller states that it is the deviation's model about that point.
 - A design without a point pays nothing: the type it had, no storage, the same tick. A point is there only where the user named one: `design::linearize` without an `OperatingPoint` is about none (`LinearizationResult::about_point`).
 - A new law or estimator that takes a point gets a float test at a far point (`kFar`, x_op = 4096) against the hand-offset design, to a few ulps:
-  - every reading, input and reference goes through `handed_over()` (a volatile), as a sensor's would. A test that forms y_op + δy where the compiler sees it lets fast-math cancel the point for free, and hides the bug or invents one in the hand design;
+  - every reading, input, and reference goes through `handed_over()` (a volatile), as a sensor's would. A test that forms y_op + δy where the compiler sees it lets fast-math cancel the point for free, and hides the bug or invents one in the hand design;
   - the runner builds it at `-O3 -ffast-math`. Check it at `-O2` and at `-O3 -ffast-math -march=x86-64-v3` too.
 
 ### Naming
@@ -182,20 +182,20 @@ A runtime about a point works in deviations inside, and the user sees none of th
   depend on units; `default_tol<T>()` only for convergence of an
   already-relative quantity. Always `damp::` math and backed aliases in
   `inc/damp` and tests (tests may use `std::` math as an oracle only). That
-  includes traits, limits and concepts (`damp::is_same_v`, `damp::numeric_limits`,
+  includes traits, limits, and concepts (`damp::is_same_v`, `damp::numeric_limits`,
   `damp::floating_point`): `make nostd-check` builds the core with no C++ standard
   headers. New names go in both branches of `backend.hpp`. No structured bindings
   on `damp::tuple`; use `damp::get`.
 - No virtuals, heap, exceptions, or global mutable state in core.
 - No backwards-compat burden: clarity over API stability.
 - **`detail` namespaces:** an internal lives in the `detail` of the namespace whose code calls it: `damp::detail` for the runtimes and systems, `design::detail` for the designs, `mat::detail`, `sim::detail` and so on. No one-off `foo_detail` namespaces.
-  - A helper both sides call stays in `damp::detail`, and the other side's `detail` names it with one using-declaration in the header that defines it, as `status.hpp` does `refused`. So does a helper of `systems/`, `math/` or `toolbox/` that only designs call.
+  - A helper both sides call stays in `damp::detail`, and the other side's `detail` names it with one using-declaration in the header that defines it, as `status.hpp` does `refused`. So does a helper of `systems/`, `math/`, or `toolbox/` that only designs call.
   - A check a runtime's `set_gains` or `set_limits` shares with its design is one both sides call (`pid_gain_set`, `mhe_box_bounds`, `dob_rates`).
   - A lower layer's `detail` may be called from the layers above it, never from beside or below, and `design::detail` never from a runtime.
   - `make` checks it, and `tools/detail_namespace_check.py` spells out every rule and the layers' order.
 - **Headers:** a name users spell is in a public header, and `detail/` holds `detail::` only.
   - A public header exports (`// IWYU pragma: export`) what its users name to call and deploy it: `Law` (`controllers/law.hpp`, through the header that registers the design), its configs and results, and the option types only its designs take (`KalmanNoise`, the disturbance models).
-  - Vocabulary types (`Matrix`, `StateSpace`, `Bounds`, `InputDelay`) are the user's own includes, or come with `control.hpp`, which exports every public header, `backend.hpp` and `math/math.hpp`.
+  - Vocabulary types (`Matrix`, `StateSpace`, `Bounds`, `InputDelay`) are the user's own includes, or come with `control.hpp`, which exports every public header, `backend.hpp`, and `math/math.hpp`.
   - A part of an umbrella (`matrix/core.hpp`, …) says `// IWYU pragma: private, include "damp/matrix/matrix.hpp"`, and every `detail/` header says `// IWYU pragma: private`.
   - `matrix/matrix.hpp` is the matrix type: its nine parts (`core`, `colvec`, `rowvec`, `block`, `views`, `concat`, `const_matrix`, `pattern_matrix`, `matrix_traits`) are private to it. The linear algebra is six public modules (`decomposition`, `solve`, `eigen`, `svd`, `functions`, `generalized_eigen`), which `matrix/linalg.hpp` exports with `matrix.hpp`. A library header that calls linear algebra includes the module it calls, not `linalg.hpp`, which only `control.hpp` exports: a runtime header that needs a solve then reaches no eigensolver.
   - A private header's exports stop at it, so a public header exports the public ones its users name itself (`lqr.hpp` exports `law.hpp`).
@@ -203,6 +203,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 
 ### Docs (Doxygen)
 
+- Lists take the Oxford comma, in comments, docs, and commit messages: `A, B, and C`.
 - Public surfaces need `@brief` (feeds `REFERENCE.md`). `@file` once per header.
 - **Math placement**
   - `@brief` / `@param` / `@return` / `@retval` / `@tparam` / `///<` one-liners:
@@ -219,15 +220,15 @@ A runtime about a point works in deviations inside, and the user sees none of th
   method, its source (`@see`), what it guards against, its limits. Not in the
   CHANGELOG.
 - A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the weights.
-- `@brief`, `@param`, `@return` and `///<` are ASCII or Unicode, never LaTeX in any spelling: clangd shows them in editor hovers.
+- `@brief`, `@param`, `@return`, and `///<` are ASCII or Unicode, never LaTeX in any spelling: clangd shows them in editor hovers.
 
 ### Reference pages
 
-`make site` (`tools/gen_site.py`) writes a page per public `design::` function, per option, per spec and per runtime from the headers, through MrDocs, and a page per group of small blocks (the toolbox, the encoders' decoding). It stops on one its `CATEGORIES` or `BLOCKS` does not place. The sidebar's top level holds only what a topic is for, its main designs: a helper, a conversion or a variant (`suggest_mpc_horizon`, `to_coeffs`) goes in `MORE`, which folds it under More functions. The full lists are the Reference and Reference index pages, `REFERENCE.md` and `REFERENCE_INDEX.md` written by the same script (`tools/gen_reference.py`) from the headers as they are. It reads these, so every one of them follows them:
+`make site` (`tools/gen_site.py`) writes a page per public `design::` function, per option, per spec, and per runtime from the headers, through MrDocs, and a page per group of small blocks (the toolbox, the encoders' decoding). It stops on one its `CATEGORIES` or `BLOCKS` does not place. The sidebar's top level holds only what a topic is for, its main designs: a helper, a conversion, or a variant (`suggest_mpc_horizon`, `to_coeffs`) goes in `MORE`, which folds it under More functions. The full lists are the Reference and Reference index pages, `REFERENCE.md` and `REFERENCE_INDEX.md` written by the same script (`tools/gen_reference.py`) from the headers as they are. It reads these, so every one of them follows them:
 
 - **A design's overloads:**
   - `@brief`: one sentence on what that form designs, shown beside the form's call under Description and as the call builder's tooltip on the form.
-  - The body: what that form does. The first overload in the header opens with one paragraph on the design as a whole, the page's lede. The lede's first sentence is the design's line in the index and the sidebar's tooltip, so it starts with its verb and says what the design gives (`Designs a notch, which removes a narrow band around one frequency.`), never a formula, a refusal or a detail of the method.
+  - The body: what that form does. The first overload in the header opens with one paragraph on the design as a whole, the page's lede. The lede's first sentence is the design's line in the index and the sidebar's tooltip, so it starts with its verb and says what the design gives (`Designs a notch, which removes a narrow band around one frequency.`), never a formula, a refusal, or a detail of the method.
   - `@param` for each positional argument (the plant, `Ts`, the spec) and one for `opts`: Input arguments, a row each with the argument's type. The type of a spec slot shows as the spec types it takes, each linked to its page. The `opts` text's "in any order, at most one of each kind" is the rule the Options section states, and the row links there.
   - The two forms `fn(sys, …)` and `fn(plant, Ts, …)` show as one, `fn(sys, [Ts,] …)`. Each overload's `@param` says what that overload takes, so an editor's hover is exact: the form without `Ts` a discrete plant (or a continuous one where it designs the gain alone), the form with `Ts` a continuous one. Where the two texts differ, the row shows both, labelled Without `Ts` and With `Ts`. The form with `Ts` says only what `Ts` changes, under "With Ts"; a delay, which only it takes, needs no note saying so: the page says it under the delay.
   - `@tparam` for each template argument the caller spells, shown under Input arguments.
@@ -237,15 +238,15 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - `@par Algorithm`, and `@see` for the papers (References). An `@see` that opens with a name of Damp's goes under See also instead, its names linked to their pages.
   - What a spec type means (its fields, their units, its time domain) goes on the spec type; the design says only what differs on it.
 - **A design function without options** (`design::notch`, `design::minreal`, `design::chirp`) follows the same conventions, without the Options. A `design::` function that is no use to a caller goes in `design::detail` instead of getting a page.
-- **A runtime:** a public type with member functions in `controllers/`, `estimation/`, `filters/` or `design/`. The page links the designs whose result its constructors take, and each of those design pages links back.
+- **A runtime:** a public type with member functions in `controllers/`, `estimation/`, `filters/`, or `design/`. The page links the designs whose result its constructors take, and each of those design pages links back.
   - `@brief`: one sentence in the voice below, with what it runs (`Runs a second-order IIR section, such as a notch or a band-pass.`). The body says how to use it: the tick, its order where it matters, and an `@code` with the design and the tick.
   - Every public constructor and member function has a one-sentence `@brief`, and a `@param` or a `@return` where the name does not say it all. A `@return` gives what comes back, not its type.
   - A table headed `| Member | What it is |` (or with a third column) in the body leads the page's Object functions. A type takes one when its functions come from a `detail` base, which MrDocs does not see, or when its members read better in pairs (`limits(), set_limits(lim)`). `make site` warns of a public function with neither a `@brief` nor a row.
   - `@tparam` for each template argument.
-- **A block:** a type or a function of `toolbox/`, `encoder/` or `trajectory/`. Its page shows a header's types and functions (`BLOCKS`), and opens with the header's own `@brief`, under its `@file`.
-- **An option type:** a one-sentence `@brief`, its summary line on every design page and its tooltip in the call builder; a body with what it means on every design that takes it, written once; and a `///<` on each field for the user: its meaning, units and default. A note for maintainers is a `//` comment. Its page shows the body, the type as a call spells it with its fields, and every design that takes it, each with its note.
-- **A spec type** (a cost, poles, a gain, a rule, a design's `*Spec` or `*Gains`, the models a PID rule tunes on): as an option type, and its page lists the designs that take it, by the argument it fills. `make site` finds them in the `<design>_spec` lists, `SLOT_TYPES` and the designs' parameter types, and stops on one `CATEGORIES` does not place.
-- **A brief's voice** (a design's, an option's, a spec's, a runtime's or a block's): a whole sentence that starts with its verb and says what the thing does, in words an engineer uses (`Designs a lead section that adds phase at a crossover, deployed at Ts.`, `Bounds the command u, per input.`, `Models an unmeasured offset on each reading, …`). It never restates the name it documents, which the page's heading or the button already shows, and never opens with a noun and a colon (`A measured disturbance: a known input …`).
+- **A block:** a type or a function of `toolbox/`, `encoder/`, or `trajectory/`. Its page shows a header's types and functions (`BLOCKS`), and opens with the header's own `@brief`, under its `@file`.
+- **An option type:** a one-sentence `@brief`, its summary line on every design page and its tooltip in the call builder; a body with what it means on every design that takes it, written once; and a `///<` on each field for the user: its meaning, units, and default. A note for maintainers is a `//` comment. Its page shows the body, the type as a call spells it with its fields, and every design that takes it, each with its note.
+- **A spec type** (a cost, poles, a gain, a rule, a design's `*Spec` or `*Gains`, the models a PID rule tunes on): as an option type, and its page lists the designs that take it, by the argument it fills. `make site` finds them in the `<design>_spec` lists, `SLOT_TYPES`, and the designs' parameter types, and stops on one `CATEGORIES` does not place.
+- **A brief's voice** (a design's, an option's, a spec's, a runtime's, or a block's): a whole sentence that starts with its verb and says what the thing does, in words an engineer uses (`Designs a lead section that adds phase at a crossover, deployed at Ts.`, `Bounds the command u, per input.`, `Models an unmeasured offset on each reading, …`). It never restates the name it documents, which the page's heading or the button already shows, and never opens with a noun and a colon (`A measured disturbance: a known input …`).
 - MrDocs does not parse Markdown headings in a comment: they come out as plain text. Use `@par`. `make site` carries a Markdown table past it: each row on one line, a `|` in a cell written `\|`.
 - MrDocs reads a comment as Markdown, so:
   - an underscore after a non-ASCII letter starts emphasis (`ω_bw … ω_bw`): use `@f$\omega_{bw}@f$` or a plain name;
@@ -260,7 +261,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 ### CHANGELOG and release notes
 
 - CHANGELOG: one line per entry, one or two sentences: what changed and what it
-  means for a user, at most one number. Mechanism, measurements and citations go
+  means for a user, at most one number. Mechanism, measurements, and citations go
   in the Doxygen and the commit message.
 - GitHub release notes are shorter still: a summary line, one line per
   user-visible change, and a link to the CHANGELOG.
@@ -281,7 +282,7 @@ abstract IEEE; runtime hardens around fast-math (`damp::isfinite` is bit-pattern
 based; no fragile cancellations; no ±Inf sentinels).
 
 A guard that refuses a floating-point value tests it with `damp::isfinite`,
-`damp::finite_positive` or `damp::finite_non_negative`, never with a comparison
+`damp::finite_positive`, or `damp::finite_non_negative`, never with a comparison
 alone (`!(x > 0)`, `x <= 0`, `!(lo <= hi)`, `x != x`, `std::isnan`): under
 `-ffinite-math-only` a comparison on a NaN may come out either way (g++ `-O3`
 folds `!(x > 0)` to `x <= 0`, and x86 reads `NaN == 0` as true). A value that
@@ -295,7 +296,7 @@ A runtime that corrects its estimate with an innovation formed from it (a filter
 
 ### Safety profile
 
-Inspired by MISRA C++, AUTOSAR C++14, JSF AV C++ and the C++ Core Guidelines;
+Inspired by MISRA C++, AUTOSAR C++14, JSF AV C++, and the C++ Core Guidelines;
 not a compliance target. Core = everything reachable from `damp/control.hpp`.
 Host headers (`analysis/`, `simulation/`, `matlab.hpp`, `workbench.hpp`) are
 exempt.
@@ -341,7 +342,7 @@ fallthrough, shadowing); clang-tidy.
   `-fno-exceptions` is the guarantee.
 - No `final` / `override` (there are no virtuals). No trap paths: nothing
   reachable at run time is `[[noreturn]]`.
-- No forced inlining (#306): no `always_inline`, `flatten` or unroll pragma in
+- No forced inlining (#306): no `always_inline`, `flatten`, or unroll pragma in
   `inc/`. A pack fold carries a design's structure (masked gains, `PatternMatrix`,
   `ConstMatrix`) in a function template whose parameters are the data, never a
   capturing lambda; a dense loop is a loop, past the 16 entries an entry-wise

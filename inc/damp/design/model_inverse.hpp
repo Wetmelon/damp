@@ -23,7 +23,7 @@
  *
  * The plant is a StateSpace or a linearization, which carries its operating point (an
  * OperatingPoint option names one for a StateSpace). About a point the maps are the deviation
- * model's and x*, u* and y* are absolute, as a regulator about the same point takes x_ref and u_ref
+ * model's and x*, u*, and y* are absolute, as a regulator about the same point takes x_ref and u_ref
  * (beside y_ref a law takes them as a difference from its target): each result holds the point, and
  * the runtime takes it off what it reads, runs the maps on the deviations, and adds it to what it
  * returns.
@@ -374,7 +374,7 @@ template<PlantModel P, typename... Opts>
  * At rest d = 0 and s = 0, so x* = X_h·y* is the steady state a law's target holds at y_ref = y*.
  *
  * About an operating point (a linearization as the plant, or an OperatingPoint option) the maps are
- * the deviation model's and y*, x* and u* are absolute: @c operating_point holds the point on the
+ * the deviation model's and y*, x*, and u* are absolute: @c operating_point holds the point on the
  * model, and the runtime runs the maps on @f$ y^\star_k - y_{op} @f$, formed first, and adds
  * @f$ x_{op} @f$ and @f$ u_{op} @f$ to what they give. X_h·y* and X_h·y_op taken apart each round
  * at the point's size, and their difference keeps that rounding.
@@ -406,7 +406,7 @@ struct [[nodiscard]] OutputInverseResult {
     T                             output_miss{0};                      ///< Largest error of an output of C·x* + D·u* when a unit step in the reference enters at the end of the preview: 0 without unstable zeros, above 1 an error larger than the step
     bool                          success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                  status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
-    [[no_unique_address]] Point   operating_point{};                   ///< The operating point on the inverse's model, present only about a point (OP): x_op, each delay state at u_op, u_op, and y_op on the controlled outputs, so y*, x* and u* are absolute
+    [[no_unique_address]] Point   operating_point{};                   ///< The operating point on the inverse's model, present only about a point (OP): x_op, each delay state at u_op, u_op, and y_op on the controlled outputs, so y*, x*, and u* are absolute
     [[no_unique_address]] Tracked tracked_outputs{};                   ///< The controlled outputs' indices among the plant's, in order, present only about a point (OP): where set_operating_point reads y_op in a plant's point
 
     /** @brief True when the design succeeded (success). */
@@ -536,7 +536,7 @@ struct DiskSchur {
     size_t               stable{0};                           ///< Eigenvalues with |λ| < 1, counting a pair as two
     damp::array<T, NX>   wr{};                                ///< Real parts of the eigenvalues, in no order
     damp::array<T, NX>   wi{};                                ///< Their imaginary parts
-    DesignStatus         status{DesignStatus::not_converged}; ///< ok, singular (an eigenvalue on the unit circle) or not_converged
+    DesignStatus         status{DesignStatus::not_converged}; ///< ok, singular (an eigenvalue on the unit circle), or not_converged
 
     /** @brief V = D·Z: Schur coordinates to the model's, column j the model-coordinate image of ζⱼ. */
     [[nodiscard]] constexpr Matrix<NX, NX, T> basis() const {
@@ -1009,7 +1009,7 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
 /**
  * @brief The inverse @p res about the point @p plant carries or an OperatingPoint among @p opts gives
  *        (point_of): the point on its model (filter_point) with y_op on the controlled outputs,
- *        which its runtime works about, so y*, x* and u* are absolute; refused with a
+ *        which its runtime works about, so y*, x*, and u* are absolute; refused with a
  *        linearization's status (model_status), and with invalid_parameter for a point that is
  *        not finite. Itself without a point.
  */
@@ -1070,7 +1070,7 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * shorter preview than a step.
  *
  * The plant is a `StateSpace` or a linearization, which carries its operating point. About a point,
- * the maps are the deviation model's while `y*`, `x*` and `u*` are absolute: the runtime subtracts
+ * the maps are the deviation model's while `y*`, `x*`, and `u*` are absolute: the runtime subtracts
  * the controlled outputs' `y_op` from the reference and adds `x_op` and `u_op` to what the maps
  * give, so a reference held at `y_op` returns `x_op` and `u_op`. A failed linearization is refused
  * with its own status, and one whose point is not at rest with `not_at_rest`.
@@ -1579,7 +1579,7 @@ struct TargetPoint {
  *
  * @par Operating point
  * About an operating point (a design on a linearization, or with an `OperatingPoint` option), `y*`,
- * `x*` and `u*` are absolute, as a regulator about that point takes `x_ref` and `u_ref`. Beside
+ * `x*`, and `u*` are absolute, as a regulator about that point takes `x_ref` and `u_ref`. Beside
  * `y_ref`, a law takes them as a difference from its target.
  *
  * @par A design that failed
@@ -1627,7 +1627,7 @@ struct OutputInverse {
     [[no_unique_address]] Store::zero_dynamics zero_dynamics{};       ///< The stable zero dynamics
     [[no_unique_address]] Store::zero_preview  zero_preview{};        ///< Their input per unit preview step
     [[no_unique_address]] Store::u_zero        u_zero{};              ///< u* per unit zero-dynamics state
-    [[no_unique_address]] Point                point{};               ///< The operating point y*, x* and u* are absolute about (a design that took one)
+    [[no_unique_address]] Point                point{};               ///< The operating point y*, x*, and u* are absolute about (a design that took one)
     ColVec<NX, T>                              zero_dynamics_state{}; ///< The stable zero dynamics' state (0 at rest)
 
     /** @brief Constructs an inverse with no design: `valid()` is false and `step()` returns 0, until a design is assigned or `set_gains` installs one. */

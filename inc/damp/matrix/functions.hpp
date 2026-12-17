@@ -7,7 +7,7 @@
 
 /**
  * @file functions.hpp
- * @brief Matrix norms, determinant and rank, and matrix functions (expm, sqrt, log,
+ * @brief Matrix norms, determinant, and rank, and matrix functions (expm, sqrt, log,
  *        pow, sin/cos, sinh/cosh)
  */
 
@@ -949,7 +949,7 @@ template<typename T, size_t N>
  *
  * Computes the principal square root @f$ X = \sqrt{A} @f$ with @f$ X\cdot X = A @f$ and every
  * eigenvalue of X in the open right half-plane. A real Schur form @f$ A = Z T Z^\top @f$
- * of the balanced matrix D⁻¹AD (balancing, Hessenberg reduction and Francis double-shift QR,
+ * of the balanced matrix D⁻¹AD (balancing, Hessenberg reduction, and Francis double-shift QR,
  * detail::real_schur as in compute_eigenvalues, with the permutation folded into Z; √A = D·√(D⁻¹AD)·D⁻¹, so graded units cost no accuracy) reduces the
  * problem to the quasi-triangular T: each 1×1 or 2×2 diagonal block has a closed-form root, and
  * each off-diagonal block of R solves a Sylvester equation of at most 4 unknowns,
@@ -1231,7 +1231,7 @@ struct TrigPair {
 };
 
 /**
- * @brief sin/cos (σ = −1) or sinh/cosh (σ = +1) of A by scaling, Taylor series and double-angle recovery.
+ * @brief sin/cos (σ = −1) or sinh/cosh (σ = +1) of A by scaling, Taylor series, and double-angle recovery.
  *
  * The series run to X²¹/21! and X²⁰/20! on X = A/2ˢ with ‖X‖∞ ≤ 1/2, then s steps of
  * odd(2X) = 2·odd(X)·even(X), even(2X) = 2·even(X)² − I, identities shared by both pairs. A small

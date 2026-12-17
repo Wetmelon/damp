@@ -7,16 +7,16 @@
 
 /**
  * @file toolbox/timing.hpp
- * @brief Provides non-blocking software timers: a stopwatch, a one-shot timeout and a periodic trigger.
+ * @brief Provides non-blocking software timers: a stopwatch, a one-shot timeout, and a periodic trigger.
  *
- * They answer "how long since", "has it been N ticks yet" and "do this every N ticks"
+ * They answer "how long since", "has it been N ticks yet", and "do this every N ticks"
  * without blocking. Each takes the elapsed amount `dt` per call, so it does not depend
  * on a clock source, and each is `constexpr` and allocation-free.
  *
  * The time type `T` defaults to `uint32_t`, a free-running tick or millisecond
  * counter, but any arithmetic type works; use `float` or `double` for `dt` in seconds.
  *
- * The IEC 61131-3 `TON`, `TOF` and `TP` timers in `iec61131.hpp` suit ladder-style
+ * The IEC 61131-3 `TON`, `TOF`, and `TP` timers in `iec61131.hpp` suit ladder-style
  * logic; these suit general scheduling.
  *
  * @see iec61131.hpp for the standard PLC timers.

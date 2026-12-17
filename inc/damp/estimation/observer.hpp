@@ -57,7 +57,7 @@ namespace design {
  * `design::observer` takes it as its spec, the argument after the plant (and Ts):
  * `design::observer(plant, kTs, ObserverPoles{-30.0, -35.0, -40.0}, InputDisturbance{})`.
  * `design::state_feedback` and `design::mpc` take it among their trailing options in place of a
- * KalmanNoise, with any spec of the law's own gain (an LQRCost, Poles or a Gain):
+ * KalmanNoise, with any spec of the law's own gain (an LQRCost, Poles, or a Gain):
  * `design::state_feedback(plant, kTs, LQRCost{.Q = Q, .R = R}, ObserverPoles{-40.0, -40.0, -40.0}, InputDisturbance{})`.
  * Either way the filter is the FixedGainObserver in the current form,
  * @f$\hat x[k|k] = \hat x[k|k-1] + M(y - C\hat x[k|k-1] - D u)@f$, on the model the Kalman design would
@@ -141,12 +141,12 @@ ObserverJordanPoles(const JordanBlock<T> (&)[NB], Rest...) -> ObserverJordanPole
  * converge (`not_converged`).
  *
  * Use it for a gain tuned by hand, carried over from another tool, or designed elsewhere (an H∞ or a
- * loop-shaping filter). It deploys with the same runtime, `Law` and options as the others. The size and
+ * loop-shaping filter). It deploys with the same runtime, `Law`, and options as the others. The size and
  * the scalar are deduced from M, and a scalar is 1 × 1.
  *
  * It also serves a sensor read every N control ticks, such as an encoder. Call `predict()` each tick and
  * `update()` only when a reading arrives. On [θ, ω], and on a load with an InputDisturbance, each predict
- * moves θ̂ by ω̂·Ts, and a reading corrects θ̂, ω̂ and the load together. Between readings the model runs
+ * moves θ̂ by ω̂·Ts, and a reading corrects θ̂, ω̂, and the load together. Between readings the model runs
  * N ticks, @f$A_{T_s}^N = A_{N T_s}@f$, so the error from one reading to the next contracts as
  * @f$(I - M C) A_{N T_s}@f$. Place the poles in a design at the period N·Ts, then give its M to a design
  * at Ts. A gain designed at Ts and updated every N ticks contracts as @f$(I - M C) A_{T_s}^N@f$ instead,
@@ -260,7 +260,7 @@ consteval bool check_filter_spec_size() {
 
 /**
  * @brief The filter spec among @p opts, for design::state_feedback and design::mpc alike: the
- *        KalmanNoise sized to the plant (noise_of), ObserverPoles' poles or an ObserverGain's gain
+ *        KalmanNoise sized to the plant (noise_of), ObserverPoles' poles, or an ObserverGain's gain
  *        in the plant's scalar (observer_spec_of).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
@@ -278,7 +278,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 /**
  * @brief The filter of a design on the model of @p sys with the disturbance model @p spec and the
  *        delays @p delay, from its gain spec `filter`: the Kalman filter of a KalmanNoise
- *        (kalman_design), the filter placed at PlacedPoles (placed_filter_design) or given a
+ *        (kalman_design), the filter placed at PlacedPoles (placed_filter_design), or given a
  *        GivenGain (given_filter_design), each the ObserverResult of its kind. design::observer's,
  *        design::state_feedback's and design::mpc's. @p model is the model of @p sys with @p delay
  *        when the caller has sampled it already (sampled_model(sys, Ts, D, delay), as a law's design
@@ -336,11 +336,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
 }
 
-/** @brief The kinds design::observer's spec takes: a KalmanNoise, ObserverPoles or an ObserverGain, by its type. */
+/** @brief The kinds design::observer's spec takes: a KalmanNoise, ObserverPoles, or an ObserverGain, by its type. */
 using observer_spec = spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>;
 
 /**
- * @brief design::observer once its spec is read (a KalmanNoise, ObserverPoles or an ObserverGain),
+ * @brief design::observer once its spec is read (a KalmanNoise, ObserverPoles, or an ObserverGain),
  *        in the plant's own domain (@p D plant) or at `Ts`: checked against the model the options
  *        build, its scalar converted to the plant's, then designed. Anything else where the spec
  *        goes, bare braces included, does not compile (observer_spec).
@@ -391,7 +391,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * The spec is one of four. Each takes any scalar, converted to the plant's, and is sized to the plant and
  * the options. Another size does not compile, and neither do bare braces:
  *
- * - `KalmanNoise{.Q, .R}`: the steady-state Kalman gain. The result is the KalmanResult, with Q, R and
+ * - `KalmanNoise{.Q, .R}`: the steady-state Kalman gain. The result is the KalmanResult, with Q, R, and
  *   P∞. See `design::kalman` for the filter DARE and the noise.
  * - `ObserverPoles{p, …}`: the gain that places the error poles eig((I − M·C)·A), one per plant state and
  *   per state of the disturbance model. Real entries convert, and complex ones come in adjacent conjugate
@@ -418,7 +418,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @param sys The discrete plant, a StateSpace or a linearization that carries its operating point.
  * @param spec The gain spec, sized to the plant and the options: a KalmanNoise (Q the process covariance per step), ObserverPoles or ObserverJordanPoles in the z-plane, or an ObserverGain.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the spec's kind on the filter's model: M, L, the error poles e and the status, and with a noise Q, R and P.
+ * @return The design, an @ref ObserverResult of the spec's kind on the filter's model: M, L, the error poles e, and the status, and with a noise Q, R, and P.
  *
  * @par Options
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the filter
@@ -496,7 +496,7 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * @param Ts The filter's sample period [s], finite and positive.
  * @param spec The gain spec, sized to the plant and the options: a KalmanNoise (Q the process-noise density, R the covariance of each sample's readings), ObserverPoles or ObserverJordanPoles in rad/s, or an ObserverGain on the sampled model.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the spec's kind, on the discretized plant, its delay states and d.
+ * @return The design, an @ref ObserverResult of the spec's kind, on the discretized plant, its delay states, and d.
  *
  * @par Options
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the d of a

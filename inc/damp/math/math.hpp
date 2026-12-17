@@ -212,7 +212,7 @@ constexpr damp::pair<T, T> sincos(T x) {
  * turn. No 2π is multiplied in before the polynomials, so none rounds. Measured absolute error, at
  * any angle: float 7.2e-8 (5.3e-8 with fused multiply-adds), double 1.6e-16.
  *
- * The std::, Damp and freestanding backends run this kernel, at compile time and at run time alike.
+ * The std::, Damp, and freestanding backends run this kernel, at compile time and at run time alike.
  * A platform whose hardware takes an angle in turns overrides MathBackend\<T\>::sincos_turns, as
  * c29_backend.hpp does, and the accuracy is then the hardware's.
  *
@@ -482,7 +482,7 @@ namespace detail {
  *        the smallest normal number in magnitude, so 1/x is finite (at most 2¹²⁶ in float)
  *
  * The test a law's set_gains and its design share where they form a reciprocal once for the tick
- * (ADRC's 1/b₀, a sliding-mode law's 1/φ, RLS's 1/λ): a divisor that is 0, NaN, ±Inf or subnormal
+ * (ADRC's 1/b₀, a sliding-mode law's 1/φ, RLS's 1/λ): a divisor that is 0, NaN, ±Inf, or subnormal
  * is refused where it is set. It forms no quotient, so constant evaluation, where an overflowing
  * one does not compile, refuses it too.
  */
@@ -578,7 +578,7 @@ template<typename T>
 
 namespace detail {
 
-/** @brief Whether every entry of @p a, a damp::array, a Matrix or a vector, is finite (damp::isfinite). */
+/** @brief Whether every entry of @p a, a damp::array, a Matrix, or a vector, is finite (damp::isfinite). */
 template<typename A>
 [[nodiscard]] constexpr bool all_finite(const A& a) {
     for (const auto& entry : a) {

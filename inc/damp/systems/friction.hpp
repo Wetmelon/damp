@@ -10,7 +10,7 @@
  * @brief Friction: the static Stribeck curve and the LuGre dynamic model.
  *
  * Unit-agnostic: force and speed (N, m/s) for a linear axis, torque and speed (N·m,
- * rad/s or turns/s) for a rotary one; keep the parameters in the same units.
+ * rad/s, or turns/s) for a rotary one; keep the parameters in the same units.
  *
  * - stribeck_force: the steady sliding friction as a function of speed. A static map, so
  *   it jumps by 2·Fc through zero speed; an optional smoothing band (smooth_sign) removes
@@ -20,7 +20,7 @@
  *   sliding it is exactly the Stribeck curve, and the force is continuous through zero
  *   speed with no smoothing. The same object serves as a plant model (simulation) and as
  *   a compensator (run it on the reference speed and add its force as feedforward). It is also a
- *   Dynamics model ż = f(z, v), for design::linearize, the EKF and the simulators.
+ *   Dynamics model ż = f(z, v), for design::linearize, the EKF, and the simulators.
  *
  * design::fit_friction (estimation/friction_identification.hpp) finds the static part of the parameters from measurements.
  *
@@ -127,7 +127,7 @@ template<typename T>
  *
  * A call with a state and an input, `friction(z, v)`, is the model itself, @f$\dot z@f$, and
  * `friction.force(z, v)` is its output F. They are the `Dynamics` and the `Measurement` that
- * `design::linearize`, an `ExtendedKalmanFilter` or a simulation take, alone or inside the model of an
+ * `design::linearize`, an `ExtendedKalmanFilter`, or a simulation take, alone or inside the model of an
  * axis. They do not read or change the state `step()` runs on. The bristles relax at the rate
  * @f$\sigma_0 |v| / g(v)@f$, so an explicit integrator needs a step well below its inverse. `step()` does
  * not.

@@ -13,7 +13,7 @@
  * StateFeedback (`Law<kRes, T>`, or `StateFeedback law{res}`) of the kind its options name, each
  * kind's name an alias of it that takes only that kind's design (`LQI law{res}`). The spec is
  * LQRCost{.Q, .R, .N}, the LQ gain, Poles{…}, the gain placed there, or Gain{.K}, the gain given; a
- * KalmanNoise among the options gives the law a Kalman filter, ObserverPoles{…} a placed one and
+ * KalmanNoise among the options gives the law a Kalman filter, ObserverPoles{…} a placed one, and
  * ObserverGain{.M} one given, any of them with any spec:
  *
  * | KalmanNoise (or ObserverPoles, ObserverGain) among the options | Other options | Kind |
@@ -133,7 +133,7 @@ consteval bool check_integrated() {
 /**
  * @brief The integrators of an IntegralAction as the design reads them, on a plant of NY outputs in
  *        its scalar `T`: Ci of the outputs it lists (every one, in order, when it lists none), its
- *        cost and tracking time; nullopt for an output out of range or listed twice. Its counts
+ *        cost, and tracking time; nullopt for an output out of range or listed twice. Its counts
  *        are check_integrated's.
  */
 template<size_t NY, typename T, typename TQ, typename TI, size_t NL>
@@ -160,7 +160,7 @@ template<size_t NY, typename T, typename TQ, typename TI, size_t NL>
 }
 
 /**
- * @brief The options of a state-feedback design: a filter spec (a KalmanNoise, ObserverPoles or an
+ * @brief The options of a state-feedback design: a filter spec (a KalmanNoise, ObserverPoles, or an
  *        ObserverGain, one at most) makes it estimate the state, and y_ref, the tracked outputs' (TrackedOutputs), held in
  *        feedforward, with what it leaves taken out by integrators (IntegralAction), by an
  *        estimated d (a disturbance model), or by each on its own share of the tracked outputs. A spec among them is the spec given twice, refused with their own message.
@@ -277,7 +277,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 /**
  * @brief design::state_feedback in the plant's own domain (@p D plant) or at `Ts`: the LQ
  *        gain of @p lq (@p spec LQGain), placed at Poles or given as a Gain, on the
- *        measured state, or on a filter's estimate with a KalmanNoise, ObserverPoles or an
+ *        measured state, or on a filter's estimate with a KalmanNoise, ObserverPoles, or an
  *        ObserverGain among @p opts, about the point @p plant carries or an OperatingPoint among
  *        @p opts gives (plant_of, point_of).
  */
@@ -337,7 +337,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     }
 }
 
-/** @brief The kinds design::state_feedback's spec takes: LQRCost, Poles or Gain, by its type. */
+/** @brief The kinds design::state_feedback's spec takes: LQRCost, Poles, or Gain, by its type. */
 using state_feedback_spec = spec_set<kind::GainSpec>;
 
 /**
@@ -394,10 +394,10 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *
  * Designs a linear state-feedback law, `u = u* − K·(x − x*)`, about zero or about a steady state
  * that holds `y_ref`. The options pick its kind: an LQR on the measured state, an LQI with an
- * `IntegralAction`, an LQG or LQGI with a filter (`KalmanNoise`, `ObserverPoles` or
+ * `IntegralAction`, an LQG or LQGI with a filter (`KalmanNoise`, `ObserverPoles`, or
  * `ObserverGain`), and an LQG with a filter and a disturbance model, which holds `y_ref` without
  * offset. Every kind deploys as `StateFeedback`: `Law<kRes, T>` or `StateFeedback law{res}`. The
- * aliases `LQR`, `LQI`, `LQG` and `LQGI` each take only their own kind's design, as in
+ * aliases `LQR`, `LQI`, `LQG`, and `LQGI` each take only their own kind's design, as in
  * `LQI law{res}`.
  *
  * This form takes the plant as it is. On a discrete plant an `LQRCost` is a cost per sample,
@@ -415,7 +415,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   model's states take none, since the target cancels them.
  * - `JordanPoles`: the same poles as Jordan blocks, with the structure given and the freedom of
  *   several inputs spent on a chosen objective.
- * - `Gain`: the gain you give, from MATLAB®, a tuning tool or another design. An `IntegralAction`'s
+ * - `Gain`: the gain you give, from MATLAB®, a tuning tool, or another design. An `IntegralAction`'s
  *   anti-windup map is formed from it.
  *
  * Bare braces do not compile in the spec's place, and neither does any other type. A placed or
@@ -423,10 +423,10 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * type, with `S` zero, and runs on the same runtime.
  *
  * The plant is a `StateSpace`, or a `LinearizationResult`, which carries its operating point. About
- * a point, from the linearization or from an `OperatingPoint` option, the gain, the filter and the
+ * a point, from the linearization or from an `OperatingPoint` option, the gain, the filter, and the
  * target are designed on the deviation model, and the law runs in absolute units. `update()` takes
  * the absolute state or reading, and `y_ref` is in the units of `y`. The command, its limits, the
- * estimate and the target are absolute too, and so is a planned trajectory given without `y_ref`.
+ * estimate, and the target are absolute too, and so is a planned trajectory given without `y_ref`.
  * Beside `y_ref`, `x_ref` and `u_ref` are a difference from the target. A linearization that failed
  * is refused with its own status.
  *
@@ -444,7 +444,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * @param sys Discrete plant, or a continuous one for the gain alone: a `StateSpace`, or a linearization, which carries its operating point.
  * @param spec Gain spec, in the plant's time domain: an `LQRCost` (per sample on a discrete plant), `Poles` or `JordanPoles` (in the z-plane on a discrete plant), or a `Gain`.
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return A @ref StateFeedbackResult with the gain, the closed-loop poles, the status, and the filter, integrators and target its options add.
+ * @return A @ref StateFeedbackResult with the gain, the closed-loop poles, the status, and the filter, integrators, and target its options add.
  *
  * @par Options
  * - `ActuatorLimits`: clamps the command `control()` returns, per input. The integrators hold
@@ -461,7 +461,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   its list is itself the tracked outputs, with `y_ref` in that order (every output when left
  *   out). A tracked output that it leaves out gets no integrator, and settles at `y_ref` at any
  *   `.reference_weight` when there is no load. It carries the integrators' cost `.Q` (`NI × NI`, or
- *   a scalar for one), their limits and their tracking time, so the `LQRCost` is the same with or
+ *   a scalar for one), their limits, and their tracking time, so the `LQRCost` is the same with or
  *   without it. With `Poles` or a `Gain`, `.Q` is not read: it only sizes the integrators.
  * - `TrackedOutputs`: holds the listed outputs at `y_ref` through the model's steady-state target
  *   (`x* = Nₓ·y_ref`, `u* = Nᵤ·y_ref`), ticked as `step(y_ref, x)`. More tracked outputs than
@@ -508,7 +508,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * @par Errors
  * - `bad_weights`: `R` is not positive definite, `Q` or the joint cost `[Q, N; Nᵀ, R]` is not
  *   positive semidefinite, or the cost does not see a mode on the stability boundary. Also an entry
- *   of `A`, `B`, `C`, `D`, `G` or `H` that is not finite on a discrete plant, and a cross term `N`
+ *   of `A`, `B`, `C`, `D`, `G`, or `H` that is not finite on a discrete plant, and a cross term `N`
  *   on a delayed input (it pairs `x(t)` with a delay state that carries no input cost). `N` on an
  *   input with no delay is exact.
  * - `bad_output_lists`: an option lists an output out of range or twice, an `IntegralAction` or a
@@ -527,7 +527,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   conjugate. `JordanPoles` that ask for more blocks at a pole than inputs, or a structure the
  *   plant does not admit. `ObserverPoles` whose placement fails, as it does when the readings do
  *   not detect a disturbance model's states.
- * - `invalid_parameter`: an entry of `Poles`, `ObserverPoles`, a `Gain` or an `ObserverGain` that
+ * - `invalid_parameter`: an entry of `Poles`, `ObserverPoles`, a `Gain`, or an `ObserverGain` that
  *   is not finite. `JordanPoles` or `ObserverJordanPoles` whose blocks do not add up to the poles
  *   placed, whose `.objective_weight` is outside `[0, 1]`, or whose weight is below 1 with the
  *   objective `Separated`, which has no search to weight. A limit that is not a box. A
@@ -563,7 +563,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * so the law is @f$ u = u_t - K(\hat x - x_t) @f$, with the same gain as without the disturbance
  * model.
  *
- * @note Compare with MATLAB®'s `lqr(sys, Q, R, N)`, `lqi`, `lqg(sys, QXU, QWV)` and `lqgtrack` (the
+ * @note Compare with MATLAB®'s `lqr(sys, Q, R, N)`, `lqi`, `lqg(sys, QXU, QWV)`, and `lqgtrack` (the
  *       `matlab::` aliases), `place(A, B, p)` and `acker`, and `reg(sys, K, L)` or
  *       `lqgreg(kest, K)` for a `K` of any origin. The offset-free LQG has no MATLAB® equivalent.
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
@@ -579,7 +579,7 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
 
 /**
  * @brief Designs a sampled-data state-feedback law at Ts from a continuous plant, a continuous cost
- *        and noise densities.
+ *,        and noise densities.
  *
  * The plant is discretized with a zero-order hold, and the cost and the process noise with Van
  * Loan's method, so the LQ gain is the exact sampled-data LQ gain at `Ts`. Here an `LQRCost`
@@ -609,7 +609,7 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: `sys` is already discrete, or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of `A`, `B`, `C`, `D`, `G` or `H` is not finite.
+ * - `bad_weights`: an entry of `A`, `B`, `C`, `D`, `G`, or `H` is not finite.
  * - `not_converged`: the model overflows within one sample period.
  *
  * @note Compare with MATLAB®'s `lqrd(sys, Q, R, Ts)` (`matlab::lqrd`), `place(A, B, exp(p·Ts))` on

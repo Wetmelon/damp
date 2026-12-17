@@ -14,7 +14,7 @@
  *        design/actuator_limits.hpp)
  *
  * The design is design::state_feedback (state_feedback.hpp); the runtime is StateFeedback
- * (state_feedback_runtime.hpp), which LQR, LQI, LQG and LQGI (lqr.hpp, lqi.hpp, lqg.hpp,
+ * (state_feedback_runtime.hpp), which LQR, LQI, LQG, and LQGI (lqr.hpp, lqi.hpp, lqg.hpp,
  * lqgi.hpp) alias, over detail/state_feedback_core.hpp.
  */
 
@@ -266,14 +266,14 @@ struct Integrators {
  * `design::state_feedback(plant, kTs, Gain{.K = K}, opts…)` runs `K` as the law's gain,
  * `u = −K·[x; v; ξ]` about the target. The design builds the rest from the plant and the options as
  * it does for an LQ cost: the target, the filter, the integrators and their anti-windup map (from
- * `K`), the limits, the delays and a disturbance model. The result and its runtime have the types
+ * `K`), the limits, the delays, and a disturbance model. The result and its runtime have the types
  * of an LQ design, with `S` zero. Use it for a gain tuned by hand, or one from another tool or
  * method (H∞, loop shaping).
  *
  * `K` has one row per input and one column per state of the law's model: the plant's states, then
  * the `N·NU` delay states of an `InputDelay<N>` (`[v(k−1); …; v(k−N)]`, the commands still on their
  * way), then the integrators of an `IntegralAction`. An LQ design's `K` has the same columns
- * (`state_gain()`, `delay_gain()` and `integral_gain()` of the `StateFeedbackResult`), and so does
+ * (`state_gain()`, `delay_gain()`, and `integral_gain()` of the `StateFeedbackResult`), and so does
  * the one `set_gains(K)` takes. The states of a disturbance model and of an `OutputDelay` have no
  * column. A `K` of another size does not compile.
  *
@@ -348,7 +348,7 @@ template<typename Terms, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Adds integral action on y_ref − y, with its own cost, limits and anti-windup.
+ * @brief Adds integral action on y_ref − y, with its own cost, limits, and anti-windup.
  *
  * `IntegralAction` carries the cost on its integrators, so the design's `LQRCost` is the same with
  * or without it:
@@ -370,7 +370,7 @@ template<typename Terms, typename... Opts>
  *
  * `.Q` weights the Euler-integrated error @f$ \xi \approx \int e\,dt @f$, and means the same on a
  * continuous plant and on a discrete one. It is not a block of a generic augmented `Q`: `LQRCost`'s
- * `Q`, `R` and `N` stay the plant's cost, and there is no cross term between `x` and `ξ`. The
+ * `Q`, `R`, and `N` stay the plant's cost, and there is no cross term between `x` and `ξ`. The
  * closed loop still couples the two, so raising `.Q` speeds up the integral action and also moves
  * the regulator's poles. A `.Q` that is not positive definite is refused with
  * `DesignStatus::bad_weights`, and an output out of range or listed twice with
@@ -420,7 +420,7 @@ template<typename Terms, typename... Opts>
  * The law also tracks `y_ref` in feedforward: `u = u* − K·[x − x*; ξ]`, where `(x*, u*)` is the
  * steady state that holds the integrated outputs at `.reference_weight` times `y_ref`. The
  * integrators then carry the loads and what the model misses, not the reference. The feedforward is
- * outside the loop, so the poles, the margins and the rejection of a load are the same at any
+ * outside the loop, so the poles, the margins, and the rejection of a load are the same at any
  * weight, and the outputs settle at `y_ref` at any weight. A step in `y_ref` steps the command at
  * once by the weight times the feedforward gain. A weight below 1 softens that step and leaves the
  * rest to the integrators, and 0 is MATLAB®'s `lqi`. The weight is folded into the target's map, so
@@ -545,12 +545,12 @@ struct IntegralDesign {
  * @brief A state-feedback design: the gain, and the parts the law's options add
  *
  * Its template arguments are the runtime's: StateFeedback deduces them from it, and so does the name of
- * its kind, LQR, LQI, LQG or LQGI, which refuses another kind's. The
+ * its kind, LQR, LQI, LQG, or LQGI, which refuses another kind's. The
  * gain is on the law's state [x; xi]: the plant, then the integrators (NI > 0).
  *
  * With an operating point (a linearization as the plant, or an OperatingPoint option) the gain,
- * the filter and the target are the deviation model's, and the law works in absolute units: x, y
- * and y_ref in, u out, x − x_op, y − y_op and u_op + δu formed inside (StateFeedback).
+ * the filter, and the target are the deviation model's, and the law works in absolute units: x, y
+ *, and y_ref in, u out, x − x_op, y − y_op, and u_op + δu formed inside (StateFeedback).
  *
  * With a MeasuredDisturbance (NM > 0) the target is the steady state under it: target_d is [x_t; u_t]
  * per unit [d̂; d], the filter's disturbance then the measured one. A regulator's (NZ = 0) holds every
@@ -558,7 +558,7 @@ struct IntegralDesign {
  * B is [B, B_d].
  *
  * A design on a plant whose input arrives late (an InputDelay) is on the law's model
- * [x; v(k−1); …; v(k−NID)]: K, S, e, the integrated outputs, the filter's model and the target
+ * [x; v(k−1); …; v(k−NID)]: K, S, e, the integrated outputs, the filter's model, and the target
  * cover the delay states. A measured-state runtime holds them, a filter carries them.
  *
  * @tparam NX     Plant states

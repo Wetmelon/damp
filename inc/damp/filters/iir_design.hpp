@@ -395,7 +395,7 @@ template<typename T>
 }
 
 // Biquad (second-order IIR) designs from the RBJ audio-EQ cookbook formulas: the discrete
-// notch, band-pass and second-order high-pass, and the EQ section at the end.
+// notch, band-pass, and second-order high-pass, and the EQ section at the end.
 //
 // Coefficients use the normalized difference equation
 //   y[n] = b0·x[n] + b1·x[n-1] + b2·x[n-2] − a1·y[n-1] − a2·y[n-2]
@@ -1068,7 +1068,7 @@ template<typename T = double>
  *   a_1 = \frac{-2\cos\omega}{1 + \alpha},\qquad a_2 = \frac{1 - \alpha}{1 + \alpha},\qquad
  *   \omega = 2 \pi f_0 T_s,\qquad \alpha = \frac{\sin\omega}{2 Q}.
  * @f]
- * The numerator is the denominator in reverse order, @f$b_0 = a_2@f$, @f$b_1 = a_1@f$ and @f$b_2 = 1@f$, so the
+ * The numerator is the denominator in reverse order, @f$b_0 = a_2@f$, @f$b_1 = a_1@f$, and @f$b_2 = 1@f$, so the
  * gain is 1 at every frequency for the rounded coefficients too.
  *
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)

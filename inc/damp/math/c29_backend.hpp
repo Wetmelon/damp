@@ -16,8 +16,8 @@
  * @endcode
  *
  * In float, sin, cos, tan, sincos, sincos_turns, sincos_phase, asin, acos, atan, atan2, sqrt, abs,
- * exp, log, log10, floor, ceil and fmod run on PUSINF, PUCOSF, PUATANF, QUADF, DIVF, SQRTF, ABSF,
- * LOG2F, IEXP2F and FRACF (zero library calls). Everything else, and double (aside from ABSF under
+ * exp, log, log10, floor, ceil, and fmod run on PUSINF, PUCOSF, PUATANF, QUADF, DIVF, SQRTF, ABSF,
+ * LOG2F, IEXP2F, and FRACF (zero library calls). Everything else, and double (aside from ABSF under
  * -mfpu=f64), is DAMP_MATH_BACKEND_DAMP's. So is all of it on another compiler, so one profile
  * serves the firmware and its host SIL. Constant evaluation never comes here: a constexpr design
  * gets the same gains as anywhere.
@@ -155,7 +155,7 @@ private:
     /**
      * @brief @p r mod the float d of bits @p d_bits, exact, for 0 ≤ r < 2¹²·d
      *
-     * d = hi + lo of 12 bits each, so n·hi, n·lo and both differences are floats. The quotient is taken
+     * d = hi + lo of 12 bits each, so n·hi, n·lo, and both differences are floats. The quotient is taken
      * a little high, so n is right or one too many: r − n·d is then at most d in size, which a float
      * holds, where one too few could leave more than d and round.
      */

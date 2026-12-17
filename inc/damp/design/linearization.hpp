@@ -77,7 +77,7 @@ struct JacobianStep {
  * that form it, a bound relative to their size at the point (`LinearizationResult::at_rest()`).
  * `design::trim` certifies its point to half that bound. The bound does not see terms of the model
  * that cancel at the point and depend on neither `x` nor `u`, such as two large constants, a
- * saturated function or a table's step. Their rounding can be larger than the bound, and a true
+ * saturated function, or a table's step. Their rounding can be larger than the bound, and a true
  * equilibrium is then refused with `not_at_rest`, or its trim is `not_converged`.
  *
  * A `RestTolerance` states how much drift is rest. The check becomes
@@ -158,7 +158,7 @@ RestTolerance(detail::NotGiven, Matrix<NY, 1, T>) -> RestTolerance<0, NY, T>;
 
 namespace detail {
 
-/** @brief The options design::linearize takes: the point, the central-difference step and the tolerance on rest. */
+/** @brief The options design::linearize takes: the point, the central-difference step, and the tolerance on rest. */
 using linearize_options = option_set<kind::OperatingPoint, kind::JacobianStep, kind::RestTolerance>;
 
 /** @brief The outputs y = h(x, u) a Measurement returns at x ∈ ℝᴺˣ, u ∈ ℝᴺᵘ in T: the rows of its column, 1 for a scalar. */
@@ -654,7 +654,7 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * @par Errors
  * - `invalid_parameter`: the `JacobianStep` is not finite and positive, an entry of the
  *   `RestTolerance` is negative or not finite, or an entry of the `OperatingPoint` is not finite.
- * - `bad_weights`: `f(x, u)`, `h(x, u)` or an entry of a Jacobian is not finite at the point.
+ * - `bad_weights`: `f(x, u)`, `h(x, u)`, or an entry of a Jacobian is not finite at the point.
  *
  * @par Algorithm
  * The matrices are the Jacobians at the point,

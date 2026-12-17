@@ -87,7 +87,7 @@ struct [[nodiscard]] ImpulseResult {
  *
  * @param config Height and width.
  * @param Ts     Sample period of `step()` [s], finite and positive.
- * @return Design result (@ref ImpulseResult) holding the configuration, the width in samples, Ts and the status.
+ * @return Design result (@ref ImpulseResult) holding the configuration, the width in samples, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.

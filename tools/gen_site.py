@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Damp's reference site: a page per design function, option, spec and runtime, written from the headers.
+"""Damp's reference site: a page per design function, option, spec, and runtime, written from the headers.
 
 MrDocs (Clang) reads inc/damp into XML, tools/option_table.py gives each design's option list,
 and this script writes static HTML into docs/site/build/, ready for GitHub Pages:
 
     docs/site/build/index.html             the front page: README.md's own words, then a line per category
-    docs/site/build/designs.html           Topics: every design function, runtime and block with a page, by topic
+    docs/site/build/designs.html           Topics: every design function, runtime, and block with a page, by topic
     docs/site/build/reference.html         every public name by domain, REFERENCE.md (tools/gen_reference.py)
     docs/site/build/reference-index.html   every public name from A to Z, REFERENCE_INDEX.md
     docs/site/build/guide.html, …          the Markdown docs in DOCS, so the site reads offline (markdown-it-py)
@@ -14,7 +14,7 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
     docs/site/build/specs.html             every spec type, by category
     docs/site/build/design.<name>.html     one per public design:: function
     docs/site/build/option.<Type>.html     one per option type those designs take
-    docs/site/build/spec.<Type>.html       one per spec type: a cost, poles, a gain, a rule or a *Spec, the argument a design reads its gain from
+    docs/site/build/spec.<Type>.html       one per spec type: a cost, poles, a gain, a rule, or a *Spec, the argument a design reads its gain from
     docs/site/build/runtime.<Type>.html    one per runtime: a law, an estimator, a filter, a test signal, with its object functions
     docs/site/build/block.<slug>.html      one per entry of BLOCKS: the types and functions of the toolbox's and encoders' headers
 
@@ -23,7 +23,7 @@ block, @note, @see, @param, @tparam, @return, @ref, and @par Title for a heading
 Markdown heading or table; code_tables() carries the tables past it. A runtime's table headed
 "Member" leads its Object functions.
 
-CATEGORIES places every design function, option, spec and runtime in the nav, and BLOCKS every header of
+CATEGORIES places every design function, option, spec, and runtime in the nav, and BLOCKS every header of
 the toolbox and the encoders; one they do not place stops the run. Printed as warnings: a template
 argument the caller spells (one in no parameter's type, not a pack) without a @tparam, a design with a
 status and no @par Errors, and a runtime's public function with no @brief and no row in its Member table.
@@ -125,7 +125,7 @@ GITHUB = "https://github.com/Wetmelon/damp"
 
 # --- The site's map ----------------------------------------------------------------------------
 
-# The topic each design sits under, in the sidebar, on the front page and on designs.html, and the category of
+# The topic each design sits under, in the sidebar, on the front page, and on designs.html, and the category of
 # each option and spec type on options.html and specs.html. The sidebar places the types itself (nav_tree). A
 # design or an option type missing here, or a name here with no page, stops the run.
 CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
@@ -182,7 +182,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("QP solver settings", ["AdmmSettings"]),
     ],
 }
-# The design functions the sidebar folds under More functions, at the end of their topic: helpers, conversions and variants of a
+# The design functions the sidebar folds under More functions, at the end of their topic: helpers, conversions, and variants of a
 # main design. What a topic is for stays at its top level.
 MORE = {
     "discretize_lqr_cost", "suggest_mpc_horizon", "maximal_invariant_set",
@@ -234,7 +234,7 @@ CATEGORY_NOTES = {
     "Identification specs": "Settings for RLS, first-order plant identification, drift monitoring, relay-feedback tests, and the search for resonances.",
     "Attitude and navigation specs": "Gains of the complementary, Madgwick, and Mahony filters, and sensor noise for the error-state Kalman filters.",
     "Filter specs": "Cutoffs, centers, quality factors, and gains in Hz and dB, and the delay a Padé model approximates.",
-    "PLL and differentiator specs": "Settings for PLLs, the SOGI and its FLL, and the exact differentiator.",
+    "PLL and differentiator specs": "Settings for PLLs, the SOGI, and its FLL, and the exact differentiator.",
     "Test signal specs": "Amplitudes, frequencies, and durations of the test signals.",
     "QP solver settings": "Penalty, tolerances, and iteration cap of the ADMM solver.",
 }
@@ -248,7 +248,7 @@ def slug(text: str) -> str:
 
 
 def check_placed(have: dict[str, list[str]]) -> dict[str, str]:
-    """Each page's category, by page file; exits naming a design, a type or a block CATEGORIES does not place, or places twice or without a page."""
+    """Each page's category, by page file; exits naming a design, a type, or a block CATEGORIES does not place, or places twice or without a page."""
     where: dict[str, str] = {}
     problems = []
     for kind, names in have.items():
@@ -573,7 +573,7 @@ def spelled_tparams(f: ET.Element) -> list[ET.Element]:
 
 
 def declaration(f: ET.Element, qualified: str) -> str:
-    """A function's full declaration: its template head, return type and typed parameters, a parameter a line when long."""
+    """A function's full declaration: its template head, return type, and typed parameters, a parameter a line when long."""
     head = ""
     if f.find("template") is not None:
         head = "template<" + ", ".join(tparam_text(t) for t in f.findall("template/params/*")) + ">\n"
@@ -692,7 +692,7 @@ NO_NAMES = {"a", "pre", "script", "button", "h1", "h2", "h3", "h4", "th", "b"}  
 
 
 def link_names(body: str, here: str, c: Corpus, prose: bool) -> str:
-    """@p body with the names of designs, options and specs in its code linked to their pages, once in each paragraph, item or
+    """@p body with the names of designs, options, and specs in its code linked to their pages, once in each paragraph, item, or
     cell, and, with @p prose, the names its prose spells without markup as code too. A page does not link to itself."""
     def page_of(name: str) -> str:
         bare = name.removeprefix("design::").removesuffix("{}").removesuffix("()")
@@ -880,7 +880,7 @@ def warn(message: str) -> None:
 
 @functools.lru_cache(maxsize=None)
 def readme() -> dict[str, str]:
-    """README.md's own words for the front page: its tagline, its first paragraph, its version and its first sample,
+    """README.md's own words for the front page: its tagline, its first paragraph, its version, and its first sample,
     and the trademark paragraph of every page's foot."""
     text = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     top = text.split("\n## ", 1)[0]
@@ -958,7 +958,7 @@ def check_links() -> None:
 
 
 def package(pages: list[tuple[str, str, str]]) -> None:
-    """The site as damp-docs.zip, in a damp-docs/ folder: every page, the stylesheet, the script and the vendored fonts and MathJax."""
+    """The site as damp-docs.zip, in a damp-docs/ folder: every page, the stylesheet, the script, and the vendored fonts and MathJax."""
     import zipfile
 
     with zipfile.ZipFile(BUILD / ZIP_NAME, "w", zipfile.ZIP_DEFLATED) as z:
@@ -1001,7 +1001,7 @@ THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme")
 
 
 def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
-    """A page: the top bar (tab: the page's kind, or a doc's page), the sidebar, the body and the page's contents."""
+    """A page: the top bar (tab: the page's kind, or a doc's page), the sidebar, the body, and the page's contents."""
     toc_html = "".join(f'<a href="#{a}">{esc(t)}</a>' for a, t in toc)
     tabs = [(("guide.html",), "guide.html", "Guide"), (("examples.html",), "examples.html", "Examples"), (tuple(SECTION_HOME), "designs.html", "Topics"), (("full",), FULL_LISTS[0][3], "Reference")]
     tabs_html = "".join(f'<a href="{h}"{" aria-current=page" if tab in k else ""}>{t}</a>' for k, h, t in tabs)
@@ -1082,7 +1082,7 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
 
 
 def nav_html(current: str, tree: list[Topic]) -> str:
-    """The sidebar: the docs to start from, the topics, the full lists, then the release docs, the current page's topic open and the page marked."""
+    """The sidebar: the docs to start from, the topics, the full lists, then the release docs, the current page's topic open, and the page marked."""
     def link(page: str, text: str, title: str = "") -> str:
         cls = " ".join(k for k, has in (("title", page.startswith("block.")), ("on", page == current)) if has)
         on = (f' class="{cls}"' if cls else "") + (' aria-current="page"' if page == current else "")
@@ -1138,7 +1138,7 @@ def capitalized(html_: str) -> str:
 
 
 class Design:
-    """A design's forms, read by the conventions: their overloads, the names their call lines give, bodies and @par sections."""
+    """A design's forms, read by the conventions: their overloads, the names their call lines give, bodies, and @par sections."""
 
     def __init__(self, name: str, c: Corpus):
         self.name, self.c = name, c
@@ -1206,7 +1206,7 @@ class Design:
 
 
 def arg_type(p: ET.Element) -> str:
-    """A parameter's type as Input arguments shows it: without const, & and a detail:: spelling."""
+    """A parameter's type as Input arguments shows it: without const, &, and a detail:: spelling."""
     t = type_text(p.find("type"))
     t = re.sub(r"^const ", "", t)
     t = re.sub(r"&+(\.\.\.)?$", r"\1", t)
@@ -1247,7 +1247,7 @@ def type_link(name: str, c: Corpus, text: str = "") -> str:
 
 
 def either(cells: list[str]) -> str:
-    return cells[0] if len(cells) == 1 else ", ".join(cells[:-1]) + " or " + cells[-1]
+    return cells[0] if len(cells) == 1 else ", ".join(cells[:-1]) + (", or " if len(cells) > 2 else " or ") + cells[-1]
 
 
 def stopped(html_: str) -> str:
@@ -1486,7 +1486,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     section("opt", "Options", opt, toc, body)
 
     # One entry per type the forms return, its text from the first form that says it: a design whose form with Ts
-    # returns another result (notch, a transfer function or a section's coefficients) shows both.
+    # returns another result (notch, a transfer function, or a section's coefficients) shows both.
     outs: dict[str, tuple[list[int], str, ET.Element | None]] = {}
     for i, f in enumerate(fs):
         ret, found = f.find("doc/returns/returns"), d.result(f)
@@ -1637,13 +1637,13 @@ def constructors(rec: ET.Element, c: Corpus) -> list[ET.Element]:
 
 
 def own_functions(rec: ET.Element, c: Corpus) -> list[ET.Element]:
-    """A type's public functions a caller uses: no constructor, destructor or operator but the call operator, and none that only refuses."""
+    """A type's public functions a caller uses: no constructor, destructor, or operator but the call operator, and none that only refuses."""
     return [f for f in c.members(rec, "functions") + c.members(rec, "staticFunctions") if f.findtext("funcClass") in (None, "normal") and not plain_text(brief(f, c)).startswith("Refuses")
             and (f.findtext("name") == "operator()" or not re.match(r"operator\b|~", f.findtext("name") or ""))]
 
 
 def function_rows(fs: list[ET.Element], c: Corpus) -> str:
-    """A row per function: its call and its @brief, opened its declaration, its text, its arguments and what it returns."""
+    """A row per function: its call and its @brief, opened its declaration, its text, its arguments, and what it returns."""
     out = ""
     for f in fs:
         name = f.findtext("name") or ""
@@ -1670,7 +1670,7 @@ def tparams_table(rec: ET.Element, c: Corpus) -> str:
 
 
 def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> tuple[str, list[tuple[str, str]]]:
-    """A runtime's page: what it runs, the designs it is built from, its construction and its object functions."""
+    """A runtime's page: what it runs, the designs it is built from, its construction, and its object functions."""
     rec = c.records[name][0]
     header = header_of(rec)
     body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
@@ -1919,7 +1919,7 @@ def counted(cat: str) -> str:
 
 
 def topic_cards() -> str:
-    """The topics as a grid of cards, each its name, its note and its count, a link to its section of designs.html."""
+    """The topics as a grid of cards, each its name, its note, and its count, a link to its section of designs.html."""
     cards = "".join(
         f'<a href="designs.html#{slug(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
         f'<small>{counted(cat)}</small></a>'

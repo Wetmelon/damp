@@ -9,7 +9,7 @@
 /**
  * @file qp_solvers.hpp
  * @brief The QP solvers an MPC's or an MHE's tick runs on: the warm-started active set, their
- *        default, and the stateless active set, ADMM and interior-point ones that take its place
+ *        default, and the stateless active set, ADMM, and interior-point ones that take its place
  *
  * Each solves the strictly convex QP of design/qp.hpp, min ½xᵀHx + fᵀx on A x ≤ b, as an object: one
  * that keeps a factor or a warm start keeps it from one tick to the next. design::solve_qp and the
@@ -55,7 +55,7 @@ namespace damp {
  * @see design::solve_qp(), WarmStartActiveSetSolver, AdmmSolver, InteriorPointSolver
  */
 struct ActiveSetSolver {
-    /** @brief Solves the QP of H, f, A and b, and returns its `design::QPResult`. */
+    /** @brief Solves the QP of H, f, A, and b, and returns its `design::QPResult`. */
     template<size_t NV, size_t NI, typename T>
     [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
@@ -108,7 +108,7 @@ struct ActiveSetSolver {
  * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `design::QPResult` with a multiplier per row |
  * | solve_active_set(H, f, rows, b, max_iterations) | solves on two-sided rows, `l ≤ aᵀx ≤ u` (`design::TwoSidedRows` and a `Bounds`), and returns the active sides and their multipliers (`design::ActiveSetResult`) |
  * | prepare(H, rows) | factors H and reads the rows before the first solve; false when H does not factor |
- * | reset() | forgets the last active set, the factor and the rows; call it when H or A changes |
+ * | reset() | forgets the last active set, the factor, and the rows; call it when H or A changes |
  *
  * @par Algorithm
  * The dual method of Goldfarb and Idnani, as `design::solve_qp` runs it, with three savings between
@@ -120,7 +120,7 @@ struct ActiveSetSolver {
  *   picked among them at a cost of @f$ O(N_V) @f$ each, in place of a scan of all @f$ N_I N_V @f$
  *   entries, and fewer wrong constraints join and leave again.
  *
- * It keeps one NV × NV factor, the reciprocals of its diagonal, a weight per row and the last active
+ * It keeps one NV × NV factor, the reciprocals of its diagonal, a weight per row, and the last active
  * set. On two-sided rows the scan forms each product @f$ a^\top x @f$ once for both sides. An `MHE`
  * runs the same method on the factor of its window's blocks, which it holds in place of a dense one.
  *
@@ -217,7 +217,7 @@ private:
     }
 
 public:
-    /** @brief Forgets the last active set, the factor of H and the rows (call it when H or A changes). */
+    /** @brief Forgets the last active set, the factor of H, and the rows (call it when H or A changes). */
     constexpr void reset() {
         factored_ = false;
         warm_.reset();
@@ -231,7 +231,7 @@ private:
 
 /**
  * @struct AdmmSettings
- * @brief Sets the penalty, the tolerances and the relaxation of an ADMM solve.
+ * @brief Sets the penalty, the tolerances, and the relaxation of an ADMM solve.
  *
  * `design::solve_qp_admm` and `AdmmSolver` take it. The defaults follow OSQP's, with tighter
  * tolerances: `eps_abs` and `eps_rel` are √ε of the scalar type, 1.5e-8 in `double` and 3.4e-4 in
@@ -289,7 +289,7 @@ struct AdmmSettings<void> {};
  * | Member | What it is |
  * | --- | --- |
  * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `design::QPResult` with a multiplier per row |
- * | reset() | forgets the last solution, the penalty ρ it adapted and the factor; call it when H or A changes |
+ * | reset() | forgets the last solution, the penalty ρ it adapted, and the factor; call it when H or A changes |
  *
  * @tparam S Scalar type of the settings, deduced from them; `void` for the defaults
  *
@@ -299,7 +299,7 @@ struct AdmmSettings<void> {};
  * residuals @f$ Ax - z @f$ and @f$ Hx + f + A^\top y @f$ are within `eps_abs` plus `eps_rel` times the
  * size of their terms.
  *
- * The best ρ depends on the sizes of H, A and b, over six decades between an MPC and an MHE, and a
+ * The best ρ depends on the sizes of H, A, and b, over six decades between an MPC and an MHE, and a
  * wrong one does not converge. So every `adapt_every` iterations ρ moves to balance the residuals
  * (OSQP, §5.2),
  * @f[
@@ -351,7 +351,7 @@ struct AdmmSettings<void> {};
  */
 template<typename S = void>
 struct AdmmSolver {
-    AdmmSettings<S> settings{}; ///< Penalty, tolerances and relaxation
+    AdmmSettings<S> settings{}; ///< Penalty, tolerances, and relaxation
 
     constexpr AdmmSolver() = default;
     /** @brief Takes its settings from @p s, in the scalar of the law it runs in. */
@@ -494,7 +494,7 @@ public:
             const T eps_prim = settings_.eps_abs + settings_.eps_rel * scale_prim;
             const T eps_dual = settings_.eps_abs + settings_.eps_rel * scale_dual;
             if (!damp::isfinite(r_sum)) {
-                status = design::QPStatus::NonFinite; // a non-finite H, f, A or b
+                status = design::QPStatus::NonFinite; // a non-finite H, f, A, or b
             } else if (r_prim <= eps_prim && r_dual <= eps_dual) {
                 status = design::QPStatus::Success;
             } else if (primal_infeasible(A, b, dy)) {
@@ -516,7 +516,7 @@ public:
         result.status = status;
         result.success = (status == design::QPStatus::Success);
         if (status == design::QPStatus::NonFinite) {
-            reset(); // non-finite iterates are no warm start, and no solution: x, λ and the objective zero
+            reset(); // non-finite iterates are no warm start, and no solution: x, λ, and the objective zero
             return result;
         }
         result.x = x_;
@@ -538,7 +538,7 @@ public:
         return result;
     }
 
-    /** @brief Forgets the last solution, the ρ it adapted and the factor (call it when H or A changes). */
+    /** @brief Forgets the last solution, the ρ it adapted, and the factor (call it when H or A changes). */
     constexpr void reset() {
         x_ = ColVec<NV, T>{};
         z_ = ColVec<NI, T>{};
@@ -582,7 +582,7 @@ private:
         }
     }
 
-    /** @brief Every setting finite, read from its bits: ρ, σ and α reach K, the tolerances every test. */
+    /** @brief Every setting finite, read from its bits: ρ, σ, and α reach K, the tolerances every test. */
     [[nodiscard]] constexpr bool settings_finite() const {
         return damp::isfinite(settings_.rho) && damp::isfinite(settings_.sigma) && damp::isfinite(settings_.alpha)
             && damp::isfinite(settings_.eps_abs) && damp::isfinite(settings_.eps_rel) && damp::isfinite(settings_.eps_infeasible);
@@ -719,7 +719,7 @@ private:
  * @see design::solve_qp_interior_point(), WarmStartActiveSetSolver, AdmmSolver
  */
 struct InteriorPointSolver {
-    /** @brief Solves the QP of H, f, A and b in at most 50 Newton steps, and returns its `design::QPResult`. */
+    /** @brief Solves the QP of H, f, A, and b in at most 50 Newton steps, and returns its `design::QPResult`. */
     template<size_t NV, size_t NI, typename T>
     [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
@@ -754,7 +754,7 @@ struct sized_solver<Policy, NV, N, T> {
  * two-sided rows (WarmStartActiveSetSolver::On::solve_active_set) reads the design's. Any other takes
  * rows aᵀz ≤ b, twice as many: both sides written out (TwoSidedRows::one_sided), once, where the
  * runtime is built, and held here. damp::MPC holds one, and damp::MHE on a policy that is not the
- * default (WarmStart), and they read x, the status, the iterations and the objective, which both kinds
+ * default (WarmStart), and they read x, the status, the iterations, and the objective, which both kinds
  * of result have.
  */
 template<typename Policy, size_t NV, size_t NI, typename T>

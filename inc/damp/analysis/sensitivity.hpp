@@ -21,7 +21,7 @@ namespace damp {
 namespace analysis {
 
 /**
- * @brief Gang of four of a loop u = C(r − y): S, T, PS and CS, each a state-space model on the closed loop's states
+ * @brief Gang of four of a loop u = C(r − y): S, T, PS, and CS, each a state-space model on the closed loop's states
  *
  * Output-side forms for a MIMO loop. Every member shares the closed loop's A, so @c stable holds for all four.
  */
@@ -39,7 +39,7 @@ struct [[nodiscard]] GangOfFourResult {
  * @brief Gang of seven of a two-degree-of-freedom loop u = K[r; y]: the gang of four of its feedback path plus the reference responses
  *
  * With the controller split as u = C_r r − C_y y, the four are those of C_y. For a one-degree-of-freedom
- * controller (C_r = C_y) the reference responses equal T, CS and S.
+ * controller (C_r = C_y) the reference responses equal T, CS, and S.
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
 struct [[nodiscard]] GangOfSevenResult {
@@ -117,8 +117,8 @@ loop_channel(const StateSpace<NX, NUC, NYC, T, NW, NV>& cl, size_t r0, size_t c0
  *
  * The controller is the map from the reference and the measurement to the control, the way a
  * law's @c step(r, y) reads: its first NY inputs are r, its last NY inputs y. Split as
- * @f$ u = C_r r - C_y y @f$, the loop closes through @f$ C_y @f$ alone, so S, T, PS and CS are
- * those of @f$ C_y @f$, and the reference reaches y, u and e = r − y through @f$ C_r @f$:
+ * @f$ u = C_r r - C_y y @f$, the loop closes through @f$ C_y @f$ alone, so S, T, PS, and CS are
+ * those of @f$ C_y @f$, and the reference reaches y, u, and e = r − y through @f$ C_r @f$:
  * @f[
  *   y = (I + P C_y)^{-1} P C_r\, r, \qquad u = (I + C_y P)^{-1} C_r\, r .
  * @f]
@@ -126,7 +126,7 @@ loop_channel(const StateSpace<NX, NUC, NYC, T, NW, NV>& cl, size_t r0, size_t c0
  *
  * The loop is built as the generalized plant with inputs [r; d; n; u] and outputs
  * [y; u; r; y + n], closed by lft(), so every member is a block of one closed loop on the
- * NXP + NXK states [x_P; x_K]: T is −(n → y), S = I − T, PS is d → y and CS is −(n → u). The
+ * NXP + NXK states [x_P; x_K]: T is −(n → y), S = I − T, PS is d → y, and CS is −(n → u). The
  * plant's and controller's noise channels (G, H) are not carried.
  *
  * Returns @c success = false when the sample times differ or the loop is not well posed (lft()
@@ -143,7 +143,7 @@ loop_channel(const StateSpace<NX, NUC, NYC, T, NW, NV>& cl, size_t r0, size_t c0
  *
  * @param plant      Plant P, NU inputs and NY outputs (continuous or discrete)
  * @param controller Controller K, inputs [r; y] (2·NY), NU outputs, on the plant's sample time
- * @return The seven closed-loop maps, closed-loop stability and success
+ * @return The seven closed-loop maps, closed-loop stability, and success
  */
 template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXK, size_t NUK, size_t NYK, size_t NWK, size_t NVK, typename T>
     requires(NUK == 2 * NY) && (NYK == NU)
@@ -193,14 +193,14 @@ template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXK, s
  * const auto Mn = analysis::norm_hinf(g.noise_sensitivity); // noise → actuator gain
  * @endcode
  *
- * @note Compare with MATLAB®'s loopsens(P, C) (Robust Control Toolbox): So, To, PSi and CSo.
+ * @note Compare with MATLAB®'s loopsens(P, C) (Robust Control Toolbox): So, To, PSi, and CSo.
  * @see "Feedback Systems: An Introduction for Scientists and Engineers" (Åström & Murray, 2008),
  *      §12.1 (the gang of four)
  * @see gang_of_seven() for a controller with separate setpoint and feedback paths
  *
  * @param plant      Plant P, NU inputs and NY outputs (continuous or discrete)
  * @param controller Controller C from the error r − y (NY inputs) to u (NU outputs)
- * @return S, T, PS, CS, closed-loop stability and success
+ * @return S, T, PS, CS, closed-loop stability, and success
  */
 template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXC, size_t NUC, size_t NYC, size_t NWC, size_t NVC, typename T>
     requires(NUC == NY) && (NYC == NU)

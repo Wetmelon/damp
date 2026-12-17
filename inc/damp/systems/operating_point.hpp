@@ -7,7 +7,7 @@
 
 /**
  * @file operating_point.hpp
- * @brief OperatingPoint{.x, .u, .y}: a state, an input and an output at one point of a model
+ * @brief OperatingPoint{.x, .u, .y}: a state, an input, and an output at one point of a model
  *
  * The point a nonlinear model is linearized about (design::linearize), the one a trim finds
  * (design::trim), and the setpoint and bias a relay test oscillates about (design::relay_test).
@@ -26,7 +26,7 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Gives the state x, input u and output y that a model is linearized or trimmed about, or
+ * @brief Gives the state x, input u, and output y that a model is linearized or trimmed about, or
  *        that a design's deviation model is about.
  *
  * @code
@@ -48,7 +48,7 @@ namespace design {
  * to it. The fields are either all brace lists or all `ColVec`s.
  *
  * On a design whose plant is a `StateSpace` (`state_feedback`, `mpc`, `kalman`, `observer`, `mhe`
- * and the model inverses), the option is the point that the model is about. There, `x` and `u` left
+ *, and the model inverses), the option is the point that the model is about. There, `x` and `u` left
  * out are 0, and `y` left out is the model's `C·x + D·u`. A linearization as the plant carries its
  * own point, and the option beside one does not compile.
  *
@@ -66,7 +66,7 @@ namespace design {
  * carries the model's ẋ at its point, and a design refuses one that is not at rest with
  * `DesignStatus::not_at_rest`.
  *
- * The results of `linearize`, `trim` and `relay_test` hold their point in `operating_point`.
+ * The results of `linearize`, `trim`, and `relay_test` hold their point in `operating_point`.
  *
  * @tparam NX State dimension (0 if omitted)
  * @tparam NU Input dimension (0 if omitted)
@@ -143,7 +143,7 @@ OperatingPoint(const SX (&)[NX]) -> OperatingPoint<NX, 0, 0, detail::literal_sca
 template<size_t NX, size_t NU, typename SX, typename SU>
 OperatingPoint(const SX (&)[NX], const SU (&)[NU]) -> OperatingPoint<NX, NU, 0, detail::literal_scalar_t<SX>>;
 
-/** @brief Sizes and scalar from the braces: x, u and y. */
+/** @brief Sizes and scalar from the braces: x, u, and y. */
 template<size_t NX, size_t NU, size_t NY, typename SX, typename SU, typename SY>
 OperatingPoint(const SX (&)[NX], const SU (&)[NU], const SY (&)[NY]) -> OperatingPoint<NX, NU, NY, detail::literal_scalar_t<SX>>;
 
@@ -174,7 +174,7 @@ OperatingPoint(Matrix<NX, 1, T>) -> OperatingPoint<NX, 0, 0, T>;
 template<size_t NX, size_t NU, typename T>
 OperatingPoint(Matrix<NX, 1, T>, Matrix<NU, 1, T>) -> OperatingPoint<NX, NU, 0, T>;
 
-/** @brief Sizes and scalar from ColVecs: x, u and y. */
+/** @brief Sizes and scalar from ColVecs: x, u, and y. */
 template<size_t NX, size_t NU, size_t NY, typename T>
 OperatingPoint(Matrix<NX, 1, T>, Matrix<NU, 1, T>, Matrix<NY, 1, T>) -> OperatingPoint<NX, NU, NY, T>;
 

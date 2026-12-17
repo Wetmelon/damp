@@ -18,7 +18,7 @@
  * poles. The gain follows from the closed loop's eigenvectors V, K = −W·V⁻¹, and with several
  * inputs they are free within a subspace of NU dimensions each (Klein & Moore, 1977). That
  * freedom goes to the condition number of V, which bounds how far the placed poles move with A, B
- * and K. Each eigenvector is first picked farthest from those before it, then re-chosen in turn,
+ *, and K. Each eigenvector is first picked farthest from those before it, then re-chosen in turn,
  * given the others, while ‖V⁻¹‖_F falls (separate_eigenvectors). The poles are exact however far
  * the sweeps run: that takes only an invertible V.
  *
@@ -29,7 +29,7 @@
  * Everything here is design::detail: the gain alone is not a law. A law placed at a spectrum is
  * design::state_feedback(sys, [Ts,] Poles{…}, opts…), the same placement on the law's model, with
  * every option of an LQ design (a target, limits, integrators, a filter, a disturbance model,
- * delays), which runs as LQR, LQI, LQG or LQGI. A filter placed at its error poles is
+ * delays), which runs as LQR, LQI, LQG, or LQGI. A filter placed at its error poles is
  * design::observer(plant, [Ts,] ObserverPoles{p, …}). MATLAB®'s bare gain is matlab::place or matlab::acker,
  * a PlaceResult, which no runtime takes.
  *
@@ -1091,7 +1091,7 @@ template<size_t R, size_t C, typename E>
     return sum;
 }
 
-/** @brief A placed structure's V, W and P = V⁻¹ at one choice of the parameters. */
+/** @brief A placed structure's V, W, and P = V⁻¹ at one choice of the parameters. */
 template<size_t NX, size_t NU, typename E>
 struct PlacedBasis {
     Matrix<NX, NX, E> V{}; ///< Eigenvectors and chain vectors
@@ -1497,7 +1497,7 @@ template<typename E, size_t NX, size_t NU, typename T>
  * closer than the chain's. Either way falls back on the other where it misses the request. The result
  * is certified against the request (matched_poles). Its status is invalid_parameter for a request
  * that is none whatever the plant (a pole that is not finite, blocks that do not add up to the
- * poles, a weight outside [0, 1] or one with no search to weigh), singular for a rank-deficient B, not_placeable otherwise.
+ * poles, a weight outside [0, 1], or one with no search to weigh), singular for a rank-deficient B, not_placeable otherwise.
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request) {
@@ -1590,7 +1590,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
 namespace detail {
 
-/** @brief place() on a plant whose domain is already the law's: K, e and Ts from sys. */
+/** @brief place() on a plant whose domain is already the law's: K, e, and Ts from sys. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr PlaceResult<NX, NU, T> place_on(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
@@ -1611,7 +1611,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *        eig(A − B·K), refused unless the loop it closes is stable
  *
  * The check a given gain takes in place of a placement's certificate (matched_poles): every
- * entry of A, B and K finite, then the eigenvalues of A − B·K inside the stability region of
+ * entry of A, B, and K finite, then the eigenvalues of A − B·K inside the stability region of
  * the domain, |λ| < 1 at @p Ts > 0 (Schur), Re λ < 0 at @p Ts = 0 (Hurwitz), each farther inside
  * than the roundoff of computing it (on_boundary_band, the band an LQ design's certificate
  * takes): a pole on the boundary would otherwise pass or fail by the last bit, with or without
@@ -1619,7 +1619,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * (Aᵀ, (C·A)ᵀ, Mᵀ): eig(Aᵀ − (C·A)ᵀ·Mᵀ) are the eigenvalues of (I − M·C)·A, the error dynamics
  * of the current form.
  *
- * @return K, e = eig(A − B·K) and Ts; status invalid_parameter for an entry that is not finite
+ * @return K, e = eig(A − B·K), and Ts; status invalid_parameter for an entry that is not finite
  *         (e zero), not_converged when the eigenvalues do not converge, not_stabilizable for a
  *         pole outside the stability region or on its boundary to roundoff (e the poles found)
  */
@@ -1674,7 +1674,7 @@ template<size_t NX, size_t NU, typename T>
  *
  * @param sys   Plant; only A and B are used
  * @param poles Desired closed-loop eigenvalues, adjacent conjugate pairs
- * @return PlaceResult with K, e = eig(A − BK) and Ts = sys.Ts
+ * @return PlaceResult with K, e = eig(A − BK), and Ts = sys.Ts
  *
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>

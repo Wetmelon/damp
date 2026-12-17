@@ -37,10 +37,10 @@ enum class DesignStatus : uint8_t {
     not_detectable,      ///< (A, C) cannot be detected (estimator designs, through the dual), or a disturbance model's augmented [x; d] cannot
     not_converged,       ///< Iteration cap reached, the Schur form did not isolate the stable subspace, or the result overflowed the range of T (a discretization whose unstable mode grows past it within one period)
     singular,            ///< Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance, a target with no unique steady state
-    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, a state, input or reference index out of range or listed twice, a model or noise entry that is not finite
+    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, a state, input, or reference index out of range or listed twice, a model or noise entry that is not finite
     not_placeable,       ///< Pole placement cannot assign the requested spectrum
     invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
-    invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping or bandwidth; a limit that is not a box
+    invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping, or bandwidth; a limit that is not a box
     bad_output_lists,    ///< A list of outputs (TrackedOutputs, an .outputs) holds an index outside [0, NY) or one twice, an IntegralAction's or a disturbance model's .outputs lists an output a TrackedOutputs beside it does not, both list the same one, or an IntegralAction lists every tracked output in another order, or an MPC's TrackedOutputs lists every output in another order than the plant's
     not_at_rest,         ///< The plant is a linearization whose point is not an equilibrium of its model, ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would hold a point the plant leaves. design::trim finds a point at rest
     output_offset,       ///< The plant is a linearization about no point (no OperatingPoint, so at the origin) whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about no point reads y as it is and would take that offset for a deviation. OperatingPoint{} names the origin as the point, and its law subtracts it
@@ -75,7 +75,7 @@ template<typename Result>
 
 /**
  * @brief The status helpers under the designs' own detail, which their code calls: refused,
- *        set_status and dual_status read `detail::refused<R>(status)` in design and
+ *        set_status, and dual_status read `detail::refused<R>(status)` in design and
  *        `refused<R>(status)` in design::detail, as in damp::detail.
  */
 namespace design::detail {

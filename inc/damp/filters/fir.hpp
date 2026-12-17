@@ -817,7 +817,7 @@ public:
 private:
     damp::array<T, MaxTaps> b_{};
     damp::array<T, MaxTaps> x_{};
-    design::NlmsSpec<T>     gains_{.taps = MaxTaps}; ///< The length, μ and ε
+    design::NlmsSpec<T>     gains_{.taps = MaxTaps}; ///< The length, μ, and ε
     size_t                  write_{0};
     T                       last_error_{T{0}};
 };

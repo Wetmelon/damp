@@ -119,7 +119,7 @@ struct [[nodiscard]] ESOResult {
 namespace detail {
 
 /**
- * @brief Fill the discrete ESO of @p r (Φ, Γ, L) from its b0, wo and Ts > 0: the ZOH model of
+ * @brief Fill the discrete ESO of @p r (Φ, Γ, L) from its b0, wo, and Ts > 0: the ZOH model of
  *        the chain of integrators and the current-estimator gain with every pole at e^{−ω_o T_s}.
  *
  * Refuses (invalid_parameter) an ω_o T_s below eps of T, where λ is within an ulp of 1 and L ≈ 0
@@ -186,7 +186,7 @@ using eso_options = option_set<>;
  * @brief Designs an extended-state observer of a first- or second-order chain, every pole at −ωo,
  *        deployed at Ts.
  *
- * Designs an extended-state observer (ESO), which estimates a plant's output, its derivatives and the lumped
+ * Designs an extended-state observer (ESO), which estimates a plant's output, its derivatives, and the lumped
  * disturbance on it (model error, load, unknown input). It is the Han–Gao observer for the SISO chain
  * y⁽ⁿ⁾ = f + b₀u, with f the disturbance, and needs no plant matrices A, B, C. ADRC is this observer plus a PD law that cancels f̂ (see `design::adrc`). The
  * observer also serves on its own, as a differentiator or a disturbance estimate. The result runs on ESO,
@@ -212,7 +212,7 @@ using eso_options = option_set<>;
  * @param gains The observer bandwidth ωo [rad/s] and the plant's high-frequency gain b₀.
  * @param Ts The runtime's sample period [s], finite and positive.
  * @param opts None: an option does not compile.
- * @return The design, an @ref ESOResult, with β, Φ, Γ, L and the status.
+ * @return The design, an @ref ESOResult, with β, Φ, Γ, L, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive. This is checked first.
@@ -354,7 +354,7 @@ struct ESOStore {
  * The estimate is [ŷ, f̂] on a plant of order 1 and [ŷ, ẏ, f̂] on one of order 2, with the disturbance f in
  * the units of the output's highest derivative, y⁽ⁿ⁾ = f + b₀u.
  *
- * `predict(u)` and `update(y)` are the two halves of a step. For low latency, call `update(y)`, compute and
+ * `predict(u)` and `update(y)` are the two halves of a step. For low latency, call `update(y)`, compute, and
  * write the command, then `back_calculate(u_sat)` with the input the plant received, and `predict()`.
  * Through a missed sample, call `predict` alone.
  *
@@ -373,7 +373,7 @@ struct ESOStore {
  *
  * @tparam NX    Order of the plant, 1 or 2. The observer estimates NX + 1 states.
  * @tparam T     Scalar type (default: float).
- * @tparam Store Where Φ, Γ and L are stored: members by default. `Law<kRes, T>` names the type that holds them as constants.
+ * @tparam Store Where Φ, Γ, and L are stored: members by default. `Law<kRes, T>` names the type that holds them as constants.
  */
 template<size_t NX, typename T = float, typename Store = detail::HeldESO<NX, T>>
 class ESO {
@@ -560,7 +560,7 @@ public:
     /** @brief Returns the input that the next `predict()` uses: that of `back_calculate`, or of the last tick. */
     [[nodiscard]] constexpr T last_command() const { return u_prev_; }
 
-    /** @brief Sets the estimate, the innovation and the last input to 0, and forgets the last status. */
+    /** @brief Sets the estimate, the innovation, and the last input to 0, and forgets the last status. */
     constexpr void reset() { reset(ColVec<NX + 1, T>{}); }
 
     /**
@@ -582,7 +582,7 @@ ESO(const design::ESOResult<NX, T>&) -> ESO<NX, T>;
 
 namespace detail {
 
-/** @brief An ESO design deploys as ESO, on the nonzeros of its Φ, Γ and L; ::Tunable's set_gains(res) installs a redesign within them. */
+/** @brief An ESO design deploys as ESO, on the nonzeros of its Φ, Γ, and L; ::Tunable's set_gains(res) installs a redesign within them. */
 template<size_t NX, typename U>
 struct law_family<design::ESOResult<NX, U>> {
     template<const auto& Res, typename T>

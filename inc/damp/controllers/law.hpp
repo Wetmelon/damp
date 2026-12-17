@@ -59,7 +59,7 @@ namespace damp {
  * @par Structure
  * The structure of a design is which terms it has, its sizes, which limits it gives, and which
  * entries of each matrix are exactly 0. `Law<kRes, T>` and `::Tunable` keep it, so a term, a limit
- * or an entry that the design does not have costs no code and no RAM.
+ *, or an entry that the design does not have costs no code and no RAM.
  *
  * `::Tunable` refuses a gain that needs a term or a nonzero the design does not have, and a limit
  * the design left out: the setter returns false and nothing changes. A limit left out reads back
@@ -70,7 +70,7 @@ namespace damp {
  * happened to produce may not, and a gain that needs that entry needs `::Dense`.
  *
  * The tick multiplies only by the entries that are not exactly 0. This removes the work of a delay
- * state, a plant with an integrator, decoupled axes, a block-diagonal plant or a measurement of a
+ * state, a plant with an integrator, decoupled axes, a block-diagonal plant, or a measurement of a
  * single state. It needs no floating-point flag: the zeros are not in the code, where a compiler
  * has to keep `0·x` unless `-ffinite-math-only` and `-fno-signed-zeros` let it drop the product.
  *
@@ -107,13 +107,13 @@ namespace damp {
  *
  * | Design | Runtime | Retuned on `::Tunable` with |
  * | --- | --- | --- |
- * | `design::state_feedback` | `StateFeedback`, with its gain, its target's maps and its estimator on the design's nonzeros | `set_gains(K)` for the gain alone, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::state_feedback` | `StateFeedback`, with its gain, its target's maps, and its estimator on the design's nonzeros | `set_gains(K)` for the gain alone, `set_gains(res)`, `set_limits(lim)` |
  * | `design::mpc` | `MPC`. Its QP data are members on every spelling, with rows on `u` only where the design bounds `u`. Its estimator is on the design's nonzeros | `set_limits(lim)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
  * | `design::observer`, `design::kalman` | `FixedGainObserver`. With a `KalmanNoise`, `Law<kRes, T>::Recursive` is the `KalmanFilter` of the same model and noise, and does not compile for a gain placed or given | `set_gains(M)`, `set_gains(res)` |
  * | `design::mhe` | `MHE`. Its QP data are members, with rows on d̂ only where the design bounds it. Its `::Tunable` is its `Law` | `set_limits(lim)` |
  * | `design::eso` | `ESO` | `set_gains(res)` |
  * | `design::state_feedforward`, `design::output_inverse` | `StateFeedforward`, `OutputInverse` | `set_gains(res)` |
- * | `design::pid` | `PIDController`, in the narrowest mode its gains need. `Kp`, `Tf` and `tracking_time` at 0, and `b` and `c` at 0 or 1, are no member and no code. `::Dense` is the full PID | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::pid` | `PIDController`, in the narrowest mode its gains need. `Kp`, `Tf`, and `tracking_time` at 0, and `b` and `c` at 0 or 1, are no member and no code. `::Dense` is the full PID | `set_gains(g)`, `set_limits(lim)` |
  * | `design::pr` | `PRController`, with the design's resonators, and no tracking time where it is 0 | `set_gains(g)`, `set_frequency(w0)`, `set_limits(lim)` |
  * | `design::lead_lag`, `design::lead`, `design::lag`, `design::lead_lag_direct` | `LeadLagController`, with the design's sections | `set_gains(g)`, `set_limits(lim)` |
  * | `design::smc`, `design::stsmc` | `SMCController`, `STSMCController`, without the boundary layer or the linear terms a design leaves at 0 | `set_gains(g)`, `set_limits(lim)` |
@@ -128,7 +128,7 @@ namespace damp {
  * | `design::complementary`, `design::madgwick`, `design::mahony` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter`, the last without an integral at `Ki = 0` | `set_gains(g)`, `set_gains(res)` |
  * | `design::rls`, `design::first_order_plant_estimator` | `RLS`, `FirstOrderPlantEstimator`, their estimates members on every spelling | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
  * | `design::parameter_drift_monitor` | `ParameterDriftMonitor`, its averages members on every spelling | `set_gains(g)`, `set_gains(res)` |
- * | the filter designs (`design::lowpass`, `design::notch`, `design::fir`, …) | `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass` or `FirFilter` | `set_gains(res)` |
+ * | the filter designs (`design::lowpass`, `design::notch`, `design::fir`, …) | `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, or `FirFilter` | `set_gains(res)` |
  *
  * A few designs have no `Law`, and naming one does not compile. The ESKFs and the INS have a noise
  * and gates but no gain, and the relay test is an experiment: each deploys as its runtime built

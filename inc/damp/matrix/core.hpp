@@ -233,7 +233,7 @@ template<typename R>
  *        is in range (plain_sum_of_squares), scaled_norm2 otherwise
  *
  * The sum is one chain of multiply-adds and one test on its bits, then a square root: no branch per
- * entry and no division. Anything else, an entry that is NaN or ±Inf, a square that overflows or a
+ * entry and no division. Anything else, an entry that is NaN or ±Inf, a square that overflows, or a
  * sum so small that its squares lost precision, takes scaled_norm2's two passes, so a NaN or ±Inf
  * entry gives the norm it always did and normal input differs from scaled_norm2 by rounding only.
  *
@@ -423,7 +423,7 @@ constexpr void zip_entries(Out& out, const A& a, const B& b, Op op) {
 } // namespace detail
 
 /**
- * @brief The scaled norms, the binary exponent and the Unfilled tag under the matrix functions' own
+ * @brief The scaled norms, the binary exponent, and the Unfilled tag under the matrix functions' own
  *        detail: mat's decompositions scale by them, and build their results, as Matrix does.
  */
 namespace mat::detail {
@@ -1160,7 +1160,7 @@ public:
      * applied to all entries.
      *
      * Always returns a real value, even for complex-valued matrices. The plain sum
-     * of squares is taken in one pass when it is in range, finite and above the
+     * of squares is taken in one pass when it is in range, finite, and above the
      * squares' underflow, and otherwise the entries are divided by the largest
      * magnitude before squaring (detail::norm2, detail::scaled_norm2), so no square
      * overflows or underflows, under -ffast-math as well; the result overflows only
@@ -1714,7 +1714,7 @@ namespace mat {
  * @brief Apply @p f to every entry, B(i, j) = f(A(i, j)): the matrix counterpart of std::transform
  *
  * The result's element type is what @p f returns, so the magnitudes of a complex matrix
- * come back real; it must be a Matrix element type (float, double or damp::complex).
+ * come back real; it must be a Matrix element type (float, double, or damp::complex).
  * @code
  * const auto absA = mat::transform(A, [](double v) { return damp::abs(v); }); // |A|, entrywise
  * @endcode

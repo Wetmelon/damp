@@ -7,7 +7,7 @@
 
 /**
  * @file iec61131.hpp
- * @brief Provides the IEC 61131-3 standard function blocks (latches, edge detectors, timers, counters and selection functions) and the PLC data type names in `damp::plc`.
+ * @brief Provides the IEC 61131-3 standard function blocks (latches, edge detectors, timers, counters, and selection functions) and the PLC data type names in `damp::plc`.
  */
 
 
@@ -41,7 +41,7 @@ typedef wchar_t* WSTRING; ///< Wide string type (pointer to wchar_t)
 
 /**
  * @defgroup iec61131 IEC61131-3 Functions
- * @brief Allocation-free function blocks of IEC 61131-3 (TON, TOF, CTU, CTD and others)
+ * @brief Allocation-free function blocks of IEC 61131-3 (TON, TOF, CTU, CTD, and others)
  *
  * The standard function blocks used in industrial control, in `damp::plc`.
  */
@@ -285,7 +285,7 @@ public:
         return Q;
     }
 
-    /** @brief Clears the output, the elapsed time and the remembered input. */
+    /** @brief Clears the output, the elapsed time, and the remembered input. */
     constexpr void reset() {
         Q = false;
         ET = 0;

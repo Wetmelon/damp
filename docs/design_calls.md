@@ -1,6 +1,6 @@
 # Design calls
 
-This page holds what no single header does: the shape every `design::` call shares, the option matrices, and one line per design. Each design's inputs, refusals, result and runtime are in its header's Doxygen, which [REFERENCE.md](../REFERENCE.md) indexes.
+This page holds what no single header does: the shape every `design::` call shares, the option matrices, and one line per design. Each design's inputs, refusals, result, and runtime are in its header's Doxygen, which [REFERENCE.md](../REFERENCE.md) indexes.
 
 - [Design calls](#design-calls)
   - [The shape](#the-shape)
@@ -29,19 +29,19 @@ u = law.step(r, y);                                            // the tick
 
 ### Positional arguments
 
-- What every call needs is positional: the plant or model, `Ts` for a continuous one, and the spec: a cost, a gain spec or a rule.
+- What every call needs is positional: the plant or model, `Ts` for a continuous one, and the spec: a cost, a gain spec, or a rule.
 - The spec after a plant (and `Ts`) names its type, from the kinds its slot takes, with no default:
-  - `state_feedback`: `LQRCost{.Q, .R}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}` or `Gain{.K}`.
-  - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}` or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
+  - `state_feedback`: `LQRCost{.Q, .R}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
+  - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}`, or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
   - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults.
-  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`; `classical_dob`: `ClassicalDOBSpec`.
+  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `classical_dob`: `ClassicalDOBSpec`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
-- A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive` and the other `fn(spec, kTs, opts...)` rows below.
+- A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, and the other `fn(spec, kTs, opts...)` rows below.
 - `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
 - A design on a plant has two overloads: `fn(plant, kTs, …, opts...)` samples a continuous plant at `Ts`, and `fn(sys_d, …, opts...)` takes a discrete one.
 - The spec is never an option. Among `state_feedback`'s options it is a spec given twice and does not compile; `pid` says the same of a rule, and the other calls refuse it with a message that names the call that takes it.
-- A filter's gain spec is never an option either: among the options of `observer`, `kalman` or `mhe` it does not compile, with a message of its own.
+- A filter's gain spec is never an option either: among the options of `observer`, `kalman`, or `mhe` it does not compile, with a message of its own.
 
 ### Trailing options
 
@@ -89,7 +89,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - ✓ means accepted as a trailing option, and a blank does not compile.
 - Each row names its option types bare: every one is `design::`, and the tool fails on one declared outside `damp::design`.
 - Rows with the same superscript exclude each other: a call gives at most one of them, and the line under the matrix names the group. The list spells it `one_of<kind::…>`.
-- A column is the design whose list it is: `lead_lag` is `lead`, `lag`, `lead_lag` and `lead_lag_direct`, `repetitive` also `repetitive_binomial`, `esc` also `esc_mppt`, and `simulate_sampled` every sampled simulation.
+- A column is the design whose list it is: `lead_lag` is `lead`, `lag`, `lead_lag`, and `lead_lag_direct`, `repetitive` also `repetitive_binomial`, `esc` also `esc_mppt`, and `simulate_sampled` every sampled simulation.
 - An option that crosses families (`ActuatorLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appears in each family it applies to.
 
 ### SISO laws
@@ -119,7 +119,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `DemandLimit` | ✓ |  |
 | `IntegralAction` | ✓ |  |
 | `TrackedOutputs` | ✓ | ✓ |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or `CustomDisturbance` | ✓ | ✓ |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ |
 | `KalmanNoise` ¹ | ✓ | ✓ |
 | `ObserverPoles` or `ObserverJordanPoles` ¹ | ✓ | ✓ |
@@ -129,16 +129,16 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `Handover` | ✓ |  |
 | `OutputLimits` |  | ✓ |
 | `StateLimits` |  | ✓ |
-| `DareCost`, `InvariantSet` or `TerminalCost` |  | ✓ |
+| `DareCost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
 | `QPIterations` |  | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
 
-- ¹ At most one of `KalmanNoise`, a pole-placed filter's error poles and `ObserverGain` per call.
+- ¹ At most one of `KalmanNoise`, a pole-placed filter's error poles, and `ObserverGain` per call.
 <!-- /option-matrix -->
 
 Its groups aside, the matrix shows each option alone. Some other combinations do not compile:
 
-- On `state_feedback` and `mpc`, a disturbance model or an `OutputDelay` needs a filter: a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`.
+- On `state_feedback` and `mpc`, a disturbance model or an `OutputDelay` needs a filter: a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`.
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles` and an `ObserverGain` do not read it, and check only its size when it is given.
 
 ### Closed inner loops
@@ -155,7 +155,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 <!-- /option-matrix -->
 
 - `close_loop(plant, inner, opts...)` takes no `Ts`: the period is the inner law's, and the model's that times the `InnerTicks`, a count.
-- The model it returns is a discrete plant: the outer design takes it without a `Ts`, `pid(model, rule, opts...)`, `state_feedback(model, spec, opts...)` or `mpc<NP, NC>(model, cost, opts...)`.
+- The model it returns is a discrete plant: the outer design takes it without a `Ts`, `pid(model, rule, opts...)`, `state_feedback(model, spec, opts...)`, or `mpc<NP, NC>(model, cost, opts...)`.
 - `TrackedOutputs` names the output a single-loop inner law (a PID, a PR, a lead-lag, an ADRC, a Smith predictor) reads on a plant with several. A law on the measured state takes none.
 
 ### Model inverses
@@ -175,7 +175,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `DisturbanceLimits` |  |  | ✓ |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
@@ -187,14 +187,14 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `InnovationDeadband` |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
 | `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |
 | `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |
-| `SinglePhase`, `ThreePhase` or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
+| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
 | `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |
 | `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
 
-- The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman` and `mhe`, and error poles or an `ObserverGain` for `observer`.
+- The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
 
 ### Nonlinear models
 
@@ -212,7 +212,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 - The model is positional, `fn(f, [h,] opts...)`, a continuous `Dynamics` f and a `Measurement` h; there is no `Ts` and no discrete form.
 - The `OperatingPoint{.x, .u, .y}` is where: left out, the origin, its sizes from the model's parameter types; a generic model, whose call names no sizes, takes them from the point.
-- `trim` is square: the states held (`FixedStates`), the inputs held (`FixedInputs`) and the outputs held at the point's `.y` (every output with a `.y`, or a `TrackedOutputs`) number the model's inputs, or it does not compile.
+- `trim` is square: the states held (`FixedStates`), the inputs held (`FixedInputs`), and the outputs held at the point's `.y` (every output with a `.y`, or a `TrackedOutputs`) number the model's inputs, or it does not compile.
 - `RestTolerance{.drift, .output}` is how much drift is rest and how far an output may be from 0 or its target, absolute, one entry per state and per output, each field left out 0: the rounding bound of ẋ's terms alone. Give `linearize` the one `trim` took.
 
 ### Sampled simulations
@@ -225,11 +225,11 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `TickJitter` | ✓ |
 <!-- /option-matrix -->
 
-- `simulate_lti_siso`, `simulate_multirate`, `simulate_two_rate` and `simulate_two_rate_lti`, in `damp::sim`, take the same options, after the time span. The `InputDelay` is the plant's: what the law's design models is its own.
+- `simulate_lti_siso`, `simulate_multirate`, `simulate_two_rate`, and `simulate_two_rate_lti`, in `damp::sim`, take the same options, after the time span. The `InputDelay` is the plant's: what the law's design models is its own.
 
 ## The designs
 
-Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its header's Doxygen documents the call, the result and the runtime.
+Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its header's Doxygen documents the call, the result, and the runtime.
 
 | Design | Call | Runtime | Header |
 | --- | --- | --- | --- |
@@ -260,7 +260,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::exact_differentiator`](../REFERENCE.md#filters--signal-conditioning) | `exact_differentiator(spec, kTs)` | `RobustExactDifferentiator` | [filters/differentiator.hpp](../inc/damp/filters/differentiator.hpp) |
 | [`design::encoder_tracker`](../REFERENCE.md#embedded-helpers-controls-adjacent-utilities) | `encoder_tracker(spec, kTs, opts...)` | `EncoderTracker` | [encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp) |
 | [`design::relay_test`](../REFERENCE.md#observers--estimators) | `relay_test(spec, kTs, opts...)` | `RelayAutotuner` | [estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp) |
-| [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: the result is itself the plant of `state_feedback`, `observer` and `kalman`, whose laws then run about its point in absolute units | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
+| [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: the result is itself the plant of `state_feedback`, `observer`, and `kalman`, whose laws then run about its point in absolute units | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
 | [`design::trim`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `trim(f, h, opts...)`, `trim(f, opts...)` | none: its `operating_point` is the point `linearize` takes | [design/trim.hpp](../inc/damp/design/trim.hpp) |
 | [`design::eskf_imu`, `eskf_marg`](../REFERENCE.md#observers--estimators) | `eskf_imu(noise)`, `eskf_marg(noise)` | `ErrorStateKalmanFilter`, `ESKFOrientationFilter` | [estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp), [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
 | [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `InsNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |

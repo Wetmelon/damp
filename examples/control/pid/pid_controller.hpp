@@ -12,10 +12,10 @@
  *   pid_controller.hpp  — this file (the variants' nameplates, the FOPDT model, the SIMC design)
  *   pid_sketch.cpp      — the firmware loop: the speed in, the voltage out (float deploy)
  *   pid_sil.cpp         — host SIL: the FOPDT under the sketch's law, its tolerance corners and the other variant, checked
- *   pid_derivation.md   — the model, the rule and the bands the SIL checks
+ *   pid_derivation.md   — the model, the rule, and the bands the SIL checks
  *
  * Copy this header + sketch onto target; replace the speed read and the voltage write, and the
- * rows of kMotors with your own bump tests' K, τ and L.
+ * rows of kMotors with your own bump tests' K, τ, and L.
  */
 
 #pragma once

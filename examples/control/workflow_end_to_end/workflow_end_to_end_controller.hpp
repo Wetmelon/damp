@@ -12,7 +12,7 @@
  *   workflow_end_to_end_controller.hpp  — this file (rates, the model, its linearization, the LQGI)
  *   workflow_end_to_end_sketch.cpp      — the firmware loop: the angle in, the command out (float deploy)
  *   workflow_end_to_end_sil.cpp         — host SIL: the loop's margins, then this model under the sketch's law
- *   workflow_end_to_end_derivation.md   — the model, its linearization and the design's choices
+ *   workflow_end_to_end_derivation.md   — the model, its linearization, and the design's choices
  *
  * Copy this header + sketch onto target; replace the angle read and the command write.
  * The model is evaluated only at compile time here, by design::linearize, so it costs the
@@ -53,7 +53,7 @@ inline constexpr auto origin = design::linearize(plant_nonlinear, plant_output);
  *        an integrator on y_ref − y hold the angle at y_ref, the command clamped to ±u_max
  *
  * Continuous plant + kTs: ZOH dynamics, the Van Loan cost and process noise, then the two DAREs
- * at compile time. The weights on x₁, x₂ and the integrator are a continuous cost; the noise is
+ * at compile time. The weights on x₁, x₂, and the integrator are a continuous cost; the noise is
  * the model's error on ẋ₂, a density (the sine it linearizes away, an actuator not quite as
  * modeled), and the angle's variance as read, (1 mrad)². The integrator supplies the
  * command the nonlinear plant needs at y_ref, which the linearization at the origin does not know.

@@ -7,7 +7,7 @@
 
 /**
  * @file lqg.hpp
- * @brief The linear-quadratic Gaussian law: LQG, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain), with or without a disturbance model, and LQGResult
+ * @brief The linear-quadratic Gaussian law: LQG, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles, or an ObserverGain), with or without a disturbance model, and LQGResult
  *
  * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, KalmanNoise{.Q, .R}[, TrackedOutputs{{i, …}} or a disturbance model][, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGResult → LQG. With an InputDelay the filter carries the inputs still on their way.
@@ -42,10 +42,10 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * @brief Runs an LQG, an LQR on an estimator's estimate: the `StateFeedback` of a design with an
  *        estimator and no integrators.
  *
- * The design's estimator comes from a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`.
+ * The design's estimator comes from a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`.
  * `LQG law{res.as<float>()}` refuses a design without one or with an `IntegralAction`, with a
  * message. The member `estimator` is the `FixedGainObserver`. `StateFeedback` lists the members,
- * the order of the tick and the limits.
+ * the order of the tick, and the limits.
  *
  * @code
  * static constinit LQG law{kRes.as<float>()};
@@ -58,7 +58,7 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * form: `step([y_ref,] x_ref, u_ref, y)`. `predict()` moves the estimator with the clamped command,
  * or with the one `back_calculate(u_sat)` recorded, so a clamp is not taken for a disturbance.
  *
- * With a disturbance model (`InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or
+ * With a disturbance model (`InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or
  * `CustomDisturbance`), the law holds `y_ref` without offset under a constant load. Its estimator
  * is on `[x; d]`, and its target holds the tracked outputs at `y_ref` under d̂. `update()` clamps
  * d̂ into the design's `DisturbanceLimits`: the most of a load the law leans against.

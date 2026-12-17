@@ -141,7 +141,7 @@ struct RelayTestSpec {
  * half-periods to compute `Tu`. It rounds `measure` up to an even count, so that the unequal halves
  * of an asymmetric relay pair. The limit cycle counts as settled when the spread of its full
  * periods, `(max − min) / mean`, is at most `period_tolerance`. The defaults are `warmup = 2`,
- * `measure = 6` and `period_tolerance = 0.05`. The design refuses `measure < 2`, or a tolerance that
+ * `measure = 6`, and `period_tolerance = 0.05`. The design refuses `measure < 2`, or a tolerance that
  * is not finite and positive, with `DesignStatus::invalid_parameter`.
  */
 template<typename T = double>
@@ -232,7 +232,7 @@ namespace detail {
 
 using ::damp::detail::relay_levels_fit;
 
-/** @brief The options design::relay_test takes: the command's box, the operating point, the limit cycle it measures and the timeout. */
+/** @brief The options design::relay_test takes: the command's box, the operating point, the limit cycle it measures, and the timeout. */
 using relay_test_options = option_set<kind::ActuatorLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>;
 
 /**
@@ -266,7 +266,7 @@ template<typename T, typename... Opts>
 
 /**
  * @brief Designs a relay-feedback test that measures a plant's ultimate gain and period, and checks
- *        its relay, operating point, limit cycle, timeout and actuator limits.
+ *        its relay, operating point, limit cycle, timeout, and actuator limits.
  *
  * Designs Åström and Hägglund's relay-feedback experiment, which finds a plant's ultimate point. A
  * relay with hysteresis drives the plant into a sustained limit cycle, and the test estimates the
@@ -301,13 +301,13 @@ template<typename T, typename... Opts>
  *   that `Kᵤ = 4d/(πa)` uses. The autotuner's `set_limits()` moves the box at run time
  *   (`RelayLimits::actuator`).
  * - `OperatingPoint`: the loop's point. Give the bias `u_bias` in `.u`, the setpoint `r` in `.y`
- *   (each 0 if left out) and no state, `.x = {}`. The relay switches to `u_bias + d⁺` when
+ *   (each 0 if left out), and no state, `.x = {}`. The relay switches to `u_bias + d⁺` when
  *   `y < r − ε` and to `u_bias − d⁻` when `y > r + ε`. A point with an `.x`, or with more than one
  *   entry in `.u` or `.y`, does not compile.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the relay, `OperatingPoint`, `LimitCycle` or `Timeout` is out of its domain,
+ * - `invalid_parameter`: the relay, `OperatingPoint`, `LimitCycle`, or `Timeout` is out of its domain,
  *   or `ActuatorLimits` is not a box or clips a relay level.
  *
  * @par Algorithm
@@ -466,7 +466,7 @@ public:
     /**
      * @brief Advances the test one sample, and returns the command to apply with the status and the results.
      * @param y Plant output measured this tick
-     * @return The command `.u`, the status, and the measured Kᵤ, Tᵤ and Kₛ, valid once Done
+     * @return The command `.u`, the status, and the measured Kᵤ, Tᵤ, and Kₛ, valid once Done
      */
     [[nodiscard]] constexpr RelayAutotuneOutput<T> step(T y) {
         if (status_ == RelayAutotuneStatus::Failed) {
@@ -668,7 +668,7 @@ private:
         status_ = RelayAutotuneStatus::Done;
     }
 
-    design::RelayTestSpec<T> relay_{};             ///< d⁺, ε and d⁻
+    design::RelayTestSpec<T> relay_{};             ///< d⁺, ε, and d⁻
     T                        setpoint_{T{0}};      ///< r
     T                        bias_{T{0}};          ///< u_bias
     design::LimitCycle<T>    cycle_{};             ///< Half-periods discarded and measured, and the spread

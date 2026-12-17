@@ -9,7 +9,7 @@
  * @file dynamics.hpp
  * @brief Evaluating a Dynamics / Measurement model: its Jacobians and one RK4 step over a sample time
  *
- * The shared machinery behind design::linearize, ExtendedKalmanFilter and
+ * The shared machinery behind design::linearize, ExtendedKalmanFilter, and
  * UnscentedKalmanFilter; the model concepts are in concepts.hpp. A Jacobian comes from the
  * model's own jacobian(x, u) when it has one, else from central differences. The step over a
  * sample time is one classical RK4 step with the input held.
@@ -32,7 +32,7 @@ struct model_sizes<ColVec<NOUT, T>, ColVec<NX, T>, ColVec<NU, T>> {
     static constexpr size_t states = NX;    ///< Rows of x
     static constexpr size_t inputs = NU;    ///< Rows of u
     static constexpr size_t outputs = NOUT; ///< Rows of the result: ẋ for Dynamics, y for Measurement
-    using scalar = T;                       ///< Scalar of x, u and the result
+    using scalar = T;                       ///< Scalar of x, u, and the result
 };
 
 /** @brief Sizes read from the type of a const call operator g(x, u); empty for any other member. */
@@ -46,7 +46,7 @@ template<typename C, typename R, typename X, typename U>
 struct call_operator_sizes<R (C::*)(X, U) const noexcept> : model_sizes<damp::remove_cvref_t<R>, damp::remove_cvref_t<X>, damp::remove_cvref_t<U>> {};
 
 /**
- * @brief Sizes of a model type from its call operator: NX, NU and the result's rows
+ * @brief Sizes of a model type from its call operator: NX, NU, and the result's rows
  *
  * The model is a struct (or a lambda) with one non-template operator()(x, u) const taking and
  * returning ColVecs, so the filters read their sizes from the model type and a member reads

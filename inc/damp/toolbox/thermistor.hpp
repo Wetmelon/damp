@@ -71,7 +71,7 @@ struct [[nodiscard]] ThermistorResult {
  * a = 1/T₀ − (1/β)·ln(R₀) and b = 1/β.
  *
  * @par Errors
- * The result has `success` false, and zero coefficients, unless `r0`, `t0_K` and `beta`
+ * The result has `success` false, and zero coefficients, unless `r0`, `t0_K`, and `beta`
  * are all finite and positive.
  *
  * @param r0   Reference resistance [Ω] at temperature t0.

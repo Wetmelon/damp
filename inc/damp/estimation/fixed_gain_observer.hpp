@@ -13,7 +13,7 @@
  * FixedGainObserver is the fixed-gain observer: it holds a gain and the model, and runs any
  * design::observer result (observer.hpp): the steady-state Kalman gain of a KalmanNoise
  * (design::kalman, the filter DARE), a gain placed at ObserverPoles, or one given as an
- * ObserverGain, on the model the options build. It is the estimator inside LQG, LQGI and an
+ * ObserverGain, on the model the options build. It is the estimator inside LQG, LQGI, and an
  * MPC through a filter, with the disturbance anchor the offset-free laws use. For a covariance that
  * updates (R or C changing per reading, a reading at no fixed rate) use KalmanFilter (kalman_filter.hpp),
  * `Law<kRes, T>::Recursive` of a Kalman design.
@@ -88,7 +88,7 @@ struct HeldObserver {
     static constexpr bool       checked = false;              ///< The design is checked at run time: valid() reports it
     static constexpr bool       feedthrough = true;           ///< D is held, any value: the observer holds the input for it
     static constexpr bool       disturbance_limited = true;   ///< A law on it holds a box on d̂, unbounded by default (set_limits)
-    using Model = StateSpace<NX, NU, NY, T>;                  ///< A, B, C, D and Ts
+    using Model = StateSpace<NX, NU, NY, T>;                  ///< A, B, C, D, and Ts
     using Gain = Matrix<NX, NY, T>;                           ///< M
     template<size_t NXE>
     using PointX = ColVec<NXE, T>; ///< The point's x, on the model before d
@@ -112,7 +112,7 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  *        poles, or one you give.
  *
  * It runs any design of `design::kalman` or `design::observer`, and it is the estimator inside an LQG, an
- * LQGI and an MPC with a filter. Each tick costs two matrix-vector products for the prediction and two for
+ * LQGI, and an MPC with a filter. Each tick costs two matrix-vector products for the prediction and two for
  * the correction: at 10 states and 6 outputs, about 6 % of the multiply-accumulates of the recursive
  * KalmanFilter, with no square root. Use KalmanFilter where the noise or C changes from one reading to the
  * next, or where readings arrive at no fixed rate.
@@ -156,14 +156,14 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  *
  * @par Operating point
  * On a design about an operating point (a linearization as the plant, or an OperatingPoint option) the
- * observer takes and reports absolute values: readings, inputs, estimates, limits and anchor. Inside it works
+ * observer takes and reports absolute values: readings, inputs, estimates, limits, and anchor. Inside it works
  * in deviations from the point, which keep their precision in float far from zero.
  * `set_operating_point(op)` moves the point and keeps the estimate.
  *
  * @par Constant model
  * `Law<kRes, T>` of a `constexpr` design is this observer with its model and gain as constants of the type,
  * and `Law<kRes, T>::Tunable` holds their nonzeros as members. An entry that is exactly zero in the design
- * has no code in either, such as those of a chain of integrators, a delay state or a reading of one state.
+ * has no code in either, such as those of a chain of integrators, a delay state, or a reading of one state.
  *
  * @par Algorithm
  * The observer runs the innovation gain M in the current form:
@@ -386,7 +386,7 @@ public:
      * @brief Returns the estimate as the observer stores it, a deviation from the operating point and from the
      *        anchor where it has them.
      *
-     * It is for a law that runs on the deviation. Read `state()`, `state_estimate()` or
+     * It is for a law that runs on the deviation. Read `state()`, `state_estimate()`, or
      * `disturbance_estimate()` instead, which are absolute.
      */
     [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x_; }
@@ -425,7 +425,7 @@ public:
     static constexpr size_t NUP = Store::plant.inputs; ///< The plant's inputs, before a measured disturbance's
 
     /**
-     * @brief Returns the operating point the observer runs about: the plant's states, inputs and outputs there.
+     * @brief Returns the operating point the observer runs about: the plant's states, inputs, and outputs there.
      *
      * It is the point the design took, or the last `set_operating_point`. It has the plant's sizes, without
      * the delay states and the measured disturbance that the observer's model adds.
@@ -441,7 +441,7 @@ public:
      *
      * The readings and the inputs from then on are about the new point. It is the plant's point, as
      * `design::linearize` and `design::trim` hold it: the observer places it on its own model, u in each input
-     * delay state, y in each late reading's and 0 for a measured disturbance. `.x` or `.u` left out is 0. The
+     * delay state, y in each late reading's, and 0 for a measured disturbance. `.x` or `.u` left out is 0. The
      * observer reads `.y`, so a point without it does not compile, and neither does a `.x` or a `.u` of another
      * size than the plant's.
      *
@@ -532,7 +532,7 @@ public:
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief Overwrites the estimate, as `state()` reports it, with the innovation, the last input and the
+     * @brief Overwrites the estimate, as `state()` reports it, with the innovation, the last input, and the
      *        anchor kept.
      *
      * Use it after a tick to clamp the estimate to a physical range or to wrap an angle. To restart the
@@ -578,7 +578,7 @@ public:
     /**
      * @brief Installs another design of the same sizes, in any scalar, with its model and its gain.
      *
-     * Use it for a plant identified again or a noise tuned again at run time. The estimate, the anchor and the
+     * Use it for a plant identified again or a noise tuned again at run time. The estimate, the anchor, and the
      * last input stay. An observer that was not valid() starts on the design, as the constructor does.
      *
      * @param result The design, from `design::kalman` or `design::observer`.
@@ -623,7 +623,7 @@ public:
     }
 
     /**
-     * @brief Restarts the observer from an estimate, with the model, the gain and the anchor kept.
+     * @brief Restarts the observer from an estimate, with the model, the gain, and the anchor kept.
      *
      * The last input, the innovation and the last status are forgotten.
      *
@@ -940,7 +940,7 @@ struct ObserverMatrices {
     static constexpr size_t     NY = decltype(kC)::rows();                              ///< Outputs
     using Plant = StateSpace<NX, NU, NY, T>;                                            ///< The model as model() reports it
 
-    /** @brief The operating point's columns: x on the model before d, u and y (empty without a point). */
+    /** @brief The operating point's columns: x on the model before d, u, and y (empty without a point). */
     static constexpr auto kPoint = [] {
         if constexpr (point) {
             return filter.operating_point;
@@ -955,12 +955,12 @@ struct ObserverMatrices {
 };
 
 /**
- * @brief The store of the FixedGainObserver on a `constexpr` design's nonzeros: its A, B, C, D and M,
+ * @brief The store of the FixedGainObserver on a `constexpr` design's nonzeros: its A, B, C, D, and M,
  *        constants of the type in a Law<kRes, T>, members in its ::Tunable, every product masked by
  *        the design's zeros
  *
  * A chain of integrators, a block-diagonal plant, a delay state's row of A and M (no reading
- * reaches it), a measurement of a single state and a D = 0 are no code and no storage. ::Tunable's
+ * reaches it), a measurement of a single state, and a D = 0 are no code and no storage. ::Tunable's
  * set_gains(M) and set_gains(res) replace the values within that structure.
  *
  * @tparam Res      The observer's design, or the design of a law that holds it (ObserverMatrices)
@@ -973,7 +973,7 @@ struct ObserverStore : ObserverMatrices<Res, T> {
     static constexpr bool constant = Constant; ///< The matrices are constants of the type
     static constexpr bool checked = true;      ///< The design was checked where the Law is declared: valid() is true
 
-    /** @brief A, B, C and D on the design's nonzeros, and Ts, by the names the observer reads them under: members. */
+    /** @brief A, B, C, and D on the design's nonzeros, and Ts, by the names the observer reads them under: members. */
     struct MemberModel {
         [[no_unique_address]] MaskedOf<Matrices::kA> A{};  ///< A
         [[no_unique_address]] MaskedOf<Matrices::kB> B{};  ///< B
@@ -990,7 +990,7 @@ struct ObserverStore : ObserverMatrices<Res, T> {
         [[nodiscard]] constexpr Matrices::Plant dense() const { return {.A = A.to_matrix(), .B = B.to_matrix(), .C = C.to_matrix(), .D = D.to_matrix(), .Ts = Ts}; }
     };
 
-    /** @brief A, B, C and D, by the same names: constants of the type. */
+    /** @brief A, B, C, and D, by the same names: constants of the type. */
     struct ConstantModel {
         static constexpr ConstantMasked<Matrices::kA> A{}; ///< A
         static constexpr ConstantMasked<Matrices::kB> B{}; ///< B
@@ -998,7 +998,7 @@ struct ObserverStore : ObserverMatrices<Res, T> {
         static constexpr ConstantMasked<Matrices::kD> D{}; ///< D
     };
 
-    using Model = damp::conditional_t<Constant, ConstantModel, MemberModel>; ///< A, B, C and D
+    using Model = damp::conditional_t<Constant, ConstantModel, MemberModel>; ///< A, B, C, and D
     using Gain = OnDesign<Matrices::kM, Constant>;                           ///< M
     template<size_t N>
     using PointX = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointX>, ColVec<N, T>>;            ///< The point's x on the model before d: a constant, its zeros no code, or a member, which set_operating_point moves
@@ -1070,7 +1070,7 @@ struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY,
 
 /**
  * @brief An observer design (design::observer, design::kalman) deploys as FixedGainObserver on the
- *        nonzeros of its A, B, C, D and M. ::Tunable retunes them within that structure with
+ *        nonzeros of its A, B, C, D, and M. ::Tunable retunes them within that structure with
  *        set_gains(M) and set_gains(res). `Recursive`, on the Law and ::Tunable, is a Kalman
  *        design's recursive filter (recursive_filter_of): the name is there for every kind, so a
  *        test of the kind reads `decltype(kRes)::kKalman`.

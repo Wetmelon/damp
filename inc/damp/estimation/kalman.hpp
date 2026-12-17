@@ -139,7 +139,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @brief Computes the covariance that a continuous process noise adds to a sampled model over one period.
  *
  * Converts a process-noise density on a continuous plant to the covariance per step of its sampled model.
- * `design::kalman`, `design::observer` and `design::mhe` do this themselves on a continuous plant. Use this
+ * `design::kalman`, `design::observer`, and `design::mhe` do this themselves on a continuous plant. Use this
  * function to give a design on a discrete plant its Q.
  *
  * Take the model from `discretize` at the same Ts:
@@ -289,7 +289,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 struct FilterModel {
     StateSpace<NX, NU, NY, T, NW, NV> sys{};                    ///< The discrete model: the plant, then its delay states
     KalmanNoise<NW, NV, T>            noise{.Q = {}, .R = {}};  ///< Its noise: per step on the inputs of G, per reading on those of H
-    DesignStatus                      status{DesignStatus::ok}; ///< ok, or why the plant, Ts, the delay or the noise was refused
+    DesignStatus                      status{DesignStatus::ok}; ///< ok, or why the plant, Ts, the delay, or the noise was refused
 };
 
 /**
@@ -429,7 +429,7 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
  *        B is [B, B_m] and D is [D, 0], B_m the disturbance's channel @p Bm on the model before
  *        the estimated disturbance (measured_channel; zero on d's rows, which do not move).
  *
- * The filter DARE reads neither B nor D, so M, L and P are the design's without it: d is not
+ * The filter DARE reads neither B nor D, so M, L, and P are the design's without it: d is not
  * noise. A channel that is not finite (nullopt) refuses the design with DesignStatus::bad_weights.
  * With none (NM = 0) the design is returned as it is.
  */
@@ -489,7 +489,7 @@ template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
  * @p model is the model of @p sys with @p delay when the caller has sampled it already, else null,
  * and @p channels the disturbance's channels on it when the caller has worked them out, else null.
  *
- * @return The model and its noise; status sampled_model()'s refusal of the plant, Ts or the delay,
+ * @return The model and its noise; status sampled_model()'s refusal of the plant, Ts, or the delay,
  *         bad_weights for an entry that is not finite (the disturbance's channels included), not_detectable when the augment is not
  *         (augment_detectable), bad_weights for a walk of d that is not positive definite (a d
  *         that never moves, whose mode the filter DARE cannot stabilize; an MHE's window, which
@@ -515,7 +515,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     using Model = FilterModel<NXK, NU, NY, T, NWK, NV>;
     const auto am = augmented_filter_model<D>(sys, Ts, spec, delay, model, channels); // d on a late reading as it was when taken
     if (am.status != DesignStatus::ok) {
-        return Model{.status = am.status}; // the plant, Ts or the delay; a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
+        return Model{.status = am.status}; // the plant, Ts, or the delay; a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
     }
     if (!finite_filter_model(am.plant, noise.Q, noise.R)) {
         return Model{.status = DesignStatus::bad_weights}; // before the detectability test reads C
@@ -823,7 +823,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * The noise is the argument after the plant, a KalmanNoise spelled and sized to the plant. Bare braces
  * and a noise of another size do not compile, and neither does a gain spec (a KalmanNoise,
- * ObserverPoles or an ObserverGain) among the trailing options. To place the error poles or give the
+ * ObserverPoles, or an ObserverGain) among the trailing options. To place the error poles or give the
  * gain, use `design::observer`, which does it on the same model.
  *
  * The plant is a StateSpace or a linearization, the result of `design::linearize`, which carries its
@@ -841,7 +841,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @param sys The discrete plant, a StateSpace or a linearization that carries its operating point, with the noise entering through G and H.
  * @param noise The noise, a KalmanNoise sized to the plant: Q the process covariance per step, R the covariance of each sample's readings.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the plant and a disturbance model's d: the gains L and M, the error poles e, the covariance P and the status.
+ * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the plant and a disturbance model's d: the gains L and M, the error poles e, the covariance P, and the status.
  *
  * @par Options
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the filter
@@ -849,7 +849,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   noise enters through G as without one, and the model's `walk` is the covariance of d's random walk
  *   per step, so G is blkdiag(G, I) on [x; d]. The readings must detect d, so ND ≤ NY, else it does not
  *   compile.
- * - `MeasuredDisturbance`: the known d is an input after u, and the model's D is [D, 0]. M, L and P are
+ * - `MeasuredDisturbance`: the known d is an input after u, and the model's D is [D, 0]. M, L, and P are
  *   those of the design without it, as d is not noise. Predict with [u; d].
  * - `OperatingPoint`: the result carries the point as `operating_point`, on the filter's model before
  *   the disturbance: the plant's x, each input delay state at the point's u, and each late reading's at
@@ -858,7 +858,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete (Ts ≤ 0). There is no continuous-time design.
- * - `bad_weights`: an entry of A, B, C, D, G, H, Q or R is not finite; Q or R is not symmetric and
+ * - `bad_weights`: an entry of A, B, C, D, G, H, Q, or R is not finite; Q or R is not symmetric and
  *   positive semidefinite; or the process noise leaves a mode on the unit circle unexcited (GQGᵀ does
  *   not reach it, such as a constant bias with no noise on it), which has no stabilizing filter. With a
  *   disturbance model, also a B_d or C_d that is not finite, or a `walk` that is not positive definite.
@@ -951,7 +951,7 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  * @param Ts The filter's sample period [s], finite and positive.
  * @param noise The noise, a KalmanNoise sized to the plant: Q the process-noise density, never multiplied by Ts; R the covariance of each sample's readings, a variance and not a density.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the discretized plant, its delay states and d (G = I; with an InputDelay alone, [I; 0]): L, M, e, P and the status.
+ * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the discretized plant, its delay states, and d (G = I; with an InputDelay alone, [I; 0]): L, M, e, P, and the status.
  *
  * @par Options
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the process noise
@@ -978,9 +978,9 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is already discrete, or Ts is not finite and positive.
- * - `invalid_parameter`: `discretize` refuses the delay: it is negative, not finite or longer than N
+ * - `invalid_parameter`: `discretize` refuses the delay: it is negative, not finite, or longer than N
  *   samples.
- * - `bad_weights`: an entry of A, B, G or the noise, which the discretization reads, is not finite.
+ * - `bad_weights`: an entry of A, B, G, or the noise, which the discretization reads, is not finite.
  * - `not_converged`: the model overflows within one period.
  *
  * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which passes Rn/Ts as the

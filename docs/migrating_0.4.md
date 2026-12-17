@@ -13,7 +13,7 @@ The noise of the filters now uses Kalman's letters, `Q` and `R`, and the random 
 | `KalmanNoise{.process = Q, ...}`, `{.process = Qc}` (EKF/UKF) | `KalmanNoise{.Q = Q, ...}`, `{.Q = Qc}` |
 | `KalmanNoise{..., .measurement = R}` | `KalmanNoise{..., .R = R}` (`damp::reading_variance(asd, B)` gives the variance of a reading from a noise density) |
 | A `KalmanNoise` field left out, which was read as the identity | Give both `.Q` and `.R`: leaving one out does not compile |
-| `KalmanNoise{.process, .measurement, .disturbance = q}, design::InputDisturbance{}` | `KalmanNoise{.Q, .R}, design::InputDisturbance{.walk = q}` (the same for `OutputDisturbance`, `PlantDisturbance` and `CustomDisturbance`). A disturbance model without a `.walk` does not compile where a Kalman filter reads it |
+| `KalmanNoise{.process, .measurement, .disturbance = q}, design::InputDisturbance{}` | `KalmanNoise{.Q, .R}, design::InputDisturbance{.walk = q}` (the same for `OutputDisturbance`, `PlantDisturbance`, and `CustomDisturbance`). A disturbance model without a `.walk` does not compile where a Kalman filter reads it |
 | `design::kalman(plant, Ts, {.process, .measurement}, design::InputDisturbance{})` (identity walk) | `design::kalman(plant, Ts, {.Q, .R}, design::InputDisturbance{.walk = q})` |
 | `KalmanNoise<NW, NV, T, ND>` | `KalmanNoise<NW, NV, T>` (the size of the walk is the disturbance model's: `InputDisturbance<NZ, ND, T>`) |
 | `design::DisturbanceSpec<S>` | `design::DisturbanceModel<S>` |

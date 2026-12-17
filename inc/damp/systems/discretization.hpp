@@ -39,7 +39,7 @@ enum class DiscretizationMethod {
 /**
  * @brief A discretized or resampled model with its success / status, read like an optional
  *
- * `*r`, `r->A`, `r.value()`, `r.has_value()` and `if (r)` read it as they read a
+ * `*r`, `r->A`, `r.value()`, `r.has_value()`, and `if (r)` read it as they read a
  * @c damp::optional, so code that needs only the model is unchanged; @c status names the cause
  * when the model is refused. A refused result holds the zero model: `*r` returns it, and
  * @c value() does not compile when constant-evaluated and returns the zero model at run time,
@@ -109,7 +109,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief True when every entry of A, B and G is finite and below the overflow bound.
+ * @brief True when every entry of A, B, and G is finite and below the overflow bound.
  *
  * damp::exp saturates at the largest finite value instead of returning ∞, so an exponential
  * that overflowed holds that value; it counts as not finite here.
@@ -268,7 +268,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const T      ts_half = ts_eff / T{2};
     const Matrix I = Matrix<NX, NX, T>::identity();
     const Matrix L = I - sys.A * ts_half;
-    const auto   L_lu = mat::lu_decomposition(L); // once, for A_d, B_d and G_d
+    const auto   L_lu = mat::lu_decomposition(L); // once, for A_d, B_d, and G_d
     if (!L_lu) {
         return refused<Result>(design::DesignStatus::singular);
     }
@@ -321,7 +321,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  *
  * Statuses: DesignStatus::invalid_sample_time when @p sampling_time is not finite and
  * positive, or @p sys is discrete at another sample time (or its Ts is negative or not
- * finite); DesignStatus::bad_weights when A, B or G has a non-finite entry;
+ * finite); DesignStatus::bad_weights when A, B, or G has a non-finite entry;
  * DesignStatus::singular when Tustin's bilinear factor @f$ I - A T_s/2 @f$ is singular (no
  * silent fallback to ZOH); DesignStatus::invalid_parameter when ω₀ is negative or not finite,
  * or ω₀Ts ≥ π; DesignStatus::not_converged when the discrete model overflows (an unstable
@@ -393,7 +393,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * rate) is a plain matrix power and always exists. Any other ratio goes through the principal
  * logarithm (the d2c step), which needs A free of eigenvalues on the closed negative real
  * axis: a mode at z ≤ 0 has no continuous parent, and is refused. The noise input G is
- * resampled with B (held, as in discretize); C, D and H do not depend on the rate.
+ * resampled with B (held, as in discretize); C, D, and H do not depend on the rate.
  *
  * @note Compare with MATLAB®'s d2d(sys, Ts) (ZOH method); matlab::d2d is the alias.
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978)
@@ -559,7 +559,7 @@ namespace design {
  *
  * `seconds` is one delay for every input, or a `ColVec<NU>` with one per input. For example,
  * `InputDelay<3, ColVec<2>>{{0.012, 0.025}}` holds a 12 ms and a 25 ms actuator in three delay
- * states. A `ColVec` of another size does not compile. A delay that is negative, not finite or
+ * states. A `ColVec` of another size does not compile. A delay that is negative, not finite, or
  * longer than `N * Ts` is refused with `DesignStatus::invalid_parameter`, by `discretize` and by
  * every design that takes it. `N` sizes the model and the delays are values, so the model's type is
  * the same for any delay up to `N * Ts`, including one measured at start-up.
@@ -605,14 +605,14 @@ InputDelay(S) -> InputDelay<1, S>;
  * `OutputDelay<2, ColVec<2>>{{0.0, 0.015}}` reads an encoder at once and a camera 15 ms late. Every
  * output gets `N` delay states, enough for the longest delay. As with `InputDelay`, `N` sizes the
  * model and the delays are values. A `ColVec` of another size does not compile, and a delay that is
- * negative, not finite or longer than `N * Ts` is refused with `DesignStatus::invalid_parameter`.
+ * negative, not finite, or longer than `N * Ts` is refused with `DesignStatus::invalid_parameter`.
  *
  * A design takes this as a trailing option in its form with `Ts`, as in
  * `design::kalman(plant, Ts, noise, design::OutputDelay<2>{0.015})`, which designs the filter on
  * this model with its noise exact. The filter carries the readings already taken in its delay
  * states. `update(y)` takes each reading as it arrives, and the estimate is the current state.
  * `design::state_feedback` and `design::mpc` take it beside a filter (`KalmanNoise`,
- * `ObserverPoles` or `ObserverGain`). Without one it does not compile.
+ * `ObserverPoles`, or `ObserverGain`). Without one it does not compile.
  *
  * @tparam N Delay states per output, the longest delay the model can hold in samples (≥ 1)
  * @tparam S Type of the delay: a scalar, the same on every output, or `ColVec<NY, T>`, one per output
@@ -748,7 +748,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  */
 template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr StateSpace<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> with_delay_states(
-    const StateSpace<NX, NU, NY, T, NW, NV>&              plant, // the discrete plant: its C, D, H and Ts
+    const StateSpace<NX, NU, NY, T, NW, NV>&              plant, // the discrete plant: its C, D, H, and Ts
     const PeriodResponse<NX, NU, NW, T>&                  step,  // over the whole period
     const damp::array<PeriodResponse<NX, NU, NW, T>, NY>& readings,
     const damp::array<DelaySplit<T>, NU>&                 inputs,
@@ -891,7 +891,7 @@ template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, si
     if (method != DiscretizationMethod::ZOH) {
         return refused<Result>(DesignStatus::invalid_parameter); // a fraction of a sample needs ZOH
     }
-    const auto full = discretize(sys, sampling_time, DiscretizationMethod::ZOH); // checks A, B, G and the result
+    const auto full = discretize(sys, sampling_time, DiscretizationMethod::ZOH); // checks A, B, G, and the result
     if (!full) {
         return refused<Result>(full.status);
     }
@@ -1015,7 +1015,7 @@ using ::damp::detail::DelaySplit;
  *
  * Statuses: DesignStatus::invalid_sample_time if Ts is not finite and positive, a discrete
  * model's Ts differs, or a fraction of a sample is asked of a discrete model;
- * DesignStatus::invalid_parameter if a delay is negative, not finite or longer than N samples,
+ * DesignStatus::invalid_parameter if a delay is negative, not finite, or longer than N samples,
  * or a fraction of a sample is asked of a non-ZOH method; otherwise the status of the plain
  * discretize step (run at Ts for a fraction of a sample too).
  *

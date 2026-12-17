@@ -44,14 +44,14 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 ```
 
 - `damp::design::` holds the heavy synthesis, run at compile time or at start-up, never at the PWM rate.
-- A result carries `.as<U>()`, `success`, a `DesignStatus` and an `explicit operator bool()`.
+- A result carries `.as<U>()`, `success`, a `DesignStatus`, and an `explicit operator bool()`.
 - Plant builders and the host simulation are not this ladder.
 
 ## Vocabulary
 
-- The matrices are `Matrix`, `ColVec`, `RowVec` and their views. `matrix.hpp` is the type: it includes `block`, `colvec`, `concat`, `const_matrix`, `core`, `matrix_traits`, `pattern_matrix`, `rowvec` and `views`, in any order. The linear algebra is in `linalg.hpp`, which includes `matrix.hpp` and the modules `decomposition`, `eigen`, `functions`, `generalized_eigen`, `solve` and `svd`; a header includes the module it calls.
+- The matrices are `Matrix`, `ColVec`, `RowVec`, and their views. `matrix.hpp` is the type: it includes `block`, `colvec`, `concat`, `const_matrix`, `core`, `matrix_traits`, `pattern_matrix`, `rowvec`, and `views`, in any order. The linear algebra is in `linalg.hpp`, which includes `matrix.hpp` and the modules `decomposition`, `eigen`, `functions`, `generalized_eigen`, `solve`, and `svd`; a header includes the module it calls.
 - A plant is a `StateSpace`.
-- The geometry types are `DCM`, `Quaternion` and `Euler`: `EulerZYX` is aerospace yaw-pitch-roll, and `EulerXYZ` robotics roll-pitch-yaw.
+- The geometry types are `DCM`, `Quaternion`, and `Euler`: `EulerZYX` is aerospace yaw-pitch-roll, and `EulerXYZ` robotics roll-pitch-yaw.
 
 ## Design calls
 
@@ -71,7 +71,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 - A spec takes its sizes and scalar from its fields, and the design converts the scalar to the plant's, as it converts an option's.
 - A filter's result is one template, `ObserverResult<…, Spec>`, with the spec's kind in its type.
   - `KalmanResult` is the Kalman kind.
-  - It is the only kind with Q, R and P, and with a `Law<kRes, T>::Recursive`.
+  - It is the only kind with Q, R, and P, and with a `Law<kRes, T>::Recursive`.
 - A design on a plant has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
 
 ### The trailing pack
@@ -129,11 +129,11 @@ What the gain does not depend on is an option, not part of the cost.
 | --- | --- |
 | `LQR` | None of the below |
 | `LQI` | An `IntegralAction` |
-| `LQG` | A filter: a `KalmanNoise`, `ObserverPoles` (the filter placed) or an `ObserverGain` (its gain given), with or without a disturbance model |
+| `LQG` | A filter: a `KalmanNoise`, `ObserverPoles` (the filter placed), or an `ObserverGain` (its gain given), with or without a disturbance model |
 | `LQGI` | A filter and an `IntegralAction` |
 
-- Each takes `LQRCost`, `Poles` or `Gain` as its spec, with the same result and runtime.
-- `mpc` runs as one runtime, `MPC`, on the measured state or through a filter (a `KalmanNoise`, `ObserverPoles` or `ObserverGain`).
+- Each takes `LQRCost`, `Poles`, or `Gain` as its spec, with the same result and runtime.
+- `mpc` runs as one runtime, `MPC`, on the measured state or through a filter (a `KalmanNoise`, `ObserverPoles`, or `ObserverGain`).
 - With a filter and a disturbance model, an LQG or an MPC estimates d and holds y_ref without offset: the same name, and no alias of its own ([#271](https://github.com/Wetmelon/damp/issues/271)).
 - A `MeasuredDisturbance` adds to any of them.
   - An LQI or an LQGI then takes at most one integrator per input.
@@ -144,16 +144,16 @@ What the gain does not depend on is an option, not part of the cost.
 
 - `pid(model, Ts, rule, opts...)` is the PID's one call, and its runtime is `PIDController`.
 - The model is an `FOPDT`, a relay test's `Ultimate`, or a continuous `StateSpace` or `TransferFunction`. `pid(sys_d, rule, opts...)`, without `Ts`, takes a discrete `StateSpace` or a `ClosedLoopModel`.
-- The rule sits in the spec's slot: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`.
+- The rule sits in the spec's slot: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`.
 - A rule on a model it cannot use is refused at compile time.
 - Gains you have, `Parallel` or `Standard`, take the place of both the model and the rule.
-- Its options are `ActuatorLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}` and `AntiWindup{.tracking_time, .limits}`.
+- Its options are `ActuatorLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}`, and `AntiWindup{.tracking_time, .limits}`.
 - `AntiWindup`'s `.limits` is the integral term's clamp, in u's units.
 
 ### How an option is spelled
 
 - Every option is `design::`, as the spec before it and the result after it: `design::ActuatorLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}`, `design::DemandLimit{…}`.
-  - A type is `design::` when it exists for a design call: its spec, its options, its result and the limits structs a result hands its law. The plant (`StateSpace`, `TransferFunction`), the math it is written in (`Matrix`, `Bounds`) and the runtimes are `damp::`.
+  - A type is `design::` when it exists for a design call: its spec, its options, its result, and the limits structs a result hands its law. The plant (`StateSpace`, `TransferFunction`), the math it is written in (`Matrix`, `Bounds`), and the runtimes are `damp::`.
   - A type keeps its one name where something else takes it too: `discretize(sys, kTs, design::InputDelay{θ})`, `law.set_operating_point(design::OperatingPoint{…})`, `l.demand = design::DemandLimit{…}`.
   - [tools/option_table.py](../tools/option_table.py) fails on an option type declared outside `damp::design`.
 - A weight an option's size comes from is a value, a scalar or a `Matrix`.
@@ -172,7 +172,7 @@ What the gain does not depend on is an option, not part of the cost.
 ### Why a pack
 
 - The pack is the one spelling: there is no options or config struct.
-- A named option in a pack is left out, combined, forwarded and deduced inside a template.
+- A named option in a pack is left out, combined, forwarded, and deduced inside a template.
 - A designated-initializer aggregate's fields would carry the options' sizes, and clang does not deduce one inside a template ([llvm #114870](https://github.com/llvm/llvm-project/issues/114870)).
 - A new option is a new type in the pack, which names its kind, `using option_kind = design::kind::…;`.
 - A new kind is a tag in `design/options.hpp`.
@@ -189,7 +189,7 @@ What the gain does not depend on is an option, not part of the cost.
   - A late reading is an `OutputDelay<N>{θ}`, the same way.
   - A `ColVec` of seconds gives one delay per channel.
 - A delay is a model of the plant, never a parameter of a law's tick.
-- `state_feedback` (every LQ law), `observer` (every filter), `mhe` and `mpc` take the continuous plant and the delay as a trailing option, `fn(plant, Ts, config, …, InputDelay<N>{θ})`.
+- `state_feedback` (every LQ law), `observer` (every filter), `mhe`, and `mpc` take the continuous plant and the delay as a trailing option, `fn(plant, Ts, config, …, InputDelay<N>{θ})`.
   - They design on that model, with the cost and the noise discretized exactly.
   - A filter's gain comes from a noise, from error poles, or is given; `kalman` is its name for a noise.
 - A measured-state law holds the delay states, and its `update` takes the plant state.
@@ -245,7 +245,7 @@ No design can check the kind of a number given to it.
 
 - Estimators tick with `predict` and `update`, and controllers with `control`.
 - An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate, a scalar by value (a `ClassicalDOB`'s returns its command, as a law's does): by const reference where the estimator holds the estimate as it reports it, and by value where it stores a deviation and forms the estimate on the call ([Operating point](#operating-point)).
-- A filter with a reading of its own keeps the last innovation its update of that reading took, for `innovation()`, on every `Law` spelling: `FixedGainObserver` (and so an LQG's or an MPC's filter), `ESO` and `KalmanFilter`, whose readings of another C leave it as it was. The EKF and the UKF keep none: each reading brings its own h and size.
+- A filter with a reading of its own keeps the last innovation its update of that reading took, for `innovation()`, on every `Law` spelling: `FixedGainObserver` (and so an LQG's or an MPC's filter), `ESO`, and `KalmanFilter`, whose readings of another C leave it as it was. The EKF and the UKF keep none: each reading brings its own h and size.
 - `step` is predict, then update, then control: m_k in, u_k out.
 - A SISO law (PID, PR, lead-lag, SMC, ADRC, and the others) has no split: `step(r, y)` is its whole tick, and `SisoController` asks for it.
 - A low-latency ISR runs update, control, write, `back_calculate`, then predict.
@@ -268,8 +268,8 @@ No design can check the kind of a number given to it.
   - Beside y_ref it adds to the target's steady state.
 - The forms of one law differ in their number of arguments, so a call names one.
 - A law with one input returns its command as a number, as a SISO law does: `float u = law.step(r, x);`.
-  - `applied()` reads a number too, and u, u_ref and `back_calculate` take one.
-  - A one-entry y_ref, d or m takes a number, as a `ColVec<1>` does.
+  - `applied()` reads a number too, and u, u_ref, and `back_calculate` take one.
+  - A one-entry y_ref, d, or m takes a number, as a `ColVec<1>` does.
   - With more inputs the command is a `ColVec<NU, T>`.
 
 ### Handing over
@@ -296,7 +296,7 @@ No design can check the kind of a number given to it.
 
 ### Reading and setting them
 
-- Every law (LQ, MPC, PID and the other SISO laws) reads its run-time limits with `limits()` and sets them with `set_limits(lim)`.
+- Every law (LQ, MPC, PID, and the other SISO laws) reads its run-time limits with `limits()` and sets them with `set_limits(lim)`.
 - `set_limits` refuses a limit that is not a box: it returns false and changes nothing.
 - On a `constexpr` design's `::Tunable`, it also refuses a limit its design left out.
   - That `::Tunable` holds no code and no RAM for the limit, and reads it back unbounded.
@@ -307,8 +307,8 @@ No design can check the kind of a number given to it.
 - Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
   - `PRController::set_frequency(w0)` moves the resonance alone, to a PLL's frequency for example, and `gains()` reads it back;
-  - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)` and `set_covariance(P)` replace a reading's noise, its gate and the error covariance. A covariance that is not one leaves the filter not `valid()`.
-- A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel` and `HarmonicAnalyzer`. `set_delay(…)` sets a `Delay`, `set_window(n)` a window. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
+  - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace a reading's noise, its gate, and the error covariance. A covariance that is not one leaves the filter not `valid()`.
+- A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. `set_delay(…)` sets a `Delay`, `set_window(n)` a window. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
 - `Cascade` and `SmithPredictor` forward to the law they hold, and `SwitchedController` sets every law's.
 
 ### The limits structs
@@ -355,12 +355,12 @@ A law's limits struct starts with `actuator`, and a design result holds the same
 
 ## Operating point
 
-A design about an operating point takes a linearization as the plant, or a `design::OperatingPoint{.x, .u, .y}` option. Its gain, its filter and its target's maps are the deviation model's. Its runtime works in deviations inside, and the user sees none of them.
+A design about an operating point takes a linearization as the plant, or a `design::OperatingPoint{.x, .u, .y}` option. Its gain, its filter, and its target's maps are the deviation model's. Its runtime works in deviations inside, and the user sees none of them.
 
 - Everything a user passes in or reads out is absolute. A deviation is internal, under an internal name.
-- A law takes x or y, y_ref and a planned trajectory in absolute units and returns u, within the limits its design was given.
-- An estimator takes the absolute reading and input, and `state()`, `step()` and every estimate are the estimate itself: at rest at x_op, `state()` is x_op.
-- A limit is absolute in the design's options, in `limits()` and in `set_limits(lim)`.
+- A law takes x or y, y_ref, and a planned trajectory in absolute units and returns u, within the limits its design was given.
+- An estimator takes the absolute reading and input, and `state()`, `step()`, and every estimate are the estimate itself: at rest at x_op, `state()` is x_op.
+- A limit is absolute in the design's options, in `limits()`, and in `set_limits(lim)`.
 - `set_operating_point(op)` takes the plant's point on every runtime, the type the design took, and `operating_point()` returns it. A runtime that holds no y_op returns .x and .u alone: an LQ law on a measured state, and the model inverses.
 - A design without a point is the type it was, with no storage and no work for one.
 - The point is a rest point of the model. A design on a linearization refuses one that is not ([A point that is not at rest](#a-point-that-is-not-at-rest)).
@@ -380,9 +380,9 @@ A design about an operating point takes a linearization as the plant, or a `desi
 | A target's steady state | `equilibrium(y_ref, d)`: absolute, the offset added | nothing absolute: the tick takes its move from the point, `shift(y_ref − y_op, d)` |
 | A disturbance model's anchor | `anchor_state()`, `anchor_input()`: absolute, the point added on the call | its move from the point, as `SteadyStateTarget::anchor` hands it over |
 | An MPC's `Preview` and input target | in y's units at each step; `input_target()` absolute | the preview less y_op at each step, and the input target less u_op at each move, formed once |
-| An MHE's readings, inputs, `reset(x0)`, `state()` and `window_state(k)` | absolute | a window of deviations: each reading, input and seed less the point, formed once, and the point added to what is read out |
-| A model inverse's y*, x* and u* | absolute | the point alone: the maps run on y* − y_op (`OutputInverse`) or x* − x_op (`StateFeedforward`), and x_op and u_op are added to what they give |
-| The operating point | the plant's x, u and y | on the runtime's model: u_op in each input delay state, y_op in each late reading's |
+| An MHE's readings, inputs, `reset(x0)`, `state()`, and `window_state(k)` | absolute | a window of deviations: each reading, input, and seed less the point, formed once, and the point added to what is read out |
+| A model inverse's y*, x*, and u* | absolute | the point alone: the maps run on y* − y_op (`OutputInverse`) or x* − x_op (`StateFeedforward`), and x_op and u_op are added to what they give |
+| The operating point | the plant's x, u, and y | on the runtime's model: u_op in each input delay state, y_op in each late reading's |
 
 - The stored deviation has one internal name, `at_command()`. A law reads it in place: an LQ law's K multiplies it, and an MPC's QP starts from it.
 - No tick takes an estimate to absolute units and back. x_op + δx̂ rounds δx̂ at x_op's resolution, and K multiplies what is left.
@@ -392,9 +392,9 @@ A design about an operating point takes a linearization as the plant, or a `desi
 - A map that would multiply a value of the point's size runs on the difference. `StateFeedforward` forms x* − x_op before B⁺(A − I) multiplies it, and `OutputInverse` forms y* − y_op before X_h and U_h do. B⁺(A − I)·x* and B⁺(A − I)·x_op taken apart each round at the point's size.
 - `step()` and `state()` return by value where the stored state is a deviation (a point, or a disturbance model's anchor), and by const reference otherwise.
 - With a disturbance model, `state()` is [x̂; d̂]: `state_estimate()`, then `disturbance_estimate()`, the anchor and the point added. It does not move when the anchor does. `MHE::state()` is the same vector.
-- A limit the tick reads as a deviation is shifted once, where the limit or the point is set: the design's constants, the constructor, `set_limits`, `set_operating_point` and `set_gains(res)`. `detail::bounds_less` shifts an MPC's and an MHE's boxes, and `detail::demand_box_about` an LQ law's `DemandLimit`. An MPC's QP holds the shifted rows, and an MHE holds its shifted box beside the point.
+- A limit the tick reads as a deviation is shifted once, where the limit or the point is set: the design's constants, the constructor, `set_limits`, `set_operating_point`, and `set_gains(res)`. `detail::bounds_less` shifts an MPC's and an MHE's boxes, and `detail::demand_box_about` an LQ law's `DemandLimit`. An MPC's QP holds the shifted rows, and an MHE holds its shifted box beside the point.
 - A `DemandLimit`'s ends are values of the state it limits, and the law holds them less x_op on that state. A reference that moves that state's own target moves the box with it, as without a point.
-- A `constexpr` design's `Law` holds the point, a target's offset and a shifted box as constants of the type, and an entry at 0 is no code.
+- A `constexpr` design's `Law` holds the point, a target's offset, and a shifted box as constants of the type, and an entry at 0 is no code.
 
 ### Why each difference is formed once
 
@@ -414,7 +414,7 @@ and the sum in brackets rounds C δx̂ at y_op's resolution. In float at y_op = 
 
 - Each difference from the point goes through `detail::formed` (`estimation/detail/estimate.hpp`): an empty `asm` that takes the value in a register, with no instruction, which the compiler cannot regroup across.
 - That covers y − y_op, u − u_op, y_ref − y_op, a `Preview` less y_op at each step, a trajectory less the point, an input target less u_op, an anchor given absolute less the point, and y − C·x_op for a reading with a C of its own.
-- The fence does not help where an absolute value was formed first. That is a rounding at any optimization level, and the cure is not to form it: see the target, the anchor and the inverses above.
+- The fence does not help where an absolute value was formed first. That is a rounding at any optimization level, and the cure is not to form it: see the target, the anchor, and the inverses above.
 - A sum with the point is not a cancellation: an estimate read out, the command. It needs no fence.
 - The point costs no precision beyond the reading's own: a float reading near y_op already carries half an ulp of y_op.
 - A point that is large against the resolution the loop needs has lost it before the law sees the reading. Hand the law a reading taken relative to a nearby reference before it becomes a float, or deploy that law in double.
@@ -426,7 +426,7 @@ Every law and estimator about a point is checked against the hand-offset design:
 - `tests/test_operating_point_design.cpp` holds the LQ laws and the filters, `tests/test_operating_point_qp.cpp` the MPC, `tests/test_operating_point_mhe.cpp` the MHE, and `tests/test_operating_point_inverse.cpp` the model inverses and linearizations.
 - The far-point tests run in float at x_op = 4096 and compare to a few ulps.
 - A far-point test needs a target off the state's float grid to catch a target or an anchor formed absolute. A reading y = x puts the target for y_ref on the grid, and the rounding is exactly 0. The tests gear the reading, y = 0.3·x.
-- Every reading, input and reference goes through `handed_over()`, a volatile, as a sensor's would.
+- Every reading, input, and reference goes through `handed_over()`, a volatile, as a sensor's would.
 - A test that forms y_op + δy where the compiler sees it gives fast-math the δy back for free. It then shows a precision no firmware gets and hides the regrouping, or it regroups the hand design's arithmetic and invents a difference.
 - The runner builds at `-O3 -ffast-math`. A change to a difference from the point is also checked at `-O2` and at `-O3 -ffast-math -march=x86-64-v3`, where multiply-adds fuse.
 
@@ -435,11 +435,11 @@ Every law and estimator about a point is checked against the hand-offset design:
 - `set_operating_point(op)` takes the plant's `design::OperatingPoint`, any scalar, on every runtime that holds its point in members (`::Dense` and `::Tunable`).
 - `.x` and `.u` left out are 0. `.y` left out does not compile on a runtime that reads it: a filter's readings, y_ref in y's units, output limits.
 - A runtime whose model holds more than the plant places the point on it: u_op in each input delay state, y_op in each late reading's state, 0 for a measured disturbance's input (`detail::filter_point`).
-- The estimate, the limits and the memory stay where they are. A target's offset moves with the point.
+- The estimate, the limits, and the memory stay where they are. A target's offset moves with the point.
 - A point with an entry that is not finite is refused: false, nothing changed.
 - A `constexpr` design's `Law` has no `set_operating_point`: its point is a constant of the type.
 - A filter's sizes are its model's, which holds more than the plant with a delay or a measured disturbance. So its type names the plant its point is of: the last parameter of `design::ObserverResult`, and of the dense stores `detail::HeldObserver` and `detail::HeldKalman`, is a `detail::PointPlant` for a design about a point and `false` for one about none.
-- `FixedGainObserver::operating_point()` and `KalmanFilter::operating_point()` return the plant's point, as an MPC's, an MHE's and an LQ law's through a filter do. A point whose `.x` or `.u` is another size than the plant's does not compile.
+- `FixedGainObserver::operating_point()` and `KalmanFilter::operating_point()` return the plant's point, as an MPC's, an MHE's, and an LQ law's through a filter do. A point whose `.x` or `.u` is another size than the plant's does not compile.
 - A law that holds a filter passes it the plant's point as it took it.
 - The model inverses' `set_operating_point` places the plant's point on their model as their design does: the type names the plant (`detail::InversePlant`, the last parameter of `design::StateFeedforwardResult` and `design::OutputInverseResult`), and an `OutputInverse` keeps the controlled outputs' indices to read y_op. They hold no memory about the point; `set_gains(res)` also installs a redesign's.
 
@@ -449,7 +449,7 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 
 - `design::linearize` succeeds at any point where the model is finite. The Jacobians are valid there, and an analysis reads them.
 - The result keeps what the linear model leaves out: `LinearizationResult::drift`, the model's ẋ at the point.
-- A design given the linearization as its plant refuses one that is not at rest, with `DesignStatus::not_at_rest`. `model_status` in `design/plant_model.hpp` checks it, so every design on a `PlantModel` does: `state_feedback`, `observer`, `kalman`, `steady_state_target`, `mpc`, `mhe`, `state_feedforward` and `output_inverse`.
+- A design given the linearization as its plant refuses one that is not at rest, with `DesignStatus::not_at_rest`. `model_status` in `design/plant_model.hpp` checks it, so every design on a `PlantModel` does: `state_feedback`, `observer`, `kalman`, `steady_state_target`, `mpc`, `mhe`, `state_feedforward`, and `output_inverse`.
 - At rest means each |driftᵢ| ≤ 128·(NX + NU)·ε·sᵢ, with sᵢ = Σⱼ |Aᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Bᵢⱼ|·max(|uⱼ|, 1), the size of the terms of ẋᵢ at the point (`LinearizationResult::at_rest`). The bound is relative to the data, so the model's units do not change it.
 - That is twice the bound `design::trim` certifies its answer to. The point a converged trim found passes, in float and in double.
 - Terms of f that cancel at the point and depend on neither x nor u (two large constants, a function saturated there, a value rounded at a large offset's resolution) are not in sᵢ, and their rounding can pass the bound. A `design::RestTolerance` option of `linearize` and `trim` states how much drift is rest, per state, in ẋ's units: the test is then |driftᵢ| ≤ max(the bound, `drift[i]`) (#399). The tolerance only widens the bound, and it is used as given in both, so a point trim certified with it is at rest with it. The result keeps it (`LinearizationResult::rest_tolerance`), so every design on it makes the same decision; without one it holds zeros, the bound alone.
@@ -461,7 +461,7 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 ## Closed inner loops
 
 - A linear law's result has `to_state_space()`: its discrete tick as a block from [r; y] to u, with no limit active. y is what the law reads, the model's state on a measured state. An estimator's is from [u; y] to its estimate, and a digital filter's from its input to its output.
-- The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, lead-lag and ADRC; a Smith predictor's is its `primary_pid()`'s.
+- The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, lead-lag, and ADRC; a Smith predictor's is its `primary_pid()`'s.
 - A failed design's block is the zero system.
 - `design::close_loop(plant, inner, opts...)` closes the inner law on its plant and returns a `ClosedLoopModel`, a `PlantModel` the outer design takes as a discrete plant, in its form without `Ts` (#431).
   - `DrivenReferences` names the inner references the outer command drives, `MeasuredOutputs` the plant outputs the outer law reads, and `InnerTicks` how many inner ticks an outer one takes.
@@ -473,7 +473,7 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 
 ## Errors
 
-- A refusal is reported through `optional`, `bool success`, `DesignStatus`, `valid()` or a compile-time constraint.
+- A refusal is reported through `optional`, `bool success`, `DesignStatus`, `valid()`, or a compile-time constraint.
 - There are no exceptions, and no run-time faults anywhere.
 - A refusal is a compile error only under constant evaluation.
 - At run time it is reported through the result or `valid()`, and the application decides.

@@ -8,7 +8,7 @@
 
 /**
  * @file lead_lag.hpp
- * @brief Lead-lag compensators: design::lead, lag, lead_lag and lead_lag_direct → design::LeadLagResult
+ * @brief Lead-lag compensators: design::lead, lag, lead_lag, and lead_lag_direct → design::LeadLagResult
  *        → LeadLagController, one first-order section or a lead and a lag in series
  *
  * @code
@@ -354,7 +354,7 @@ template<typename T = double, typename... Opts>
  * crossover, which raises the phase margin and improves the transient response. A lag section
  * (@f$z > p@f$) adds gain at low frequency, which reduces the steady-state error, without
  * disturbing the crossover. Use `design::lead` or `design::lag` for a single section, or
- * `design::lead_lag_direct` for a section whose gain, zero and pole you have. Deploy as
+ * `design::lead_lag_direct` for a section whose gain, zero, and pole you have. Deploy as
  * `Law<kRes, T>` or construct a `LeadLagController` from the result. The scalar type follows `Ts`,
  * so a braced spec needs no template argument.
  *
@@ -480,7 +480,7 @@ template<typename T = double, typename... Opts>
  *
  * @par A design that failed
  * A failed design does not compile when it is constant-evaluated. The same goes for a sample period
- * that is not positive, a section out of its domain or a limit that is not a box. At run time it
+ * that is not positive, a section out of its domain, or a limit that is not a box. At run time it
  * leaves `valid()` false, and `step()` returns 0 and holds its state.
  *
  * | Member | What it is |
@@ -488,7 +488,7 @@ template<typename T = double, typename... Opts>
  * | step(e), step(r, y) | one tick on the error e = r − y |
  * | track(u, e), track(u, r, y) | in place of each `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the output that went out, where a stage after the compensator clamped it |
- * | gains(), set_gains(g) | each section's K, z and p (`design::LeadLagGains`); changes them at run time |
+ * | gains(), set_gains(g) | each section's K, z, and p (`design::LeadLagGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the output and its move (`design::LeadLagLimits`); changes them at run time |
  * | actuator_move() | the limits on one tick's move |
  * | last_command(), sample_time() | the last output; the sample period |
@@ -526,7 +526,7 @@ public:
         : LeadLagController(result.template as<T>()) {}
 
     /**
-     * @brief Runs a design of `design::lead`, `design::lag`, `design::lead_lag` or
+     * @brief Runs a design of `design::lead`, `design::lag`, `design::lead_lag`, or
      *        `design::lead_lag_direct`.
      *
      * A design can be assigned too:
@@ -653,7 +653,7 @@ public:
         cmd_.reset();
     }
 
-    /** @brief Returns each section's K, z and p in force: the design's, or the last ones `set_gains` took. */
+    /** @brief Returns each section's K, z, and p in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr damp::array<design::LeadLagGains<T>, NS> gains() const {
         damp::array<design::LeadLagGains<T>, NS> g{};
         for (size_t i = 0; i < NS; ++i) {
@@ -741,7 +741,7 @@ private:
     }
 
     damp::array<detail::LeadLagStage<T>, NS>                      stages_{};     ///< Each section's memory, in series
-    [[no_unique_address]] Store                                   k_{};          ///< Each section's K, z, p, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                                   k_{};          ///< Each section's K, z, p, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The output's limits and its move's (those held), the output step() returned or track() recorded, and the next move's base
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };

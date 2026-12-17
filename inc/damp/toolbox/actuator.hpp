@@ -7,12 +7,12 @@
 
 /**
  * @file toolbox/actuator.hpp
- * @brief Converts a trajectory's joint-unit motion into the position, velocity and torque setpoints of a servo drive.
+ * @brief Converts a trajectory's joint-unit motion into the position, velocity, and torque setpoints of a servo drive.
  *
  * A trajectory generator emits motion in SI joint units: position in rad (or m for
  * a linear axis), velocity in rad/s, acceleration in rad/s². A field servo drive
  * wants a setpoint triple per axis in its own mechanical units: position in turns,
- * velocity feedforward in turns/s and torque feedforward in Nm at the motor.
+ * velocity feedforward in turns/s, and torque feedforward in Nm at the motor.
  *
  * - ServoCommand holds the drive-native `{position, velocity, torque}` triple.
  * - ServoAxis holds one transmission: a signed ratio from the joint unit to motor
@@ -65,10 +65,10 @@
 namespace damp {
 
 /**
- * @brief Holds the position, velocity and torque setpoints of one servo drive axis.
+ * @brief Holds the position, velocity, and torque setpoints of one servo drive axis.
  *
- * Units are the drive's own, typically turns, turns/s and Nm. Write the three fields
- * to the position, velocity feedforward and torque feedforward inputs of a
+ * Units are the drive's own, typically turns, turns/s, and Nm. Write the three fields
+ * to the position, velocity feedforward, and torque feedforward inputs of a
  * closed-loop position drive.
  *
  * @tparam T Scalar type

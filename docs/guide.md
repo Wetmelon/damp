@@ -324,7 +324,7 @@ Start by copying an example folder. Its SIL calls the same tick as its sketch.
 | Run a task every so often, or time out | `Periodic{period}` is true once per period, `Timeout{duration}` expires unless it is reset, and `Stopwatch` measures elapsed time. Each takes the time since its last call | [`inc/damp/toolbox/timing.hpp`](../inc/damp/toolbox/timing.hpp) |
 | Port IEC 61131-3 logic | `plc::TON`, `TOF`, `TP`, `CTU`, `SR`, `R_TRIG`, and the other standard blocks, with their PLC names and outputs | [`inc/damp/toolbox/iec61131.hpp`](../inc/damp/toolbox/iec61131.hpp) |
 | Turn a joystick into a command | `io::AxisInput{cal, deadzone, expo}`: calibration, center dead zone, and response curve. `io::differential_drive(throttle, turn)` mixes two axes into left and right tracks | [`inc/damp/toolbox/io.hpp`](../inc/damp/toolbox/io.hpp) |
-| Clamp a vector channel by channel | `Bounds<N>{.lower = {…}, .upper = {…}}`, `saturate(x)` and `contains(x)`. It is the type of every law's limits | [`inc/damp/toolbox/bounds.hpp`](../inc/damp/toolbox/bounds.hpp) |
+| Clamp a vector channel by channel | `Bounds<N>{.lower = {…}, .upper = {…}}`, `saturate(x)`, and `contains(x)`. It is the type of every law's limits | [`inc/damp/toolbox/bounds.hpp`](../inc/damp/toolbox/bounds.hpp) |
 | Send a motion profile to a servo drive | `rotary_gearbox(ratio)` or `linear_screw(lead)` → `ServoAxis`, from joint units to motor turns and torque. `ServoBank<NAxes>` does it for several axes, with a `ConstantInertiaFeedforward` for the torque | [`inc/damp/toolbox/actuator.hpp`](../inc/damp/toolbox/actuator.hpp) |
 
 ## Delays

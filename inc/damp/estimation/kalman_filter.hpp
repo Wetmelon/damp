@@ -7,11 +7,11 @@
 
 /**
  * @file kalman_filter.hpp
- * @brief The recursive KalmanFilter, the filter designs' result (ObserverResult) and the noise it is
+ * @brief The recursive KalmanFilter, the filter designs' result (ObserverResult), and the noise it is
  *        designed with (KalmanNoise)
  *
  * The runtime half of kalman.hpp, which holds design::kalman: a runtime that holds a filter
- * includes this header, and so reaches no eigensolver, matrix function or discretization.
+ * includes this header, and so reaches no eigensolver, matrix function, or discretization.
  */
 
 #include "damp/backend.hpp"
@@ -181,7 +181,7 @@ template<typename M, NoiseField F>
  *   KalmanFilter; the MHE has none. A variance well above S says `Q` or `R` was given too small, and
  *   one well below S too large.
  *
- * `design::kalman`, `design::observer` and `design::mhe` take the noise as the argument after the
+ * `design::kalman`, `design::observer`, and `design::mhe` take the noise as the argument after the
  * plant (and Ts): `design::kalman(plant, kTs, KalmanNoise{.Q = Qc, .R = 0.01})`.
  * `design::state_feedback` and `design::mpc` take it among their trailing options, where it selects a
  * law that runs on a Kalman filter. The noise deduces its sizes from its fields: a matrix gives its own
@@ -311,27 +311,27 @@ using ::damp::detail::plant_noise;
  * `design::state_feedback` or `design::mpc` design with a filter. Its type holds the kind of the gain
  * spec it was designed from, `Spec`: `kind::KalmanNoise` for the steady-state Kalman gain
  * (KalmanResult), `kind::ObserverPoles` for a gain placed at error poles, and `kind::ObserverGain` for a
- * gain given. Every kind holds the model, M, L and e. The Kalman kind also holds Q, R and P.
+ * gain given. Every kind holds the model, M, L, and e. The Kalman kind also holds Q, R, and P.
  *
  * Any kind runs on FixedGainObserver, with the constant gain M (`FixedGainObserver obs{res}` or
  * `Law<kRes, T>`). Only the Kalman kind runs on KalmanFilter (`Law<kRes, T>::Recursive`), which starts
- * from P and propagates it with Q and R. A gain placed or given has no noise, so its Q, R and P are
+ * from P and propagates it with Q and R. A gain placed or given has no noise, so its Q, R, and P are
  * empty and take no storage. Use `.as<float>()` to convert for embedded deployment.
  *
- * The sizes are the filter model's. NX counts the plant's states, its delay states and the disturbance
+ * The sizes are the filter model's. NX counts the plant's states, its delay states, and the disturbance
  * states. NU counts the inputs: u, then a MeasuredDisturbance's known inputs.
  *
  * A design about an operating point (a linearization as the plant, or an OperatingPoint option) holds it
  * as `operating_point`, on the filter's model before the disturbance: the plant's x, then the point's u
  * in each input delay state and its y in each late reading's. Its inputs are the point's u, then 0 for a
  * MeasuredDisturbance's. The type names the plant the point is of (@p OP, a detail::PointPlant: its
- * states, its inputs and its input delay states per input). So the runtime's `operating_point()` returns
+ * states, its inputs, and its input delay states per input). So the runtime's `operating_point()` returns
  * the plant's point, its `set_operating_point` takes one and places it on the model, and a point of
  * another size does not compile. The runtime takes absolute readings and inputs and reports an absolute
  * estimate (FixedGainObserver).
  *
  * @tparam ND   Disturbance states, last in the filter's state (0: none)
- * @tparam Spec The kind of the gain spec: `kind::KalmanNoise`, `kind::ObserverPoles` or `kind::ObserverGain`
+ * @tparam Spec The kind of the gain spec: `kind::KalmanNoise`, `kind::ObserverPoles`, or `kind::ObserverGain`
  * @tparam OP   The operating point the design runs about: `false` for none, else the plant it is of, a detail::PointPlant
  *
  * @see "Optimal State Estimation" (Simon, 2006), §5.3
@@ -347,7 +347,7 @@ struct [[nodiscard]] ObserverResult {
     static constexpr bool               kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;                 ///< The steady-state Kalman gain: the noise and P are stored
     static constexpr bool               kPoint = detail::about_point<OP>;                                   ///< The design runs about an operating point
     static constexpr auto               kAbout = OP;                                                        ///< The point parameter itself, for a runtime's store: false, or the plant
-    static constexpr detail::PointPlant kPlant = detail::plant_about<OP>();                                 ///< The plant the point is of: its states, its inputs and its input delay states per input (zeros without a point)
+    static constexpr detail::PointPlant kPlant = detail::plant_about<OP>();                                 ///< The plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point)
     using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::OffSlot::filter_process_noise>;  ///< Q, or none
     using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::OffSlot::filter_reading_noise>;  ///< R, or none
     using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::OffSlot::filter_covariance>;       ///< P, or none
@@ -366,7 +366,7 @@ struct [[nodiscard]] ObserverResult {
     damp::array<damp::complex<T>, NX>  e{};                                 ///< Discrete z-plane error poles eig((I − M·C)·A) = eig(A − L·C) (zero on failure)
     bool                               success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
-    [[no_unique_address]] Point        operating_point{};                   ///< The operating point on the filter's model before the disturbance: x_op, then u_op in each input delay state and y_op in each late reading's (empty without a point)
+    [[no_unique_address]] Point        operating_point{};                   ///< The operating point on the filter's model before the disturbance: x_op, then u_op in each input delay state, and y_op in each late reading's (empty without a point)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -470,7 +470,7 @@ struct HeldKalman {
     using PointX = ColVec<NXE, T>;                                             ///< The point's x, on the model before d
     using PointU = ColVec<NU, T>;                                              ///< The point's u
     using PointY = ColVec<NY, T>;                                              ///< The point's y
-    using Model = StateSpace<NX, NU, NY, T, NW, NV>;                           ///< A, B, C, D, G, H and Ts
+    using Model = StateSpace<NX, NU, NY, T, NW, NV>;                           ///< A, B, C, D, G, H, and Ts
     using ProcessNoise = Matrix<NW, NW, T>;                                    ///< Q
     using ReadingNoise = Matrix<NV, NV, T>;                                    ///< R of the model's own reading
     using ProcessFactor = Matrix<NX, detail::noise_factor_columns<NX, NW>, T>; ///< Γ, Γ Γᵀ = G Q Gᵀ (detail::process_noise_factor)
@@ -481,8 +481,8 @@ struct HeldKalman {
  * @brief A `constexpr` design::kalman's model and noise as constants of the type: the store of the
  *        KalmanFilter that Law<kRes, T>::Recursive names
  *
- * A, B, C and D are the design's matrices on their patterns, their values constants of the type
- * (detail::ConstantMasked), so the products A x̂, B u, C x̂ and D u are masked by the design's zeros
+ * A, B, C, and D are the design's matrices on their patterns, their values constants of the type
+ * (detail::ConstantMasked), so the products A x̂, B u, C x̂, and D u are masked by the design's zeros
  * (detail::sparse_mul): no term for an exact zero (a delay state's), under any floating-point
  * flags, and no multiply for an exact one. The square-root update takes the same A and C, so the
  * products A S and C S skip the same terms. The factors of G Q Gᵀ and H R Hᵀ are constants, and
@@ -510,7 +510,7 @@ struct ConstantKalman {
     static constexpr auto       about = damp::remove_cvref_t<decltype(design)>::kAbout;                                   ///< The design's point parameter: false, or the plant the point is of
     static constexpr PointPlant plant = damp::remove_cvref_t<decltype(design)>::kPlant;                                   ///< The plant the point is of (zeros without one)
 
-    /** @brief The operating point's columns: x on the model before d, u and y (empty without a point). */
+    /** @brief The operating point's columns: x on the model before d, u, and y (empty without a point). */
     static constexpr auto kPoint = [] {
         if constexpr (point) {
             return design.operating_point;
@@ -527,7 +527,7 @@ struct ConstantKalman {
     using PointU = ConstantMasked<kPointU>; ///< The point's u
     using PointY = ConstantMasked<kPointY>; ///< The point's y
 
-    /** @brief A, B, C and D, by the names the filter reads them under. */
+    /** @brief A, B, C, and D, by the names the filter reads them under. */
     struct Model {
         static constexpr ConstantMasked<kA> A{}; ///< A
         static constexpr ConstantMasked<kB> B{}; ///< B
@@ -577,12 +577,12 @@ struct ConstantKalman {
  * R that is not positive semidefinite, or an innovation covariance C·P·Cᵀ + R that is singular.
  * `last_status()` says whether the last reading was taken.
  *
- * The initial covariance, Q and R may be singular: a state known exactly, or a noise input with no variance.
+ * The initial covariance, Q, and R may be singular: a state known exactly, or a noise input with no variance.
  * A reading with no noise of its own is a perfect measurement, and the estimate then agrees with it to
  * rounding. It is refused only where the state it reads is already known exactly.
  *
  * `valid()` is false for a filter from a failed design, or from a model whose Ts is not finite and positive
- * or whose P₀, Q or R is not positive semidefinite and finite. None of these compiles when
+ * or whose P₀, Q, or R is not positive semidefinite and finite. None of these compiles when
  * constant-evaluated. At run time `predict` then changes nothing, and every update is refused. A
  * `reset(x0, P0)` with a good P₀ makes the filter valid again, unless its model or its noise is what failed.
  *
@@ -594,7 +594,7 @@ struct ConstantKalman {
  *
  * @par Operating point
  * On a design about an operating point (a linearization as the plant, or an OperatingPoint option) the
- * filter takes and reports absolute values: inputs, readings, estimates, `set_state(x)` and
+ * filter takes and reports absolute values: inputs, readings, estimates, `set_state(x)`, and
  * `reset(x0, P0)`. Inside it works in deviations from the point, which keep their precision in float far
  * from zero. `set_operating_point(op)` moves the point and keeps the estimate.
  *
@@ -760,7 +760,7 @@ struct KalmanFilter {
     }
 
     /**
-     * @brief Corrects the estimate with the model's own reading, whose C, D and noise are the model's.
+     * @brief Corrects the estimate with the model's own reading, whose C, D, and noise are the model's.
      *
      * `innovation()` then gives the innovation of this reading. A refused reading changes nothing, and
      * `last_status()` says so.
@@ -887,7 +887,7 @@ struct KalmanFilter {
     static constexpr size_t NUP = Store::plant.inputs; ///< The plant's inputs
 
     /**
-     * @brief Returns the operating point the filter runs about: the plant's states, inputs and outputs there.
+     * @brief Returns the operating point the filter runs about: the plant's states, inputs, and outputs there.
      *
      * It is the point the design took, or the last `set_operating_point`. It has the plant's sizes, without
      * the delay states that the filter's model adds.
@@ -1009,7 +1009,7 @@ struct KalmanFilter {
     /**
      * @brief Restarts the filter from an estimate and its covariance, with the noise kept.
      *
-     * The last input, the innovation and the last status are forgotten. A covariance that is not positive
+     * The last input, the innovation, and the last status are forgotten. A covariance that is not positive
      * semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes
      * the identity, and `valid()` is false until a reset with a good one.
      *
@@ -1151,7 +1151,7 @@ private:
 
     /**
      * @brief Whether a model and its noise run: a successful design (@p success, or a model) on a
-     *        Ts finite and positive, with a finite G and a Q, an R and an H R Hᵀ that factor.
+     *        Ts finite and positive, with a finite G and a Q, an R, and an H R Hᵀ that factor.
      *        Otherwise it does not compile when constant-evaluated (the error names the status).
      */
     template<typename U>
@@ -1168,7 +1168,7 @@ private:
                           && detail::factorable_covariance(quadratic_form(model.H, R));
         const bool ok = success && discrete && factors;
         if (!ok && damp::is_constant_evaluated()) {
-            // constant-evaluated (constinit / constexpr): a failed design, a continuous model or a noise that is not a covariance does not compile
+            // constant-evaluated (constinit / constexpr): a failed design, a continuous model, or a noise that is not a covariance does not compile
             detail::refuse_failed_design(!success ? status : (discrete ? design::DesignStatus::bad_weights : design::DesignStatus::invalid_sample_time));
         }
         return ok;

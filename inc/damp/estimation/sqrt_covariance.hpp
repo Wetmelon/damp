@@ -216,7 +216,7 @@ template<size_t N, typename T>
 }
 
 /**
- * @brief Whether a filter runs on @p P (a P₀, a process or a reading noise): factorable_covariance,
+ * @brief Whether a filter runs on @p P (a P₀, a process, or a reading noise): factorable_covariance,
  *        refused with bad_weights when it is not and the filter is constant-evaluated
  *
  * The rule of a failed design handed to a runtime: it does not compile where it is
@@ -866,7 +866,7 @@ constexpr void carlson_update(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, Matrix<NY,
 
 /**
  * @brief Measurement update of the factor and the estimate with a reading already on the factor:
- *        its innovation ν, CS = C S and the factor L of its noise covariance
+ *        its innovation ν, CS = C S, and the factor L of its noise covariance
  *
  * sqrt_measurement_update() past forming C S: the reading whitened with L (whiten_reading()) and
  * its rows taken one at a time by Carlson's update (carlson_update()). A filter with no C enters
@@ -924,7 +924,7 @@ template<size_t NX, size_t NY, typename T, typename Reach>
  * eps times its prior variance in the factor.
  *
  * Chosen against the two other factored updates, in float, on priors up to P₀/R = 10¹² and
- * (NX, NY) = (2, 1), (6, 3) and (12, 4). All three hold the covariance to the same accuracy: a
+ * (NX, NY) = (2, 1), (6, 3), and (12, 4). All three hold the covariance to the same accuracy: a
  * median error of 2·10⁻⁵ of the covariance itself at twelve states, and of 0.2 to 0.5 of it on
  * the first ticks of the widest prior. The array update, a triangularization of the whole
  * pre-array [[L, C S], [0, S]], takes 1.4 times the tick's run time and an (NX + NY)² array:
@@ -985,7 +985,7 @@ template<size_t NX, size_t NY, typename T, typename CMatrix>
  *        when that is not positive definite along every column v moves
  *
  * Column k is one hyperbolic rotation of the pair (S's column k, v): with
- * @f$ r = \sqrt{(s_{kk} - v_k)(s_{kk} + v_k)} @f$, @f$ c = r/s_{kk} @f$ and
+ * @f$ r = \sqrt{(s_{kk} - v_k)(s_{kk} + v_k)} @f$, @f$ c = r/s_{kk} @f$, and
  * @f$ \sigma = v_k/s_{kk} @f$, the column becomes @f$ (s_{ik} - \sigma v_i)/c @f$ below r and
  * v becomes @f$ c\,v_i - \sigma s^+_{ik} @f$. A column where v is exactly zero is the identity and is
  * left alone, so a state known exactly (a zero column) passes when v does not reach it.

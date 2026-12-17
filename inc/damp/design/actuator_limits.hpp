@@ -129,14 +129,14 @@ struct ActuatorRateLimits {
  * Write each end as a flat brace list with one entry per disturbance state, as in `ActuatorLimits`:
  * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
  *
- * Without this option `d̂` is unbounded. The `Law` and the `::Tunable` of a `constexpr` LQ, MPC or
+ * Without this option `d̂` is unbounded. The `Law` and the `::Tunable` of a `constexpr` LQ, MPC, or
  * MHE design then hold no box and no clamp, and `set_limits()` refuses to add one. The dense
  * runtime, `Law<kRes, T>::Dense`, always holds a box, unbounded at first, that `set_limits()` can
  * change (`StateFeedbackLimits::disturbance`, `MPCLimits::disturbance`, `MHELimits::disturbance`).
  * A DOB holds its box at run time in `DOBLimits::disturbance`, which `limits()` reads and
  * `set_limits()` changes.
  *
- * An LQ, MPC or MHE design without a disturbance model does not compile with this option, and
+ * An LQ, MPC, or MHE design without a disturbance model does not compile with this option, and
  * neither does a design with a count other than its disturbance states (1 on a DOB). Every design
  * refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
  * `DesignStatus::invalid_parameter`.
@@ -155,8 +155,8 @@ struct DisturbanceLimits {
  *        outer-state demand, and disturbance estimate) in physical units.
  *
  * A field left out is unbounded (the demand limit is off), and a field for something the law does
- * not have is empty. Changing a limit leaves the gain, the filter and the target as designed. To
- * change one, read the limits, edit them and set them back, as on an MPC (`MPCLimits`):
+ * not have is empty. Changing a limit leaves the gain, the filter, and the target as designed. To
+ * change one, read the limits, edit them, and set them back, as on an MPC (`MPCLimits`):
  * `auto l = law.limits(); l.actuator.upper(0) = ...; law.set_limits(l);`. Set the demand limit with
  * `l.demand = design::DemandLimit{...}`, and turn it off with `l.demand = {}`.
  * `StateFeedbackResult::limits` holds the limits the law starts with.

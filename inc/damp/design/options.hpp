@@ -24,8 +24,8 @@
  * (its spec or its rule given among the options) is not listed: the design refuses it first
  * and checks the rest only without it, one error per misuse.
  *
- * The spec before the options (state_feedback's LQRCost, Poles or Gain, observer's KalmanNoise,
- * ObserverPoles or ObserverGain, mpc's MPCCost) is recognized by its kind too: each design lists
+ * The spec before the options (state_feedback's LQRCost, Poles, or Gain, observer's KalmanNoise,
+ * ObserverPoles, or ObserverGain, mpc's MPCCost) is recognized by its kind too: each design lists
  * the kinds its spec's slot takes, `using fn_spec = spec_set<Kinds...>;`, and
  * spec_set<Kinds...>::check<Spec>() refuses an argument of no listed kind there with a message
  * naming them. Bare braces name no type, so they reach the slot as Unspelled, the slot's
@@ -64,7 +64,7 @@ struct OperatingPointLimits {};  ///< OperatingPointLimits: bounds on an extremu
 struct DemandLimit {};           ///< DemandLimit: bounds on what an LQ gain's outer terms ask of one state
 struct IntegralAction {};        ///< IntegralAction: integral states on y_ref − y
 struct TrackedOutputs {};        ///< TrackedOutputs: the outputs held at y_ref
-struct Disturbance {};           ///< InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance: a model of an unmeasured disturbance
+struct Disturbance {};           ///< InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance: a model of an unmeasured disturbance
 struct MeasuredDisturbance {};   ///< MeasuredDisturbance: a disturbance measured each tick
 struct KalmanNoise {};           ///< KalmanNoise: a Kalman filter's process and measurement noise
 struct ObserverPoles {};         ///< ObserverPoles or ObserverJordanPoles: a pole-placed filter's error poles
@@ -72,14 +72,14 @@ struct ObserverGain {};          ///< ObserverGain: a filter's gain, given
 struct InputDelay {};            ///< InputDelay: input transport delay
 struct OutputDelay {};           ///< OutputDelay: measurement transport delay
 struct Handover {};              ///< Handover: the fade of an LQ law's command after track()
-struct GainSpec {};              ///< LQRCost, Poles, JordanPoles or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
+struct GainSpec {};              ///< LQRCost, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
 struct ClassicalDOBSpec {};      ///< ClassicalDOBSpec: design::classical_dob's Q filter, the argument after the plant (and Ts), never an option
 struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
 struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states
-struct Terminal {};              ///< DareCost, InvariantSet or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
+struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
 struct QPIterations {};          ///< QPIterations: a QP's iteration limit per tick
-struct Rule {};                  ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
+struct Rule {};                  ///< SIMC, AMIGO, LoopShape, or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
 struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filter
 struct SetpointWeights {};       ///< SetpointWeights: a PID's setpoint weights
 struct AntiWindup {};            ///< AntiWindup: a PID's or a PR's tracking time and the limits on its memory
@@ -90,7 +90,7 @@ struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive 
 struct InnovationDeadband {};    ///< InnovationDeadband: the size below which a DOB ignores an innovation
 struct ComplementaryEstimate {}; ///< ScalarEstimate or OrientationEstimate: what a complementary filter estimates
 struct FrequencyLimits {};       ///< FrequencyLimits: the frequency band a SOGI-FLL or a PLL tracks in
-struct PLLInput {};              ///< SinglePhase, ThreePhase or PositiveSequence: the signal a PLL locks to
+struct PLLInput {};              ///< SinglePhase, ThreePhase, or PositiveSequence: the signal a PLL locks to
 struct InterpolatePosition {};   ///< InterpolatePosition: an EncoderTracker's position() returns its loop's sub-count estimate
 struct OperatingPoint {};        ///< OperatingPoint: the point a model is linearized or trimmed about, a relay test oscillates about, or a design works about
 struct JacobianStep {};          ///< JacobianStep: the relative step of a central-difference Jacobian
@@ -317,7 +317,7 @@ struct one_of {
     static_assert(sizeof...(Kinds) >= 2, "A group of options that exclude each other has two kinds or more: one_of<kind::A, kind::B, ...>.");
 };
 
-/** @brief @p Kind is a filter spec's: a KalmanNoise, ObserverPoles or an ObserverGain. */
+/** @brief @p Kind is a filter spec's: a KalmanNoise, ObserverPoles, or an ObserverGain. */
 template<typename Kind>
 inline constexpr bool filter_kind = damp::is_same_v<Kind, kind::KalmanNoise> || damp::is_same_v<Kind, kind::ObserverPoles> || damp::is_same_v<Kind, kind::ObserverGain>;
 
@@ -610,11 +610,11 @@ using unlisted_t = decltype((UnlistedPick<Set, damp::remove_cvref_t<Opts>>{} | .
 /**
  * @brief The kinds of option a design takes, each design's list in one place
  *        (`using fn_options = option_set<…>;`): check<Opts...>() refuses, at compile time, a
- *        number, an option of no listed kind, a kind given twice (at_most_one) and two options of
+ *        number, an option of no listed kind, a kind given twice (at_most_one), and two options of
  *        a group (one_of, refuse_together)
  *
  * An entry is a kind, or a group of kinds that exclude each other, `one_of<kind::A, kind::B>`: the
- * design takes each of its kinds, one at most in a call. takes, listed, known and unique read a
+ * design takes each of its kinds, one at most in a call. takes, listed, known, and unique read a
  * group's kinds as they read a kind listed alone, and apart and excludes read the groups.
  *
  * The refusal of an option of no listed kind names the first such option and the entries listed
@@ -664,7 +664,7 @@ struct option_set {
 };
 
 /**
- * @brief A field of Unspelled: takes any value, a list or a matrix literal in braces, so that
+ * @brief A field of Unspelled: takes any value, a list, or a matrix literal in braces, so that
  *        braces naming any spec's fields, nested to any depth a value is written in, reach the
  *        refusal
  */
@@ -696,8 +696,8 @@ struct AnyField {
  *        slot's default, which spec_set refuses with the slot's message
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
- * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru and slack_weight, ClassicalDOBSpec's
- * q_bandwidth), each a value, a list or a
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, ClassicalDOBSpec's
+ * q_bandwidth), each a value, a list, or a
  * matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 10 entries (a list
  * of poles, in one pair of braces or two), reach that refusal rather than "no matching function".
  * It is never designed with.

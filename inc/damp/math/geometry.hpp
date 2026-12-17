@@ -215,7 +215,7 @@ struct DCM : public Mat3<T> {
  *
  * Storage is @c angle1, @c angle2, @c angle3 along the sequence axes. For
  * `ZYX`: yaw/pitch/roll. For @c XYZ the angles are the rotations about X, Y′
- * and Z″; this is not URDF / ROS @c rpy, which is @c EulerZYX{yaw, pitch, roll}.
+ *, and Z″; this is not URDF / ROS @c rpy, which is @c EulerZYX{yaw, pitch, roll}.
  *
  * @tparam T     Floating-point scalar
  * @tparam Order Intrinsic rotation sequence

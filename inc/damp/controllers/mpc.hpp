@@ -122,7 +122,7 @@
  *
  * Feedthrough is not supported: the outputs the QP weights or bounds must have @f$ D = 0 @f$
  * (synthesis fails otherwise). Offset-free tracking under plant/model mismatch or unmeasured
- * disturbances needs a disturbance model and an estimator (design::mpc with a filter, a KalmanNoise, ObserverPoles or an ObserverGain, and a disturbance model); the velocity form alone rejects only what its integral action sees
+ * disturbances needs a disturbance model and an estimator (design::mpc with a filter, a KalmanNoise, ObserverPoles, or an ObserverGain, and a disturbance model); the velocity form alone rejects only what its integral action sees
  * through the measured state.
  *
  * Unbounded constraint entries use the `numeric_limits` sentinels
@@ -215,7 +215,7 @@ namespace design {
  * `NP` steps and a control horizon of `NC` moves: the template arguments of
  * `design::mpc<NP, NC>`. The limits on `u` and `Δu` are hard, and the limits on outputs and states
  * are soft by default. The options pick the kind of law: an MPC on the measured state, an MPC
- * through a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`), or an MPC with a filter and
+ * through a filter (`KalmanNoise`, `ObserverPoles`, or `ObserverGain`), or an MPC with a filter and
  * a disturbance model, which holds `y_ref` without offset. Every kind deploys as `MPC`:
  * `Law<kRes, T>` or `MPC law{res}`.
  *
@@ -226,7 +226,7 @@ namespace design {
  * point. An `OperatingPoint` option names one for a `StateSpace`. On either form, the options say
  * what the law does and how it ticks:
  *
- * - No filter, `TrackedOutputs` or `MeasuredDisturbance`: a regulator on the measured state, as an
+ * - No filter, `TrackedOutputs`, or `MeasuredDisturbance`: a regulator on the measured state, as an
  *   LQR is. It takes no `y_ref`: `control()`, `step(x)`.
  * - `TrackedOutputs{}`: every output is held at `y_ref`, `step(y_ref, x)`. With a list,
  *   `TrackedOutputs{{0}}`, the listed ones are.
@@ -236,9 +236,9 @@ namespace design {
  *   `TrackedOutputs{}` too, `step(y_ref, y)`.
  * - `KalmanNoise` and a disturbance model: the filter estimates `[x; d]`, and the law holds `y_ref`
  *   without offset under a constant load.
- * - `KalmanNoise`, a disturbance model and a `MeasuredDisturbance{Bd}`: the same, with the measured
+ * - `KalmanNoise`, a disturbance model, and a `MeasuredDisturbance{Bd}`: the same, with the measured
  *   `d` given each tick and `d̂` estimating the rest.
- * - `ObserverPoles{…}`, `ObserverJordanPoles{…}` or `ObserverGain{.M}` in place of the
+ * - `ObserverPoles{…}`, `ObserverJordanPoles{…}`, or `ObserverGain{.M}` in place of the
  *   `KalmanNoise`: the same, with the filter's gain placed or given.
  *
  * The QP predicts and weights every output of the plant, the rows of `C`, and bounds the ones an
@@ -264,7 +264,7 @@ namespace design {
  * About an operating point, from a linearization or from an `OperatingPoint` option, the model is
  * the deviation from the point. The runtime forms the deviations itself, and everything the law
  * takes or reports is absolute: the state or the readings, `y_ref` and a `Preview`, the command,
- * the limits (the options, `limits()` and `set_limits()`), the target, the input target and
+ * the limits (the options, `limits()` and `set_limits()`), the target, the input target, and
  * `back_calculate()`. A planned trajectory `(x_ref, u_ref)` is a difference from the target beside
  * `y_ref`, and absolute on a regulator. A regulator holds the point itself, and a disturbance model
  * estimates what the model about the point leaves out. A linearization that failed is refused with
@@ -274,7 +274,7 @@ namespace design {
  * reach a predicted output within `NP` steps, or the law would never use that input. A shorter
  * horizon is refused (`invalid_parameter`), such as `NP = 1` on a model with a one-sample delay. An
  * input with an `Ru` weight is exempt, since `Ru` steers it to its input target, as long as some
- * input reaches an output. The units of `x`, `u` and `y` and the model's basis do not change the
+ * input reaches an output. The units of `x`, `u`, and `y` and the model's basis do not change the
  * test. The DARE terminal cost weights the state at `NP`, delay states included, so it sees past
  * the horizon and needs no such test. `suggest_mpc_horizon(sys)` counts the dead time into the
  * horizon it suggests.
@@ -292,7 +292,7 @@ namespace design {
  * @param sys Discrete plant: a `StateSpace`, or a linearization, which carries its operating point. `C` gives its outputs, with `D = 0` on those the QP weights or bounds.
  * @param cost Cost weights, per prediction step.
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return An @ref MPCResult with the condensed QP, the filter, the target and the limits the law starts with. Deploy it with `MPC law{res}` or `Law<kRes, T>`.
+ * @return An @ref MPCResult with the condensed QP, the filter, the target, and the limits the law starts with. Deploy it with `MPC law{res}` or `Law<kRes, T>`.
  *
  * @par Options
  * - `ActuatorLimits`: hard limits on `u` over the control horizon, as MATLAB®'s are by default.
@@ -344,7 +344,7 @@ namespace design {
  *   run time with `set_limits()` (`MPCLimits::output`). With a disturbance model the predicted
  *   outputs carry `d̂` through `C_d`.
  * - `StateLimits`: limits on the listed predicted states over the whole prediction horizon, soft by
- *   default: a lean, a speed or a temperature the law must keep within bounds without tracking it.
+ *   default: a lean, a speed, or a temperature the law must keep within bounds without tracking it.
  *   A soft limit gives by its softness times `ε`, in the state's own units. They share the slack of
  *   the output limits and its penalty, `MPCCost::slack_weight`, and `set_limits()` moves them at
  *   run time (`MPCLimits::state`). Beside an `InvariantSet`, whose rows do not cover the states,
@@ -383,14 +383,14 @@ namespace design {
  * - `bad_output_lists`: a `TrackedOutputs` or a disturbance model lists an output out of range or
  *   twice, a list of every output is not in the plant's order, or a disturbance model lists an
  *   output that the `TrackedOutputs` beside it does not.
- * - `bad_weights`: an entry of the plant, of `B_d` or of `C_d` that is not finite. Feedthrough on
+ * - `bad_weights`: an entry of the plant, of `B_d`, or of `C_d` that is not finite. Feedthrough on
  *   an output the QP weights or bounds. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
- *   that is not finite, symmetric and positive semidefinite, or a `slack_weight` that is not finite
+ *   that is not finite, symmetric, and positive semidefinite, or a `slack_weight` that is not finite
  *   and positive. `Rdu + Ru` not positive definite under the DARE cost, or a mode on the unit
  *   circle that no weight sees. A negative or non-finite softness. A noise or a `.walk` that
  *   `design::kalman` refuses.
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`
- *   or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower end above its
+ *,   or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower end above its
  *   upper one). An `OutputLimits` or `StateLimits` index out of range or listed twice.
  *   `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
@@ -525,13 +525,13 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is already discrete, or `Ts` is not finite and positive.
- * - `invalid_parameter`: an `InputDelay` or an `OutputDelay` that is negative, not finite or longer
+ * - `invalid_parameter`: an `InputDelay` or an `OutputDelay` that is negative, not finite, or longer
  *   than its `N·Ts`.
  * - `bad_weights`: a weight that is not finite once the plant is sampled.
  * - `not_converged`: the plant does not discretize, since the model overflows within one period.
  *
  * @par Algorithm
- * Each period's integral is a quadratic form in the state, the input, the disturbance and the
+ * Each period's integral is a quadratic form in the state, the input, the disturbance, and the
  * reference, cross terms included. One Van Loan exponential computes it exactly, as the
  * sampled-data LQ designs discretize their cost. The cost is
  * @f[
@@ -652,7 +652,7 @@ template<typename T>
  *
  * @par Algorithm
  * A pole @f$\lambda@f$ of @f$A@f$ has the time constant @f$\tau = -T_s / \ln|\lambda|@f$. Poles at
- * the origin, on the unit circle and outside it are left out, and so is a cluster of computed poles
+ * the origin, on the unit circle, and outside it are left out, and so is a cluster of computed poles
  * that rounding has moved off @f$z = 1@f$.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -707,7 +707,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     for (size_t i = 0; i < NX; ++i) {
         const T mag = damp::abs(eig.values[i]);
         if (integrator[i] || !(mag > T{0}) || !(mag < T{1})) {
-            continue; // integrators, unstable and deadbeat poles contribute no timescale
+            continue; // integrators, unstable, and deadbeat poles contribute no timescale
         }
         const T tau = -sys.Ts / damp::log(mag);
         tau_max = (tau > tau_max) ? tau : tau_max;
@@ -747,7 +747,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @par What it reads
  * - With no estimator, `update(m)` takes the plant's state x. With an `InputDelay`, the law holds
  *   the delay states itself.
- * - With an estimator (a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`), it takes the plant's
+ * - With an estimator (a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`), it takes the plant's
  *   outputs y. The member `estimator` is the `FixedGainObserver` that estimates the state, which
  *   `state_estimate()` reads.
  * - With an estimator and a disturbance model, the estimator is on `[x; d]`, and the law holds
@@ -768,7 +768,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * are the forms of `StateFeedback`.
  *
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
- * `applied()` and `input_target()` return. `u`, `u_ref`, `u_sat` and `u_ff` take a number too. With
+ * `applied()` and `input_target()` return. `u`, `u_ref`, `u_sat`, and `u_ff` take a number too. With
  * more inputs the command is a `ColVec<NU, T>`.
  *
  * @par Reference
@@ -798,7 +798,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * @par Operating point
  * A design on a linearization, or with an `OperatingPoint` option, runs in absolute units: the
- * state or the readings, `y_ref`, the command, the limits and the input target are the plant's own.
+ * state or the readings, `y_ref`, the command, the limits, and the input target are the plant's own.
  *
  * @par Handing over
  * While another source drives the plant (an operator, another law), call `track(u, …)` in place of
@@ -813,7 +813,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @par Solver
  * The law solves its QP with a `WarmStartActiveSetSolver`, which starts from the last tick's active
  * set. `MPC law{res, AdmmSolver{}}` names another, without a size: `ActiveSetSolver`, `AdmmSolver`
- * or `InteriorPointSolver`.
+ *, or `InteriorPointSolver`.
  *
  * | Member | What it is | Present |
  * | --- | --- | --- |
@@ -828,7 +828,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it | Always |
  * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | Always |
- * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs or states other than the one in force | Always |
+ * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the absolute limits and the memory. Refused for an entry that is not finite, and with an `InvariantSet` | a design about a point, except on a `Law<kRes, T>` with an estimator |
  * | `set_input_target(u)` | sets the input `Ru` pulls toward, held or one per move. Refused for an entry that is not finite | Always |
@@ -899,7 +899,7 @@ public:
     using Reference = Core::Reference;       ///< y_ref held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place
     using Preview = Core::Preview;           ///< The reference at steps 1 … NP
     using InputPreview = Core::InputPreview; ///< The input target per move
-    using InputTarget = Core::InputTarget;   ///< The input target: held, braced, scalar or per move
+    using InputTarget = Core::InputTarget;   ///< The input target: held, braced, scalar, or per move
 
     static constexpr size_t NYM = Core::NYM; ///< The measurement m: the plant's state on the measured state, its outputs through a filter
     static constexpr size_t NM = ND;         ///< Measured-disturbance inputs (0: none); through a filter, its inputs after u
@@ -991,7 +991,7 @@ inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<r
 } // namespace detail
 
 /**
- * @brief MPC law{res}: every size of design::mpc's result, its scalar and its filter: on the
+ * @brief MPC law{res}: every size of design::mpc's result, its scalar, and its filter: on the
  *        measured state, or through its filter's FixedGainObserver (on [x; d] with a disturbance model);
  *        with a MeasuredDisturbance the QP and the target have NDQ = ND̂ + ND disturbance channels.
  *

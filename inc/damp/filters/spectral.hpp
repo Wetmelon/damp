@@ -25,10 +25,10 @@ namespace damp {
  * @brief Measures a signal's amplitude and phase at one known frequency, over blocks of samples.
  *
  * Call `push(x)` with each sample. It returns true when a block of N samples is complete, and
- * `amplitude()`, `phase()` and the others then read that block. They hold its results until the next
+ * `amplitude()`, `phase()`, and the others then read that block. They hold its results until the next
  * block completes, which the next `push(x)` starts. It stores no samples, so it fits an ISR.
  *
- * It has no design: its frequency, sample time and block size set it whole. The result is exact when the
+ * It has no design: its frequency, sample time, and block size set it whole. The result is exact when the
  * block holds a whole number of cycles, so choose N close to a whole number over f·Ts.
  *
  * @code
@@ -55,7 +55,7 @@ public:
     constexpr Goertzel() = default;
 
     /**
-     * @brief From the frequency to measure, the sample period and the block size.
+     * @brief From the frequency to measure, the sample period, and the block size.
      *
      * An argument out of its range leaves the detector inert: push() never completes a block, and the
      * amplitude is 0.
@@ -192,7 +192,7 @@ private:
  * @brief Measures a signal's fundamental and its harmonics, with their total harmonic distortion, over blocks of samples.
  *
  * Call `push(x)` with each sample. It returns true when a block is complete, and `amplitude(h)`,
- * `phase(h)`, `rms()` and `thd()` then read that block, until the next one completes. Harmonic 1 is the
+ * `phase(h)`, `rms()`, and `thd()` then read that block, until the next one completes. Harmonic 1 is the
  * fundamental, and K is the highest one tracked.
  *
  * Use it for the THD of a grid's voltage or current, or for the orders of a motor's torque ripple. It
@@ -218,7 +218,7 @@ public:
     constexpr HarmonicAnalyzer() = default;
 
     /**
-     * @brief From the fundamental frequency, the sample period and the block size.
+     * @brief From the fundamental frequency, the sample period, and the block size.
      *
      * An argument out of its range leaves the analyzer inert: push() never completes a block.
      *

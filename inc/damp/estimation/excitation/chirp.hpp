@@ -28,7 +28,7 @@ enum class ChirpMode : uint8_t {
 
 /**
  * @struct ChirpConfig
- * @brief Sets a chirp's amplitude, the two frequencies it sweeps between, its duration and its sweep law.
+ * @brief Sets a chirp's amplitude, the two frequencies it sweeps between, its duration, and its sweep law.
  *
  * An end frequency below the start sweeps down. With `ChirpMode::Linear` the frequency changes by the
  * same number of Hz each second. With `ChirpMode::Log` it changes by the same ratio each second, so
@@ -97,7 +97,7 @@ struct [[nodiscard]] ChirpResult {
 };
 
 /**
- * @brief Designs a chirp from its amplitude, its two frequencies and its duration, at the sample period Ts.
+ * @brief Designs a chirp from its amplitude, its two frequencies, and its duration, at the sample period Ts.
  *
  * Designs a chirp, a sine whose frequency sweeps from one value to another over a set time. Use it to
  * excite a plant over a band of frequencies while you identify it, with a `FirstOrderPlantEstimator`
@@ -111,9 +111,9 @@ struct [[nodiscard]] ChirpResult {
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
  *
- * @param config Amplitude, start and end frequencies, duration and sweep law.
+ * @param config Amplitude, start and end frequencies, duration, and sweep law.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref ChirpResult) holding the configuration, Ts and the status.
+ * @return Design result (@ref ChirpResult) holding the configuration, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.

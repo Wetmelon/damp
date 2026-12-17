@@ -1,6 +1,6 @@
 # Migrating to 0.6
 
-Version 0.6 breaks the scaling of MPC weights, the calls of the digital filters, the options of the PLLs and the default step response of an LQI. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.4, start with [migrating_0.5.md](migrating_0.5.md).
+Version 0.6 breaks the scaling of MPC weights, the calls of the digital filters, the options of the PLLs, and the default step response of an LQI. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.4, start with [migrating_0.5.md](migrating_0.5.md).
 
 Check these first. The code compiles as before and **behaves differently**:
 
@@ -104,7 +104,7 @@ A filter's runtime is now built from its design, or deployed as `Law<kRes, T>`. 
 | `LowPass<N, T> lpf{fc, kTs};` | `LowPass lpf{design::lowpass<N>({.cutoff = fc}, kTs)};` |
 | `biquad.set_coefficients(c)` | `biquad.set_gains(c)`. On a `BiquadCascade`, `cascade.set_gains(res)` sets every section, and `set_section(i, c)` sets one as before |
 | `fir.init(des)` | `fir.set_gains(des)`, which keeps the delay line; `fir.reset()` clears it |
-| `fir.init(coeffs, n)` | `fir.set_gains(design::FirResult<M, T>{…})`, with the coefficients in `.b`, their number in `.n_taps` and the period in `.Ts` |
+| `fir.init(coeffs, n)` | `fir.set_gains(design::FirResult<M, T>{…})`, with the coefficients in `.b`, their number in `.n_taps`, and the period in `.Ts` |
 | `cascade.reset_identity()` | `cascade = BiquadCascade<NS, T>{};` |
 | `nlms.coefficients()` | `nlms.coefficients(kTs)`, with the period of the filter that runs them |
 | `SogiFll fll{f0, kTs, k, fll_gain, band};` | `SOGIFLL fll{design::sogi_fll({.frequency = f0, .gain = k, .fll_gain = fll_gain}, kTs, band)};` A band end that is not positive is now refused, where it used to mean the default. Leave it out for the default |
@@ -124,13 +124,13 @@ The functions that measure a response have descriptive names, and their settling
 
 | 0.5 | 0.6 |
 | --- | --- |
-| `matlab::stepinfo(y, t, yfinal, 0.05)` | `matlab::stepinfo(y, t, yfinal, 0.0, 0.05)`. With `y.front()` as the fourth argument, the rise, the settling time and the overshoot are measured as in 0.5. The old call still compiles, and reads `0.05` as `yinit` |
+| `matlab::stepinfo(y, t, yfinal, 0.05)` | `matlab::stepinfo(y, t, yfinal, 0.0, 0.05)`. With `y.front()` as the fourth argument, the rise, the settling time, and the overshoot are measured as in 0.5. The old call still compiles, and reads `0.05` as `yinit` |
 | `analysis::stepinfo(y, t, yfinal, 0.05)`, `analysis::stepinfo(sys, time)` | `analysis::step_info(y, t, y_final, {.fraction = 0.05})`, `analysis::step_info(sys, time)` |
 | `analysis::lsiminfo(y, t, yfinal, 0.05)`, `analysis::LsimInfo<T>` | `analysis::response_info(y, t, y_final, {.fraction = 0.05})`, `analysis::ResponseInfo<T>` |
 
 ## Integral action tracks in feedforward
 
-An `IntegralAction` now also tracks `y_ref` in feedforward, through the steady state of the model ([#391](https://github.com/Wetmelon/damp/issues/391)). The gain, the poles and the rejection of a load are unchanged. A step in `y_ref` now steps the command at once, and the integrators correct only what the model misses. Set `.reference_weight = 0.0` for the response of 0.5.2:
+An `IntegralAction` now also tracks `y_ref` in feedforward, through the steady state of the model ([#391](https://github.com/Wetmelon/damp/issues/391)). The gain, the poles, and the rejection of a load are unchanged. A step in `y_ref` now steps the command at once, and the integrators correct only what the model misses. Set `.reference_weight = 0.0` for the response of 0.5.2:
 
 | 0.5 | 0.6 |
 | --- | --- |

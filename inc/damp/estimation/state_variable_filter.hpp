@@ -98,7 +98,7 @@ StateVariableFilterSpec(T) -> StateVariableFilterSpec<detail::literal_scalar_t<T
 template<typename T = double>
 struct [[nodiscard]] StateVariableFilterResult {
     StateVariableFilterSpec<T> gains{};                                 ///< Frequency of the filter's triple pole
-    Matrix<3, 3, T>            Ad{};                                    ///< State matrix over one sample, for the states: the filtered signal, its first and its second derivative
+    Matrix<3, 3, T>            Ad{};                                    ///< State matrix over one sample, for the states: the filtered signal, its first, and its second derivative
     ColVec<3, T>               Bd{};                                    ///< Input vector over one sample
     T                          Ts{};                                    ///< Sample period [s]
     bool                       success{false};                          ///< True when status == DesignStatus::ok

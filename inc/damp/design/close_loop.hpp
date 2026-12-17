@@ -168,7 +168,7 @@ using law_shape = plant_shape<damp::remove_cvref_t<decltype(damp::declval<const 
 template<typename R>
 concept state_law_result = requires { R::kReferences; R::kEstimated; };
 
-/** @brief Whether @p R is a SISO law's result: it holds the limits on its command, its own or its packed PID's (a Smith predictor's), which a filter's, a model's and a bare gain do not. */
+/** @brief Whether @p R is a SISO law's result: it holds the limits on its command, its own or its packed PID's (a Smith predictor's), which a filter's, a model's, and a bare gain do not. */
 template<typename R>
 concept siso_law_result = !state_law_result<R> && (requires(const R& r) { r.limits.actuator; } || requires(const R& r) { r.pid.limits.actuator; });
 
@@ -412,7 +412,7 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * the outer design as a discrete plant, with no `Ts`. An inner `MPC` enters as its unconstrained
  * law, which is exact while no constraint is active.
  *
- * A single-loop inner law (PID, PR, lead-lag, ADRC or Smith predictor) reads one output. On a plant
+ * A single-loop inner law (PID, PR, lead-lag, ADRC, or Smith predictor) reads one output. On a plant
  * with several, name that output with `TrackedOutputs`. An inner design or a linearization that
  * failed is refused with its own status.
  *

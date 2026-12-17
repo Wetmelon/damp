@@ -106,13 +106,13 @@ template<typename T, bool Checked = false>
 struct DifferentiatorSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
-    design::ExactDifferentiatorSpec<T> gains{};      ///< L, λ₀ and λ₁
+    design::ExactDifferentiatorSpec<T> gains{};      ///< L, λ₀, and λ₁
     T                                  value_gain{}; ///< λ₀·√L·Ts, on |e|^½·sign(e) in z0's step
     T                                  rate_step{};  ///< λ₁·L·Ts, z1's step against sign(e)
     T                                  Ts{};         ///< [s] The sample time
 };
 
-/** @brief The gain set of @p spec at the period @p Ts, or nullopt for an L, a λ or a Ts that is not finite and positive, or a product of them that is not in this scalar. */
+/** @brief The gain set of @p spec at the period @p Ts, or nullopt for an L, a λ, or a Ts that is not finite and positive, or a product of them that is not in this scalar. */
 template<bool Checked = false, typename T>
 [[nodiscard]] constexpr damp::optional<DifferentiatorSet<T, Checked>> differentiator_set(const design::ExactDifferentiatorSpec<T>& spec, T Ts) {
     if (!damp::finite_positive(spec.second_derivative) || !damp::finite_positive(spec.lambda0) || !damp::finite_positive(spec.lambda1) || !damp::finite_positive(Ts)) {
@@ -249,7 +249,7 @@ public:
         }
     }
 
-    /** @brief L, λ₀ and λ₁ in force. */
+    /** @brief L, λ₀, and λ₁ in force. */
     [[nodiscard]] constexpr design::ExactDifferentiatorSpec<T> gains() const { return k_->gains; }
 
     /** @brief [s] The period the design was made for. */
@@ -273,7 +273,7 @@ public:
     }
 
     /**
-     * @brief Installs another design, in any scalar: L, λ₀ and λ₁
+     * @brief Installs another design, in any scalar: L, λ₀, and λ₁
      *
      * Both estimates stay. It starts a runtime that is not valid(), as one built from the design.
      * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
@@ -332,7 +332,7 @@ public:
     }
 
 private:
-    [[no_unique_address]] Store                                 k_{};                           ///< L, λ₀, λ₁, the period and their products: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] Store                                 k_{};                           ///< L, λ₀, λ₁, the period, and their products: members, or no storage on a `constexpr` design's Law<kRes, T>
     T                                                           z0_{T{0}};                      ///< The signal's estimate
     T                                                           z1_{T{0}};                      ///< Its derivative's
     UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last step did with its sample

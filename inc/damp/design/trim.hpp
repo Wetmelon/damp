@@ -154,7 +154,7 @@ struct [[nodiscard]] TrimResult {
 
 namespace detail {
 
-/** @brief The options design::trim takes: the point (the guess and the known values), what is held, the outputs held at .y, ẋ, the step and the tolerance on rest. */
+/** @brief The options design::trim takes: the point (the guess and the known values), what is held, the outputs held at .y, ẋ, the step, and the tolerance on rest. */
 using trim_options = option_set<kind::OperatingPoint, kind::FixedStates, kind::FixedInputs, kind::TrackedOutputs, kind::StateDerivative, kind::JacobianStep, kind::RestTolerance>;
 
 /** @brief The Levenberg–Marquardt steps a trim takes at most. */
@@ -194,7 +194,7 @@ template<size_t N, size_t M>
     return true;
 }
 
-/** @brief The known values and the structure of a trim: the guess, the targets, what is held and which outputs are tracked. */
+/** @brief The known values and the structure of a trim: the guess, the targets, what is held, and which outputs are tracked. */
 template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T>
 struct TrimProblem {
     ColVec<NX, T>                          x{};         ///< The state: the fixed entries' values, the free ones' guess
@@ -209,7 +209,7 @@ struct TrimProblem {
 };
 
 /**
- * @brief The free entries of a trim and the solver over them: its residual, its Jacobian and the
+ * @brief The free entries of a trim and the solver over them: its residual, its Jacobian, and the
  *        scale of each equation
  *
  * v = [x; u] has NX + NU entries; the unknowns are its entries not held, NX + NZ of them, as many
@@ -580,7 +580,7 @@ consteval int trim_refusal() {
     }
 }
 
-/** @brief trim at known sizes: the counts checked at compile time, the lists and the values at run time, then the solve. */
+/** @brief trim at known sizes: the counts checked at compile time, the lists, and the values at run time, then the solve. */
 template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto trim_sized(const F& dynamics, const H& output, const Opts&... opts) {
     using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
@@ -660,7 +660,7 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
 
 /**
  * @brief trim once its options are checked: the sizes and the counts at compile time, the lists
- *        and the values at run time, then the solve
+ *,        and the values at run time, then the solve
  */
 template<bool kMeasured, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto trim_checked(const F& dynamics, const H& output, const Opts&... opts) {
@@ -704,7 +704,7 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  *
  * The system must be square: as many free entries as equations
  * @f$r = [f(x, u) - \dot x;\; y_i - \text{target}_i] = 0@f$. So the fixed states, the fixed inputs
- * and the outputs held at a target must together number the model's inputs. Any other count does
+ *, and the outputs held at a target must together number the model's inputs. Any other count does
  * not compile.
  *
  * The answer is certified: each equation must hold to the rounding of its terms, or to the
@@ -761,7 +761,7 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  *         iteration count, and status.
  *
  * @par Errors
- * - `invalid_parameter`: an entry of the guess, the targets or the `StateDerivative` is not finite,
+ * - `invalid_parameter`: an entry of the guess, the targets, or the `StateDerivative` is not finite,
  *   the `JacobianStep` is not finite and positive, or an entry of the `RestTolerance` is negative
  *   or not finite.
  * - `bad_weights`: the model or its Jacobian is not finite at the guess, or an index of `FixedStates`

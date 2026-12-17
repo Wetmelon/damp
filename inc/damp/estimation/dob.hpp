@@ -443,7 +443,7 @@ namespace detail {
  * being Bn = {b}, An = {1, −a}; the runtime supplies that delay by feeding the previous command
  * to Q. Q is NQd − 1 identical first-order sections, Qd = (1 − p·z⁻¹)^(NQd−1) and Qn = {(1 − p)^(NQd−1)},
  * whose step @p q_step = 1 − p the runtime runs them on. Refused with bad_weights for a coefficient
- * that is not finite, with singular for a leading coefficient of Bn, An or Qd that is zero to
+ * that is not finite, with singular for a leading coefficient of Bn, An, or Qd that is zero to
  * rounding (no causal realization), and with not_stabilizable for a Bn or a Qd that is not
  * Schur-stable (every zero of Bn becomes a pole of Fy).
  */
@@ -604,7 +604,7 @@ template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typen
  * @param Ts The period the observer runs at [s], finite and positive.
  * @param spec The Q filter's corner, a ClassicalDOBSpec.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref ClassicalDOBResult, with the filters Fy and Fu, the plant's polynomials, Q's step and the limits.
+ * @return The design, a @ref ClassicalDOBResult, with the filters Fy and Fu, the plant's polynomials, Q's step, and the limits.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not continuous, or Ts is not finite and positive.
@@ -671,7 +671,7 @@ struct MonicIir {
 
     /**
      * @brief The filter @p n / @p d with both divided through by d[0]; nullopt for a d[0] it cannot
-     *        divide by (zero, not finite or subnormal: invertible()) or a coefficient that overflows
+     *        divide by (zero, not finite, or subnormal: invertible()) or a coefficient that overflows
      */
     [[nodiscard]] static constexpr damp::optional<MonicIir> of(const damp::array<T, Nnum>& n, const damp::array<T, Nden>& d) {
         if (!invertible(d[0])) {
@@ -890,7 +890,7 @@ public:
     /**
      * @brief Installs another design, in any scalar, with the estimate and its box kept.
      *
-     * It takes the bandwidth, the leak time and the deadband. On an observer that is not valid() it starts the
+     * It takes the bandwidth, the leak time, and the deadband. On an observer that is not valid() it starts the
      * observer, as the constructor does.
      *
      * @param result The design, at the same Ts.
@@ -950,7 +950,7 @@ private:
     /** @brief Keep an update's outcome for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    [[no_unique_address]] Store                                 k_{};                           ///< The gains, their per-sample rates, the design's period, the deadband and the box on d̂: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] Store                                 k_{};                           ///< The gains, their per-sample rates, the design's period, the deadband, and the box on d̂: members, or no storage on a `constexpr` design's Law<kRes, T>
     DOBState<T>                                                 state_{};                       ///< d̂ and the last innovation
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
     UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
@@ -1051,7 +1051,7 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /**
-     * @brief Changes the corner of the Q filter, with the nominal plant, the filters' states and the box on the
+     * @brief Changes the corner of the Q filter, with the nominal plant, the filters' states, and the box on the
      *        estimate kept.
      *
      * @param spec The new corner, a ClassicalDOBSpec.
@@ -1176,7 +1176,7 @@ public:
     /** @brief Returns whether the last step took its reading (`ok`) or refused it (`refused`). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Clears the filters, the estimate, the last input and the last status. */
+    /** @brief Clears the filters, the estimate, the last input, and the last status. */
     constexpr void reset() {
         inverse_.reset();
         q_ = damp::array<T, NQ>{};
@@ -1208,7 +1208,7 @@ private:
 
     static constexpr size_t NQ = NQd - 1; ///< Q's first-order sections
 
-    [[no_unique_address]] Store                                 k_{};                           ///< Pₙ⁻¹'s coefficients, Q's step and the box on d̂: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] Store                                 k_{};                           ///< Pₙ⁻¹'s coefficients, Q's step, and the box on d̂: members, or no storage on a `constexpr` design's Law<kRes, T>
     detail::IirDF2<NAn, NBn, T>                                 inverse_{};                     ///< Pₙ⁻¹'s delay states
     damp::array<T, NQ>                                          q_{};                           ///< Each of Q's sections' state, the last one d̂ before its clamp
     T                                                           d_hat_{T{0}};                   ///< d̂

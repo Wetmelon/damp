@@ -14,7 +14,7 @@
  * - a hybrid run's mode,
  * - the states, outputs and inputs,
  * - a two-rate run's held reference, and
- * - from a sampled simulation, what its ticks held at that sample: the readings, the commands and
+ * - from a sampled simulation, what its ticks held at that sample: the readings, the commands, and
  *   the signals recorded (Recorder).
  *
  * A tick's value is held from its tick to the next, as the input is: the sample at a tick's instant
@@ -116,7 +116,7 @@ template<typename Run>
     return out;
 }
 
-/** @brief A CSV field: quoted, its quotes doubled, when it holds a comma, a quote or a line break (RFC 4180). */
+/** @brief A CSV field: quoted, its quotes doubled, when it holds a comma, a quote, or a line break (RFC 4180). */
 [[nodiscard]] inline std::string csv_field(const std::string& text) {
     if (text.find_first_of(",\"\r\n") == std::string::npos) {
         return text;
@@ -141,8 +141,8 @@ template<typename Run>
  * @endcode
  *
  * @param path  Output path
- * @param run   A SimulationResult, a TwoRateSimulationResult or a HybridSimulationResult
- * @param names The states', outputs' and inputs' names (default x0, y0, u0, …)
+ * @param run   A SimulationResult, a TwoRateSimulationResult, or a HybridSimulationResult
+ * @param names The states', outputs', and inputs' names (default x0, y0, u0, …)
  * @return true when the file was written whole
  */
 template<typename Run>
@@ -174,7 +174,7 @@ template<typename Run>
  * @brief Writes a run as one (samples, signals) float64 array, its columns those of write_csv without their names
  *
  * @param path Output path
- * @param run  A SimulationResult, a TwoRateSimulationResult or a HybridSimulationResult
+ * @param run  A SimulationResult, a TwoRateSimulationResult, or a HybridSimulationResult
  * @return true when the file was written whole (write_npy_f64)
  */
 template<typename Run>

@@ -22,10 +22,10 @@ namespace design {
  *        y_ref covers.
  *
  * A law takes a `y_ref` when one of its options says which outputs it covers: this one, an
- * `IntegralAction` or a disturbance model. With none of them it is a regulator: it ticks with
+ * `IntegralAction`, or a disturbance model. With none of them it is a regulator: it ticks with
  * `step(x)` and has no `step(y_ref, x)`. The other two cover the outputs in their own `.outputs`,
  * or every output, so a design needs `TrackedOutputs` in two cases:
- * - To track in feedforward alone: an LQR, an LQG or an MPC with nothing to remove the offset.
+ * - To track in feedforward alone: an LQR, an LQG, or an MPC with nothing to remove the offset.
  * - To track more outputs than an `IntegralAction` or a disturbance model acts on.
  *
  * `TrackedOutputs{0}` and `TrackedOutputs{0, 2}` list plant outputs by zero-based index, and

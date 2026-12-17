@@ -137,7 +137,7 @@ namespace design {
  * - `QPStatus::Infeasible`: no command meets every inequality.
  * - `QPStatus::MaxIterations`: the budget ran out.
  * - `QPStatus::Degenerate`: the active constraints are too close to dependent for the scalar type.
- * - `QPStatus::NonFinite`: an entry of `u_des`, `A` or `b` is NaN or ±Inf.
+ * - `QPStatus::NonFinite`: an entry of `u_des`, `A`, or `b` is NaN or ±Inf.
  *
  * @par Algorithm
  * The active set of `design::solve_qp` with @f$ H = I @f$ and @f$ f = -u_{\mathrm{des}} @f$. The

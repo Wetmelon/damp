@@ -192,7 +192,7 @@ template<typename T, typename... Opts>
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: `disturbance_bound` is not finite and positive, `gain_margin` is below 1 or
- *   not finite, `lambda`, `k_lin` or `phi` is negative or not finite, or an `ActuatorLimits` or
+ *   not finite, `lambda`, `k_lin`, or `phi` is negative or not finite, or an `ActuatorLimits` or
  *   `ActuatorRateLimits` is not a box.
  *
  * @par Algorithm
@@ -296,7 +296,7 @@ template<typename T, typename... Opts>
  * | actuator_move() | the limits on one tick's move |
  * | integral_state() | the integral state v |
  * | last_command(), sample_time() | the last command; the sample period |
- * | valid(), reset() | whether the law runs; clears v, the last error and the last command |
+ * | valid(), reset() | whether the law runs; clears v, the last error, and the last command |
  *
  * @par Algorithm
  * @f[
@@ -338,9 +338,9 @@ public:
         : STSMCController(result.template as<T>()) {}
 
     /**
-     * @brief Runs a design of `design::stsmc`, with the gains, the limits and the sample period.
+     * @brief Runs a design of `design::stsmc`, with the gains, the limits, and the sample period.
      *
-     * A failed design, a gain out of its domain or a limit that is not a box does not compile when
+     * A failed design, a gain out of its domain, or a limit that is not a box does not compile when
      * it is constant-evaluated. At run time it leaves `valid()` false, and both ticks return 0.
      */
     constexpr STSMCController(const design::STSMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
@@ -493,7 +493,7 @@ public:
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Clears v, the last error and the last command, and keeps the gains and the limits. The next move is from 0. */
+    /** @brief Clears v, the last error, and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
         v_ = T{0};
         v_base_ = T{0};
@@ -518,7 +518,7 @@ public:
      * @brief Changes the gains, from the next tick on, and keeps v.
      *
      * Refused (false, nothing changed) for a `k1` or a `k2` that is not finite and positive, or a
-     * `lambda`, a `k_lin` or a `phi` that is below 0 or not finite. A `Law<kRes, T>::Tunable` also
+     * `lambda`, a `k_lin`, or a `phi` that is below 0 or not finite. A `Law<kRes, T>::Tunable` also
      * refuses a `k_lin` or a `phi` other than 0 where its design has 0, which `::Dense` takes. A
      * `Law<kRes, T>`, whose gains are constants of the type, has no `set_gains`.
      *
@@ -612,7 +612,7 @@ private:
         return -((k_->lambda * e) + de);
     }
 
-    [[no_unique_address]] Store                                   k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                                   k_{};          ///< The gains, T_s, and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), which the integral state holds against, the command the last tick returned or track recorded, and the next move's base
     T                                                             v_{T{0}};      ///< The integral state v
     T                                                             v_base_{T{0}}; ///< v before the last tick added to it: what a clamp holds it back toward (the step is v − base)

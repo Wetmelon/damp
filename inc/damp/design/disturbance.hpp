@@ -7,7 +7,7 @@
 
 /**
  * @file disturbance.hpp
- * @brief The disturbance a design models: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, and the channels they enter through; and a MeasuredDisturbance, one it is given
+ * @brief The disturbance a design models: InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance, and the channels they enter through; and a MeasuredDisturbance, one it is given
  *
  * A disturbance model is the disturbance option of design::observer (and design::kalman),
  * design::mhe, and design::state_feedback and design::mpc with a filter: ND
@@ -86,7 +86,7 @@ concept WalkLike = requires { walk_shape<W>::size; };
  * `d̂`, so a constant load leaves no steady-state offset at the held outputs.
  *
  * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
- * `ObserverPoles` or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
+ * `ObserverPoles`, or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
  *
  * Beside a `TrackedOutputs`, `outputs` lists which of its outputs `d̂` corrects: every one when it
  * is left out. Beside an `IntegralAction`, each option must list its own outputs, or the call does
@@ -106,7 +106,7 @@ concept WalkLike = requires { walk_shape<W>::size; };
  * (@f$\sqrt{q k}@f$ in @f$k@f$ steps on a discrete plant). Choose @f$q = \sigma^2 / \tau@f$ from
  * how far the disturbance may move in a given time: a larger `q` lets `d̂` follow it faster.
  *
- * A Kalman filter's design reads the walk (a `KalmanNoise` option, `design::kalman` or
+ * A Kalman filter's design reads the walk (a `KalmanNoise` option, `design::kalman`, or
  * `design::mhe`). There, a model without a walk does not compile, and a walk that is not positive
  * definite (a `d` that never moves, which no filter learns) is refused with
  * `DesignStatus::bad_weights`. A filter with placed poles or a given gain (`ObserverPoles`,
@@ -155,7 +155,7 @@ InputDisturbance(size_t (&&)[NZ], W) -> InputDisturbance<NZ, detail::walk_shape<
  *        y (B_d = 0, C_d = I).
  *
  * Adds one disturbance state per measured output. `design::state_feedback` and `design::mpc` take
- * this option beside a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`), which is what
+ * this option beside a filter (`KalmanNoise`, `ObserverPoles`, or `ObserverGain`), which is what
  * estimates `d`. Without one it does not compile.
  *
  * `outputs` works as in `InputDisturbance`, alone and beside a `TrackedOutputs` or an
@@ -219,7 +219,7 @@ OutputDisturbance(size_t (&&)[NZ], W) -> OutputDisturbance<NZ, detail::walk_shap
  * noise still enter through `G` and `H`.
  *
  * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
- * `ObserverPoles` or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
+ * `ObserverPoles`, or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
  * `outputs` and `walk` follow the rules of `InputDisturbance`.
  *
  * @tparam NZ  Number of outputs held offset-free in `outputs` (0 means all tracked outputs)
@@ -270,7 +270,7 @@ PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<
  * late reading holds the disturbance as it was when the reading was taken.
  *
  * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
- * `ObserverPoles` or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
+ * `ObserverPoles`, or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
  * `outputs` works as in `InputDisturbance`, alone and beside a `TrackedOutputs` or an
  * `IntegralAction`.
  *
@@ -322,8 +322,8 @@ struct CustomDisturbance<NX, NY, ND, 0, T, NDW> {
     Matrix<NDW, NDW, T>     walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
-// Sizes from the fields, in order: B_d, then C_d, the outputs and the walk, each or none. B_d gives
-// NX, ND and the scalar. A guide reads the fields in order, not by name, so a matrix right after B_d
+// Sizes from the fields, in order: B_d, then C_d, the outputs, and the walk, each or none. B_d gives
+// NX, ND, and the scalar. A guide reads the fields in order, not by name, so a matrix right after B_d
 // is the walk when it is ND × ND with ND ≥ 2 and C_d otherwise: a Kalman filter requires the walk, so
 // B_d and a walk is the form written; one disturbance's walk is a scalar, which leaves 1 × 1 to C_d
 // (a SISO plant's D); a square C_d of two or more rows alone (no filter reads a walk) names the type.
@@ -361,7 +361,7 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
 
 /**
  * @brief Feeds forward an input you measure but don't command, such as a load torque, a feed rate
- *        or the ambient temperature, read each tick.
+ *,        or the ambient temperature, read each tick.
  *
  * The law's target becomes the steady state under the measured disturbance `d` (`res.target`, whose
  * `target_d` maps `[d̂; d]`). An LQ law computes
@@ -369,14 +369,14 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
  * target and holds `d` constant over the horizon.
  *
  * The runtime takes `d` each tick, after the reference and its feedforward: `control(y_ref, d)`,
- * `control(y_ref, x_ref, u_ref, d)`, `step(y_ref, d, m)` or `step(y_ref, x_ref, u_ref, d, m)`. A
+ * `control(y_ref, x_ref, u_ref, d)`, `step(y_ref, d, m)`, or `step(y_ref, x_ref, u_ref, d, m)`. A
  * regulator takes no `y_ref`: `control(d)`, `step(d, m)`.
  *
  * A filter (`KalmanNoise`, `ObserverPoles`, `ObserverGain`, or the window of an MHE) takes `d` as a
  * known input after `u`, with input matrix `[B, B_d]` and its noise unchanged. Beside a disturbance
  * model, its `d̂` then estimates only the part of the load that is not measured.
  *
- * A regulator (no `TrackedOutputs`, `IntegralAction` or disturbance model) holds every output at 0
+ * A regulator (no `TrackedOutputs`, `IntegralAction`, or disturbance model) holds every output at 0
  * under `d`. With as many outputs as inputs and no unique steady state, it is refused with
  * `DesignStatus::singular`. With more outputs than inputs, no steady state holds them all (a motor
  * law that reads both speed and current under a load torque), and the design does not compile.
@@ -390,7 +390,7 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
  * was taken. Unlike a disturbance model, `d` is read and not estimated, and it does not reach the
  * readings directly.
  *
- * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take `NX`, `NM` and the scalar type
+ * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take `NX`, `NM`, and the scalar type
  * from the matrix. A scalar is one state's and one input's: `MeasuredDisturbance{.Bd = 0.5}`. `Bd`
  * has one row per plant state, in the plant's scalar type; another size or type does not compile.
  * An entry that is not finite is refused with `DesignStatus::bad_weights`.
@@ -543,7 +543,7 @@ template<size_t R, size_t CL, size_t CR, typename T>
 
 } // namespace detail
 
-/** @brief A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance (every one but Absent). */
+/** @brief A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance (every one but Absent). */
 template<typename S>
 concept DisturbanceModel = OptionOf<S, kind::Disturbance> && !damp::is_same_v<damp::remove_cvref_t<S>, detail::Absent>;
 
@@ -588,9 +588,9 @@ inline constexpr size_t outputs_listed = [] {
 }();
 
 /**
- * @brief The disturbance states of @p Spec on a plant with NU inputs, NY outputs and NW columns of
+ * @brief The disturbance states of @p Spec on a plant with NU inputs, NY outputs, and NW columns of
  *        G: one per input (InputDisturbance), per output (OutputDisturbance), per column of G
- *        (PlantDisturbance) or the model's own (CustomDisturbance); none for Absent and
+ *        (PlantDisturbance), or the model's own (CustomDisturbance); none for Absent and
  *        TrackedOutputs.
  */
 template<typename Spec, size_t NU, size_t NY, size_t NW>
@@ -860,7 +860,7 @@ struct AugmentedFilterModel {
     StateSpace<NXE, NU, NY, T, NW, NV>       plant{};                  ///< The model before d: the plant and its delay states (sampled_model)
     DisturbanceChannels<NX, NXE, NY, ND, T>  given{};                  ///< d's channels as the disturbance model gives them
     DisturbanceChannels<NX, NXE, NY, ND, T>  channels{};               ///< As they reach the readings, a late one's as d was when it was taken
-    DesignStatus                             status{DesignStatus::ok}; ///< ok, or why the plant, Ts, the delay or a channel was refused
+    DesignStatus                             status{DesignStatus::ok}; ///< ok, or why the plant, Ts, the delay, or a channel was refused
 };
 
 /**
@@ -880,7 +880,7 @@ struct AugmentedFilterModel {
  * already (disturbance_channels(spec, sys, model->law, Ts), as design::mpc has for its QP), else
  * null; they are read only once the model is sampled.
  *
- * @return The model and what it is built from; status sampled_model()'s refusal of the plant, Ts or
+ * @return The model and what it is built from; status sampled_model()'s refusal of the plant, Ts, or
  *         the delay, else bad_weights for a channel that is not finite (a CustomDisturbance's B_d
  *         or C_d), before anything reads it
  */

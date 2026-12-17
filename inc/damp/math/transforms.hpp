@@ -446,7 +446,7 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
  *
  * @f$ q @f$ has the complex-power sign @f$ \operatorname{Im}(V I^*) @f$, positive
  * for an inductive load. The 1984 paper defines @f$ q @f$ with the opposite sign;
- * the sign here is the one used by Akagi, Watanabe and Aredes (2007).
+ * the sign here is the one used by Akagi, Watanabe, and Aredes (2007).
  *
  * @see "Instantaneous Power Theory and Applications to Power Conditioning"
  *      (Akagi, Watanabe, Aredes, 2007)

@@ -172,7 +172,7 @@ PositiveSequence(T, bool) -> PositiveSequence<detail::literal_scalar_t<T>>;
  * @brief Design result for a phase-locked loop: its spec, its period, its frequency band, its loop
  *        filter's PI design, the input it locks to, and whether and why it failed.
  *
- * @tparam Input What it locks to: ThreePhase, SinglePhase or PositiveSequence. It selects the runtime
+ * @tparam Input What it locks to: ThreePhase, SinglePhase, or PositiveSequence. It selects the runtime
  *               that `Law<kRes, T>` and `PLL pll{res}` are.
  */
 template<typename T = double, template<typename> class Input = ThreePhase>
@@ -180,7 +180,7 @@ struct [[nodiscard]] PLLResult {
     PLLSpec<T>         gains{};                                 ///< Nominal frequency f, natural frequency ωn, and damping ζ
     T                  Ts{};                                    ///< Design sample period [s]
     FrequencyLimits<T> limits{};                                ///< Band the frequency is clamped into [Hz], as given
-    PIDResult<T>       loop_filter{};                           ///< PI loop filter: Kp, Kᵢ, its tracking time Kp/Kᵢ and its limits on Δf [Hz], the band less the nominal frequency
+    PIDResult<T>       loop_filter{};                           ///< PI loop filter: Kp, Kᵢ, its tracking time Kp/Kᵢ, and its limits on Δf [Hz], the band less the nominal frequency
     Input<T>           input{};                                 ///< What it locks to, with its front end's settings
     bool               success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
@@ -250,7 +250,7 @@ template<typename Input>
 }
 
 /**
- * @brief A PLL's spec, band and input, beside its loop filter's own gains: the members it holds, or
+ * @brief A PLL's spec, band, and input, beside its loop filter's own gains: the members it holds, or
  *        the constants of a `constexpr` design's Law<kRes, T>
  *
  * @tparam Washout Its quadrature generators hold a washout: false on the Law of a PositiveSequence without reject_dc
@@ -260,7 +260,7 @@ struct PLLGainSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
     static constexpr bool washout = Washout; ///< Its quadrature generators hold a washout
 
-    design::PLLSpec<T>         gains{};  ///< f, ω_n and ζ
+    design::PLLSpec<T>         gains{};  ///< f, ω_n, and ζ
     design::FrequencyLimits<T> limits{}; ///< The band as given [Hz]
 
     [[no_unique_address]] Input<T> input{}; ///< Its front end's settings: none on a three-phase input
@@ -274,7 +274,7 @@ struct PLLGainSet {
  *        in the band: @p limits (tracked_band) less f
  *
  * nullopt for what design::pll refuses as invalid_parameter, and for a @p Ts that is not finite and
- * positive: the one check of the design, the constructors, set_gains and set_limits.
+ * positive: the one check of the design, the constructors, set_gains, and set_limits.
  */
 template<typename T, template<typename> class Input>
 [[nodiscard]] constexpr damp::optional<Bounds<1, T>> pll_offset_box(const design::PLLSpec<T>& spec, const design::FrequencyLimits<T>& limits, const Input<T>& input, T Ts) {
@@ -322,7 +322,7 @@ struct pll_result<T, Input<U>> {
  * phase integrates `2π(f + Δf)`. The design computes that PI from the linearized phase loop's
  * natural frequency and damping ratio. Deploy the result as `Law<kRes, T>` or
  * `PLL pll{res.as<float>()}`. The input option selects the runtime: `ThreePhasePLL`,
- * `SinglePhasePLL` or `DSOGIPLL`. Call `step(…)` to tick at the design's `Ts`, on the loop filter's
+ * `SinglePhasePLL`, or `DSOGIPLL`. Call `step(…)` to tick at the design's `Ts`, on the loop filter's
  * fixed-rate coefficients, or `step(…, Ts)` to tick over a period you measure each time.
  *
  * @code
@@ -347,7 +347,7 @@ struct pll_result<T, Input<U>> {
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `frequency`, `bandwidth` or `damping` is not finite and positive;
+ * - `invalid_parameter`: `frequency`, `bandwidth`, or `damping` is not finite and positive;
  *   `FrequencyLimits` has an end that is not finite, a lower end that is not positive, or nothing
  *   between its ends; the nominal frequency is above the upper end, or above what the front end runs
  *   at; a `SinglePhase` has an `integrator_leak` outside [0, 1/Ts]; or a `sogi_gain` is not finite
@@ -420,16 +420,16 @@ template<typename T>
  *        estimates, and whether their design ran
  *
  * Built from design::pll's result for this input; gains() and set_gains() read and retune it in normal
- * units (PLLSpec), the loop filter taking Kp, Kᵢ and its tracking time with its integral kept, and
+ * units (PLLSpec), the loop filter taking Kp, Kᵢ, and its tracking time with its integral kept, and
  * set_gains(res) takes another design's whole. limits() and set_limits() are its band.
  *
- * @tparam Input What it locks to (design::ThreePhase, SinglePhase or PositiveSequence)
+ * @tparam Input What it locks to (design::ThreePhase, SinglePhase, or PositiveSequence)
  * @tparam Gains Where its gains live: void, the default, for members, or a `constexpr` design's Law's store
  */
 template<typename T, template<typename> class Input, typename Gains = void>
 class PLLLoop {
 protected:
-    using Store = gain_store_t<Gains, PLLGainSet<T, Input>>; ///< Where the spec, the band and the input's settings live: members, or a `constexpr` design's constants
+    using Store = gain_store_t<Gains, PLLGainSet<T, Input>>; ///< Where the spec, the band, and the input's settings live: members, or a `constexpr` design's constants
     static constexpr bool kHeld = !Store::constant;          ///< They are members: set_gains and set_limits change them
 
 public:
@@ -449,9 +449,9 @@ public:
     [[nodiscard]] constexpr design::PLLSpec<T> gains() const { return k_->gains; }
 
     /**
-     * @brief Retunes the PLL: the loop filter's Kp, Kᵢ and tracking time from @p spec
+     * @brief Retunes the PLL: the loop filter's Kp, Kᵢ, and tracking time from @p spec
      *
-     * The phase, the frequency it tracks and the band are kept. A new nominal frequency is the one the next
+     * The phase, the frequency it tracks, and the band are kept. A new nominal frequency is the one the next
      * reset() starts from and an integrator_leak bleeds toward.
      * @return false, nothing changed, on a PLL that is not valid() or for a spec design::pll would
      *         refuse in this band
@@ -466,7 +466,7 @@ public:
     /**
      * @brief Installs another design for this input, in any scalar: its spec and its input's settings
      *
-     * The phase, the frequency it tracks and the band are kept. A PLL that is not valid() starts on the
+     * The phase, the frequency it tracks, and the band are kept. A PLL that is not valid() starts on the
      * design instead, its band included, as one built from it.
      * @return false, nothing changed, for a failed design, one for another sample_time(), one whose
      *         spec does not fit the band in force, one this scalar cannot hold, or, on a `constexpr`
@@ -505,7 +505,7 @@ public:
     /** @brief What it locks to, with its front end's settings in force. */
     [[nodiscard]] constexpr Input<T> input() const { return k_->input; }
 
-    /** @brief The PI loop filter, to read: its gains, its integral and its limits on the frequency offset [Hz] about nominal. */
+    /** @brief The PI loop filter, to read: its gains, its integral, and its limits on the frequency offset [Hz] about nominal. */
     [[nodiscard]] constexpr const auto& loop_filter() const { return loop_; }
 
     /** @brief [s] The period the design was made for, which step(…) without a Ts ticks at. */
@@ -576,7 +576,7 @@ protected:
         advance_phase(theta, Ts);
     }
 
-    [[no_unique_address]] Store k_{};         ///< f, ω_n, ζ, the band and the input's settings: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] Store k_{};         ///< f, ω_n, ζ, the band, and the input's settings: members, or no storage on a `constexpr` design's Law<kRes, T>
     T                           phase_{};     ///< [rad] θ̂
     T                           frequency_{}; ///< [Hz] f̂
 
@@ -594,7 +594,7 @@ private:
         theta = wrap_once(theta + (T{2} * damp::numbers::pi_v<T> * frequency_ * Ts), T{0}, T{2} * damp::numbers::pi_v<T>);
     }
 
-    /** @brief Install @p spec, @p lim and @p input, the tracked frequency kept but for the band's clamp: false, nothing changed, where the design would refuse them. */
+    /** @brief Install @p spec, @p lim, and @p input, the tracked frequency kept but for the band's clamp: false, nothing changed, where the design would refuse them. */
     [[nodiscard]] constexpr bool take(const design::PLLSpec<T>& spec, const design::FrequencyLimits<T>& lim, const Input<T>& input) {
         const auto box = pll_offset_box(spec, lim, input, sample_time());
         if (!valid() || !box || !Store::Set::admits(input)) {
@@ -699,7 +699,7 @@ public:
         return this->phase_;
     }
 
-    /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0 and the front end, the loop filter and the last status cleared. */
+    /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0 and the front end, the loop filter, and the last status cleared. */
     constexpr void reset() {
         generator_ = {};
         this->restart();
@@ -975,7 +975,7 @@ public:
     /** @brief The positive sequence in the frame of θ̂: at lock q is 0 and d is the sequence's magnitude. */
     [[nodiscard]] constexpr DirectQuadrature<T> positive_dq() const { return positive_dq_; }
 
-    /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0 and the front ends, the loop filter and the last status cleared. */
+    /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0 and the front ends, the loop filter, and the last status cleared. */
     constexpr void reset() {
         alpha_ = {};
         beta_ = {};
@@ -1064,7 +1064,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
 /**
  * @brief Runs the phase-locked loop of a `design::pll`, its type deduced from the input the design locks to.
  *
- * `PLL pll{res.as<float>()}` is a `ThreePhasePLL`, a `SinglePhasePLL` or a `DSOGIPLL`, as the design has
+ * `PLL pll{res.as<float>()}` is a `ThreePhasePLL`, a `SinglePhasePLL`, or a `DSOGIPLL`, as the design has
  * no input option, a `design::SinglePhase` or a `design::PositiveSequence`. Its gains are members, which
  * `set_gains()` changes at run time. `Law<kRes, float>` names the same three on a `constexpr` design's
  * constants. The page of each one says how to run it.
@@ -1080,7 +1080,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
  * | --- | --- |
  * | step(x), step(x, Ts) | one tick on the sample x, at the design's Ts or over a measured period; returns θ̂ [rad]. x is the phases [a, b, c], the single-phase sample, or the vector αβ, as the PLL takes |
  * | phase(), frequency() | the phase estimate θ̂ [rad], from 0 up to 2π, and the frequency estimate f̂ [Hz] |
- * | gains(), set_gains(spec), set_gains(res) | the nominal frequency, ωn and ζ of the phase loop (design::PLLSpec); change them, or install another design, with the tracked frequency kept |
+ * | gains(), set_gains(spec), set_gains(res) | the nominal frequency, ωn, and ζ of the phase loop (design::PLLSpec); change them, or install another design, with the tracked frequency kept |
  * | limits(), set_limits(lim) | the band f̂ is clamped into (design::FrequencyLimits); move it |
  * | input(), loop_filter() | the input option with its settings; the PI loop filter, to read |
  * | sample_time(), valid(), last_status() | the design's Ts [s]; whether the design runs; whether the last sample was taken or refused |

@@ -746,7 +746,7 @@ template<size_t K, size_t L, typename T>
 /**
  * @brief Swap the adjacent diagonal blocks of sizes K and L at j of a generalized real Schur form
  *
- * With the blocks (A₁₁, B₁₁), (A₂₂, B₂₂) and their coupling (A₁₂, B₁₂), the second block's right
+ * With the blocks (A₁₁, B₁₁), (A₂₂, B₂₂), and their coupling (A₁₂, B₁₂), the second block's right
  * deflating subspace in the window is spanned by [R; I] and its left one by [X; I], where
  * @f[ A_{11} R - X A_{22} = -A_{12},\quad B_{11} R - X B_{22} = -B_{12} @f]
  * (a linear system of at most eight unknowns). Orthonormal bases that start with the two subspaces

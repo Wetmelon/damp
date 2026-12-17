@@ -39,13 +39,13 @@ enum class PIDMode : uint8_t {
     P,   ///< Proportional
     PI,  ///< Proportional and integral
     PD,  ///< Proportional and filtered derivative
-    PID, ///< Proportional, integral and filtered derivative
+    PID, ///< Proportional, integral, and filtered derivative
 };
 
 namespace detail {
 
 /**
- * @brief True when a PID gain set has no non-finite entry, a non-negative derivative filter and a
+ * @brief True when a PID gain set has no non-finite entry, a non-negative derivative filter, and a
  *        non-negative tracking time
  *
  * A Tf < 0 puts the filtered-derivative pole Tf/(Ts + Tf) outside the unit circle for
@@ -171,12 +171,12 @@ enum class PIDWeight : uint8_t {
  *        set_gains sets, or left out at the value its design gave it
  *
  * The runtime holds every term, the default. A `constexpr` design's Law<kRes, T> and its ::Tunable
- * take theirs from the design (pid_structure): a term the design leaves out, an exact 0 or a
+ * take theirs from the design (pid_structure): a term the design leaves out, an exact 0, or a
  * setpoint weight at an exact 1 or 0, costs no code and no RAM, under any floating-point flags, and
  * set_gains refuses a gain that would need it (false, nothing changed), as a matrix family's Law
  * refuses a nonzero where its design has an exact 0. The integral and the derivative themselves
  * are the mode's (PIDMode). Each flag is one term's or one limit's, read from the design result:
- * a limit the design leaves out (an ActuatorLimits, ActuatorRateLimits or AntiWindup::limits that bounds
+ * a limit the design leaves out (an ActuatorLimits, ActuatorRateLimits, or AntiWindup::limits that bounds
  * nothing, or none) is no code and no RAM too, and set_limits refuses to add it.
  */
 struct PIDStructure {
@@ -231,7 +231,7 @@ template<PIDWeight W, typename T, typename Held>
 }
 
 /**
- * @brief A PIDController's gains, its fixed sample period and the coefficients at it: the members
+ * @brief A PIDController's gains, its fixed sample period, and the coefficients at it: the members
  *        a PIDController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *
  * Only the terms @p Mode computes and the structure @p S holds have storage: every term on the
@@ -247,7 +247,7 @@ struct PIDGainSet {
         T inv_tt{T{0}}; ///< 1/T_t, 0 for T_t = 0
     };
 
-    /** @brief The integral term's gain, tracking time and their coefficients. */
+    /** @brief The integral term's gain, tracking time, and their coefficients. */
     struct Integral {
         T                                                                        Ki{T{0}};    ///< Continuous integral gain
         T                                                                        ki_ts{T{0}}; ///< Kᵢ·T_s: the increment per unit error at the fixed rate
@@ -262,7 +262,7 @@ struct PIDGainSet {
 
     using DerivativeWeight = maybe<S.c == PIDWeight::held, T, OffSlot::pid_derivative_weight>; ///< c, where held
 
-    /** @brief The derivative term's gain, filter, setpoint weight and coefficients. */
+    /** @brief The derivative term's gain, filter, setpoint weight, and coefficients. */
     struct Derivative {
         T                                                                  Kd{T{0}};                               ///< Derivative gain
         T                                                                  b{T{0}};                                ///< K_d/(T_s + T_f): its gain on Δ(c·r − y) at the fixed rate
@@ -289,7 +289,7 @@ namespace design {
 
 /**
  * @struct PIDLimits
- * @brief Holds the limits of a PID law: on its command, on the command's move and on its integral
+ * @brief Holds the limits of a PID law: on its command, on the command's move, and on its integral
  *        term.
  *
  * Unbounded by default. design::pid sets the ones a law starts with from its options (ActuatorLimits,
@@ -320,13 +320,13 @@ struct PIDLimits {
 
 /**
  * @struct PIDGains
- * @brief Holds a PID's continuous-time gains, its setpoint weights, its derivative filter and its
+ * @brief Holds a PID's continuous-time gains, its setpoint weights, its derivative filter, and its
  *        tracking time.
  *
  * The gains a design hands its runtime (PIDResult::gains), and the ones the runtime takes at run
  * time (PIDController::gains, set_gains), with the analysis maps of the continuous law:
  * to_continuous_transfer_function, to_continuous_transfer_function_ff, eval_fb, eval_ff,
- * to_continuous_state_space and to_continuous_state_space_2dof. An aggregate: every field has a safe default
+ * to_continuous_state_space, and to_continuous_state_space_2dof. An aggregate: every field has a safe default
  * (no back-calculation, b = c = 1, unfiltered derivative), so name only the knobs you set —
  * `design::PIDGains{.Kp = 4.0, .Ki = 8.0}`. A design is design::pid's: a rule on a model, or the
  * gains you have, `design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`, whose
@@ -494,7 +494,7 @@ private:
 template<typename T = double>
 struct [[nodiscard]] PIDResult {
     PIDGains<T>  gains{};                             ///< The continuous gains: Kp, Kᵢ, K_d, the filter's T_f, the setpoint weights b and c, and the tracking time T_t
-    PIDLimits<T> limits{};                            ///< The limits the law starts with: on the command, on its move and on the integral term
+    PIDLimits<T> limits{};                            ///< The limits the law starts with: on the command, on its move, and on the integral term
     T            Ts{T{0}};                            ///< The sample period of the fixed-rate tick [s]
     bool         success{false};                      ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
@@ -645,11 +645,11 @@ using ::damp::detail::pid_gain_set;
 
 /**
  * @ingroup discrete_controllers
- * @brief Runs a PID controller with two degrees of freedom, or the P, the PI or the PD within it.
+ * @brief Runs a PID controller with two degrees of freedom, or the P, the PI, or the PD within it.
  *
  * One type runs the four laws. `Mode` picks the terms the tick computes, and the aliases
- * `PController`, `PIController` and `PDController` name the narrower ones. A law built from a
- * design runs on its gains, its limits and its sample period.
+ * `PController`, `PIController`, and `PDController` name the narrower ones. A law built from a
+ * design runs on its gains, its limits, and its sample period.
  *
  * @code
  * constexpr double kTs = 0.01;
@@ -717,11 +717,11 @@ using ::damp::detail::pid_gain_set;
  * | track(u, r, y), track(u, r, y, dt) | in place of each `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | the gains in force (`design::PIDGains`); changes them at run time |
- * | limits(), set_limits(lim) | the limits on the command, its move and the integral (`design::PIDLimits`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the command, its move, and the integral (`design::PIDLimits`); changes them at run time |
  * | actuator_move() | the limits on one tick's move |
  * | i_term(), d_term(), set_i_term(value) | the integral and the derivative terms, in u's units; sets the integral term |
  * | last_command(), sample_time() | the last command; the sample period |
- * | valid(), reset() | whether the law runs; clears the integral, the derivative and the last command |
+ * | valid(), reset() | whether the law runs; clears the integral, the derivative, and the last command |
  *
  * @par Algorithm
  * At the sample period @f$T_s@f$, or at `dt` in its place,
@@ -778,7 +778,7 @@ public:
         : PIDController(r.template as<T>()) {}
 
     /**
-     * @brief Runs a design of `design::pid`, with its gains, its limits and its sample period.
+     * @brief Runs a design of `design::pid`, with its gains, its limits, and its sample period.
      *
      * A design can be assigned too: `PIController c = design::pid(model, kTs, rule).as<float>();`.
      * One the law refuses does not compile when it is constant-evaluated, and at run time leaves
@@ -790,7 +790,7 @@ public:
             detail::refuse_failed_design(r.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!detail::pid_mode_realizes<Mode>(r.gains.Ki, r.gains.Kd) && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // the mode cannot realize a gain: a PI's D term, a P's or a PD's I term
+            detail::refuse_failed_design(); // the mode cannot realize a gain: a PI's D term, a P's, or a PD's I term
         }
         if (!damp::finite_positive(r.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
@@ -943,7 +943,7 @@ public:
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clears the integral, the derivative and the last command, and keeps the gains and the limits. The next move is from 0. */
+    /** @brief Clears the integral, the derivative, and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
         if constexpr (kI) {
             i_.value = T{0};
@@ -962,7 +962,7 @@ public:
      * @brief Returns the gains in force: the design's, or the last ones `set_gains` took.
      *
      * A term the mode does not compute reads at its default: `Ki = 0` and `tracking_time = 0` on a
-     * P or a PD, and `Kd = 0`, `Tf = 0` and `c = 1` on a P or a PI. A term a `Law<kRes, T>` leaves
+     * P or a PD, and `Kd = 0`, `Tf = 0`, and `c = 1` on a P or a PI. A term a `Law<kRes, T>` leaves
      * out reads at the value its design gave it.
      */
     [[nodiscard]] constexpr design::PIDGains<T> gains() const {
@@ -1012,7 +1012,7 @@ public:
         if (!take(g, k_->Ts)) {
             return false;
         }
-        valid_ = valid_ || (damp::finite_non_negative(k_->Ts) && admits(limits())); // gains, a period and limits: the whole law
+        valid_ = valid_ || (damp::finite_non_negative(k_->Ts) && admits(limits())); // gains, a period, and limits: the whole law
         return true;
     }
 
@@ -1101,7 +1101,7 @@ public:
 private:
     /**
      * @brief Store @p g at the period @p Ts when it is in the domain, the mode computes it, the
-     *        structure holds it and no coefficient overflows; on a constexpr design's
+     *        structure holds it, and no coefficient overflows; on a constexpr design's
      *        Law<kRes, T>, whose gains are the type's, only check it
      */
     [[nodiscard]] constexpr bool take(const design::PIDGains<T>& g, T Ts) {
@@ -1314,7 +1314,7 @@ private:
     }
 
 
-    [[no_unique_address]] Store                             k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                             k_{};          ///< The gains, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                 cmd_{};        ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, and the next move's base
     [[no_unique_address]] Period                            h_{};          ///< [s] The last tick's period, which back_calculate's unwind charges (0: none): none without a tracking time
     [[no_unique_address]] Integral                          i_{};          ///< The integral term: no storage on a P or a PD

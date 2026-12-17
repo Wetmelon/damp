@@ -88,7 +88,7 @@ namespace design {
 
 /**
  * @struct AttitudeNoise
- * @brief Gives an attitude filter the noise of its gyroscope, accelerometer and magnetometer, and its
+ * @brief Gives an attitude filter the noise of its gyroscope, accelerometer, and magnetometer, and its
  *        initial uncertainty.
  *
  * - `gyro_density` and `gyro_bias_walk` are densities, since the gyroscope's noise drives the estimate
@@ -130,7 +130,7 @@ struct AttitudeNoise {
  * @brief Error-state Kalman filter design: the process-noise density, the readings' covariance, the
  *        initial covariance, and whether and why it failed.
  *
- * It runs on @ref ESKFOrientationFilter, @ref InsNavigator or @ref ErrorStateKalmanFilter. Qc is a density
+ * It runs on @ref ESKFOrientationFilter, @ref InsNavigator, or @ref ErrorStateKalmanFilter. Qc is a density
  * on the rate of the error state, not a covariance per step: each predict integrates it over its own dt,
  * so the result holds no sample time. Use `.as<float>()` for embedded deployment. A runtime built from a
  * failed design does not compile when constant-evaluated, and the error names `status`. At run time it is
@@ -190,7 +190,7 @@ template<typename T>
  * @brief The attitude ESKF's design: the density Q_c from the gyro's densities, R from the
  *        readings' standard deviations, P₀ from the prior's, and why it failed
  *
- * Refused with bad_weights for a density, a standard deviation or a prior that is negative or not
+ * Refused with bad_weights for a density, a standard deviation, or a prior that is negative or not
  * finite, or a reading with no noise (accel_std, or mag_std with a magnetometer, not above 0: the
  * attitude Jacobians [a]× and [m]× have rank 2, so S = H P Hᵀ + R would be singular and every
  * update refused).
@@ -257,7 +257,7 @@ template<size_t NY, typename T>
  * @par Algorithm
  * The error state is @f$\delta x = [\delta\theta;\ \delta b_g]@f$, the rotation error in the body frame and
  * the error of the bias. The design forms, with @f$\sigma_g@f$ the field `gyro_density`, @f$\sigma_{bg}@f$ the
- * field `gyro_bias_walk` and @f$\sigma_a@f$ the field `accel_std`,
+ * field `gyro_bias_walk`, and @f$\sigma_a@f$ the field `accel_std`,
  * @f[
  *   Q_c = \begin{bmatrix} \tfrac12 \sigma_g^2 I_3 & 0 \\ 0 & \sigma_{bg}^2 I_3 \end{bmatrix}, \qquad
  *   R = \sigma_a^2 I_3 ,
@@ -274,7 +274,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Designs an attitude filter for a gyroscope, an accelerometer and a magnetometer, from their noise.
+ * @brief Designs an attitude filter for a gyroscope, an accelerometer, and a magnetometer, from their noise.
  *
  * Designs an attitude filter for an IMU with a magnetometer, which estimates an orientation and the
  * gyroscope's bias with their covariance. It is an error-state Kalman filter. The gyroscope's rates carry
@@ -449,7 +449,7 @@ struct ErrorStateKalmanFilter {
           noise_valid_(detail::runnable_covariance(Qc)),
           covariance_valid_(detail::runnable_covariance(config.P0)) {}
 
-    /** @brief Constructs the same filter in another scalar, with its state, validity and last status. */
+    /** @brief Constructs the same filter in another scalar, with its state, validity, and last status. */
     template<typename U>
     constexpr ErrorStateKalmanFilter(const ErrorStateKalmanFilter<NDX, U>& other) // NOLINT(google-explicit-constructor): a scalar conversion
         : P(other.covariance().template as<T>()),

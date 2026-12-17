@@ -9,8 +9,8 @@
  * @file linalg.hpp
  * @brief The matrix type and all of its linear algebra: matrix.hpp and the six modules,
  *        decomposition.hpp (Cholesky, LDLᵀ, LU, QR), solve.hpp (the solves and mat::inverse),
- *        eigen.hpp (eigenvalues and the real Schur form), svd.hpp (the SVD, pseudoinverse and
- *        null space), functions.hpp (norms, determinant, rank, expm and the other matrix
+ *        eigen.hpp (eigenvalues and the real Schur form), svd.hpp (the SVD, pseudoinverse, and
+ *        null space), functions.hpp (norms, determinant, rank, expm, and the other matrix
  *        functions) and generalized_eigen.hpp (the QZ algorithm).
  *
  * A header or a firmware file that calls one module includes that module with matrix.hpp, and

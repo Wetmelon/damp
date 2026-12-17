@@ -7,7 +7,7 @@
 
 /**
  * @file damp/estimation/ins_mechanization.hpp
- * @brief Integrates IMU samples into an attitude, a velocity and a position (strapdown mechanization), in NED or ENU
+ * @brief Integrates IMU samples into an attitude, a velocity, and a position (strapdown mechanization), in NED or ENU
  *
  * ## What “mechanization” means
  *
@@ -128,7 +128,7 @@ struct ImuSample {
 };
 
 /**
- * @brief Holds a strapdown navigation state: orientation, velocity, position and the IMU's biases
+ * @brief Holds a strapdown navigation state: orientation, velocity, position, and the IMU's biases
  *
  * @tparam T Scalar type
  *
@@ -166,7 +166,7 @@ struct InsState {
  * @param x     state at the start of the interval
  * @param omega body-frame angular rate [rad/s] (bias-corrected)
  * @param a_b   body-frame specific force [m/s²] (bias-corrected)
- * @param dt    [s] step (a negative dt, or an @p omega, @p a_b or dt that is not finite, returns @p x)
+ * @param dt    [s] step (a negative dt, or an @p omega, @p a_b, or dt that is not finite, returns @p x)
  * @param frame local-level frame for g_n and for interpreting @c v, @c p
  * @param g     gravity magnitude [m/s²]
  * @return state at the end of the interval

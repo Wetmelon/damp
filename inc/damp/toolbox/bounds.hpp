@@ -7,7 +7,7 @@
 
 /**
  * @file bounds.hpp
- * @brief Holds the closed-interval limits of a state, output or input vector, one interval per channel.
+ * @brief Holds the closed-interval limits of a state, output, or input vector, one interval per channel.
  *
  * Every limit in the library has the same shape: a closed interval
  * @f$[\,\text{lower}_i,\ \text{upper}_i\,]@f$ per channel. A set of state limits is a
@@ -15,7 +15,7 @@
  * on a different vector. The ends are column vectors, so they enter matrix expressions
  * directly. A scalar saturation pair is a `Bounds<1>`, written `{lo, hi}`: the PID
  * output and integrator limits, the ESC and relay-autotune clamps and the SOGI-FLL
- * frequency range. The vector form carries the MPC input, move and output limits and
+ * frequency range. The vector form carries the MPC input, move, and output limits and
  * the MHE state limits. Bounds::symmetric builds the symmetric box
  * @f$|x_i|\le \text{max}_i@f$.
  *
@@ -50,7 +50,7 @@ namespace detail {
  *
  * The one conversion of a bound to another scalar: Bounds::as end by end, and
  * convert_bounds on the bounds of a QP's rows (ActionGovernor::as, and as<U>() of
- * the MPC, MHE and invariant-set results).
+ * the MPC, MHE, and invariant-set results).
  */
 template<typename U, typename T>
 [[nodiscard]] constexpr U bound_as(T v) {
@@ -200,7 +200,7 @@ namespace design {
  * states and integrators listed in `outer`. They ask for the setpoint
  * @f$z_c = -(\sum_{j \in \text{outer}} K_j z_j) / K_s@f$, and the law clamps @f$z_c@f$ into
  * `[lower, upper]` for each input that acts on @f$s@f$ (@f$K_s \ne 0@f$). For example, the
- * position, speed and integral terms of a balancing robot ask for a lean angle. This option bounds
+ * position, speed, and integral terms of a balancing robot ask for a lean angle. This option bounds
  * the lean they may ask for. It does not bound the lean itself, which no law without a prediction
  * can do.
  *
@@ -245,12 +245,12 @@ namespace design {
  * plant states `0 ... NX - 1`, then the integrators `NX ... NX + NI - 1`. The delay states of an
  * `InputDelay` are never outer terms. For example,
  * `DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}` lets the position,
- * the speed and the integrator (index 4) ask for a lean, state 2, of at most 0.26 either way. The
+ * the speed, and the integrator (index 4) ask for a lean, state 2, of at most 0.26 either way. The
  * count `M` comes from `outer`.
  * The ends are scalars, and one left out is unbounded. The design refuses, with
  * `DesignStatus::invalid_parameter`, a `state` that is not a plant state, an `outer` index that is
  * out of range or listed twice, the state among its own outer terms, an end that is NaN or ±Inf,
- * and a lower end above the upper one.
+ *, and a lower end above the upper one.
  *
  * The ends are values of @f$x_s@f$, in the units the law reads `x` in. About an operating point
  * they are absolute, as the law's other limits are: for a speed whose point is 0.3,
@@ -298,7 +298,7 @@ namespace detail {
  * @brief The move a rate allows over @p h seconds, @p rate·h: an end of an ActuatorRateLimits, in u's
  *        units per second, as the bound on one tick's move
  *
- * The one conversion of a rate into a move: the LQ laws, the SISO laws and the MPC take it at their
+ * The one conversion of a rate into a move: the LQ laws, the SISO laws, and the MPC take it at their
  * T_s once, where the limit or the period is set (MoveLimit; an MPC's Δu rows and its clamp), and a
  * tick over a measured period at its dt: PIDController::step(r, y, dt) (detail::SisoCommand) and a
  * SlewLimiter.
@@ -388,7 +388,7 @@ struct MoveLimit {
  * Made from a DemandLimit, whose list it reads; default-constructed it is off. Its box is the
  * limit's as given, absolute about an operating point: what limits() reports and set_limits()
  * takes. The tick clamps into that box less the point (demand_box_about). An index past the N
- * terms, one listed twice, a state that is none of them or a box that is not one (an end NaN or
+ * terms, one listed twice, a state that is none of them, or a box that is not one (an end NaN or
  * ±Inf, or the lower above the upper) leaves it unusable: valid() refuses it at design and in
  * set_limits, and the law reads it as off.
  */
@@ -443,7 +443,7 @@ public:
         return usable_ && ((state == none) || (state < NX && !outer_[state] && lim.valid()));
     }
 
-    /** @brief Whether @p o is the same limit: both off, or the same state, outer terms and box (both valid, so their ends are numbers). */
+    /** @brief Whether @p o is the same limit: both off, or the same state, outer terms, and box (both valid, so their ends are numbers). */
     [[nodiscard]] constexpr bool same(const DemandTerms& o) const {
         if (state == none || o.state == none) {
             return state == o.state;
@@ -479,7 +479,7 @@ private:
  *        tick clamps the outer terms' demand into; the box as it is for a limit that is off
  *
  * Formed where the limit or the point is set (a `constexpr` design's constants, the runtime's
- * constructor, set_limits, set_operating_point and set_gains(res)), never on the tick, as an
+ * constructor, set_limits, set_operating_point, and set_gains(res)), never on the tick, as an
  * MPC's StateLimits come to its QP less the point.
  */
 template<size_t N, typename T, size_t NX>

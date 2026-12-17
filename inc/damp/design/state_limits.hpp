@@ -31,7 +31,7 @@ namespace damp::design {
  * @f$ \rho_\varepsilon \varepsilon^2 @f$. A violation @f$ v @f$ then costs
  * @f$ \rho_\varepsilon (v / V)^2 @f$: twice the softness is a quarter of the cost.
  *
- * Every finite value from 0 up is valid. A negative one, ±Inf or NaN is refused with
+ * Every finite value from 0 up is valid. A negative one, ±Inf, or NaN is refused with
  * `DesignStatus::bad_weights`.
  *
  * At the default slack weight of 10⁵, the useful range is 0.001 to 10 times the signal's own range,

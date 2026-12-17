@@ -582,7 +582,7 @@ struct LDLTWork {
  *
  * Factors any symmetric (Hermitian) matrix that is nonsingular to working precision, definite
  * or not, without square roots. Each step takes a 1×1 or a 2×2 pivot by the rook search of
- * Ashcraft, Grimes and Lewis (their bounded Bunch–Kaufman) with Bunch and Kaufman's
+ * Ashcraft, Grimes, and Lewis (their bounded Bunch–Kaufman) with Bunch and Kaufman's
  * @f$ \alpha = (1 + \sqrt{17})/8 \approx 0.64 @f$. With @f$ \omega_i @f$ the largest
  * off-diagonal magnitude in column i of the active matrix, the search starts at the next
  * column i. If @f$ |a_{ii}| \ge \alpha\,\omega_i @f$, i is a 1×1 pivot; otherwise the search
@@ -637,7 +637,7 @@ struct LDLTWork {
  * @see ldlt_solve(), cholesky()
  *
  * @param A Symmetric (real) or Hermitian (complex) matrix
- * @return L, D (d, e) and P (perm), or damp::nullopt for a singular or non-finite A
+ * @return L, D (d, e), and P (perm), or damp::nullopt for a singular or non-finite A
  */
 template<size_t N, typename T>
 constexpr damp::optional<LDLT<N, T>> ldlt(const Matrix<N, N, T>& A) {

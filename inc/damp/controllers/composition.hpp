@@ -279,7 +279,7 @@ struct SwitchedLimits {
 };
 
 /**
- * @brief Switches one command between three SISO controllers, a normal one, an experiment and a
+ * @brief Switches one command between three SISO controllers, a normal one, an experiment, and a
  *        backup, without a bump.
  *
  * One of the three is active and drives the plant. It is itself a SISO controller, so it nests in a
@@ -337,7 +337,7 @@ public:
     /** @brief Constructs a switch of three default-constructed laws, the normal one active. */
     constexpr SwitchedController() = default;
 
-    /** @brief Switches between the laws @p n, @p e and @p b, with the normal one active. */
+    /** @brief Switches between the laws @p n, @p e, and @p b, with the normal one active. */
     constexpr SwitchedController(const Normal& n, const Experiment& e, const Backup& b)
         : normal_(n), experiment_(e), backup_(b) {}
 

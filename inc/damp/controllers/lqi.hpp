@@ -44,7 +44,7 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, NI, NID>;
  *        estimator.
  *
  * `LQI law{res.as<float>()}` refuses a design without an `IntegralAction` or with an estimator,
- * with a message. `StateFeedback` lists the members, the order of the tick and the limits.
+ * with a message. `StateFeedback` lists the members, the order of the tick, and the limits.
  *
  * @code
  * static constinit LQI law{kRes.as<float>()};

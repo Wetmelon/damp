@@ -209,7 +209,7 @@ struct PlantEstimatorGainSet {
 /**
  * @brief Estimates a first-order plant's gain K and time constant τ online, from its output and input samples.
  *
- * The plant is @f$\tau \dot y + y = K u@f$: a speed loop, a thermal path, a hydraulic flow or an RC
+ * The plant is @f$\tau \dot y + y = K u@f$: a speed loop, a thermal path, a hydraulic flow, or an RC
  * stage. Call `update(y, u)` every tick with the output measured and the input applied. Read
  * `steady_state_gain()` and `time_constant()` once `valid()` is true and `confidence()` is above your
  * threshold.
@@ -227,7 +227,7 @@ struct PlantEstimatorGainSet {
  * while you commission it.
  *
  * A failed design does not compile when constant-evaluated. At run time `valid()` is false and every
- * update is refused. `gains()`, `set_gains()`, `limits()` and `set_limits()` are those of its recursive
+ * update is refused. `gains()`, `set_gains()`, `limits()`, and `set_limits()` are those of its recursive
  * least squares, on θ = (a, b).
  *
  * @tparam T     Scalar type (float for embedded deployment)
@@ -371,7 +371,7 @@ public:
     /**
      * @brief Installs another design, in any scalar: its RLS's, as `RLS::set_gains(res)`, and its confidence scale
      *
-     * The estimate, its covariance, the box and the sample stored stay. It starts an estimator that has
+     * The estimate, its covariance, the box, and the sample stored stay. It starts an estimator that has
      * no design, as one built from it.
      * @return false, nothing changed, for a failed design, one for another sample time, or one this
      *         scalar cannot hold
@@ -742,7 +742,7 @@ public:
     /** @brief What the last update did with its residual: taken, or refused. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Clears both averages, the warm-up and the last status. */
+    /** @brief Clears both averages, the warm-up, and the last status. */
     constexpr void reset() {
         fast_ = T{0};
         slow_ = T{0};
@@ -751,7 +751,7 @@ public:
     }
 
 private:
-    [[no_unique_address]] Store                                 k_{};                           ///< The gains, their weights and the design's period: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] Store                                 k_{};                           ///< The gains, their weights, and the design's period: members, or no storage on a `constexpr` design's Law<kRes, T>
     T                                                           fast_{};                        ///< The recent average of |r|
     T                                                           slow_{};                        ///< The baseline average of |r|
     size_t                                                      samples_{0};                    ///< Samples taken, up to the warm-up

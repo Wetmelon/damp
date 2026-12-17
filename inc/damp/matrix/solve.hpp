@@ -111,7 +111,7 @@ template<size_t N, typename Tri>
 /**
  * @brief X with L X = B by forward substitution, built in its optional: one variable and one return, for pivots already accepted.
  *
- * L, B and X are read through their storage, not their operator(): g++'s constant evaluator
+ * L, B, and X are read through their storage, not their operator(): g++'s constant evaluator
  * inlines nothing and counts every call, and the calls cost a design's LU solves more than the
  * arithmetic. At run time both are the same loads.
  */
@@ -156,7 +156,7 @@ template<size_t N, size_t M, typename T, typename VT = damp::remove_const_t<T>>
 
 /**
  * @brief cholesky_swept() under constant evaluation: the same sweeps, the same arithmetic in the same
- *        order, into @p X through the storage of @p L, @p B and @p X
+ *        order, into @p X through the storage of @p L, @p B, and @p X
  *
  * g++'s constant evaluator inlines nothing and counts every call, as in forward_solved(). At run
  * time GCC makes better code of the operator() form (on storage the codegen budget's ESKF update

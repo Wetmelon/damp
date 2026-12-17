@@ -11,7 +11,7 @@
  *
  * The model is the continuous Dynamics ẋ = f(x, u) of concepts.hpp, a struct or a captureless
  * lambda: the same object design::linearize and the sim::simulate* plants take. The filter is
- * built from it, its sample time and its process noise, a design::KalmanNoise whose density the
+ * built from it, its sample time, and its process noise, a design::KalmanNoise whose density the
  * filter integrates over each step: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}}`. Each
  * reading comes with its Measurement y = h(x, u) and its R. The filter integrates f over its
  * sample time with one RK4 step and linearizes f and h with the jacobian(x, u) the model
@@ -35,7 +35,7 @@ namespace damp {
  * @brief Runs an extended Kalman filter, which estimates the state of a nonlinear model by linearizing it
  *        at the estimate.
  *
- * The filter holds the continuous model ẋ = f(x, u), its sample time and its process noise. Each tick calls
+ * The filter holds the continuous model ẋ = f(x, u), its sample time, and its process noise. Each tick calls
  * `predict(u)` with the input the plant holds over the coming period, and `update(h, y, R)` for each reading,
  * with the function h(x, u) that predicts it. Readings can have any size, and arrive in any order and at any
  * rate. Where the nonlinearity is strong, UnscentedKalmanFilter takes the same model without a Jacobian. For
@@ -66,7 +66,7 @@ namespace damp {
  * @par Passing a model
  * The model f is a callable that takes the state, a `ColVec<NX, T>`, and the input, a `ColVec<NU, T>`, and
  * returns ẋ as a `ColVec<NX, T>`. It is a lambda without a capture, or a struct with a call operator, whose
- * members can hold the parameters. The filter reads NX, NU and T from its signature. A function h that
+ * members can hold the parameters. The filter reads NX, NU, and T from its signature. A function h that
  * predicts a reading takes the same two arguments and returns the reading as a `ColVec<NY, T>`. The u it
  * gets is that of the last `predict`.
  *
@@ -91,7 +91,7 @@ namespace damp {
  * `valid()` is false for a filter whose Ts is not finite and positive, or whose Q or P₀ is not positive
  * semidefinite and finite. None of these compiles when constant-evaluated. It also becomes false when a
  * `predict` gives a state or a Jacobian that is not finite. The estimate then stays as it was, `predict`
- * changes nothing and every update is refused, until a `reset(x0, P0)`.
+ * changes nothing, and every update is refused, until a `reset(x0, P0)`.
  *
  * @par Cost
  * `predict` evaluates f 4 times and its Jacobian once, or f 2·NX more times without one. An update evaluates h
@@ -141,7 +141,7 @@ struct ExtendedKalmanFilter {
     constexpr ExtendedKalmanFilter() = default;
 
     /**
-     * @brief Constructs the filter from its model, its sample time, its process noise and the initial estimate.
+     * @brief Constructs the filter from its model, its sample time, its process noise, and the initial estimate.
      *
      * A Ts that is not finite and positive, or a Q or a P0 that is not positive semidefinite and finite, does
      * not compile when constant-evaluated. At run time `valid()` is false and the filter changes nothing.

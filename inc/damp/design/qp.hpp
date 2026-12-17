@@ -29,7 +29,7 @@
  * (TwoSidedRows), and their default solver, WarmStartActiveSetSolver, solves on it as it is.
  *
  * Every solver here refuses a NaN or ±Inf in its data with QPStatus::NonFinite and reports no
- * solution (x, λ and the objective zero). A bound @f$ b_i @f$ is tested by its bits before
+ * solution (x, λ, and the objective zero). A bound @f$ b_i @f$ is tested by its bits before
  * anything compares it with the sentinel: under -ffinite-math-only that comparison may read a
  * NaN as unbounded and drop its row.
  *
@@ -124,7 +124,7 @@ template<typename T>
  * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
  * @param max_iterations  Largest number of changes to the active set (default 10·(NV + NI)).
  * @return Solution (@ref QPResult) holding the minimizer, the multiplier of each row, the cost, the
- *         iterations used and the `QPStatus`.
+ *         iterations used, and the `QPStatus`.
  *
  * @par Errors
  * - `QPStatus::MaxIterations`: the budget ran out. `x` is the last point, and may violate the
@@ -134,7 +134,7 @@ template<typename T>
  *   there is no certificate that the problem is infeasible.
  * - `QPStatus::NotPositiveDefinite`: H did not factor.
  * - `QPStatus::NonFinite`: an entry of the data is NaN or ±Inf, or the solve overflowed. `x`, `lambda`
- *   and `objective` are zero.
+ *,   and `objective` are zero.
  *
  * @par Algorithm
  * The dual active-set method of Goldfarb and Idnani. It starts at the unconstrained minimum
@@ -261,9 +261,9 @@ template<size_t NV, size_t NI, size_t NE, typename T = double>
  * @param A               Constraint matrix (NI × NV), one constraint aᵢᵀx ≤ bᵢ per row.
  * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
  * @param max_iterations  Largest number of ADMM iterations (default 4000).
- * @param settings        Penalty, tolerances and relaxation (default `AdmmSettings{}`, tolerances of √ε).
+ * @param settings        Penalty, tolerances, and relaxation (default `AdmmSettings{}`, tolerances of √ε).
  * @return Solution (@ref QPResult) holding the minimizer, the multiplier of each row, the cost, the
- *         iterations used and the `QPStatus`.
+ *         iterations used, and the `QPStatus`.
  *
  * @par Errors
  * - `QPStatus::MaxIterations`: the budget ran out before the residuals met the tolerance. `x` is the
@@ -275,12 +275,12 @@ template<size_t NV, size_t NI, size_t NE, typename T = double>
  * - `QPStatus::NotPositiveDefinite`: @f$ H + \sigma I + \rho A^\top A @f$ did not factor, so H is not
  *   positive semidefinite. Not every indefinite H is caught.
  * - `QPStatus::NonFinite`: an entry of the data or a setting is NaN or ±Inf, or the iterates
- *   overflowed. `x`, `lambda` and `objective` are zero.
+ *   overflowed. `x`, `lambda`, and `objective` are zero.
  *
  * @par Algorithm
  * The operator splitting of OSQP: one factorization of @f$ H + \sigma I + \rho A^\top A @f$, then
  * iterations of a pair of triangular solves and a projection onto the bounds. `AdmmSolver` gives the
- * update of the penalty ρ, the infeasibility certificates and the cost per iteration.
+ * update of the penalty ρ, the infeasibility certificates, and the cost per iteration.
  *
  * @see AdmmSolver, AdmmSettings, design::solve_qp()
  * @see "OSQP: an operator splitting solver for quadratic programs" (Stellato et al., 2020),
@@ -334,7 +334,7 @@ template<size_t NV, size_t NI, typename T = double>
  * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
  * @param max_iterations  Largest number of Newton steps (default 50).
  * @return Solution (@ref QPResult) holding the minimizer, the multiplier of each row, the cost, the
- *         iterations used and the `QPStatus`. A solution meets the optimality conditions to √ε of
+ *         iterations used, and the `QPStatus`. A solution meets the optimality conditions to √ε of
  *         their terms.
  *
  * @par Errors
@@ -344,7 +344,7 @@ template<size_t NV, size_t NI, typename T = double>
  * - `QPStatus::Degenerate`: the matrix of a Newton step did not factor.
  * - `QPStatus::NotPositiveDefinite`: H did not factor.
  * - `QPStatus::NonFinite`: an entry of the data is NaN or ±Inf, or an iterate overflowed. `x`,
- *   `lambda` and `objective` are zero.
+ *   `lambda`, and `objective` are zero.
  *
  * @par Algorithm
  * Primal-dual path following: damped Newton steps on the perturbed optimality conditions, with slacks
@@ -424,7 +424,7 @@ template<size_t NV, size_t NI, typename T = double>
  *   holds an integer point. It is false when none was found, also when no relaxation could be solved,
  *   for example with an H that is not positive definite.
  * - `QPStatus::Infeasible`: no integer point meets every constraint.
- * - `QPStatus::NonFinite`: an entry of the data or `integer_tol` is NaN or ±Inf. `x`, `lambda` and
+ * - `QPStatus::NonFinite`: an entry of the data or `integer_tol` is NaN or ±Inf. `x`, `lambda`, and
  *   `objective` are zero.
  *
  * @par Algorithm

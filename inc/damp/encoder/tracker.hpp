@@ -425,7 +425,7 @@ private:
     /** @brief Keep an update's outcome, or a predict's refusal, for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    [[no_unique_address]] Store                                 k_{};                           ///< ω_bw, kₚ, kᵢ, the design's period and whether position() interpolates: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] Store                                 k_{};                           ///< ω_bw, kₚ, kᵢ, the design's period, and whether position() interpolates: members, or no storage on a `constexpr` design's Law<kRes, T>
     SplitReal<T>                                                meas_{};                        ///< [counts] last reading
     SplitReal<T>                                                est_{};                         ///< [counts] velocity loop's internal position estimate
     T                                                           omega_{T{0}};                   ///< [counts/s] smoothed speed

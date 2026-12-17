@@ -22,7 +22,7 @@ namespace damp {
 /**
  * @brief Math backend base on the detail::fast_* kernels, \<cmath\> for the rest
  *
- * Covers sin, cos, sincos, asin, acos, atan, atan2, sqrt and nearbyint.
+ * Covers sin, cos, sincos, asin, acos, atan, atan2, sqrt, and nearbyint.
  * @tparam T Scalar type (float, double)
  */
 template<typename T>

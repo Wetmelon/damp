@@ -7,9 +7,9 @@
 
 /**
  * @file toolbox/scaling.hpp
- * @brief Converts a raw reading to an engineering value with linear interpolation, range rescaling, an affine calibration and a polynomial evaluation.
+ * @brief Converts a raw reading to an engineering value with linear interpolation, range rescaling, an affine calibration, and a polynomial evaluation.
  *
- * All are `constexpr`, allocation-free and keep no state, so they run in an interrupt
+ * All are `constexpr`, allocation-free, and keep no state, so they run in an interrupt
  * handler.
  *
  * @see toolbox/lookup.hpp for breakpoint-table (non-affine) sensor linearization.

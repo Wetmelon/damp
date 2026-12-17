@@ -265,7 +265,7 @@ template<size_t NT_max, size_t NX, typename T>
  *         them only when `success` is true: the rows of a failed design are not an invariant set.
  *
  * @par Errors
- * - `bad_weights`: an entry of `A`, `G0` or `h0` is NaN or ±Inf.
+ * - `bad_weights`: an entry of `A`, `G0`, or `h0` is NaN or ±Inf.
  * - `not_converged`: the limits leave no set with an interior, the set needs more than `NT_max`
  *   facets, or the iteration did not close in `K_max` steps.
  *

@@ -1012,7 +1012,7 @@ struct [[nodiscard]] MiddlebrookResult {
  * @brief FRF evaluation point: jω (continuous) or e^{jωTs} (discrete)
  *
  * Matches the auto-dispatch used by bode() / nyquist() / loop_response(). Only Ts = 0 is jω: a
- * model with no time domain (Ts NaN, ±Inf or negative) takes the e^{jωTs} branch, so a NaN Ts
+ * model with no time domain (Ts NaN, ±Inf, or negative) takes the e^{jωTs} branch, so a NaN Ts
  * gives a NaN point, never the continuous one. The impedance functions refuse such a model first.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>

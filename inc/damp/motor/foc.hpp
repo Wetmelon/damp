@@ -7,7 +7,7 @@
 
 /**
  * @file foc.hpp
- * @brief Machine-agnostic dq current regulator, its current-loop design and related closed-form helpers.
+ * @brief Machine-agnostic dq current regulator, its current-loop design, and related closed-form helpers.
  *
  * Stage-2 electrical pipeline primitive: PI + decoupling FF → clamped Vdq. Each axis's PI is a
  * design::pid design, current_loop_pi's internal-model gains Kp = ω_c·L, Kᵢ = ω_c·R or any rule
@@ -40,7 +40,7 @@ namespace damp::motor {
  *
  * @p opts are design::pid's options: a SetpointWeights{.b = 0} (I-P) keeps the gains and moves the
  * zero, so the reference sees the plant's pole too, ω_c·(R/L)/((s + R/L)(s + ω_c)); ActuatorLimits,
- * ActuatorRateLimits, DerivativeFilter and AntiWindup as for any PID. With none, the integral holds
+ * ActuatorRateLimits, DerivativeFilter, and AntiWindup as for any PID. With none, the integral holds
  * against a clamp (tracking time 0). R = 0, a pure inductance, gives Kᵢ = 0 and the loop ω_c/s.
  *
  * @code
@@ -173,7 +173,7 @@ public:
     /**
      * @brief Retune both axes from new designs, current_loop_pi on a re-identified L or R or at
      *        another bandwidth: each PI takes its design's gains with set_gains, its integral and
-     *        limits kept. The feedforward's own L, R and λ are set_model's.
+     *        limits kept. The feedforward's own L, R, and λ are set_model's.
      *
      * The gains are taken at each PI's own sample time. A failed design, or gains a PI refuses
      * (PIController::set_gains), changes neither axis and returns false.
@@ -197,7 +197,7 @@ public:
     }
 
     /**
-     * @brief Move both axes' PI limits (on the PI's command, its move and its integral):
+     * @brief Move both axes' PI limits (on the PI's command, its move, and its integral):
      *        PIController::set_limits on each, both or neither
      *
      * @return false, nothing changed, when either PI refuses its limits
@@ -214,7 +214,7 @@ public:
         return true;
     }
 
-    /** @brief The d axis's current PI: its gains(), limits(), i_term() and valid(). */
+    /** @brief The d axis's current PI: its gains(), limits(), i_term(), and valid(). */
     [[nodiscard]] constexpr const PIController<T>& d_axis() const { return d_; }
 
     /** @brief The q axis's current PI, the same. */
@@ -247,7 +247,7 @@ public:
      * @brief In place of @ref step while another source drives the bridge
      *
      * Each PI tracks its share of the applied @p Vdq, the voltage less the feedforward the
-     * current controller would add, so the next step at these currents, speed and Ts starts from
+     * current controller would add, so the next step at these currents, speed, and Ts starts from
      * @p Vdq (PIController::track).
      */
     constexpr void track(const DQ& Vdq, const DQ& Idq_ref, const DQ& Idq, const T omega_e, const T Ts) {

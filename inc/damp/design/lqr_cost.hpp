@@ -20,10 +20,10 @@ namespace damp::design {
 
 /**
  * @struct LQRCost
- * @brief Weights the states, the inputs and their cross term in an LQ cost: ∫ (xᵀQx + uᵀRu + 2xᵀNu)
+ * @brief Weights the states, the inputs, and their cross term in an LQ cost: ∫ (xᵀQx + uᵀRu + 2xᵀNu)
  *        dt, or its sum per step on a discrete plant.
  *
- * `Q` weights the plant states `x`, `R` the inputs `u` and `N` the cross term `2xᵀNu`, in the
+ * `Q` weights the plant states `x`, `R` the inputs `u`, and `N` the cross term `2xᵀNu`, in the
  * plant's own time domain. On a continuous plant they are the weights of the integral, which a
  * design at `Ts` discretizes exactly. On a discrete plant they are weights per step.
  *

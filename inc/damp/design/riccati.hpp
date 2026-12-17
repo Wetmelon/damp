@@ -13,7 +13,7 @@
  * dare and care are math tools: they return the stabilizing solution X, certified, and no gain.
  * The LQ law on a plant is design::state_feedback (controllers/state_feedback.hpp, its runtimes in
  * controllers/), which solves through them; MATLAB®'s bare gains [K, S, e] are matlab::lqr, dlqr
- * and lqry (design::LQRResult).
+ *, and lqry (design::LQRResult).
  */
 
 
@@ -52,7 +52,7 @@ struct [[nodiscard]] RiccatiSolution {
     design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, or the cause class of the failure
 };
 
-/** @brief The residual of a Riccati equation at X, the gain and closed loop it implies, and its relative size. */
+/** @brief The residual of a Riccati equation at X, the gain, and closed loop it implies, and its relative size. */
 template<size_t NX, size_t NU, typename T>
 struct RiccatiResidual {
     Matrix<NX, NX, T> res{};        ///< R(X), symmetrized
@@ -163,7 +163,7 @@ template<size_t NX, size_t NU, typename T>
 template<size_t NX, size_t NU, typename T>
 struct PolishedRiccati {
     Matrix<NX, NX, T>          X{}; ///< the solution after the polish
-    RiccatiResidual<NX, NU, T> r{}; ///< its residual, gain and closed loop
+    RiccatiResidual<NX, NU, T> r{}; ///< its residual, gain, and closed loop
 };
 
 /**
@@ -171,7 +171,7 @@ struct PolishedRiccati {
  *
  * One step linearizes the equation at X about the closed loop A_cl = A − BK(X) and solves
  * for the correction, A_clᵀ dX + dX A_cl = −R(X) (lyap) or A_clᵀ dX A_cl − dX = −R(X)
- * (dlyap), so the residual of X + dX is quadratic in dX. From a Schur, QZ or SDA answer, which
+ * (dlyap), so the residual of X + dX is quadratic in dX. From a Schur, QZ, or SDA answer, which
  * already lies in the region where Newton converges quadratically, it reaches
  * riccati_polish_tol() in one or two steps; there (residual below 10⁻²) a step that does not
  * decrease the residual is discarded and ends the polish.
@@ -510,7 +510,7 @@ template<size_t NX, typename T>
 /** @brief The pencil H − λJ of a DARE's stationarity conditions on (x, λ, u), with neither R nor A inverted (dare_qz). */
 template<size_t E, typename T>
 struct SymplecticPencil {
-    Matrix<E, E, T> H{}; ///< The map of this sample's x, λ and u
+    Matrix<E, E, T> H{}; ///< The map of this sample's x, λ, and u
     Matrix<E, E, T> J{}; ///< The map of the next one's
 };
 
@@ -554,7 +554,7 @@ template<size_t NX, size_t NU, typename T>
  * With x₊ = Ax + Bu and the costate λ, the optimality conditions are H·z = J·z₊ on z = (x, λ, u):
  * @f[ H = \begin{bmatrix} A & 0 & B \\ -Q & I & -N \\ N^\top & 0 & R \end{bmatrix},\quad
  *     J = \begin{bmatrix} I & 0 & 0 \\ 0 & A^\top & 0 \\ 0 & -B^\top & 0 \end{bmatrix} @f]
- * Neither R nor A is inverted, so a singular R (with a cross term or without), a tiny one and a
+ * Neither R nor A is inverted, so a singular R (with a cross term or without), a tiny one, and a
  * singular A (a delay chain, a deadbeat plant) are ordinary data. An orthogonal transform that
  * triangularizes the input columns (B, −N, R) leaves a 2NX×2NX pencil in (x, λ); its generalized
  * Schur form is ordered with the NX eigenvalues inside the unit circle first, and the leading
@@ -881,7 +881,7 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
  * problem (cond U₁₁ large) is accurate only to κ·ε and needs it.
  *
  * Fails with not_converged unless the reorder isolates exactly NX stable eigenvalues,
- * U₁₁ᵀ U₂₁ passes Laub's symmetry test, U₁₁ is nonsingular and the relative residual is at
+ * U₁₁ᵀ U₂₁ passes Laub's symmetry test, U₁₁ is nonsingular, and the relative residual is at
  * most 32·n·ε times its rounding floor (riccati_residual_certified()), and with
  * not_stabilizable unless the closed loop A − BK is Hurwitz with no pole on the imaginary
  * axis (closed_loop_certified()). solve_care() checks the weights and classifies a failure
@@ -1149,7 +1149,7 @@ template<size_t NX, size_t NU, typename T>
 }
 
 /**
- * @brief dare() with the reason it failed: bad_weights, not_stabilizable or not_converged.
+ * @brief dare() with the reason it failed: bad_weights, not_stabilizable, or not_converged.
  *
  * Inconsistent weights (riccati_weights_valid(); R must be positive definite for SDA) are
  * bad_weights. A solve that fails is classified once, on the
@@ -1309,7 +1309,7 @@ namespace detail {
 /**
  * @brief care() with the reason it failed.
  *
- * Q or R not symmetric, Q not PSD, R not positive definite or the joint weight
+ * Q or R not symmetric, Q not PSD, R not positive definite, or the joint weight
  * [[Q, N], [Nᵀ, R]] not PSD is bad_weights (riccati_weights_valid(): the weights are what to
  * change). A failed Schur solve is classified as the DARE's is (riccati_failure()), so the
  * same defect gets the same status in either domain.
@@ -1390,7 +1390,7 @@ template<size_t NX, size_t NU, typename T = double>
 namespace design {
 
 /**
- * @brief The Riccati solvers and their checks under the designs' own detail: the LQ, Kalman and
+ * @brief The Riccati solvers and their checks under the designs' own detail: the LQ, Kalman, and
  *        MPC designs call them as dare() and care() do. The Van Loan integral below is the designs' alone.
  */
 namespace detail {
@@ -1582,7 +1582,7 @@ template<size_t N, typename T>
 
 /**
  * @struct LQRResult
- * @brief The bare LQR gain [K, S, e]: what matlab::lqr, dlqr and lqry return
+ * @brief The bare LQR gain [K, S, e]: what matlab::lqr, dlqr, and lqry return
  *
  * Contains the optimal gain K, Riccati solution S, and closed-loop poles: the bare gain
  * (MATLAB®'s lqr and dlqr). The law of the same weights, which a runtime runs, is
@@ -1804,7 +1804,7 @@ template<size_t NX, size_t NU, typename T = double>
  * @param Q  State cost matrix (NX × NX, positive semidefinite)
  * @param R  Input cost matrix (NU × NU, positive definite)
  * @param N  Cross-term cost matrix (NX × NU, default: zero)
- * @return LQRResult with gain K, Riccati solution S, closed-loop poles and status
+ * @return LQRResult with gain K, Riccati solution S, closed-loop poles, and status
  */
 template<size_t NX, size_t NU, typename T = double>
 [[nodiscard]] constexpr LQRResult<NX, NU, T> discrete_lqr(
@@ -1832,7 +1832,7 @@ template<size_t NX, size_t NU, typename T = double>
     return set_status(out, DesignStatus::ok);
 }
 
-/** @brief discrete_lqr on a cost: the DARE with @p cost's Q, R and N. */
+/** @brief discrete_lqr on a cost: the DARE with @p cost's Q, R, and N. */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr LQRResult<NX, NU, T> discrete_lqr(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const LQRCost<NX, NU, T>& cost) {
     return discrete_lqr(A, B, cost.Q, cost.R, cost.N);
@@ -1863,7 +1863,7 @@ template<size_t NX, size_t NU, typename T>
  * @param Q  State cost matrix (NX × NX, positive semidefinite)
  * @param R  Input cost matrix (NU × NU, positive definite)
  * @param N  Cross-term cost matrix (NX × NU, default: zero)
- * @return LQRResult with gain K, CARE solution S, continuous-time poles and status
+ * @return LQRResult with gain K, CARE solution S, continuous-time poles, and status
  */
 template<size_t NX, size_t NU, typename T = double>
 [[nodiscard]] constexpr LQRResult<NX, NU, T> continuous_lqr(

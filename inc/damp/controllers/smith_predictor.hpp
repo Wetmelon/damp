@@ -437,7 +437,7 @@ template<typename T, size_t N, typename S>
  * | model_pole(), model_gain(), model_gains(), delay_samples() | the model: its pole a, its gain b, its gains with the delay, and the delay in whole samples |
  * | commands_in_flight(), ring_head() | the last `N + 1` commands; the slot of the newest |
  * | last_command(), sample_time() | the last command; the primary's sample period |
- * | valid(), reset() | whether the design and the primary run; clears the models, the commands and the primary |
+ * | valid(), reset() | whether the design and the primary run; clears the models, the commands, and the primary |
  *
  * @tparam N        Delay states: the longest delay it holds, in samples (the design's
  *                  InputDelay<N>)
@@ -461,11 +461,11 @@ class SmithPredictor {
     Primary                                                  primary_{};
     damp::array<T, N + 1>                                    ring_{};          ///< The last N + 1 commands, the newest at head_
     size_t                                                   head_{0};         ///< Slot of the newest command
-    [[no_unique_address]] Store                              k_{};             ///< The model's pole, gains and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                              k_{};             ///< The model's pole, gains, and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>
     T                                                        y_hat_{T{0}};     ///< ŷ: the delay-free model's output
     T                                                        y_delayed_{T{0}}; ///< ŷ_d: the delayed model's output, what the measurement matches when the model is exact
     T                                                        u_cmd_{T{0}};     ///< The command the last step() returned, or the input track() recorded
-    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};    ///< Design succeeded, d ≤ N, the model finite and b ≠ 0; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};    ///< Design succeeded, d ≤ N, the model finite, and b ≠ 0; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 
     /** @brief Push @p u as the newest command and step both models on it. */
     constexpr void advance(T u) {
@@ -482,7 +482,7 @@ class SmithPredictor {
     }
 
     /**
-     * @brief Store the model of pole @p a, gains @p b, @p b_fresh, @p b_stale and @p d whole
+     * @brief Store the model of pole @p a, gains @p b, @p b_fresh, @p b_stale, and @p d whole
      *        periods when it runs in N delay states; on a `constexpr` design's Law<kRes, T>, whose model is
      *        the type's, whether it does
      */
@@ -523,7 +523,7 @@ public:
      * @brief Runs a primary controller of your own on a design's model.
      *
      * @param primary The primary controller, any SISO law. The design's PID is not used.
-     * @param model   The design whose model, delay and sample period the predictor runs on
+     * @param model   The design whose model, delay, and sample period the predictor runs on
      */
     template<size_t M>
         requires(M <= N)
@@ -667,7 +667,7 @@ public:
         return primary_.set_limits(lim);
     }
 
-    /** @brief Clears the primary, the commands in flight and both models. */
+    /** @brief Clears the primary, the commands in flight, and both models. */
     constexpr void reset() {
         primary_.reset();
         for (auto& u : ring_) {

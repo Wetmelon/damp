@@ -176,7 +176,7 @@ template<typename T = float>
  * - `invalid_parameter`: `frequency` or `gain` is not finite and positive.
  *
  * @par Algorithm
- * The states are the in-phase signal @f$v'@f$, the quadrature @f$v''@f$ and the offset's tracker
+ * The states are the in-phase signal @f$v'@f$, the quadrature @f$v''@f$, and the offset's tracker
  * @f$o@f$. With @f$\omega_0 = 2\pi f_0@f$,
  * @f[
  *   \dot v' = \alpha\omega_0 (v - v') - \omega_0 v'', \qquad
@@ -325,14 +325,14 @@ private:
     [[no_unique_address]] maybe<Washout, T, OffSlot::sogi_washout> offset_{}; ///< The quadrature's DC offset, as the washout tracks it
 };
 
-/** @brief What SOGI and MSTOGI share: a quadrature generator whose frequency, gain and period are given each tick. */
+/** @brief What SOGI and MSTOGI share: a quadrature generator whose frequency, gain, and period are given each tick. */
 template<typename T, bool Washout>
 class LiveQuadratureGenerator {
 public:
     /**
      * @brief Advances the generator one sample and returns the pair {v′, qv′}, the band-passed signal and its quadrature 90° behind.
      *
-     * A sample, a frequency, a gain or a period that is not finite, or a negative period, is refused
+     * A sample, a frequency, a gain, or a period that is not finite, or a negative period, is refused
      * (`last_status()`): the state holds, and the pair returned is the one it holds.
      *
      * @param in Input sample
@@ -368,7 +368,7 @@ private:
  * frequency and gives the same signal 90° behind. Call `step(in, {.frequency, .gain}, Ts)` once per
  * sample. It returns the pair `{v′, qv′}`.
  *
- * It has no design. The frequency, the damping gain and the period are arguments of its tick, because
+ * It has no design. The frequency, the damping gain, and the period are arguments of its tick, because
  * the PLL or FLL around it moves them. `design::sogi_fll` designs a tracker built on it. A DC offset of
  * the input passes into the quadrature: use `MSTOGI` where there is one.
  *
@@ -438,7 +438,7 @@ namespace design {
 
 /**
  * @struct SOGIFLLSpec
- * @brief Sets a SOGI-FLL's starting frequency, its resonator's damping gain and how fast it locks.
+ * @brief Sets a SOGI-FLL's starting frequency, its resonator's damping gain, and how fast it locks.
  *
  * Pass it to `design::sogi_fll`. `SOGIFLL::gains()` and `set_gains()` read and retune it at run time.
  */
@@ -531,7 +531,7 @@ template<bool Washout, typename T>
     return static_cast<T>(0.9) * (Washout ? damp::min(half_turn, T{1}) : half_turn) / (damp::numbers::pi_v<T> * Ts);
 }
 
-/** @brief A SOGIFLL's gains, its band and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+/** @brief A SOGIFLL's gains, its band, and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
 template<typename T, bool Checked = false>
 struct SOGIFLLSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
@@ -544,7 +544,7 @@ struct SOGIFLLSet {
 
 /**
  * @brief The gain set of @p spec in the band @p limits at the period @p Ts, or nullopt for a value that
- *        is not finite, a Ts, a frequency or a gain that is not positive, Γ < 0, or a band tracked_band
+ *        is not finite, a Ts, a frequency, or a gain that is not positive, Γ < 0, or a band tracked_band
  *        refuses
  */
 template<bool Checked = false, typename T>
@@ -589,7 +589,7 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  * // each tick: fll.step(v); f = fll.frequency();
  * @endcode
  *
- * @param spec Starting frequency [Hz], the resonator's damping gain k and the frequency loop's gain Γ [1/s].
+ * @param spec Starting frequency [Hz], the resonator's damping gain k, and the frequency loop's gain Γ [1/s].
  * @param Ts Sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref SOGIFLLResult) holding the spec, Ts, frequency limits, and status.
@@ -598,7 +598,7 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: `frequency` or `gain` is not finite and positive, `fll_gain` is negative or
  *   not finite, or `FrequencyLimits` is not a band (an end is not finite, `.lower` is not positive,
- *   or `.lower` is not below `.upper`). Also refused are a band that lies wholly above the highest
+ *,   or `.lower` is not below `.upper`). Also refused are a band that lies wholly above the highest
  *   frequency the resonator is run at, and a starting `frequency` above the upper limit in force.
  *
  * @par Algorithm
@@ -638,7 +638,7 @@ template<typename T, typename... Opts>
  * @brief Runs a frequency-locked loop on a quadrature generator, which tracks and filters its input's dominant tone.
  *
  * Call `step(v)` once per sample. It returns the tone's frequency `f̂` [Hz], and `in_phase()`,
- * `quadrature()`, `amplitude()` and `phase()` give the tone itself. A sample that is not finite is
+ * `quadrature()`, `amplitude()`, and `phase()` give the tone itself. A sample that is not finite is
  * refused (`last_status()`), and the resonator and `f̂` hold. The loop needs a starting frequency, not
  * the tone's own.
  *
@@ -720,7 +720,7 @@ public:
     /**
      * @brief Installs another design, in any scalar: the starting frequency and both loops' gains
      *
-     * The resonator, the tracked frequency and the band stay. It starts a runtime that is not valid(), as one built from the design.
+     * The resonator, the tracked frequency, and the band stay. It starts a runtime that is not valid(), as one built from the design.
      * @return false, nothing changed, for a failed design, one for another sample_time(), one that does not fit the band in force, or one this scalar cannot hold
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
@@ -761,7 +761,7 @@ public:
         last_status_ = UpdateStatus::ok;
         const auto turn = detail::ResonatorTurn<T>::of(frequency_, k_->Ts);
 
-        // The errors, the resonator step and the FLL read one stored x (detail::correct_estimate).
+        // The errors, the resonator step, and the FLL read one stored x (detail::correct_estimate).
         detail::correct_estimate(x_, [this, in, turn](ColVec<2, T>& x) {
             const T quad = x(0);     // quadrature qv′
             const T bandpass = x(1); // in-phase v′
@@ -825,7 +825,7 @@ private:
         return true;
     }
 
-    [[no_unique_address]] Store                                 k_{};                           ///< The gains, the band and the period: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] Store                                 k_{};                           ///< The gains, the band, and the period: members, or no storage on a `constexpr` design's Law<kRes, T>
     T                                                           frequency_{T{0}};               ///< [Hz] f̂
     ColVec<2, T>                                                x_{};                           ///< [quadrature qv′; in-phase v′]
     UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last step did with its sample

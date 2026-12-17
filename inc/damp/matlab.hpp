@@ -22,18 +22,18 @@
  * | `pid`, `pidstd`, `pidtune` | `matlab::pid` / `pidstd` / `pidtune` → continuous `design::PIDGains`, deployed by `c2d` |
  * | `kalmd`, `dlqe` | `matlab::kalmd` / `dlqe` → `design::kalman` |
  * | `bode`, `nyquist`, `margin` | `matlab::bode` … → `analysis::` |
- * | `fir1` | `matlab::fir1` (the order, Wn with 1 = Nyquist) → `design::fir` (the taps, f_c in Hz and Ts) |
+ * | `fir1` | `matlab::fir1` (the order, Wn with 1 = Nyquist) → `design::fir` (the taps, f_c in Hz, and Ts) |
  *
  * Include via `damp/workbench.hpp`. Each alias calls its primary; what it returns is the
  * primary's, except where MATLAB®'s own shape differs, which stays here. Constructors (`ss`, `tf`,
  * `zpk`) return system types. The design and conversion aliases (@c c2d, @c place, @c acker,
  * @c lqrd / @c lqi / @c lqg / @c lqgtrack, @c kalmd, @c canon, @c minreal, @c balreal, @c balred)
  * return the primary's Result, whose @c success and @c status say whether and why it failed;
- * @c lqr, @c dlqr and @c lqry on bare matrices return MATLAB®'s bare gain [K, S, e], a
+ * @c lqr, @c dlqr, and @c lqry on bare matrices return MATLAB®'s bare gain [K, S, e], a
  * design::LQRResult with no sample time (design::state_feedback's gain, which no runtime takes);
  * @c pidtune, @c gram, @c lyap,
  * @c dlyap, @c lyapchol, @c norm, @c expm / @c sqrtm / @c logm, @c eig, @c pole,
- * @c hankelsv, @c modred and @c thiran return @c damp::optional. The PID constructors
+ * @c hankelsv, @c modred, and @c thiran return @c damp::optional. The PID constructors
  * (@c pid, @c pidstd, @c pidstd2, @c make1DOF, @c make2DOF) return continuous
  * design::PIDGains, as MATLAB®'s pid object is continuous, and @c c2d deploys them. Frequency aliases
  * (@c bode, @c nyquist, @c sigma, @c rlocus, …) skip contour poles honestly (shorter
@@ -526,7 +526,7 @@ template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief MATLAB® prescale: diagonal state scaling that balances A, B and C
+ * @brief MATLAB® prescale: diagonal state scaling that balances A, B, and C
  * @note Forwards to damp::balance_states, the ssbal-style balance. MATLAB®'s prescale(sys)
  *       chooses its factors over a frequency band; both return a scaled model and the scaling.
  */
@@ -586,7 +586,7 @@ ss2ss(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& tra
 }
 
 /**
- * @brief MATLAB® ctrbf(A, B, C): controllability staircase form, its orthogonal transform and rank
+ * @brief MATLAB® ctrbf(A, B, C): controllability staircase form, its orthogonal transform, and rank
  * @note Forwards to damp::controllability_staircase. Compare with MATLAB®'s
  *       [Abar, Bbar, Cbar, T, k] = ctrbf(A, B, C): result.sys, result.transform, result.rank = sum(k).
  */
@@ -596,7 +596,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief MATLAB® obsvf(A, B, C): observability staircase form, its orthogonal transform and rank
+ * @brief MATLAB® obsvf(A, B, C): observability staircase form, its orthogonal transform, and rank
  * @note Forwards to damp::observability_staircase. Compare with MATLAB®'s
  *       [Abar, Bbar, Cbar, T, k] = obsvf(A, B, C): result.sys, result.transform, result.rank = sum(k).
  */
@@ -635,7 +635,7 @@ template<size_t N, typename T>
  *
  * @param epsilon The relative central-difference step, a JacobianStep; 0 (or less): ∛eps, as
  *                MATLAB®'s linmod takes an empty perturbation
- * @return design::LinearizationResult with Jacobians A, B, C, D and the operating point
+ * @return design::LinearizationResult with Jacobians A, B, C, D, and the operating point
  * @note Compare with MATLAB®'s [A,B,C,D] = linmod(model, x, u). MATLAB®'s several
  *       outputs are one design::LinearizationResult here.
  */
@@ -711,7 +711,7 @@ template<size_t M, size_t N, typename T>
 /**
  * @brief MATLAB® short alias for the eigenvalues of a square matrix.
  *
- * Returns the eigenvalues, from balancing, Hessenberg reduction and Francis double-shift QR,
+ * Returns the eigenvalues, from balancing, Hessenberg reduction, and Francis double-shift QR,
  * or nullopt when the iteration does not converge or A has a non-finite entry. For the real
  * Schur basis, call mat::compute_eigenvalues() directly; neither returns eigenvectors of a
  * general A.
@@ -791,7 +791,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 }
 
 /**
- * @brief Form the observer-based compensator y → u from a plant, K and L
+ * @brief Form the observer-based compensator y → u from a plant, K, and L
  *
  * rsys = reg(sys, K, L) connects the state-feedback law u = −K x̂ with the
  * full-order estimator of gain L (see estim). All plant inputs are controls and
@@ -978,7 +978,7 @@ template<typename R>
  * @param A State matrix
  * @param B Input matrix (one column)
  * @param p Desired poles (damp::array / std::array of damp::complex or std::complex)
- * @return design::PlaceResult with K, the achieved poles e and success / status
+ * @return design::PlaceResult with K, the achieved poles e, and success / status
  *
  * @note Compare with MATLAB®'s K = acker(A, B, p).
  */
@@ -1006,7 +1006,7 @@ template<size_t NX, size_t NU, typename T = double>
  * @param A State matrix
  * @param B Input matrix
  * @param p Desired poles (damp::array / std::array of damp::complex or std::complex)
- * @return design::PlaceResult with K, the achieved poles e and success / status
+ * @return design::PlaceResult with K, the achieved poles e, and success / status
  *
  * @note Compare with MATLAB®'s K = place(A, B, p).
  */
@@ -1101,7 +1101,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @brief Discrete linear-quadratic estimator from matrices (MATLAB®'s dlqe)
  *
  * Forwards to design::kalman on a carrier plant: process noise through @p G, H = I,
- * B = D = 0 (they do not enter the gain) and Ts = 1 (the matrices are already discrete).
+ * B = D = 0 (they do not enter the gain), and Ts = 1 (the matrices are already discrete).
  * The result's @c sys is that carrier: deploy the observer from the real plant and this M.
  *
  * @note Compare with MATLAB®'s [M,P,Z,E] = dlqe(A, G, C, Q, R): M (the innovation gain) and P
@@ -1129,7 +1129,7 @@ template<size_t NX, size_t NW, size_t NY, typename T = double>
  * variance directly (see design::KalmanNoise and damp::reading_variance).
  *
  * @note Compare with MATLAB®'s [kest,L,P,M] = kalmd(sys, Qn, Rn, Ts): L (the predictor gain),
- *       P and M (the innovation gain) are on the result.
+ *       P, and M (the innovation gain) are on the result.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr auto kalmd(
@@ -1374,7 +1374,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * The fit of design::LoopShape{.wc = wc} on @p sys (design::detail::loop_shape), its closed loop
  * certified; nullopt where that design refuses (its status says why: design::pid(sys, Ts,
  * design::LoopShape{.wc = wc})). Deploy with matlab::c2d(*gains, Ts). The design's own spelling,
- * at Ts with the phase margin, the law, a filter and the setpoint weights, is design::pid with
+ * at Ts with the phase margin, the law, a filter, and the setpoint weights, is design::pid with
  * LoopShape.
  *
  * @note Compare with MATLAB®'s pidtune(sys, 'PID', wc).
@@ -1391,11 +1391,11 @@ template<size_t NX, typename T = double>
 /**
  * @brief MATLAB®-style c2d of a continuous PID: the design at @p Ts that PIDController runs
  *
- * The gains of @p gains, their filter, setpoint weights and tracking time, at the sample period
+ * The gains of @p gains, their filter, setpoint weights, and tracking time, at the sample period
  * @p Ts with unbounded limits (a result's `limits`, or the runtime's set_limits, bounds them):
  * design::pid(design::Parallel{…}, Ts, DerivativeFilter, SetpointWeights, AntiWindup). The
  * runtime's integral and derivative are backward Euler. Refused as that design refuses: Ts not
- * finite and positive (invalid_sample_time), a gain, a Tf or a tracking time out of its domain
+ * finite and positive (invalid_sample_time), a gain, a Tf, or a tracking time out of its domain
  * (invalid_parameter).
  *
  * @note Compare with MATLAB®'s c2d(C, Ts) on a pid object, with IFormula and DFormula

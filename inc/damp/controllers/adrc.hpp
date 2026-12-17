@@ -11,9 +11,9 @@
  *        → ADRCController
  *
  * Linear ADRC: an extended-state observer (ESO) estimates the plant output, its derivatives
- * and the total disturbance f on the model y⁽ⁿ⁾ = f + b₀u, and a PD law on the estimate cancels
+ *, and the total disturbance f on the model y⁽ⁿ⁾ = f + b₀u, and a PD law on the estimate cancels
  * f̂. The observer is @ref design::eso / @ref ESO; this header is that observer plus the PD law.
- * The runtime's ESO is the discrete one of Miklosovic, Radke and Gao: the ESO's linear
+ * The runtime's ESO is the discrete one of Miklosovic, Radke, and Gao: the ESO's linear
  * dynamics discretized by ZOH, in current-estimator form, with its poles at the image
  * @f$e^{-\omega_o T_s}@f$ of the continuous design's poles at @f$-\omega_o@f$.
  */
@@ -132,7 +132,7 @@ struct [[nodiscard]] ADRCResult {
         return detail::convert<T, U>(*this);
     }
 
-    /** @brief The observer this law ticks: @ref design::eso of the same ωo, b₀ and T_s. */
+    /** @brief The observer this law ticks: @ref design::eso of the same ωo, b₀, and T_s. */
     [[nodiscard]] constexpr ESOResult<NX, T> as_eso() const {
         return {
             .wo = gains.wo,
@@ -211,7 +211,7 @@ struct [[nodiscard]] ADRCResult {
     /**
      * @brief SISO loop map C(s) = −U/Y at r = 0
      *
-     * Unity-negative-feedback convention (as a PID, a lead-lag or a PR):
+     * Unity-negative-feedback convention (as a PID, a lead-lag, or a PR):
      * u = C(s)(r − y). Bode / `series` / `feedback` consume this map.
      */
     [[nodiscard]] constexpr StateSpace<NX + 1, 1, 1, T> to_continuous_state_space() const {
@@ -286,7 +286,7 @@ using adrc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `wc` or `wo` is not finite and positive, `b0` is zero, subnormal or not finite,
+ * - `invalid_parameter`: `wc` or `wo` is not finite and positive, `b0` is zero, subnormal, or not finite,
  *   or an `ActuatorLimits` or `ActuatorRateLimits` is not a box. Also where `design::eso` refuses the
  *   observer: `wo * Ts` is below the machine epsilon of `T`, where the observer would never correct,
  *   or its gains do not fit in `T`. A refused design has zero gains, so the runtime cannot divide by
@@ -353,8 +353,8 @@ template<size_t NX, typename T, typename... Opts>
  * @brief Runs an active disturbance rejection controller (ADRC), which estimates the total
  *        disturbance on a first- or second-order plant and cancels it.
  *
- * An extended-state observer (@ref ESO) estimates the output, its rate (`NX = 2`) and the total
- * disturbance f̂: the load, the model error and the plant's own dynamics together. A proportional
+ * An extended-state observer (@ref ESO) estimates the output, its rate (`NX = 2`), and the total
+ * disturbance f̂: the load, the model error, and the plant's own dynamics together. A proportional
  * law (`NX = 1`) or a PD law (`NX = 2`) acts on that estimate and cancels f̂, so a constant load
  * leaves no offset and the law needs no integrator. The two gains to tune are the bandwidths `wc`
  * of the law and `wo` of the observer.
@@ -387,7 +387,7 @@ template<size_t NX, typename T, typename... Opts>
  * | step(r, y) | one tick: the ESO, then the law on its estimate |
  * | track(u, r, y) | in place of `step` while another source drives the plant: the ESO runs on the input applied |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, which the next tick of the ESO takes |
- * | gains(), set_gains(g) | `wc`, `wo` and `b0` in force (`design::ADRCGains`); changes them at run time |
+ * | gains(), set_gains(g) | `wc`, `wo`, and `b0` in force (`design::ADRCGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::ADRCLimits`); changes them at run time |
  * | actuator_move() | the limits on one tick's move |
  * | observer(), applied() | the ESO's estimate; the input its next tick takes as applied |
@@ -462,7 +462,7 @@ public:
         : ADRCController(result.template as<T>()) {}
 
     /**
-     * @brief Runs a design of `design::adrc`, with the gains, the limits and the sample period.
+     * @brief Runs a design of `design::adrc`, with the gains, the limits, and the sample period.
      *
      * A failed design, a sample period that is not finite and positive or a limit that is not a box
      * does not compile when it is constant-evaluated. At run time it leaves `valid()` false, and
@@ -477,7 +477,7 @@ public:
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!valid_ && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ zero, not finite or subnormal, or a limit that is not a box
+            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ zero, not finite, or subnormal, or a limit that is not a box
         }
     }
 
@@ -582,7 +582,7 @@ public:
      *
      * A new `b0` moves f̂ so that the estimate of the plant's highest derivative stays the same, so
      * the command does not jump. Refused (false, nothing changed) for a `wc` or a `wo` that is not
-     * finite and positive, a `b0` that is 0, subnormal or not finite, or an observer that
+     * finite and positive, a `b0` that is 0, subnormal, or not finite, or an observer that
      * `design::eso` refuses at the sample period. A `Law<kRes, T>`, whose gains are constants of
      * the type, has no `set_gains`.
      *
@@ -639,7 +639,7 @@ public:
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /** @brief Clears the estimate, the input applied and the last command. The next move is from 0. */
+    /** @brief Clears the estimate, the input applied, and the last command. The next move is from 0. */
     constexpr void reset() {
         eso_.reset();
         cmd_.reset();
@@ -660,7 +660,7 @@ public:
     }
 
 private:
-    [[no_unique_address]] Store                                   k_{};          ///< ω_c, ω_o, b₀ and 1/b₀, K_p, K_d and T_s: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                                   k_{};          ///< ω_c, ω_o, b₀ and 1/b₀, K_p, K_d, and T_s: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
     Eso                                                           eso_{};        ///< Discrete ESO (Miklosovic–Radke–Gao current estimator)
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< Built from a design it runs; always true, in no storage, on a `constexpr` design's Law and ::Tunable
@@ -674,7 +674,7 @@ namespace detail {
 
 /**
  * @brief An ADRC design deploys as ADRCController of its order, its ESO (the part) on the design's
- *        Φ, Γ and L: on the Law an exact 0 or 1 of a map is no code. ::Tunable's set_gains keeps
+ *        Φ, Γ, and L: on the Law an exact 0 or 1 of a map is no code. ::Tunable's set_gains keeps
  *        the ESO's estimate, so a new b₀ does not bump the command.
  */
 template<size_t NX, typename U>

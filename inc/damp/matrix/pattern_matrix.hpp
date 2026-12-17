@@ -378,7 +378,7 @@ template<size_t NRow, size_t NCol, const auto& P, typename T, typename V>
 // are the data, not in lambdas: a fold a compiler leaves out of line then reads its operands as
 // arguments, not as a closure's captures through a pointer, and none needs to be forced inline.
 // A dense operand is read through a pointer to its first entry and a stride, so one function reads
-// a vector, a row of a matrix (stride 1) or a column of one (stride: its column count).
+// a vector, a row of a matrix (stride 1), or a column of one (stride: its column count).
 
 /**
  * @brief Row @p R of @p F times the entries base[c·Stride] of its nonzero columns c, the @p I-th

@@ -10,7 +10,7 @@
  * The same hotend as heater_mpc/ (40 W cartridge, thermistor 5 s away, 5 s period) under the
  * law the MPC reduces to while no limit binds: LQR on the block temperature, the
  * disturbance-augmented Kalman filter, a steady-state target from the estimated heat loss. The
- * design takes the continuous block, the dead time and the 0 … Pmax limit as options: the law
+ * design takes the continuous block, the dead time, and the 0 … Pmax limit as options: the law
  * clamps its power into the limit and its filter runs on the power it applied.
  */
 
@@ -33,7 +33,7 @@ inline constexpr double kSensorStd = 0.1; // [°C] the thermistor's noise per re
 inline constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};
 
 /**
- * @brief The LQG with a disturbance model on the block, the dead time and the limit options of the design
+ * @brief The LQG with a disturbance model on the block, the dead time, and the limit options of the design
  *
  * Continuous plant + kTs: the dead time is one delay state, the power sent last period, which
  * the filter carries; the cost and the noise are per second, integrated exactly over the period.

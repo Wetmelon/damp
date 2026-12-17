@@ -242,7 +242,7 @@ struct [[nodiscard]] MadgwickResult {
 /**
  * @brief Designs a Madgwick filter from the gain β you choose.
  *
- * Designs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer and a
+ * Designs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a
  * magnetometer. Each step integrates the gyroscope's rates, and turns the estimate toward the directions
  * that the accelerometer and the magnetometer give, at a rate the gain β sets. It has one gain and no
  * estimate of the gyroscope's bias. For a bias estimate, see `design::mahony`, and for a covariance too,
@@ -364,7 +364,7 @@ struct [[nodiscard]] MahonyResult {
  * @brief Designs a Mahony filter from its proportional and integral gains.
  *
  * Designs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a
- * gyroscope, an accelerometer and a magnetometer. It is the complementary filter on rotations: a
+ * gyroscope, an accelerometer, and a magnetometer. It is the complementary filter on rotations: a
  * proportional-integral correction turns the gyroscope's rates toward the directions that the
  * accelerometer and the magnetometer give. The result runs on MahonyFilter,
  * `MahonyFilter filt{res.as<float>()}` or `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)` takes its
@@ -797,7 +797,7 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Runs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer and a
+ * @brief Runs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a
  *        magnetometer by gradient descent.
  *
  * Call `step` at every IMU sample, with the time since the previous one:
@@ -967,7 +967,7 @@ struct MahonyGainSet {
 
 /**
  * @brief Runs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a
- *        gyroscope, an accelerometer and a magnetometer.
+ *        gyroscope, an accelerometer, and a magnetometer.
  *
  * Call `step` at every IMU sample, with the time since the previous one:
  *
@@ -1370,7 +1370,7 @@ public:
     constexpr ESKFOrientationFilter(const design::ESKFResult<kNdx, kNy, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : eskf_(design), R_(design.R.template as<T>()), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
 
-    /** @brief Constructs the same filter in another scalar, with its state, gate and last status. */
+    /** @brief Constructs the same filter in another scalar, with its state, gate, and last status. */
     template<typename U>
     constexpr explicit ESKFOrientationFilter(const ESKFOrientationFilter<U, NY>& other)
         : eskf_(other.eskf_),
@@ -1466,7 +1466,7 @@ public:
     }
 
     /**
-     * @brief Restarts the filter from an orientation, a gyroscope bias and a covariance.
+     * @brief Restarts the filter from an orientation, a gyroscope bias, and a covariance.
      *
      * The noise and the accelerometer gate stay, and the last status is forgotten.
      *

@@ -33,7 +33,7 @@ struct Signal {
  *
  * A tick with a `Recorder&` as its last parameter writes the signals its return value does not
  * show, once per tick each, and the result keeps them (SimulationResult::signals), where
- * @c write_csv, @c write_npy and @c plot::plot_simulation read them. It records in double, whatever
+ * @c write_csv, @c write_npy, and @c plot::plot_simulation read them. It records in double, whatever
  * the precision of the run or the law.
  *
  * @code
@@ -76,7 +76,7 @@ private:
 };
 
 /**
- * @brief The names of a run's states, outputs and inputs, for a CSV's header and a figure's legend
+ * @brief The names of a run's states, outputs, and inputs, for a CSV's header and a figure's legend
  *
  * A name left out is the signal's letter and index: x0, y1, u0.
  */

@@ -7,7 +7,7 @@
 
 /**
  * @file lqgi.hpp
- * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and an IntegralAction, and LQGIResult
+ * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles, or an ObserverGain) and an IntegralAction, and LQGIResult
  *
  * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, KalmanNoise{.Q, .R}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGIResult → LQGI. With an InputDelay the filter carries the inputs still on their way. step(y_ref, y) is predict, update(y), control(y_ref). The low-latency tick is
@@ -29,7 +29,7 @@ namespace damp {
 
 namespace design {
 
-/** @brief Names the result of an LQGI design with a `KalmanNoise`: the gain on [x; ξ], the Kalman filter and the integral action. */
+/** @brief Names the result of an LQGI design with a `KalmanNoise`: the gain on [x; ξ], the Kalman filter, and the integral action. */
 template<size_t NX, size_t NU, size_t NY, size_t NI, typename T = double, size_t NW = NX, size_t NV = NY>
 using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, NY, T, NW, NV, 0>, NI>;
 
@@ -40,10 +40,10 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @brief Runs an LQGI, an LQI on an estimator's estimate: the `StateFeedback` of a design with an
  *        estimator and integrators.
  *
- * The design's estimator comes from a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`, and its
+ * The design's estimator comes from a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`, and its
  * integrators from an `IntegralAction`. `LQGI law{res.as<float>()}` refuses a design without both,
  * with a message. The member `estimator` is the `FixedGainObserver`. `StateFeedback` lists the
- * members, the order of the tick and the limits.
+ * members, the order of the tick, and the limits.
  *
  * @code
  * static constinit LQGI law{kRes.as<float>()};

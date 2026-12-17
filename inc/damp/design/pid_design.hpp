@@ -37,9 +37,9 @@
  *
  * Every design reports through PIDResult::success and status, with zero gains when it fails:
  * invalid_sample_time for a Ts that is not finite and positive or a discrete StateSpace, and
- * invalid_parameter for a model, rule or option number outside its domain, a gain that is not
+ * invalid_parameter for a model, rule, or option number outside its domain, a gain that is not
  * finite, or one whose per-tick coefficient (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows; LoopShape
- * and the placements add singular, not_placeable and not_stabilizable.
+ * and the placements add singular, not_placeable, and not_stabilizable.
  */
 
 #include "damp/backend.hpp"
@@ -239,7 +239,7 @@ struct PolePlacement {
  * @brief Filters a PID's derivative term with a first-order lag, K_d·s/(1 + T_f·s).
  *
  * `Tf` is the filter's time constant @f$T_f@f$, and `Tf = 0` leaves the derivative unfiltered.
- * `SIMC`, `LoopShape`, `Parallel` and `Standard` take it. `AMIGO`, `PolePlacement` and `Poles` refuse
+ * `SIMC`, `LoopShape`, `Parallel`, and `Standard` take it. `AMIGO`, `PolePlacement`, and `Poles` refuse
  * it at compile time. A value that is negative or not finite is refused with
  * `DesignStatus::invalid_parameter`.
  *
@@ -285,7 +285,7 @@ using pid_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, k
 /** @brief A PID design's options as it reads them, in its scalar `T`: left out, their defaults. */
 template<typename T>
 struct PIDOptions {
-    PIDLimits<T> limits{};        ///< ActuatorLimits, ActuatorRateLimits and AntiWindup::limits
+    PIDLimits<T> limits{};        ///< ActuatorLimits, ActuatorRateLimits, and AntiWindup::limits
     T            Tf{T{0}};        ///< DerivativeFilter::Tf
     bool         filtered{false}; ///< A DerivativeFilter is given
     T            b{T{1}};         ///< SetpointWeights::b
@@ -590,7 +590,7 @@ template<typename T, size_t NW, size_t NV, size_t N, typename U>
 
 /**
  * @brief A rule's gains deployed at @p Ts with the options `o`: the filter and weights they give,
- *        their tracking time and limits; the rule's status when it failed
+ *        their tracking time, and limits; the rule's status when it failed
  *
  * Refused with invalid_parameter for a gain that is not finite, or one whose per-tick coefficient
  * (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows, which the runtime would refuse.
@@ -723,7 +723,7 @@ template<PlantModel P, typename Design>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: an `FOPDT` with `K = 0`, `L < 0` (`L ≤ 0` for `AMIGO`) or `tau ≤ 0`, or a
+ * - `invalid_parameter`: an `FOPDT` with `K = 0`, `L < 0` (`L ≤ 0` for `AMIGO`), or `tau ≤ 0`, or a
  *   rule's number outside its domain. Also an option's number outside its domain: a `Tf` or a
  *   tracking time that is negative or not finite, a setpoint weight that is not finite, or a limit
  *   that is not a box. Also a gain that is not finite, or one whose per-tick coefficient (`Ki * Ts`,
@@ -821,13 +821,13 @@ template<typename T, typename Rule, typename... Opts>
  * - `not_at_rest`: a linearization at a point where its model is not at rest.
  * - `output_offset`: a linearization about no operating point whose output at the origin is not 0.
  * - `invalid_parameter`: under `PolePlacement` or `Poles`, a plant with a finite zero, with `D` not 0,
- *   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `wc ≤ 0` or a
+ *,   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `wc ≤ 0` or a
  *   phase margin outside (0°, 180°), a `PolePlacement` `omega ≤ 0` or `zeta ≤ 0`, or a `Poles` pole
  *   with Re(s) ≥ 0 or a complex one without its conjugate.
  * - `singular`: under `LoopShape`, the plant's response at `wc` does not exist or is 0. Under `Poles`,
  *   the sampled plant's gain is 0.
  * - `not_placeable`: `LoopShape` cannot reach the crossover with gains of one sign, or `PolePlacement`
- *   needs `Kp ≤ 0`, `Kd < 0` or `Tf ≤ 0` (the plant is already faster or more damped than the poles
+ *   needs `Kp ≤ 0`, `Kd < 0`, or `Tf ≤ 0` (the plant is already faster or more damped than the poles
  *   you ask for).
  * - `not_stabilizable`: the loop `LoopShape` fits is not stable on the modes the plant's output shows,
  *   or a mode the output does not show grows. A hidden mode that only integrates is not refused, such

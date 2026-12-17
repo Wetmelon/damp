@@ -44,7 +44,7 @@ The `predict()` and `update()` of every estimator now return nothing, and `last_
 | `eskf.update_innovation(nu, H, R)`, `nav.update_position(p)`, and other aiding updates (returned `bool`) | Same calls, returning `void`; inspect `last_status()` |
 | `if (!ins_update_position(eskf, x, p, R)) { ... }` (and `ins_update_velocity`, `_zupt`, `_heading`, `_orientation`, `_pose`, `_pose_heading`) | `ins_update_position(eskf, x, p, R); if (eskf.last_status() != UpdateStatus::ok) { ... }` (a pose update still stops when its position is refused) |
 | `T rate = red.update(f);` (`RobustExactDifferentiator`) | `T rate = red.step(f);`, and `red.last_status()` says whether it took the sample. A sample that is not finite is refused, and both estimates are held |
-| `SinglePhasePLL`, `ThreePhasePLL`, `DsogiPll` and `SogiFll` given a NaN, which stayed in their state | The sample is refused: `last_status()` is `UpdateStatus::refused`, and the loop and the front end are held. The phase of a PLL keeps advancing at its frequency |
+| `SinglePhasePLL`, `ThreePhasePLL`, `DsogiPll`, and `SogiFll` given a NaN, which stayed in their state | The sample is refused: `last_status()` is `UpdateStatus::refused`, and the loop and the front end are held. The phase of a PLL keeps advancing at its frequency |
 | `rls.predict(phi)` (predicted output `φᵀθ`) | `rls.output(phi)` |
 | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter`, and `ESKFOrientationFilter` `step(...)` (returned `void`) | Same calls, now returning `q̂` (or the scalar estimate on `ComplementaryFilter<T, T>`) |
 | `SinglePhasePLL`, `ThreePhasePLL`, `DsogiPll`, `SogiFll`, and `StateVariableFilter` `step(...)` (returned `void`) | Same calls, now returning `θ̂` [rad], `f̂` [Hz], or filtered signals |
@@ -68,7 +68,7 @@ Everything that a runtime takes or reports is now in absolute units, and a devia
 
 ## A filter with a reading of its own keeps its innovation
 
-`design::InnovationRecord` is gone. A `FixedGainObserver` (a filter design's `Law<kRes, T>`, `::Tunable` and `::Dense`, and the `law.estimator` of an LQG or an MPC) now always keeps its last innovation, as `::Dense` did, so `innovation()` compiles on every store ([#295](https://github.com/Wetmelon/damp/issues/295)). `KalmanFilter` (and `Law<kRes, T>::Recursive`) and `ESO` now keep theirs too. The EKF, the UKF and the MHE have no `innovation()`: each reading of an EKF or a UKF brings its own size, and an MHE fits a window, not one reading.
+`design::InnovationRecord` is gone. A `FixedGainObserver` (a filter design's `Law<kRes, T>`, `::Tunable` and `::Dense`, and the `law.estimator` of an LQG or an MPC) now always keeps its last innovation, as `::Dense` did, so `innovation()` compiles on every store ([#295](https://github.com/Wetmelon/damp/issues/295)). `KalmanFilter` (and `Law<kRes, T>::Recursive`) and `ESO` now keep theirs too. The EKF, the UKF, and the MHE have no `innovation()`: each reading of an EKF or a UKF brings its own size, and an MHE fits a window, not one reading.
 
 | 0.4 | 0.5 |
 | --- | --- |
@@ -79,7 +79,7 @@ Everything that a runtime takes or reports is now in absolute units, and a devia
 
 ## A law with one input returns a number
 
-A `StateFeedback` (LQR, LQI, LQG, LQGI, poles or a `Gain`) or an `MPC` with one input now returns its command as a number, as a SISO law does ([#376](https://github.com/Wetmelon/damp/issues/376)). With more inputs, nothing changes. `u`, `u_ref` and `back_calculate` already took a number, which converts to a `ColVec<1>`.
+A `StateFeedback` (LQR, LQI, LQG, LQGI, poles, or a `Gain`) or an `MPC` with one input now returns its command as a number, as a SISO law does ([#376](https://github.com/Wetmelon/damp/issues/376)). With more inputs, nothing changes. `u`, `u_ref`, and `back_calculate` already took a number, which converts to a `ColVec<1>`.
 
 | 0.4 | 0.5 |
 | --- | --- |
@@ -134,7 +134,7 @@ A `StateFeedback` (LQR, LQI, LQG, LQGI, poles or a `Gain`) or an `MPC` with one 
 
 ## The runtime contract's names
 
-The method names from before the runtime contract of 0.4 are gone, with no aliases ([#259](https://github.com/Wetmelon/damp/issues/259)). Every runtime reads and sets its gains with `gains()` and `set_gains(…)` and its limits with `limits()` and `set_limits(…)`, restarts with `reset(…)` and ticks with `step(…)`.
+The method names from before the runtime contract of 0.4 are gone, with no aliases ([#259](https://github.com/Wetmelon/damp/issues/259)). Every runtime reads and sets its gains with `gains()` and `set_gains(…)` and its limits with `limits()` and `set_limits(…)`, restarts with `reset(…)`, and ticks with `step(…)`.
 
 | 0.4 | 0.5 |
 | --- | --- |
@@ -157,14 +157,14 @@ The method names from before the runtime contract of 0.4 are gone, with no alias
 
 ## 0.5.1 to 0.5.2
 
-`matrix/matrix.hpp` now holds only the matrix type, its views and its patterns. The linear algebra is in six modules: `decomposition.hpp`, `solve.hpp`, `eigen.hpp`, `svd.hpp`, `functions.hpp` and `generalized_eigen.hpp`. `matrix/linalg.hpp` includes them all with `matrix.hpp` ([#443](https://github.com/Wetmelon/damp/issues/443)). `control.hpp` includes `linalg.hpp`, so a file that includes `control.hpp` changes only its calls to `.inverse()`.
+`matrix/matrix.hpp` now holds only the matrix type, its views, and its patterns. The linear algebra is in six modules: `decomposition.hpp`, `solve.hpp`, `eigen.hpp`, `svd.hpp`, `functions.hpp`, and `generalized_eigen.hpp`. `matrix/linalg.hpp` includes them all with `matrix.hpp` ([#443](https://github.com/Wetmelon/damp/issues/443)). `control.hpp` includes `linalg.hpp`, so a file that includes `control.hpp` changes only its calls to `.inverse()`.
 
 | 0.5.1 | 0.5.2 |
 | --- | --- |
-| `#include "damp/matrix/matrix.hpp"` alone, with calls to `mat::solve`, `mat::cholesky`, `mat::compute_eigenvalues`, `mat::svd`, `mat::expm` or other linear algebra | `#include "damp/matrix/linalg.hpp"`, or the module the function is in: `solve.hpp` for `mat::solve`, `eigen.hpp` for `mat::compute_eigenvalues`, and so on |
+| `#include "damp/matrix/matrix.hpp"` alone, with calls to `mat::solve`, `mat::cholesky`, `mat::compute_eigenvalues`, `mat::svd`, `mat::expm`, or other linear algebra | `#include "damp/matrix/linalg.hpp"`, or the module the function is in: `solve.hpp` for `mat::solve`, `eigen.hpp` for `mat::compute_eigenvalues`, and so on |
 | `A.inverse()` on `Matrix` | `mat::inverse(A)`, in `solve.hpp`, which returns the same `damp::optional`. Use `mat::solve(A, B)` where the inverse only multiplies `B`. `DCM`, `Quaternion`, and `Transform4` keep `.inverse()` |
 
-`InputLimits` and `InputRateLimits` are now `ActuatorLimits` and `ActuatorRateLimits`, in `design/actuator_limits.hpp`. The fields `.input` and `.input_rate` of the limits structs are now `.actuator` and `.actuator_rate`, so `law.limits().actuator` reads as the option it came from ([#378](https://github.com/Wetmelon/damp/issues/378)). `InputDelay`, `InputDisturbance` and `OutputLimits` keep their names. This command (GNU `sed`) renames the types and the include:
+`InputLimits` and `InputRateLimits` are now `ActuatorLimits` and `ActuatorRateLimits`, in `design/actuator_limits.hpp`. The fields `.input` and `.input_rate` of the limits structs are now `.actuator` and `.actuator_rate`, so `law.limits().actuator` reads as the option it came from ([#378](https://github.com/Wetmelon/damp/issues/378)). `InputDelay`, `InputDisturbance`, and `OutputLimits` keep their names. This command (GNU `sed`) renames the types and the include:
 
 ```bash
 grep -rlE 'InputLimits|InputRateLimits|input_limits\.hpp' src | xargs sed -i -E 's/\bInputLimits\b/ActuatorLimits/g; s/\bInputRateLimits\b/ActuatorRateLimits/g; s#design/input_limits\.hpp#design/actuator_limits.hpp#g'

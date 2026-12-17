@@ -9,7 +9,7 @@
  * @file run_metrics.hpp
  * @brief Measures of a simulation's run: a response on a channel and a window, its error, and the command
  *
- * Host-only. Each takes the run, the channel and a window, so a SIL reads a second step or
+ * Host-only. Each takes the run, the channel, and a window, so a SIL reads a second step or
  * a disturbance without copying a trace out: `step_info(sim, 0, {1.0, 3.0}, r)`. The channel is an
  * output's index, or `StateIndex{i}` for a state. A window holds the samples with t₀ ≤ t ≤ t₁, and
  * every time returned counts from t₀. One with no sample returns the measure's defaults, not recovered.
@@ -63,7 +63,7 @@ struct CommandInfo {
 
 namespace detail {
 
-/** @brief A run with a time vector and output vectors: a SimulationResult, an LsimResult, a hybrid or a two-rate run. */
+/** @brief A run with a time vector and output vectors: a SimulationResult, an LsimResult, a hybrid, or a two-rate run. */
 template<typename R>
 concept OutputRun = requires(const R& run) {
     run.t.front();
@@ -243,7 +243,7 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
 }
 
 /**
- * @brief What the actuator sees of a run's command over a window: its peak, travel, reversals and time on its limits
+ * @brief What the actuator sees of a run's command over a window: its peak, travel, reversals, and time on its limits
  *
  * The plant filters a command that chatters, so a response alone does not show it. On a sampled
  * simulation the command is what the law returned at each tick in the window, held to the next; on

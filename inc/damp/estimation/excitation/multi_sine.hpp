@@ -21,7 +21,7 @@ namespace design {
 
 /**
  * @struct Tone
- * @brief Sets the amplitude, frequency and phase of one sine in a multi-sine.
+ * @brief Sets the amplitude, frequency, and phase of one sine in a multi-sine.
  *
  * @tparam T Scalar type
  */
@@ -40,7 +40,7 @@ struct Tone {
 
 /**
  * @struct MultiSineConfig
- * @brief Sets the tones of a multi-sine: the amplitude, frequency and phase of each.
+ * @brief Sets the tones of a multi-sine: the amplitude, frequency, and phase of each.
  *
  * Each entry of `tones` is a `design::Tone{.amplitude, .freq_hz, .phase_rad}`: an amplitude ≥ 0 in the
  * command's units, a frequency ≥ 0 in Hz, and a phase at time 0 in radians. At least one amplitude must
@@ -112,7 +112,7 @@ struct [[nodiscard]] MultiSineResult {
 /**
  * @brief Designs a multi-sine from its table of tones, at the sample period Ts.
  *
- * Designs a multi-sine, a sum of sines whose amplitudes, frequencies and phases you choose. Use it to
+ * Designs a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose. Use it to
  * excite a plant at several frequencies at once: the parallel bank of a `FrequencyResponseEstimator`
  * then measures the response at all of them in one block. Deploy the result as
  * `MultiSine excitation{res.as<float>()}`, and call `step()` once per tick. The signal does not end.
@@ -129,7 +129,7 @@ struct [[nodiscard]] MultiSineResult {
  * @tparam T      Scalar type
  * @param config The tones.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref MultiSineResult) holding the configuration, Ts and the status.
+ * @return Design result (@ref MultiSineResult) holding the configuration, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.
@@ -217,7 +217,7 @@ with_schroeder_phases(MultiSineConfig<NTones, T> config) {
  * @tparam T      Scalar type
  * @param config The tones, their phases ignored.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref MultiSineResult) holding the configuration with the phases set, Ts and the status.
+ * @return Design result (@ref MultiSineResult) holding the configuration with the phases set, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.
@@ -239,7 +239,7 @@ schroeder_multi_sine(const MultiSineConfig<NTones, T>& config, T Ts = T{0}) {
 
 /**
  * @ingroup discrete_controllers
- * @brief Generates a multi-sine, a sum of sines whose amplitudes, frequencies and phases you choose.
+ * @brief Generates a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose.
  *
  * Call `step()` once per tick. The signal does not end, so `done()` is false and you decide when to
  * stop. `step(t)` evaluates the signal at a time you give and does not move the internal time. Prefer

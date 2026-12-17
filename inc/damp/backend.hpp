@@ -11,7 +11,7 @@
  *        embeddable core needs, aliased into `damp`.
  *
  * The core does not hard-depend on the C++ standard library. It uses vocabulary
- * types, type traits, limits and concepts — `array`, `optional`, `tuple`/`pair`,
+ * types, type traits, limits, and concepts — `array`, `optional`, `tuple`/`pair`,
  * `is_same_v`, `numeric_limits`, `floating_point`, … — through the `damp::` aliases
  * defined here, which resolve to one of two backends selected at compile time:
  *
@@ -386,7 +386,7 @@ template<typename T>
 
 /**
  * @brief The end of an interval a clamp took a value to (damp::clamp_with_side): none, the lower
- *        end (the value came up to lo) or the upper end (it came down to hi). Its value is the
+ *        end (the value came up to lo), or the upper end (it came down to hi). Its value is the
  *        side's sign: lower −1, upper +1.
  */
 enum class ClampSide : int8_t {
@@ -419,7 +419,7 @@ struct Clamped {
  *
  * The value is damp::clamp's, min(max(lo, x), hi), bit for bit, so where the side is not read the
  * code is clamp's (a VMAXNM/VMINNM pair on FPv5 under -ffast-math). The side is read off that
- * value, which is lo, hi or x itself: one comparison of it with x says which way x moved, upper
+ * value, which is lo, hi, or x itself: one comparison of it with x says which way x moved, upper
  * where it came down, lower where it came up, none where it is x. No subtraction and no tolerance:
  * a law that decides on the side decides on what the clamp compared, never on a cut that must
  * round to exactly 0 (under -ffast-math the compiler may re-expand x in a difference v − x and
@@ -431,7 +431,7 @@ struct Clamped {
  *
  * Read off the value, the side costs one comparison and, where the law decides on it in the same
  * tick, a branch on its flags; taken from the clamp's own two comparisons it costs g++ 14 more on
- * Cortex-M4F, M7 and M33, which it branches for. A side kept for the next tick costs a three-way
+ * Cortex-M4F, M7, and M33, which it branches for. A side kept for the next tick costs a three-way
  * choice from the flags, about ten instructions a clamp under g++ 14: a law that decides then
  * compares the operands it keeps instead (StateFeedbackCore::integrate).
  */
@@ -501,7 +501,7 @@ namespace detail {
 inline void refuse_failed_design() noexcept {}
 
 /**
- * @brief A brace initializer with more rows, columns or elements than the Matrix it initializes.
+ * @brief A brace initializer with more rows, columns, or elements than the Matrix it initializes.
  * Not constexpr, so a constant-evaluated initialization becomes ill-formed; at run time the
  * entries past the matrix are dropped.
  */

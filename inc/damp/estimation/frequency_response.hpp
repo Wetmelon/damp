@@ -13,7 +13,7 @@
  *   and output samples, with the coherence of each point. A SteppedSine excites one frequency at a time,
  *   and a MultiSine all of them at once.
  * - design::extract_modes, design::extract_valleys and design::extract_frf_features find the resonances
- *   and anti-resonances of the table, with the frequency, damping ratio and gain of each.
+ *   and anti-resonances of the table, with the frequency, damping ratio, and gain of each.
  * - design::margins_from_frf reads the gain and phase margins of a measured open loop.
  *
  * Everything is of fixed size and allocates nothing, so the whole table lives on the target.
@@ -31,7 +31,7 @@
 namespace damp {
 
 /**
- * @brief Holds one measured point G(j2πf) of a frequency response: its magnitude, phase and coherence.
+ * @brief Holds one measured point G(j2πf) of a frequency response: its magnitude, phase, and coherence.
  *
  * @tparam T Scalar type
  */
@@ -121,7 +121,7 @@ struct FrfLockIn {
  * - All frequencies at once, with a `MultiSine`: `configure_bin()` sets each point, and
  *   `push_bank(u, y)` takes each sample. Every block updates all the points.
  *
- * `table()` then holds the magnitude, the phase and the coherence of each point. Pass it to
+ * `table()` then holds the magnitude, the phase, and the coherence of each point. Pass it to
  * `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of an
  * open loop.
  *
@@ -733,7 +733,7 @@ template<size_t NFreq, size_t MaxModes, typename T>
 /**
  * @brief Finds at most MaxModes local maxima of |G| in the table, the highest first.
  *
- * Extracts the resonances of a measured frequency response, with the frequency, the damping ratio and
+ * Extracts the resonances of a measured frequency response, with the frequency, the damping ratio, and
  * the gain of each. Use them to place a `design::notch`, for example. The table is the one a
  * `FrequencyResponseEstimator` measured, its frequencies in ascending order.
  *
@@ -773,7 +773,7 @@ template<size_t NFreq, size_t MaxModes, typename T = float>
  * @brief Finds at most MaxModes local minima of |G| in the table, the deepest first.
  *
  * Extracts the anti-resonances of a measured frequency response, with the frequency, the damping ratio
- * and the gain of each. Use them to place the zeros of a two-mass model, or a `design::peaking` filter,
+ *, and the gain of each. Use them to place the zeros of a two-mass model, or a `design::peaking` filter,
  * for example. The table is the one a `FrequencyResponseEstimator` measured, its frequencies in
  * ascending order.
  *

@@ -20,7 +20,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`AdaptiveStepIntegrator`](inc/damp/simulation/integrator.hpp#L134) | concept | Simulation / SIL harness (host) | Integrator that reports a genuine embedded local-error estimate |
 | [`AdaptiveStepSolver`](inc/damp/simulation/solver.hpp#L412) | block | Simulation / SIL harness (host) | Adaptive-step ODE solver |
 | [`AdaptOutOfRange`](inc/damp/toolbox/lookup.hpp#L46) | enum | Embedded helpers (controls-adjacent utilities) | Selects what AdaptiveLut1D and AdaptiveLut2D do with a sample outside the breakpoint span |
-| [`AdmmSettings`](inc/damp/controllers/qp_solvers.hpp#L248) | block | Runtime controllers | Sets the penalty, the tolerances and the relaxation of an ADMM solve (+1 more overload) |
+| [`AdmmSettings`](inc/damp/controllers/qp_solvers.hpp#L248) | block | Runtime controllers | Sets the penalty, the tolerances, and the relaxation of an ADMM solve (+1 more overload) |
 | [`AdmmSolver`](inc/damp/controllers/qp_solvers.hpp#L353) | block | Runtime controllers | Solves a tick's QP by ADMM to a set tolerance, starting from the last tick's solution (+1 more overload) |
 | [`adrc`](inc/damp/controllers/adrc.hpp#L315) | function | Design-time synthesis (not PWM-rate) | Designs a linear ADRC law from controller and observer bandwidths and the plant gain, deployed at Ts |
 | [`ADRCController`](inc/damp/controllers/adrc.hpp#L417) | block | Runtime controllers | Runs an active disturbance rejection controller (ADRC), which estimates the total disturbance on a first- or second-order plant and cancels it |
@@ -49,16 +49,16 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`asin`](inc/damp/math/math.hpp#L130) | function | Scalar math, complex & frames | Arcsine ∈ [−π/2, π/2]. Input is clamped to [−1, 1] in both paths so behavior matches at compile and run time (std::asin would return NaN for \|x\| > 1) |
 | [`atan`](inc/damp/math/math.hpp#L116) | function | Scalar math, complex & frames | Single-argument arctangent ∈ (−π/2, π/2) |
 | [`atan2`](inc/damp/math/math.hpp#L104) | function | Scalar math, complex & frames | Two-argument arctangent, atan2(y, x) ∈ [−π, π] |
-| [`AttitudeNoise`](inc/damp/estimation/eskf.hpp#L113) | block | Observers & estimators | Gives an attitude filter the noise of its gyroscope, accelerometer and magnetometer, and its initial uncertainty |
+| [`AttitudeNoise`](inc/damp/estimation/eskf.hpp#L113) | block | Observers & estimators | Gives an attitude filter the noise of its gyroscope, accelerometer, and magnetometer, and its initial uncertainty |
 | [`AxisInput`](inc/damp/toolbox/io.hpp#L163) | block | Embedded helpers (controls-adjacent utilities) | Shapes a joystick or RC stick reading into a command |
 | [`AxisPosition`](inc/damp/encoder/axis_position.hpp#L48) | block | Embedded helpers (controls-adjacent utilities) | Holds the position of a rotary or linear axis as an exact count together with its scale |
 | [`backward_substitute_transpose`](inc/damp/matrix/solve.hpp#L80) | function | Linear algebra | Backward substitution for Lᴴx = b (Lᵀx = b for real T) |
 | [`BackwardEuler`](inc/damp/simulation/integrator.hpp#L362) | block | Simulation / SIL harness (host) | Backward Euler integrator |
-| [`balance_states`](inc/damp/systems/realization.hpp#L87) | function | LTI systems (SS / TF / ZPK / discretize) | Balance a model by a diagonal state scaling, so A, B and C have comparable magnitudes |
+| [`balance_states`](inc/damp/systems/realization.hpp#L87) | function | LTI systems (SS / TF / ZPK / discretize) | Balance a model by a diagonal state scaling, so A, B, and C have comparable magnitudes |
 | [`balanced_norm`](inc/damp/design/stability.hpp#L37) | function | Design-time synthesis (not PWM-rate) | ‖D⁻¹·A_cl·D‖_F, D the scaling of mat::detail::balance_exponents: the scale of the roundoff of A_cl's poles, in no unit of the states' |
 | [`balanced_realization`](inc/damp/design/model_reduction.hpp#L496) | function | Design-time synthesis (not PWM-rate) | Transforms a stable model to balanced coordinates, its states in order of their Hankel singular values |
 | [`balanced_reduction`](inc/damp/design/model_reduction.hpp#L616) | function | Design-time synthesis (not PWM-rate) | Reduces a stable model to `NR` balanced states |
-| [`BalancedRealizationResult`](inc/damp/design/model_reduction.hpp#L79) | block | Design-time synthesis (not PWM-rate) | Holds a balanced realization: the model, its Hankel singular values and the transform |
+| [`BalancedRealizationResult`](inc/damp/design/model_reduction.hpp#L79) | block | Design-time synthesis (not PWM-rate) | Holds a balanced realization: the model, its Hankel singular values, and the transform |
 | [`BalancedReductionResult`](inc/damp/design/model_reduction.hpp#L105) | block | Design-time synthesis (not PWM-rate) | Holds a reduced-order model from balanced truncation or residualization, and its error bound |
 | [`balreal`](inc/damp/matlab.hpp#L396) | function | MATLAB®-style aliases (host) | MATLAB® short alias for design::balanced_realization |
 | [`balred`](inc/damp/matlab.hpp#L415) | function | MATLAB®-style aliases (host) | MATLAB® short alias for design::balanced_reduction to NR states |
@@ -93,9 +93,9 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`cbrt`](inc/damp/math/math.hpp#L91) | function | Scalar math, complex & frames | Cube root (preserves sign for negative x) |
 | [`ceil`](inc/damp/math/math.hpp#L406) | function | Scalar math, complex & frames | Ceiling — smallest integer ≥ x |
 | [`checked_status`](inc/damp/design/status.hpp#L92) | function | Design-time synthesis (not PWM-rate) | The status of a design whose checks are its sample time and its parameters: invalid_sample_time when the sample time fails, else invalid_parameter when a parameter does, else ok |
-| [`chirp`](inc/damp/estimation/excitation/chirp.hpp#L138) | function | Observers & estimators | Designs a chirp from its amplitude, its two frequencies and its duration, at the sample period Ts |
+| [`chirp`](inc/damp/estimation/excitation/chirp.hpp#L138) | function | Observers & estimators | Designs a chirp from its amplitude, its two frequencies, and its duration, at the sample period Ts |
 | [`Chirp`](inc/damp/estimation/excitation/chirp.hpp#L164) | block | Observers & estimators | Generates a chirp, a sine whose frequency sweeps from one value to another over a set time |
-| [`ChirpConfig`](inc/damp/estimation/excitation/chirp.hpp#L40) | block | Observers & estimators | Sets a chirp's amplitude, the two frequencies it sweeps between, its duration and its sweep law |
+| [`ChirpConfig`](inc/damp/estimation/excitation/chirp.hpp#L40) | block | Observers & estimators | Sets a chirp's amplitude, the two frequencies it sweeps between, its duration, and its sweep law |
 | [`ChirpMode`](inc/damp/estimation/excitation/chirp.hpp#L24) | enum | Observers & estimators | Selects how a chirp's frequency moves from its start to its end |
 | [`ChirpResult`](inc/damp/estimation/excitation/chirp.hpp#L83) | block | Observers & estimators | Design result for a chirp: its configuration, its period, and whether and why it failed. Chirp runs it |
 | [`cholesky`](inc/damp/matrix/decomposition.hpp#L170) | function | Linear algebra | Cholesky decomposition for positive-definite matrices |
@@ -105,7 +105,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`clamp_side`](inc/damp/backend.hpp#L406) | function | Core, configuration & backend vocabulary | The side clamps took x to, read off what they made of it, `v`: upper where v is below x (it came down to an upper end), lower where above, none where they are equal (v is x itself where nothing bound). One comparison of the operands, the rule damp::clamp_with_side reads one clamp's side by and a law a chain of clamps' (detail::SisoCommand::emit_with_side). A NaN gives one of the three, whichever the comparison gave |
 | [`clamp_with_side`](inc/damp/backend.hpp#L439) | function | Core, configuration & backend vocabulary | x clamped to [lo, hi] as damp::clamp clamps it, and the end it was clamped to |
 | [`Clamped`](inc/damp/backend.hpp#L412) | block | Core, configuration & backend vocabulary | A value clamped to an interval and the end it was clamped to (damp::clamp_with_side) |
-| [`ClampSide`](inc/damp/backend.hpp#L392) | enum | Core, configuration & backend vocabulary | The end of an interval a clamp took a value to (damp::clamp_with_side): none, the lower end (the value came up to lo) or the upper end (it came down to hi). Its value is the side's sign: lower −1, upper +1 |
+| [`ClampSide`](inc/damp/backend.hpp#L392) | enum | Core, configuration & backend vocabulary | The end of an interval a clamp took a value to (damp::clamp_with_side): none, the lower end (the value came up to lo), or the upper end (it came down to hi). Its value is the side's sign: lower −1, upper +1 |
 | [`clarke_park_transform`](inc/damp/math/transforms.hpp#L405) | function | Scalar math, complex & frames | Fused Clarke-Park transform (abc → dq) |
 | [`clarke_transform`](inc/damp/math/transforms.hpp#L278) | function | Scalar math, complex & frames | Clarke transform (abc → αβ) |
 | [`classical_dob`](inc/damp/estimation/dob.hpp#L629) | function | Observers & estimators | Designs the classical disturbance observer of a continuous nominal plant sampled at Ts, with a Q filter of NQ first-order sections (+1 more overload) |
@@ -122,7 +122,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`ColView`](inc/damp/matrix/views.hpp#L331) | block | Linear algebra | Non-owning column view of a matrix |
 | [`comb_notch_window`](inc/damp/filters/moving_average.hpp#L37) | function | Filters & signal conditioning | Returns the MovingAverage window that removes a ripple and all its harmonics |
 | [`combine_quadrature`](inc/damp/encoder/sincos.hpp#L132) | function | Embedded helpers (controls-adjacent utilities) | Combines a quadrature counter with the phase inside the period into an absolute position |
-| [`command_info`](inc/damp/analysis/run_metrics.hpp#L260) | function | Frequency-domain analysis (host) | What the actuator sees of a run's command over a window: its peak, travel, reversals and time on its limits |
+| [`command_info`](inc/damp/analysis/run_metrics.hpp#L260) | function | Frequency-domain analysis (host) | What the actuator sees of a run's command over a window: its peak, travel, reversals, and time on its limits |
 | [`CommandInfo`](inc/damp/analysis/run_metrics.hpp#L53) | block | Frequency-domain analysis (host) | What an actuator sees of a command over a window |
 | [`CommandProjectionResult`](inc/damp/controllers/action_governor.hpp#L89) | block | Design-time synthesis (not PWM-rate) | Holds a projected command, whether it was changed, and how the projection ended |
 | [`companion_form`](inc/damp/systems/realization.hpp#L626) | function | LTI systems (SS / TF / ZPK / discretize) | Companion form of a SISO model, MATLAB®'s canon(sys, 'companion'): B = e₁, −α in A's last column |
@@ -153,7 +153,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`cross_check_analog`](inc/damp/toolbox/conditioning.hpp#L552) | function | Embedded helpers (controls-adjacent utilities) | Compares two calibrated readings of redundant sensors and returns their agreed value, or why there is none |
 | [`CTD`](inc/damp/toolbox/iec61131.hpp#L343) | block | Embedded helpers (controls-adjacent utilities) | Counts rising edges down from a preset and signals when the count reaches 0 (the CTD down-counter) |
 | [`ctrb`](inc/damp/matlab.hpp#L439) | function | MATLAB®-style aliases (host) | MATLAB® short alias for controllability_matrix (+1 more overload) |
-| [`ctrbf`](inc/damp/matlab.hpp#L594) | function | MATLAB®-style aliases (host) | MATLAB® ctrbf(A, B, C): controllability staircase form, its orthogonal transform and rank |
+| [`ctrbf`](inc/damp/matlab.hpp#L594) | function | MATLAB®-style aliases (host) | MATLAB® ctrbf(A, B, C): controllability staircase form, its orthogonal transform, and rank |
 | [`CTU`](inc/damp/toolbox/iec61131.hpp#L305) | block | Embedded helpers (controls-adjacent utilities) | Counts rising edges up from 0 and signals when the count reaches a preset (the CTU up-counter) |
 | [`CTUD`](inc/damp/toolbox/iec61131.hpp#L382) | block | Embedded helpers (controls-adjacent utilities) | Counts rising edges up and down and signals at the preset and at 0 (the CTUD up-down counter) |
 | [`current_loop_pi`](inc/damp/motor/foc.hpp#L66) | function | Motor control pack (if present) | The PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, deployed at `Ts`: design::pid of the gains Kp = ω_c·L, Kᵢ = ω_c·R |
@@ -196,7 +196,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`diskmargin`](inc/damp/matlab.hpp#L1642) | function | MATLAB®-style aliases (host) | Disk margin of a SISO loop (+1 more overload) |
 | [`DiskMarginResult`](inc/damp/analysis/disk_margin.hpp#L36) | block | Frequency-domain analysis (host) | Disk margin of a SISO loop: the disk size α and the gain and phase margins it guarantees |
 | [`DisturbanceLimits`](inc/damp/design/actuator_limits.hpp#L145) | block | Design-time synthesis (not PWM-rate) | Bounds the disturbance estimate d̂, per disturbance state, in d's units |
-| [`DisturbanceModel`](inc/damp/design/disturbance.hpp#L548) | concept | Design-time synthesis (not PWM-rate) | A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance (every one but Absent) |
+| [`DisturbanceModel`](inc/damp/design/disturbance.hpp#L548) | concept | Design-time synthesis (not PWM-rate) | A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance (every one but Absent) |
 | [`DisturbanceModelFor`](inc/damp/design/disturbance.hpp#L564) | concept | Design-time synthesis (not PWM-rate) | A disturbance model on a plant of NX states and NY outputs in T: a CustomDisturbance of those sizes and scalar, or one that takes the plant's own |
 | [`DLATCH`](inc/damp/toolbox/iec61131.hpp#L468) | block | Embedded helpers (controls-adjacent utilities) | Passes a data bit through while enabled and holds it otherwise (a transparent D latch) |
 | [`dlqe`](inc/damp/matlab.hpp#L1111) | function | MATLAB®-style aliases (host) | Discrete linear-quadratic estimator from matrices (MATLAB®'s dlqe) |
@@ -240,12 +240,12 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`ErrorTolerance`](inc/damp/simulation/solver.hpp#L304) | block | Simulation / SIL harness (host) | Scalar-or-vector local-error tolerance for adaptive ODE control |
 | [`esc`](inc/damp/controllers/esc.hpp#L308) | function | Design-time synthesis (not PWM-rate) | Designs an extremum-seeking controller from its dither, adaptation gain, and filter corners, deployed at Ts |
 | [`esc_mppt`](inc/damp/controllers/esc.hpp#L365) | function | Design-time synthesis (not PWM-rate) | Designs an extremum-seeking controller that maximizes a measured power by perturbing the operating point (a converter's duty cycle or reference voltage), deployed at Ts |
-| [`ESCGains`](inc/damp/controllers/esc.hpp#L153) | block | Runtime controllers | Holds an extremum-seeking law's dither, adaptation gain and filter corners, which `ExtremumSeekingController` retunes at run time |
+| [`ESCGains`](inc/damp/controllers/esc.hpp#L153) | block | Runtime controllers | Holds an extremum-seeking law's dither, adaptation gain, and filter corners, which `ExtremumSeekingController` retunes at run time |
 | [`ESCLimits`](inc/damp/controllers/esc.hpp#L104) | block | Runtime controllers | Holds the limits of an extremum-seeking law: on the input it applies, û plus the dither, and on its operating point û |
-| [`ESCResult`](inc/damp/controllers/esc.hpp#L177) | block | Design-time synthesis (not PWM-rate) | Holds an extremum-seeking design: the gains, the direction and demodulation phase, the initial operating point, the limits and the Ts the runtime starts from |
+| [`ESCResult`](inc/damp/controllers/esc.hpp#L177) | block | Design-time synthesis (not PWM-rate) | Holds an extremum-seeking design: the gains, the direction and demodulation phase, the initial operating point, the limits, and the Ts the runtime starts from |
 | [`ESCSpec`](inc/damp/controllers/esc.hpp#L78) | block | Runtime controllers | Specifies an extremum-seeking controller's dither, adaptation gain, and filter corner frequencies; Ts is passed beside it |
 | [`eskf_imu`](inc/damp/estimation/eskf.hpp#L272) | function | Observers & estimators | Designs an attitude filter for a gyroscope and an accelerometer, from the noise of the two sensors |
-| [`eskf_marg`](inc/damp/estimation/eskf.hpp#L313) | function | Observers & estimators | Designs an attitude filter for a gyroscope, an accelerometer and a magnetometer, from their noise |
+| [`eskf_marg`](inc/damp/estimation/eskf.hpp#L313) | function | Observers & estimators | Designs an attitude filter for a gyroscope, an accelerometer, and a magnetometer, from their noise |
 | [`ESKFOrientationFilter`](inc/damp/estimation/sensor_fusion.hpp#L1353) | block | Observers & estimators | Runs an error-state Kalman filter that estimates an orientation and the gyroscope's bias from an IMU, with or without a magnetometer |
 | [`ESKFPredictFn`](inc/damp/estimation/eskf.hpp#L343) | concept | Observers & estimators | Callable that returns one predict step's transition F, or F and G in an |
 | [`ESKFResult`](inc/damp/estimation/eskf.hpp#L143) | block | Observers & estimators | Error-state Kalman filter design: the process-noise density, the readings' covariance, the initial covariance, and whether and why it failed |
@@ -272,7 +272,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`extract_frf_features`](inc/damp/estimation/frequency_response.hpp#L831) | function | Observers & estimators | Finds at most MaxPeaks local maxima and MaxValleys local minima of \|G\| in the table |
 | [`extract_modes`](inc/damp/estimation/frequency_response.hpp#L765) | function | Observers & estimators | Finds at most MaxModes local maxima of \|G\| in the table, the highest first |
 | [`extract_valleys`](inc/damp/estimation/frequency_response.hpp#L802) | function | Observers & estimators | Finds at most MaxModes local minima of \|G\| in the table, the deepest first |
-| [`Extrapolation`](inc/damp/toolbox/lookup.hpp#L34) | enum | Embedded helpers (controls-adjacent utilities) | Selects what a Lut1D, Lut2D or Lut3D query beyond its breakpoints returns |
+| [`Extrapolation`](inc/damp/toolbox/lookup.hpp#L34) | enum | Embedded helpers (controls-adjacent utilities) | Selects what a Lut1D, Lut2D, or Lut3D query beyond its breakpoints returns |
 | [`ExtremumSeekingController`](inc/damp/controllers/esc.hpp#L432) | block | Runtime controllers | Runs an extremum-seeking controller, which moves an input toward the maximum or the minimum of a measured objective without a model |
 | [`ExtremumType`](inc/damp/controllers/esc.hpp#L56) | enum | Runtime controllers | Selects whether an extremum-seeking law climbs to a maximum or descends to a minimum of the objective |
 | [`eye`](inc/damp/matlab.hpp#L662) | function | MATLAB®-style aliases (host) | Create an identity matrix of size n x n |
@@ -305,7 +305,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`FirstOrderSectionResult`](inc/damp/filters/first_order_section.hpp#L64) | block | Filters & signal conditioning | Holds the coefficients of a first-order section, which FirstOrderSection runs |
 | [`FirType`](inc/damp/filters/fir.hpp#L29) | enum | Filters & signal conditioning | Names the band a FIR design passes, for design::fir and matlab::fir1 |
 | [`FirWindow`](inc/damp/filters/fir.hpp#L43) | enum | Filters & signal conditioning | Names the window that shapes the truncated impulse response of a FIR design |
-| [`fit_friction`](inc/damp/estimation/friction_identification.hpp#L304) | function | Observers & estimators | Fits Fc, Fs, vs, Fv and an offset to the forces measured at a set of steady speeds |
+| [`fit_friction`](inc/damp/estimation/friction_identification.hpp#L304) | function | Observers & estimators | Fits Fc, Fs, vs, Fv, and an offset to the forces measured at a set of steady speeds |
 | [`fixed_solve`](inc/damp/simulation/solver.hpp#L288) | function | Simulation / SIL harness (host) | Fixed-step solve in one call |
 | [`FixedGainObserver`](inc/damp/estimation/fixed_gain_observer.hpp#L190) | block | Observers & estimators | Runs a state observer with a constant gain: a steady-state Kalman gain, one that places the error poles, or one you give |
 | [`FixedInputs`](inc/damp/design/trim.hpp#L84) | block | Design-time synthesis (not PWM-rate) | Holds the listed inputs at their `OperatingPoint` values during a trim, as in `FixedInputs{0}` (+1 more overload) |
@@ -327,7 +327,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`FrfFeatureKind`](inc/damp/estimation/frequency_response.hpp#L422) | enum | Observers & estimators | Tells a peak of \|G\| (a resonance) from a valley (an anti-resonance) |
 | [`FrfFeatureResult`](inc/damp/estimation/frequency_response.hpp#L495) | block | Observers & estimators | The peaks and the valleys of a measured frequency response |
 | [`FrfMargins`](inc/damp/estimation/frequency_response.hpp#L518) | block | Observers & estimators | The stability margins of a measured open loop |
-| [`FrfPoint`](inc/damp/estimation/frequency_response.hpp#L39) | block | Observers & estimators | Holds one measured point G(j2πf) of a frequency response: its magnitude, phase and coherence |
+| [`FrfPoint`](inc/damp/estimation/frequency_response.hpp#L39) | block | Observers & estimators | Holds one measured point G(j2πf) of a frequency response: its magnitude, phase, and coherence |
 | [`FrictionFitResult`](inc/damp/estimation/friction_identification.hpp#L33) | block | Observers & estimators | Result of a friction fit: the curve's parameters, the offset in the data, the residual, and whether and why the fit failed |
 | [`FrictionParams`](inc/damp/systems/friction.hpp#L51) | block | LTI systems (SS / TF / ZPK / discretize) | Sets the parameters of a friction model, shared by stribeck_force and LuGre |
 | [`full_qr`](inc/damp/matrix/decomposition.hpp#L996) | function | Linear algebra | Full QR factorization via Householder reflections (real or complex T) |
@@ -337,7 +337,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`GainSpec`](inc/damp/controllers/state_feedback_types.hpp#L327) | concept | Runtime controllers | The spec of a law's gain: LQRCost for the LQ gain, Poles for a placed one, a Gain for one given. The spec is an argument, never an option |
 | [`gang_of_four`](inc/damp/analysis/sensitivity.hpp#L207) | function | Frequency-domain analysis (host) | Gang of four of a plant P and a controller C on the error, u = C(r − y) |
 | [`gang_of_seven`](inc/damp/analysis/sensitivity.hpp#L150) | function | Frequency-domain analysis (host) | Gang of seven of a plant and a two-degree-of-freedom controller u = K[r; y] |
-| [`GangOfFourResult`](inc/damp/analysis/sensitivity.hpp#L29) | block | Frequency-domain analysis (host) | Gang of four of a loop u = C(r − y): S, T, PS and CS, each a state-space model on the closed loop's states |
+| [`GangOfFourResult`](inc/damp/analysis/sensitivity.hpp#L29) | block | Frequency-domain analysis (host) | Gang of four of a loop u = C(r − y): S, T, PS, and CS, each a state-space model on the closed loop's states |
 | [`GangOfSevenResult`](inc/damp/analysis/sensitivity.hpp#L45) | block | Frequency-domain analysis (host) | Gang of seven of a two-degree-of-freedom loop u = K[r; y]: the gang of four of its feedback path plus the reference responses |
 | [`generalized_eigenvalues`](inc/damp/matrix/generalized_eigen.hpp#L907) | function | Linear algebra | Generalized eigenvalues of the real pencil A − λB: the λ with det(A − λB) = 0 |
 | [`GeneralizedEigenResult`](inc/damp/matrix/generalized_eigen.hpp#L63) | block | Linear algebra | Generalized eigenvalues of A − λB: the finite ones, and how many there are |
@@ -399,12 +399,12 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`ins_update_position`](inc/damp/estimation/ins_eskf.hpp#L473) | function | Observers & estimators | Corrects the state with a position reading, y = p + R·ℓ with the lever arm ℓ |
 | [`ins_update_velocity`](inc/damp/estimation/ins_eskf.hpp#L506) | function | Observers & estimators | Corrects the state with a velocity reading at the IMU's origin (no lever arm) |
 | [`ins_update_zupt`](inc/damp/estimation/ins_eskf.hpp#L526) | function | Observers & estimators | Corrects the state with a velocity of zero, while the IMU is known to be at rest (ZUPT) |
-| [`InsNavigator`](inc/damp/estimation/ins_eskf.hpp#L728) | block | Observers & estimators | Runs a strapdown inertial navigator, which estimates position, velocity, orientation and the IMU's biases from an IMU and aiding readings |
+| [`InsNavigator`](inc/damp/estimation/ins_eskf.hpp#L728) | block | Observers & estimators | Runs a strapdown inertial navigator, which estimates position, velocity, orientation, and the IMU's biases from an IMU and aiding readings |
 | [`InsNoise`](inc/damp/estimation/ins_eskf.hpp#L194) | block | Observers & estimators | Gives an inertial navigator the noise of its IMU and of a position reading, and its initial uncertainty |
-| [`InsState`](inc/damp/estimation/ins_mechanization.hpp#L139) | block | Observers & estimators | Holds a strapdown navigation state: orientation, velocity, position and the IMU's biases |
+| [`InsState`](inc/damp/estimation/ins_mechanization.hpp#L139) | block | Observers & estimators | Holds a strapdown navigation state: orientation, velocity, position, and the IMU's biases |
 | [`instantaneous_power`](inc/damp/math/transforms.hpp#L497) | function | Scalar math, complex & frames | Instantaneous active and reactive power from dq quantities (+1 more overload) |
 | [`InstantaneousPower`](inc/damp/math/transforms.hpp#L458) | block | Scalar math, complex & frames | Instantaneous active and reactive power |
-| [`IntegralAction`](inc/damp/controllers/state_feedback_types.hpp#L468) | block | Runtime controllers | Adds integral action on y_ref − y, with its own cost, limits and anti-windup (+1 more overload) |
+| [`IntegralAction`](inc/damp/controllers/state_feedback_types.hpp#L468) | block | Runtime controllers | Adds integral action on y_ref − y, with its own cost, limits, and anti-windup (+1 more overload) |
 | [`IntegralDesign`](inc/damp/controllers/state_feedback_types.hpp#L528) | block | Runtime controllers | The integral action of a design: the integrated outputs, their maps of the state and the input, the per-sample step, and the maps the anti-windup moves the integrators through |
 | [`IntegrationResult`](inc/damp/simulation/integrator.hpp#L62) | block | Simulation / SIL harness (host) | Result of an integration step |
 | [`InteriorPointSolver`](inc/damp/controllers/qp_solvers.hpp#L721) | block | Runtime controllers | Solves a tick's QP by an interior-point method, in about as many steps however many limits bind |
@@ -504,9 +504,9 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`lqgtrack`](inc/damp/matlab.hpp#L1332) | function | MATLAB®-style aliases (host) | Linear-Quadratic-Gaussian design with integral action for tracking (+2 more overloads) |
 | [`lqi`](inc/damp/matlab.hpp#L1215) | function | MATLAB®-style aliases (host) | Linear-Quadratic Integral design for tracking (+2 more overloads) |
 | [`lqr`](inc/damp/matlab.hpp#L1039) | function | MATLAB®-style aliases (host) | Continuous-time LQR design (MATLAB®'s lqr) |
-| [`LQRCost`](inc/damp/design/lqr_cost.hpp#L47) | block | Design-time synthesis (not PWM-rate) | Weights the states, the inputs and their cross term in an LQ cost: ∫ (xᵀQx + uᵀRu + 2xᵀNu) dt, or its sum per step on a discrete plant |
+| [`LQRCost`](inc/damp/design/lqr_cost.hpp#L47) | block | Design-time synthesis (not PWM-rate) | Weights the states, the inputs, and their cross term in an LQ cost: ∫ (xᵀQx + uᵀRu + 2xᵀNu) dt, or its sum per step on a discrete plant |
 | [`lqrd`](inc/damp/matlab.hpp#L1074) | function | MATLAB®-style aliases (host) | Sampled-data LQR from a continuous plant: ZOH dynamics + Van Loan cost (MATLAB®'s lqrd) (+1 more overload) |
-| [`LQRResult`](inc/damp/design/riccati.hpp#L1595) | block | Design-time synthesis (not PWM-rate) | The bare LQR gain [K, S, e]: what matlab::lqr, dlqr and lqry return |
+| [`LQRResult`](inc/damp/design/riccati.hpp#L1595) | block | Design-time synthesis (not PWM-rate) | The bare LQR gain [K, S, e]: what matlab::lqr, dlqr, and lqry return |
 | [`lqry`](inc/damp/matlab.hpp#L1161) | function | MATLAB®-style aliases (host) | Output-weighted continuous LQR (state cost Q = Cᵀ Q_y C) (+1 more overload) |
 | [`lsim`](inc/damp/analysis/time_response.hpp#L284) | function | Frequency-domain analysis (host) | Forced time response of a (MIMO) state-space system to an input signal (+1 more overload) |
 | [`lsiminfo`](inc/damp/matlab.hpp#L1510) | function | MATLAB®-style aliases (host) | Transient characteristics of a signal: analysis::response_info |
@@ -524,13 +524,13 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`lyapchol`](inc/damp/matlab.hpp#L1743) | function | MATLAB®-style aliases (host) | MATLAB® alias for the Cholesky factor of the continuous Lyapunov solution (X = RᵀR) |
 | [`lyapunov_cholesky`](inc/damp/design/lyapunov.hpp#L500) | function | Design-time synthesis (not PWM-rate) | Cholesky factor of the continuous Lyapunov solution: A X + X Aᵀ + B Bᵀ = 0, X = RᵀR |
 | [`madgwick`](inc/damp/estimation/sensor_fusion.hpp#L282) | function | Observers & estimators | Designs a Madgwick filter from the gain β you choose (+1 more overload) |
-| [`MadgwickFilter`](inc/damp/estimation/sensor_fusion.hpp#L832) | block | Observers & estimators | Runs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer and a magnetometer by gradient descent |
+| [`MadgwickFilter`](inc/damp/estimation/sensor_fusion.hpp#L832) | block | Observers & estimators | Runs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a magnetometer by gradient descent |
 | [`MadgwickGains`](inc/damp/estimation/sensor_fusion.hpp#L209) | block | Observers & estimators | Gives the gain β of a Madgwick filter directly |
 | [`MadgwickResult`](inc/damp/estimation/sensor_fusion.hpp#L227) | block | Observers & estimators | Madgwick filter design: its gain β, and whether and why it failed |
 | [`MadgwickSpec`](inc/damp/estimation/sensor_fusion.hpp#L191) | block | Observers & estimators | Sets a Madgwick filter's gain from its gyroscope's measurement error |
 | [`mag2db`](inc/damp/math/math.hpp#L602) | function | Scalar math, complex & frames | Magnitude to decibels, 20·log10(mag) |
 | [`mahony`](inc/damp/estimation/sensor_fusion.hpp#L406) | function | Observers & estimators | Designs a Mahony filter from its proportional and integral gains |
-| [`MahonyFilter`](inc/damp/estimation/sensor_fusion.hpp#L1001) | block | Observers & estimators | Runs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a gyroscope, an accelerometer and a magnetometer |
+| [`MahonyFilter`](inc/damp/estimation/sensor_fusion.hpp#L1001) | block | Observers & estimators | Runs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a gyroscope, an accelerometer, and a magnetometer |
 | [`MahonyGains`](inc/damp/estimation/sensor_fusion.hpp#L329) | block | Observers & estimators | Sets the proportional and integral gains of a Mahony filter, which act on the orientation error |
 | [`MahonyResult`](inc/damp/estimation/sensor_fusion.hpp#L348) | block | Observers & estimators | Mahony filter design: its gains Kp and Ki, and whether and why it failed |
 | [`make1DOF`](inc/damp/matlab.hpp#L357) | function | MATLAB®-style aliases (host) | Force 1-DOF setpoint weights on a PID design result (b=c=1) |
@@ -545,7 +545,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`max_iq`](inc/damp/motor/spm.hpp#L113) | function | Motor control pack (if present) | Max positive i_q for an SPM (i_d = 0) at electrical speed |
 | [`max_torque_at_speed`](inc/damp/motor/spm.hpp#L169) | function | Motor control pack (if present) | SPM max-torque point at a mechanical speed (i_d = 0 only) |
 | [`maximal_invariant_set`](inc/damp/design/invariant_set.hpp#L286) | function | Design-time synthesis (not PWM-rate) | Computes the largest set of states from which x⁺ = A x stays inside G₀ x ≤ h₀ |
-| [`MeasuredDisturbance`](inc/damp/design/disturbance.hpp#L404) | block | Design-time synthesis (not PWM-rate) | Feeds forward an input you measure but don't command, such as a load torque, a feed rate or the ambient temperature, read each tick |
+| [`MeasuredDisturbance`](inc/damp/design/disturbance.hpp#L404) | block | Design-time synthesis (not PWM-rate) | Feeds forward an input you measure but don't command, such as a load torque, a feed rate ,        or the ambient temperature, read each tick |
 | [`MeasuredOutputs`](inc/damp/design/close_loop.hpp#L76) | block | Design-time synthesis (not PWM-rate) | Selects the plant outputs that the outer law reads, as in `MeasuredOutputs{1}` |
 | [`Measurement`](inc/damp/concepts.hpp#L322) | concept | Core, configuration & backend vocabulary | Nonlinear measurement y = h(x, u): a callable returning y as a ColVec<NY, T> |
 | [`MeasurementJacobian`](inc/damp/concepts.hpp#L335) | block | Core, configuration & backend vocabulary | Analytic Jacobians of a Measurement model at (x, u), returned by its jacobian(x, u) |
@@ -559,7 +559,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`middlebrook`](inc/damp/analysis/frequency.hpp#L1133) | function | Frequency-domain analysis (host) | Middlebrook stability analysis of a cascaded source and load from their impedances |
 | [`MiddlebrookResult`](inc/damp/analysis/frequency.hpp#L939) | block | Frequency-domain analysis (host) | Result of Middlebrook minor loop gain analysis |
 | [`min`](inc/damp/backend.hpp#L340) | function | Core, configuration & backend vocabulary | The smaller of a and b, by value; a tie returns a, and so does a NaN without -ffast-math (+1 more overload) |
-| [`MinimalRealizationResult`](inc/damp/design/minreal.hpp#L88) | block | Design-time synthesis (not PWM-rate) | Holds a minimal realization: the reduced model, its order and the number of states removed |
+| [`MinimalRealizationResult`](inc/damp/design/minreal.hpp#L88) | block | Design-time synthesis (not PWM-rate) | Holds a minimal realization: the reduced model, its order, and the number of states removed |
 | [`minmax`](inc/damp/backend.hpp#L452) | function | Core, configuration & backend vocabulary | Ordered {min, max} pair returned by value (+1 more overload) |
 | [`minreal`](inc/damp/design/minreal.hpp#L324) | function | Design-time synthesis (not PWM-rate) | Removes the uncontrollable and unobservable modes of a model |
 | [`minreal`](inc/damp/matlab.hpp#L387) | function | MATLAB®-style aliases (host) | MATLAB® short alias for design::minreal, with its default tolerance √ε |
@@ -580,15 +580,15 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`mpc`](inc/damp/controllers/mpc.hpp#L495) | function | Design-time synthesis (not PWM-rate) | Designs a constrained linear MPC on a discrete plant, its cost weights per prediction step (+1 more overload) |
 | [`MPC`](inc/damp/controllers/mpc.hpp#L888) | block | Runtime controllers | Runs a model-predictive controller on the measured state, or on an estimator's estimate of it |
 | [`MPCArtifacts`](inc/damp/controllers/mpc_types.hpp#L378) | block | Runtime controllers | Condensed-QP data produced by mpc() (MPCResult::mpc), consumed by damp::MPC |
-| [`MPCCost`](inc/damp/controllers/mpc_types.hpp#L119) | block | Runtime controllers | Weights an MPC's output error, its moves and each input's distance from its target, and sets the penalty on the soft limits' slack |
+| [`MPCCost`](inc/damp/controllers/mpc_types.hpp#L119) | block | Runtime controllers | Weights an MPC's output error, its moves, and each input's distance from its target, and sets the penalty on the soft limits' slack |
 | [`MPCHorizonSuggestion`](inc/damp/controllers/mpc.hpp#L571) | block | Runtime controllers | Holds the horizons `suggest_mpc_horizon` suggests for an MPC |
-| [`MPCLimits`](inc/damp/controllers/mpc_types.hpp#L315) | block | Runtime controllers | Holds the limits an MPC takes at run time (MATLAB®'s online constraints), in physical units: on u, on Δu, on the outputs its `OutputLimits` lists, on the states its `StateLimits` lists and on the disturbance estimate d̂ |
+| [`MPCLimits`](inc/damp/controllers/mpc_types.hpp#L315) | block | Runtime controllers | Holds the limits an MPC takes at run time (MATLAB®'s online constraints), in physical units: on u, on Δu, on the outputs its `OutputLimits` lists, on the states its `StateLimits` lists, and on the disturbance estimate d̂ |
 | [`MPCResult`](inc/damp/controllers/mpc_types.hpp#L643) | block | Design-time synthesis (not PWM-rate) | An MPC design: the condensed QP, the estimator when there is one, the steady-state target the runtime poses the QP about, and the limits the law starts with; consumed by damp::MPC |
 | [`mstogi`](inc/damp/filters/sogi.hpp#L197) | function | Filters & signal conditioning | Designs the generator as a continuous-time state-space model (+1 more overload) |
 | [`MSTOGI`](inc/damp/filters/sogi.hpp#L435) | block | Filters & signal conditioning | Generates a signal's in-phase and quadrature pair about one frequency, the quadrature free of the input's DC offset |
 | [`multi_sine`](inc/damp/estimation/excitation/multi_sine.hpp#L148) | function | Observers & estimators | Designs a multi-sine from its table of tones, at the sample period Ts |
-| [`MultiSine`](inc/damp/estimation/excitation/multi_sine.hpp#L261) | block | Observers & estimators | Generates a multi-sine, a sum of sines whose amplitudes, frequencies and phases you choose |
-| [`MultiSineConfig`](inc/damp/estimation/excitation/multi_sine.hpp#L53) | block | Observers & estimators | Sets the tones of a multi-sine: the amplitude, frequency and phase of each |
+| [`MultiSine`](inc/damp/estimation/excitation/multi_sine.hpp#L261) | block | Observers & estimators | Generates a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose |
+| [`MultiSineConfig`](inc/damp/estimation/excitation/multi_sine.hpp#L53) | block | Observers & estimators | Sets the tones of a multi-sine: the amplitude, frequency, and phase of each |
 | [`MultiSineResult`](inc/damp/estimation/excitation/multi_sine.hpp#L96) | block | Observers & estimators | Design result for a multi-sine: its configuration, its period, and whether and why it failed. MultiSine runs it |
 | [`MultiTurn`](inc/damp/math/turns.hpp#L180) | block | Scalar math, complex & frames | An angle over many turns as an int64 count of 2⁻³² turn: exact over ±2³¹ turns |
 | [`MUX`](inc/damp/toolbox/iec61131.hpp#L603) | function | Embedded helpers (controls-adjacent utilities) | Selects input k of N, counting from 0 (the MUX multiplexer function) |
@@ -627,13 +627,13 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`ObserverPoles`](inc/damp/estimation/observer.hpp#L81) | block | Observers & estimators | Places a filter's error poles, in place of a KalmanNoise's Kalman gain |
 | [`ObserverResult`](inc/damp/estimation/kalman_filter.hpp#L341) | block | Observers & estimators | A filter design: its discrete model, the innovation gain M, the predictor gain L = A·M, the error poles, and for a Kalman gain the noise and the steady-state covariance P |
 | [`obsv`](inc/damp/matlab.hpp#L455) | function | MATLAB®-style aliases (host) | MATLAB® short alias for observability_matrix (+1 more overload) |
-| [`obsvf`](inc/damp/matlab.hpp#L604) | function | MATLAB®-style aliases (host) | MATLAB® obsvf(A, B, C): observability staircase form, its orthogonal transform and rank |
+| [`obsvf`](inc/damp/matlab.hpp#L604) | function | MATLAB®-style aliases (host) | MATLAB® obsvf(A, B, C): observability staircase form, its orthogonal transform, and rank |
 | [`OffDelayTimer`](inc/damp/toolbox/logic.hpp#L146) | block | Embedded helpers (controls-adjacent utilities) | Delays the falling edge of a signal: the output goes true as soon as the input is true and stays true until the input has been false for the delay |
 | [`on_boundary_band`](inc/damp/design/stability.hpp#L47) | function | Design-time synthesis (not PWM-rate) | The distance inside the stability boundary (1 − \|λ\|, or −Re λ) within which a pole of a loop of NX states whose balanced norm is bal_norm is on the boundary to within the roundoff of computing it: n·ε·max(1, ‖D⁻¹·A_cl·D‖_F) discrete, n·ε·‖D⁻¹·A_cl·D‖_F continuous |
 | [`OnDelayTimer`](inc/damp/toolbox/logic.hpp#L105) | block | Embedded helpers (controls-adjacent utilities) | Delays the rising edge of a signal: the output goes true once the input has been true for the delay, and false as soon as the input is false |
 | [`one_norm`](inc/damp/matrix/functions.hpp#L68) | function | Linear algebra | One-norm ‖A‖₁: maximum absolute column sum |
 | [`ones`](inc/damp/matlab.hpp#L671) | function | MATLAB®-style aliases (host) | N×N matrix of ones |
-| [`OperatingPoint`](inc/damp/systems/operating_point.hpp#L78) | block | LTI systems (SS / TF / ZPK / discretize) | Gives the state x, input u and output y that a model is linearized or trimmed about, or that a design's deviation model is about |
+| [`OperatingPoint`](inc/damp/systems/operating_point.hpp#L78) | block | LTI systems (SS / TF / ZPK / discretize) | Gives the state x, input u, and output y that a model is linearized or trimmed about, or that a design's deviation model is about |
 | [`OperatingPointLimits`](inc/damp/controllers/esc.hpp#L134) | block | Runtime controllers | Bounds an extremum-seeking controller's operating point û |
 | [`optional`](inc/damp/backend.hpp#L191) | block | Core, configuration & backend vocabulary | The optional of a toolchain with no C++ standard headers (ETL_NO_STL) |
 | [`OptionOf`](inc/damp/design/options.hpp#L137) | concept | Design-time synthesis (not PWM-rate) | An option of the kind `Kind`: a type that names it, `using option_kind = Kind;` |
@@ -673,9 +673,9 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`PhaseUnwrapper`](inc/damp/encoder/unwrap.hpp#L52) | block | Embedded helpers (controls-adjacent utilities) | Counts whole periods from successive phase readings, without a hardware counter |
 | [`pid`](inc/damp/design/pid_design.hpp#L749) | function | Design-time synthesis (not PWM-rate) | Tunes a PID by SIMC or AMIGO on a first-order-plus-dead-time model, deployed at Ts (+6 more overloads) |
 | [`pid`](inc/damp/matlab.hpp#L302) | function | MATLAB®-style aliases (host) | MATLAB®-style parallel-form continuous PID constructor |
-| [`PIDController`](inc/damp/controllers/pid.hpp#L747) | block | Runtime controllers | Runs a PID controller with two degrees of freedom, or the P, the PI or the PD within it |
-| [`PIDGains`](inc/damp/controllers/pid.hpp#L347) | block | Runtime controllers | Holds a PID's continuous-time gains, its setpoint weights, its derivative filter and its tracking time |
-| [`PIDLimits`](inc/damp/controllers/pid.hpp#L306) | block | Runtime controllers | Holds the limits of a PID law: on its command, on the command's move and on its integral term |
+| [`PIDController`](inc/damp/controllers/pid.hpp#L747) | block | Runtime controllers | Runs a PID controller with two degrees of freedom, or the P, the PI, or the PD within it |
+| [`PIDGains`](inc/damp/controllers/pid.hpp#L347) | block | Runtime controllers | Holds a PID's continuous-time gains, its setpoint weights, its derivative filter, and its tracking time |
+| [`PIDLimits`](inc/damp/controllers/pid.hpp#L306) | block | Runtime controllers | Holds the limits of a PID law: on its command, on the command's move, and on its integral term |
 | [`PIDMode`](inc/damp/controllers/pid.hpp#L38) | enum | Runtime controllers | Picks the terms a `PIDController` computes |
 | [`PIDResult`](inc/damp/controllers/pid.hpp#L495) | block | Design-time synthesis (not PWM-rate) | Holds a PID design deployed at a sample period: the continuous gains, the limits the law starts with, and Ts |
 | [`pidstd`](inc/damp/matlab.hpp#L325) | function | MATLAB®-style aliases (host) | Standard-form continuous PID constructor (1-DOF) |
@@ -693,7 +693,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`PLLSpec`](inc/damp/filters/pll.hpp#L58) | block | Filters & signal conditioning | Sets a PLL's nominal frequency, and its phase loop's natural frequency and damping ratio |
 | [`plot_bode`](inc/damp/simulation/plot_plotly.hpp#L560) | function | Simulation / SIL harness (host) | Plot Bode magnitude and phase as subplots |
 | [`plot_line`](inc/damp/simulation/plot_plotly.hpp#L629) | function | Simulation / SIL harness (host) | Simple line plot of time vs value |
-| [`plot_simulation`](inc/damp/simulation/plot_plotly.hpp#L460) | function | Simulation / SIL harness (host) | Plot simulation runs, overlaid, with subplots for states, outputs, inputs and recorded signals (+2 more overloads) |
+| [`plot_simulation`](inc/damp/simulation/plot_plotly.hpp#L460) | function | Simulation / SIL harness (host) | Plot simulation runs, overlaid, with subplots for states, outputs, inputs, and recorded signals (+2 more overloads) |
 | [`plot_step`](inc/damp/simulation/plot_plotly.hpp#L764) | function | Simulation / SIL harness (host) | Plot step response data |
 | [`plot_xy`](inc/damp/simulation/plot_plotly.hpp#L696) | function | Simulation / SIL harness (host) | Multi-series planar scatter (true 2-D path / locus) (+1 more overload) |
 | [`plots_root_for`](inc/damp/simulation/plot_plotly.hpp#L125) | function | Simulation / SIL harness (host) | Walk up from dir until a directory named "plots" is found |
@@ -713,19 +713,19 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`pow`](inc/damp/matrix/functions.hpp#L1132) | function | Linear algebra | Integer matrix power via binary exponentiation (+1 more overload) |
 | [`pow`](inc/damp/math/math.hpp#L305) | function | Scalar math, complex & frames | Power function with a real exponent, base^exponent (+1 more overload) |
 | [`pr`](inc/damp/controllers/pr.hpp#L437) | function | Design-time synthesis (not PWM-rate) | Designs a proportional-resonant controller from its gains and resonant frequency, deployed at Ts |
-| [`prbs`](inc/damp/estimation/excitation/prbs.hpp#L187) | function | Observers & estimators | Designs a PRBS from its level, its order and its chip period, at the sample period Ts |
+| [`prbs`](inc/damp/estimation/excitation/prbs.hpp#L187) | function | Observers & estimators | Designs a PRBS from its level, its order, and its chip period, at the sample period Ts |
 | [`PRBS`](inc/damp/estimation/excitation/prbs.hpp#L214) | block | Observers & estimators | Generates a pseudo-random binary sequence, which switches a command between two opposite levels in a fixed, repeatable pattern |
-| [`PRBSConfig`](inc/damp/estimation/excitation/prbs.hpp#L89) | block | Observers & estimators | Sets a pseudo-random binary sequence's two levels, its length, the time each chip lasts and its seed |
+| [`PRBSConfig`](inc/damp/estimation/excitation/prbs.hpp#L89) | block | Observers & estimators | Sets a pseudo-random binary sequence's two levels, its length, the time each chip lasts, and its seed |
 | [`PRBSResult`](inc/damp/estimation/excitation/prbs.hpp#L134) | block | Observers & estimators | Design result for a PRBS: its configuration, its length in chips, its period, and whether and why it failed. PRBS runs it |
 | [`PRController`](inc/damp/controllers/pr.hpp#L536) | block | Runtime controllers | Runs a proportional-resonant (PR) controller, which tracks a sine at its resonance without steady-state error |
-| [`prescale`](inc/damp/matlab.hpp#L534) | function | MATLAB®-style aliases (host) | MATLAB® prescale: diagonal state scaling that balances A, B and C |
-| [`PRGains`](inc/damp/controllers/pr.hpp#L120) | block | Runtime controllers | Holds a proportional-resonant law's gains, frequency and tracking time, which `PRController` retunes at run time |
-| [`PRLimits`](inc/damp/controllers/pr.hpp#L230) | block | Runtime controllers | Holds the limits of a PR law: on its command, on the command's move and on its resonant terms |
+| [`prescale`](inc/damp/matlab.hpp#L534) | function | MATLAB®-style aliases (host) | MATLAB® prescale: diagonal state scaling that balances A, B, and C |
+| [`PRGains`](inc/damp/controllers/pr.hpp#L120) | block | Runtime controllers | Holds a proportional-resonant law's gains, frequency, and tracking time, which `PRController` retunes at run time |
+| [`PRLimits`](inc/damp/controllers/pr.hpp#L230) | block | Runtime controllers | Holds the limits of a PR law: on its command, on the command's move, and on its resonant terms |
 | [`process_noise_factor`](inc/damp/estimation/sqrt_covariance.hpp#L396) | function | Observers & estimators | A factor Γ of the process noise on the state, Γ Γᵀ = G Q Gᵀ, for sqrt_time_update() |
 | [`project_affine`](inc/damp/controllers/action_governor.hpp#L152) | function | Design-time synthesis (not PWM-rate) | Finds the command nearest a desired one that meets a set of linear inequalities |
 | [`project_box`](inc/damp/controllers/action_governor.hpp#L74) | function | Design-time synthesis (not PWM-rate) | Clamps each channel of a command into its interval of a `Bounds` box |
 | [`PRResult`](inc/damp/controllers/pr.hpp#L257) | block | Design-time synthesis (not PWM-rate) | Holds a proportional-resonant design deployed at a sample period: the gains, the harmonics it resonates at, the limits the law starts with, and Ts |
-| [`PRSpec`](inc/damp/controllers/pr.hpp#L101) | block | Runtime controllers | Sets a proportional-resonant controller's proportional gain, resonant gain, resonant frequency and bandwidth |
+| [`PRSpec`](inc/damp/controllers/pr.hpp#L101) | block | Runtime controllers | Sets a proportional-resonant controller's proportional gain, resonant gain, resonant frequency, and bandwidth |
 | [`pseudo_inverse`](inc/damp/matrix/svd.hpp#L649) | function | Linear algebra | Moore–Penrose pseudoinverse A⁺ via SVD |
 | [`pseudo_inverse_from_svd`](inc/damp/matrix/svd.hpp#L604) | function | Linear algebra | Moore–Penrose pseudoinverse A⁺ from a precomputed SVD result of A: as pseudo_inverse(A), for a caller that reads the same SVD for more (the rank, the null space) |
 | [`PulseTimer`](inc/damp/toolbox/logic.hpp#L186) | block | Embedded helpers (controls-adjacent utilities) | Emits an output pulse of fixed width on each rising edge of its input, ignoring edges during the pulse (not retriggerable) |
@@ -733,7 +733,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`pzmap`](inc/damp/analysis/poles.hpp#L169) | function | Frequency-domain analysis (host) | Pole-zero map of a SISO transfer function (MATLAB® `pzmap(tf)`) (+2 more overloads) |
 | [`pzplot`](inc/damp/simulation/plot_plotly.hpp#L991) | function | Simulation / SIL harness (host) | Plot a pole-zero map on the complex plane (poles as ×, zeros as ○) |
 | [`QPIterations`](inc/damp/design/qp_types.hpp#L235) | block | Design-time synthesis (not PWM-rate) | Caps the number of QP solver iterations per tick |
-| [`QPResult`](inc/damp/design/qp_types.hpp#L105) | block | Design-time synthesis (not PWM-rate) | Holds the answer of a QP solve: the minimizer, the multipliers, the cost and how it ended |
+| [`QPResult`](inc/damp/design/qp_types.hpp#L105) | block | Design-time synthesis (not PWM-rate) | Holds the answer of a QP solve: the minimizer, the multipliers, the cost, and how it ended |
 | [`QPStatus`](inc/damp/design/qp_types.hpp#L58) | enum | Design-time synthesis (not PWM-rate) | Says how a QP solve ended, or that a tick had no solve to run (Refused) |
 | [`qr_decompose`](inc/damp/matrix/decomposition.hpp#L900) | function | Linear algebra | Thin QR via Householder reflections |
 | [`QRDecomposition`](inc/damp/matrix/decomposition.hpp#L853) | block | Linear algebra | Thin QR factorization A = QR (Householder) |
@@ -746,12 +746,12 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`Quaternion`](inc/damp/math/geometry.hpp#L360) | block | Scalar math, complex & frames | Unit quaternion rotation (w, x, y, z) (Hamilton product) |
 | [`R_TRIG`](inc/damp/toolbox/iec61131.hpp#L119) | block | Embedded helpers (controls-adjacent utilities) | Detects a rising edge on its input (the R_TRIG block) |
 | [`rad2deg`](inc/damp/math/math.hpp#L627) | function | Scalar math, complex & frames | Radians to degrees, rad·180/π |
-| [`ramp`](inc/damp/estimation/excitation/ramp.hpp#L107) | function | Observers & estimators | Designs a ramp from its target, its rate and its hold time, at the sample period Ts |
+| [`ramp`](inc/damp/estimation/excitation/ramp.hpp#L107) | function | Observers & estimators | Designs a ramp from its target, its rate, and its hold time, at the sample period Ts |
 | [`Ramp`](inc/damp/estimation/excitation/ramp.hpp#L132) | block | Observers & estimators | Generates a ramp, which moves a command from 0 to a target at a constant rate and holds it there |
 | [`RampConfig`](inc/damp/estimation/excitation/ramp.hpp#L32) | block | Observers & estimators | Sets a ramp's target, its rate and how long the target is held |
 | [`RampResult`](inc/damp/estimation/excitation/ramp.hpp#L65) | block | Observers & estimators | Design result for a ramp: its configuration, its period, and whether and why it failed. Ramp runs it |
 | [`RandomSource`](inc/damp/simulation/noise.hpp#L46) | block | Simulation / SIL harness (host) | A seeded source of uniform and Gaussian numbers, the same stream on every toolchain |
-| [`RangeMonitor`](inc/damp/toolbox/conditioning.hpp#L405) | block | Embedded helpers (controls-adjacent utilities) | Classifies an analog reading as valid, out of range or a wire fault (NAMUR NE43 pattern) |
+| [`RangeMonitor`](inc/damp/toolbox/conditioning.hpp#L405) | block | Embedded helpers (controls-adjacent utilities) | Classifies an analog reading as valid, out of range, or a wire fault (NAMUR NE43 pattern) |
 | [`rank`](inc/damp/design/stability.hpp#L455) | function | Design-time synthesis (not PWM-rate) | Numerical rank of a matrix (forwards to mat::rank) (+1 more overload) |
 | [`rank`](inc/damp/matrix/functions.hpp#L235) | function | Linear algebra | Numerical rank: the number of singular values above rel_tol·σₘₐₓ |
 | [`rank_from_svd`](inc/damp/matrix/svd.hpp#L589) | function | Linear algebra | Numerical rank from a precomputed SVD result |
@@ -771,8 +771,8 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`RecursiveEstimator`](inc/damp/concepts.hpp#L191) | concept | Core, configuration & backend vocabulary | The recursive filter contract: KalmanFilter's surface |
 | [`RedundantAnalogPair`](inc/damp/toolbox/io.hpp#L96) | block | Embedded helpers (controls-adjacent utilities) | Reads two redundant analog sensors and cross-checks them, with the same slope or an opposite slope |
 | [`reflect_rows_below`](inc/damp/estimation/sqrt_covariance.hpp#L242) | function | Observers & estimators | Apply row i's reflection of triangularize() to the rows below it: row k ← row k − s·v, with column i's sign turned when flip |
-| [`reg`](inc/damp/matlab.hpp#L815) | function | MATLAB®-style aliases (host) | Form the observer-based compensator y → u from a plant, K and L |
-| [`relay_test`](inc/damp/estimation/relay_autotune.hpp#L334) | function | Observers & estimators | Designs a relay-feedback test that measures a plant's ultimate gain and period, and checks its relay, operating point, limit cycle, timeout and actuator limits |
+| [`reg`](inc/damp/matlab.hpp#L815) | function | MATLAB®-style aliases (host) | Form the observer-based compensator y → u from a plant, K, and L |
+| [`relay_test`](inc/damp/estimation/relay_autotune.hpp#L334) | function | Observers & estimators | Designs a relay-feedback test that measures a plant's ultimate gain and period, and checks its relay, operating point, limit cycle, timeout, and actuator limits |
 | [`RelayAutotuneOutput`](inc/damp/estimation/relay_autotune.hpp#L375) | block | Observers & estimators | What one tick of a RelayAutotuner returns: the command to apply, and the result once there is one |
 | [`RelayAutotuner`](inc/damp/estimation/relay_autotune.hpp#L415) | block | Observers & estimators | Runs a relay-feedback test, which measures a plant's ultimate gain and period from the limit cycle it drives |
 | [`RelayAutotuneStatus`](inc/damp/estimation/relay_autotune.hpp#L363) | enum | Observers & estimators | The state of a relay test |
@@ -781,7 +781,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`RelayTestSpec`](inc/damp/estimation/relay_autotune.hpp#L116) | block | Observers & estimators | Specifies the relay amplitudes and hysteresis for a relay-feedback experiment |
 | [`repetitive`](inc/damp/controllers/repetitive.hpp#L273) | function | Design-time synthesis (not PWM-rate) | Designs a plug-in repetitive controller with a scalar robustness filter Q = q, deployed at Ts |
 | [`repetitive_binomial`](inc/damp/controllers/repetitive.hpp#L323) | function | Design-time synthesis (not PWM-rate) | Designs a plug-in repetitive controller with a binomial zero-phase FIR robustness filter, deployed at Ts |
-| [`RepetitiveConfig`](inc/damp/controllers/repetitive.hpp#L97) | block | Runtime controllers | Holds a repetitive controller's configuration: its period, its learning gain, its robustness filter and its phase lead |
+| [`RepetitiveConfig`](inc/damp/controllers/repetitive.hpp#L97) | block | Runtime controllers | Holds a repetitive controller's configuration: its period, its learning gain, its robustness filter, and its phase lead |
 | [`RepetitiveController`](inc/damp/controllers/repetitive.hpp#L390) | block | Runtime controllers | Runs a repetitive controller beside a base controller, and learns the correction that cancels a periodic error |
 | [`RepetitiveResult`](inc/damp/controllers/repetitive.hpp#L156) | block | Design-time synthesis (not PWM-rate) | Holds a repetitive controller's design: its configuration and its status |
 | [`RepetitiveSpec`](inc/damp/controllers/repetitive.hpp#L79) | block | Runtime controllers | Specifies a repetitive controller's fundamental frequency, learning gain, robustness filter DC gain, and phase lead; Ts is passed beside it |
@@ -807,14 +807,14 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`RLSGains`](inc/damp/estimation/rls.hpp#L67) | block | Observers & estimators | Specifies a recursive least-squares estimator's memory time constant τ and initial covariance scale p₀ |
 | [`RLSLimits`](inc/damp/estimation/rls.hpp#L112) | block | Observers & estimators | Runtime limits of a recursive least-squares estimator: the projection box applied to θ |
 | [`RLSResult`](inc/damp/estimation/rls.hpp#L185) | block | Observers & estimators | Recursive least-squares design for NP parameters: its tuning, the forgetting factor at its period, the estimate it starts from, its box, and whether and why it failed |
-| [`RLSState`](inc/damp/estimation/rls.hpp#L386) | block | Observers & estimators | An RLS runtime's state: the estimate, its covariance, and the last update's prediction, residual and gain |
+| [`RLSState`](inc/damp/estimation/rls.hpp#L386) | block | Observers & estimators | An RLS runtime's state: the estimate, its covariance, and the last update's prediction, residual, and gain |
 | [`RobustExactDifferentiator`](inc/damp/filters/differentiator.hpp#L226) | block | Filters & signal conditioning | Runs an exact differentiator, which estimates a signal's derivative without differencing its noise |
 | [`RootLocusResult`](inc/damp/analysis/poles.hpp#L230) | block | Frequency-domain analysis (host) | Root-locus data: closed-loop poles along a gain grid |
 | [`rotary_gearbox`](inc/damp/toolbox/actuator.hpp#L148) | function | Embedded helpers (controls-adjacent utilities) | Builds a ServoAxis for a rotary joint behind a gearbox |
 | [`RowVec`](inc/damp/matrix/rowvec.hpp#L27) | block | Linear algebra | Row vector specialization of Matrix<1, N, T> |
 | [`RowView`](inc/damp/matrix/views.hpp#L202) | block | Linear algebra | Non-owning row view of a matrix |
 | [`RS`](inc/damp/toolbox/iec61131.hpp#L91) | block | Embedded helpers (controls-adjacent utilities) | Holds a bit that is set by S and cleared by R, with reset dominant (the RS latch) |
-| [`runnable_covariance`](inc/damp/estimation/sqrt_covariance.hpp#L226) | function | Observers & estimators | Whether a filter runs on P (a P₀, a process or a reading noise): factorable_covariance, refused with bad_weights when it is not and the filter is constant-evaluated |
+| [`runnable_covariance`](inc/damp/estimation/sqrt_covariance.hpp#L226) | function | Observers & estimators | Whether a filter runs on P (a P₀, a process, or a reading noise): factorable_covariance, refused with bad_weights when it is not and the filter is constant-evaluated |
 | [`SamePrecision`](inc/damp/matrix/matrix_traits.hpp#L84) | concept | Linear algebra | Two matrix element types mix in one operator without rounding: equal, or a real and the complex of its own precision |
 | [`samples`](inc/damp/simulation/sweep.hpp#L120) | function | Simulation / SIL harness (host) | Seeded samples of a table of tolerances: each parameter uniform between its ends, independent of the others |
 | [`ScalarEstimate`](inc/damp/estimation/sensor_fusion.hpp#L103) | block | Observers & estimators | Makes a complementary filter blend one measurement with its rate, in place of an orientation from an accelerometer and a gyroscope |
@@ -832,7 +832,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`series`](inc/damp/systems/state_space.hpp#L321) | function | LTI systems (SS / TF / ZPK / discretize) | Series connection: sys2 follows sys1 (u → sys1 → sys2 → y) |
 | [`ServoAxis`](inc/damp/toolbox/actuator.hpp#L100) | block | Embedded helpers (controls-adjacent utilities) | Converts between one axis's joint units and its drive (motor) units |
 | [`ServoBank`](inc/damp/toolbox/actuator.hpp#L224) | block | Embedded helpers (controls-adjacent utilities) | Maps a synchronized multi-axis TrajectoryState array to drive commands in one call |
-| [`ServoCommand`](inc/damp/toolbox/actuator.hpp#L77) | block | Embedded helpers (controls-adjacent utilities) | Holds the position, velocity and torque setpoints of one servo drive axis |
+| [`ServoCommand`](inc/damp/toolbox/actuator.hpp#L77) | block | Embedded helpers (controls-adjacent utilities) | Holds the position, velocity, and torque setpoints of one servo drive axis |
 | [`SetpointWeights`](inc/damp/design/pid_design.hpp#L270) | block | Design-time synthesis (not PWM-rate) | Weights the setpoint in a 2-DOF PID's proportional and derivative terms, u = Kp(b·r − y) + I + K_d·d/dt(c·r − y) |
 | [`SettlingBand`](inc/damp/analysis/time_response.hpp#L389) | block | Frequency-domain analysis (host) | The band a response settles into, about its final value, in the measures that take one: `{.fraction = 0.05}` |
 | [`sgn`](inc/damp/math/math.hpp#L474) | function | Scalar math, complex & frames | Sign function — −1 if val < 0, 1 if val > 0, 0 if val == 0 |
@@ -841,10 +841,10 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`SigmaPoint`](inc/damp/analysis/frequency.hpp#L779) | block | Frequency-domain analysis (host) | Singular values of G(jω) at one frequency |
 | [`SigmaResult`](inc/damp/analysis/frequency.hpp#L793) | block | Frequency-domain analysis (host) | Singular-value frequency response over a grid |
 | [`Signal`](inc/damp/simulation/recorder.hpp#L25) | block | Simulation / SIL harness (host) | A signal recorded from inside a tick: a value each time the tick wrote it |
-| [`SignalNames`](inc/damp/simulation/recorder.hpp#L83) | block | Simulation / SIL harness (host) | The names of a run's states, outputs and inputs, for a CSV's header and a figure's legend |
+| [`SignalNames`](inc/damp/simulation/recorder.hpp#L83) | block | Simulation / SIL harness (host) | The names of a run's states, outputs, and inputs, for a CSV's header and a figure's legend |
 | [`SignalRange`](inc/damp/toolbox/conditioning.hpp#L354) | block | Embedded helpers (controls-adjacent utilities) | Holds the measuring span and the wire-fault limits of an analog input (NAMUR NE43 pattern) |
 | [`SignalSource`](inc/damp/concepts.hpp#L258) | concept | Core, configuration & backend vocabulary | Self-clocked signal source: u = step(), finished when done() |
-| [`SignalStatus`](inc/damp/toolbox/conditioning.hpp#L322) | enum | Embedded helpers (controls-adjacent utilities) | Names the band of an analog input: in span, saturated or a wire fault |
+| [`SignalStatus`](inc/damp/toolbox/conditioning.hpp#L322) | enum | Embedded helpers (controls-adjacent utilities) | Names the band of an analog input: in span, saturated, or a wire fault |
 | [`SIMC`](inc/damp/design/pid_design.hpp#L163) | block | Design-time synthesis (not PWM-rate) | Tunes a PID on an FOPDT model using Skogestad's SIMC rule, Kp = τ/(K(τc + L)) and Tᵢ = min(τ, 4(τc + L)) |
 | [`similarity_transform`](inc/damp/systems/realization.hpp#L380) | function | LTI systems (SS / TF / ZPK / discretize) | Change the state basis to z = T·x: (T·A·T⁻¹, T·B, C·T⁻¹, D), and T·G for the noise input |
 | [`simulate`](inc/damp/simulation/simulate.hpp#L523) | function | Simulation / SIL harness (host) | Simulate a nonlinear plant with a controller in closed loop |
@@ -876,7 +876,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`sinh`](inc/damp/matrix/functions.hpp#L1370) | function | Linear algebra | Matrix hyperbolic sine sinh(A) = (exp(A) − exp(−A))/2 |
 | [`siso_ref`](inc/damp/simulation/simulate.hpp#L359) | function | Simulation / SIL harness (host) | Build a SisoReferenceAdapter for a SISO `step(r, y)` controller |
 | [`SisoController`](inc/damp/concepts.hpp#L97) | concept | Core, configuration & backend vocabulary | Scalar output-feedback controller: u = step(r, y), fixed rate |
-| [`SisoLaw`](inc/damp/concepts.hpp#L157) | concept | Core, configuration & backend vocabulary | The whole SISO runtime contract: a SisoController that reads its limits, tracks, reports its command and says whether it runs |
+| [`SisoLaw`](inc/damp/concepts.hpp#L157) | concept | Core, configuration & backend vocabulary | The whole SISO runtime contract: a SisoController that reads its limits, tracks, reports its command, and says whether it runs |
 | [`SisoReferenceAdapter`](inc/damp/simulation/simulate.hpp#L338) | block | Simulation / SIL harness (host) | Adapt a SISO `step(r, y)` controller for callables that want `u = f(y)` or `u = f(t, y)` (the older simulate contracts) |
 | [`SisoTracking`](inc/damp/concepts.hpp#L131) | concept | Core, configuration & backend vocabulary | A SISO law that hands over without a bump: track(u, r, y) in place of step(r, y) while another source drives the plant, u the input it applies |
 | [`six_step_duty_cycles`](inc/damp/motor/modulation.hpp#L470) | function | Motor control pack (if present) | Classical six-step (full-wave) duty pattern from the αβ angle |
@@ -898,7 +898,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`sogi_fll`](inc/damp/filters/sogi.hpp#L620) | function | Filters & signal conditioning | Designs a frequency-locked loop on a quadrature generator, which tracks and filters its input's dominant tone from a starting guess |
 | [`SOGIFLL`](inc/damp/filters/sogi.hpp#L672) | block | Filters & signal conditioning | Runs a frequency-locked loop on a quadrature generator, which tracks and filters its input's dominant tone |
 | [`SOGIFLLResult`](inc/damp/filters/sogi.hpp#L484) | block | Filters & signal conditioning | Design result for a SOGI-FLL: its spec, its period, its frequency limits, and whether and why it failed. SOGIFLL runs it |
-| [`SOGIFLLSpec`](inc/damp/filters/sogi.hpp#L446) | block | Filters & signal conditioning | Sets a SOGI-FLL's starting frequency, its resonator's damping gain and how fast it locks |
+| [`SOGIFLLSpec`](inc/damp/filters/sogi.hpp#L446) | block | Filters & signal conditioning | Sets a SOGI-FLL's starting frequency, its resonator's damping gain, and how fast it locks |
 | [`SOGISpec`](inc/damp/filters/sogi.hpp#L68) | block | Filters & signal conditioning | Sets a generalized integrator's center frequency and damping gain |
 | [`solve`](inc/damp/matrix/solve.hpp#L470) | function | Linear algebra | Solve AX = B — Cholesky when Hermitian, else LU (+2 more overloads) |
 | [`solve_miqp`](inc/damp/design/qp.hpp#L443) | function | Design-time synthesis (not PWM-rate) | Solves a quadratic program whose marked variables must be integers |
@@ -914,7 +914,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`sqrt`](inc/damp/math/complex.hpp#L338) | function | Scalar math, complex & frames | Compute complex square root (constexpr) (+1 more overload) |
 | [`sqrt_add_noise`](inc/damp/estimation/sqrt_covariance.hpp#L552) | function | Observers & estimators | S ← the lower-triangular factor of S Sᵀ + Γ Γᵀ, for a lower-triangular S and Γ: the time update with A = I, [S, Γ] triangularized in place with no product |
 | [`sqrt_measurement_update`](inc/damp/estimation/sqrt_covariance.hpp#L964) | function | Observers & estimators | Measurement update of the factor and the estimate with a reading of innovation ν, output matrix C and noise covariance R = L Lᵀ (+1 more overload) |
-| [`sqrt_measurement_update_on_factor`](inc/damp/estimation/sqrt_covariance.hpp#L891) | function | Observers & estimators | Measurement update of the factor and the estimate with a reading already on the factor: its innovation ν, CS = C S and the factor L of its noise covariance |
+| [`sqrt_measurement_update_on_factor`](inc/damp/estimation/sqrt_covariance.hpp#L891) | function | Observers & estimators | Measurement update of the factor and the estimate with a reading already on the factor: its innovation ν, CS = C S, and the factor L of its noise covariance |
 | [`sqrt_time_update`](inc/damp/estimation/sqrt_covariance.hpp#L533) | function | Observers & estimators | Time update of the factor: S ← the lower-triangular factor of A S Sᵀ Aᵀ + Γ Γᵀ |
 | [`sqrtm`](inc/damp/matlab.hpp#L747) | function | MATLAB®-style aliases (host) | MATLAB® short alias for the principal matrix square root (mat::sqrt) |
 | [`SR`](inc/damp/toolbox/iec61131.hpp#L59) | block | Embedded helpers (controls-adjacent utilities) | Holds a bit that is set by S and cleared by R, with set dominant (the SR latch) |
@@ -954,21 +954,21 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`steer_map`](inc/damp/toolbox/io.hpp#L382) | function | Embedded helpers (controls-adjacent utilities) | Mixes a throttle and a turn command into track commands through a steering curve you supply |
 | [`steinhart_hart`](inc/damp/toolbox/thermistor.hpp#L143) | function | Embedded helpers (controls-adjacent utilities) | Fits the Steinhart-Hart equation of an NTC thermistor to three calibration points |
 | [`step`](inc/damp/analysis/time_response.hpp#L164) | function | Frequency-domain analysis (host) | Step response of a (MIMO) state-space system (+1 more overload) |
-| [`step`](inc/damp/estimation/excitation/step.hpp#L126) | function | Observers & estimators | Designs a step from its level, its hold times and its settling tolerance, at the sample period Ts |
+| [`step`](inc/damp/estimation/excitation/step.hpp#L126) | function | Observers & estimators | Designs a step from its level, its hold times, and its settling tolerance, at the sample period Ts |
 | [`Step`](inc/damp/estimation/excitation/step.hpp#L151) | block | Observers & estimators | Generates a single step of a command, held for a set time or until the plant's output settles |
 | [`step_info`](inc/damp/analysis/run_metrics.hpp#L160) | function | Frequency-domain analysis (host) | Step-response characteristics of a run's channel over a window, the step at its start (+2 more overloads) |
-| [`step_train`](inc/damp/estimation/excitation/step_train.hpp#L105) | function | Observers & estimators | Designs a step train from its level, its hold time and its number of cycles, at the sample period Ts |
+| [`step_train`](inc/damp/estimation/excitation/step_train.hpp#L105) | function | Observers & estimators | Designs a step train from its level, its hold time, and its number of cycles, at the sample period Ts |
 | [`StepConfig`](inc/damp/estimation/excitation/step.hpp#L39) | block | Observers & estimators | Sets a step's level, how long it is held, and when the plant's output counts as settled |
 | [`StepInfo`](inc/damp/analysis/time_response.hpp#L400) | block | Frequency-domain analysis (host) | Step-response characteristics of a single output signal |
 | [`stepinfo`](inc/damp/matlab.hpp#L1452) | function | MATLAB®-style aliases (host) | Step-response characteristics of a signal, by MATLAB®'s definitions (+1 more overload) |
-| [`stepped_sine`](inc/damp/estimation/excitation/stepped_sine.hpp#L127) | function | Observers & estimators | Designs a stepped sine from its table of frequencies, its amplitude and its cycles per frequency, at the sample period Ts |
+| [`stepped_sine`](inc/damp/estimation/excitation/stepped_sine.hpp#L127) | function | Observers & estimators | Designs a stepped sine from its table of frequencies, its amplitude, and its cycles per frequency, at the sample period Ts |
 | [`SteppedSine`](inc/damp/estimation/excitation/stepped_sine.hpp#L158) | block | Observers & estimators | Generates a stepped sine, which runs a sine at one frequency after another from a table |
-| [`SteppedSineConfig`](inc/damp/estimation/excitation/stepped_sine.hpp#L33) | block | Observers & estimators | Sets a stepped sine's table of frequencies, its amplitude and how many cycles of each it runs |
+| [`SteppedSineConfig`](inc/damp/estimation/excitation/stepped_sine.hpp#L33) | block | Observers & estimators | Sets a stepped sine's table of frequencies, its amplitude, and how many cycles of each it runs |
 | [`SteppedSineResult`](inc/damp/estimation/excitation/stepped_sine.hpp#L76) | block | Observers & estimators | Design result for a stepped sine: its configuration, its period, and whether and why it failed. SteppedSine runs it |
 | [`stepplot`](inc/damp/simulation/plot_plotly.hpp#L860) | function | Simulation / SIL harness (host) | Plot a step response, one trace per input/output pair |
 | [`StepResult`](inc/damp/estimation/excitation/step.hpp#L78) | block | Observers & estimators | Design result for a step: its configuration, its period, and whether and why it failed. Step runs it |
 | [`StepTrain`](inc/damp/estimation/excitation/step_train.hpp#L129) | block | Observers & estimators | Generates a step train, which alternates a command between two opposite levels for a set number of cycles |
-| [`StepTrainConfig`](inc/damp/estimation/excitation/step_train.hpp#L32) | block | Observers & estimators | Sets a step train's two levels, how long each is held and how many cycles it runs |
+| [`StepTrainConfig`](inc/damp/estimation/excitation/step_train.hpp#L32) | block | Observers & estimators | Sets a step train's two levels, how long each is held, and how many cycles it runs |
 | [`StepTrainResult`](inc/damp/estimation/excitation/step_train.hpp#L65) | block | Observers & estimators | Design result for a step train: its configuration, its period, and whether and why it failed. StepTrain runs it |
 | [`Stopwatch`](inc/damp/toolbox/timing.hpp#L95) | block | Embedded helpers (controls-adjacent utilities) | Accumulates elapsed time and reports the total since the last reset |
 | [`stribeck_force`](inc/damp/systems/friction.hpp#L109) | function | LTI systems (SS / TF / ZPK / discretize) | Steady sliding friction at speed v: g(v)·sign(v) + Fv·v |
@@ -991,7 +991,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`svpwm_zero_sequence`](inc/damp/motor/modulation.hpp#L198) | function | Motor control pack (if present) | Min-max zero-sequence injection for space-vector PWM |
 | [`Sweep`](inc/damp/simulation/sweep.hpp#L133) | block | Simulation / SIL harness (host) | The measures of each case of a sweep, named as the cases are |
 | [`sweep`](inc/damp/simulation/sweep.hpp#L164) | function | Simulation / SIL harness (host) | Runs run on every case and keeps what it returns, named |
-| [`SwitchedController`](inc/damp/controllers/composition.hpp#L335) | block | Runtime controllers | Switches one command between three SISO controllers, a normal one, an experiment and a backup, without a bump |
+| [`SwitchedController`](inc/damp/controllers/composition.hpp#L335) | block | Runtime controllers | Switches one command between three SISO controllers, a normal one, an experiment, and a backup, without a bump |
 | [`SwitchedLimits`](inc/damp/controllers/composition.hpp#L270) | block | Runtime controllers | Holds the limits of a `SwitchedController`, on its command and on the command's move |
 | [`SwitchMode`](inc/damp/controllers/composition.hpp#L257) | enum | Runtime controllers | Names the law of a `SwitchedController` that drives the plant |
 | [`symmetric_eigen`](inc/damp/matrix/eigen.hpp#L1637) | function | Linear algebra | Eigenvalues and orthonormal eigenvectors of a symmetric (Hermitian) matrix |
@@ -1032,7 +1032,7 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`Toggle`](inc/damp/toolbox/logic.hpp#L268) | block | Embedded helpers (controls-adjacent utilities) | Flips its output on each rising edge of the input (a T flip-flop) |
 | [`Tolerance`](inc/damp/simulation/sweep.hpp#L56) | block | Simulation / SIL harness (host) | A parameter of a plant that varies about its nominal value, its ends relative to it |
 | [`TON`](inc/damp/toolbox/iec61131.hpp#L181) | block | Embedded helpers (controls-adjacent utilities) | Delays the rising edge of a signal by a preset time (the TON on-delay timer) |
-| [`Tone`](inc/damp/estimation/excitation/multi_sine.hpp#L29) | block | Observers & estimators | Sets the amplitude, frequency and phase of one sine in a multi-sine |
+| [`Tone`](inc/damp/estimation/excitation/multi_sine.hpp#L29) | block | Observers & estimators | Sets the amplitude, frequency, and phase of one sine in a multi-sine |
 | [`torque`](inc/damp/motor/spm.hpp#L103) | function | Motor control pack (if present) | Electromagnetic torque of an SPM (i_d = 0): T_e = Kₜ i_q |
 | [`torque_constant_from_flux`](inc/damp/motor/spm.hpp#L29) | function | Motor control pack (if present) | Kₜ = 1½ p λ [Nm/A] (amplitude-invariant) |
 | [`torque_constant_from_Kv`](inc/damp/motor/spm.hpp#L46) | function | Motor control pack (if present) | Kₜ from hobby Kᵥ [RPM/V] (peak line-to-line / bus-volt sense) |
@@ -1041,8 +1041,8 @@ Auto-generated from `@brief` doc comments in `inc/damp/`. Regenerate with `pytho
 | [`TP`](inc/damp/toolbox/iec61131.hpp#L255) | block | Embedded helpers (controls-adjacent utilities) | Generates a pulse of a preset duration on a rising edge of its input (the TP pulse timer) |
 | [`TrackedOutputs`](inc/damp/design/tracked_outputs.hpp#L54) | block | Design-time synthesis (not PWM-rate) | Gives a law a y_ref without integral action or a disturbance model, or picks which outputs y_ref covers (+1 more overload) |
 | [`TrajectoryBoundary`](inc/damp/trajectory/trajectory_types.hpp#L179) | block | Trajectory value types | Holds the position and its time derivatives through jerk at one endpoint of a polynomial trajectory |
-| [`TrajectoryLimits`](inc/damp/trajectory/trajectory_types.hpp#L44) | block | Trajectory value types | Holds the velocity, acceleration, deceleration and jerk limits of a trapezoidal or S-curve motion profile |
-| [`TrajectoryState`](inc/damp/trajectory/trajectory_types.hpp#L75) | block | Trajectory value types | Holds the commanded position, velocity, acceleration and jerk of a motion profile at one time |
+| [`TrajectoryLimits`](inc/damp/trajectory/trajectory_types.hpp#L44) | block | Trajectory value types | Holds the velocity, acceleration, deceleration, and jerk limits of a trapezoidal or S-curve motion profile |
+| [`TrajectoryState`](inc/damp/trajectory/trajectory_types.hpp#L75) | block | Trajectory value types | Holds the commanded position, velocity, acceleration, and jerk of a motion profile at one time |
 | [`TransferFunction`](inc/damp/systems/transfer_function.hpp#L132) | block | LTI systems (SS / TF / ZPK / discretize) | SISO polynomial transfer function G(s) = num(s)/den(s) |
 | [`TransferFunctionResult`](inc/damp/design/model_result.hpp#L35) | block | Design-time synthesis (not PWM-rate) | Holds a designed transfer function and the status of its design |
 | [`transform`](inc/damp/matrix/core.hpp#L1727) | function | Linear algebra | Apply f to every entry, B(i, j) = f(A(i, j)): the matrix counterpart of std::transform |

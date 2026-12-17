@@ -7,7 +7,7 @@
 
 /**
  * @file toolbox/conditioning.hpp
- * @brief Shapes command and feedback signals with dead zones, inverse dead zones, an expo curve, a slew-rate limiter, a hysteresis comparator and an analog range monitor.
+ * @brief Shapes command and feedback signals with dead zones, inverse dead zones, an expo curve, a slew-rate limiter, a hysteresis comparator, and an analog range monitor.
  *
  * These blocks are nonlinear and are neither filters nor calibration maps. All are
  * `constexpr` and allocation-free, so they run in an interrupt handler.
@@ -59,7 +59,7 @@ template<typename T>
 /**
  * @brief Adds an offset to a command to overcome a physical dead zone, with separate offsets for negative and positive commands.
  *
- * The dead zone is valve overlap, static friction or motor stiction. A positive command
+ * The dead zone is valve overlap, static friction, or motor stiction. A positive command
  * is boosted by @p upper and a negative one by @p lower (a negative @p lower boosts a
  * negative command in its own direction), so the actuator starts moving. Commands
  * within ±@p threshold give 0, so sensor noise does not cause dither. It compensates
@@ -314,7 +314,7 @@ private:
 };
 
 /**
- * @brief Names the band of an analog input: in span, saturated or a wire fault.
+ * @brief Names the band of an analog input: in span, saturated, or a wire fault.
  *
  * It follows NAMUR NE43 signal-range monitoring: the live-zero margins of a
  * ratiometric (0.5–4.5 V) or 4–20 mA sensor tell a genuine reading from a wire fault.
@@ -386,7 +386,7 @@ template<typename T>
 }
 
 /**
- * @brief Classifies an analog reading as valid, out of range or a wire fault (NAMUR NE43 pattern).
+ * @brief Classifies an analog reading as valid, out of range, or a wire fault (NAMUR NE43 pattern).
  *
  * A broken wire (short to ground or supply) is told apart from a real low or high
  * reading, a check to run before scaling a 0.5–4.5 V or 4–20 mA sensor.

@@ -48,7 +48,7 @@ An option a design leaves out costs its `Law` no code and no RAM, and `checks/pa
 
 **One shape for every design call:** `design::fn(plant, [Ts,] spec, opts...)`. The spec names its type (`LQRCost`, `Poles`, `KalmanNoise`, …), and the options trail in any order, one per kind. A misuse is one `static_assert` with a sentence saying what to write instead. Options that exclude each other are `one_of` groups in the design's `option_set`, and [docs/design_calls.md](docs/design_calls.md) holds the matrices `make` checks against the headers.
 
-**The runtime:** no heap, exceptions, RTTI or virtuals; every loop bounded by a template size; no run-time faults: a refusal is a compile error under constant evaluation, and otherwise a `DesignStatus` or `valid()`. Ticks are hardened for `-ffast-math`, fused multiply-adds and GCC 15's folding: `damp::isfinite` is bit-pattern based, no decision waits on a cancellation, and a filter corrects one stored estimate (`detail::correct_estimate`).
+**The runtime:** no heap, exceptions, RTTI, or virtuals; every loop bounded by a template size; no run-time faults: a refusal is a compile error under constant evaluation, and otherwise a `DesignStatus` or `valid()`. Ticks are hardened for `-ffast-math`, fused multiply-adds, and GCC 15's folding: `damp::isfinite` is bit-pattern based, no decision waits on a cancellation, and a filter corrects one stored estimate (`detail::correct_estimate`).
 
 **Backends:** the standard library by default; ETL and a freestanding math backend through `damp_profile.hpp`. `make nostd-check` builds the core with no C++ standard headers at all.
 
@@ -77,7 +77,7 @@ Each layer's internals live in that namespace's `detail`, and a lower layer's `d
 
 ## Building and checking
 
-[tup](https://gittup.org/tup/) under a Makefile. You need GNU make, `sh`, `g++` 13.3+, `clang-format` and Python 3. The first `make` copies `tup.config.default` to `tup.config`: set `CONFIG_COMPILER_PATH` or `CONFIG_CXX` there for another compiler. Clone with `--recurse-submodules` for the host libraries the tests and examples use (fmt, json, plotlypp, etl; their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+[tup](https://gittup.org/tup/) under a Makefile. You need GNU make, `sh`, `g++` 13.3+, `clang-format`, and Python 3. The first `make` copies `tup.config.default` to `tup.config`: set `CONFIG_COMPILER_PATH` or `CONFIG_CXX` there for another compiler. Clone with `--recurse-submodules` for the host libraries the tests and examples use (fmt, json, plotlypp, etl; their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ```bash
 make                # format, the test runners, every example built and run, every check below
@@ -96,7 +96,7 @@ make targets        # the board builds
 What `make` checks, beyond the tests:
 
 - **The contract** (`tests/test_contract.cpp`): every SISO runtime's limits, memory against its clamp and a `back_calculate`, `set_limits` refusing a non-box, `gains()`/`set_gains()`.
-- **The codegen budget** (`checks/codegen/`): a reference tick per family, compiled with GCC at -O2, -O3 and -Os and two clangs, for Cortex-M33, M4F and M7. A tick that grows more than 2%, or gains a VDIV, a VSQRT or a library call, fails. `make codegen-release-check` adds the slower builds (`release-checks/codegen/`): the ticks about an operating point on every compiler and core, a soft-float Cortex-M3, and TI's compilers for a Cortex-R5F and a C29.
+- **The codegen budget** (`checks/codegen/`): a reference tick per family, compiled with GCC at -O2, -O3, and -Os and two clangs, for Cortex-M33, M4F, and M7. A tick that grows more than 2%, or gains a VDIV, a VSQRT, or a library call, fails. `make codegen-release-check` adds the slower builds (`release-checks/codegen/`): the ticks about an operating point on every compiler and core, a soft-float Cortex-M3, and TI's compilers for a Cortex-R5F and a C29.
 - **The estimate fence** (`checks/fence/`): the generated code of every filter update holds the fence that keeps its innovation and its correction on one estimate under fast-math.
 - **Pay for use**, **no standard headers**, **a design shared by two files under `-flto`**, **the option matrices** against the headers, **the `detail` layering**, and the examples' SILs within their bands.
 
@@ -106,7 +106,7 @@ What `make release-check` adds, each also a target of its own and each skip a fa
 
 ## Contributing
 
-[AGENTS.md](AGENTS.md) holds the rules a change keeps: the design-call shape, the runtime contract, naming, Doxygen and the reference-page conventions, the safety profile and the numerics. [docs/architecture.md](docs/architecture.md) gives the reasons behind them. [REFERENCE.md](REFERENCE.md) lists every public name, and [docs/known_issues.md](docs/known_issues.md) the compiler bugs that change results.
+[AGENTS.md](AGENTS.md) holds the rules a change keeps: the design-call shape, the runtime contract, naming, Doxygen and the reference-page conventions, the safety profile, and the numerics. [docs/architecture.md](docs/architecture.md) gives the reasons behind them. [REFERENCE.md](REFERENCE.md) lists every public name, and [docs/known_issues.md](docs/known_issues.md) the compiler bugs that change results.
 
 ## Trademarks
 

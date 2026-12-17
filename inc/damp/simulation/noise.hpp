@@ -31,7 +31,7 @@ namespace damp::sim {
  * @brief A seeded source of uniform and Gaussian numbers, the same stream on every toolchain
  *
  * SplitMix64 gives the bits and the Box–Muller transform the Gaussian pairs, on the library's
- * series for the logarithm, sine and cosine. The bits are the same everywhere; the values agree to
+ * series for the logarithm, sine, and cosine. The bits are the same everywhere; the values agree to
  * the rounding of the build's floating-point flags. For simulation, not for cryptography.
  *
  * @code

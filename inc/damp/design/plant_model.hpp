@@ -13,7 +13,7 @@
  * A design on a model has two forms, fn(sys, …, opts...) and fn(plant, Ts, …, opts...), and the
  * plant in either is a PlantModel: a StateSpace, or a model that carries its own operating point
  * (LinearizationResult, and anything else with to_state_space(), operating_point, at_rest(),
- * success and status). Each design reads it through design::detail::plant_of, point_of and
+ * success, and status). Each design reads it through design::detail::plant_of, point_of, and
  * model_status, so the forms stay two and the branching is here. A linearization that says it is
  * about no point (about_point false: design::linearize without an OperatingPoint) runs as its
  * StateSpace, about no point.

@@ -79,7 +79,7 @@ struct [[nodiscard]] RampResult {
 };
 
 /**
- * @brief Designs a ramp from its target, its rate and its hold time, at the sample period Ts.
+ * @brief Designs a ramp from its target, its rate, and its hold time, at the sample period Ts.
  *
  * Designs a ramp, which moves a command from 0 to a target at a constant rate and holds it there. Use
  * it to take a plant to a test level without a step. Deploy the result as
@@ -93,9 +93,9 @@ struct [[nodiscard]] RampResult {
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
  *
- * @param config Target, rate and hold time.
+ * @param config Target, rate, and hold time.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref RampResult) holding the configuration, Ts and the status.
+ * @return Design result (@ref RampResult) holding the configuration, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.

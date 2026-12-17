@@ -12,7 +12,7 @@
  *   foc_controller.hpp  — this file (nameplate, the current-loop designs, the float regulator)
  *   foc_sketch.cpp      — the firmware loop: dq currents and speed in, the dq voltage out (float deploy)
  *   foc_sil.cpp         — host SIL: the windings at a fixed speed under the sketch's tick, PI against I-P, checked and plotted
- *   foc_derivation.md   — the dq model, the gains and the scenario
+ *   foc_derivation.md   — the dq model, the gains, and the scenario
  *
  * Copy this header + sketch onto target; replace the current and speed reads and the voltage
  * write. The designs run at compile time; the firmware ticks current_regulator(kLoopD, kLoopQ)

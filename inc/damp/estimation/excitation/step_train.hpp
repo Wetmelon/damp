@@ -21,7 +21,7 @@ namespace design {
 
 /**
  * @struct StepTrainConfig
- * @brief Sets a step train's two levels, how long each is held and how many cycles it runs.
+ * @brief Sets a step train's two levels, how long each is held, and how many cycles it runs.
  *
  * One cycle is `+amplitude` for `hold_s`, then `-amplitude` for `hold_s`. The train lasts
  * `2 * cycles * hold_s`.
@@ -79,7 +79,7 @@ struct [[nodiscard]] StepTrainResult {
 };
 
 /**
- * @brief Designs a step train from its level, its hold time and its number of cycles, at the sample period Ts.
+ * @brief Designs a step train from its level, its hold time, and its number of cycles, at the sample period Ts.
  *
  * Designs a step train, which alternates a command between two opposite levels for a set number of
  * cycles. Use it to excite a plant with repeated steps in both directions. Deploy the result as
@@ -92,9 +92,9 @@ struct [[nodiscard]] StepTrainResult {
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
  *
- * @param config Level, hold time and number of cycles.
+ * @param config Level, hold time, and number of cycles.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref StepTrainResult) holding the configuration, Ts and the status.
+ * @return Design result (@ref StepTrainResult) holding the configuration, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.

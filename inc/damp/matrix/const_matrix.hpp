@@ -21,7 +21,7 @@ namespace detail {
 
 /**
  * @brief The columns of row @p R of @p M whose entry is not its type's zero: their count and their
- *        indices. @p M is anything with rows(), cols() and a constexpr operator(): a matrix, or a
+ *        indices. @p M is anything with rows(), cols(), and a constexpr operator(): a matrix, or a
  *        sparsity pattern.
  */
 template<const auto& M, size_t R>

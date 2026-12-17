@@ -7,7 +7,7 @@
 
 /**
  * @file turns.hpp
- * @brief Angles in turns on an integer count: TurnPhase (one turn), MultiTurn and the step both take
+ * @brief Angles in turns on an integer count: TurnPhase (one turn), MultiTurn, and the step both take
  *
  * An angle integrated from a speed should not be a float. Each addition to one rounds, and at
  * 10 kHz the roundings of a float phase add up to about 4e-7 turn per revolution, 0.4 turn after
@@ -100,7 +100,7 @@ struct TurnStep {
 /**
  * @brief An angle on one turn as a uint32 count of 2⁻³² turn, wrapping by overflow
  *
- * The phase of an oscillator, a rotor or a PLL. Adding a TurnStep is one integer addition, exact for
+ * The phase of an oscillator, a rotor, or a PLL. Adding a TurnStep is one integer addition, exact for
  * any number of ticks. As SplitReal, it is an affine type: the difference of two phases is a plain
  * @p T in turns, and a phase plus a step is a phase.
  *

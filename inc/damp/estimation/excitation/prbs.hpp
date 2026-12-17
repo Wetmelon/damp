@@ -78,7 +78,7 @@ using ::damp::detail::prbs_feedback_mask;
 
 /**
  * @struct PRBSConfig
- * @brief Sets a pseudo-random binary sequence's two levels, its length, the time each chip lasts and its seed.
+ * @brief Sets a pseudo-random binary sequence's two levels, its length, the time each chip lasts, and its seed.
  *
  * The command is `+amplitude` or `-amplitude` for each chip, one `clock_period_s` long. An order `n`
  * gives a sequence of @f$2^n - 1@f$ chips, so the test lasts @f$(2^n - 1)@f$ times `clock_period_s`.
@@ -149,7 +149,7 @@ struct [[nodiscard]] PRBSResult {
 };
 
 /**
- * @brief Designs a PRBS from its level, its order and its chip period, at the sample period Ts.
+ * @brief Designs a PRBS from its level, its order, and its chip period, at the sample period Ts.
  *
  * Designs a pseudo-random binary sequence (PRBS), which switches a command between two opposite levels
  * in a fixed, repeatable pattern. Use it to excite a plant while you identify it, with a
@@ -166,9 +166,9 @@ struct [[nodiscard]] PRBSResult {
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
  *
- * @param config Level, order, chip period and seed.
- * @param Ts     Sample period of `step()` [s], finite, positive and at most `clock_period_s`.
- * @return Design result (@ref PRBSResult) holding the configuration, the length in chips, Ts and the status.
+ * @param config Level, order, chip period, and seed.
+ * @param Ts     Sample period of `step()` [s], finite, positive, and at most `clock_period_s`.
+ * @return Design result (@ref PRBSResult) holding the configuration, the length in chips, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive, or is above `clock_period_s`, where

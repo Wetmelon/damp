@@ -7,11 +7,11 @@
 
 /**
  * @file damp/toolbox/lookup.hpp
- * @brief Interpolates fixed-size breakpoint tables in one, two and three dimensions, and adapts the cell values of a table online.
+ * @brief Interpolates fixed-size breakpoint tables in one, two, and three dimensions, and adapts the cell values of a table online.
  *
  * The tables are `constexpr` and allocation-free. They map a raw reading to an
  * engineering value where an AffineCal cannot: sensor linearization, gain-scheduling
- * maps, fan, efficiency and torque-speed curves, motor (id, iq) maps and
+ * maps, fan, efficiency, and torque-speed curves, motor (id, iq) maps, and
  * three-parameter efficiency maps. The 1-D table interpolates linearly or with a
  * cubic, or takes the nearest value, the 2-D table is bilinear, and the 3-D table is
  * trilinear, all over increasing breakpoints. A 2-D spline surface gives a smooth
@@ -30,7 +30,7 @@
 
 namespace damp {
 
-/** @brief Selects what a @ref Lut1D, @ref Lut2D or @ref Lut3D query beyond its breakpoints returns. */
+/** @brief Selects what a @ref Lut1D, @ref Lut2D, or @ref Lut3D query beyond its breakpoints returns. */
 enum class Extrapolation {
     Clamp, ///< Hold the nearest endpoint value.
     Linear ///< Continue the slope of the nearest end segment.
@@ -377,7 +377,7 @@ template<size_t N, typename T, typename Yf>
  * @brief Interpolates a smooth surface through a grid of values with a Catmull-Rom spline.
  *
  * It has the shape and query interface of @ref Lut2D (strictly increasing @ref rows
- * and @ref cols breakpoints, a @ref z grid and `operator()(r, c)`), but interpolates
+ * and @ref cols breakpoints, a @ref z grid, and `operator()(r, c)`), but interpolates
  * with a separable non-uniform Catmull-Rom spline instead of a bilinear one. The
  * surface is C¹ and passes through every grid point. It can stand wherever a
  * callable `(r, c) -> T` is wanted (for example @ref damp::io::steer_map) when the

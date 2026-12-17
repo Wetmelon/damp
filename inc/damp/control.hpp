@@ -19,7 +19,7 @@
  * - the matrix type and linear algebra (matrix.hpp, linalg.hpp) + pluggable math backend
  * - LTI systems (SS / TF / ZPK) + @c design:: synthesis (@c discretize, @c InputDelay and @c OutputDelay in N delay states)
  * - core design-is-deploy controllers and estimators (including MPC / MHE on the
- *   allocation-free QP, ESKF / attitude fusion and the strapdown INS)
+ *   allocation-free QP, ESKF / attitude fusion, and the strapdown INS)
  * - identification on target: excitation sources, frequency-response and relay
  *   experiments, grey-box parameter fits
  * - common filters, fixed-step ODE integrators, geometry / Clarke-Park, toolbox helpers

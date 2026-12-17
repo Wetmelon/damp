@@ -102,7 +102,7 @@ JordanBlock(P, size_t = 1) -> JordanBlock<typename detail::pole_scalar<P>::type>
  *        (JordanPoles).
  *
  * Every choice places the poles exactly. They differ in how far the poles move when the plant is
- * not the model, in the transient growth and in the size of the gain.
+ * not the model, in the transient growth, and in the size of the gain.
  */
 enum class JordanObjective : uint8_t {
     Separated,              ///< Turns the eigenvectors away from each other, sweep by sweep, as Poles does

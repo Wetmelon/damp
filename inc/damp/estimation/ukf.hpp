@@ -98,7 +98,7 @@ struct UnscentedParams {
  * @par Passing a model
  * The model f is a callable that takes the state, a `ColVec<NX, T>`, and the input, a `ColVec<NU, T>`, and
  * returns ẋ as a `ColVec<NX, T>`. It is a lambda without a capture, or a struct with a call operator, whose
- * members can hold the parameters. The filter reads NX, NU and T from its signature. A function h that
+ * members can hold the parameters. The filter reads NX, NU, and T from its signature. A function h that
  * predicts a reading takes the same two arguments and returns the reading as a `ColVec<NY, T>`. The u it
  * gets is that of the last `predict`. The same objects work on ExtendedKalmanFilter, and their Jacobians, if
  * they have any, are not used here.
@@ -197,7 +197,7 @@ struct UnscentedKalmanFilter {
     constexpr UnscentedKalmanFilter() { compute_weights(); }
 
     /**
-     * @brief Constructs the filter from its model, its sample time, its process noise and the initial estimate.
+     * @brief Constructs the filter from its model, its sample time, its process noise, and the initial estimate.
      *
      * A Ts that is not finite and positive, or a Q or a P0 that is not positive semidefinite and finite, does
      * not compile when constant-evaluated. At run time `valid()` is false and the filter changes nothing.
@@ -207,7 +207,7 @@ struct UnscentedKalmanFilter {
      * @param noise     The process noise, a KalmanNoise with Q alone: a density on ẋ, NX × NX, positive semidefinite.
      * @param x0        Initial estimate (default: 0).
      * @param P0        Initial covariance, positive semidefinite (default: the identity).
-     * @param unscented Spread and weights of the sigma points, α, β and κ (see Sigma points).
+     * @param unscented Spread and weights of the sigma points, α, β, and κ (see Sigma points).
      */
     constexpr UnscentedKalmanFilter(
         const Model&              model,
@@ -341,7 +341,7 @@ struct UnscentedKalmanFilter {
     }
 
     /**
-     * @brief Restarts the filter from an estimate and its covariance, with the model, the noise and the sigma
+     * @brief Restarts the filter from an estimate and its covariance, with the model, the noise, and the sigma
      *        points' parameters kept.
      *
      * The last input and the last status are forgotten. A covariance that is not positive semidefinite and
@@ -451,9 +451,9 @@ private:
     /**
      * @brief The scaled transform's constants: γ = √(n + λ) and the centre's term, about g(x̂) with
      *        the weight β − α² when it is ≥ 0, else about the mean with the weight W₀ᶜ; and what a
-     *        tick reads of them, 1/γ, 1/(2γ) and √|w|, taken here once
+     *        tick reads of them, 1/γ, 1/(2γ), and √|w|, taken here once
      *
-     * A non-finite α, β or κ (or one whose λ or prior term is not finite) has no transform to
+     * A non-finite α, β, or κ (or one whose λ or prior term is not finite) has no transform to
      * scale: the plain unscented transform, λ = 0 and no prior term. An n + λ = α²(n + κ) that is
      * not positive (α = 0, κ ≤ −n) falls back to λ = 0 as well.
      */
@@ -522,7 +522,7 @@ UnscentedKalmanFilter(
     const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
 ) -> UnscentedKalmanFilter<Model>;
 
-/** @brief Deduce the filter from its model, with the initial estimate, covariance and transform tuning. */
+/** @brief Deduce the filter from its model, with the initial estimate, covariance, and transform tuning. */
 template<typename Model>
 UnscentedKalmanFilter(
     const Model&,

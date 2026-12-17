@@ -338,7 +338,7 @@ inline constexpr double panel_x_right = 1.0;
 
 /** @brief What @ref plot_simulation names and draws beside the runs' own traces. */
 struct SimulationPlotOpts {
-    sim::SignalNames         names{};      ///< The states', outputs' and inputs' names (default x0, y0, u0, …); one name in a panel is its axis title
+    sim::SignalNames         names{};      ///< The states', outputs', and inputs' names (default x0, y0, u0, …); one name in a panel is its axis title
     bool                     states{true}; ///< Draw the states' panel
     std::vector<std::string> on_outputs{}; ///< Recorded signals drawn with the outputs: a setpoint
     std::vector<std::string> on_inputs{};  ///< Recorded signals drawn with the inputs: a command before its clamp
@@ -426,7 +426,7 @@ template<typename Run>
     return false;
 }
 
-/** @brief @p run 's recorded signal is the first run's too: the same name, times and values, so one line shows both (a setpoint). */
+/** @brief @p run 's recorded signal is the first run's too: the same name, times, and values, so one line shows both (a setpoint). */
 [[nodiscard]] inline bool recorded_in(const std::vector<sim::Signal>& signals, const sim::Signal& signal) {
     for (const auto& s : signals) {
         if (s.name == signal.name && s.t == signal.t && s.value == signal.value) {
@@ -439,7 +439,7 @@ template<typename Run>
 } // namespace detail
 
 /**
- * @brief Plot simulation runs, overlaid, with subplots for states, outputs, inputs and recorded signals
+ * @brief Plot simulation runs, overlaid, with subplots for states, outputs, inputs, and recorded signals
  *
  * Rows from the top: the states (unless opts.states is false), the outputs, the inputs, and the
  * signals the ticks recorded that @p opts places on no other row. X-axes match (linked zoom); each
@@ -530,7 +530,7 @@ template<size_t NX, size_t NU, size_t NY, typename T>
 }
 
 /**
- * @brief Plot one simulation, with subplots for its states, outputs, inputs and recorded signals
+ * @brief Plot one simulation, with subplots for its states, outputs, inputs, and recorded signals
  *
  * @param run   SimulationResult from any of the simulate functions
  * @param title Plot title

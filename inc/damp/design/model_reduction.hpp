@@ -66,7 +66,7 @@ enum class ModelReductionMethod {
 };
 
 /**
- * @brief Holds a balanced realization: the model, its Hankel singular values and the transform.
+ * @brief Holds a balanced realization: the model, its Hankel singular values, and the transform.
  *
  * In balanced coordinates the Gramians equal @f$ W_c = W_o = \mathrm{diag}(\sigma) @f$
  * where @f$ \sigma @f$ are the Hankel singular values (descending). The original
@@ -467,10 +467,10 @@ template<size_t NX, typename T>
  *
  * @param sys Stable and minimal model, continuous or discrete.
  * @return Balanced realization (@ref BalancedRealizationResult) holding the balanced model, its Hankel
- *         singular values and the transform.
+ *         singular values, and the transform.
  *
  * @par Errors
- * - `bad_weights`: an entry of `A`, `B`, `C` or `D` is not finite.
+ * - `bad_weights`: an entry of `A`, `B`, `C`, or `D` is not finite.
  * - `invalid_sample_time`: `sys.Ts` is negative or not finite.
  * - `not_converged`: the model is not stable, or its Schur reduction or the SVD did not converge.
  * - `singular`: the smallest Hankel singular value is lost to the roundoff of the largest,
@@ -582,11 +582,11 @@ hankel_singular_values(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
  * @param sys    Stable model, continuous or discrete.
  * @param method How the other states are eliminated: `Truncate` (default) or `MatchDC`.
  * @return Reduction (@ref BalancedReductionResult) holding the reduced model, the Hankel singular
- *         values kept and the error bound. With `MatchDC` the bound is the same sum, given for
+ *         values kept, and the error bound. With `MatchDC` the bound is the same sum, given for
  *         information.
  *
  * @par Errors
- * - `bad_weights`: an entry of `A`, `B`, `C` or `D` is not finite.
+ * - `bad_weights`: an entry of `A`, `B`, `C`, or `D` is not finite.
  * - `invalid_sample_time`: `sys.Ts` is negative or not finite.
  * - `not_converged`: the model is not stable, or its Schur reduction or the SVD did not converge.
  * - `singular`: the Hankel singular value of a state the method needs is lost to the roundoff of the
@@ -652,7 +652,7 @@ template<
  *
  * Eliminates chosen states of a model, such as a motor's fast electrical pole, and keeps the others
  * physical. The kept states stay in the model's own coordinates and their original order, so the
- * reduced model still fits the sensors, weights and observers written for them.
+ * reduced model still fits the sensors, weights, and observers written for them.
  *
  * List the states to eliminate as template arguments, by their indices from 0:
  * `design::eliminate_states<0, 2>(sys)`. An index past the model's states, one listed twice, or a list

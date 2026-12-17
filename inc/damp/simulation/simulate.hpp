@@ -116,7 +116,7 @@ consteval size_t result_rows() {
 template<typename T>
 using other_scalar_t = damp::conditional_t<damp::is_same_v<T, float>, double, float>;
 
-/** @brief @p a, an argument of a tick, with a vector's entries in @p U; a time, a tick count or a Recorder as it is. */
+/** @brief @p a, an argument of a tick, with a vector's entries in @p U; a time, a tick count, or a Recorder as it is. */
 template<typename U, typename A>
 [[nodiscard]] constexpr decltype(auto) in_scalar(A& a) {
     if constexpr (MatrixLike<damp::remove_cvref_t<A>>) {
@@ -206,7 +206,7 @@ struct SampledTiming {
     T                              jitter{0};    ///< [s] The latest a tick fires after its instant
     std::uint64_t                  seed{0};      ///< The jitter's seed
     std::size_t                    stride{1};    ///< Integration steps per recorded sample
-    bool                           valid{false}; ///< The period, the span and the options are ones a run can have
+    bool                           valid{false}; ///< The period, the span, and the options are ones a run can have
 };
 
 /** @brief The delay states an InputDelay holds: the longest delay it takes, in periods. */

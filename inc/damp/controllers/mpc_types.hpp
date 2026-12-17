@@ -8,7 +8,7 @@
 /**
  * @file mpc_types.hpp
  * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits, and the terminal
- *        options DareCost, TerminalCost and InvariantSet), the limits its law takes at run time
+ *        options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
  *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult)
  *
  * The design is design::mpc and the runtime MPC (mpc.hpp), over detail/mpc_design.hpp and
@@ -38,7 +38,7 @@ namespace damp {
 
 namespace detail {
 
-/** @brief The terminal ingredient a design::mpc call was given, as its result records it (internal: the options are DareCost, InvariantSet and TerminalCost). */
+/** @brief The terminal ingredient a design::mpc call was given, as its result records it (internal: the options are DareCost, InvariantSet, and TerminalCost). */
 enum class MPCTerminal : uint8_t {
     dare_cost = 0, ///< No terminal option, or DareCost: V_f, the Δu stage cost's cost-to-go on z, no extra set
     invariant_set, ///< InvariantSet: that cost and the target-augmented invariant set
@@ -66,7 +66,7 @@ using ::damp::detail::MPCTerminal;
 
 /**
  * @struct MPCCost
- * @brief Weights an MPC's output error, its moves and each input's distance from its target, and
+ * @brief Weights an MPC's output error, its moves, and each input's distance from its target, and
  *        sets the penalty on the soft limits' slack.
  *
  * `MPCCost{}` is the default cost on any plant: the identity for `Qy` and `Rdu`, and zero for `Ru`.
@@ -112,7 +112,7 @@ using ::damp::detail::MPCTerminal;
  * @tparam TRdu Type of Rdu: Matrix or scalar (Unset = identity)
  * @tparam TRu  Type of Ru: Matrix or scalar (Unset = zero)
  * @tparam T    Scalar type of slack_weight
- * @note Compare with MATLAB®'s `mpc` `Weights.OV`, `Weights.MVRate`, `Weights.MV` and
+ * @note Compare with MATLAB®'s `mpc` `Weights.OV`, `Weights.MVRate`, `Weights.MV`, and
  *       `Weights.ECR`.
  */
 template<typename TQy = detail::Unset, typename TRdu = detail::Unset, typename TRu = detail::Unset, typename T = double>
@@ -186,7 +186,7 @@ struct OutputLimits {
  *        default).
  *
  * A design without a terminal option uses this one, and `DareCost{}` names it. A design takes at
- * most one of `DareCost`, `InvariantSet` and `TerminalCost`.
+ * most one of `DareCost`, `InvariantSet`, and `TerminalCost`.
  *
  * It replaces the last step's output weight with @f$ V_f = z_N^\top P z_N @f$ on
  * @f$ z = [x - x_t;\, u'_{prev} - u'_t] @f$, the infinite-horizon cost-to-go of the MPC's own stage
@@ -273,7 +273,7 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  * with `NC < NP`, since the stability argument needs a free move at every step, or one with a
  * `StateLimits`, whose rows the set does not cover. A `target_margin` outside `(0, 1)` is refused
  * with `DesignStatus::invalid_parameter`. At run time, `set_limits()` refuses a change of the
- * limits the set was built for: `actuator`, `actuator_rate` and `output`. The `disturbance` limit
+ * limits the set was built for: `actuator`, `actuator_rate`, and `output`. The `disturbance` limit
  * of an MPC with a disturbance model still moves.
  *
  * @see "Linear Systems with State and Control Constraints: The Theory and Application of Maximal
@@ -297,11 +297,11 @@ struct InvariantSet {
 /**
  * @brief Holds the limits an MPC takes at run time (MATLAB®'s online constraints), in physical
  *        units: on u, on Δu, on the outputs its `OutputLimits` lists, on the states its
- *        `StateLimits` lists and on the disturbance estimate d̂.
+ *        `StateLimits` lists, and on the disturbance estimate d̂.
  *
  * A field left out is unbounded, and one the law does not have is empty.
  *
- * The softness, the terminal ingredient and the QP budget stay as designed. `auto l =
+ * The softness, the terminal ingredient, and the QP budget stay as designed. `auto l =
  * mpc.limits(); l.output.upper(0) = …; mpc.set_limits(l);` changes one, as on an LQ law
  * (StateFeedbackLimits, whose fields start and end the same way). output.lower(i) and
  * state.lower(i) are the bounds of the i-th output and state their option lists.
@@ -336,7 +336,7 @@ namespace detail {
  */
 template<size_t NU, size_t NXC = 0, size_t NYC = 0, typename T = double, size_t NDU = 0>
 struct MPCConstraintSet {
-    MPCLimits<NU, NXC, NYC, T, 0, NDU> limits{};     ///< The boxes on u, Δu, the bounded outputs and the bounded states
+    MPCLimits<NU, NXC, NYC, T, 0, NDU> limits{};     ///< The boxes on u, Δu, the bounded outputs, and the bounded states
     damp::array<size_t, NYC>           y_outputs{};  ///< The bounded outputs (OutputLimits::outputs)
     Softness<NYC, T>                   y_softness{}; ///< Of the limits.output rows
     damp::array<size_t, NXC>           x_states{};   ///< The bounded states (StateLimits::states)
@@ -428,7 +428,7 @@ struct [[nodiscard]] MPCArtifacts {
     Matrix<NT_max, NY + NU, T>                      G_terminal_target{};                      ///< Their target terms: G·z + G_target·[y_t; u_t] ≤ h
     ColVec<NT_max, T>                               h_terminal{};                             ///< Terminal-set offsets
     size_t                                          n_terminal{0};                            ///< Live terminal-set rows
-    detail::MPCTerminal                             terminal{detail::MPCTerminal::dare_cost}; ///< The terminal option it was given (internal: the DARE cost, InvariantSet or TerminalCost)
+    detail::MPCTerminal                             terminal{detail::MPCTerminal::dare_cost}; ///< The terminal option it was given (internal: the DARE cost, InvariantSet, or TerminalCost)
     DesignStatus                                    status{DesignStatus::not_converged};      ///< ok, or why the design failed
     bool                                            success{false};                           ///< status == DesignStatus::ok
     T                                               Ts{0};                                    ///< Sample time of the law [s]
@@ -626,8 +626,8 @@ template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typen
  * own copy.
  *
  * About an operating point (a linearization as the plant, or an `OperatingPoint` option), the QP,
- * the filter and the target are the deviation model's, and the law works in absolute units. The
- * QP's rows are the limits less the point. `limits`, the target (through its offset) and the
+ * the filter, and the target are the deviation model's, and the law works in absolute units. The
+ * QP's rows are the limits less the point. `limits`, the target (through its offset), and the
  * filter's readings and estimate are absolute. `operating_point` holds the point, and
  * `reference_map` the map to the outputs `y_ref` covers, which the runtime's
  * `set_operating_point()` reads.
@@ -687,7 +687,7 @@ struct [[nodiscard]] MPCResult {
      *
      * While no row of the QP is active its minimizer is linear in its data, and the runtime poses
      * it about the steady-state target (x_t, u_t) of y_ref and d: with y_ref held over the horizon the
-     * reference, the input target Ru pulls toward and the disturbance sit at the target's, so the
+     * reference, the input target Ru pulls toward, and the disturbance sit at the target's, so the
      * first move is the deviation's alone, @f$ \Delta u = -K_x (x - x_t) - K_u (u_{prev} - u_t) @f$
      * (K the first move's gain, design::detail::mpc_first_move_gain, in physical units). The target
      * is linear in y_ref and d, @f$ x_t = T_{x,r} y_{\mathrm{ref}} + T_{x,d} d @f$ and @f$ u_t = T_{u,r} y_{\mathrm{ref}} + T_{u,d} d @f$
@@ -709,9 +709,9 @@ struct [[nodiscard]] MPCResult {
      * plant's state with an InputDelay's delay states after it (on the measured state, the delayed
      * model's state), or the filter's estimate of it (state_estimate()). Close it around a plant
      * that reports [0; d; x] (y_ref and a measured d entering through the first rows) for the loop's
-     * poles, margins and DC gain; through a filter, x and d̂ are the filter's (the observer's model
+     * poles, margins, and DC gain; through a filter, x and d̂ are the filter's (the observer's model
      * and gain, outside this block). The block is the law with no limit active, y_ref held (no
-     * Preview), Ru toward the target's input (no set_input_target) and no planned trajectory
+     * Preview), Ru toward the target's input (no set_input_target), and no planned trajectory
      * (x_ref, u_ref): its poles are those design::mpc certified. A failed design gives the zero
      * block. About an operating point it is the law in deviations from it: u − u_op from
      * [y_ref − y_op; d; x − x_op].

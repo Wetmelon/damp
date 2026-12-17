@@ -85,7 +85,7 @@ template<size_t NX, size_t N, size_t NW, size_t NV, typename T>
     };
 }
 
-/** @brief Disk margin from the peak of |S + (σ−1)/2|: α, the gain interval and the phase margin. */
+/** @brief Disk margin from the peak of |S + (σ−1)/2|: α, the gain interval, and the phase margin. */
 template<typename T>
 [[nodiscard]] constexpr DiskMarginResult<T> disk_margin_from_peak(const HinfNormResult<T>& peak, T skew) {
     DiskMarginResult<T> out{.skew = skew, .stable = true};
@@ -145,14 +145,14 @@ template<size_t NX, size_t N, typename T>
  * @c alpha = 0, @c stable = false.
  *
  * @note Compare with MATLAB®'s DM = diskmargin(L, sigma): DiskMargin, GainMargin, PhaseMargin
- *       and Frequency. matlab::diskmargin is the alias.
+ *,       and Frequency. matlab::diskmargin is the alias.
  * @see "An Introduction to Disk Margins" (Seiler, Packard & Gahinet, 2020), IEEE Control
  *      Systems Magazine 40(5), https://doi.org/10.1109/MCS.2020.3005277
  * @see loop_at_a_time_disk_margin() for a MIMO loop
  *
  * @param loop   Open-loop SISO L (continuous or discrete)
  * @param skew   Disk skew σ (default 0, the balanced disk), finite
- * @return Disk margin α, gain interval, phase margin and critical frequency; success false for a non-finite skew
+ * @return Disk margin α, gain interval, phase margin, and critical frequency; success false for a non-finite skew
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
 [[nodiscard]] constexpr DiskMarginResult<T> disk_margin(const StateSpace<NX, 1, 1, T, NW, NV>& loop, std::type_identity_t<T> skew = T{0}) {
@@ -191,7 +191,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  *
  * @param loop Open-loop square MIMO L (continuous or discrete), N inputs and N outputs
  * @param skew Disk skew σ (default 0, the balanced disk), finite
- * @return Per-channel disk margins, nominal stability and success (false for a non-finite skew)
+ * @return Per-channel disk margins, nominal stability, and success (false for a non-finite skew)
  */
 template<size_t NX, size_t N, size_t NW, size_t NV, typename T>
 [[nodiscard]] constexpr LoopDiskMarginResult<N, T> loop_at_a_time_disk_margin(

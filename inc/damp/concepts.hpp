@@ -59,7 +59,7 @@
  *
  * Nonlinear models have one shape, written once: Dynamics ẋ = f(x, u) and
  * Measurement y = h(x, u). The same objects drive design::linearize, the
- * ExtendedKalmanFilter, the UnscentedKalmanFilter and the sim::simulate* plants.
+ * ExtendedKalmanFilter, the UnscentedKalmanFilter, and the sim::simulate* plants.
  * A model may carry its own Jacobians (AnalyticDynamics, AnalyticMeasurement);
  * without them the consumers take central differences.
  *
@@ -144,7 +144,7 @@ concept ReportsValidity = requires(const C& c) {
 
 /**
  * @brief The whole SISO runtime contract: a SisoController that reads its limits, tracks, reports
- *        its command and says whether it runs
+ *        its command, and says whether it runs
  *
  * Every spelling meets it: the runtime and a `constexpr` design's ::Tunable hold their limits too
  * (HoldsLimits), and its Law reads them as constants of the type. tests/test_contract.cpp checks
@@ -175,7 +175,7 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
 /**
  * @brief The recursive filter contract: KalmanFilter's surface
  *
- * The filter says whether it runs (valid(): false for a failed design, or a model, noise or P₀
+ * The filter says whether it runs (valid(): false for a failed design, or a model, noise, or P₀
  * that cannot run, and an invalid filter changes nothing), reports its last update
  * (last_status()), carries its estimate and covariance (state(), covariance()), takes the input
  * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or forgets the held
@@ -183,8 +183,8 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
  * whether the reading was taken; its shape is the filter's own (update(y) and update(y, C, R) on KalmanFilter, update(h, y, R)
  * with a Measurement h on the EKF and UKF), so tests/test_contract.cpp checks it per filter.
  *
- * KalmanFilter, ExtendedKalmanFilter and UnscentedKalmanFilter are on it. The error-state
- * filters share its valid(), last_status(), covariance and reset(δx₀, P₀), with a predict that
+ * KalmanFilter, ExtendedKalmanFilter, and UnscentedKalmanFilter are on it. The error-state
+ * filters share its valid(), last_status(), covariance, and reset(δx₀, P₀), with a predict that
  * takes the error transition F and the step's dt; tests/test_contract.cpp lists each estimator and its gaps.
  */
 template<typename E, size_t NX, size_t NU, typename T>
@@ -234,7 +234,7 @@ concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVe
  *
  * step() runs the complete filter tick (time update with the applied input
  * u, measurement update with y) and returns the estimate, x̂ in the units the readings and inputs
- * are in; state() reads it back without advancing. About an operating point y, u and x̂ are
+ * are in; state() reads it back without advancing. About an operating point y, u, and x̂ are
  * absolute: the deviations an estimator works in are inside it.
  *
  * The estimate is a ColVec, by const reference where the estimator holds it as it reports it, and
@@ -280,7 +280,7 @@ concept ParameterEstimator = damp::is_floating_point_v<T> && requires(E e) {
 /**
  * @brief Continuous-time nonlinear dynamics ẋ = f(x, u): a callable returning ẋ as a ColVec<NX, T>.
  *
- * A lambda, a function or a struct with operator(). The same object is the model of
+ * A lambda, a function, or a struct with operator(). The same object is the model of
  * design::linearize (A and B at an operating point), of ExtendedKalmanFilter and
  * UnscentedKalmanFilter (each holds it, reads NX and NU from its call operator, and integrates
  * it over its sample time with one RK4 step) and the

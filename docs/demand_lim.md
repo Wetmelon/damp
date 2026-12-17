@@ -49,14 +49,14 @@ The clamp acts on $`z_{c,i}`$, a deviation. The `DemandLimit` a user writes is i
 
 - Without an operating point the model's own origin is the reference of a regulator, so the two are the same number: a lean of ±0.26 rad about upright.
 - About an operating point the ends are absolute, as the law's other limits are. On a drive whose point has a speed of 0.3, `.lower = 0.1, .upper = 0.5` lets the position ask for a speed from 0.1 to 0.5.
-- The law holds the interval less the point, $`[\ell_- - x_{op,s},\ \ell_+ - x_{op,s}]`$, here ±0.2. It forms it where the limit or the point is set: the design, `set_limits`, `set_operating_point` and `set_gains(res)`. The tick subtracts nothing.
+- The law holds the interval less the point, $`[\ell_- - x_{op,s},\ \ell_+ - x_{op,s}]`$, here ±0.2. It forms it where the limit or the point is set: the design, `set_limits`, `set_operating_point`, and `set_gains(res)`. The tick subtracts nothing.
 - `limits()` reports the ends as they were given, and `set_limits` takes them the same way.
 - A `constexpr` design's `Law<kRes, T>` holds the shifted interval as a constant of the type.
 - The interval is about the reference that holds $`x_s`$ at the point's value. A reference that moves the target of $`x_s`$ itself, a `TrackedOutputs` target or an `x_ref` on s, moves the interval by as much.
 
 ## Example: a balancing robot
 
-The state is $`x = [p,\ \dot p,\ \theta,\ \dot\theta]`$, with an integrator ξ on the position error, and the gain one row $`K = [k_p,\ k_v,\ k_\theta,\ k_\omega,\ k_\xi]`$. Take the lean θ as s, and position, speed and ξ as the outer terms, listed by index (the plant states 0 to 3, then the integrator, 4), a `DemandLimit` among the design's options:
+The state is $`x = [p,\ \dot p,\ \theta,\ \dot\theta]`$, with an integrator ξ on the position error, and the gain one row $`K = [k_p,\ k_v,\ k_\theta,\ k_\omega,\ k_\xi]`$. Take the lean θ as s, and position, speed, and ξ as the outer terms, listed by index (the plant states 0 to 3, then the integrator, 4), a `DemandLimit` among the design's options:
 
 ```cpp
 design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}

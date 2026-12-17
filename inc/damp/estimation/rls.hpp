@@ -104,7 +104,7 @@ struct ParameterLimits {
 /**
  * @brief Runtime limits of a recursive least-squares estimator: the projection box applied to θ.
  *
- * Read the limits, change them and set them back:
+ * Read the limits, change them, and set them back:
  * `auto l = rls.limits(); l.parameters.upper(0) = ...; rls.set_limits(l);`.
  * The design's result holds the box the runtime starts with in the same struct (`RLSResult::limits`).
  */
@@ -380,7 +380,7 @@ template<typename T>
 
 /**
  * @brief An RLS runtime's state: the estimate, its covariance, and the last update's prediction,
- *        residual and gain
+ *        residual, and gain
  */
 template<size_t NP, typename T = float>
 struct RLSState {
@@ -394,7 +394,7 @@ struct RLSState {
 
 namespace detail {
 
-/** @brief An RLS's gains, limits and θ₀: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+/** @brief An RLS's gains, limits, and θ₀: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
 template<size_t NP, typename T, bool Limited = true, bool Checked = false>
 struct RLSGainSet {
     using scalar = scalar_type_t<T>;         ///< The real scalar of T
@@ -443,7 +443,7 @@ template<bool Limited = true, bool Checked = false, size_t NP, typename T>
  * | --- | --- |
  * | update(φ, y) | one sample: refused, nothing changed, on a failed design, for a φ or a y that is not finite, or when the covariance is no longer positive |
  * | output(φ) | the model's output φᵀθ |
- * | state() | the estimate θ, its covariance P, and the last update's prediction, residual and gain (RLSState) |
+ * | state() | the estimate θ, its covariance P, and the last update's prediction, residual, and gain (RLSState) |
  * | gains(), set_gains(g), set_gains(res) | the memory τ and the prior p₀ in force (design::RLSGains); change them, or install another design |
  * | limits(), set_limits(lim) | the box θ is projected into (design::RLSLimits), on a real scalar; move it |
  * | forgetting_factor(), sample_time() | λ, the weight an update gives the past; the design's Ts [s] |
@@ -459,7 +459,7 @@ template<bool Limited = true, bool Checked = false, size_t NP, typename T>
  */
 template<size_t NP, typename T = float, typename Gains = void>
 class RLS {
-    using Store = detail::gain_store_t<Gains, detail::RLSGainSet<NP, T>>; ///< The gains', the limits' and θ₀'s storage
+    using Store = detail::gain_store_t<Gains, detail::RLSGainSet<NP, T>>; ///< The gains', the limits', and θ₀'s storage
     static constexpr bool kHeld = !Store::constant;                       ///< They are members: set_gains and set_limits change them
 
 public:
@@ -568,9 +568,9 @@ public:
     }
 
     /**
-     * @brief Installs another design, in any scalar: the memory τ, the prior p₀ and the θ₀ that reset() returns to
+     * @brief Installs another design, in any scalar: the memory τ, the prior p₀, and the θ₀ that reset() returns to
      *
-     * θ, P and the box stay. It starts a runtime that is not valid(), as one built from the design.
+     * θ, P, and the box stay. It starts a runtime that is not valid(), as one built from the design.
      * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
@@ -609,7 +609,7 @@ public:
     [[nodiscard]] constexpr scalar_type forgetting_factor() const { return k_->lambda; }
     /** @brief [s] The period between updates the design was made for. */
     [[nodiscard]] constexpr scalar_type sample_time() const { return k_->Ts; }
-    /** @brief θ, P and the last update's gain and residual. */
+    /** @brief θ, P, and the last update's gain and residual. */
     [[nodiscard]] constexpr const auto& state() const { return state_; }
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -622,7 +622,7 @@ private:
     }
 
     /**
-     * @brief P ← s·(P − k pᴴ), p = P φ and k the gain: one rank-one update, its lower triangle
+     * @brief P ← s·(P − k pᴴ), p = P φ, and k the gain: one rank-one update, its lower triangle
      *        computed and mirrored, so P is exactly symmetric (Hermitian) with no product of matrices
      *
      * s is 1/λ, or less where that would let P grow past its prior, tr P ≤ NP·p₀ (the bounded
@@ -661,8 +661,8 @@ private:
     /** @brief Keep an update's outcome for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    [[no_unique_address]] Store                                 k_{};                           ///< τ, p₀, λ and 1/λ, the design's period, the box on θ and θ₀: members, or no storage on a `constexpr` design's Law<kRes, T>
-    RLSState<NP, T>                                             state_{};                       ///< θ, P and the last update's
+    [[no_unique_address]] Store                                 k_{};                           ///< τ, p₀, λ, and 1/λ, the design's period, the box on θ and θ₀: members, or no storage on a `constexpr` design's Law<kRes, T>
+    RLSState<NP, T>                                             state_{};                       ///< θ, P, and the last update's
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
     UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
 };

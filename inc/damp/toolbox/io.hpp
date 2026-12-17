@@ -7,7 +7,7 @@
 
 /**
  * @file toolbox/io.hpp
- * @brief Reads analog inputs, operator sticks and push-buttons, and mixes stick commands into drive outputs, in `damp::io`.
+ * @brief Reads analog inputs, operator sticks, and push-buttons, and mixes stick commands into drive outputs, in `damp::io`.
  *
  * toolbox/conditioning.hpp, toolbox/logic.hpp and toolbox/scaling.hpp provide the
  * single steps (range monitor, debounce, edge detect, affine calibration). This
@@ -51,7 +51,7 @@ public:
     constexpr AnalogInput(const AffineCal<T>& cal, const RangeMonitor<T>& monitor)
         : cal_(cal), monitor_(monitor) {}
 
-    /** @brief Validates the raw reading, scales it, stores both results and returns the engineering value, value(). */
+    /** @brief Validates the raw reading, scales it, stores both results, and returns the engineering value, value(). */
     constexpr T step(T raw) {
         status_ = monitor_(raw);
         value_ = cal_.apply(raw);
@@ -80,7 +80,7 @@ private:
  * Each channel is an AnalogInput (range and fault check on the raw reading, then
  * calibration to engineering units). Each tick steps both channels, and
  * @ref cross_check_analog compares them according to @ref AnalogCrossMode. Use it for
- * redundant pressure, position or joystick sensors.
+ * redundant pressure, position, or joystick sensors.
  *
  * @code
  * io::RedundantAnalogPair<float> rail{
@@ -162,7 +162,7 @@ private:
 template<typename T = float>
 class AxisInput {
 public:
-    /** @brief Constructs an axis with the identity calibration, no dead zone, a linear response and a scale of 1. */
+    /** @brief Constructs an axis with the identity calibration, no dead zone, a linear response, and a scale of 1. */
     constexpr AxisInput() = default;
     /**
      * @brief Constructs an axis from its calibration and shaping.
@@ -252,7 +252,7 @@ public:
     /** @brief Returns true while the button has been down past the hold time. */
     [[nodiscard]] constexpr bool held() const { return held_; }
 
-    /** @brief Clears the debounce, the hold timer and every output. */
+    /** @brief Clears the debounce, the hold timer, and every output. */
     constexpr void reset() {
         db_.reset();
         hold_.reset();
@@ -363,7 +363,7 @@ template<typename T>
  * ratio at high speed (a 3×3 `Lut2D` calibration).
  *
  * @p inner_curve is any callable @f$(|throttle|, |turn|) \to@f$ inner-track
- * command, so the interpolation is your choice: a bilinear @ref Lut2D, a spline or
+ * command, so the interpolation is your choice: a bilinear @ref Lut2D, a spline, or
  * a closed-form lambda. Outputs are clamped to
  * @f$[-1, 1]@f$ to guard a mis-authored table.
  *
@@ -414,7 +414,7 @@ struct HolonomicOutput {
  *
  * Anti-clip normalization scales all four wheels by the common overshoot so the
  * translation/rotation blend is preserved when a combined command saturates. Pure
- * forward, strafe or yaw inputs give the canonical holonomic wheel patterns.
+ * forward, strafe, or yaw inputs give the canonical holonomic wheel patterns.
  *
  * @param x        strafe-right command in [-1, 1]
  * @param y        forward command in [-1, 1]

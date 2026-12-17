@@ -157,8 +157,8 @@ def legend_name(kind: str, labels: dict[str, str], meanings: dict[str, str]) -> 
 
 
 def listing(names: list[str]) -> str:
-    """A, B and C."""
-    return ", ".join(names[:-1]) + " and " + names[-1]
+    """A and B; A, B, and C."""
+    return ", ".join(names[:-1]) + (", and " if len(names) > 2 else " and ") + names[-1]
 
 
 def matrix(designs: list[str], taken: dict[str, Listed], labels: dict[str, str], meanings: dict[str, str]) -> str:

@@ -29,7 +29,7 @@ namespace detail {
 template<typename T>
 struct SectionRoots {
     damp::array<damp::complex<T>, 2> r{};  ///< The roots, r[0 .. n)
-    size_t                           n{0}; ///< 0, 1 or 2
+    size_t                           n{0}; ///< 0, 1, or 2
 };
 
 /** @brief Up to M finite roots of a polynomial and its first nonzero coefficient. */

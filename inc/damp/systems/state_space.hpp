@@ -29,7 +29,7 @@
  * Mismatched sample times or a singular algebraic loop return
  * @c damp::nullopt (MATLAB® errors in those cases).
  *
- * The operators `*`, `+` and `-` also take that optional, on either side, so a chain composes
+ * The operators `*`, `+`, and `-` also take that optional, on either side, so a chain composes
  * and is checked once: an empty operand gives @c nullopt, and `P * C * F` is
  * `series(series(F, C), P)`.
  *
@@ -57,7 +57,7 @@
  * @see discretize() in systems/discretization.hpp
  * @see TransferFunction::to_state_space()
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini)
- * @note Compare with MATLAB®'s ss, series, parallel, feedback, lft, and the *, + and - operators.
+ * @note Compare with MATLAB®'s ss, series, parallel, feedback, lft, and the *, +, and - operators.
  */
 
 
@@ -172,7 +172,7 @@ struct StateSpace {
     }
 
     /**
-     * @brief Ts finite and > 0. A NaN, ±Inf or negative Ts is neither discrete nor continuous: no
+     * @brief Ts finite and > 0. A NaN, ±Inf, or negative Ts is neither discrete nor continuous: no
      *        time domain, which every design and analysis that reads one refuses.
      */
     [[nodiscard]] constexpr bool is_discrete() const { return damp::finite_positive(Ts); }
@@ -187,7 +187,7 @@ struct StateSpace {
  * A braced list deduces the bounds of a C array, not the size of a Matrix, so each guide
  * takes A, B, C (and D) as `const S (&)[R][C]`. The guides match by position, so each list of
  * members in use has its own. A alone gives the scalar, as a Matrix literal does (integer
- * entries a double system), and B, C, D, G, H and Ts are converted to it: `.B = {{0}, {200}}`
+ * entries a double system), and B, C, D, G, H, and Ts are converted to it: `.B = {{0}, {200}}`
  * beside a double A, or `.Ts = 0.01f`, is a double system. As in a Matrix literal, the entries
  * of one braced matrix are of one type. Noise inputs G and H take their sizes from named
  * matrices, `.G = Matrix<NX, NX>::identity(), .H = Matrix<NY, NY>::identity()`; braced, they name
@@ -251,21 +251,21 @@ StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, damp::type_i
 template<size_t NX, size_t NU, size_t NY, typename T>
 StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, damp::type_identity_t<T>) -> StateSpace<NX, NU, NY, T>;
 
-/** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, G, H). */
+/** @brief Sizes, noise inputs, and scalar type from Matrix members (A, B, C, G, H). */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>) -> StateSpace<NX, NU, NY, T, NW, NV>;
 
-/** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, G, H) and Ts. */
+/** @brief Sizes, noise inputs, and scalar type from Matrix members (A, B, C, G, H) and Ts. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>, damp::type_identity_t<T>)
     -> StateSpace<NX, NU, NY, T, NW, NV>;
 
-/** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, D, G, H). */
+/** @brief Sizes, noise inputs, and scalar type from Matrix members (A, B, C, D, G, H). */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>)
     -> StateSpace<NX, NU, NY, T, NW, NV>;
 
-/** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, D, G, H) and Ts. */
+/** @brief Sizes, noise inputs, and scalar type from Matrix members (A, B, C, D, G, H) and Ts. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>, damp::type_identity_t<T>)
     -> StateSpace<NX, NU, NY, T, NW, NV>;
@@ -640,7 +640,7 @@ template<
     const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
     const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
 ) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY1, T, NW1 + NW2, NV1 + NV2>> {
-    StateSpace<NX2, NU2, NY2, T, NW2, NV2> negated = sys2; // −y₂: C, D and H change sign
+    StateSpace<NX2, NU2, NY2, T, NW2, NV2> negated = sys2; // −y₂: C, D, and H change sign
     negated.C = -sys2.C;
     negated.D = -sys2.D;
     negated.H = -sys2.H;
@@ -914,11 +914,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 /**
  * @brief Unity (or weighted) negative feedback around @p G_loop, read @p G_out
  *
- * @p G_loop and @p G_out must share A, B and Ts (same realization, different C/D) —
+ * @p G_loop and @p G_out must share A, B, and Ts (same realization, different C/D) —
  * typically @c series(C, P_i) and @c series(C, P_v) from one mixed plant. G is that of
  * @p G_loop; H is the exact map of v to the read output,
  * @f$ H_{out} - D_{out} k H_{loop} / (1 + k D_{loop}) @f$.
- * Returns @c nullopt if A, B or Ts differ, or the loop is ill-posed (as feedback).
+ * Returns @c nullopt if A, B, or Ts differ, or the loop is ill-posed (as feedback).
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, 1, T, NW, NV>> feedback_read(

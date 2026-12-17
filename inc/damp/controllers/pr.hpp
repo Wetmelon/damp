@@ -29,7 +29,7 @@
  *   C(s) = K_p + \frac{2 K_i \omega_c\, s}{s^2 + 2 \omega_c s + \omega_0^2}
  * @f]
  * where @f$K_p@f$ is the proportional gain, @f$K_i@f$ the resonant (integral) gain,
- * @f$\omega_0@f$ the resonant frequency (e.g. @f$2\pi\cdot 50@f$ for a 50 Hz grid) and
+ * @f$\omega_0@f$ the resonant frequency (e.g. @f$2\pi\cdot 50@f$ for a 50 Hz grid), and
  * @f$\omega_c@f$ the resonant-term bandwidth.
  *
  * Ideal PR (@f$\omega_c = 0@f$):
@@ -87,7 +87,7 @@ namespace design {
 /**
  * @struct PRSpec
  * @brief Sets a proportional-resonant controller's proportional gain, resonant gain, resonant
- *        frequency and bandwidth.
+ *        frequency, and bandwidth.
  *
  * Give all four numbers: `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, Ts)`. With
  * `design::Harmonics` among the options they describe the fundamental: the harmonic of order
@@ -108,7 +108,7 @@ struct PRSpec {
 
 /**
  * @struct PRGains
- * @brief Holds a proportional-resonant law's gains, frequency and tracking time, which
+ * @brief Holds a proportional-resonant law's gains, frequency, and tracking time, which
  *        `PRController` retunes at run time.
  *
  * design::pr fills it from its PRSpec and the tracking time of an AntiWindup among its options (0
@@ -213,7 +213,7 @@ Harmonics(size_t (&&)[N]) -> Harmonics<N>;
 
 /**
  * @struct PRLimits
- * @brief Holds the limits of a PR law: on its command, on the command's move and on its resonant
+ * @brief Holds the limits of a PR law: on its command, on the command's move, and on its resonant
  *        terms.
  *
  * Unbounded by default. design::pr sets the ones a law starts with from its options (ActuatorLimits,
@@ -487,7 +487,7 @@ template<typename T = double, typename... Opts>
  * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
  * it is from 0.
  *
- * @par Changing gains, frequency and limits
+ * @par Changing gains, frequency, and limits
  * They take effect at the next tick. A retune keeps each resonator's output and its increment, so
  * the command does not jump. Each setter returns false and changes nothing for a value out of its
  * domain:
@@ -510,7 +510,7 @@ template<typename T = double, typename... Opts>
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | the gains in force (`design::PRGains`); changes them at run time |
  * | set_frequency(w0) | changes the resonant frequency alone |
- * | limits(), set_limits(lim) | the limits on the command, its move and the resonant terms (`design::PRLimits`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the command, its move, and the resonant terms (`design::PRLimits`); changes them at run time |
  * | actuator_move() | the limits on one tick's move |
  * | resonant(), harmonics() | the sum of the resonant terms in the last command; the order of each resonator |
  * | last_command(), sample_time() | the last command; the sample period |
@@ -559,7 +559,7 @@ public:
         : PRController(result.template as<T>()) {}
 
     /**
-     * @brief Runs a design of `design::pr`, with its gains, its harmonics, its limits and its
+     * @brief Runs a design of `design::pr`, with its gains, its harmonics, its limits, and its
      *        sample period.
      *
      * A design can be assigned too: `PRController<float> pr = design::pr(spec, kTs).as<float>();`.
@@ -892,7 +892,7 @@ private:
     }
 
     damp::array<detail::PRResonator<T>, NH>                       res_{};        ///< One resonant section's memory per harmonic
-    [[no_unique_address]] Store                                   k_{};          ///< The gains, harmonics, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                                   k_{};          ///< The gains, harmonics, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, and the next move's base
     [[no_unique_address]] ResonantLimit                           res_lim_{};    ///< The resonant terms' sum's limits, in u's units (AntiWindup::limits; unbounded by default): none where the design leaves them out
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable

@@ -22,7 +22,7 @@
  * - frequency.hpp — Bode, Nyquist, Nichols, sigma, margins, loop metrics, impedance
  * - norms.hpp — dcgain, H2 / H∞
  * - poles.hpp — poles, damping, pzmap, rlocus
- * - run_metrics.hpp — step_info, response_info, error_info and command_info on a simulation's run
+ * - run_metrics.hpp — step_info, response_info, error_info, and command_info on a simulation's run
  * - time_response.hpp — step / impulse / lsim / step_info / response_info
  *
  * Controllability / observability rank tests live in damp/design/stability.hpp

@@ -7,7 +7,7 @@
 
 /**
  * @file trajectory_types.hpp
- * @brief Defines the value types that describe a motion profile: its kinematic limits, its position, velocity and acceleration at a time, and the derivative chain and boundary conditions of a polynomial profile.
+ * @brief Defines the value types that describe a motion profile: its kinematic limits, its position, velocity, and acceleration at a time, and the derivative chain and boundary conditions of a polynomial profile.
  *
  * - TrajectoryLimits holds the kinematic bounds (Vmax, Amax, Dmax, Jmax).
  * - TrajectoryState holds the time-domain command (position to jerk) of a servo,
@@ -28,10 +28,10 @@
 namespace damp {
 
 /**
- * @brief Holds the velocity, acceleration, deceleration and jerk limits of a trapezoidal or S-curve motion profile.
+ * @brief Holds the velocity, acceleration, deceleration, and jerk limits of a trapezoidal or S-curve motion profile.
  *
  * @p max_acceleration bounds the approach-to-cruise ramp and @p max_deceleration
- * the approach-to-target ramp (they may differ). The velocity, acceleration and
+ * the approach-to-target ramp (they may differ). The velocity, acceleration, and
  * deceleration limits must be > 0, and the jerk limit too for an S-curve.
  *
  * Units are consistent with the caller's length unit LU: velocity LU/s,
@@ -48,7 +48,7 @@ struct TrajectoryLimits {
     T max_deceleration{T{0}}; ///< Deceleration limit Dmax of the approach-to-target ramp [LU/s²] (> 0)
     T max_jerk{T{0}};         ///< Jerk limit, |j| ≤ max_jerk [LU/s³] (> 0; S-curve only, ignored by a trapezoidal profile)
 
-    /** @brief Returns true if the velocity, acceleration and deceleration limits are finite and positive (the jerk limit is not required). */
+    /** @brief Returns true if the velocity, acceleration, and deceleration limits are finite and positive (the jerk limit is not required). */
     [[nodiscard]] constexpr bool valid() const {
         return damp::finite_positive(max_velocity) && damp::finite_positive(max_acceleration) && damp::finite_positive(max_deceleration);
     }
@@ -58,10 +58,10 @@ struct TrajectoryLimits {
 };
 
 /**
- * @brief Holds the commanded position, velocity, acceleration and jerk of a motion profile at one time.
+ * @brief Holds the commanded position, velocity, acceleration, and jerk of a motion profile at one time.
  *
  * It is a time-domain servo command for the feedforward inputs, and it stops at jerk,
- * which is enough for a trapezoidal profile, an S-curve and cascade feedforward.
+ * which is enough for a trapezoidal profile, an S-curve, and cascade feedforward.
  * Polynomials of higher order (nonic and above) use Jet.
  *
  * Units match TrajectoryLimits: position [LU], velocity [LU/s], acceleration

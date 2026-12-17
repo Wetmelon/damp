@@ -58,7 +58,7 @@ struct [[nodiscard]] TransmissionZerosResult {
     damp::array<damp::complex<T>, NX> zeros{};                                     ///< Finite zeros, the first n_zeros entries
     size_t                            n_zeros{0};                                  ///< Number of finite zeros
     bool                              success{false};                              ///< status == DesignStatus::ok
-    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, bad_weights (a non-finite entry) or not_converged (QZ)
+    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, bad_weights (a non-finite entry), or not_converged (QZ)
 
     /** @brief True when the zeros were found (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -73,7 +73,7 @@ struct [[nodiscard]] TransmissionZerosResult {
 namespace detail {
 
 /**
- * @brief The system matrix [A B; C D] of a model with n states, m inputs and p outputs, held in
+ * @brief The system matrix [A B; C D] of a model with n states, m inputs, and p outputs, held in
  *        the leading (n + p) × (n + m) block of a K × K buffer (zero outside it)
  */
 template<size_t K, typename T>
@@ -156,7 +156,7 @@ constexpr void reflect_pencil_cols(Matrix<K, K, T>& M, const IndexReflector<K, T
  * With Dₓ the balancing diagonal of A, 2^a nearest ‖Dₓ⁻¹ADₓ‖_F from below, and Dᵤ, D_y the input
  * and output scalings, the pencil is [Dₓ⁻¹ADₓ/2^a, Dₓ⁻¹BDᵤ/2^a; D_yCDₓ, D_yDDᵤ]. Its zeros are the
  * model's divided by 2^a, so the rank decisions on it do not depend on the units of time, of
- * the inputs or of the outputs, and depend on the state units only as far as balancing A
+ * the inputs, or of the outputs, and depend on the state units only as far as balancing A
  * removes them.
  */
 template<size_t K, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -394,7 +394,7 @@ constexpr void transpose_system(SystemPencil<K, T>& P) {
  *      Numer. Anal. 10(2)
  *
  * @param sys Model, continuous or discrete, any NU and NY
- * @return TransmissionZerosResult: zeros[0 .. n_zeros), success and status
+ * @return TransmissionZerosResult: zeros[0 .. n_zeros), success, and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr TransmissionZerosResult<NX, T> transmission_zeros(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {

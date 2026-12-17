@@ -31,7 +31,7 @@ namespace damp::design {
  */
 template<typename T = double>
 struct [[nodiscard]] FrictionFitResult {
-    FrictionParams<T> params{}; ///< Fc, Fs, vs and Fv fitted; σ₀, σ₁ and vd are 0, since steady speed does not show them
+    FrictionParams<T> params{}; ///< Fc, Fs, vs, and Fv fitted; σ₀, σ₁, and vd are 0, since steady speed does not show them
     /**
      * @brief Force in the data that does not depend on the direction, such as gravity on a vertical axis or
      *        a sensor's offset. It is the same as a Coulomb level that differs between the directions,
@@ -242,12 +242,12 @@ template<typename T, size_t N>
 } // namespace detail
 
 /**
- * @brief Fits Fc, Fs, vs, Fv and an offset to the forces measured at a set of steady speeds.
+ * @brief Fits Fc, Fs, vs, Fv, and an offset to the forces measured at a set of steady speeds.
  *
  * Fits the Stribeck friction curve of an axis to the forces that hold it at a set of steady speeds. Run
  * the axis at constant speeds in both directions, under a velocity loop, and record the steady force or
  * torque at each. The result is a `FrictionParams`: the Coulomb level @f$F_c@f$, the breakaway level
- * @f$F_s@f$, the Stribeck speed @f$v_s@f$ and the viscous coefficient @f$F_v@f$. Use it with
+ * @f$F_s@f$, the Stribeck speed @f$v_s@f$, and the viscous coefficient @f$F_v@f$. Use it with
  * `stribeck_force`, for friction feedforward for example.
  *
  * @code
@@ -276,7 +276,7 @@ template<typename T, size_t N>
  *
  * @param speed Steady speeds, in both directions, in any unit.
  * @param force Steady force or torque that holds each speed, in any unit.
- * @return Fit (@ref FrictionFitResult) holding the parameters, the offset, the residual and the status.
+ * @return Fit (@ref FrictionFitResult) holding the parameters, the offset, the residual, and the status.
  *
  * @par Errors
  * - `invalid_parameter`: fewer than two usable samples in one of the directions, or fewer than five in
@@ -291,7 +291,7 @@ template<typename T, size_t N>
  * @f[
  *   F(v) = \left(F_c + (F_s - F_c)\,e^{-(v/v_s)^2}\right)\operatorname{sign}(v) + F_v v + F_0,
  * @f]
- * with @f$F_0@f$ the offset. At a fixed @f$v_s@f$ it is linear in @f$F_c@f$, @f$F_s - F_c@f$, @f$F_v@f$ and
+ * with @f$F_0@f$ the offset. At a fixed @f$v_s@f$ it is linear in @f$F_c@f$, @f$F_s - F_c@f$, @f$F_v@f$, and
  * @f$F_0@f$, which a least-squares solve gives, with the first three held at 0 or above exactly. The fit
  * searches for @f$v_s@f$ over a logarithmic grid from half the slowest to the fastest measured speed, then
  * refines it by golden section around the best grid point. The number of evaluations is fixed. The
@@ -308,7 +308,7 @@ template<typename T, size_t N>
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     if (s.points < 3) {
-        return detail::refused<Result>(DesignStatus::singular); // one speed a direction: Fc, Fv and the offset from two forces
+        return detail::refused<Result>(DesignStatus::singular); // one speed a direction: Fc, Fv, and the offset from two forces
     }
 
     const T lo = damp::log(s.v_min / T{2});

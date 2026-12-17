@@ -307,7 +307,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
  * @brief H∞ norm of a stable state-space system, sup σ̄(G) over the imaginary axis or the unit circle, and its frequency
  *
  * Computed to a relative tolerance by the Bruinsma–Steinbuch algorithm: a lower bound
- * @f$ \gamma_{lb} @f$ from DC, ω → ∞ and the pole magnitudes, then the imaginary-axis
+ * @f$ \gamma_{lb} @f$ from DC, ω → ∞, and the pole magnitudes, then the imaginary-axis
  * eigenvalues of the Hamiltonian @f$ H(\gamma) @f$ at @f$ \gamma = (1 + 2\,\mathrm{tol})\gamma_{lb} @f$.
  * Those eigenvalues are the frequencies where a singular value of @f$ G(j\omega) @f$ equals
  * @f$ \gamma @f$; σ̄ at the midpoints between them raises the bound, and the iteration
@@ -337,7 +337,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
  *
  * @param sys State-space system (continuous or discrete)
  * @param tol Relative tolerance on the norm, > 0 (default 1e-12, 1e-6 for float)
- * @return Peak gain, its frequency [rad/s] and whether it converged
+ * @return Peak gain, its frequency [rad/s], and whether it converged
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr HinfNormResult<T> norm_hinf(

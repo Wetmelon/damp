@@ -9,8 +9,8 @@
 /**
  * @file qp_types.hpp
  * @brief What a QP is given in and answered with: its two-sided rows, its unbounded sentinel, its
- *        status and its results, shared by the one-shot solves (design/qp.hpp), the solvers a tick
- *        runs on (controllers/qp_solvers.hpp) and the designs that write a QP (design::mpc,
+ *        status, and its results, shared by the one-shot solves (design/qp.hpp), the solvers a tick
+ *        runs on (controllers/qp_solvers.hpp), and the designs that write a QP (design::mpc,
  *        design::mhe)
  */
 
@@ -62,7 +62,7 @@ enum class QPStatus : uint8_t {
     Degenerate,          ///< The numerics broke down: the active constraints are too close to dependent, or an interior-point step did not factor
     NotPositiveDefinite, ///< H did not factor, so it is not positive definite (for ADMM, not positive semidefinite)
     Unbounded,           ///< The cost decreases without bound on the feasible set: H d = 0, A d ≤ 0, fᵀd < 0 for some d (only ADMM reports it)
-    NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported (x, λ and the objective zero)
+    NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported (x, λ, and the objective zero)
     Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid() (no solver returns it)
 };
 
@@ -78,7 +78,7 @@ enum class QPStatus : uint8_t {
  * const ColVec b{2.0, design::unbounded_bound<double>()}; // x₀ ≤ 2, and x₁ has no limit
  * @endcode
  *
- * The QP solvers, `design::project_affine`, `ActionGovernor` and `design::maximal_invariant_set` skip
+ * The QP solvers, `design::project_affine`, `ActionGovernor`, and `design::maximal_invariant_set` skip
  * a row whose bound is at or above a quarter of it, so a sentinel that has been scaled a little still
  * counts. A lower limit, as in a `Bounds`, is absent at its negative. A `Bounds` end left out is
  * already unbounded.
@@ -95,7 +95,7 @@ template<typename T>
 
 /**
  * @struct QPResult
- * @brief Holds the answer of a QP solve: the minimizer, the multipliers, the cost and how it ended.
+ * @brief Holds the answer of a QP solve: the minimizer, the multipliers, the cost, and how it ended.
  *
  * `as<float>()` converts it to another scalar.
  *
@@ -121,11 +121,11 @@ struct [[nodiscard]] QPResult {
  * @struct ActiveSetResult
  * @brief Result of an active-set QP solve that hands back its active set, not a multiplier per row
  *
- * The minimizer, the objective, the iterations and the status, as QPResult has them, and the
+ * The minimizer, the objective, the iterations, and the status, as QPResult has them, and the
  * active sides with their multipliers: at most KMAX of them, no more than NV, where QPResult holds NI
  * multipliers, zero but for these. A runtime that reads x and the status pays for neither the
  * zero-fill nor the scan of the NI multipliers (WarmStartActiveSetSolver::solve_active_set); dense()
- * forms the QPResult. A NonFinite result holds no solution: x, the objective and the active set
+ * forms the QPResult. A NonFinite result holds no solution: x, the objective, and the active set
  * empty. On two-sided rows (TwoSidedRows) side i is the upper side of row i and NI + i its lower one.
  *
  * @tparam KMAX The active set's room: at most NV

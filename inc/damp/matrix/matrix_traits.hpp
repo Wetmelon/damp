@@ -70,7 +70,7 @@ using common_element_t = damp::conditional_t<is_complex_v<damp::remove_cv_t<B>>,
  * @brief Matrix elements of type @p From convert to @p To without rounding: the same type, or a real
  * into the complex of its own precision
  *
- * Implicit matrix conversions, assignments and matrix–matrix operators require it. A change of
+ * Implicit matrix conversions, assignments, and matrix–matrix operators require it. A change of
  * precision (double ↔ float) is written `.as<U>()` or with the explicit converting constructor.
  */
 template<typename From, typename To>

@@ -691,7 +691,7 @@ struct [[nodiscard]] StateSpaceZPKResult {
  *   r = NX − n_zeros: @f$ k = D @f$ for r = 0, @f$ k = C A^{r-1} B @f$ otherwise
  *
  * The rank decisions are relative to the model scaled by powers of two, so @c n_zeros does not
- * depend on the units of time, of the input, of the output or of the states.
+ * depend on the units of time, of the input, of the output, or of the states.
  *
  * @note Compare with MATLAB®'s zpk(sys) for SISO ss.
  * @param sys SISO plant (NU = NY = 1)

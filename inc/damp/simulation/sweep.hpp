@@ -24,7 +24,7 @@
  * check(worst && worst->value.overshoot < 10.0, "the worst corner overshoots under 10 %"); // worst->name: "K +20 %, tau -30 %"
  * @endcode
  *
- * The cases need not come from a table: operating points, references or tilts are cases with a name
+ * The cases need not come from a table: operating points, references, or tilts are cases with a name
  * each. Variants whose designs differ are different types, one `Law<kRes, T>` each, so they are a
  * call per variant, and their results make the Sweep's cases (examples/control/pid).
  *
@@ -136,7 +136,7 @@ struct [[nodiscard]] Sweep {
     /**
      * @brief The case with the largest @p measure, one that is not finite counting as the largest
      * @param measure M → number, or a pointer to a member of M
-     * @return The case, its name and all its measures; nullopt from an empty sweep, so a SIL that checks it fails where nothing ran
+     * @return The case, its name, and all its measures; nullopt from an empty sweep, so a SIL that checks it fails where nothing ran
      */
     template<typename F>
     [[nodiscard]] damp::optional<Case<M>> worst(F&& measure) const {

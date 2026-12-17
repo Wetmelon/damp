@@ -141,7 +141,7 @@ struct OperatingPointLimits {
 
 /**
  * @struct ESCGains
- * @brief Holds an extremum-seeking law's dither, adaptation gain and filter corners, which
+ * @brief Holds an extremum-seeking law's dither, adaptation gain, and filter corners, which
  *        `ExtremumSeekingController` retunes at run time.
  *
  * The high-pass corner is the one in force: design::esc resolves a spec's 0 to dither_omega/5,
@@ -166,7 +166,7 @@ struct ESCGains {
 
 /**
  * @brief Holds an extremum-seeking design: the gains, the direction and demodulation phase, the
- *        initial operating point, the limits and the Ts the runtime starts from.
+ *        initial operating point, the limits, and the Ts the runtime starts from.
  *
  * Built by @ref esc from an @ref ESCSpec. The runtime computes the dither's rotation and the
  * filters' coefficients at T_s from the gains (detail::esc_gain_set).
@@ -243,7 +243,7 @@ consteval void check_esc_options() {
  * The scalar type follows `Ts`, so a braced spec needs no template argument. The dither must be well
  * resolved by the sample rate, not merely below Nyquist, or it cannot be demodulated cleanly. The
  * design requires at least 8 samples per dither period, @f$\omega T_s \le \pi / 4@f$. Below that the
- * gradient estimate degrades, and the separation of the high-pass corner, the dither and Nyquist is
+ * gradient estimate degrades, and the separation of the high-pass corner, the dither, and Nyquist is
  * lost.
  *
  * Keep the high-pass corner `hp_omega` below the dither, so that the ripple passes at full size. The
@@ -418,7 +418,7 @@ template<typename T, typename... Opts>
  * | step(objective, measurement_valid) | one tick: takes the objective measured at the last input, returns the next input |
  * | track(u) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | moves û by what a stage after the law cut off the input |
- * | gains(), set_gains(g) | the dither, the adaptation gain and the filter corners (`design::ESCGains`); changes them at run time |
+ * | gains(), set_gains(g) | the dither, the adaptation gain, and the filter corners (`design::ESCGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the input applied and on û (`design::ESCLimits`); changes them at run time |
  * | input(), operating_point(), gradient() | the input to apply; û; the gradient estimate |
  * | last_command(), sample_time() | the last input; the sample period |
@@ -617,14 +617,14 @@ public:
     /**
      * @brief Changes the gains, from the next tick on.
      *
-     * û, the dither's phase and the filters' memory stay, so û does not jump. The input does: the
+     * û, the dither's phase, and the filters' memory stay, so û does not jump. The input does: the
      * dither takes its new amplitude at once, a step of at most the change in amplitude. The
      * low-pass settles from the gradient it had at the old amplitude to the new one. A high-pass
      * corner of 0 selects `dither_omega / 5`, as in `design::esc`. The direction, the demodulation
-     * phase and û₀ stay the design's.
+     * phase, and û₀ stay the design's.
      *
      * Refused (false, nothing changed) for:
-     * - a dither amplitude, a dither frequency or a gain that is not finite and positive;
+     * - a dither amplitude, a dither frequency, or a gain that is not finite and positive;
      * - a filter corner that is below 0 or not finite;
      * - a dither with fewer than 8 samples per period;
      * - a coefficient that overflows;
@@ -768,7 +768,7 @@ private:
     }
 
     /**
-     * @brief Store the gains @p g with the design's @p direction, @p demod_phase and @p u_init at
+     * @brief Store the gains @p g with the design's @p direction, @p demod_phase, and @p u_init at
      *        the period @p Ts when they are in their domain; nothing changed otherwise. On a
      *        `constexpr` design's Law<kRes, T>, whose gains are the type's, whether they are.
      */
@@ -802,7 +802,7 @@ private:
         dither_c_ = c * k;
     }
 
-    [[no_unique_address]] Store          k_{};            ///< The gains, T_s and the rotation, filter coefficients and ±k·T_s at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store          k_{};            ///< The gains, T_s and the rotation, filter coefficients, and ±k·T_s at it: members, or no storage on a constexpr design's Law<kRes, T>
     [[no_unique_address]] ActuatorLimit  actuator_lim_{}; ///< The actuator limits in force: none where a `constexpr` design leaves them out or they are the type's
     [[no_unique_address]] OperatingLimit op_lim_{};       ///< The operating point's limits in force: none where a `constexpr` design leaves them out or they are the type's
 

@@ -88,7 +88,7 @@ struct SMCLimits {
  *        starts with, and Ts.
  *
  * The runtime differentiates the error by backward difference over T_s, and computes k/b₀, 1/T_s
- * and 1/φ when the gains are set. Use `.as<U>()` to deploy in another scalar.
+ *, and 1/φ when the gains are set. Use `.as<U>()` to deploy in another scalar.
  *
  * @tparam T Scalar type (default: double)
  */
@@ -249,7 +249,7 @@ template<typename T, typename... Opts>
  * | step(r, y) | one tick at the design's sample period |
  * | track(u, r, y) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
- * | gains(), set_gains(g) | `lambda`, `k`, `b0` and `phi` in force (`design::SMCGains`); changes them at run time |
+ * | gains(), set_gains(g) | `lambda`, `k`, `b0`, and `phi` in force (`design::SMCGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::SMCLimits`); changes them at run time |
  * | actuator_move() | the limits on one tick's move |
  * | last_command(), sample_time() | the last command; the sample period |
@@ -299,9 +299,9 @@ public:
         : SMCController(result.template as<T>()) {}
 
     /**
-     * @brief Runs a design of `design::smc`, with the gains, the limits and the sample period.
+     * @brief Runs a design of `design::smc`, with the gains, the limits, and the sample period.
      *
-     * A failed design, a gain out of its domain or a limit that is not a box does not compile when
+     * A failed design, a gain out of its domain, or a limit that is not a box does not compile when
      * it is constant-evaluated. At run time it leaves `valid()` false, and `step()` returns 0.
      */
     constexpr SMCController(const design::SMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
@@ -485,7 +485,7 @@ private:
         return de;
     }
 
-    [[no_unique_address]] Store                                   k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] Store                                   k_{};          ///< The gains, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
     T                                                             e_prev_{};     ///< Previous error, for the backward-difference rate ė
     bool                                                          first_{true};  ///< Seed e_prev_ on the first tick (no derivative kick)

@@ -7,10 +7,10 @@
 
 /**
  * @file damp/encoder/sincos.hpp
- * @brief Decodes the sine and cosine channels of a resolver, a sin/cos encoder or a linear scale into a
+ * @brief Decodes the sine and cosine channels of a resolver, a sin/cos encoder, or a linear scale into a
  *        position.
  *
- * Resolvers, analog (1 Vpp) sin/cos encoders and sin/cos linear scales all deliver
+ * Resolvers, analog (1 Vpp) sin/cos encoders, and sin/cos linear scales all deliver
  * two quadrature channels @f$ (\sin\phi,\ \cos\phi) @f$ whose phase @f$ \phi @f$
  * is the position within one signal period (one turn of a 1-speed resolver, one line
  * of an encoder, one pitch of a scale). Decoding is two independent steps:

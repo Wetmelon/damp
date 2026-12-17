@@ -75,7 +75,7 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Holds a minimal realization: the reduced model, its order and the number of states removed.
+ * @brief Holds a minimal realization: the reduced model, its order, and the number of states removed.
  *
  * `system` keeps the original state dimension. The leading `order` × `order` block of `A`, and the
  * matching rows of `B` and columns of `C`, are the minimal realization, and the states after them are
@@ -287,7 +287,7 @@ template<size_t NY, size_t N, typename T>
  * @param sys Model to reduce, continuous or discrete.
  * @param tol Relative tolerance below which a coupling counts as none, > 0 (default √ε of the scalar
  *            type, as in MATLAB®'s minreal).
- * @return Minimal realization (@ref MinimalRealizationResult) holding the reduced model, its order and
+ * @return Minimal realization (@ref MinimalRealizationResult) holding the reduced model, its order, and
  *         the number of states removed.
  *
  * @par Errors

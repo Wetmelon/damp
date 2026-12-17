@@ -8,19 +8,19 @@
 
 /**
  * @file trig.hpp
- * @brief Fast float and double sine, cosine and inverse trig, with Cody–Waite reduction
+ * @brief Fast float and double sine, cosine, and inverse trig, with Cody–Waite reduction
  *
  * Measured absolute error, float: sin 8.9e-7 and cos 3.0e-7 for |x| ≤ 2.5e4 rad
  * (8.8e-7 and 2.7e-7 on [0, 2π]; past it the angle's own ulp, as a 24-bit 1/π cannot count the
  * half-turns), asin 3.1e-7, acos 4.8e-7, atan 2.5e-7, atan2 4.2e-7
  * (atan and asin are odd with relative error ≤ 4e-7). Double: sin 1e-15, cos 3e-15
  * for |x| ≤ 6e6 rad; asin 3.3 ulp, acos 3.1 ulp, atan and atan2 2.1 ulp against a
- * quad-precision reference (relative error ≤ 6.8e-16; atan, asin and atan2 odd, exactly
+ * quad-precision reference (relative error ≤ 6.8e-16; atan, asin, and atan2 odd, exactly
  * 0 at 0). Float sin/cos: exhaustive over all floats; double: 3.2e7 samples per domain
  * (analysis/trig). Clang 23 with -ffast-math on x86 reaches 1.4e-6 in float asin and acos
  * near |x| = 1.
  *
- * The kernels fence their order of evaluation: g++ and Clang at -O2, at -O3 -ffast-math and with
+ * The kernels fence their order of evaluation: g++ and Clang at -O2, at -O3 -ffast-math, and with
  * -fno-associative-math return the same bits on a target that does not fuse multiply-adds, and
  * differ in the last place where one does. tools/trig_report.py checks that against libquadmath,
  * next to the host's libm, and compares each target's linked size with its own library's (#253).
@@ -196,7 +196,7 @@ inline T horner2_eval(T x, const T (&coeffs)[N]);
  * @brief Fast square root (float)
  *
  * @c __builtin_sqrtf where the build sets no errno for it (-ffast-math, -fno-math-errno): one
- * VSQRT on an FPU, which the compiler can schedule, speculate and select, so a guard such as
+ * VSQRT on an FPU, which the compiler can schedule, speculate, and select, so a guard such as
  * damp::sqrt's x < 0 can become a conditional VSQRT or a VSEL. Otherwise VSQRT through an asm on
  * 32-bit ARM FP targets, which the builtin would follow with a call to sqrtf for errno, and the
  * builtin elsewhere. Returns NaN for x < 0 (IEEE FPU behaviour: no errno, no trap).
@@ -233,7 +233,7 @@ inline double fast_sqrt(double x) {
  */
 inline float fast_nearbyint(float x) {
 #if defined(__arm__) && defined(__ARM_FP)
-    // |x| ≥ 2²³, ±Inf and NaN, on the bit pattern: -ffast-math folds a float comparison
+    // |x| ≥ 2²³, ±Inf, and NaN, on the bit pattern: -ffast-math folds a float comparison
     // and lets NaN reach the convert (which returns 0).
     if ((damp::bit_cast<uint32_t>(x) & 0x7fffffffU) >= 0x4b000000U) {
         return x;
@@ -561,7 +561,7 @@ inline double fast_atan2(double y, double x) {
  * (|PI_LO| < 1.3e-6) is rounded, and no step needs an FMA, so targets with and without
  * one reduce alike. Accurate to |x| ~ 2.5e4 rad, where x·(1/π) starts to round n off by
  * one, then an error of about ulp(x). One unsigned compare on |x|'s bit pattern sends NaN,
- * ±Inf and every x whose quotient x/π rounds to 2²¹ or more (|x| ≳ 6.6e6 rad) to the
+ * ±Inf, and every x whose quotient x/π rounds to 2²¹ or more (|x| ≳ 6.6e6 rad) to the
  * cold path, so the hot path has no float compare, rounds with the int32 convert (which
  * cannot saturate there) and takes the period index from that integer.
  *
@@ -615,7 +615,7 @@ inline double pi_remainder(double x, double n) {
 }
 
 /**
- * @brief Cold path of reduce(double): |x| ≳ 2³⁰·π, ±Inf and NaN
+ * @brief Cold path of reduce(double): |x| ≳ 2³⁰·π, ±Inf, and NaN
  *
  * Out of line, so the hot path saves no registers for it.
  */

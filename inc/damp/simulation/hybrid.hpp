@@ -97,7 +97,7 @@ struct PiecewiseLTI {
 /**
  * @brief Action applied when an event fires (after Exact advance to the event time)
  *
- * All three fields replace the current mode, input and state: a field left out is zero (mode 0,
+ * All three fields replace the current mode, input, and state: a field left out is zero (mode 0,
  * u = 0, x = 0). To keep one, copy the callback's argument, e.g. `.x = x`.
  */
 template<size_t NX, size_t NU, typename T = double>

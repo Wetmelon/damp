@@ -9,7 +9,7 @@
  * @file sampled_options.hpp
  * @brief The trailing options of the sampled simulations: how much is logged, and a tick that fires late
  *
- * Host-only. @c simulate_sampled, @c simulate_lti_siso, @c simulate_multirate and the two-rate
+ * Host-only. @c simulate_sampled, @c simulate_lti_siso, @c simulate_multirate, and the two-rate
  * simulations take them after the time span, in any order, at most one of each kind, with
  * design::InputDelay, the time between a tick's reading and its command reaching the plant.
  * design::detail::simulate_sampled_options is the one list they check against.
@@ -44,7 +44,7 @@ struct LogStride {
  * command takes effect from there, an InputDelay later if there is one, and the law itself is told
  * nothing, as on target. The time the tick is handed is the one it fired at. The same seed gives the
  * same ticks. The plant's input is 0 until the first tick fires. A peak that is negative, not finite
- * or not below Ts makes the run fail (success false).
+ *, or not below Ts makes the run fail (success false).
  */
 struct TickJitter {
     using option_kind = kind::TickJitter; ///< Its kind of option
@@ -52,7 +52,7 @@ struct TickJitter {
     std::uint64_t seed{1};                ///< The random stream's seed (default 1)
 };
 
-/** @brief What simulate_sampled, simulate_lti_siso, simulate_multirate, simulate_two_rate and simulate_two_rate_lti take. */
+/** @brief What simulate_sampled, simulate_lti_siso, simulate_multirate, simulate_two_rate, and simulate_two_rate_lti take. */
 namespace detail {
 
 using simulate_sampled_options = option_set<kind::InputDelay, kind::TickJitter, kind::LogStride>;

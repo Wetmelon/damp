@@ -8,7 +8,7 @@
 /**
  * @file eigen.hpp
  * @brief Eigenvalues of a real square matrix and its real Schur form: compute_eigenvalues(), by
- *        balancing, Hessenberg reduction and the Francis double-shift QR iteration. Of a symmetric
+ *        balancing, Hessenberg reduction, and the Francis double-shift QR iteration. Of a symmetric
  *        (Hermitian) one, real and with orthonormal vectors: symmetric_eigen(), by Jacobi rotations.
  */
 
@@ -1061,7 +1061,7 @@ struct RealSchur {
 };
 
 /**
- * @brief Balance (permute_and_scale), reduce (schur_reduce) and map back, for every real Schur caller.
+ * @brief Balance (permute_and_scale), reduce (schur_reduce), and map back, for every real Schur caller.
  *
  * The eigenvalues the permutation isolates are exact, the rest are accurate relative to the
  * balanced block, and neither depends on the overall scale of A from the smallest normal number
@@ -1261,7 +1261,7 @@ constexpr bool swap_schur_blocks(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, size_t
  * @brief True when T(i+1, i) is a genuine Schur subdiagonal, not roundoff.
  *
  * Compares against the block's own entries, so the answer does not depend on the units:
- * the Francis iteration, the 2×2 standardization and the block swap all store a vanished
+ * the Francis iteration, the 2×2 standardization, and the block swap all store a vanished
  * subdiagonal as an exact zero, and what remains is either zero or part of a 2×2 block.
  */
 template<size_t M, typename T>
@@ -1424,7 +1424,7 @@ template<size_t N, typename T = double>
 /**
  * @brief Eigenvalues and eigenvectors of a symmetric (Hermitian) matrix: A = V·diag(λ)·Vᴴ
  * @tparam N Dimension
- * @tparam T Element type (float, double or damp::complex of one)
+ * @tparam T Element type (float, double, or damp::complex of one)
  */
 template<size_t N, typename T = double>
 struct [[nodiscard]] SymmetricEigenResult {
@@ -1446,7 +1446,7 @@ struct [[nodiscard]] SymmetricEigenResult {
 /**
  * @brief Eigenvalues of a symmetric (Hermitian) matrix, without the eigenvectors
  * @tparam N Dimension
- * @tparam T Element type (float, double or damp::complex of one)
+ * @tparam T Element type (float, double, or damp::complex of one)
  */
 template<size_t N, typename T = double>
 struct [[nodiscard]] SymmetricEigenvaluesResult {
