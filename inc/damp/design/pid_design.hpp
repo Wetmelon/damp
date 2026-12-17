@@ -1033,7 +1033,7 @@ template<typename T, typename... Opts>
  *
  * @param overshoot_percent Overshoot of a step response in percent, at least 0 and below 100: 10 for 10 %.
  * @return Damping ratio ζ: 1 for an overshoot of 0 or less, and the value at 99.9 % for one of 100
- *         % or more.
+ *         % or more. An overshoot that is not finite gives 0, which the rules refuse.
  *
  * @par Algorithm
  * With the overshoot @f$M@f$ as a fraction,
@@ -1047,6 +1047,9 @@ template<typename T = double>
 [[nodiscard]] constexpr T damping_ratio_from_overshoot_percent(T overshoot_percent) {
     constexpr T pi = damp::numbers::pi_v<T>;
 
+    if (!damp::isfinite(overshoot_percent)) {
+        return T{0};
+    }
     if (overshoot_percent <= T{0}) {
         return T{1};
     }
@@ -1073,7 +1076,7 @@ template<typename T = double>
  * @endcode
  *
  * @param zeta Damping ratio ζ, finite and positive.
- * @return Phase margin [degrees], below 90. A ζ that is not finite and positive gives 30.
+ * @return Phase margin [degrees], below 90. A ζ that is not finite and positive gives 0, which the rules refuse.
  *
  * @par Algorithm
  * For the open loop @f$L(s) = \omega_n^2 / (s(s + 2\zeta\omega_n))@f$,
@@ -1088,7 +1091,7 @@ template<typename T = double>
     constexpr T pi = damp::numbers::pi_v<T>;
 
     if (!damp::finite_positive(zeta)) {
-        return T{30};
+        return T{0};
     }
 
     const T z2 = zeta * zeta;

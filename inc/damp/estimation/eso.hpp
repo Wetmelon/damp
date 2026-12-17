@@ -449,7 +449,12 @@ public:
           last_status_(other.last_status_),
           valid_(other.valid_) {}
 
-    /** @brief Advances the estimate by one period, with the input `u` that the plant receives over it. */
+    /**
+     * @brief Advances the estimate by one period, with the input `u` that the plant receives over it.
+     *
+     * The input is not tested: one that is not finite makes the estimate not finite, and every reading after it is
+     * refused until a `reset()`. Check it first, with damp::isfinite, where it can be.
+     */
     constexpr void predict(const ColVec<1, T>& u) {
         if (valid_) {
             u_prev_ = u[0];

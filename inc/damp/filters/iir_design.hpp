@@ -136,6 +136,20 @@ EqualizerSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>, damp::type_
 
 // ---- Coefficients from a model ---------------------------------------------
 
+namespace detail {
+
+/** @brief The section @p c, refused (singular) when one of its coefficients is not finite, as an entry of the model that is not finite makes them. */
+template<typename Section>
+[[nodiscard]] constexpr Section finite_section(const Section& c) {
+    bool finite = damp::isfinite(c.b0) && damp::isfinite(c.b1) && damp::isfinite(c.a1);
+    if constexpr (requires { c.a2; }) {
+        finite = finite && damp::isfinite(c.b2) && damp::isfinite(c.a2);
+    }
+    return finite ? c : refused<Section>(DesignStatus::singular);
+}
+
+} // namespace detail
+
 /**
  * @brief Converts a model with one state to the coefficients of a first-order section.
  *
@@ -163,8 +177,8 @@ EqualizerSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>, damp::type_
  * @par Errors
  * - `invalid_sample_time`: the model is continuous and `Ts` is not finite and positive, or the model has
  *   a sample time of its own that is negative or not finite.
- * - `singular`: the leading denominator coefficient of a transfer function is 0, an entry of
- *   A or B is not finite, or the transform does not exist at `Ts`, which needs a pole at s = 2/Ts.
+ * - `singular`: the leading denominator coefficient of a transfer function is 0, an entry of the
+ *   model is not finite, or the transform does not exist at `Ts`, which needs a pole at s = 2/Ts.
  *
  * @par Algorithm
  * The first-order section @f$H(z) = D + C (z - A)^{-1} B@f$ has
@@ -191,12 +205,12 @@ template<typename T = float>
         sys_d = *opt;
     }
 
-    return FirstOrderSectionResult<T>{
+    return detail::finite_section(FirstOrderSectionResult<T>{
         .b0 = sys_d.D(0, 0),
         .b1 = (sys_d.C(0, 0) * sys_d.B(0, 0)) - (sys_d.D(0, 0) * sys_d.A(0, 0)),
         .a1 = -sys_d.A(0, 0),
         .Ts = sys_d.Ts,
-    };
+    });
 }
 
 /**
@@ -299,14 +313,14 @@ template<typename T = float>
     // (e.g. any Tustin-discretized system).
     const T a1 = -(A00 + A11);
     const T a2 = (A00 * A11) - (A01 * A10);
-    return BiquadResult<T>{
+    return detail::finite_section(BiquadResult<T>{
         .b0 = D0,
         .b1 = (C0 * B_0) + (C1 * B_1) + (D0 * a1),
         .b2 = (D0 * a2) + (C0 * ((A01 * B_1) - (A11 * B_0))) + (C1 * ((A10 * B_0) - (A00 * B_1))),
         .a1 = a1,
         .a2 = a2,
         .Ts = sys_d.Ts,
-    };
+    });
 }
 
 /**

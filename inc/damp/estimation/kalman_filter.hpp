@@ -745,6 +745,9 @@ struct KalmanFilter {
      *
      * `u` is the input the plant receives over the period. The updates' feedthrough D·u takes it until the next
      * predict. A filter that is not valid() changes nothing.
+     *
+     * The input is not tested: one that is not finite makes the estimate not finite, and every reading after it is
+     * refused until a `reset(x0, P0)`. Check it first, with damp::isfinite, where it can be.
      */
     constexpr void predict(const ColVec<NU, T>& u) {
         if (!valid()) {

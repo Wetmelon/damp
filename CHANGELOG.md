@@ -21,6 +21,8 @@ and [known limitations](docs/known_limitations.md)).
 ### Fixed
 
 - A float section whose poles round onto or outside the unit circle, at a frequency below about 5e-5 of the sample rate, as close to Nyquist, or with a very high Q, is refused instead of reporting success (#513). `set_gains` refuses one from a double design too.
+- A NaN no longer passes `AdaptationGate`, `RelayAutotuner` (the test fails and sends its bias), `FrequencyResponseEstimator`, `design::to_coeffs`, or the balanced reductions as a success (#514).
+- `design::phase_margin_from_damping_ratio` and `design::damping_ratio_from_overshoot_percent` give 0 for an argument out of their domain, which the rules refuse, instead of 30 degrees and a NaN (#514).
 
 ## [0.6.0] — 2026-12-15
 

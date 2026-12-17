@@ -770,7 +770,8 @@ ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>&) -> Paramete
  * allows a set when the estimator is valid, its confidence is at least `min_confidence`, and no
  * parameter has moved by more than its `max_step` since the last set allowed. A set that is allowed
  * becomes the one the next is compared with. The first has nothing to be compared with, so only its
- * confidence is checked.
+ * confidence is checked. A set with an entry that is not finite is never allowed, nor is any set when its
+ * confidence or a threshold of the gate is not finite.
  *
  * @code
  * AdaptationGate<2, float> gate{0.8f, ColVec{0.5f, 0.1f}}; // confidence ≥ 0.8; steps of at most 0.5 in K and 0.1 s in τ
@@ -801,7 +802,7 @@ public:
     /**
      * @brief From the least confidence and the largest step of each parameter.
      * @param min_confidence Least confidence a set needs, on the estimator's scale; 0 asks for none
-     * @param max_step       Largest change of each parameter from the last set allowed, in its units; numeric_limits max for no bound
+     * @param max_step       Largest change of each parameter from the last set allowed, in its units, finite; numeric_limits max for no bound
      */
     constexpr AdaptationGate(T min_confidence, const ColVec<NPARAM, T>& max_step)
         : min_confidence_(min_confidence), max_step_(max_step) {}
@@ -815,14 +816,13 @@ public:
      */
     constexpr Decision evaluate(bool estimator_valid, T confidence, const ColVec<NPARAM, T>& proposed) {
         Decision decision{confidence, false};
-        if (!estimator_valid || confidence < min_confidence_) {
+        if (!estimator_valid || !damp::isfinite(confidence) || !damp::isfinite(min_confidence_) || confidence < min_confidence_) {
             return decision;
         }
-        if (has_accepted_) {
-            for (size_t i = 0; i < NPARAM; ++i) {
-                if (damp::abs(proposed(i) - accepted_(i)) > max_step_(i)) {
-                    return decision;
-                }
+        for (size_t i = 0; i < NPARAM; ++i) {
+            const bool finite = damp::isfinite(proposed(i)) && damp::isfinite(max_step_(i));
+            if (!finite || (has_accepted_ && damp::abs(proposed(i) - accepted_(i)) > max_step_(i))) {
+                return decision;
             }
         }
         accepted_ = proposed;

@@ -365,7 +365,7 @@ enum class RelayAutotuneStatus : uint8_t {
     Warmup,    ///< Discarding the first half-periods, the transient
     Measuring, ///< Measuring half-periods until they settle
     Done,      ///< The limit cycle settled: Kᵤ and Tᵤ are measured
-    Failed,    ///< The design failed, the timeout passed, or the cycle's amplitude is not above the hysteresis
+    Failed,    ///< The design failed, a reading was not finite, the timeout passed, or the cycle's amplitude is not above the hysteresis
 };
 
 /**
@@ -387,7 +387,8 @@ struct RelayAutotuneOutput {
  * apply the `.u` it returns. Its `.status` goes from `Warmup` to `Measuring`, then to `Done` or
  * `Failed`. At `Done`, `.Ku` and `.Tu` are the plant's ultimate point, a `design::Ultimate` that
  * `design::pid` tunes on. Then go back to the controller: until you do, the relay goes on switching. At
- * `Failed` the command is the bias.
+ * `Failed` the command is the bias. A reading that is not finite fails the test at once, so a lost sensor
+ * stops the relay. `reset()` starts the test again.
  *
  * @code
  * constexpr double kTs = 0.02;
@@ -469,6 +470,9 @@ public:
      * @return The command `.u`, the status, and the measured Kᵤ, Tᵤ, and Kₛ, valid once Done
      */
     [[nodiscard]] constexpr RelayAutotuneOutput<T> step(T y) {
+        if (status_ != RelayAutotuneStatus::Done && !damp::isfinite(y)) {
+            status_ = RelayAutotuneStatus::Failed; // the relay cannot switch on it, and its means would hold it
+        }
         if (status_ == RelayAutotuneStatus::Failed) {
             return RelayAutotuneOutput<T>{saturate(bias_), status_, Ku_, Tu_};
         }

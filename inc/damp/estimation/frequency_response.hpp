@@ -41,7 +41,7 @@ struct FrfPoint {
     T    magnitude{T{0}}; ///< |G(jω)| [units of y per unit of u]
     T    phase_rad{T{0}}; ///< arg(G) [rad]
     T    coherence{T{0}}; ///< Coherence γ², from 0 to 1; 0 is also a point measured over one block, which shows none
-    bool valid{false};    ///< True once the point is measured: false until then, and when the input had no power at f
+    bool valid{false};    ///< True once the point is measured: false until then, when the input had no power at f, and when a sample was not finite
 
     /** @brief The same point in another scalar. */
     template<typename U>
@@ -255,7 +255,10 @@ public:
     }
 
     /**
-     * @brief Adds one sample pair to the point begin_bin() started, and returns true when the point is measured.
+     * @brief Adds one sample pair to the point begin_bin() started, and returns true when the measurement is over.
+     *
+     * Check the point's `valid` then: a sample that was not finite spoils the whole point. Measure it again.
+     *
      * @param u Plant input of this sample
      * @param y Plant output of this sample
      */
@@ -371,8 +374,10 @@ private:
     constexpr void finalize_point(size_t index, T freq_hz, size_t blocks) {
         FrfPoint<T> p{};
         p.freq_hz = freq_hz;
-        // Exact-zero guards only: an absolute floor would depend on the units of u, y.
-        if (!(suu_ > T{0})) {
+        // Exact-zero guards only: an absolute floor would depend on the units of u, y. A sample that was not
+        // finite is still in the sums.
+        const bool finite = damp::isfinite(syu_re_) && damp::isfinite(syu_im_) && damp::isfinite(suu_) && damp::isfinite(syy_);
+        if (!finite || !(suu_ > T{0})) {
             p.valid = false;
             table_[index] = p;
             return;

@@ -260,6 +260,9 @@ public:
     /**
      * @brief Propagates the estimate over one period with the input the plant receives over it.
      *
+     * The input is not tested: one that is not finite makes the estimate not finite, and every reading after it is
+     * refused until a `reset(x0)`. Check it first, with damp::isfinite, where it can be.
+     *
      * @param u_applied The input applied, with a measured disturbance after it.
      */
     constexpr void predict(const ColVec<NU, T>& u_applied) {

@@ -587,9 +587,152 @@ TEST_SUITE("NaN guards") {
             g.Kd = static_cast<T>(0.1);
             g.Tf = bad;
             CHECK_FALSE(g.to_continuous_state_space_2dof().has_value());
-            CHECK(design::phase_margin_from_damping_ratio(bad) == T{30});
+            //! Each gives 0, which the rule it feeds refuses (#514): they gave 30 degrees and a NaN.
+            CHECK(design::phase_margin_from_damping_ratio(bad) == T{0});
+            CHECK(design::damping_ratio_from_overshoot_percent(bad) == T{0});
         }
+        CHECK(design::phase_margin_from_damping_ratio(T{-1}) == T{0});
         CHECK(design::phase_margin_from_damping_ratio(T{1}) > T{70});
+        const T Ts = static_cast<T>(0.01);
+        CHECK(design::pid(design::Ultimate{.Ku = T{4}, .Tu = T{1}}, Ts, design::LoopShape{.phase_margin = T{0}}).status == DesignStatus::invalid_parameter);
+        const auto motor = TransferFunction<1, 2, T>{.num = {T{1}}, .den = {T{1}, T{1}}};
+        CHECK(design::pid(motor, Ts, design::PolePlacement{.omega = T{5}, .zeta = T{0}}).status == DesignStatus::invalid_parameter);
+    }
+
+    TEST_CASE_TEMPLATE("an adaptation gate never allows a set, a confidence or a threshold that is not finite (#514)", T, float, double) {
+        const ColVec<2, T> good{T{1}, T{2}};
+        for (const T bad : non_finite<T>()) {
+            AdaptationGate<2, T> gate{static_cast<T>(0.5), ColVec<2, T>{T{1}, T{1}}};
+            CHECK_FALSE(gate.evaluate(true, bad, good).allow_update);
+            CHECK_FALSE(gate.evaluate(true, T{1}, ColVec<2, T>{T{1}, bad}).allow_update); // the first set, with nothing to compare it with
+            CHECK_FALSE(gate.has_accepted());
+            CHECK(gate.evaluate(true, T{1}, good).allow_update);
+            CHECK_FALSE(gate.evaluate(true, T{1}, ColVec<2, T>{bad, T{2}}).allow_update);
+            CHECK(gate.accepted_parameters()(0) == T{1});
+            CHECK_FALSE((AdaptationGate<2, T>{bad, ColVec<2, T>{T{1}, T{1}}}.evaluate(true, T{1}, good).allow_update));
+            CHECK_FALSE((AdaptationGate<2, T>{T{0}, ColVec<2, T>{T{1}, bad}}.evaluate(true, T{1}, good).allow_update));
+        }
+        CHECK(AdaptationGate<2, T>{}.evaluate(true, T{0}, good).allow_update);
+    }
+
+    TEST_CASE_TEMPLATE("a relay test fails on a reading that is not finite, and sends its bias (#514)", T, float, double) {
+        const T    Ts = static_cast<T>(0.01);
+        const auto test = design::relay_test({.amplitude = T{1}}, Ts, design::OperatingPoint{.x = {}, .u = {static_cast<T>(0.25)}, .y = {T{0}}});
+        REQUIRE(test.success);
+        for (const T bad : non_finite<T>()) {
+            for (const int at : {0, 37, 400}) { // on the first sample, in the warm-up, and while it measures
+                RelayAutotuner<T> tuner{test};
+                T                 y{0};
+                T                 slow{0};
+                for (int k = 0; k < at; ++k) {
+                    const T u = tuner.step(y).u;
+                    slow += Ts * T{5} * (u - slow); // two lags and an integrator, which oscillate under a relay
+                    y += Ts * T{2} * slow;
+                }
+                if (tuner.status() == RelayAutotuneStatus::Done) {
+                    continue;
+                }
+                const auto out = tuner.step(bad);
+                CHECK(out.status == RelayAutotuneStatus::Failed);
+                CHECK(out.u == static_cast<T>(0.25));
+                CHECK(tuner.step(T{0}).status == RelayAutotuneStatus::Failed);
+                tuner.reset();
+                CHECK(tuner.step(T{0}).status == RelayAutotuneStatus::Warmup);
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("a frequency-response point with a sample that is not finite is not valid (#514)", T, float, double) {
+        const T w = T{2} * damp::numbers::pi_v<T> / T{20}; // 50 Hz at 1 kHz: 20 samples per cycle
+        for (const T bad : non_finite<T>()) {
+            for (const bool input : {false, true}) {
+                FrequencyResponseEstimator<1, T> sequential{T{1000}};
+                FrequencyResponseEstimator<1, T> bank{T{1000}};
+                REQUIRE(sequential.begin_bin(0, T{50}, 20, 3));
+                REQUIRE(bank.configure_bin(0, T{50}, 20));
+                for (int k = 0; k < 60; ++k) {
+                    const T    s = damp::sin(w * static_cast<T>(k));
+                    const bool hit = k == 25; // in the second block of three
+                    const T    u = (hit && input) ? bad : s;
+                    const T    y = (hit && !input) ? bad : T{2} * s;
+                    const bool done = sequential.push(u, y);
+                    CHECK(done == (k == 59));
+                    if (bank.push_bank(u, y)) {
+                        CHECK(bank.point(0).valid == (k != 39)); // only its own block is lost
+                    }
+                }
+                CHECK_FALSE(sequential.point(0).valid);
+                CHECK(damp::isfinite(sequential.point(0).magnitude));
+                CHECK(sequential.valid_count() == 0);
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("to_coeffs and the balanced reductions refuse a model with an entry that is not finite (#514)", T, float, double) {
+        const T Ts = static_cast<T>(0.01);
+        for (const T bad : non_finite<T>()) {
+            for (const T period : {T{0}, Ts}) { // continuous, and discrete
+                const T    a = (period > T{0}) ? static_cast<T>(0.5) : T{-1};
+                StateSpace one{.A = Matrix<1, 1, T>{{a}}, .B = Matrix<1, 1, T>{{T{1}}}, .C = Matrix<1, 1, T>{{T{1}}}, .D = Matrix<1, 1, T>{{T{0}}}, .Ts = period};
+                StateSpace two{.A = Matrix<2, 2, T>{{a, T{0}}, {T{0}, a / T{2}}}, .B = Matrix<2, 1, T>{{T{1}}, {T{1}}}, .C = Matrix<1, 2, T>{{T{1}, T{1}}}, .D = Matrix<1, 1, T>{{T{0}}}, .Ts = period};
+                REQUIRE(design::to_coeffs(one, Ts).success);
+                REQUIRE(design::to_coeffs(two, Ts).success);
+                for (const int where : {0, 1, 2, 3}) {
+                    auto m = one;
+                    auto n = two;
+                    (where == 0 ? m.A(0, 0) : where == 1 ? m.B(0, 0)
+                                          : where == 2   ? m.C(0, 0)
+                                                         : m.D(0, 0)) = bad;
+                    (where == 0 ? n.A(0, 1) : where == 1 ? n.B(1, 0)
+                                          : where == 2   ? n.C(0, 1)
+                                                         : n.D(0, 0)) = bad;
+                    CHECK(design::to_coeffs(m, Ts).status == DesignStatus::singular);
+                    CHECK(design::to_coeffs(n, Ts).status == DesignStatus::singular);
+                }
+            }
+            StateSpace<2, 1, 1, T, 1, 1> noisy{.A = {{T{-1}, T{0}}, {T{0}, T{-10}}}, .B = {{T{1}}, {T{1}}}, .C = {{T{1}, static_cast<T>(0.1)}}, .G = {{T{1}}, {T{0}}}, .H = {{T{1}}}};
+            REQUIRE(design::balanced_realization(noisy).success);
+            REQUIRE(design::balanced_reduction<1>(noisy).success);
+            for (const bool process : {false, true}) {
+                auto m = noisy;
+                (process ? m.G(1, 0) : m.H(0, 0)) = bad;
+                CHECK(design::balanced_realization(m).status == DesignStatus::bad_weights);
+                CHECK(design::balanced_reduction<1>(m).status == DesignStatus::bad_weights);
+                CHECK_FALSE(design::hankel_singular_values(m).has_value());
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("an input that is not finite is the caller's: predict takes it, and every reading after it is refused until a restart (#514)", T, float, double) {
+        const T    Ts = static_cast<T>(0.01);
+        StateSpace plant{.A = Matrix<1, 1, T>{{T{-1}}}, .B = Matrix<1, 1, T>{{T{1}}}, .C = Matrix<1, 1, T>{{T{1}}}};
+        const auto kalman = design::kalman(plant, Ts, design::KalmanNoise{.Q = Matrix<1, 1, T>{{T{1}}}, .R = Matrix<1, 1, T>{{static_cast<T>(0.01)}}});
+        const auto eso = design::eso<1>({.wo = T{50}, .b0 = T{1}}, Ts);
+        REQUIRE(kalman.success);
+        REQUIRE(eso.success);
+        const auto check = [](auto& filter, T bad, const auto& restart) {
+            filter.predict(ColVec<1, T>{T{1}});
+            filter.update(ColVec<1, T>{T{1}});
+            REQUIRE(filter.last_status() == UpdateStatus::ok);
+            filter.predict(ColVec<1, T>{bad});
+            for (int k = 0; k < 3; ++k) {
+                filter.update(ColVec<1, T>{T{1}});
+                CHECK(filter.last_status() == UpdateStatus::refused);
+                filter.predict(ColVec<1, T>{T{1}});
+            }
+            restart(filter);
+            filter.predict(ColVec<1, T>{T{1}});
+            filter.update(ColVec<1, T>{T{1}});
+            CHECK(filter.last_status() == UpdateStatus::ok);
+        };
+        for (const T bad : non_finite<T>()) {
+            FixedGainObserver observer{kalman};
+            KalmanFilter      filter{kalman};
+            ESO               disturbance{eso};
+            check(observer, bad, [](auto& o) { o.reset(ColVec<1, T>{}); }); // reset() alone keeps the estimate
+            check(filter, bad, [](auto& k) { k.reset(ColVec<1, T>{}, Matrix<1, 1, T>::identity()); });
+            check(disturbance, bad, [](auto& z) { z.reset(); });
+        }
     }
 
     TEST_CASE("AMIGO refuses a relay point whose finite inputs overflow its model") {
