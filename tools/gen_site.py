@@ -12,6 +12,7 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
     docs/site/build/reference-index.html   every public name from A to Z, REFERENCE_INDEX.md
     docs/site/build/guide.html, …          the Markdown docs in DOCS, so the site reads offline (markdown-it-py)
     docs/site/build/damp-docs.html         every page on one page, to read or print; damp-docs.zip, the whole site
+    docs/site/build/sitemap.xml            every page but the single-page edition, for search engines
     docs/site/build/options.html           every option type, by category
     docs/site/build/specs.html             every spec type, by category
     docs/site/build/design.<name>.html     one per public design:: function
@@ -124,6 +125,7 @@ SKIP_DIRS = {"simulation"}
 SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29_backend.hpp", "matlab.hpp", "workbench.hpp"}
 
 GITHUB = "https://github.com/Wetmelon/damp"
+SITE_URL = "https://wetmelon.github.io/damp/"  # where make site-publish puts it
 PLATFORMIO = "https://registry.platformio.org/libraries/wetmelon/damp"
 
 
@@ -1020,8 +1022,33 @@ def vendor() -> None:
 THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>"""
 
 
-def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
-    """A page: the top bar (tab: the page's kind, or a doc's page), the sidebar, the body, and the page's contents."""
+SITE_SUMMARY = "Header-only C++20 control library for embedded systems: LQR, LQG, MPC, PID, Kalman filters, and digital filters, designed at compile time and run on an MCU."
+
+
+def page_summary(body: str) -> str:
+    """A page in a line or two, for a search result or a shared link: its lede, else its first paragraph, cut at a word."""
+    m = re.search(r'<p class="lede">(.*?)</p>', body, re.S) or re.search(r"<p>(.*?)</p>", body, re.S)
+    text = plain_text(re.sub(r"\\\(.*?\\\)", "", m.group(1))) if m else ""
+    if len(text) > 160:
+        text = text[:157].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return text or SITE_SUMMARY
+
+
+def head_meta(file: str, title: str, body: str) -> str:
+    """What a search engine and a link preview read of a page. The single-page edition repeats the others, so it stays out of the search."""
+    name = f"{title} · Damp, C++ control library" if title else "Damp: compile-time control library for embedded C++"
+    url, summary = SITE_URL + ("" if file == "index.html" else file), page_summary(body) if title else SITE_SUMMARY
+    robots = '\n<meta name="robots" content="noindex">' if file == ONE_PAGE else ""
+    return f"""<title>{esc(name)}</title>
+<meta name="description" content="{esc(summary)}">{robots}
+<link rel="canonical" href="{esc(url)}">
+<meta property="og:site_name" content="Damp"><meta property="og:type" content="website"><meta property="og:url" content="{esc(url)}">
+<meta property="og:title" content="{esc(title or "Damp: compile-time controls for embedded C++")}"><meta property="og:description" content="{esc(summary)}">
+<meta property="og:image" content="{SITE_URL}card.png"><meta name="twitter:card" content="summary_large_image">"""
+
+
+def layout(file: str, title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
+    """The page @p file: the top bar (tab: the page's kind, or a doc's page), the sidebar, the body, and the page's contents."""
     toc_html = "".join(f'<a href="#{a}">{esc(t)}</a>' for a, t in toc)
     guides = tuple(page for _, _, page in DOCS[:START_DOCS - 1])  # Examples has a tab of its own
     tabs = [(guides, guides[0], "Guide"), (("examples.html",), "examples.html", "Examples"), (("design", "runtime", "block"), "designs.html", "Topics"), (("full", "option", "spec"), FULL_LISTS[0][3], "Reference")]
@@ -1031,7 +1058,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{esc(title + " · Damp" if title else "Damp")}</title>
+{head_meta(file, title, body)}
 <link rel="stylesheet" href="{VENDOR_CSS}">
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -2176,7 +2203,7 @@ def main() -> int:
             body = re.sub(r'<a href="option\.(\w+)\.html">(?=<code>)', lambda m: f'<a href="#opt-{m.group(1)}">' if f'id="opt-{m.group(1)}"' in body else m.group(0), body)
         if tab != "full" and not file.startswith("topic."):  # the full lists are too long to print, and a topic's page repeats its designs' ledes
             pages.append((file, title, body))
-        (BUILD / file).write_text(layout(title, crumb, body, nav_html(file, tree), toc, tab), encoding="utf-8", newline="\n")
+        (BUILD / file).write_text(layout(file, title, crumb, body, nav_html(file, tree), toc, tab), encoding="utf-8", newline="\n")
         written += 1
 
     for d in designs.values():
@@ -2212,7 +2239,9 @@ def main() -> int:
     rank = {f: i for i, f in enumerate(order)}
     write(ONE_PAGE, "All pages", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
     (BUILD / "search.js").write_text(search_data(tree, designs, c, option_recs, spec_recs, headings), encoding="utf-8", newline="\n")
-    for f in ("style.css", "site.js", "icon.svg"):
+    urls = "".join(f"<url><loc>{SITE_URL}{'' if f == 'index.html' else f}</loc></url>\n" for f in sorted(p.name for p in BUILD.glob("*.html")) if f != ONE_PAGE)
+    (BUILD / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8", newline="\n")
+    for f in ("style.css", "site.js", "icon.svg", "card.png"):
         shutil.copyfile(SITE / f, BUILD / f)
     package(pages)
     check_links()
