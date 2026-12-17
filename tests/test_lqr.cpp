@@ -14,6 +14,7 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp"
+#include "damp/estimation/kalman.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matlab.hpp"
 #include "damp/matrix/eigen.hpp"
@@ -238,6 +239,18 @@ TEST_CASE("LQRResult::as<float>() round-trips every field") {
     CHECK(res_f.K(0, 0) == doctest::Approx(static_cast<float>(res_d.K(0, 0))));
     CHECK(res_f.S(0, 0) == doctest::Approx(static_cast<float>(res_d.S(0, 0))));
     CHECK(res_f.e[0].abs() == doctest::Approx(static_cast<float>(res_d.e[0].abs())));
+}
+
+TEST_CASE_TEMPLATE("the weights and the noise per step refuse a period that is not finite and positive (#515)", T, float, double) {
+    //! Ts = −0.1 gave negative weights in a filled optional.
+    const Matrix<1, 1, T> zero{{T{0}}};
+    const Matrix<1, 1, T> one{{T{1}}};
+    REQUIRE(design::discretize_lqr_cost(zero, one, one, one, static_cast<T>(0.1)).has_value());
+    REQUIRE(design::discretize_process_noise(zero, one, one, static_cast<T>(0.1)).has_value());
+    for (const T Ts : {static_cast<T>(-0.1), T{0}, damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+        CHECK_FALSE(design::discretize_lqr_cost(zero, one, one, one, Ts).has_value());
+        CHECK_FALSE(design::discretize_process_noise(zero, one, one, Ts).has_value());
+    }
 }
 
 TEST_CASE("discretize_lqr_cost matches closed-form for A=0 integrator") {

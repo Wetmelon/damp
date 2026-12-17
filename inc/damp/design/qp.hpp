@@ -274,6 +274,8 @@ template<size_t NV, size_t NI, size_t NE, typename T = double>
  *   `NotPositiveDefinite` there.
  * - `QPStatus::NotPositiveDefinite`: @f$ H + \sigma I + \rho A^\top A @f$ did not factor, so H is not
  *   positive semidefinite. Not every indefinite H is caught.
+ * - `QPStatus::Refused`: a setting is out of its range (`AdmmSettings`). `x`, `lambda`, and `objective` are
+ *   zero.
  * - `QPStatus::NonFinite`: an entry of the data or a setting is NaN or ±Inf, or the iterates
  *   overflowed. `x`, `lambda`, and `objective` are zero.
  *
@@ -421,9 +423,9 @@ template<size_t NV, size_t NI, typename T = double>
  *
  * @par Errors
  * - `QPStatus::MaxIterations`: the search stopped before it was complete. `success` is true when `x`
- *   holds an integer point. It is false when none was found, also when no relaxation could be solved,
- *   for example with an H that is not positive definite.
+ *   holds an integer point. It is false when none was found.
  * - `QPStatus::Infeasible`: no integer point meets every constraint.
+ * - `QPStatus::NotPositiveDefinite`: H did not factor.
  * - `QPStatus::NonFinite`: an entry of the data or `integer_tol` is NaN or ±Inf. `x`, `lambda`, and
  *   `objective` are zero.
  *
@@ -470,7 +472,7 @@ template<size_t MaxNodes = 64, size_t NV, size_t NI, typename T>
     //! In float a bound at 1e4 lies inside the active-set solver's slack tolerance ((NV+1)·64·ε of
     //! the row's magnitude) and would never bind.
     const auto root = solve_qp(H, f, A, b);
-    if (root.status == QPStatus::NonFinite || root.status == QPStatus::Infeasible) {
+    if (root.status == QPStatus::NonFinite || root.status == QPStatus::Infeasible || root.status == QPStatus::NotPositiveDefinite) {
         result.status = root.status;
         result.iterations = 1;
         return result;

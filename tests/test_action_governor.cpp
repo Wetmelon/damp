@@ -95,6 +95,21 @@ TEST_CASE("project_affine projects onto a half-space boundary") {
     CHECK(res.u(0) + res.u(1) == doctest::Approx(1.0).epsilon(1e-9));
 }
 
+TEST_CASE_TEMPLATE("project_affine says it changed a command of any size (#515)", T, float, double) {
+    //! The tolerance was absolute: in float, a command cut from 1e-7 to 1e-9 read as not modified.
+    const Matrix<1, 2, T> A{{T{1}, T{0}}};
+    for (const T size : {static_cast<T>(1e-12), static_cast<T>(1e-7), T{1}, static_cast<T>(1e7)}) {
+        CAPTURE(size);
+        const auto cut = design::project_affine(ColVec<2, T>{size, size}, A, ColVec<1, T>{size / T{100}});
+        REQUIRE(cut.success);
+        CHECK(cut.modified);
+        const auto held = design::project_affine(ColVec<2, T>{size, size}, A, ColVec<1, T>{size * T{2}});
+        REQUIRE(held.success);
+        CHECK_FALSE(held.modified);
+        CHECK(held.u(0) == size);
+    }
+}
+
 TEST_CASE("project_affine projects onto two half-spaces") {
     // u0 ≤ 1, u1 ≤ 1; desired (2, 3) → (1, 1)
     const Matrix A{{1.0, 0.0}, {0.0, 1.0}};

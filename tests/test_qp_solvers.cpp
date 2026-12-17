@@ -743,6 +743,37 @@ TEST_CASE("MIQP proves infeasibility when no lattice point fits") {
     CHECK(mi.status == design::QPStatus::Infeasible);
 }
 
+TEST_CASE_TEMPLATE("MIQP reports an H that is not positive definite as solve_qp does (#515)", T, float, double) {
+    //! It returned MaxIterations, which reads as a search cut short.
+    const Matrix<1, 2, T> A{{T{1}, T{1}}};
+    for (const T h : {T{-1}, T{0}}) {
+        const Matrix<2, 2, T> H{{T{1}, T{0}}, {T{0}, h}};
+        const auto            mi = design::solve_miqp(H, ColVec<2, T>{T{1}, T{1}}, A, ColVec<1, T>{T{3}}, damp::array<bool, 2>{true, true});
+        CHECK_FALSE(mi.success);
+        CHECK(mi.status == design::QPStatus::NotPositiveDefinite);
+        CHECK(mi.status == design::solve_qp(H, ColVec<2, T>{T{1}, T{1}}, A, ColVec<1, T>{T{3}}).status);
+    }
+}
+
+TEST_CASE_TEMPLATE("ADMM refuses a setting out of its range (#515)", T, float, double) {
+    const Matrix<1, 1, T> H{{T{1}}};
+    const ColVec<1, T>    f{T{-1}};
+    const Matrix<1, 1, T> A{{T{1}}};
+    const ColVec<1, T>    b{T{2}};
+    const auto            solve = [&](const AdmmSettings<T>& settings) { return design::solve_qp_admm(H, f, A, b, 4000, settings); };
+    REQUIRE(solve({}).success);
+    for (const T alpha : {static_cast<T>(0.5), static_cast<T>(1.9)}) {
+        CHECK(solve({.alpha = alpha}).success);
+    }
+    //! With α = 3 this QP ran off to x = −3e60 and ended as MaxIterations.
+    for (const AdmmSettings<T>& bad : {AdmmSettings<T>{.alpha = T{3}}, AdmmSettings<T>{.alpha = T{2}}, AdmmSettings<T>{.alpha = T{0}}, AdmmSettings<T>{.rho = T{0}}, AdmmSettings<T>{.rho = T{-1}}, AdmmSettings<T>{.sigma = T{-1}}, AdmmSettings<T>{.eps_abs = T{-1}}, AdmmSettings<T>{.eps_rel = T{-1}}, AdmmSettings<T>{.eps_infeasible = T{-1}}}) {
+        const auto res = solve(bad);
+        CHECK(res.status == design::QPStatus::Refused);
+        CHECK_FALSE(res.success);
+        CHECK(res.x(0) == T{0});
+    }
+}
+
 // --- constexpr coverage ---------------------------------------------------------
 
 TEST_CASE("alternative solvers are constexpr") {

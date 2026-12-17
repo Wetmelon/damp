@@ -240,7 +240,8 @@ private:
  *
  * An `AdmmSolver` needs its settings in the scalar of its law:
  * `AdmmSolver{AdmmSettings<float>{.rho = 0.5F}}` for a `float` one. A setting that is NaN or ±Inf
- * refuses every solve (`design::QPStatus::NonFinite`). The ranges below are not checked otherwise.
+ * refuses every solve (`design::QPStatus::NonFinite`), and so does one out of its range below
+ * (`design::QPStatus::Refused`).
  *
  * @tparam T Scalar type of the solve (`float` or `double`)
  */
@@ -248,7 +249,7 @@ template<typename T = double>
 struct AdmmSettings {
     T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, > 0 (default 0.1). The solve adapts it from here, unless adapt_every is 0
     T      sigma{static_cast<T>(1.0e-6)};        ///< Regularization σ added to H, > 0 (default 1e-6)
-    T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α, between 0 and 2 (default 1.6)
+    T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α, above 0 and below 2 (default 1.6)
     T      eps_abs{damp::sqrt(eps<T>())};        ///< Absolute tolerance on both residuals, ≥ 0 (default √ε)
     T      eps_rel{damp::sqrt(eps<T>())};        ///< Tolerance on both residuals relative to the size of their terms, ≥ 0 (default √ε)
     T      eps_infeasible{damp::sqrt(eps<T>())}; ///< Tolerance of the certificates that a problem is infeasible or unbounded, relative to the size of their terms, ≥ 0 (default √ε)
@@ -401,6 +402,10 @@ public:
             // A NaN bound is no sentinel, and -ffast-math would drop its row; a NaN tolerance
             // could pass the convergence test on the first iterate.
             result.status = design::QPStatus::NonFinite;
+            return result;
+        }
+        if (!settings_in_range()) {
+            result.status = design::QPStatus::Refused; // an α of 2 or more diverges, and a ρ ≤ 0 weights no constraint
             return result;
         }
 
@@ -586,6 +591,12 @@ private:
     [[nodiscard]] constexpr bool settings_finite() const {
         return damp::isfinite(settings_.rho) && damp::isfinite(settings_.sigma) && damp::isfinite(settings_.alpha)
             && damp::isfinite(settings_.eps_abs) && damp::isfinite(settings_.eps_rel) && damp::isfinite(settings_.eps_infeasible);
+    }
+
+    /** @brief Every setting, finite, in the range AdmmSettings gives it: ρ, σ > 0 and 0 < α < 2, where the splitting converges, and no negative tolerance. */
+    [[nodiscard]] constexpr bool settings_in_range() const {
+        return settings_.rho > T{0} && settings_.sigma > T{0} && settings_.alpha > T{0} && settings_.alpha < T{2}
+            && settings_.eps_abs >= T{0} && settings_.eps_rel >= T{0} && settings_.eps_infeasible >= T{0};
     }
 
     /**

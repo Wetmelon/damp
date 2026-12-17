@@ -1681,10 +1681,10 @@ struct [[nodiscard]] LQRResult {
  * @param B   Continuous input matrix (NX × NU).
  * @param Q   Continuous state cost (NX × NX, positive semidefinite).
  * @param R   Continuous input cost (NU × NU, positive definite).
- * @param Ts  Sample period [s], > 0 (not checked).
+ * @param Ts  Sample period [s], finite and positive.
  * @param N   Continuous cross-term cost (NX × NU, default zero).
- * @return The weights per step as an @ref LQRCost, or an empty optional when an entry or `Ts` is not
- *         finite, or when an unstable mode overflows over the period. The weights' definiteness is not
+ * @return The weights per step as an @ref LQRCost, or an empty optional when an entry is not finite, when
+ *         `Ts` is not finite and positive, or when an unstable mode overflows over the period. The weights' definiteness is not
  *         checked here: the design that takes them does.
  *
  * @par Algorithm
@@ -1718,6 +1718,9 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
     constexpr size_t NA = NX + NU; // augmented (state + held input) dimension
+    if (!damp::finite_positive(Ts)) {
+        return damp::nullopt; // a negative period integrates to negative weights
+    }
 
     //! Augmented dynamics Ā = [A B; 0 0] and weight Q̄ = [Q N; Nᵀ R]
     const Matrix<NU, NX, T> Nt = N.t();

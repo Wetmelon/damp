@@ -54,7 +54,7 @@ template<typename T>
 
 namespace design {
 
-/** @brief Says how a QP solve ended, or that a tick had no solve to run (Refused). */
+/** @brief Says how a QP solve ended, or that there was no solve (Refused). */
 enum class QPStatus : uint8_t {
     Success,             ///< Solved: x meets every constraint and no other point costs less, to the solver's tolerance
     MaxIterations,       ///< The iteration budget ran out: x may violate the constraints
@@ -63,7 +63,7 @@ enum class QPStatus : uint8_t {
     NotPositiveDefinite, ///< H did not factor, so it is not positive definite (for ADMM, not positive semidefinite)
     Unbounded,           ///< The cost decreases without bound on the feasible set: H d = 0, A d ≤ 0, fᵀd < 0 for some d (only ADMM reports it)
     NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported (x, λ, and the objective zero)
-    Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid() (no solver returns it)
+    Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid(), or an AdmmSettings out of its range
 };
 
 /**

@@ -182,7 +182,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param Qc Density of the process noise on the inputs of G, (units of w)²·s, NW × NW, positive semidefinite.
  * @param Ts Sample period [s], finite and positive.
  * @return The covariance per step (NX × NX, symmetric), or `damp::nullopt` when an entry or the result is not
- *         finite.
+ *         finite, or when `Ts` is not finite and positive.
  */
 template<size_t NX, size_t NW, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> discretize_process_noise(
@@ -191,6 +191,9 @@ template<size_t NX, size_t NW, typename T>
     const Matrix<NW, NW, T>& Qc,
     T                        Ts
 ) {
+    if (!damp::finite_positive(Ts)) {
+        return damp::nullopt; // a negative period integrates to a negative covariance
+    }
     //! Q_d = ∫₀^Ts e^{Aτ} G Q_c Gᵀ e^{Aᵀτ} dτ: the Van Loan integral with F = Aᵀ
     const Matrix<NX, NX, T> W = G * Qc * G.t();
     return detail::van_loan_integral(Matrix<NX, NX, T>(A.t()), W, Ts);

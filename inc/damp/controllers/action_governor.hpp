@@ -89,7 +89,7 @@ template<size_t NU, typename T = double>
 struct [[nodiscard]] CommandProjectionResult {
     ColVec<NU, T>    u{};                                     ///< The projected command. On a failure, the desired command as it was (design::project_affine) or the last safe one (ActionGovernor::filter)
     bool             success{false};                          ///< True when status is Success: u meets every inequality
-    bool             modified{false};                         ///< True when u differs from the desired command, by more than the scalar type's default tolerance
+    bool             modified{false};                         ///< True when u differs from the desired command by more than roundoff, at any size of the command
     design::QPStatus status{design::QPStatus::MaxIterations}; ///< How the projection's QP ended (design::QPStatus)
 
     /** @brief The same result in the scalar @p U. */
@@ -172,9 +172,9 @@ template<size_t NU, size_t NI, typename T = double>
     out.success = qp.success;
     if (qp.success) {
         out.u = qp.x;
-        constexpr T tol = damp::default_tol<T>();
         for (size_t i = 0; i < NU; ++i) {
-            if (damp::abs(qp.x(i) - u_des(i)) > tol) {
+            const T size = damp::max(damp::abs(qp.x(i)), damp::abs(u_des(i)));
+            if (damp::abs(qp.x(i) - u_des(i)) > T{8} * eps<T>() * size) {
                 out.modified = true;
                 break;
             }
