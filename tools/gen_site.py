@@ -129,6 +129,7 @@ SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29
 
 GITHUB = "https://github.com/Wetmelon/damp"
 SITE_URL = "https://wetmelon.github.io/damp/"  # where make site-publish puts it
+GOOGLE_TAG = "2qO4K1dL3XXwGFw5GuV4lfOg26wLafETc6cKAR1zS8k"  # shows Google Search Console that the site is Paul's: it checks the front page now and then, so it stays
 PLATFORMIO = "https://registry.platformio.org/libraries/wetmelon/damp"
 
 
@@ -1111,7 +1112,7 @@ def head_meta(file: str, title: str, body: str) -> str:
     """What a search engine, an assistant, and a link preview read of a page. The single-page edition repeats the others, so it stays out of the search."""
     name = f"{title} · Damp, C++ control library" if title else "Damp: compile-time control library for embedded C++"
     url, summary = SITE_URL + ("" if file == "index.html" else file), page_summary(body) if title else SITE_SUMMARY
-    robots = '\n<meta name="robots" content="noindex">' if file == ONE_PAGE else ""
+    robots = '\n<meta name="robots" content="noindex">' if file == ONE_PAGE else f'\n<meta name="google-site-verification" content="{GOOGLE_TAG}">' if file == "index.html" else ""
     return f"""<title>{esc(name)}</title>
 <meta name="description" content="{esc(summary)}">{robots}
 <link rel="canonical" href="{esc(url)}">
