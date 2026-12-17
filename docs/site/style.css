@@ -1,6 +1,6 @@
 /* Damp reference site. Light and dark through light-dark(); data-theme on <html> forces one.
    Code: one OKLCH hue per token kind, green for comments alone, neighbours apart in lightness too, each at 4.5:1 on its background (comments 3.5:1). */
-:root{color-scheme:light dark;--bg:light-dark(#fbfaf8,#16191c);--ink:light-dark(#25231f,#e6e9ec);--text:light-dark(#3d3a34,#c9cfd5);--mute:light-dark(#66625b,#9aa4ad);--steel:light-dark(#ebe9e5,#262b30);--soft:light-dark(#f2f1ed,#1d2125);--rule:light-dark(#d5d2cc,#353b41);--red:light-dark(#ac3f42,#f69b98);
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf8,#16191c);--ink:light-dark(#25231f,#e6e9ec);--text:light-dark(#3d3a34,#c9cfd5);--mute:light-dark(#66625b,#9aa4ad);--steel:light-dark(#ebe9e5,#262b30);--soft:light-dark(#f2f1ed,#1d2125);--panel:light-dark(#fff,#1b2024);--stripe:light-dark(#f7f6f3,#21272c);--rule:light-dark(#d5d2cc,#353b41);--red:light-dark(#ac3f42,#f69b98);
   --code-bg:light-dark(#f6f5f2,#1e1e1e);--code-fg:light-dark(#25231f,#d4d4d4);
   --tk-k:light-dark(#ac3f42,#f69b98);--tk-c:light-dark(#a04c84,#e19bc6);--tk-p:light-dark(#764a90,#e5c0fc);--tk-t:light-dark(#016869,#7ae6e5);--tk-N:light-dark(#06769a,#6cafcc);--tk-f:light-dark(#6d5d01,#e7d993);--tk-v:light-dark(#28414f,#cce2ef);--tk-K:light-dark(#195ab3,#abcdfe);--tk-s:light-dark(#a35e09,#d69d6b);--tk-n:light-dark(#6b66b3,#a4a3e2);--tk-m:light-dark(#568d58,#759f76);--tk-o:light-dark(#696969,#9e9e9e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -149,12 +149,13 @@ summary>code.hl{font-weight:500;color:var(--code-fg)}
 summary .s{font-size:15px;color:var(--text)}
 summary .f{grid-column:1/-1;font:13px "JetBrains Mono",monospace;color:var(--mute)}
 /* A block of rows: the forms of a call, a group of options. A table's box is the same: a heading strip, then rows with a rule between */
-.rows,.scroll{margin:14px 0;border:1px solid var(--rule);border-radius:6px;background:var(--bg)}
+.rows,.scroll{margin:14px 0;border:1px solid var(--rule);border-radius:6px;background:var(--panel)}  /* a panel raised from the page */
 .rows{overflow:hidden}
 .rows[class*=" g-"]{border-left:4px solid var(--g,var(--mute))}
-.rows h3,th{font:600 13.5px/1.5 Inter,sans-serif;color:var(--mute);background:var(--soft)}
-.rows h3{display:flex;align-items:center;gap:10px;margin:0;padding:8px 14px;color:var(--g,var(--ink));background:color-mix(in srgb,var(--g,var(--mute)) 9%,var(--bg))}
-.rows details{margin:0;border:0;border-radius:0}
+.rows h3,th{font:600 13.5px/1.5 Inter,sans-serif;color:var(--mute);background:var(--steel)}
+.rows h3{display:flex;align-items:center;gap:10px;margin:0;padding:8px 14px;color:var(--g,var(--ink));background:color-mix(in srgb,var(--g,var(--mute)) 10%,var(--panel))}
+.rows details{margin:0;border:0;border-radius:0;background:none}
+.rows details[open]{background:var(--stripe)}
 .rows>*+details{border-top:1px solid var(--rule)}
 .rows summary{grid-template-columns:176px minmax(0,1fr)}  /* the longest option name; the descriptions start where a table's do */
 .rows.forms summary{grid-template-columns:minmax(0,1fr)}  /* a call is as long as it is: its description goes under it */
@@ -171,6 +172,8 @@ summary .f{grid-column:1/-1;font:13px "JetBrains Mono",monospace;color:var(--mut
 table{border-collapse:collapse;width:100%;font-size:15px}
 th{text-align:left;padding:8px 14px}
 td{border-top:1px solid var(--rule);padding:10px 14px;vertical-align:baseline}
+tbody tr:nth-child(even){background:var(--stripe)}
+:is(td,.rows summary .s) code{background:var(--steel)}  /* a chip of --soft would vanish in a panel */
 td>p{margin:0}td>p+p{margin-top:8px}
 .stack{table-layout:fixed}
 .stack th:first-child{width:216px}.stack.fields th:first-child{width:180px}.stack.fields th:nth-child(2){width:26%}.stack.cat th:first-child{width:295px}.stack.opts th:last-child{width:28%}
