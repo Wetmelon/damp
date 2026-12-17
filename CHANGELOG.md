@@ -15,6 +15,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- Breaking: `ESKFOrientationFilter::step` with a magnetometer takes gravity and the local field every time, `step(accel, gyro, mag, dt, g_nav, m_nav)`. The default field, level and of magnitude 1, pulled the tilt of a filter that reads a real one (#516).
 - Passing a `y_ref` to a regulator, as `law.step(y_ref, x)` on a plain LQR, now fails to compile with the fix in the error (add `design::TrackedOutputs{}`) instead of "no matching function".
 - The float second-order sections (high-pass, notch, band-pass, all-pass, peaking, and shelves) hold their low frequencies more closely: 1 + a1 + a2 is off by 14 % at fc·Ts = 1e-4 where it was up to 49 %.
 

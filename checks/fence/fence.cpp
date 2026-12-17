@@ -51,7 +51,7 @@ void tick__ukf(UnscentedKalmanFilter<Pendulum, float>& f, const ColVec<1, float>
 void tick__eso(ESO<2, float>& f, const ColVec<1, float>& y) { f.update(y); }
 void tick__mhe(Law<kMhe, float>& f, const ColVec<1, float>& y) { f.update(y); }
 void tick__eskf(ErrorStateKalmanFilter<6, float>& f, const ColVec<1, float>& nu, const Matrix<1, 6, float>& H, const Matrix<1, 1, float>& R) { f.update_innovation(nu, H, R); }
-void tick__eskf_orientation(ESKFOrientationFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt) { f.step(a, w, m, dt); }
+void tick__eskf_orientation(ESKFOrientationFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt, const Vec3<float>& g_nav, const Vec3<float>& m_nav) { f.step(a, w, m, dt, g_nav, m_nav); }
 void tick__ins_position(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R, const Vec3<float>& lever) { ins_update_position(f, x, p, R, lever); }
 void tick__ins_velocity(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& v, const Matrix<3, 3, float>& R) { ins_update_velocity(f, x, v, R); }
 void tick__complementary(ComplementaryFilter<float, Quaternion<float>>& f, const Vec3<float>& a, const Vec3<float>& w, float dt) { f.step(a, w, dt); }

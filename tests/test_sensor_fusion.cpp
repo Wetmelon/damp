@@ -37,6 +37,12 @@ constexpr design::AttitudeNoise<double> kTestNoise{.gyro_density = 0.003, .gyro_
 constexpr auto                          kMarg = design::eskf_marg(kTestNoise);
 constexpr auto                          kImu = design::eskf_imu(kTestNoise);
 
+/// Gravity in ENU, and the field these tests' magnetometers read: level, north, and of magnitude 1.
+template<typename T>
+constexpr Vec3<T> kGravityEnu = gravity_nav(NavFrame::ENU, kStandardGravity<T>);
+template<typename T>
+constexpr Vec3<T> kNorthEnu{T{0}, T{1}, T{0}};
+
 [[nodiscard]] double rotation_angle_between(const Quaternion<double>& a, const Quaternion<double>& b) {
     const double w = damp::abs((a.conjugate() * b).w());
     return 2.0 * std::acos(damp::min(1.0, w));
@@ -142,7 +148,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         Vec3<float> mag{0.0f, 1.0f, 0.0f};
         float       dt = 0.01f;
 
-        filter.step(accel, gyro, mag, dt);
+        filter.step(accel, gyro, mag, dt, kGravityEnu<float>, kNorthEnu<float>);
         auto q = filter.orientation();
         auto bias = filter.gyro_bias();
 
@@ -229,7 +235,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         comp_filter.step(accel_sf, gyro, dt);
         madgwick_filter.step(accel_sf, gyro, mag, dt);
         mahony_filter.step(accel_sf, gyro, mag, dt);
-        eskf_filter.step(accel_sf, gyro, mag, dt);
+        eskf_filter.step(accel_sf, gyro, mag, dt, kGravityEnu<float>, kNorthEnu<float>);
 
         CHECK(comp_filter.orientation().norm() == doctest::Approx(1.0).epsilon(1e-6));
         CHECK(madgwick_filter.orientation().norm() == doctest::Approx(1.0).epsilon(1e-6));
@@ -246,7 +252,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         float       dt = 0.01f;
 
         for (int i = 0; i < 10; ++i) {
-            filter.step(accel, gyro, mag, dt);
+            filter.step(accel, gyro, mag, dt, kGravityEnu<float>, kNorthEnu<float>);
         }
 
         auto q = filter.orientation();
@@ -484,7 +490,7 @@ TEST_SUITE("Sensor Fusion Filters") {
             comp.step(f, w, 0.01);
             mahony.step(f, w, m, 0.01);
             madgwick.step(f, w, m, 0.01);
-            eskf.step(f, w, m, 0.01);
+            eskf.step(f, w, m, 0.01, kGravityEnu<double>, kNorthEnu<double>);
         }
         CHECK(rotation_angle_between(comp.orientation(), q_true) < 1e-2);
         CHECK(rotation_angle_between(mahony.orientation(), q_true) < 1e-2);
@@ -600,7 +606,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         ESKFOrientationFilter<double, 3> imu{};
         const Vec3<double>               tilted{0.0, 9.81 * std::sin(0.3), 9.81 * std::cos(0.3)};
         for (int k = 0; k < 10; ++k) {
-            marg.step(tilted, Vec3<double>{0.1, 0.0, 0.0}, Vec3<double>{0.0, 1.0, 0.0}, 0.01);
+            marg.step(tilted, Vec3<double>{0.1, 0.0, 0.0}, Vec3<double>{0.0, 1.0, 0.0}, 0.01, kGravityEnu<double>, kNorthEnu<double>);
             imu.step(tilted, Vec3<double>{0.1, 0.0, 0.0}, 0.01);
         }
         CHECK(marg.orientation().w() == 1.0);
@@ -611,7 +617,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         imu = kImu;
         REQUIRE(marg.valid());
         REQUIRE(imu.valid());
-        marg.step(tilted, Vec3<double>{}, Vec3<double>{0.0, 1.0, 0.0}, 0.01);
+        marg.step(tilted, Vec3<double>{}, Vec3<double>{0.0, 1.0, 0.0}, 0.01, kGravityEnu<double>, kNorthEnu<double>);
         imu.step(tilted, Vec3<double>{}, 0.01);
         CHECK(rotation_angle_between(marg.orientation(), Quaternion<double>::identity()) > 0.0);
         CHECK(rotation_angle_between(imu.orientation(), Quaternion<double>::identity()) > 0.0);

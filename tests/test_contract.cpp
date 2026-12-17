@@ -415,7 +415,8 @@ static_assert(StepsTo<MHE<1, 1, 1, 4, float>, const ColVec<1, float>&, C1, C1> &
 static_assert(StepsTo<ComplementaryFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float> && StepsTo<ComplementaryFilter<float, float>, float, float, float, float>);
 static_assert(StepsTo<MadgwickFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
 static_assert(StepsTo<MahonyFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
-static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
+static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float, Vec3<float>, Vec3<float>>);
+static_assert(!StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>); // the local field has no default (#516)
 static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
 static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredSignal<float>, 2>&, ColVec<2, float>>);
 static_assert(StepsTo<SinglePhasePLL<float>, float, float> && StepsTo<SinglePhasePLL<float>, float, float, float>);
@@ -562,12 +563,13 @@ TEST_SUITE("Runtime contract") {
         const float       nan = damp::test::runtime_nan<float>();
         const Vec3<float> level{0.0F, 0.0F, 9.81F};
         const Vec3<float> north{0.0F, 1.0F, 0.0F};
+        const Vec3<float> gravity = gravity_nav(NavFrame::ENU, kStandardGravity<float>);
 
         // Default-constructed: no design to run.
         ESKFOrientationFilter<float, 6> marg{};
         ESKFOrientationFilter<float, 3> imu{};
         Navigator                       nav{};
-        marg.step(level, Vec3<float>{}, north, 0.01F);
+        marg.step(level, Vec3<float>{}, north, 0.01F, gravity, north);
         imu.step(level, Vec3<float>{}, 0.01F);
         nav.update_position(Vec3<float>{});
         CHECK(marg.last_status() == UpdateStatus::refused);
@@ -577,11 +579,11 @@ TEST_SUITE("Runtime contract") {
         // Running with an update taken, then made invalid: the next reading is refused, not a stale ok.
         constexpr design::AttitudeNoise<double> noise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3, .mag_std = 3.0};
         ESKFOrientationFilter<float, 6>         running{design::eskf_marg(noise)};
-        running.step(level, Vec3<float>{}, north, 0.01F);
+        running.step(level, Vec3<float>{}, north, 0.01F, gravity, north);
         REQUIRE(running.last_status() == UpdateStatus::ok);
         running.set_covariance(Matrix<6, 6, float>::identity() * nan);
         REQUIRE_FALSE(running.valid());
-        running.step(level, Vec3<float>{}, north, 0.01F);
+        running.step(level, Vec3<float>{}, north, 0.01F, gravity, north);
         CHECK(running.last_status() == UpdateStatus::refused);
 
         const auto ins = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2});

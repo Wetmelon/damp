@@ -110,6 +110,16 @@ std::vector<T> non_finite() {
     return {runtime_nan<T>(), runtime_inf<T>()};
 }
 
+/// One step of an orientation filter with a magnetometer, in ENU and a level field of magnitude 1.
+template<typename F, typename T>
+void step_marg(F& f, const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
+    if constexpr (requires { f.step(accel, gyro, mag, dt); }) {
+        f.step(accel, gyro, mag, dt);
+    } else {
+        f.step(accel, gyro, mag, dt, gravity_nav(NavFrame::ENU, kStandardGravity<T>), Vec3<T>{T{0}, T{1}, T{0}}); // the ESKF compares with the whole field
+    }
+}
+
 /// The bits of a float or double, to check a value was left exactly as it was.
 template<typename T>
 auto bits_of(T x) {
@@ -932,7 +942,7 @@ TEST_SUITE("NaN guards") {
                 const Vec3<T> a{s[0], s[1], s[2]};
                 const Vec3<T> w{s[3], s[4], s[5]};
                 if constexpr (decltype(with_mag)::value) {
-                    f.step(a, w, Vec3<T>{s[6], s[7], s[8]}, s[9]);
+                    step_marg(f, a, w, Vec3<T>{s[6], s[7], s[8]}, s[9]);
                 } else {
                     f.step(a, w, s[9]);
                 }
@@ -1075,7 +1085,7 @@ TEST_SUITE("NaN guards") {
             CHECK(f.last_status() == UpdateStatus::ok);
         };
         const auto imu = [&](auto& f, T h) { f.step(accel, gyro, h); };
-        const auto marg = [&](auto& f, T h) { f.step(accel, gyro, mag, h); };
+        const auto marg = [&](auto& f, T h) { step_marg(f, accel, gyro, mag, h); };
 
         const design::AttitudeNoise<T> noise{.gyro_density = static_cast<T>(0.003), .gyro_bias_walk = static_cast<T>(1e-4), .accel_std = static_cast<T>(0.3), .mag_std = static_cast<T>(0.05)};
         holds("complementary", ComplementaryFilter<T>{design::complementary({.tau = 0.5})}, imu);

@@ -1515,15 +1515,15 @@ public:
      *        accelerometer and the magnetometer.
      *
      * The magnetometer is compared with the whole vector `m_nav`, its dip and its magnitude included. Give the
-     * local field, in the magnetometer's units: a reference without the dip pulls the tilt. The default is a
-     * horizontal field of magnitude 1.
+     * local field, in the magnetometer's units: a reference without the dip pulls the tilt. It has no default,
+     * since no field is right everywhere.
      *
      * @param accel Specific force in the body frame [m/s²].
      * @param gyro  Angular rate in the body frame [rad/s].
      * @param mag   Magnetic field in the body frame, in the units of `m_nav`.
      * @param dt    Time since the previous sample [s].
-     * @param g_nav Gravity in the navigation frame [m/s²] (default: (0, 0, −g), ENU).
-     * @param m_nav Local magnetic field in the navigation frame (default: (0, 1, 0), north in ENU).
+     * @param g_nav Gravity in the navigation frame [m/s²], such as `gravity_nav(NavFrame::ENU, kStandardGravity<float>)`.
+     * @param m_nav Local magnetic field in the navigation frame, such as (0, 20, −45) µT in ENU at a mid-latitude.
      * @return The orientation estimate, body to world, as `orientation()` gives it.
      */
     constexpr const Quaternion<T>& step(
@@ -1531,8 +1531,8 @@ public:
         const Vec3<T>& gyro,
         const Vec3<T>& mag,
         T              dt,
-        const Vec3<T>& g_nav = gravity_nav(NavFrame::ENU, kStandardGravity<T>),
-        const Vec3<T>& m_nav = Vec3<T>{T{0}, T{1}, T{0}}
+        const Vec3<T>& g_nav,
+        const Vec3<T>& m_nav
     )
         requires(NY == 6)
     {
