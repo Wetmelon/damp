@@ -13,6 +13,9 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
     docs/site/build/guide.html, …          the Markdown docs in DOCS, so the site reads offline (markdown-it-py)
     docs/site/build/damp-docs.html         every page on one page, to read or print; damp-docs.zip, the whole site
     docs/site/build/sitemap.xml            every page but the single-page edition, for search engines
+    docs/site/build/<page>.md              each page as Markdown, without the site around it, for AI assistants
+    docs/site/build/llms.txt               docs/site/llms.md: how to write Damp code, and a line on each page (llmstxt.org)
+    docs/site/build/llms-full.txt          the docs, and what a call needs of every design, option, and spec, in one file
     docs/site/build/options.html           every option type, by category
     docs/site/build/specs.html             every spec type, by category
     docs/site/build/design.<name>.html     one per public design:: function
@@ -962,6 +965,76 @@ def one_page(pages: list[tuple[str, str, str]]) -> tuple[str, list[tuple[str, st
     return "\n".join(out), toc
 
 
+def to_markdown(body: str) -> str:
+    """A page's body as Markdown: its headings, lists, tables, and code, its links as their text alone."""
+    held: list[str] = []
+
+    def hold(m: re.Match[str]) -> str:
+        held.append("\n```cpp\n" + html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip("\n") + "\n```\n")
+        return f"\n\x00{len(held) - 1}\x00\n"
+
+    def cell(x: str) -> str:
+        return " ".join(re.sub(r"</?p[^>]*>|</?[uo]l[^>]*>|</?li[^>]*>", " ", re.sub(r"\x00(\d+)\x00", "", x)).split()).replace("|", "\\|")
+
+    def grid(m: re.Match[str]) -> str:
+        rows = [[cell(x) for x in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", r, re.S)] for r in re.findall(r"<tr>(.*?)</tr>", m.group(0), re.S)]
+        return "\n\n" + "\n".join("| " + " | ".join(r) + " |" + ("\n|" + " --- |" * len(r) if i == 0 else "") for i, r in enumerate(rows)) + "\n\n"
+
+    t = re.sub(r'<section class="build".*?</script>|<button.*?</button>', "", body, flags=re.S)
+    t = re.sub(r"<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>", hold, t, flags=re.S)
+    t = re.sub(r"<code[^>]*>(.*?)</code>", r"`\1`", t, flags=re.S)
+    t = re.sub(r"<table.*?</table>", grid, t, flags=re.S)
+    t = re.sub(r"\\\((.*?)\\\)", r"$\1$", t, flags=re.S)
+    t = re.sub(r"\\\[(.*?)\\\]", r"\n$$\n\1\n$$\n", t, flags=re.S)
+    t = re.sub(r"<summary>(.*?)</summary>", lambda m: "\n\n- " + m.group(1).replace('<span class=s>', ": ") + "\n", t, flags=re.S)
+    t = re.sub(r"<h([1-4])[^>]*>(.*?)</h\1>", lambda m: f"\n\n{'#' * int(m.group(1))} {m.group(2)}\n\n", t, flags=re.S)
+    t = re.sub(r"<li[^>]*>(?:\s*<p[^>]*>)?", "\n- ", t)
+    t = re.sub(r"<p[^>]*>|</p>|</ul>|</ol>|</div>", "\n\n", t)
+    t = re.sub(r"</span>\s*<span>", ", ", t)
+    t = html.unescape(re.sub(r"<[^>]+>", "", t)).replace("\u200b", "")
+    t = re.sub(r"\x00(\d+)\x00", lambda m: held[int(m.group(1))], t)
+    return re.sub(r"\n[ \t]*(?:\n[ \t]*)+", "\n\n", t).strip() + "\n"
+
+
+def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], designs: dict[str, Design], c: Corpus) -> None:
+    """Every page as Markdown, llms.txt from docs/site/llms.md, and llms-full.txt, which leaves the runtimes' functions and the methods
+    to their pages. @p bodies gives each file's title and body."""
+    md = {f: to_markdown(body) for f, (_, body) in bodies.items()}
+    for f, text in md.items():
+        (BUILD / f).with_suffix(".md").write_text(text, encoding="utf-8", newline="\n")
+
+    def line(page: str, name: str, about: str) -> str:
+        return f"- [{name}]({SITE_URL}{page.removesuffix('.html')}.md)" + (": " + re.sub(r"\\\((.*?)\\\)", r"$\1$", about) if about else "")
+
+    def summary(page: str) -> str:
+        return page_summary(bodies[page][1])
+
+    topics = []
+    for t in tree:
+        topics += [f"## {t.title}", "", *(line(page, f"design::{n}" if page.startswith("design.") else n, about) for page, n, about in t.links)]
+        topics += [line(page, f"design::{n}" if page.startswith("design.") else n, about) for _, ls in t.folded for page, n, about in ls] + [""]
+    # The rules first, then the docs, then each page without what only a reader of the method needs.
+    skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples|Designs|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
+    order = [page for _, _, page in DOCS[:START_DOCS - 1]] + [page_file(k, n) for k in ("design", "option", "spec") for _, ns in CATEGORIES[k] for n in ns if n not in MORE]
+    pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
+    head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    words = lambda code: "".join(re.sub(r"//[^\n]*", "", code).split())  # noqa: E731: clang-format wraps the check's copy its own way
+    if words(re.search(r"```cpp\n.*?namespace damp;\n(.*?)```", head, re.S).group(1)) not in words((ROOT / "checks" / "llms_sample.cpp").read_text(encoding="utf-8")):
+        warn("the sample in docs/site/llms.md is not the one checks/llms_sample.cpp compiles")
+    parts = {
+        "version": readme()["version"], "github": GITHUB, "site": SITE_URL, "tokens": f"{round(len(pages) / 4, -4):,.0f}",
+        "docs": "\n".join(line(page, title, summary(page)) for title, _, page in DOCS[:START_DOCS]),
+        "topics": "\n".join(topics).strip(),
+        "optional": "\n".join([line(SECTION_HOME[k], SECTION_TITLES[k], INDEX_LEDES[k]) for k in ("option", "spec")] + [line(page, title, "") for title, _, page in DOCS[START_DOCS:]]),
+    }
+    index = re.sub(r"\{(" + "|".join(parts) + r")\}", lambda m: parts[m.group(1)], head)
+    (BUILD / "llms.txt").write_text(index, encoding="utf-8", newline="\n")
+    full = index.split("\n## Docs\n")[0].strip() + "\n\n---\n\n" + pages
+    (BUILD / "llms-full.txt").write_text(full, encoding="utf-8", newline="\n")
+    if len(full) > 500_000:  # about 125,000 tokens: past that, an assistant can't take it whole
+        warn(f"llms-full.txt is {len(full) // 1000} KB: leave more of the pages out of it")
+
+
 def check_links() -> None:
     """Every link from a page to another page of the site, and every anchor, resolves: a warning for each that does not."""
     pages = {p.name: p.read_text(encoding="utf-8") for p in BUILD.glob("*.html")}
@@ -969,7 +1042,7 @@ def check_links() -> None:
     for name, text in pages.items():
         for href in re.findall(r'href="([^"]+)"', text):
             href = html.unescape(href)
-            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".js", ".svg")):
+            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".js", ".svg", ".md", ".txt")):
                 continue
             path, _, frag = href.partition("#")
             target = path.split("?")[0] or name
@@ -1035,13 +1108,14 @@ def page_summary(body: str) -> str:
 
 
 def head_meta(file: str, title: str, body: str) -> str:
-    """What a search engine and a link preview read of a page. The single-page edition repeats the others, so it stays out of the search."""
+    """What a search engine, an assistant, and a link preview read of a page. The single-page edition repeats the others, so it stays out of the search."""
     name = f"{title} · Damp, C++ control library" if title else "Damp: compile-time control library for embedded C++"
     url, summary = SITE_URL + ("" if file == "index.html" else file), page_summary(body) if title else SITE_SUMMARY
     robots = '\n<meta name="robots" content="noindex">' if file == ONE_PAGE else ""
     return f"""<title>{esc(name)}</title>
 <meta name="description" content="{esc(summary)}">{robots}
 <link rel="canonical" href="{esc(url)}">
+<link rel="alternate" type="text/markdown" href="{esc(file.removesuffix(".html"))}.md">
 <meta property="og:site_name" content="Damp"><meta property="og:type" content="website"><meta property="og:url" content="{esc(url)}">
 <meta property="og:title" content="{esc(title or "Damp: compile-time controls for embedded C++")}"><meta property="og:description" content="{esc(summary)}">
 <meta property="og:image" content="{SITE_URL}card.png"><meta name="twitter:card" content="summary_large_image">"""
@@ -1987,7 +2061,7 @@ def landing() -> tuple[str, list[tuple[str, str]]]:
         (f"{GITHUB}/issues/new", "Report a bug", "Open a GitHub issue with the Damp version, the compiler and its flags, and the smallest code that shows it."),
         ("known-issues.html", "Known issues", "Compiler bugs that change results, and how to avoid them. What Damp doesn't do is under known limitations."),
     ]
-    section("help", "Get help", '<div class="cards two">' + "".join(f'<a href="{h}"><b>{esc(t)}</b><span>{esc(x)}</span></a>' for h, t, x in asks) + "</div>", toc, body)
+    section("help", "Get help", '<div class="cards two">' + "".join(f'<a href="{h}"><b>{esc(t)}</b><span>{esc(x)}</span></a>' for h, t, x in asks) + '</div><p>Writing code with an AI assistant? Give it <a href="llms.txt">llms.txt</a>: the rules for writing Damp code, and every page as plain text.</p>', toc, body)
     return "\n".join(body), toc
 
 
@@ -2188,8 +2262,9 @@ def main() -> int:
 
     BUILD.mkdir(parents=True, exist_ok=True)
     vendor()
-    for stale in BUILD.glob("*.html"):  # a page renamed or removed since the last run
+    for stale in [*BUILD.glob("*.html"), *BUILD.glob("*.md")]:  # a page renamed or removed since the last run
         stale.unlink()
+    bodies: dict[str, tuple[str, str]] = {}  # each page's title and body, for its Markdown
     written = 0
 
     pages: list[tuple[str, str, str]] = []  # (file, title, body), for the one page
@@ -2201,6 +2276,8 @@ def main() -> int:
             body = link_names(link_docs(body) if tab in SECTION_HOME else body, file, c, prose=tab in SECTION_HOME)
         if tab == "design":  # an option this page lists opens here; its "Read more" goes to its own page
             body = re.sub(r'<a href="option\.(\w+)\.html">(?=<code>)', lambda m: f'<a href="#opt-{m.group(1)}">' if f'id="opt-{m.group(1)}"' in body else m.group(0), body)
+        if file != ONE_PAGE:
+            bodies[file] = (title, body)
         if tab != "full" and not file.startswith("topic."):  # the full lists are too long to print, and a topic's page repeats its designs' ledes
             pages.append((file, title, body))
         (BUILD / file).write_text(layout(file, title, crumb, body, nav_html(file, tree), toc, tab), encoding="utf-8", newline="\n")
@@ -2243,6 +2320,7 @@ def main() -> int:
     (BUILD / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8", newline="\n")
     for f in ("style.css", "site.js", "icon.svg", "card.png"):
         shutil.copyfile(SITE / f, BUILD / f)
+    write_for_assistants(bodies, tree, designs, c)
     package(pages)
     check_links()
     for w in WARNINGS:

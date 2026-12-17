@@ -1,0 +1,63 @@
+# Damp
+
+> Header-only C++20 control library for embedded systems. It designs controllers, estimators, and filters (LQR, LQI, LQG, MPC, PID, Kalman, IIR, FIR, and more) at compile time, and runs each as a small object, stack-only, on an MCU.
+
+Version {version}. Boost Software License 1.0. Source: {github}
+
+This file is for AI assistants that write code with Damp. Every page it links is plain Markdown. [llms-full.txt]({site}llms-full.txt) has the docs, the main design calls, and every option and spec in one file, about {tokens} tokens.
+
+## Write Damp code like this
+
+```cpp
+#include "damp/control.hpp"
+using namespace damp;
+
+constexpr double kTs = 0.01; // [s]
+constexpr StateSpace plant{.A = {{0.0, 1.0}, {-1.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}}; // continuous
+
+// State feedback with integral action and limits
+static constexpr auto kLqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
+    design::IntegralAction{.Q = 80.0}, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}});
+static constinit Law<kLqi, float> lqi; // each tick: u = lqi.step(y_ref, x);
+
+// PID from a first-order-plus-dead-time model and a tuning rule
+static constexpr auto kPid = design::pid(design::FOPDT{.K = 2.0, .L = 0.05, .tau = 0.8}, kTs, design::SIMC{.tau_c = 0.1},
+    design::ActuatorLimits{.lower = {0.0}, .upper = {12.0}});
+static constinit Law<kPid, float> pid; // each tick: u = pid.step(r, y);
+
+// State feedback on a Kalman filter's estimate, holding the output at y_ref
+static constexpr auto kLqg = design::state_feedback(plant, kTs, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
+    design::KalmanNoise{.Q = diag(0.1, 0.1), .R = 1e-4}, design::TrackedOutputs{});
+static constinit Law<kLqg, float> lqg; // each tick: u = lqg.step(y_ref, y);
+
+// A 50 Hz notch
+static constexpr auto kNotch = design::notch({.center = 50.0, .Q = 5.0}, 1e-3);
+static constinit Law<kNotch, float> notch; // each sample: y = notch.step(x);
+```
+
+## Rules
+
+- Damp needs GCC 13.3 or newer, or Clang 19 or newer, with `-std=c++20`. MSVC isn't supported.
+- `damp/control.hpp` is the whole firmware API. Bode plots, simulation, and the `matlab::` aliases are in `damp/workbench.hpp`, which is for the host only.
+- Every design call has one shape: `design::fn(plant, [Ts,] spec, options...)`. Options are types, such as `design::ActuatorLimits{...}`. They go last, in any order, with at most one of each kind. There is no options struct.
+- Give a continuous plant and `Ts`. The design discretizes the plant, the cost, and the noise itself, so don't scale `Q` or `R` by `Ts`.
+- On a continuous plant, `KalmanNoise`'s `.Q` is a noise density and `.R` is the variance of one reading.
+- Put limits in the design, with `ActuatorLimits` and `ActuatorRateLimits`. The law then clamps its command, and its memory holds against the clamp. Rate limits are per second, not per tick. If a later stage clamps the command, report it with `law.back_calculate(u_sat)`.
+- A plain LQR or MPC is a regulator: `step(x)`. It takes a `y_ref` only with `TrackedOutputs`, an `IntegralAction`, or a disturbance model.
+- `step` returns a number when the law has one input, and a `ColVec` otherwise.
+- An estimator on its own takes `update(y)` with each reading, gives `state()`, and takes `predict(u)` with the input applied until the next reading. A law with an estimator does both in its `step`.
+- Deploy a `constexpr` design as `Law<kRes, float>`, whose gains are constants. Use `Law<kRes, float>::Tunable` to change gains or limits at run time, and `::Dense` for a redesign of the same shape.
+- A `constexpr` design that fails doesn't compile. For a design made at run time, check `res.success` before the first tick (`res.status` says why it failed), and build the runtime from the result, which deduces its type: `LQR law{res.as<float>()};`, `PIDController pid{res.as<float>()};`. Keep `design::` calls out of interrupts.
+- Units: filter cutoffs, centers, and the PLLs' nominal frequency are in Hz. Loop bandwidths, crossovers, and poles are in rad/s. Times are in seconds. Each page gives the unit of every field.
+- There is no heap, and nothing throws. Use `damp::` math on the target, not `std::`.
+- The API changes between 0.x versions. Check a name on its page before using it, because code written for an older version may not compile. The [reference index]({site}reference-index.md) has every public name.
+
+## Docs
+
+{docs}
+
+{topics}
+
+## Optional
+
+{optional}
