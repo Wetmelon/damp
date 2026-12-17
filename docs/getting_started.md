@@ -90,18 +90,18 @@ The `matlab::` namespace gives familiar MATLAB®-style names, not a drop-in Cont
 
 ### CMake
 
-Use `FetchContent` or `find_package`, with the same target:
+`FetchContent` downloads a release's `damp-library`, the headers without the tests and examples:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(damp
-    GIT_REPOSITORY https://github.com/Wetmelon/damp.git
-    GIT_TAG v0.6.0     # 0.x: pin a commit or tag; the API can move
-    GIT_SUBMODULES ""  # libs/ is only for this repo's own tests and examples
+FetchContent_Declare(damp  # 0.x: pin a version; the API can move
+    URL https://github.com/Wetmelon/damp/releases/download/v0.6.0/damp-library.tar.gz
 )
 FetchContent_MakeAvailable(damp)
 target_link_libraries(your_fw PRIVATE wetmelon::damp)
 ```
+
+With `cmake_minimum_required` below 3.24, newer CMake versions warn about policy CMP0135 here, which is harmless. `add_subdirectory` on the unpacked folder and `find_package(damp)` after an install give the same target. For a commit between releases, replace the `URL` line with `GIT_REPOSITORY https://github.com/Wetmelon/damp.git`, `GIT_TAG <commit>`, and `GIT_SUBMODULES ""`, since `libs/` is only for this repository's own tests and examples.
 
 ### PlatformIO
 

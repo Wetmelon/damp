@@ -23,7 +23,7 @@ FILES = {
     "Doxyfile": r'^PROJECT_NUMBER\s*=\s*"(\d+\.\d+\.\d+)"',
     "README.md": r"^v(\d+\.\d+\.\d+)",
     "library.json": r'^  "version": "(\d+\.\d+\.\d+)"',
-    "docs/getting_started.md": r"(?:GIT_TAG v|wetmelon/damp@)(\d+\.\d+\.\d+)",
+    "docs/getting_started.md": r"(?:releases/download/v|wetmelon/damp@)(\d+\.\d+\.\d+)",
 }
 
 

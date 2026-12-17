@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Added
+
+- Each release has `damp-library.zip` and `damp-library.tar.gz`, the headers without the tests and examples, for an include path or CMake's `FetchContent` by `URL`.
+
 ### Changed
 
 - Passing a `y_ref` to a regulator, as `law.step(y_ref, x)` on a plain LQR, now fails to compile with the fix in the error (add `design::TrackedOutputs{}`) instead of "no matching function".

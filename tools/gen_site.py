@@ -2060,7 +2060,7 @@ def landing() -> tuple[str, list[tuple[str, str]]]:
     section("sample", r["title"], sample, toc, body)
     body.append('<div class="cards two points">' + "".join(f"<div><b>{esc(h)}</b><span>{esc(t)}</span></div>" for h, t in FRONT_POINTS) + "</div>")
     get = (f'<div class="ways"><div><h3>Download</h3><p>Version {esc(r["version"])} as a <a href="{LIBRARY}.zip">.zip</a> or a <a href="{LIBRARY}.tar.gz">.tar.gz</a>. Add its <code>inc/</code> folder to your include path. There is nothing to build or link. The <a href="{LATEST}">latest release</a> says what changed.</p></div>'
-           f'<div><h3>CMake</h3><p>With <code>FetchContent</code>:</p><pre><code>FetchContent_Declare(damp\n    GIT_REPOSITORY {GITHUB}.git\n    GIT_TAG v{esc(r["version"])}\n    GIT_SUBMODULES "")\nFetchContent_MakeAvailable(damp)\ntarget_link_libraries(your_fw\n    PRIVATE wetmelon::damp)</code></pre></div>'
+           f'<div><h3>CMake</h3><p>With <code>FetchContent</code>:</p><pre><code>FetchContent_Declare(damp\n    URL {GITHUB}/releases/download/v{esc(r["version"])}/damp-library.tar.gz)\nFetchContent_MakeAvailable(damp)\ntarget_link_libraries(your_fw\n    PRIVATE wetmelon::damp)</code></pre></div>'
            f'<div><h3>PlatformIO</h3><p>From the <a href="{PLATFORMIO}">registry</a>, in <code>platformio.ini</code>:</p><pre><code>lib_deps = wetmelon/damp@{esc(r["version"])}</code></pre></div></div>'
            f'<p>Flags, compilers, and ETL are under <a href="{DOCS[0][2]}#build-setup">Build setup</a>.</p>')
     section("get", "Get Damp", get, toc, body)
