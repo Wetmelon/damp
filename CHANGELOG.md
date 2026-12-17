@@ -25,6 +25,8 @@ and [known limitations](docs/known_limitations.md)).
 - `design::phase_margin_from_damping_ratio` and `design::damping_ratio_from_overshoot_percent` give 0 for an argument out of their domain, which the rules refuse, instead of 30 degrees and a NaN (#514).
 - `design::solve_miqp` reports an H that is not positive definite as `NotPositiveDefinite`, and ADMM refuses settings out of their range (`QPStatus::Refused`), where both ran to `MaxIterations` (#515).
 - `design::discretize_lqr_cost` and `design::discretize_process_noise` refuse a period that is not positive, and `project_affine`'s `modified` holds for a command of any size (#515).
+- `SwitchedController::set_limits` changes no law when one of them refuses the limits, and returns false. It returned true (#516).
+- A `QuadratureDecoder`'s first sample counts nothing, where a shaft at rest with one channel high counted a step, and a `PRBS` with no design is `done()` (#516).
 
 ## [0.6.0] — 2026-12-15
 

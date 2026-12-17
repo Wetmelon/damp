@@ -213,7 +213,7 @@ prbs(const PRBSConfig<T>& config, T Ts) {
 template<typename T = float>
 class PRBS {
 public:
-    /** @brief A generator with no design to run: step() returns 0 until it is assigned one. */
+    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr PRBS() = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -222,7 +222,7 @@ public:
     constexpr PRBS(const design::PRBSResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : PRBS(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0. */
+    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), inv_clock_(inverse_clock(design.config)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -237,7 +237,7 @@ public:
      * @return `+amplitude` or `-amplitude` for the chip ⌊t / clock_period_s⌋, the sequence repeated past one period
      */
     [[nodiscard]] constexpr T step(T t) const {
-        if (!config_.valid()) {
+        if (!valid_) {
             return T{0};
         }
 
@@ -261,9 +261,6 @@ public:
 
     /** @brief Returns the sequence's level at the internal time, and advances that time by Ts; returns 0 once done(). */
     [[nodiscard]] constexpr T step() {
-        if (!valid_) {
-            return T{0};
-        }
         if (done()) {
             return T{0};
         }
@@ -282,7 +279,7 @@ public:
 
     /** @brief True when one period of the sequence is over at the time @p t [s], t ≥ period_bits()·clock_period_s. */
     [[nodiscard]] constexpr bool done(T t) const {
-        if (!config_.valid()) {
+        if (!valid_) {
             return true;
         }
         const T period_duration = static_cast<T>(period_bits()) * config_.clock_period_s;
@@ -291,7 +288,7 @@ public:
 
     /** @brief True once step() has returned one whole period of the sequence. */
     [[nodiscard]] constexpr bool done() const {
-        return chips_generated_ >= period_bits();
+        return !valid_ || chips_generated_ >= period_bits();
     }
 
     /** @brief Restarts the sequence from its seed. */

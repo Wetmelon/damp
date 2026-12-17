@@ -453,10 +453,10 @@ public:
     /**
      * @brief Changes the limits on the command and on its move, on every law that holds them.
      *
-     * Each law keeps its other limits. Refused (false, nothing changed) for an end that is NaN or
-     * ±Inf, or a lower end above its upper one. A `Law<kRes, T>`, whose limits are constants of the
-     * type, keeps them, and so does a `::Tunable` whose design left out a limit that @p lim bounds.
-     * The call still returns true.
+     * Each law keeps its other limits. Refused (false, nothing changed on any law) for an end that is
+     * NaN or ±Inf, a lower end above its upper one, or limits that one of the laws refuses, such as a
+     * `::Tunable` whose design left out a limit that @p lim bounds. A `Law<kRes, T>`, whose limits are
+     * constants of the type, has none to set: it keeps them, and the call still returns true.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
@@ -472,12 +472,20 @@ public:
                 if constexpr (requires { own.actuator_rate = lim.actuator_rate; }) {
                     own.actuator_rate = lim.actuator_rate;
                 }
-                static_cast<void>(law.set_limits(own)); // its other limits are its own, already boxes
+                return law.set_limits(own); // its other limits are its own, already boxes
+            } else {
+                return true;
             }
         };
-        apply(normal_);
-        apply(experiment_);
-        apply(backup_);
+        Normal     n = normal_; // all or none: on copies first, since a law that takes a limit may move its memory inside it
+        Experiment e = experiment_;
+        Backup     b = backup_;
+        if (!apply(n) || !apply(e) || !apply(b)) {
+            return false;
+        }
+        normal_ = n;
+        experiment_ = e;
+        backup_ = b;
         return true;
     }
 

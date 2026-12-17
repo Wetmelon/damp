@@ -37,7 +37,7 @@ EncoderTracker<T> tracker_at(T bw, T Ts = static_cast<T>(1e-4), ColVec<2, T> x0 
 
 namespace {
 // Quadrature cycles in (A, B), each starting and ending at state 00 so repeated
-// cycles chain cleanly from the decoder's initial 00 state.
+// cycles chain cleanly from the 00 state drive() starts a new decoder at.
 // Forward: 00 -> 01 -> 11 -> 10 -> 00.
 constexpr std::array<damp::pair<bool, bool>, 4> kForward{{{false, true}, {true, true}, {true, false}, {false, false}}};
 // Reverse: 00 -> 10 -> 11 -> 01 -> 00.
@@ -45,6 +45,7 @@ constexpr std::array<damp::pair<bool, bool>, 4> kReverse{{{true, false}, {true, 
 
 template<typename Dec>
 constexpr void drive(Dec& d, const std::array<damp::pair<bool, bool>, 4>& seq, int cycles) {
+    d.update(false, false);
     for (int c = 0; c < cycles; ++c) {
         for (const auto& s : seq) {
             d.update(s.first, s.second);
@@ -74,6 +75,24 @@ TEST_SUITE("Quadrature encoder & speed") {
         QuadratureDecoder x2{QuadMode::X2};
         drive(x2, kForward, 5);
         CHECK(x2.position() == 10);
+    }
+
+    TEST_CASE("the first sample counts nothing, whatever the levels of a shaft at rest (#516)") {
+        for (const QuadMode mode : {QuadMode::X1, QuadMode::X2, QuadMode::X4}) {
+            for (const damp::pair<bool, bool> rest : {damp::pair{false, false}, damp::pair{false, true}, damp::pair{true, false}, damp::pair{true, true}}) {
+                QuadratureDecoder d{mode};
+                for (int again = 0; again < 2; ++again) {
+                    for (int k = 0; k < 3; ++k) {
+                        CHECK(d.update(rest.first, rest.second) == 0);
+                    }
+                    d.update(!rest.first, rest.second); // one step, so reset() has something to forget
+                    d.reset();
+                }
+            }
+        }
+        QuadratureDecoder d{QuadMode::X4};
+        d.update(false, true);
+        CHECK(d.update(true, true) == 1); // the second sample counts as before
     }
 
     TEST_CASE("illegal (double-bit) transition is ignored") {

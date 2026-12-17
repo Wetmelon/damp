@@ -582,7 +582,8 @@ public:
      * @brief Installs another design of the same sizes, in any scalar, with its model and its gain.
      *
      * Use it for a plant identified again or a noise tuned again at run time. The estimate, the anchor, and the
-     * last input stay. An observer that was not valid() starts on the design, as the constructor does.
+     * last input stay. The design's model is of its own sample time, so from then on the observer runs at that
+     * one. An observer that was not valid() starts on the design, as the constructor does.
      *
      * @param result The design, from `design::kalman` or `design::observer`.
      * @return True when it is in force. False, with nothing changed, for a failed design, an entry that is not

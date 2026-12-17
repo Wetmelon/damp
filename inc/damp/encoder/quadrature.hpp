@@ -79,13 +79,13 @@ public:
     /**
      * @brief Takes one sample of the A and B channels and returns the new position.
      *
-     * The first sample is compared with A and B both low. If one of them is high, that sample can count one
-     * step.
+     * The first sample after construction or `reset()` counts nothing: it gives the levels that the next one
+     * is compared with.
      */
     constexpr int32_t update(bool a, bool b) {
         const uint8_t state = static_cast<uint8_t>((static_cast<uint8_t>(a) << 1) | static_cast<uint8_t>(b));
-        // Transition index: (previous << 2) | current, into a 16-entry table of
-        // {-1, 0, +1} (0 for no-change and invalid double transitions).
+        // Transition index: (previous << 2) | current, into a table of {-1, 0, +1} (0 for
+        // no change, for an invalid double transition, and for the first sample).
         const uint8_t idx = static_cast<uint8_t>((prev_ << 2) | state);
         const int8_t  step = kTransition[idx];
 
@@ -123,24 +123,27 @@ public:
     /** @brief Returns the position, in counts of the mode. */
     [[nodiscard]] constexpr int32_t position() const { return position_; }
 
-    /** @brief Sets the position to 0 and the remembered levels of A and B to low. */
+    /** @brief Sets the position to 0 and forgets the levels of A and B: the next sample counts nothing. */
     constexpr void reset() {
         position_ = 0;
-        prev_ = 0;
+        prev_ = kNoSample;
     }
 
 private:
+    static constexpr uint8_t kNoSample = 4; ///< prev_ before the first sample: past the four levels, so its row of the table counts nothing
+
     // Quadrature transition table indexed by (prev<<2 | curr); +1 forward,
-    // -1 reverse, 0 for no movement or an illegal (both-bits) transition.
-    static constexpr damp::array<int8_t, 16> kTransition{
+    // -1 reverse, 0 for no movement or an illegal (both-bits) transition. The last row is kNoSample's.
+    static constexpr damp::array<int8_t, 20> kTransition{
         0, +1, -1, 0,
         -1, 0, 0, +1,
         +1, 0, 0, -1,
-        0, -1, +1, 0
+        0, -1, +1, 0,
+        0, 0, 0, 0
     };
 
     QuadMode mode_{QuadMode::X4};
-    uint8_t  prev_{0};
+    uint8_t  prev_{kNoSample};
     int32_t  position_{0};
 };
 

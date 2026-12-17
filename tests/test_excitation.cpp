@@ -265,6 +265,22 @@ TEST_SUITE("Excitation Runtime") {
         CHECK(std::abs(p.step(1e30)) == doctest::Approx(1.0));
     }
 
+    TEST_CASE("a PRBS with no design is done and gives 0, as the other signals are (#516)") {
+        //! done() was false for ever, and step(t) gave the default configuration's level.
+        PRBS<float> none{};
+        CHECK(none.done());
+        CHECK(none.done(0.0F));
+        CHECK(none.step() == 0.0F);
+        CHECK(none.step(0.5F) == 0.0F);
+        const design::PRBSConfig<float> fast{.amplitude = 1.0F, .lfsr_order = 5, .clock_period_s = 0.01F, .seed = 1u};
+        PRBS<float>                     failed{design::prbs(fast, 0.1F)}; // Ts past the chip: the configuration is sound, the design is not
+        CHECK(failed.done());
+        CHECK(failed.step(0.5F) == 0.0F);
+        none = PRBS<float>{design::prbs(fast, 0.01F)};
+        CHECK_FALSE(none.done());
+        CHECK(damp::abs(none.step()) == 1.0F);
+    }
+
     TEST_CASE("PRBS feedback masks are maximal length") {
         for (std::size_t order = 2; order <= 16; ++order) {
             std::uint32_t s = 1u;

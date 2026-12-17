@@ -501,8 +501,8 @@ public:
     /**
      * @brief Installs another design of the same order, in any scalar, such as one with another bandwidth.
      *
-     * The estimate and the last input stay. `Law<kRes, T>` has no `set_gains`, since its maps are constants of
-     * the type.
+     * The estimate and the last input stay. The design's maps are over its own sample time, so from then on the
+     * observer runs at that one. `Law<kRes, T>` has no `set_gains`, since its maps are constants of the type.
      *
      * @param result The design, from `design::eso`.
      * @return True when it is in force. False, with nothing changed, for a failed design, an entry that is not

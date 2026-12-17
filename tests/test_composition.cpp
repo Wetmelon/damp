@@ -200,6 +200,26 @@ TEST_SUITE("Cascade and SwitchedController") {
         CHECK(sw.step(0.2, 0.9) == doctest::Approx(-1.5).epsilon(1e-12));
     }
 
+    TEST_CASE("SwitchedController::set_limits refuses as a whole what one law refuses (#516)") {
+        //! It returned true, and the experiment kept its unbounded upper limit.
+        static constexpr auto kBoxed = design::pid(design::Parallel{.Kp = 1.0, .Ki = 0.5}, 0.01, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
+        static constexpr auto kFree = design::pid(design::Parallel{.Kp = 1.0, .Ki = 0.5}, 0.01);
+        using Boxed = Law<kBoxed, double>::Tunable;
+        using Free = Law<kFree, double>::Tunable; // no limit in the design, so no place for one
+        const SwitchedLimits<double> tighter{.actuator = {.lower = {-1.0}, .upper = {1.0}}};
+
+        SwitchedController<Boxed, Free, Boxed, double> mixed{};
+        CHECK_FALSE(mixed.set_limits(tighter));
+        CHECK(mixed.normal().limits().actuator.upper(0) == 2.0); // nothing changed, on the laws that could take them too
+        CHECK(mixed.backup().limits().actuator.upper(0) == 2.0);
+
+        SwitchedController<Boxed, Boxed, Boxed, double> alike{};
+        CHECK(alike.set_limits(tighter));
+        CHECK(alike.normal().limits().actuator.upper(0) == 1.0);
+        CHECK(alike.experiment().limits().actuator.upper(0) == 1.0);
+        CHECK(alike.backup().limits().actuator.upper(0) == 1.0);
+    }
+
     TEST_CASE("SwitchedController limits: the active law's command limits, set on every law; refused when not a box") {
         const auto gains = design::pid(design::Parallel{.Kp = 2.0, .Ki = 10.0}, 0.01, design::AntiWindup{.limits = {.lower = -5.0, .upper = 5.0}});
         using PI = PIController<double>;
