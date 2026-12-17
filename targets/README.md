@@ -91,4 +91,4 @@ make target-smoke                               # host g++ of pid + cart_pole (E
 | `examples/` damp_profile (stdlib) | `targets/damp_profile.hpp` (ETL + Damp math) |
 | `embedded-check` / `freestanding-check` | flashable artifact |
 
-Both matter; neither replaces the other. Domain spines: [docs/spines/](../docs/spines/).
+Both matter; neither replaces the other.
