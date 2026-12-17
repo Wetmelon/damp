@@ -140,6 +140,10 @@ static_assert(ControlsWith<LqgiLaw, V1, X2, V1> && StepsWith<LqgiLaw, V1, X2, V1
 static_assert(ControlsWith<LqgLoadLaw, V1, X2, V1> && StepsWith<LqgLoadLaw, V1, X2, V1, V1>);   // control(r, x_ref, u_ref), step(r, x_ref, u_ref, y)
 static_assert(!ControlsWith<LqiLaw, V1, X2> && !StepsWith<LqiLaw, V1, X2, X2>);                 // x_ref goes with u_ref, never alone
 
+// A y_ref on a regulator is refused in words by a deleted form, and asking for it still answers no.
+static_assert(!ControlsWith<LqrLaw, V1> && !StepsWith<LqrLaw, V1, X2>);
+static_assert(!ControlsWith<LqrLaw, V1, X2, V1> && !StepsWith<LqrLaw, V1, X2, V1, X2>);
+
 // MPC: the d argument follows the design. Without a measured disturbance there is none to pass,
 // not even {}; with one, it is always passed.
 template<typename C>

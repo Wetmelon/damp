@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Changed
+
+- Passing a `y_ref` to a regulator, as `law.step(y_ref, x)` on a plain LQR, now fails to compile with the fix in the error (add `design::TrackedOutputs{}`) instead of "no matching function".
+
 ## [0.6.0] — 2026-12-15
 
 Reference tracking in feedforward for every LQ law and MPC, one `Law` for controllers, estimators and filters, weights in the signals' own units, and simulations with delay, noise and jitter. The API breaks in several places: the [migration notes](docs/migrating_0.6.md) list each one.

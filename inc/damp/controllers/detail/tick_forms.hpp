@@ -93,6 +93,10 @@ private:
     static constexpr bool   kR = Shape::has_reference; ///< The law takes y_ref
     static constexpr bool   kD = NM > 0;               ///< The law takes d
 
+    /** @brief A regulator called with N arguments where a law that takes y_ref has a form of N, @p Held of them without d or a trajectory. The regulator's own forms never have as many. */
+    template<size_t N, size_t Held>
+    static constexpr bool refused_reference = !kR && (N == Held + kD || N == Held + kD + 2);
+
 public:
     using Command = command_t<Shape::nu, typename Shape::Scalar>; ///< The command: a number on a law with one input, else a ColVec
 
@@ -139,6 +143,27 @@ public:
     {
         runtime().template tick_track<true>(u, ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
+
+    // ---- y_ref on a regulator: refused, with what to do about it -----------------------------------
+    //
+    // Deleted, not a static_assert, so `requires { law.step(y_ref, m); }` is still false on a regulator
+    // (FeedbackLaw asks it). C++20 has no message on a deleted function: g++ and clang both quote the
+    // declaration's line, so the comment on it is the message.
+
+    /** @brief Refuses a y_ref on a regulator. */
+    template<typename... A>
+        requires(refused_reference<sizeof...(A), 1>)
+    constexpr Command control(const A&...) = delete; // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
+
+    /** @brief Refuses a y_ref on a regulator. */
+    template<typename... A>
+        requires(refused_reference<sizeof...(A), 2>)
+    constexpr Command step(const A&...) = delete; // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
+
+    /** @brief Refuses a y_ref on a regulator. */
+    template<typename... A>
+        requires(refused_reference<sizeof...(A), 3>)
+    constexpr void track(const A&...) = delete; // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
 
     // ---- y_ref, no d -----------------------------------------------------------------------------
 

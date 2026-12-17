@@ -18,35 +18,43 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Lists the outputs a law holds at y_ref through its steady-state target, whichever way it
- *        takes their offset out.
+ * @brief Gives a law a y_ref without integral action or a disturbance model, or picks which outputs
+ *        y_ref covers.
  *
- * `TrackedOutputs{0}` lists them, in that order (the references y_ref follow it). Left out, the law is
- * a regulator and takes no y_ref. A law takes it with or without a filter.
+ * A law takes a `y_ref` when one of its options says which outputs it covers: this one, an
+ * `IntegralAction` or a disturbance model. With none of them it is a regulator: it ticks with
+ * `step(x)` and has no `step(y_ref, x)`. The other two cover the outputs in their own `.outputs`,
+ * or every output, so a design needs `TrackedOutputs` in two cases:
+ * - To track in feedforward alone: an LQR, an LQG or an MPC with nothing to remove the offset.
+ * - To track more outputs than an `IntegralAction` or a disturbance model acts on.
  *
- * The target is the model's: x* = Nₓ·y_ref, u* = Nᵤ·y_ref. A model error or a constant disturbance
- * leaves an offset; integral action (an LQI, an LQGI) or a disturbance model (an LQG or an
- * MPC) removes it. An MPC's QP still weighs every output,
- * those it does not list toward C·x*. Beside it, an IntegralAction and a disturbance model each act
- * on every output it lists, or on the ones their own .outputs lists, none in both lists: an output
- * neither acts on is tracked in feedforward alone. It does not compile with a
- * list longer than the plant's inputs, or as TrackedOutputs{} on a plant with more outputs than
- * inputs: a steady state holds at most one output per input. An index past the plant's outputs or
- * listed twice is refused with DesignStatus::bad_output_lists.
+ * `TrackedOutputs{0}` and `TrackedOutputs{0, 2}` list plant outputs by zero-based index, and
+ * `y_ref` follows the list's order. `TrackedOutputs{}` is every measured output. A law takes it
+ * with or without a filter.
  *
- * NZ is the count listed, `TrackedOutputs{0, 2}` (or `TrackedOutputs{{0, 2}}`, @ref outputs in its
- * braces); `TrackedOutputs{}` is every measured output.
+ * The law holds the listed outputs through the model's steady-state target, `x* = Nₓ·y_ref` and
+ * `u* = Nᵤ·y_ref`. A model error or a constant disturbance leaves an offset. An `IntegralAction`
+ * (LQI, LQGI) or a disturbance model (LQG, MPC) removes it, on every tracked output or on the ones
+ * its own `.outputs` lists. In a design with both, each lists its own outputs and no output is in
+ * both lists. An output that neither acts on is tracked in feedforward alone. An MPC's QP still
+ * weights every plant output, and pulls the ones not listed here toward `C·x*`.
+ *
+ * A steady state holds at most one output per input. A list longer than the plant's inputs does not
+ * compile, and neither does `TrackedOutputs{}` on a plant with more outputs than inputs. An index
+ * out of range or listed twice is refused with `DesignStatus::bad_output_lists`.
+ *
+ * `NZ` is deduced from the list, `TrackedOutputs{0, 2}` or `TrackedOutputs{{0, 2}}`.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), the reference
  *      input of state-space design (N_x, N_u)
  *
- * @tparam NZ Outputs held at y_ref, listed in @ref outputs (0: every measured output)
+ * @tparam NZ Number of outputs held at y_ref (0: every measured output)
  */
 template<size_t NZ = 0>
 struct TrackedOutputs {
-    static constexpr size_t listed = NZ;      ///< The outputs listed
-    using option_kind = kind::TrackedOutputs; ///< Its kind of design option
-    size_t outputs[NZ]{};                     ///< Indices of the measured outputs held at y_ref, each once, in order: y_ref follows it (left out: every measured output)
+    static constexpr size_t listed = NZ;      ///< Number of listed outputs
+    using option_kind = kind::TrackedOutputs; ///< Design option kind
+    size_t outputs[NZ]{};                     ///< Zero-based indices of the measured outputs held at y_ref, each once; y_ref follows their order (left out: every measured output)
 };
 
 /** @brief Every measured output held at y_ref: no list. */
