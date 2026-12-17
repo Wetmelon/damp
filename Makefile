@@ -23,7 +23,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils \
-        refs docs site site-publish doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
+        refs docs site site-publish release-status doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -156,6 +156,7 @@ doctor:
 # Everything, before a release, each skip a failure: doctor first, since it names a missing tool in
 # a second. About an hour, most of it the flag matrix.
 release-check:
+	@$(PYTHON) tools/release_status.py
 	@$(MAKE) --no-print-directory STRICT=1 doctor
 	@$(MAKE) --no-print-directory STRICT=1 all
 	@$(MAKE) --no-print-directory STRICT=1 target-smoke clang-tests codegen-release-check lto-check
@@ -239,6 +240,10 @@ site:
 # The user docs to GitHub Pages (wetmelon.github.io/damp): the gh-pages branch, by hand, from main after a merge.
 site-publish: site
 	@sh tools/site_publish.sh
+
+# Every place a release has to reach, and the version each shows (docs/releasing.md): fails when one is behind.
+release-status:
+	@$(PYTHON) tools/release_status.py --online
 
 # Doxygen house style under inc/damp (member tags, no **bold**, MATLAB notes, @file).
 doxygen-style-check:

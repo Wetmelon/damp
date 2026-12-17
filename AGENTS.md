@@ -262,6 +262,7 @@ AI assistants read `llms.txt` (docs/site/llms.md: the rules for writing Damp cod
 
 ### CHANGELOG and release notes
 
+- docs/releasing.md lists everything a release updates, in order, and `make release-status` shows which places are behind. A new place that shows the version, or that users get Damp from, goes in both.
 - CHANGELOG: one line per entry, one or two sentences: what changed and what it
   means for a user, at most one number. Mechanism, measurements, and citations go
   in the Doxygen and the commit message.
