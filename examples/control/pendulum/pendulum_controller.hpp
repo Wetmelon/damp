@@ -5,7 +5,7 @@
 
 /**
  * @file pendulum_controller.hpp
- * @brief Pendulum LQR — the model, the design at any angle the pendulum can be held, and the law the firmware deploys
+ * @brief Pendulum LQR — the model, the design at any angle the pendulum can be held at, and the law the firmware deploys
  *
  * Folder layout (Arduino-style example):
  *

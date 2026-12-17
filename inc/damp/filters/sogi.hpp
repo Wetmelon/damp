@@ -388,16 +388,15 @@ namespace design {
 
 /**
  * @struct SOGIFLLSpec
- * @brief Sets a SOGI-FLL: the frequency it starts at, its resonator's damping gain and how fast it
- *        locks.
+ * @brief Sets a SOGI-FLL's starting frequency, its resonator's damping gain and how fast it locks.
  *
- * design::sogi_fll takes it, and SOGIFLL's gains and set_gains read and write it.
+ * Pass it to `design::sogi_fll`. `SOGIFLL::gains()` and `set_gains()` read and retune it at run time.
  */
 template<typename T = double>
 struct SOGIFLLSpec {
-    T                        frequency{};                     ///< [Hz] The frequency it starts at, > 0
-    damp::type_identity_t<T> gain{damp::numbers::sqrt2_v<T>}; ///< The resonator's damping gain k, > 0; left out, √2
-    damp::type_identity_t<T> fll_gain{T{2}};                  ///< The frequency loop's normalized gain Γ [1/s], ≥ 0: larger locks faster and less smoothly; left out, 2
+    T                        frequency{};                     ///< Frequency the loop starts at [Hz], > 0
+    damp::type_identity_t<T> gain{damp::numbers::sqrt2_v<T>}; ///< Resonator damping gain k, > 0 (default √2)
+    damp::type_identity_t<T> fll_gain{T{2}};                  ///< Normalized frequency-loop gain Γ [1/s], ≥ 0 (larger locks faster and less smoothly; default 2)
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -408,20 +407,19 @@ struct SOGIFLLSpec {
 
 /**
  * @struct FrequencyLimits
- * @brief Bounds the frequency a SOGI-FLL or a PLL tracks, in Hz.
+ * @brief Bounds the frequency tracked by a SOGI-FLL or PLL, in Hz.
  *
- * The tracked frequency is clamped into them each tick. They are the frequency itself, not its offset
- * from nominal: `FrequencyLimits{.lower = 45.0, .upper = 65.0}` on a 50 Hz grid. An end left out is the
- * widest the loop runs at: 0.5 Hz, and the highest frequency its front end is stable at, which an
- * upper end past it is held to as well.
- *
- * The runtime's limits() and set_limits() read and move them.
+ * The tracked frequency is clamped into the limits each tick. They bound the frequency itself, not
+ * its offset from nominal: `FrequencyLimits{.lower = 45.0, .upper = 65.0}` suits a 50 Hz grid. If
+ * you leave out `.lower`, it is 0.5 Hz. If you leave out `.upper`, it is the highest frequency the
+ * loop's front end can run at, and a higher `.upper` is held to that too. The runtime's `limits()`
+ * and `set_limits()` read and move the limits.
  */
 template<typename T = double>
 struct FrequencyLimits {
-    using option_kind = kind::FrequencyLimits; ///< Its kind of design option
-    T lower{static_cast<T>(0.5)};              ///< [Hz] The lowest frequency, > 0; left out, 0.5 Hz
-    T upper{damp::numeric_limits<T>::max()};   ///< [Hz] The highest; left out, what the loop is stable at
+    using option_kind = kind::FrequencyLimits; ///< Design option kind
+    T lower{static_cast<T>(0.5)};              ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
+    T upper{damp::numeric_limits<T>::max()};   ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 
     /** @brief The same limits in another scalar: an end left out stays one. */
     template<typename U>
@@ -431,14 +429,14 @@ struct FrequencyLimits {
     }
 };
 
-/** @brief A SOGI-FLL's design: its spec, its period, its band, and whether and why it failed. SOGIFLL runs it. */
+/** @brief Design result for a SOGI-FLL: its spec, its period, its frequency limits, and whether and why it failed. SOGIFLL runs it. */
 template<typename T = double>
 struct [[nodiscard]] SOGIFLLResult {
-    SOGIFLLSpec<T>     gains{};                                 ///< The starting frequency and both loops' gains
-    T                  Ts{};                                    ///< [s] The sample time
-    FrequencyLimits<T> limits{};                                ///< The band the frequency is clamped into, as given
-    bool               success{false};                          ///< status == DesignStatus::ok
-    DesignStatus       status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    SOGIFLLSpec<T>     gains{};                                 ///< Starting frequency and both loops' gains
+    T                  Ts{};                                    ///< Sample period [s]
+    FrequencyLimits<T> limits{};                                ///< Band the frequency is clamped into [Hz], as given
+    bool               success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -526,12 +524,13 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
 } // namespace detail
 
 /**
- * @brief Designs a frequency-locked loop on a quadrature generator, which tracks the dominant tone of
- *        its input from a starting guess.
+ * @brief Designs a frequency-locked loop on a quadrature generator, which tracks and filters its
+ *        input's dominant tone from a starting guess.
  *
- * A quadrature generator and a frequency loop that tunes it to its input's dominant tone, so it gives
- * the tone's frequency and the tone filtered, with no nominal frequency as a PLL has. The result
- * runs on SOGIFLL, `Law<kRes, T>` or `SOGIFLL fll{res.as<float>()}`.
+ * Designs a second-order generalized integrator (SOGI) with a frequency loop that tunes the
+ * integrator's center frequency to the input's dominant tone. It gives the tone's frequency and the
+ * tone filtered, as an in-phase and quadrature pair. It needs only a starting guess, where a PLL
+ * needs a nominal frequency. Deploy the result as `Law<kRes, T>` or `SOGIFLL fll{res.as<float>()}`.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -540,24 +539,28 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  * // each tick: fll.step(v); f = fll.frequency();
  * @endcode
  *
- * @param spec The starting frequency, the resonator's gain k and the loop's gain Γ.
- * @param Ts The sample time [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref SOGIFLLResult with the spec, Ts and the band.
+ * @param spec Starting frequency [Hz], the resonator's damping gain k and the frequency loop's gain Γ [1/s].
+ * @param Ts Sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref SOGIFLLResult) holding the spec, Ts, frequency limits, and status.
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: a frequency or k that is not finite and positive, a Γ that is not finite or is
- *   negative, a band that is not one or lies past the stability bound, or a starting frequency above it.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `frequency` or `gain` is not finite and positive, `fll_gain` is negative or
+ *   not finite, or `FrequencyLimits` is not a band (an end is not finite, `.lower` is not positive,
+ *   or `.lower` is not below `.upper`). Also refused are a band that lies wholly above the highest
+ *   frequency the resonator is run at, and a starting `frequency` above the upper limit in force.
  *
  * @par Algorithm
  * The frequency follows
  * @f[
  *   \dot\omega = -\Gamma\,\omega\,\frac{\varepsilon\, qv'}{v'^2 + qv'^2},
  * @f]
- * ε = v − v′ the resonator's error, whose mean vanishes at lock. The resonator is the exact discrete
- * one at the current ω, stable for @f$\omega T_s < 2\arctan(1/k)@f$, and the upper limit is held to
- * 90 % of that.
+ * where @f$\varepsilon = v - v'@f$ is the resonator's error and @f$qv'@f$ its quadrature output. The
+ * mean of their product vanishes at lock. The division by the tone's squared amplitude makes the
+ * lock dynamics independent of the input's level. The resonator is the exact discrete one at the
+ * current @f$\omega@f$, stable for @f$\omega T_s < 2\arctan(1/k)@f$. The upper limit is held to 90 %
+ * of that bound.
  *
  * @see "Multiresonant Frequency-Locked Loops" (P. Rodriguez et al., 2011), IEEE TIE 58(1),
  *      https://doi.org/10.1109/TIE.2010.2042420

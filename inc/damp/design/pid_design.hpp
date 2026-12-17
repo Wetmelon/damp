@@ -14,9 +14,10 @@
  *
  * The model is what you know of the plant: a first-order-plus-dead-time fit (FOPDT), a relay
  * test's ultimate point (Ultimate), or a continuous StateSpace or TransferFunction. The rule turns
- * it into gains, and Ts deploys them. In place of the model and the rule, gains you already have:
- * Parallel{.Kp, .Ki, .Kd} or Standard{.Kp, .Ti, .Td}. The scalar is the model's, or the gains',
- * and Ts converts to it.
+ * it into gains, and Ts deploys them. A discrete StateSpace, or the closed inner loop of
+ * design::close_loop, has its own period: pid(plant, rule, opts...). In place of the model and the
+ * rule, gains you already have: Parallel{.Kp, .Ki, .Kd} or Standard{.Kp, .Ti, .Td}. The scalar is
+ * the model's, or the gains', and Ts converts to it.
  *
  * The rules (SIMC, AMIGO, LoopShape, PolePlacement, Poles) and the models each takes are listed
  * on design::pid, and each rule's own doc says what it does.
@@ -70,74 +71,76 @@ namespace design {
 
 /**
  * @struct FOPDT
- * @brief Models a plant as first order plus dead time, K·e^{−Ls}/(τs + 1), which a step test fits and SIMC and AMIGO tune.
+ * @brief Models a plant as first order plus dead time, K·exp(−Ls)/(τs + 1), which a step test fits and SIMC and AMIGO tune.
  *
- * `FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}`: the scalar is K's (the others convert to it). A plant
- * of higher order reduces to one by Skogestad's half rule, or by a fit to its step response.
+ * Example: `FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}`. The scalar type is deduced from `K`, and the
+ * other fields convert to it. A higher-order plant reduces to one by Skogestad's half rule, or by a
+ * fit to its step response.
  *
- * @tparam T The scalar (deduced from K)
+ * @tparam T Scalar type (deduced from K)
  */
 template<typename T = double>
 struct FOPDT {
     static_assert(damp::is_floating_point_v<T>, "FOPDT's numbers are floating-point: FOPDT{.K = 2.0, .L = 0.5, .tau = 3.0}.");
-    T                        K{};   ///< The static gain K, finite and nonzero; < 0 for a reverse-acting plant
-    damp::type_identity_t<T> L{};   ///< The dead time L [s], ≥ 0 (AMIGO needs > 0)
-    damp::type_identity_t<T> tau{}; ///< The time constant τ [s], > 0
+    T                        K{};   ///< Static gain K, finite and nonzero (< 0 for a reverse-acting plant)
+    damp::type_identity_t<T> L{};   ///< Dead time L [s], ≥ 0 (AMIGO requires L > 0)
+    damp::type_identity_t<T> tau{}; ///< Time constant τ [s], > 0
 };
 
 /**
  * @struct Ultimate
- * @brief Gives a relay test's ultimate point, the gain K_u and period T_u at which the loop oscillates, and the static gain K.
+ * @brief Specifies a relay test's ultimate point, the gain K_u and period T_u at which the loop oscillates, and the plant's static gain K.
  *
- * What design::RelayAutotuner measures, `Ultimate{.Ku = out.Ku, .Tu = out.Tu}`: the plant's
- * response at @f$\omega_u = 2\pi/T_u@f$ is @f$P(j\omega_u) = -1/K_u@f$. LoopShape fits the law
- * there; AMIGO also needs the static gain (a biased relay's Ks, or a step test's),
- * `.K = out.Ks`, and refuses K = 0, not known.
+ * `design::RelayAutotuner` measures it: `Ultimate{.Ku = out.Ku, .Tu = out.Tu}`. The plant's response
+ * at @f$\omega_u = 2\pi / T_u@f$ is @f$P(j\omega_u) = -1/K_u@f$. `LoopShape` fits the controller
+ * there. `AMIGO` also needs the static gain, `.K = out.Ks` from a biased relay or the gain of a step
+ * test, and refuses `K = 0`, which means not known.
  *
- * @tparam T The scalar (deduced from Ku)
+ * @tparam T Scalar type (deduced from Ku)
  */
 template<typename T = double>
 struct Ultimate {
     static_assert(damp::is_floating_point_v<T>, "Ultimate's numbers are floating-point: Ultimate{.Ku = 4.0, .Tu = 2.0}.");
-    T                        Ku{}; ///< The ultimate gain K_u, > 0
-    damp::type_identity_t<T> Tu{}; ///< The ultimate period T_u [s], > 0
-    damp::type_identity_t<T> K{};  ///< The static gain, which only AMIGO reads; 0, the default, is not known
+    T                        Ku{}; ///< Ultimate gain K_u, > 0
+    damp::type_identity_t<T> Tu{}; ///< Ultimate period T_u [s], > 0
+    damp::type_identity_t<T> K{};  ///< Static gain K, which only AMIGO reads, > 0 there; 0 (default) means not known
 };
 
 /**
  * @struct Parallel
- * @brief Gives a PID the gains you already have, in the parallel form Kp + Kᵢ/s + K_d s, in place of a model and a rule.
+ * @brief Gives a PID the gains you already have, in parallel form Kp + Kᵢ/s + K_d·s, in place of a model and a rule.
  *
- * `design::pid(Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`: the scalar is Kp's. The options add
- * the derivative filter, the setpoint weights, the anti-windup and the limits.
+ * Example: `design::pid(Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`. The scalar type is deduced
+ * from `Kp`. The options add the derivative filter, the setpoint weights, the anti-windup, and the
+ * limits.
  *
- * @tparam T The scalar (deduced from Kp)
+ * @tparam T Scalar type (deduced from Kp)
  */
 template<typename T = double>
 struct Parallel {
     static_assert(damp::is_floating_point_v<T>, "Parallel's gains are floating-point: Parallel{.Kp = 4.0, .Ki = 8.0}.");
-    T                        Kp{}; ///< The proportional gain Kp
-    damp::type_identity_t<T> Ki{}; ///< The integral gain Kᵢ [1/s]; 0, the default, has no integral
-    damp::type_identity_t<T> Kd{}; ///< The derivative gain K_d [s]; 0, the default, has no derivative
+    T                        Kp{}; ///< Proportional gain Kp
+    damp::type_identity_t<T> Ki{}; ///< Integral gain Kᵢ [1/s]; 0 (default) is no integral
+    damp::type_identity_t<T> Kd{}; ///< Derivative gain K_d [s]; 0 (default) is no derivative
 };
 
 /**
  * @struct Standard
- * @brief Gives a PID the gains you already have, in the standard (ISA) form Kp(1 + 1/(Tᵢ s) + T_d s), so Kᵢ = Kp/Tᵢ and K_d = Kp·T_d.
+ * @brief Gives a PID the gains you already have, in standard (ISA) form Kp(1 + 1/(Tᵢ·s) + T_d·s), so Kᵢ = Kp/Tᵢ and K_d = Kp·T_d.
  *
- * `design::pid(Standard{.Kp = 4.0, .Ti = 0.5, .Td = 0.0025}, Ts, opts...)`: Tᵢ = 0 means no
- * integral, and a Tᵢ or T_d below 0 is refused with DesignStatus::invalid_parameter.
+ * Example: `design::pid(Standard{.Kp = 4.0, .Ti = 0.5, .Td = 0.0025}, Ts, opts...)`. `Ti = 0` means
+ * no integral. A negative `Ti` or `Td` is refused with `DesignStatus::invalid_parameter`.
  *
  * @note Compare with MATLAB®'s pidstd(Kp, Ti, Td) (matlab::pidstd), whose filter N is a
- *       DerivativeFilter{.Tf = Td/N} here.
- * @tparam T The scalar (deduced from Kp)
+ *       `DerivativeFilter{.Tf = Td / N}` here.
+ * @tparam T Scalar type (deduced from Kp)
  */
 template<typename T = double>
 struct Standard {
     static_assert(damp::is_floating_point_v<T>, "Standard's gains are floating-point: Standard{.Kp = 4.0, .Ti = 0.5}.");
-    T                        Kp{}; ///< The proportional gain Kp
-    damp::type_identity_t<T> Ti{}; ///< The integral time Tᵢ [s], ≥ 0; 0, the default, has no integral
-    damp::type_identity_t<T> Td{}; ///< The derivative time T_d [s], ≥ 0; 0, the default, has no derivative
+    T                        Kp{}; ///< Proportional gain Kp
+    damp::type_identity_t<T> Ti{}; ///< Integral time Tᵢ [s], ≥ 0; 0 (default) is no integral
+    damp::type_identity_t<T> Td{}; ///< Derivative time T_d [s], ≥ 0; 0 (default) is no derivative
 };
 
 // ============================================================================
@@ -146,75 +149,85 @@ struct Standard {
 
 /**
  * @struct SIMC
- * @brief Tunes a PID on an FOPDT by Skogestad's SIMC rule, Kp = τ/(K(τc + L)) and Tᵢ = min(τ, 4(τc + L)).
+ * @brief Tunes a PID on an FOPDT model using Skogestad's SIMC rule, Kp = τ/(K(τc + L)) and Tᵢ = min(τ, 4(τc + L)).
  *
- * One number, @f$\tau_c@f$, the closed-loop time constant: @f$\tau_c = L@f$ is the rule's own
- * choice, tight control with good robustness, and a larger @f$\tau_c@f$ is slower and more robust.
- * The mode picks the law, a PI by default; P drops the integral, and the derivative of a PD or
- * PID, K_d = Kp·L/2, is a dead-time heuristic, not SIMC's.
+ * It has one tuning number, the closed-loop time constant @f$\tau_c@f$. @f$\tau_c = L@f$ is the
+ * rule's own choice, tight control with good robustness. A larger @f$\tau_c@f$ is slower and more
+ * robust. The default mode is PI, and `PIDMode::P` drops the integral. `PIDMode::PD` and
+ * `PIDMode::PID` add a derivative gain @f$K_d = K_p L / 2@f$, which is a dead-time heuristic and not
+ * part of SIMC.
  *
- * @tparam T The scalar of τc (converted to the model's)
+ * @tparam T Scalar type of tau_c (converted to the model's scalar type)
  */
 template<typename T = double>
 struct SIMC {
-    using option_kind = kind::Rule; ///< A rule: the argument after the model and Ts, never an option
-    T       tau_c{};                ///< The closed-loop time constant τc [s], with τc + L > 0
-    PIDMode mode{PIDMode::PI};      ///< The law: P, PI (the default), PD or PID
+    using option_kind = kind::Rule; ///< A rule: the argument after the model and Ts, never a trailing option
+    T       tau_c{};                ///< Closed-loop time constant τc [s], with τc + L > 0
+    PIDMode mode{PIDMode::PI};      ///< Controller mode: P, PI (default), PD, or PID
 };
 
 /**
  * @brief Tunes a robust PI (M_s ≈ 1.4) by Åström and Hägglund's AMIGO rule, on an FOPDT or on a relay test's ultimate point and static gain.
  *
- * On an Ultimate it first recovers the FOPDT with that ultimate point and static gain, so it needs
- * `.K`. A PI only: it takes no DerivativeFilter.
+ * On an `Ultimate` it first recovers the `FOPDT` with that ultimate point and static gain, so it
+ * needs `.K`. It gives a PI only, so it takes no `DerivativeFilter`.
  */
 struct AMIGO {
-    using option_kind = kind::Rule; ///< A rule: the argument after the model and Ts, never an option
+    using option_kind = kind::Rule; ///< A rule: the argument after the model and Ts, never a trailing option
 };
 
 /**
  * @struct LoopShape
- * @brief Shapes the loop C·P to cross the unit circle at ωc with the phase margin given.
+ * @brief Shapes the open loop C·P to cross the unit circle at ωc with a given phase margin.
  *
- * On a continuous StateSpace or TransferFunction the law is fitted to the plant's response at
- * .wc, the filter of a DerivativeFilter inside the fit, and the closed loop certified (every pole
- * in the open left half plane, else not_stabilizable). On a discrete plant the fit and the certificate
- * are on the sampled law itself, so .wc and the margin are the sampled loop's. With SetpointWeights other than 1 the
- * crossover is raised so the reference response keeps the 1-DOF design's bandwidth. A PID has
- * Tᵢ = 4T_d. On a relay test's Ultimate the crossover is the ultimate frequency, so .wc stays 0
- * (another is refused with invalid_parameter): the design moves the measured point onto the unit
- * circle, the weights do not move it, and with one point of the plant the loop is not certified.
- * There a PD or a PID; a PI cannot add the lead the point needs, and a P is K_u itself.
+ * On a continuous `StateSpace` or `TransferFunction`, the controller is fitted to the plant's
+ * frequency response at `.wc`, with the filter of a `DerivativeFilter` inside the fit. The closed
+ * loop is then certified. Every pole that the plant's output shows must be in the open left half
+ * plane, and a mode it does not show must not grow. Otherwise the design returns `not_stabilizable`.
+ *
+ * On a discrete plant, the fit and the certificate are on the sampled law itself, so `.wc` and
+ * `.phase_margin` are the sampled loop's.
+ *
+ * With `SetpointWeights` other than 1, the crossover is raised so that the reference response keeps
+ * the bandwidth of the 1-DOF design. A PID has @f$T_i = 4 T_d@f$.
+ *
+ * On a relay test's `Ultimate`, the crossover is the ultimate frequency. Leave `.wc` at 0: another
+ * value is refused with `invalid_parameter`. The design moves the measured point onto the unit circle
+ * at the phase margin, and the setpoint weights do not move the crossover. The loop is not certified,
+ * because one point is all of the plant the design has. Use a PD or a PID there: a PI cannot add the
+ * lead the point needs, and a P is K_u itself, on the stability boundary.
  *
  * @note Compare with MATLAB®'s pidtune(sys, type, wc, pidtuneOptions('PhaseMargin', pm)).
- * @tparam T The scalar of ωc (converted to the model's)
+ * @tparam T Scalar type of wc (converted to the model's scalar type)
  */
 template<typename T = double>
 struct LoopShape {
-    using option_kind = kind::Rule;               ///< A rule: the argument after the model and Ts, never an option
-    T                        wc{};                ///< The loop's crossover ωc [rad/s], > 0; on an Ultimate 0, the default: its ultimate frequency
-    damp::type_identity_t<T> phase_margin{T{60}}; ///< The phase margin at the crossover [deg], in (0, 180); default 60
-    PIDMode                  mode{PIDMode::PID};  ///< The law: P, PI, PD or PID (the default)
+    using option_kind = kind::Rule;               ///< A rule: the argument after the model and Ts, never a trailing option
+    T                        wc{};                ///< Crossover frequency ωc [rad/s], > 0; leave it at 0 (default) on an Ultimate, whose crossover is its ultimate frequency
+    damp::type_identity_t<T> phase_margin{T{60}}; ///< Phase margin at the crossover [deg], in (0, 180); default 60
+    PIDMode                  mode{PIDMode::PID};  ///< Controller mode: P, PI, PD, or PID (default)
 };
 
 /**
  * @struct PolePlacement
- * @brief Places the closed-loop poles of a first- or second-order plant in closed form, the pair s² + 2ζω s + ω² and the integrator's at −ωᵢ.
+ * @brief Places the closed-loop poles of a first- or second-order plant in closed form: a pair s² + 2ζω·s + ω² and, with ωᵢ > 0, the integrator's pole at −ωᵢ.
  *
- * On a first-order plant b₀/(a₁ s + a₀) a PI places the pair (ωᵢ = 0). On a second-order plant
- * b₀/(a₂ s² + a₁ s + a₀) a PD places the pair and its derivative filter's pole at −10ω, and a PID
- * with ωᵢ > 0 the integrator's pole too; the derivative is on the measurement (c = 0), unless a
- * SetpointWeights sets both weights. The rule sets the filter, so it takes no DerivativeFilter.
- * Keep ω about a tenth of the sample rate or below for the continuous placement to hold at Ts.
+ * On a first-order plant @f$b_0 / (a_1 s + a_0)@f$, a PI places the pair, and @f$\omega_i@f$ must be
+ * 0. On a second-order plant @f$b_0 / (a_2 s^2 + a_1 s + a_0)@f$, a PD places the pair and its
+ * derivative filter's pole at @f$-10\omega@f$. With @f$\omega_i > 0@f$ a PID places the integrator's
+ * pole too. The derivative is on the measurement (`c = 0`), unless a `SetpointWeights` sets both
+ * weights. The rule sets the derivative filter itself, so it takes no `DerivativeFilter`. Keep
+ * @f$\omega@f$ at about a tenth of the sample rate or below, so that the continuous placement holds
+ * at `Ts`.
  *
- * @tparam T The scalar of ω (converted to the model's)
+ * @tparam T Scalar type of omega (converted to the model's scalar type)
  */
 template<typename T = double>
 struct PolePlacement {
-    using option_kind = kind::Rule;         ///< A rule: the argument after the model and Ts, never an option
-    T                        omega{};       ///< The frequency ω of the placed pair [rad/s], > 0
-    damp::type_identity_t<T> zeta{T{1}};    ///< The damping ratio ζ of the pair, > 0; 1, the default, is critically damped
-    damp::type_identity_t<T> omega_i{T{0}}; ///< The integrator's pole at −ωᵢ [rad/s], second-order plant only; 0, the default, gives a PD
+    using option_kind = kind::Rule;         ///< A rule: the argument after the model and Ts, never a trailing option
+    T                        omega{};       ///< Natural frequency ω of the placed pole pair [rad/s], > 0
+    damp::type_identity_t<T> zeta{T{1}};    ///< Damping ratio ζ of the pole pair, > 0; 1 (default) gives critical damping
+    damp::type_identity_t<T> omega_i{T{0}}; ///< The integrator's pole at −ωᵢ [rad/s], ≥ 0, on a second-order plant only; 0 (default) gives a PD there
 };
 
 // ============================================================================
@@ -223,39 +236,41 @@ struct PolePlacement {
 
 /**
  * @struct DerivativeFilter
- * @brief Filters a PID's derivative term with a first-order lag, K_d s/(1 + T_f s).
+ * @brief Filters a PID's derivative term with a first-order lag, K_d·s/(1 + T_f·s).
  *
- * With it the law's derivative term is K_d s/(1 + T_f s), the filter's time constant T_f given
- * here; T_f = 0 leaves the derivative unfiltered. Which rules take it is the design's. A T_f below
- * 0 or not finite is refused with DesignStatus::invalid_parameter.
+ * `Tf` is the filter's time constant @f$T_f@f$, and `Tf = 0` leaves the derivative unfiltered.
+ * `SIMC`, `LoopShape`, `Parallel` and `Standard` take it. `AMIGO`, `PolePlacement` and `Poles` refuse
+ * it at compile time. A value that is negative or not finite is refused with
+ * `DesignStatus::invalid_parameter`.
  *
- * @note Compare with MATLAB®'s pid(Kp, Ki, Kd, Tf), whose Tf is this T_f, and pidstd's filter N,
- *       a DerivativeFilter{.Tf = Td/N} here.
- * @tparam T The scalar (converted to the design's)
+ * @note Compare with MATLAB®'s pid(Kp, Ki, Kd, Tf), whose Tf is this T_f, and with pidstd's
+ *       filter N, a `DerivativeFilter{.Tf = Td / N}` here.
+ * @tparam T Scalar type (converted to the design's scalar type)
  */
 template<typename T = double>
 struct DerivativeFilter {
-    using option_kind = kind::DerivativeFilter; ///< Its kind of design option
-    T Tf{};                                     ///< The filter's time constant T_f [s], ≥ 0; 0, the default, leaves the derivative unfiltered
+    using option_kind = kind::DerivativeFilter; ///< Design option kind
+    T Tf{};                                     ///< Filter time constant T_f [s], ≥ 0; 0 (default) leaves the derivative unfiltered
 };
 
 /**
  * @struct SetpointWeights
- * @brief Weighs the setpoint in a 2-DOF PID's proportional and derivative terms, u = Kp(b·r − y) +
- *        I + K_d d/dt(c·r − y).
+ * @brief Weights the setpoint in a 2-DOF PID's proportional and derivative terms, u = Kp(b·r − y) + I + K_d·d/dt(c·r − y).
  *
- * The weights shape the response to r and leave the loop as it is: b = 0 is an I-P (no
- * proportional kick), c = 0 a PI-D (no derivative kick). Given, both are the law's. A weight that
- * is not finite is refused with DesignStatus::invalid_parameter.
+ * The weights shape the response to the reference and leave the feedback loop as it is, except with
+ * `LoopShape` on a plant, which raises the crossover for them. `b = 0` is an I-P (no proportional
+ * kick), and `c = 0` a PI-D (no derivative kick). When you give this option, both weights replace the
+ * rule's, and one you leave out is 1. A weight that is not finite is refused with
+ * `DesignStatus::invalid_parameter`.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §4.4 (setpoint weighting)
- * @tparam T The scalar (converted to the design's)
+ * @tparam T Scalar type (converted to the design's scalar type)
  */
 template<typename T = double>
 struct SetpointWeights {
-    using option_kind = kind::SetpointWeights; ///< Its kind of design option
-    T                        b{T{1}};          ///< The proportional term's weight on r; 1, the default, acts on the error, and 0 is an I-P
-    damp::type_identity_t<T> c{T{1}};          ///< The derivative term's weight on r; 1, the default, acts on the error, and 0 puts the derivative on the measurement
+    using option_kind = kind::SetpointWeights; ///< Design option kind
+    T                        b{T{1}};          ///< Proportional term's weight on r; 1 (default) acts on r − y, and 0 is an I-P
+    damp::type_identity_t<T> c{T{1}};          ///< Derivative term's weight on r; 1 (default) acts on r − y, and 0 puts the derivative on the measurement alone
 };
 
 namespace detail {
@@ -654,29 +669,29 @@ template<PlantModel P, typename Design>
 /**
  * @brief Tunes a PID by SIMC or AMIGO on a first-order-plus-dead-time model, deployed at Ts.
  *
- * A PID law from what you know of the plant, or from gains you already have, deployed at Ts. The
- * model is a first-order-plus-dead-time fit (FOPDT), a relay test's ultimate point (Ultimate), or
- * a continuous StateSpace or TransferFunction, and the rule after it turns the model into gains.
- * In place of the model and the rule, Parallel{.Kp, .Ki, .Kd} or Standard{.Kp, .Ti, .Td} gives
- * the gains. The options set what the rule does not: the limits, the derivative's filter, the
- * setpoint weights and the anti-windup. The scalar is the model's, or the gains', and Ts converts
- * to it. The design deploys as `Law<kRes, T>`, or as a PIDController built from the result.
+ * Designs a PID controller from what you know of the plant, or from gains you already have, deployed
+ * at `Ts`. The model is a first-order-plus-dead-time fit (`FOPDT`), a relay test's ultimate point
+ * (`Ultimate`), or a `StateSpace` or `TransferFunction`. The rule after it turns the model into
+ * gains. In place of the model and the rule, `Parallel{.Kp, .Ki, .Kd}` or `Standard{.Kp, .Ti, .Td}`
+ * gives the gains. The options set what the rule does not: the limits, the derivative filter, the
+ * setpoint weights, and the anti-windup. The scalar type is the model's or the gains', and `Ts`
+ * converts to it. Deploy as `Law<kRes, T>` or construct a `PIDController` from the result.
  *
  * @par Rules
- * - `SIMC`, on an FOPDT.
- * - `AMIGO`, on an FOPDT, or on an Ultimate with .K.
- * - `LoopShape`, on a StateSpace or a TransferFunction, the closed loop certified on the plant, or
- *   on an Ultimate, the relay autotuner's phase-margin design at the ultimate point.
- * - `PolePlacement`, on a first- or second-order StateSpace or TransferFunction: a PI on the
- *   first, a PD or PID with its filter on the second.
- * - `Poles`, on a first-order StateSpace or TransferFunction, exact at Ts: two place a PI, three a
- *   PID.
+ * - `SIMC`: on an `FOPDT`.
+ * - `AMIGO`: on an `FOPDT`, or on an `Ultimate` with `.K`.
+ * - `LoopShape`: on a `StateSpace` or `TransferFunction`, with the closed loop certified on the
+ *   plant. On an `Ultimate` it is the relay autotuner's phase-margin design at the ultimate point.
+ * - `PolePlacement`: on a first- or second-order continuous `StateSpace` or `TransferFunction`. It
+ *   gives a PI on a first-order plant, and a PD or PID with its filter on a second-order one.
+ * - `Poles`: on a first-order `StateSpace` or `TransferFunction`, exact at `Ts`. Two poles place a
+ *   PI, three a PID.
  *
- * A rule that cannot use the model, an option twice or of another design, and a rule among the
+ * A rule that cannot use the model, an option given twice or of another design, and a rule among the
  * options do not compile.
  *
- * This form tunes an FOPDT, K·e^{−Ls}/(τs + 1), the model a step test fits: SIMC from the
- * closed-loop time constant @f$\tau_c@f$, or AMIGO, a PI.
+ * This overload tunes an `FOPDT`, @f$K e^{-L s} / (\tau s + 1)@f$, the model a step test fits. The
+ * rule is `SIMC`, from the closed-loop time constant @f$\tau_c@f$, or `AMIGO`, which gives a PI.
  *
  * @code
  * constexpr double kTs = 0.5;
@@ -686,40 +701,43 @@ template<PlantModel P, typename Design>
  * static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
  * @endcode
  *
- * @param model The plant K·e^{−Ls}/(τs + 1).
- * @param Ts The law's sample period [s], finite and positive.
- * @param rule The rule: SIMC or AMIGO.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
+ * @param model First-order-plus-dead-time plant K·exp(−Ls)/(τs + 1).
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param rule Tuning rule, SIMC or AMIGO.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Options
- * - `ActuatorLimits`: the command step returns is clamped into them, and the integral holds against
- *   that clamp.
- * - `ActuatorRateLimits`: the integral holds against the clamp.
- * - `DerivativeFilter`: the law's filter with SIMC and with gains given (Parallel, Standard).
- *   LoopShape fits the law with it, so the delivered loop meets the crossover and the phase
- *   margin. AMIGO (a PI), PolePlacement (which places its own) and Poles (exact for an unfiltered
+ * - `ActuatorLimits`: clamps the command `step()` returns, and the integral holds against that clamp.
+ * - `ActuatorRateLimits`: limits the command's rate, and the integral holds against that clamp too.
+ * - `DerivativeFilter`: the law's filter with `SIMC`, `Parallel`, and `Standard`. `LoopShape` fits the
+ *   law with the filter in it, so the delivered loop meets the crossover and the phase margin. `AMIGO`
+ *   (a PI), `PolePlacement` (which places its own filter pole), and `Poles` (exact for an unfiltered
  *   derivative) refuse it at compile time.
- * - `SetpointWeights`: both weights replace the rule's, so PolePlacement's c = 0 becomes this c.
- *   On a plant, LoopShape raises the crossover so that the reference response keeps the 1-DOF
- *   design's bandwidth; at an Ultimate the weights do not move it.
- * - `AntiWindup`: the memory is the integral term I. Its tracking time is the law's
- *   PIDGains::tracking_time, which set_gains retunes, and its .limits clamp I
- *   (PIDLimits::integral).
+ * - `SetpointWeights`: both weights replace the rule's, so `PolePlacement`'s `c = 0` becomes the `c`
+ *   you give, or 1 if you leave it out. On a plant, `LoopShape` raises the crossover so that the
+ *   reference response keeps the bandwidth of the 1-DOF design. On an `Ultimate` the weights do not
+ *   move the crossover.
+ * - `AntiWindup`: acts on the integral term I. Its tracking time is `PIDGains::tracking_time`, which
+ *   `set_gains()` retunes, and its `.limits` clamp I (`PIDLimits::integral`).
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: an FOPDT with K = 0, L < 0 (L ≤ 0 for AMIGO) or τ ≤ 0, or a rule's number
- *   outside its domain. Also an option's number outside its domain (a T_f or a tracking time below
- *   0 or not finite, a setpoint weight that is not finite, a limit that is not a box), a gain that
- *   is not finite, or one whose per-tick coefficient (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: an `FOPDT` with `K = 0`, `L < 0` (`L ≤ 0` for `AMIGO`) or `tau ≤ 0`, or a
+ *   rule's number outside its domain. Also an option's number outside its domain: a `Tf` or a
+ *   tracking time that is negative or not finite, a setpoint weight that is not finite, or a limit
+ *   that is not a box. Also a gain that is not finite, or one whose per-tick coefficient (`Ki * Ts`,
+ *   `Kd / (Ts + Tf)`, `1 / T_t`) overflows.
  *
  * @par Algorithm
- * SIMC sets Kp = τ/(K(τc + L)) and Tᵢ = min(τ, 4(τc + L)). τc = L is the rule's own choice,
- * tight control with good robustness, and a larger τc is slower and more robust. The derivative
- * of its PD or PID, K_d = Kp·L/2, is a dead-time heuristic, not SIMC's. AMIGO is the PI Åström
- * and Hägglund fitted to designs that maximize the integral gain under a robustness constraint,
- * M_s ≈ 1.4.
+ * SIMC sets
+ * @f[
+ *   K_p = \frac{\tau}{K(\tau_c + L)},\qquad T_i = \min\big(\tau,\, 4(\tau_c + L)\big) .
+ * @f]
+ * @f$\tau_c = L@f$ is the rule's own choice, tight control with good robustness. A larger
+ * @f$\tau_c@f$ is slower and more robust. The derivative of its PD or PID, @f$K_d = K_p L / 2@f$, is a
+ * dead-time heuristic and not part of SIMC. AMIGO is the PI that Åström and Hägglund fitted to designs
+ * which maximize the integral gain under a robustness constraint, @f$M_s \approx 1.4@f$.
  *
  * @see "Simple analytic rules for model reduction and PID controller tuning" (Skogestad, 2003),
  *      J. Process Control 13(4)
@@ -733,13 +751,13 @@ template<typename T, typename Rule, typename... Opts>
 }
 
 /**
- * @brief Tunes a PID from a relay test's ultimate point, by LoopShape's phase-margin design or
- *        AMIGO, deployed at Ts.
+ * @brief Tunes a PID from a relay test's ultimate point by LoopShape or AMIGO, deployed at Ts.
  *
- * LoopShape moves the measured point @f$P(j\omega_u) = -1/K_u@f$ onto the unit circle at
- * −180° + PM, the crossover at the ultimate frequency (.wc stays 0), with a PD or a PID. The loop is not certified:
- * one point is all of the plant the design has. AMIGO recovers the FOPDT with that point and the
- * static gain `.K` (> 0) and applies its PI.
+ * `LoopShape` moves the measured point @f$P(j\omega_u) = -1/K_u@f$ onto the unit circle at
+ * @f$-180^\circ + \text{PM}@f$ with a PD or a PID. The crossover is the ultimate frequency, so `.wc`
+ * stays 0. The loop is not certified, because one point is all of the plant the design has. `AMIGO`
+ * recovers the FOPDT with that ultimate point and the static gain `.K` (> 0), then applies its PI
+ * rule.
  *
  * @code
  * constexpr double kTs = 0.02;
@@ -747,25 +765,28 @@ template<typename T, typename Rule, typename... Opts>
  * const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0});
  * @endcode
  *
- * @param model The relay test's ultimate point K_u and T_u, and the static gain .K for AMIGO.
- * @param Ts The law's sample period [s], finite and positive.
- * @param rule The rule: LoopShape or AMIGO.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
+ * @param model Relay test's ultimate point K_u and T_u, and the static gain .K for AMIGO.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param rule Tuning rule, LoopShape or AMIGO.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
- * - `invalid_parameter`: an Ultimate whose K_u or T_u is not finite and positive, a LoopShape .wc
- *   other than 0 on it, or AMIGO on one without K or with K·K_u ≤ 1.
- * - `not_placeable`: a PI under LoopShape at an Ultimate, which cannot add the lead the point
+ * - `invalid_parameter`: an `Ultimate` whose `Ku` or `Tu` is not finite and positive, a nonzero
+ *   `LoopShape` `.wc` on it, or `AMIGO` on one without `K` or with `K * Ku ≤ 1`.
+ * - `not_placeable`: a PI under `LoopShape` at an `Ultimate`, as it cannot add the phase lead the point
  *   needs.
- * - `not_stabilizable`: a P under LoopShape at an Ultimate, K_u itself: the loop on the stability
- *   boundary.
+ * - `not_stabilizable`: a P under `LoopShape` at an `Ultimate`. It is K_u itself, which puts the loop
+ *   on the stability boundary.
  *
  * @par Algorithm
- * At the ultimate point LoopShape is the phase-margin design of Åström and Hägglund's relay
- * autotuner. The plant is taken as direct-acting, as a relay measures |P|. AMIGO first recovers
- * the FOPDT with the same static gain and ultimate point: with ωu = 2π/T_u,
- * τ = √((K·K_u)² − 1)/ωu and L = (π − arctan(ωu·τ))/ωu.
+ * At the ultimate point, `LoopShape` is the phase-margin design of Åström and Hägglund's relay
+ * autotuner. It takes the plant as direct-acting, because a relay test measures only the size of the
+ * plant's response. `AMIGO` first recovers the FOPDT with the same static gain and ultimate point:
+ * @f[
+ *   \omega_u = \frac{2\pi}{T_u},\qquad \tau = \frac{\sqrt{(K K_u)^2 - 1}}{\omega_u},\qquad
+ *   L = \frac{\pi - \arctan(\omega_u \tau)}{\omega_u} .
+ * @f]
  *
  * @see "Automatic tuning of simple regulators with specifications on phase and amplitude margins"
  *      (Åström & Hägglund, 1984), Automatica 20(5)
@@ -776,54 +797,67 @@ template<typename T, typename Rule, typename... Opts>
 }
 
 /**
- * @brief Tunes a PID by LoopShape, PolePlacement or Poles on a continuous state-space plant,
- *        deployed at Ts.
+ * @brief Tunes a PID by LoopShape, PolePlacement, or Poles on a continuous state-space plant, deployed at Ts.
  *
- * LoopShape fits the plant's frequency response and certifies the closed loop. PolePlacement and
- * Poles take a plant of the order they place, with no finite zero and D = 0; a plant of another
- * order does not compile. The noise channels (G, H) do not enter.
+ * `LoopShape` fits the plant's frequency response and certifies the closed loop. `PolePlacement` and
+ * `Poles` take a plant of the order they place, with no finite zero and `D = 0`. For these two, a
+ * plant of another order does not compile. The plant's noise channels (`G`, `H`) are not read.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kLoop = design::pid(plant, kTs, design::LoopShape{.wc = 200.0});                 // certified closed loop
- * constexpr auto kPair = design::pid(plant, kTs, design::PolePlacement{.omega = 200.0});          // one or two states
- * constexpr auto kZ = design::pid(plant, kTs, design::Poles{-200.0, -200.0});                     // one state, exact at Ts
+ * constexpr auto kLoop = design::pid(plant, kTs, design::LoopShape{.wc = 200.0});        // certified closed loop
+ * constexpr auto kPair = design::pid(plant, kTs, design::PolePlacement{.omega = 200.0}); // 1st- or 2nd-order plant
+ * constexpr auto kZ = design::pid(plant, kTs, design::Poles{-200.0, -200.0});            // 1st-order plant, exact at Ts
  * @endcode
  *
- * @param plant The continuous plant, one input and one output: a StateSpace or a linearization. A PID holds no operating point: its integral finds the point's input.
- * @param Ts The law's sample period [s], finite and positive.
- * @param rule The rule: LoopShape, PolePlacement or Poles.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
+ * @param plant Continuous plant with one input and one output: a StateSpace or a linearization. A PID holds no operating point, as its integral finds the point's input.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param rule Tuning rule, LoopShape, PolePlacement, or Poles.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
- * - `invalid_sample_time`: a discrete plant.
- * - `not_at_rest`: a linearization at a point its model does not rest at.
- * - `output_offset`: a linearization about no point whose output at the origin is not 0.
- * - `invalid_parameter`: under PolePlacement or Poles, a plant with a finite zero, with D ≠ 0 or
- *   with no path from u to y. Also a rule's number outside its domain, such as a LoopShape ωc ≤ 0
- *   or phase margin outside (0°, 180°), a PolePlacement ω or ζ ≤ 0, or a Poles pole with
- *   Re(s) ≥ 0 or a complex one without its conjugate.
- * - `singular`: under LoopShape, the plant's response at ωc is missing or 0; under Poles, the
- *   sampled plant's gain is 0.
- * - `not_placeable`: LoopShape cannot realize the crossover with gains of one sign, or
- *   PolePlacement needs Kp ≤ 0, K_d < 0 or T_f ≤ 0 (the plant is already faster or more damped
- *   than the poles asked for).
- * - `not_stabilizable`: the loop LoopShape fits is not stable on the modes the plant's output shows,
- *   or a mode it does not show grows. One that only integrates, such as the angle behind a speed
- *   reading, is not refused: the law does not move it.
+ * - `invalid_sample_time`: the plant is discrete.
+ * - `not_at_rest`: a linearization at a point where its model is not at rest.
+ * - `output_offset`: a linearization about no operating point whose output at the origin is not 0.
+ * - `invalid_parameter`: under `PolePlacement` or `Poles`, a plant with a finite zero, with `D` not 0,
+ *   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `wc ≤ 0` or a
+ *   phase margin outside (0°, 180°), a `PolePlacement` `omega ≤ 0` or `zeta ≤ 0`, or a `Poles` pole
+ *   with Re(s) ≥ 0 or a complex one without its conjugate.
+ * - `singular`: under `LoopShape`, the plant's response at `wc` does not exist or is 0. Under `Poles`,
+ *   the sampled plant's gain is 0.
+ * - `not_placeable`: `LoopShape` cannot reach the crossover with gains of one sign, or `PolePlacement`
+ *   needs `Kp ≤ 0`, `Kd < 0` or `Tf ≤ 0` (the plant is already faster or more damped than the poles
+ *   you ask for).
+ * - `not_stabilizable`: the loop `LoopShape` fits is not stable on the modes the plant's output shows,
+ *   or a mode the output does not show grows. A hidden mode that only integrates is not refused, such
+ *   as the angle behind a speed reading, because the law does not move it.
  *
  * @par Algorithm
- * LoopShape chooses C(jωc) so that |C·P| = 1 and arg(C·P) = −180° + PM, with the derivative's
- * filter inside the fit; a PID has Tᵢ = 4T_d. With setpoint weights other than 1 it raises the
- * crossover so that the reference response keeps the −3 dB bandwidth of the 1-DOF design. The
- * gains share one sign, the plant's low-frequency gain's tried first, and every pole of the closed
- * loop 1 + C·P that the output shows is certified in the open left half plane (Routh–Hurwitz). PolePlacement matches the
- * closed loop to the pair s² + 2ζω s + ω²: a PI on a first-order plant, and on a second-order plant
- * a PD or PID with its derivative filter's pole at −10ω and the integrator's at −ωᵢ. Keep ω about
- * a tenth of the sample rate or below for the continuous placement to hold at Ts. Poles maps the
- * s-plane poles to z = e^{s·Ts} and matches them against the runtime's own sampled law, its
- * backward-Euler integral and backward-difference derivative, so the placement is exact at Ts.
+ * `LoopShape` chooses the law's response at the crossover, with the derivative filter inside the fit:
+ * @f[
+ *   |C P|(j\omega_c) = 1,\qquad \arg (C P)(j\omega_c) = -180^\circ + \text{PM} .
+ * @f]
+ * A PID has @f$T_i = 4 T_d@f$. With setpoint weights other than 1, it raises the crossover so that the
+ * reference response keeps the −3 dB bandwidth of the 1-DOF design. The gains share one sign, and the
+ * sign of the plant's low-frequency gain is tried first. Every pole of the closed loop
+ * @f$1 + C P@f$ that the output shows is certified to be in the open left half plane (Routh–Hurwitz).
+ *
+ * `PolePlacement` matches the closed loop to the pair
+ * @f[
+ *   s^2 + 2\zeta\omega s + \omega^2 .
+ * @f]
+ * On a first-order plant that is a PI. On a second-order plant it is a PD or a PID, with the
+ * derivative filter's pole at @f$-10\omega@f$ and the integrator's at @f$-\omega_i@f$. Keep
+ * @f$\omega@f$ at about a tenth of the sample rate or below, so that the continuous placement holds at
+ * `Ts`.
+ *
+ * `Poles` maps the s-plane poles to the z-plane,
+ * @f[
+ *   z = e^{s T_s},
+ * @f]
+ * and matches them against the runtime's own sampled law, its backward-Euler integral and
+ * backward-difference derivative, so the placement is exact at `Ts`.
  *
  * @note Compare with MATLAB®'s pidtune(sys, type, wc) for LoopShape (matlab::pidtune).
  * @see "Automatic tuning of simple regulators with specifications on phase and amplitude margins"
@@ -837,38 +871,42 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
 }
 
 /**
- * @brief Tunes a PID by LoopShape or Poles on a discrete plant, deployed at the plant's period.
+ * @brief Tunes a PID by LoopShape or Poles on a discrete plant, deployed at the plant's sample period.
  *
- * The plant of an outer loop is one: the closed inner loop of design::close_loop, at the outer loop's
- * period. The design is on the runtime's own sampled law, its backward-Euler integral and
- * backward-difference derivative, so LoopShape's crossover and phase margin are the sampled loop's,
- * its delay of the hold included, and the closed loop is certified at that period. Poles are s-plane
- * poles, as with Ts, placed on a plant of one state. SIMC, AMIGO and PolePlacement take a continuous
- * model and do not compile here.
+ * The plant of an outer loop is one: the closed inner loop that `design::close_loop` gives, at the
+ * outer loop's period. The design is on the runtime's own sampled law, its backward-Euler integral and
+ * backward-difference derivative. So `LoopShape`'s crossover and phase margin are the sampled loop's,
+ * the delay of the hold included, and the closed loop is certified at that period. `Poles` still takes
+ * s-plane poles, as with `Ts`, and places them on a plant of one state. `SIMC`, `AMIGO`, and
+ * `PolePlacement` take a continuous model and do not compile here.
  *
  * @code
  * constexpr auto kInner = design::close_loop(motor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
- * @param plant The discrete plant, one input and one output: a StateSpace with its Ts, or a ClosedLoopModel.
- * @param rule The rule: LoopShape or Poles.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref PIDResult with the gains, the limits the law starts with and the plant's Ts.
+ * @param plant Discrete plant with one input and one output: a StateSpace with its Ts, or a ClosedLoopModel.
+ * @param rule Tuning rule, LoopShape or Poles.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PIDResult) holding the gains, initial limits, and the plant's sample period Ts.
  *
  * @par Errors
- * - `invalid_sample_time`: a continuous plant, which takes a Ts.
+ * - `invalid_sample_time`: the plant is continuous, and needs the overload that takes `Ts`.
  * - `bad_weights`: an entry of the plant is not finite.
- * - `invalid_parameter`: a LoopShape ωc above 0.99 of the Nyquist frequency π/Ts.
- * - `not_stabilizable`: the loop LoopShape fits is not stable on the modes the plant's output shows,
- *   or a mode it does not show grows. One that only integrates is not refused, such as a motor's
- *   angle behind a closed current loop whose outer law reads the speed.
+ * - `invalid_parameter`: a `LoopShape` `wc` above 0.99 of the Nyquist frequency π/Ts.
+ * - `not_stabilizable`: the loop `LoopShape` fits is not stable on the modes the plant's output shows,
+ *   or a mode the output does not show grows. A hidden mode that only integrates is not refused, such
+ *   as a motor's angle behind a closed current loop whose outer law reads the speed.
  *
  * @par Algorithm
- * LoopShape's fit with the law at z = e^{jωTs}: the integral is Ts/(1 − z⁻¹) and the derivative
- * (1 − z⁻¹)/(Ts + T_f(1 − z⁻¹)), and a PID keeps Tᵢ = 4T_d. Every eigenvalue of the closed loop
- * that the output shows is checked to be inside the unit circle. A reading is taken before the tick's command, so a
- * feedthrough D acts on the command before it.
+ * `LoopShape`'s fit is the same, with the law and the plant on the unit circle,
+ * @f[
+ *   z = e^{j\omega T_s} .
+ * @f]
+ * There the integral is @f$T_s / (1 - z^{-1})@f$ and the derivative
+ * @f$(1 - z^{-1}) / (T_s + T_f(1 - z^{-1}))@f$, and a PID keeps @f$T_i = 4 T_d@f$. Every eigenvalue of
+ * the closed loop that the output shows is checked to be inside the unit circle. A reading is taken
+ * before the tick's command, so a feedthrough `D` acts on the command of the tick before.
  */
 template<PlantModel P, typename Rule, typename... Opts>
     requires(!damp::is_arithmetic_v<Rule>)
@@ -883,14 +921,13 @@ template<PlantModel P, typename Rule, typename... Opts>
 }
 
 /**
- * @brief Tunes a PID by LoopShape, PolePlacement or Poles on a continuous transfer function,
- *        deployed at Ts.
+ * @brief Tunes a PID by LoopShape, PolePlacement, or Poles on a continuous transfer function, deployed at Ts.
  *
- * As the state-space form: LoopShape on any proper transfer function with a pole (its
- * controllable realization), PolePlacement on `{.num = {b₀}, .den = {a₁, a₀}}` or
- * `{.num = {b₀}, .den = {a₂, a₁, a₀}}`, Poles on the first. A transfer function has no sample time:
- * it is read as continuous. It is refused as the state-space form is, and also for a leading
- * denominator coefficient of 0.
+ * This is the continuous state-space overload for a transfer function. `LoopShape` takes any proper
+ * transfer function with a pole, through its controllable realization. `PolePlacement` takes
+ * `{.num = {b₀}, .den = {a₁, a₀}}` or `{.num = {b₀}, .den = {a₂, a₁, a₀}}`, and `Poles` the first of
+ * these. A `TransferFunction` has no sample time, so it is read as continuous. It is refused as the
+ * state-space overload is, and also where the leading denominator coefficient is 0.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -898,11 +935,11 @@ template<PlantModel P, typename Rule, typename... Opts>
  *                                       design::PolePlacement{.omega = 8.0, .omega_i = 1.0});
  * @endcode
  *
- * @param tf The continuous plant num(s)/den(s).
- * @param Ts The law's sample period [s], finite and positive.
- * @param rule The rule: LoopShape, PolePlacement or Poles.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
+ * @param tf Continuous plant transfer function num(s)/den(s).
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param rule Tuning rule, LoopShape, PolePlacement, or Poles.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
  * - `invalid_parameter`: a transfer function whose leading denominator coefficient is 0.
@@ -913,12 +950,11 @@ template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
 }
 
 /**
- * @brief Builds a PID from gains you already have, in the parallel form Kp + Kᵢ/s + K_d s, deployed
- *        at Ts.
+ * @brief Builds a PID from gains you already have, in parallel form Kp + Kᵢ/s + K_d·s, deployed at Ts.
  *
- * The gains are the law's as given, and the options add the derivative's filter, the setpoint
- * weights, the anti-windup and the limits. It is refused, as every form is, for a gain that is not
- * finite or whose per-tick coefficient overflows at Ts.
+ * The law's gains are the ones you give. The options add the derivative filter, the setpoint weights,
+ * the anti-windup, and the limits. As on every overload, a gain that is not finite, or one whose
+ * per-tick coefficient overflows at `Ts`, is refused with `DesignStatus::invalid_parameter`.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -927,10 +963,10 @@ template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
  * static constinit Law<kSpeed, float> speed;
  * @endcode
  *
- * @param gains The gains Kp, Kᵢ and K_d.
- * @param Ts The law's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
+ * @param gains Gains Kp, Kᵢ, and K_d.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @note Compare with MATLAB®'s c2d(pid(Kp, Ki, Kd, Tf), Ts) (matlab::pid, matlab::c2d).
  */
@@ -945,23 +981,23 @@ template<typename T, typename... Opts>
 }
 
 /**
- * @brief Builds a PID from gains you already have, in the standard (ISA) form Kp(1 + 1/(Tᵢ s) + T_d
- *        s), deployed at Ts.
+ * @brief Builds a PID from gains you already have, in standard (ISA) form Kp(1 + 1/(Tᵢ·s) + T_d·s), deployed at Ts.
  *
- * Kᵢ = Kp/Tᵢ (none at Tᵢ = 0) and K_d = Kp·T_d, then as the parallel form.
+ * The parallel gains are @f$K_i = K_p / T_i@f$ (0 when @f$T_i = 0@f$) and @f$K_d = K_p T_d@f$. The rest
+ * is as on the `Parallel` overload.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kSpeed = design::pid(design::Standard{.Kp = 4.0, .Ti = 0.5, .Td = 0.0025}, kTs);
  * @endcode
  *
- * @param gains The gains Kp, Tᵢ and T_d.
- * @param Ts The law's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
+ * @param gains Gain Kp, integral time Tᵢ, and derivative time T_d.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
- * - `invalid_parameter`: Tᵢ or T_d below 0, or a number that is not finite.
+ * - `invalid_parameter`: `Ti` or `Td` is negative, or a number is not finite.
  *
  * @note Compare with MATLAB®'s c2d(pidstd(Kp, Ti, Td), Ts) (matlab::pidstd, matlab::c2d).
  */

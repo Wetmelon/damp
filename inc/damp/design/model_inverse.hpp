@@ -138,11 +138,11 @@ struct [[nodiscard]] StateFeedforwardResult {
     static constexpr auto kAbout = OP;                              ///< The point parameter itself
     using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, 0, T>, detail::OffSlot::inverse_offset>;
 
-    Matrix<NU, NX, T>           B_pinv{};                            ///< B⁺ = (BᵀB)⁻¹Bᵀ, NU × NX: the input u* per unit step of the state reference from one sample to the next
-    Matrix<NU, NX, T>           drift{};                             ///< B⁺(A − I), NU × NX: the input u* per unit state reference, which the model's own motion (A − I)·x* takes away
-    bool                        success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
-    DesignStatus                status{DesignStatus::not_converged}; ///< ok, or why the feedforward is refused
-    [[no_unique_address]] Point operating_point{};                   ///< The operating point on the feedforward's model (OP): x_op, each delay state at u_op, and u_op (no y: it reads none), so x* and u* are absolute
+    Matrix<NU, NX, T>           B_pinv{};                            ///< B⁺ = (BᵀB)⁻¹Bᵀ (NU × NX): feedforward input per unit step of the state reference, from one sample to the next
+    Matrix<NU, NX, T>           drift{};                             ///< B⁺(A − I) (NU × NX): the input per unit state reference that the model's own motion (A − I)·x* supplies, subtracted from B⁺(x*_{k+1} − x*_k)
+    bool                        success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus                status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    [[no_unique_address]] Point operating_point{};                   ///< The operating point on the feedforward's model, present only about a point (OP): x_op, each delay state at u_op, and u_op (no y: it reads none), so x* and u* are absolute
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -266,55 +266,57 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
 } // namespace detail
 
 /**
- * @brief Designs the plant-inversion feedforward of a discrete model, the input that moves x⁺ = A·x
- *        + B·u along a state reference.
+ * @brief Designs plant-inversion feedforward for a discrete model, computing the input that drives
+ *        x⁺ = A·x + B·u along a state trajectory.
  *
- * The feedforward of a model's inverse for a state reference: the input that moves the discrete
- * model x⁺ = A·x + B·u from the reference now to the reference one sample ahead, the
- * least-squares solution @f$ u^\star_k @f$ of @f$ B u = x^\star_{k+1} - A x^\star_k @f$. It runs
- * as StateFeedforward, `StateFeedforward ff{res}` or `Law<kRes, T>`: two matrix–vector products a
- * tick, and no state.
+ * Computes the feedforward input for a state reference by inverting the model. From the reference
+ * now and one sample ahead, the input is the least-squares solution @f$ u^\star_k @f$ of
+ * @f$ B u = x^\star_{k+1} - A x^\star_k @f$. Deploy it as a `StateFeedforward`
+ * (`StateFeedforward ff{res}` or `Law<kRes, T>`), which runs two matrix–vector products per tick
+ * and holds no state.
  *
- * This form takes a discrete model. When @f$ x^\star_{k+1} - A x^\star_k @f$ lies in the range of
- * B (a reference the model can follow) the input is exact; otherwise it is the input whose step
- * comes nearest in the 2-norm of the state, in the model's units. More inputs than the model's
- * states do not compile: no such B has full column rank. A delay is sampled with the plant,
- * state_feedforward(plant, Ts, InputDelay<N>{θ}), and does not compile on this form.
+ * This overload takes a discrete model. When @f$ x^\star_{k+1} - A x^\star_k @f$ lies in the
+ * column space of `B` (a reference the model can follow), the input is exact. Otherwise it is the
+ * input whose step comes nearest in the 2-norm of the state, in the model's units. A model with
+ * more inputs than states does not compile, because its `B` cannot have full column rank.
  *
- * The plant is a StateSpace or a linearization, which carries its operating point. About a point
- * the maps are the deviation model's, and x* and u* are absolute: the runtime takes the result's
- * point off x* and adds u_op to the input, so a reference held at x_op takes u_op. A
- * linearization that failed is refused with its own status, and one whose point is not at rest
- * with `not_at_rest`.
+ * The plant is a `StateSpace` or a linearization, which carries its operating point. About a point,
+ * the maps are the deviation model's while `x*` and `u*` are absolute: the runtime subtracts `x_op`
+ * from `x*` and adds `u_op` to the input, so a reference held at `x_op` returns `u_op`. A failed
+ * linearization is refused with its own status, and one whose point is not at rest with
+ * `not_at_rest`.
  *
- * @param sys The discrete model, a StateSpace or a linearization that carries its operating point.
- * @param opts An OperatingPoint, or none.
- * @return The feedforward's maps, a @ref StateFeedforwardResult; deploy it with `StateFeedforward ff{res}`.
+ * @param sys Discrete model (`StateSpace` or a linearization carrying its operating point).
+ * @param opts Trailing options, in any order, at most one of each kind (`OperatingPoint`).
+ * @return A @ref StateFeedforwardResult containing the feedforward maps; deploy with `StateFeedforward ff{res}` or `Law<kRes, T>`.
  *
  * @par Options
- * - `OperatingPoint`: its y is not read. x* and u* are then absolute
- *   (StateFeedforwardResult::operating_point).
+ * - `OperatingPoint`: its `y` is not read. `x*` and `u*` are then absolute
+ *   (`StateFeedforwardResult::operating_point`).
  *
  * @par Errors
- * - `invalid_sample_time`: a continuous model (Ts = 0).
- * - `bad_weights`: an entry of the model that is not finite.
- * - `singular`: B does not have full column rank, or is too close to losing it (two inputs that act
- *   alike): its condition number, columns scaled to unit length, is above 1/√ε, 2900 in float and
- *   6.7·10⁷ in double. Past that, half the digits of u* are rounding.
- * - `invalid_parameter`: an operating point with an entry that is not finite.
- * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
- *   (LinearizationResult::drift): the feedforward would hold u_op at x_op, where the model moves.
- * - `output_offset`: a linearization without an OperatingPoint whose output at the origin,
- *   h(0, 0), is not 0: the law, about no point, would take it for a deviation.
+ * - `invalid_sample_time`: the model is continuous (`Ts == 0`).
+ * - `bad_weights`: an entry of the model is not finite.
+ * - `singular`: `B` does not have full column rank, or is too close to losing it (two inputs that
+ *   act alike). The limit on its condition number, with columns scaled to unit length, is `1/√ε`:
+ *   2900 in `float` and `6.7·10⁷` in `double`. Past it, more than half the digits of `u*` are
+ *   rounding error.
+ * - `invalid_parameter`: an entry of the operating point is not finite.
+ * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
+ *   (`LinearizationResult::drift`). The feedforward would hold `u_op` at `x_op`, where the model
+ *   moves.
+ * - `output_offset`: the plant is a linearization without an `OperatingPoint` whose output at the
+ *   origin, `h(0, 0)`, is not 0. A law about no point would take that offset for a deviation.
  *
  * @par Algorithm
- * B⁺ comes from the Householder QR of B, B = QR, as R⁻¹Qᵀ by back substitution: no normal
- * equations and no inverse. Rank and condition are read from B's singular values (mat::rank), which
- * do not depend on the order of the inputs.
+ * Computes `B⁺` from the Householder QR of `B` (`B = Q R`) as `R⁻¹ Qᵀ` by back substitution, with
+ * no normal equations and no matrix inverse. Rank and condition are read from the singular values
+ * of `B` with its columns scaled to unit length (`mat::rank`), which do not depend on the order of
+ * the inputs.
  *
- * The diagonal of an unpivoted QR does depend on it. For B = [b₀, b₀ + 10⁻⁴·b₂, b₂], with
- * σ₃/σ₁ = 10⁻¹⁷, every |R(j, j)| clears its column's floor and B⁺ has entries of 2·10¹⁶, while
- * ordered as [b₀, b₂, b₀ + 10⁻⁴·b₂], the same columns lose the last one.
+ * The diagonal of an unpivoted QR does depend on it. For `B = [b₀, b₀ + 10⁻⁴·b₂, b₂]` with
+ * `σ₃/σ₁ = 10⁻¹⁷`, every `|R(j, j)|` clears its threshold and `B⁺` has entries of `2·10¹⁶`. With
+ * the same columns ordered as `[b₀, b₂, b₀ + 10⁻⁴·b₂]`, the last one shows the rank loss.
  *
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §5.3 (the full-rank least-squares problem)
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): feedforward from the inverse of the process model
@@ -325,26 +327,28 @@ template<PlantModel P, typename... Opts>
 }
 
 /**
- * @brief Designs the plant-inversion feedforward of a continuous plant sampled at Ts (ZOH), as
- *        state_feedforward(sys) does on discretize(plant, Ts).
+ * @brief Designs plant-inversion feedforward for a continuous plant discretized by ZOH at Ts
+ *        (matching state_feedforward on discretize(plant, Ts)).
  *
- * The feedforward of state_feedforward(sys) on the plant sampled at Ts, with an InputDelay on this
- * form only. It is refused as state_feedforward(sys) is, and as below.
+ * Discretizes the continuous plant with ZOH at `Ts`, then designs as `state_feedforward(sys)` does.
+ * It returns the errors of that overload and the ones below.
  *
- * @param plant The continuous model, a StateSpace or a linearization that carries its operating point.
- * @param Ts The law's sample period, finite and positive [s].
- * @param opts The options, in any order: an OperatingPoint and an InputDelay<N>{θ}, or none.
- * @return The feedforward's maps on the sampled model, a @ref StateFeedforwardResult, its NX the plant's plus N·NU delay states.
+ * @param plant Continuous model (`StateSpace` or a linearization carrying its operating point).
+ * @param Ts Sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind (`OperatingPoint`, `InputDelay`).
+ * @return A @ref StateFeedforwardResult for the sampled model (state dimension NX + N·NU with InputDelay).
  *
  * @par Options
- * - `InputDelay`: the model's state is [x; v(k−1); …; v(k−N)], the plant's then the inputs already
- *   sent, so the reference x* carries the inputs on their way and the input is the one that moves that
- *   whole state along it. B of that model has full column rank whatever the plant's, as each input
- *   loads its own delay state. About an operating point each delay state's x* is at u_op there.
+ * - `InputDelay`: the model's state becomes `[x; v(k−1); …; v(k−N)]`, the plant's state and then
+ *   the inputs already sent. The reference `x*` therefore includes the inputs still on their way,
+ *   and the feedforward moves that whole state along it. The `B` of this model has full column rank
+ *   whatever the plant's `B` is, because each input loads its own delay state. About an operating
+ *   point, the reference for each delay state at rest is `u_op`.
  *
  * @par Errors
- * - `invalid_sample_time`: a discrete plant, or a Ts that is not finite and positive.
- * - `invalid_parameter`: an InputDelay outside 0 ≤ θ ≤ N·Ts.
+ * - `invalid_sample_time`: the plant is already discrete, or `Ts` is not finite and positive.
+ * - `invalid_parameter`: the `InputDelay` is outside `0 ≤ θ ≤ N·Ts`.
+ * - `not_converged`: the sampled model overflows within one period.
  */
 template<PlantModel P, typename... Opts>
 [[nodiscard]] constexpr auto state_feedforward(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Opts&... opts) {
@@ -389,20 +393,20 @@ struct [[nodiscard]] OutputInverseResult {
     using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, NU, T>, detail::OffSlot::inverse_offset>;
     using Tracked = detail::maybe<kPoint, damp::array<size_t, NU>, detail::OffSlot::inverse_tracked>;
 
-    Matrix<NX, NU, T>             x_hold{};                            ///< X_h: the state x* per unit reference now, the steady state that holds the outputs there
-    Matrix<NU, NU, T>             u_hold{};                            ///< U_h: the input u* per unit reference now, the input that holds it
+    Matrix<NX, NU, T>             x_hold{};                            ///< X_h: the steady state x* per unit reference now, which holds the outputs there
+    Matrix<NU, NU, T>             u_hold{};                            ///< U_h: the steady-state input u* per unit reference now, which holds X_h
     Matrix<NX, ND, T>             x_preview{};                         ///< X_p: the state x* per unit preview step
     Matrix<NU, ND, T>             u_preview{};                         ///< U_p: the input u* per unit preview step
-    Matrix<NX, NX, T>             zero_dynamics{};                     ///< S: the stable zero dynamics in the model's coordinates
+    Matrix<NX, NX, T>             zero_dynamics{};                     ///< S: the transition matrix of the stable zero dynamics, in the model's coordinates
     Matrix<NX, ND, T>             zero_preview{};                      ///< S_p: the zero dynamics' input per unit preview step
-    Matrix<NU, NX, T>             u_zero{};                            ///< U_s: the input u* per unit zero-dynamics state (x* takes it as is)
-    damp::array<size_t, NU>       relative_degree{};                   ///< rᵢ: samples from an input to controlled output i
-    size_t                        unstable_zeros{0};                   ///< Zeros outside the unit circle, solved over the preview
-    T                             output_miss{0};                      ///< The most an output of C·x* + D·u* misses a unit step in the reference by, when the step enters at the end of the preview: 0 without unstable zeros, above 1 a miss larger than the step
-    bool                          success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
-    DesignStatus                  status{DesignStatus::not_converged}; ///< ok, or why the inverse is refused
-    [[no_unique_address]] Point   operating_point{};                   ///< The operating point on the inverse's model (OP): x_op, each delay state at u_op, u_op, and y_op on the controlled outputs, so y*, x* and u* are absolute
-    [[no_unique_address]] Tracked tracked_outputs{};                   ///< The controlled outputs among the plant's, in order (OP): where set_operating_point reads y_op in a plant's point
+    Matrix<NU, NX, T>             u_zero{};                            ///< U_s: the input u* per unit zero-dynamics state (x* takes that state as it is)
+    damp::array<size_t, NU>       relative_degree{};                   ///< Relative degree rᵢ: samples from an input to controlled output i
+    size_t                        unstable_zeros{0};                   ///< Number of zeros outside the unit circle, solved over the preview
+    T                             output_miss{0};                      ///< Largest error of an output of C·x* + D·u* when a unit step in the reference enters at the end of the preview: 0 without unstable zeros, above 1 an error larger than the step
+    bool                          success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus                  status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    [[no_unique_address]] Point   operating_point{};                   ///< The operating point on the inverse's model, present only about a point (OP): x_op, each delay state at u_op, u_op, and y_op on the controlled outputs, so y*, x* and u* are absolute
+    [[no_unique_address]] Tracked tracked_outputs{};                   ///< The controlled outputs' indices among the plant's, in order, present only about a point (OP): where set_operating_point reads y_op in a plant's point
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -1041,33 +1045,33 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
 } // namespace detail
 
 /**
- * @brief Designs the stable inverse of a discrete model, the state and input that follow a
- *        reference y* on the controlled outputs over a preview of NP samples.
+ * @brief Designs a stable preview-based inverse of a discrete model, computing the state and input
+ *        trajectory that tracks output reference y* over a preview of NP samples.
  *
- * The stable inverse of a model: from a reference y* on the controlled outputs, given now and over
- * a preview of NP − 1 samples ahead (NP the template argument of design::output_inverse<NP>), the
- * state x* and input u* of the model's trajectory through it, the reference point (x*, u*) that
- * the LQ laws and MPC take. Its zeros inside the unit circle run forward as the runtime's state,
- * and those outside are solved over the preview, so a non-minimum-phase model has an inverse too.
- * It runs as OutputInverse, `OutputInverse inverse{res}` or `Law<kRes, T>`.
+ * Computes a stable model inverse. From a reference `y*` on the controlled outputs, given now and
+ * at `NP − 1` samples ahead (`design::output_inverse<NP>`), it gives the state `x*` and input `u*`
+ * of the model's trajectory through it: the reference point that the LQ laws and MPC take as
+ * `x_ref` and `u_ref`. Zeros inside the unit circle run forward as the runtime's state, and zeros
+ * outside it are solved over the preview, so a non-minimum-phase model has an inverse too. Deploy
+ * it as an `OutputInverse` (`OutputInverse inverse{res}` or `Law<kRes, T>`).
  *
- * This form takes a discrete model. A minimum-phase model needs NP = max rᵢ + 1, rᵢ the relative
- * degree of controlled output i. At rest the inverse is exact for any NP. The runtime works on the
- * preview's steps, each sample ahead less the reference now, so in float it spends its digits on
- * the motion, not on the absolute position.
+ * This overload takes a discrete model. A minimum-phase model needs `NP = max rᵢ + 1`, where `rᵢ`
+ * is the relative degree of controlled output `i`. At rest the inverse is exact for any `NP` the
+ * design accepts. The runtime works on the preview's steps, `y*[k + l] − y*[k]`, so in `float` its
+ * digits go to the motion and not to the absolute position.
  *
- * A model with a zero z outside the unit circle also needs a preview long enough for it.
- * `output_miss` reports the most an output of the trajectory, C·x* + D·u*, misses a unit step in
- * the reference by, when the step enters at the end of the preview, and each sample more divides
- * it by about |z|: at z = 1.1, 24 samples more leave a tenth of it. Any other reference misses by
- * at most `output_miss` times what it moves within max rᵢ samples, so a slow motion does with a
+ * A model with a zero `z` outside the unit circle also needs a preview long enough for that zero.
+ * `output_miss` reports the largest error of an output of the trajectory, `C·x* + D·u*`, when a
+ * unit step in the reference enters at the end of the preview. Each extra sample of preview divides
+ * it by about `|z|`: at `z = 1.1`, 24 more samples leave a tenth of it. Any other reference is
+ * missed by at most `output_miss` times its change over `max rᵢ` samples, so a slow motion needs a
  * shorter preview than a step.
  *
- * The plant is a StateSpace or a linearization, which carries its operating point. About a point
- * the maps are the deviation model's, and y*, x* and u* are absolute: the runtime takes the
- * controlled outputs' y_op off the reference now and adds x_op and u_op to what the maps give, so
- * a reference held at y_op returns the point. A linearization that failed is refused with its own
- * status, and one whose point is not at rest with `not_at_rest`.
+ * The plant is a `StateSpace` or a linearization, which carries its operating point. About a point,
+ * the maps are the deviation model's while `y*`, `x*` and `u*` are absolute: the runtime subtracts
+ * the controlled outputs' `y_op` from the reference and adds `x_op` and `u_op` to what the maps
+ * give, so a reference held at `y_op` returns `x_op` and `u_op`. A failed linearization is refused
+ * with its own status, and one whose point is not at rest with `not_at_rest`.
  *
  * @code
  * constexpr double kTs = 0.01;
@@ -1080,64 +1084,68 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * const auto u = law.control({}, p.x, p.u);
  * @endcode
  *
- * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1; below 2 it does not compile
- * @param sys The discrete model, a StateSpace or a linearization that carries its operating point.
- * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output) and an OperatingPoint.
- * @return The inverse's maps, an @ref OutputInverseResult; deploy it with `OutputInverse inverse{res}` or `Law<kRes, float>`.
+ * @tparam NP Preview length in samples, the reference now and NP − 1 ahead: at least max rᵢ + 1. Below 2 it does not compile
+ * @param sys Discrete model (`StateSpace` or a linearization carrying its operating point).
+ * @param opts Trailing options, in any order, at most one of each kind (`TrackedOutputs`, `OperatingPoint`).
+ * @return An @ref OutputInverseResult containing the inverse maps; deploy with `OutputInverse inverse{res}` or `Law<kRes, float>`.
  *
  * @par Options
- * - `TrackedOutputs`: the controlled outputs, the rows of C (and D) the inverse follows the
- *   reference on, one per input, each once; left out, every output, on a model with as many
- *   outputs as inputs. Any other count does not compile.
- * - `OperatingPoint`: y* is then in y's units and x* and u* absolute
- *   (OutputInverseResult::operating_point).
+ * - `TrackedOutputs`: selects the controlled outputs, the rows of `C` and `D` whose reference the
+ *   inverse follows, one per input and each once. Left out, they are every output, on a model with
+ *   as many outputs as inputs. Any other count does not compile.
+ * - `OperatingPoint`: `y*` is then in y's units, and `x*` and `u*` are absolute
+ *   (`OutputInverseResult::operating_point`).
  *
  * @par Errors
- * - `invalid_sample_time`: a continuous model.
- * - `bad_weights`: an entry of the model that is not finite.
- * - `bad_output_lists`: a controlled output out of range or listed twice.
- * - `singular`: an output no input reaches, a singular decoupling matrix (the model has no vector
- *   relative degree for these outputs, or is not invertible) or one whose condition number, rows
- *   then columns scaled to unit size, is above 1/√ε, as state_feedforward's B, or a zero within √ε of the unit
- *   circle (the zero at −1 of a sampled double integrator, a zero at 1).
- * - `invalid_parameter`: NP ≤ max rᵢ, a preview that does not reach the inputs' effect; an
- *   operating point with an entry that is not finite. A longer preview that is still too short for
- *   a zero outside the unit circle is not refused: the design succeeds at any `output_miss`, and
- *   above 1 the trajectory misses a step by more than the step. Check it beside `success`.
+ * - `invalid_sample_time`: the model is continuous (`Ts == 0`).
+ * - `bad_weights`: an entry of the model is not finite.
+ * - `bad_output_lists`: a controlled output is out of range or listed twice.
+ * - `singular`: one of three cases. (1) No input reaches a controlled output. (2) The decoupling
+ *   matrix is singular (the model has no vector relative degree for these outputs, or is not
+ *   invertible), or its condition number, with rows then columns scaled to unit size, is above
+ *   `1/√ε`, the limit `state_feedforward` sets on `B`. (3) A zero lies within `√ε` of the unit
+ *   circle, such as the zero at −1 of a sampled double integrator, or a zero at 1.
+ * - `invalid_parameter`: `NP ≤ max rᵢ`, a preview that does not reach the inputs' effect, or an
+ *   entry of the operating point that is not finite. A preview that is longer but still too short
+ *   for a zero outside the unit circle is not refused: the design succeeds at any `output_miss`.
+ *   Above 1, the trajectory misses a step by more than the step itself, so check it beside
+ *   `success`.
  * - `not_converged`: the Schur form does not converge, or the inverse fails its steady-state
  *   certificate.
- * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
- *   (LinearizationResult::drift): a reference held at y_op would return the point, where the
+ * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
+ *   (`LinearizationResult::drift`). A reference held at `y_op` would return the point, where the
  *   model moves.
- * - `output_offset`: a linearization without an OperatingPoint whose output at the origin,
- *   h(0, 0), is not 0: the law, about no point, would take it for a deviation.
+ * - `output_offset`: the plant is a linearization without an `OperatingPoint` whose output at the
+ *   origin, `h(0, 0)`, is not 0. A law about no point would take that offset for a deviation.
  *
  * @par Algorithm
- * The inverse decouples the controlled outputs, then splits its zero dynamics at the unit circle.
+ * Decouples the controlled outputs, then splits the zero dynamics at the unit circle.
  *
- * For each controlled output i the relative degree rᵢ is the first sample at which an input
+ * For each controlled output `i`, the relative degree `rᵢ` is the first sample at which an input
  * reaches it, and the decoupling matrix @f$ D^\star @f$ (rows @f$ C_i A^{r_i - 1} B @f$) must be
  * nonsingular. Then @f$ z_{i,k+r_i} = C^\star_i x_k + D^\star_i u_k @f$ gives
- * @f$ u_k = D^{\star-1} (\hat y_k - C^\star x_k) @f$, and every trajectory through y* obeys
+ * @f$ u_k = D^{\star-1} (\hat y_k - C^\star x_k) @f$, and every trajectory through `y*` obeys
  * @f[
  *   x_{k+1} = A_z x_k + B D^{\star-1} \hat y_k,\qquad A_z = A - B D^{\star-1} C^\star ,
  * @f]
- * whose eigenvalues are the model's zeros and Σrᵢ at 0. The ordered Schur form splits them at the
- * unit circle. The zeros inside run forward as the runtime's state. The zeros outside (sampling
- * zeros of a fast-sampled plant of relative degree three or more, a non-minimum-phase plant) have
- * one bounded solution, which runs backwards from the future: the preview supplies NP − rᵢ of its
- * terms exactly, and the reference held at its last sample supplies the rest.
+ * whose eigenvalues are the model's zeros plus @f$ \sum r_i @f$ eigenvalues at 0. An ordered Schur
+ * form separates the zeros inside and outside the unit circle. The zeros inside run forward as the
+ * runtime's state. The zeros outside come from a non-minimum-phase plant, or from sampling a plant
+ * of relative degree three or more fast. They have one bounded solution, which runs backward from
+ * the future: the preview supplies `NP − rᵢ` of its terms exactly, and the reference held at its
+ * last sample supplies the rest.
  *
- * A step that enters at the end of the preview therefore moves x* at once, which the model does
- * not do. Output i of the trajectory misses the reference at the rᵢ samples from there, and then
- * follows it again. `output_miss` is the largest of these misses, or, where it is larger,
- * @f$ |z|^{-m} (|z| - 1) / |z - 1| @f$ over the zeros outside with @f$ m = NP - 1 - \max r_i @f$,
- * the least a plant with one output misses the step by under any input that starts when the step
- * enters. What the plant misses by under a law depends on the law.
+ * A step that enters at the end of the preview therefore moves `x*` at once, which the model does
+ * not do. Output `i` of the trajectory misses the reference at the `rᵢ` samples from there, then
+ * follows it again. `output_miss` is the largest of these errors or, where it is larger,
+ * @f$ |z|^{-m} (|z| - 1) / |z - 1| @f$ over the zeros outside, with
+ * @f$ m = NP - 1 - \max r_i @f$. That second term is the least error a plant with one output can
+ * have under any input that starts when the step enters. The plant's own error under a law depends
+ * on the law.
  *
- * The inverse is certified on the steady state: its maps of the reference now must solve the
- * steady-state target system of the LQ laws and MPC with a normwise backward error below √ε, and
- * each output row is checked against its own scale.
+ * The inverse is certified at steady state: `X_h` and `U_h` must solve the steady-state target
+ * system of the LQ laws and MPC with a normwise backward error below `√ε`, and each output row is
+ * checked against its own scale.
  *
  * @see "Decoupling in the design and synthesis of multivariable control systems" (Falb &
  *      Wolovich, 1967), IEEE TAC 12(6): the relative degrees and the decoupling matrix
@@ -1155,28 +1163,29 @@ template<size_t NP, PlantModel P, typename... Opts>
 }
 
 /**
- * @brief Designs the stable inverse of a continuous plant sampled at Ts (ZOH), as
- *        output_inverse<NP>(sys, opts…) does on discretize(plant, Ts).
+ * @brief Designs a stable preview-based inverse for a continuous plant discretized by ZOH at Ts
+ *        (matching output_inverse<NP> on discretize(plant, Ts)).
  *
- * The inverse of output_inverse<NP>(sys, opts…) on the plant sampled at Ts, with an InputDelay on
- * this form only. It is refused as output_inverse<NP>(sys) is, and as below.
+ * Discretizes the continuous plant with ZOH at `Ts`, then designs as
+ * `output_inverse<NP>(sys, opts…)` does. It returns the errors of that overload and the ones below.
  *
- * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, the delay's samples included; below 2 it does not compile
- * @param plant The continuous model, a StateSpace or a linearization that carries its operating point.
- * @param Ts The law's sample period, finite and positive [s].
- * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), an OperatingPoint and an InputDelay<N>{θ}.
- * @return The inverse's maps on the sampled model, an @ref OutputInverseResult, its NX the plant's plus N·NU delay states.
+ * @tparam NP Preview length in samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, the delay's samples included. Below 2 it does not compile
+ * @param plant Continuous model (`StateSpace` or a linearization carrying its operating point).
+ * @param Ts Sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind (`TrackedOutputs`, `OperatingPoint`, `InputDelay`).
+ * @return An @ref OutputInverseResult for the sampled model (state dimension NX + N·NU with InputDelay).
  *
  * @par Options
- * - `InputDelay`: the model's state is [x; v(k−1); …; v(k−N)]: an input reaches the outputs θ later, so each
- *   relative degree grows by the whole samples of the delay and NP must cover them, and x* carries
- *   the inputs still on their way. A fraction of a sample splits each input over two periods,
- *   which moves the zeros and can put one outside the unit circle (1/((s + 1)(s + 2)) delayed half
- *   a sample at Ts = 0.125 has one); the preview solves it as any other.
+ * - `InputDelay`: the model's state becomes `[x; v(k−1); …; v(k−N)]`, and `x*` includes the inputs
+ *   still on their way. Each relative degree grows by the whole samples of the delay,
+ *   `⌊θ / Ts⌋`, and `NP` must cover them. A fraction of a sample splits each input over two
+ *   periods, which moves the zeros and can put one outside the unit circle:
+ *   `1 / ((s + 1)(s + 2))` delayed half a sample at `Ts = 0.125` has one. The preview solves it as
+ *   any other.
  *
  * @par Errors
- * - `invalid_sample_time`: a discrete plant, or a Ts that is not finite and positive.
- * - `invalid_parameter`: an InputDelay outside 0 ≤ θ ≤ N·Ts.
+ * - `invalid_sample_time`: the plant is already discrete, or `Ts` is not finite and positive.
+ * - `invalid_parameter`: the `InputDelay` is outside `0 ≤ θ ≤ N·Ts`.
  */
 template<size_t NP, PlantModel P, typename... Opts>
 [[nodiscard]] constexpr auto output_inverse(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Opts&... opts) {

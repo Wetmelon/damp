@@ -206,17 +206,23 @@ struct TwoSidedRows {
 
 /**
  * @struct QPIterations
- * @brief Caps the QP's iterations per tick.
+ * @brief Caps the number of QP solver iterations per tick.
  *
- * `QPIterations{40}` caps each tick's active-set solve at 40 iterations, which bounds the tick's
- * worst-case time. Left out, the budget is the design's default. A solve that runs out reports
- * MaxIterations through last_qp_status(), and the runtime applies or holds as it describes (damp::MPC,
- * damp::MHE). A budget of 0, not one active-set step, is refused with
- * DesignStatus::invalid_parameter.
+ * `QPIterations{40}` limits each tick's QP solve to 40 iterations (changes of the active set, with
+ * the default solver), which bounds the tick's worst-case time. Left out, the budget is the
+ * design's own default.
+ *
+ * A solve that runs out of iterations reports `QPStatus::MaxIterations` through `last_qp_status()`.
+ * An MPC then applies that solve's first move, clamped into the input limits, when its output and
+ * state limits are all soft. With a hard one, or an `InvariantSet`, it applies the move only when
+ * the plan is feasible, and otherwise holds its input. An MHE takes the estimate the solve reached,
+ * clamped into its hard limits.
+ *
+ * A budget of 0 is refused with `DesignStatus::invalid_parameter`.
  */
 struct QPIterations {
-    using option_kind = kind::QPIterations; ///< Its kind of design option
-    size_t budget{0};                       ///< The active-set iterations a tick's solve may take, ≥ 1
+    using option_kind = kind::QPIterations; ///< Design option kind
+    size_t budget{0};                       ///< Maximum QP solver iterations per tick (≥ 1; default 0 is refused)
 };
 
 /**

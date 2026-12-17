@@ -5,7 +5,7 @@
 
 /**
  * @file heater_lqg_controller.hpp
- * @brief Heater with dead time — LQG with a disturbance model, the dead time in one sample: the fewest lines that design and step it
+ * @brief Heater with dead time — an LQG with a disturbance model, the dead time held as one delay state, in few lines
  *
  * The same hotend as heater_mpc/ (40 W cartridge, thermistor 5 s away, 5 s period) under the
  * law the MPC reduces to while no limit binds: LQR on the block temperature, the

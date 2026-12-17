@@ -60,47 +60,49 @@ enum class ExtremumType {
 namespace design {
 
 /**
- * @brief Sets an extremum-seeking law's dither, gain and filter corners; Ts is passed beside it.
+ * @brief Specifies an extremum-seeking controller's dither, adaptation gain, and filter corner
+ *        frequencies; Ts is passed beside it.
  *
- * The design input of @ref esc and @ref esc_mppt, its frequencies in rad/s as every design's
- * are. The caller names every number:
- * `design::esc({.dither_amplitude = 0.05, .dither_omega = 2π·40, .gain = 60.0, .lp_omega = 2π·8}, Ts)`.
- * The design turns it into an @ref ESCResult, whose @ref ESCGains are the ones the runtime
- * retunes; the two are distinct types. The limits are an ActuatorLimits among the design's options.
+ * `design::esc` and `design::esc_mppt` take it, with every frequency in rad/s:
+ * `design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * pi * 40.0, .gain = 60.0, .lp_omega = 2.0 * pi * 8.0}, Ts)`.
+ * The result holds `ESCGains`, a separate type, which the runtime retunes. The limits are options of
+ * the design, not fields of the spec.
  *
- * dither_amplitude, dither_omega and gain have no usable default: left at 0 the design is
- * refused.
+ * `dither_amplitude`, `dither_omega`, and `gain` have no usable default: a design with one of them
+ * left at 0 is refused with `DesignStatus::invalid_parameter`.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct ESCSpec {
-    T            dither_amplitude{};           ///< The dither's amplitude a [units of u], > 0
-    T            dither_omega{};               ///< The dither's frequency ω [rad/s], > 0, with at least 8 samples per period: ω·Ts ≤ π/4
-    T            gain{};                       ///< The adaptation (integrator) gain k, > 0
-    ExtremumType type{ExtremumType::Maximize}; ///< Maximize (the default, climb) or Minimize (descend)
-    T            hp_omega{T{0}};               ///< The high-pass corner [rad/s], ≥ 0, below the dither; 0, the default, is dither_omega/5
-    T            lp_omega{T{0}};               ///< The gradient low-pass corner [rad/s], ≥ 0; 0, the default, is no low-pass
-    T            u_init{T{0}};                 ///< The initial operating point û₀ [units of u], finite; default 0
-    T            demod_phase{T{0}};            ///< The demodulation phase offset φ for the plant's lag [rad], finite; default 0
+    T            dither_amplitude{};           ///< Dither amplitude a [units of u], > 0
+    T            dither_omega{};               ///< Dither frequency ω [rad/s], > 0, with at least 8 samples per period (ω·Ts ≤ π/4)
+    T            gain{};                       ///< Adaptation (integrator) gain k, > 0
+    ExtremumType type{ExtremumType::Maximize}; ///< Search direction: Maximize (default) or Minimize
+    T            hp_omega{T{0}};               ///< High-pass corner frequency [rad/s], ≥ 0, below dither_omega; 0 (default) selects dither_omega / 5
+    T            lp_omega{T{0}};               ///< Gradient low-pass corner frequency [rad/s], ≥ 0; 0 (default) is no low-pass
+    T            u_init{T{0}};                 ///< Initial operating point û₀ [units of u], finite (default 0)
+    T            demod_phase{T{0}};            ///< Demodulation phase offset φ, for the plant's phase lag [rad], finite (default 0)
 };
 
 /**
  * @struct ESCLimits
  * @brief The limits of an extremum-seeking law: on the input it applies, û + dither, and on its
- *        operating point û
+ *        operating point û.
  *
- * Unbounded by default. design::esc sets `input` from an ActuatorLimits among its options and
- * `operating_point` from an OperatingPointLimits, and the law reads and changes both at run time
- * with ExtremumSeekingController::limits and set_limits.
- * û stays inside both, so with `actuator` alone it stays inside the actuator limits, as the applied
- * input does; `operating_point` narrows it further, e.g. by the dither's amplitude on each side
- * so the dither is never clipped. Where the two do not meet, the actuator limits win.
+ * Unbounded by default. `design::esc` sets `actuator` from an `ActuatorLimits` among its options and
+ * `operating_point` from an `OperatingPointLimits`. The law reads and changes both at run time with
+ * `ExtremumSeekingController::limits()` and `set_limits()`.
+ *
+ * û stays inside both boxes. With `actuator` alone it stays inside the actuator limits, as the
+ * applied input does. `operating_point` narrows it further, for example by the dither's amplitude on
+ * each side, so that the dither is never clipped. Where the two boxes do not overlap, the actuator
+ * limits win.
  */
 template<typename T = double>
 struct ESCLimits {
-    Bounds<1, T> actuator{};        ///< The applied input û + a·sin φ [lower, upper]
-    Bounds<1, T> operating_point{}; ///< The operating point û, inside the actuator limits as well
+    Bounds<1, T> actuator{};        ///< Bounds on the applied input û + a·sin(ωt) [lower, upper]
+    Bounds<1, T> operating_point{}; ///< Bounds on the operating point û, which stays inside the actuator limits as well
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -114,25 +116,26 @@ struct ESCLimits {
 
 /**
  * @struct OperatingPointLimits
- * @brief Bounds an extremum-seeking law's operating point û.
+ * @brief Bounds an extremum-seeking controller's operating point û.
  *
- * Each tick û is clamped into them, and into the ActuatorLimits, so the search stays in the band
- * they give: the dither's amplitude inside the ActuatorLimits on each side keeps the dither from
- * being clipped, `OperatingPointLimits{.lower = {lo + a}, .upper = {hi − a}}`. Where the two do
- * not meet, the ActuatorLimits win. Not part of the search's gains, so an option, written as an
- * ActuatorLimits on the law's one input is. Left out, a `constexpr` design's Law and its ::Tunable
- * hold no box and no clamp for û beyond the ActuatorLimits', and set_limits refuses to add one; the
- * runtime, `Law<kRes, T>::Dense`, holds one, unbounded, for set_limits to move
- * (ESCLimits::operating_point). The design refuses an end that is NaN or ±Inf, or a lower end
- * above its upper one, with DesignStatus::invalid_parameter.
+ * Each tick clamps û into these limits and into the `ActuatorLimits`, so the search stays inside the
+ * band they give. To keep the dither from being clipped, set them inside the `ActuatorLimits` by the
+ * dither's amplitude a on each side: `OperatingPointLimits{.lower = {lo + a}, .upper = {hi - a}}`.
+ * Where the two boxes do not overlap, the `ActuatorLimits` win.
+ *
+ * Without this option, a `constexpr` design's `Law` and its `::Tunable` hold no box for û, and clamp
+ * it only into the `ActuatorLimits`. The `::Tunable`'s `set_limits()` refuses to add one. The
+ * runtime, `Law<kRes, T>::Dense`, always holds one (`ESCLimits::operating_point`). It is unbounded
+ * until `set_limits()` changes it. The design refuses an end that is NaN or ±Inf, or a lower end
+ * above its upper one, with `DesignStatus::invalid_parameter`.
  */
 template<size_t N = 1, typename T = double>
 struct OperatingPointLimits {
-    static constexpr size_t inputs = N;             ///< The inputs it bounds: the law's one
-    using option_kind = kind::OperatingPointLimits; ///< Its kind of design option
+    static constexpr size_t inputs = N;             ///< Number of bounded inputs (must be 1)
+    using option_kind = kind::OperatingPointLimits; ///< Design option kind
     // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    T lower[N] = {damp::numeric_limits<T>::max()};  ///< The lowest operating point û [units of u]; left out, unbounded
-    T upper[N] = {-damp::numeric_limits<T>::max()}; ///< The highest operating point û [units of u]; left out, unbounded
+    T lower[N] = {damp::numeric_limits<T>::max()};  ///< Lower bound on operating point û [units of u]; unbounded if omitted
+    T upper[N] = {-damp::numeric_limits<T>::max()}; ///< Upper bound on operating point û [units of u]; unbounded if omitted
 };
 
 /**
@@ -172,14 +175,14 @@ struct ESCGains {
  */
 template<typename T = double>
 struct [[nodiscard]] ESCResult {
-    ESCGains<T>  gains{};                             ///< The gains a, ω, k and the filter corners, the high-pass one resolved
-    T            demod_phase{};                       ///< The demodulation phase offset φ [rad], for the plant's lag
-    T            direction{T{1}};                     ///< +1 to maximize, −1 to minimize
-    T            u_init{};                            ///< The initial operating point û₀
-    ESCLimits<T> limits{};                            ///< The limits the law starts with: on the applied input and on the operating point
-    T            Ts{};                                ///< The sample period of the tick [s]
-    bool         success{false};                      ///< status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    ESCGains<T>  gains{};                             ///< Dither, adaptation gain, and filter corners (with default hp_omega resolved)
+    T            demod_phase{};                       ///< Demodulation phase offset φ [rad], for the plant's phase lag
+    T            direction{T{1}};                     ///< Search sign: +1 to maximize, −1 to minimize
+    T            u_init{};                            ///< Initial operating point û₀
+    ESCLimits<T> limits{};                            ///< Initial limits on the applied input and operating point
+    T            Ts{};                                ///< Fixed-rate tick sample period [s]
+    bool         success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -227,26 +230,27 @@ consteval void check_esc_options() {
 } // namespace detail
 
 /**
- * @brief Designs an extremum-seeking law from its dither, gain and filter corners, deployed at Ts.
+ * @brief Designs an extremum-seeking controller from its dither, adaptation gain, and filter
+ *        corners, deployed at Ts.
  *
- * Extremum-seeking control drives an input û toward the extremum of an unknown input-to-objective
- * map J(u), using only the measured J: no model, no derivative. It adds a small sinusoidal dither,
- * correlates the objective's ripple with that dither to estimate the local gradient, and
- * integrates the gradient to climb, or descend, the map: the principled form of perturb and
- * observe. The design deploys as `Law<kRes, T>`, or as an ExtremumSeekingController built from
+ * Designs an extremum-seeking controller, which drives an input û toward the extremum of an unknown
+ * input-to-objective map J(u). It uses only the measured J: no model and no derivative. It adds a
+ * small sinusoidal dither to the input, correlates the ripple in J with that dither to estimate the
+ * local gradient, and integrates the gradient to climb or descend the map. It is the principled form
+ * of perturb and observe. Deploy as `Law<kRes, T>` or construct an `ExtremumSeekingController` from
  * the result.
  *
- * The scalar type follows Ts, so a braced spec needs no template argument. The dither must be well
- * resolved by the sample rate, not merely below Nyquist: ESC needs the perturbation cleanly
- * sampled to demodulate it, so the design requires ≥ 8 samples per dither period (ω·Ts ≤ π/4).
- * Below that the gradient estimate degrades and the scale separation (HPF < ω < Nyquist)
- * collapses.
+ * The scalar type follows `Ts`, so a braced spec needs no template argument. The dither must be well
+ * resolved by the sample rate, not merely below Nyquist, or it cannot be demodulated cleanly. The
+ * design requires at least 8 samples per dither period, @f$\omega T_s \le \pi / 4@f$. Below that the
+ * gradient estimate degrades, and the separation of the high-pass corner, the dither and Nyquist is
+ * lost.
  *
- * An option other than one ActuatorLimits and one OperatingPointLimits, each on one input, does not
- * compile. An ActuatorRateLimits is refused with its own message: the input applied is û + a·sin φ,
- * which moves by up to a·ω·Ts a tick for the dither alone, so a move limit would clip the dither,
- * and with it the ripple the gradient is demodulated from. The gain k sets the seek's pace, and an
- * OperatingPointLimits its range.
+ * An option other than one `ActuatorLimits` and one `OperatingPointLimits`, each on one input, does
+ * not compile. An `ActuatorRateLimits` is refused with its own message. The applied input
+ * @f$\hat u + a\sin(\omega t)@f$ moves by up to @f$a\omega T_s@f$ a tick for the dither alone, so a rate
+ * limit would clip the dither, and with it the ripple the gradient is read from. The gain `k` sets
+ * how fast the operating point seeks, and an `OperatingPointLimits` sets its range.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -255,22 +259,21 @@ consteval void check_esc_options() {
  * static constinit Law<kMppt, float> mppt; // each tick: u = mppt.step(J);
  * @endcode
  *
- * @param spec The dither's amplitude a and frequency ω, the gain k, the direction, the filter corners, the initial operating point û₀ and the demodulation phase φ.
- * @param Ts The law's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ESCResult with the gains, the direction and demodulation phase, the
- *         initial operating point, the limits the law starts with and Ts.
+ * @param spec Dither amplitude a and frequency ω, adaptation gain k, search direction, filter corners, initial operating point û₀, and demodulation phase φ.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref ESCResult) holding the resolved gains, search direction, demodulation
+ *         phase, initial operating point, initial limits, and sample period Ts.
  *
  * @par Options
- * - `ActuatorLimits`: the input step returns, û plus the dither, is clamped into them, and the
- *   operating point û, the law's memory, holds inside them too. With them alone û stays inside the
- *   actuator limits, as the applied input does.
+ * - `ActuatorLimits`: clamps the input `step()` returns, û plus the dither. The operating point û,
+ *   the law's memory, stays inside them too.
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: a spec entry outside its domain, a limit that is not a box (an end not
- *   finite, or lower above upper), a dither faster than Ts allows (fewer than 8 samples per
- *   period), or a coefficient that overflows at Ts.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: a spec field is out of domain, a limit is not a box (an end not finite, or
+ *   `lower > upper`), the dither has fewer than 8 samples per period, or a coefficient overflows at
+ *   `Ts`.
  *
  * @par Algorithm
  * @f[
@@ -278,10 +281,12 @@ consteval void check_esc_options() {
  *   \xi = \mathrm{HPF}(J)\,\sin(\omega t - \varphi),\qquad
  *   \dot{\hat u} = \pm k\,\mathrm{LPF}(\xi),
  * @f]
- * its sign + to maximize and − to minimize. The high-pass removes the operating point's DC, so
- * only the dither's ripple remains; multiplying by the dither and averaging (the low-pass) yields
- * a signal whose mean is ∝ ∂J/∂u·a/2. Frequency separation makes it work: the dither ω is fast, the
- * high-pass corner sits below ω, and the integrator (gain k) is slow.
+ * with the sign + to maximize and − to minimize. The high-pass removes the operating point's DC from
+ * @f$J@f$, so only the dither's ripple remains. Multiplying that by the dither and averaging (the
+ * low-pass) gives a signal whose mean is proportional to
+ * @f$(\partial J / \partial u)\,(a/2)@f$. This works because the frequencies are separated: the dither
+ * @f$\omega@f$ is fast, the high-pass corner is below @f$\omega@f$, and the integrator (gain
+ * @f$k@f$) is slow.
  *
  * @see Y. Tan, D. Nešić, I. Mareels, "On non-local stability properties of
  *      extremum seeking control," Automatica, 2006; K. B. Ariyur & M. Krstić,
@@ -327,19 +332,19 @@ template<typename T, typename... Opts>
 }
 
 /**
- * @brief Designs an extremum-seeking law that maximizes a measured power by perturbing the
- *        operating point (a converter's duty or reference voltage), deployed at Ts.
+ * @brief Designs an extremum-seeking controller that maximizes a measured power by perturbing the
+ *        operating point (a converter's duty cycle or reference voltage), deployed at Ts.
  *
- * @ref esc with two MPPT defaults: it always maximizes (spec.type is ignored), and the gradient
- * low-pass sits at dither_omega/5 unless spec.lp_omega sets one. Set u_init in the spec and the
- * band in an ActuatorLimits — the principled form of perturb-and-observe. The options are
- * design::esc's and mean the same, and it is refused as design::esc is.
+ * Designs a maximum-power-point tracker (MPPT): `design::esc` with two defaults of its own. It always
+ * maximizes, so `spec.type` is ignored, and the gradient low-pass is at `dither_omega / 5` unless
+ * `spec.lp_omega` sets one. Set the starting point in `spec.u_init` and the band in an
+ * `ActuatorLimits`. It takes the same options as `design::esc`, and is refused in the same way.
  *
- * @param spec The dither, the gain and the initial operating point, as for @ref esc.
- * @param Ts The law's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind: an ActuatorLimits, the band, and
- *             an OperatingPointLimits.
- * @return The design, an @ref ESCResult.
+ * @param spec Dither, adaptation gain, and initial operating point, as for `design::esc`.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind (`ActuatorLimits` and
+ *             `OperatingPointLimits`).
+ * @return Design result (@ref ESCResult).
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {

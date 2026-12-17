@@ -72,16 +72,19 @@ namespace design {
 
 /**
  * @struct ComplementarySpec
- * @brief Sets a complementary filter's crossover: the time constant τ where the rate hands over to the reading.
+ * @brief Sets a complementary filter's crossover by its time constant τ, where the rate hands over to
+ *        the reading.
  *
- * The rate is trusted above 1/τ and the reading below it. A blend α per tick of a fixed Ts, as
- * the filter is often written, is τ = α·Ts/(1 − α): α = 0.98 at 100 Hz is τ = 0.49 s.
+ * Above @f$1/\tau@f$ the estimate follows the integrated rate, and below it the reading. The filter
+ * is often written with a blend @f$\alpha@f$ per tick of a fixed period @f$T_s@f$. That blend is
+ * @f$\tau = \alpha T_s / (1 - \alpha)@f$: @f$\alpha = 0.98@f$ at 100 Hz is
+ * @f$\tau = 0.49\;\text{s}@f$.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct ComplementarySpec {
-    T tau{}; ///< [s] Crossover time constant τ (> 0): larger trusts the rate longer
+    T tau{}; ///< Crossover time constant τ [s], > 0 (larger values trust the rate longer)
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -95,22 +98,22 @@ struct ComplementarySpec {
  * @brief Makes a complementary filter blend one measurement with its rate, in place of an orientation
  *        from an accelerometer and a gyroscope.
  *
- * The design deploys as `ComplementaryFilter<T, T>`, whose step takes the measurement, its rate and
- * the period: a tilt from one axis, an altitude from a barometer and a climb rate.
+ * The design deploys as `ComplementaryFilter<T, T>`, whose `step(measurement, rate, dt)` estimates
+ * one scalar, such as a tilt about one axis, or an altitude from a barometer and a climb rate.
  */
 struct ScalarEstimate {
-    using option_kind = kind::ComplementaryEstimate; ///< Its kind: what a complementary filter estimates
+    using option_kind = kind::ComplementaryEstimate; ///< Design option kind (complementary estimate type)
 };
 
 /**
  * @struct OrientationEstimate
  * @brief Makes a complementary filter estimate an orientation from an accelerometer and a gyroscope.
  *
- * It is design::complementary's default, and deploys as `ComplementaryFilter<T>`, whose step takes the
- * two readings and the period.
+ * This is the default of `design::complementary`. The design deploys as `ComplementaryFilter<T>`,
+ * whose tick is `step(accel, gyro, dt)`.
  */
 struct OrientationEstimate {
-    using option_kind = kind::ComplementaryEstimate; ///< Its kind: what a complementary filter estimates
+    using option_kind = kind::ComplementaryEstimate; ///< Design option kind (complementary estimate type)
 };
 
 namespace detail {
@@ -122,19 +125,19 @@ using complementary_options = option_set<kind::ComplementaryEstimate>;
 
 /**
  * @struct ComplementaryResult
- * @brief A complementary filter's design: its crossover τ, and whether and why it failed
+ * @brief Design result for a complementary filter: crossover time constant τ and status.
  *
- * For ComplementaryFilter<T> (orientation) and ComplementaryFilter<T, T> (one scalar) alike. A
- * runtime built from a failed one does not compile when constant-evaluated, the error naming
- * @c status; at run time it is not valid().
+ * Both `ComplementaryFilter<T>` (orientation) and `ComplementaryFilter<T, T>` (one scalar) are built
+ * from it. A filter built from a failed design does not compile when constant-evaluated, and the
+ * error names `status`. At run time that filter is not `valid()`.
  *
- * @tparam Estimate What the design deploys as: an orientation's filter, or with a ScalarEstimate a scalar's
+ * @tparam Estimate What the filter estimates: OrientationEstimate (default) or ScalarEstimate
  */
 template<typename T = double, typename Estimate = OrientationEstimate>
 struct [[nodiscard]] ComplementaryResult {
-    ComplementarySpec<T> gains{};                                 ///< The crossover time constant τ
-    bool                 success{false};                          ///< status == DesignStatus::ok
-    DesignStatus         status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    ComplementarySpec<T> gains{};                                 ///< Crossover time constant τ
+    bool                 success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus         status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -147,19 +150,22 @@ struct [[nodiscard]] ComplementaryResult {
 };
 
 /**
- * @brief Designs a complementary filter from its crossover time constant.
+ * @brief Designs a complementary filter from its crossover time constant τ.
  *
- * A complementary filter fuses a rate, trusted above its crossover, with a reading of the same
- * quantity, trusted below it. Each tick blends the propagated estimate toward the reading by 1 − α,
- * α = τ/(τ + dt), so the crossover is 1/τ whatever the sample rate: `design::complementary({.tau = 0.5})`. The design runs
- * on ComplementaryFilter, an orientation's filter, or with a ScalarEstimate a scalar's.
+ * Designs a complementary filter, which fuses a rate with a reading of the same quantity. It trusts
+ * the rate above the crossover @f$1/\tau@f$ and the reading below it. Each tick propagates the
+ * estimate with the rate, then blends it toward the reading by @f$1 - \alpha@f$, where
+ * @f$\alpha = \tau / (\tau + dt)@f$. The crossover is therefore @f$1/\tau@f$ at any sample rate.
+ * `design::complementary({.tau = 0.5})` deploys as `ComplementaryFilter<T>`, which estimates an
+ * orientation. With `ScalarEstimate` the design deploys as `ComplementaryFilter<T, T>`, which
+ * estimates one scalar.
  *
- * @param spec The crossover τ.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref ComplementaryResult with τ.
+ * @param spec Crossover time constant τ [s].
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref ComplementaryResult) holding τ and status.
  *
  * @par Errors
- * - `invalid_parameter`: a τ that is not finite and positive.
+ * - `invalid_parameter`: `tau` is not finite and positive.
  *
  * @see "A Comparison of Complementary and Kalman Filtering" (Higgins, 1975), IEEE Trans. Aerospace and Electronic Systems 11(3)
  */
@@ -173,11 +179,12 @@ template<typename T = double, typename... Opts>
 
 /**
  * @struct MadgwickSpec
- * @brief A Madgwick filter from its gyroscope's error: β = √(3/4)·ω̃_β
+ * @brief Sets a Madgwick filter's gain β from its gyroscope's error, β = √(3/4)·ω̃_β.
  *
- * Madgwick's gain β is the rate at which the gradient step turns the estimate, set from the
- * gyroscope's mean-zero measurement error on each axis, ω̃_β: β = √(3/4)·ω̃_β (Madgwick, 2010,
- * §3.6). Larger trusts the accelerometer and the magnetometer more and the gyroscope less.
+ * Madgwick's gain β is the rate at which the gradient step turns the estimate. This spec sets it
+ * from the gyroscope's mean-zero measurement error on each axis, ω̃_β: β = √(3/4)·ω̃_β (Madgwick,
+ * 2010, §3.6). A larger β trusts the accelerometer and the magnetometer more, and the gyroscope
+ * less.
  *
  * @tparam T Scalar type
  */
@@ -188,7 +195,7 @@ struct MadgwickSpec {
 
 /**
  * @struct MadgwickGains
- * @brief A Madgwick filter's gain β you have: `design::madgwick({.beta = 0.1})`
+ * @brief Gives a Madgwick filter's gain β directly: `design::madgwick({.beta = 0.1})`.
  *
  * @tparam T Scalar type
  */
@@ -227,12 +234,12 @@ struct [[nodiscard]] MadgwickResult {
 };
 
 /**
- * @brief Madgwick's β you have, checked: `design::madgwick({.beta = 0.1})`
+ * @brief Designs a Madgwick filter from the gain β you choose: `design::madgwick({.beta = 0.1})`.
  *
- * Refused with invalid_parameter for a β that is not finite and positive.
+ * The design refuses a β that is not finite and positive with invalid_parameter.
  *
- * @param gains β
- * @return The design, for MadgwickFilter
+ * @param gains The gain β [rad/s]
+ * @return The design, a @ref MadgwickResult for MadgwickFilter to run.
  */
 template<typename T = double>
 [[nodiscard]] constexpr MadgwickResult<T> madgwick(const MadgwickGains<T>& gains) {
@@ -241,13 +248,13 @@ template<typename T = double>
 }
 
 /**
- * @brief Madgwick's β from the gyroscope's error: `design::madgwick({.gyro_error = 0.05})`
+ * @brief Designs a Madgwick filter from its gyroscope's error: `design::madgwick({.gyro_error = 0.05})`.
  *
- * β = √(3/4)·ω̃_β, the paper's rule. Refused with invalid_parameter for an ω̃_β that is not finite
- * and positive.
+ * The gain is the paper's rule, β = √(3/4)·ω̃_β. The design refuses an ω̃_β that is not finite and
+ * positive with invalid_parameter.
  *
- * @param spec The gyroscope's mean-zero error ω̃_β
- * @return The design, for MadgwickFilter
+ * @param spec The gyroscope's mean-zero error ω̃_β on each axis [rad/s]
+ * @return The design, a @ref MadgwickResult for MadgwickFilter to run.
  *
  * @see "An efficient orientation filter for inertial and inertial/magnetic sensor arrays"
  *      (Madgwick, 2010), §3.6 (filter gains)
@@ -259,12 +266,12 @@ template<typename T = double>
 
 /**
  * @struct MahonyGains
- * @brief A Mahony filter's PI gains on the orientation error: `design::mahony({.Kp = 1.0, .Ki = 0.1})`
+ * @brief Sets a Mahony filter's PI gains on the orientation error: `design::mahony({.Kp = 1.0, .Ki = 0.1})`.
  *
- * Kp is the complementary filter's crossover: below it the vector readings set the orientation,
- * above it the gyroscope does (with Ki = 0 each axis is ComplementaryFilter's blend, τ = 1/Kp). Ki
- * integrates the error into an estimate of the gyroscope's bias; on the linearized error,
- * s² + Kp·s + Ki, so Ki = Kp²/4 is critically damped.
+ * Kp is the filter's crossover: below it the vector readings set the orientation, and above it the
+ * gyroscope does. With Ki = 0 each axis is ComplementaryFilter's blend, with τ = 1/Kp. Ki integrates
+ * the error into an estimate of the gyroscope's bias. The linearized error's characteristic
+ * polynomial is s² + Kp·s + Ki, so Ki = Kp²/4 is critically damped.
  *
  * @tparam T Scalar type
  */
@@ -304,13 +311,13 @@ struct [[nodiscard]] MahonyResult {
 };
 
 /**
- * @brief Check a Mahony filter's gains: `design::mahony({.Kp = 1.0, .Ki = 0.1})`
+ * @brief Designs a Mahony filter from its PI gains: `design::mahony({.Kp = 1.0, .Ki = 0.1})`.
  *
- * Refused with invalid_parameter for a Kp that is not finite and positive, or a Ki that is not
- * finite and ≥ 0.
+ * The design refuses a Kp that is not finite and positive, or a Ki that is not finite and ≥ 0, with
+ * invalid_parameter.
  *
- * @param gains Kp and Ki
- * @return The design, for MahonyFilter
+ * @param gains The gains Kp [rad/s] and Ki [rad/s²]
+ * @return The design, a @ref MahonyResult for MahonyFilter to run.
  *
  * @see "Nonlinear Complementary Filters on the Special Orthogonal Group" (Mahony, Hamel &
  *      Pflimlin, 2008), IEEE TAC 53(5)

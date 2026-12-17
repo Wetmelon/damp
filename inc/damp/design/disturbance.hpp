@@ -78,40 +78,43 @@ concept WalkLike = requires { walk_shape<W>::size; };
 } // namespace detail
 
 /**
- * @brief Models an unmeasured load or actuator bias on each input, a random-walk state that adds to
+ * @brief Models an unmeasured load or actuator bias on each input as a random-walk state added to
  *        u (B_d = B, C_d = D).
  *
- * The usual offset-free model for a load or an actuator bias: one disturbance per input. A filter
- * estimates d on [x; d], and the target the law holds is the steady state under d̂, so a constant
- * load leaves no offset at the held outputs.
+ * The standard offset-free model for a load or an actuator bias, with one disturbance state per
+ * plant input. A filter estimates `d` on `[x; d]`, and the law's target is the steady state under
+ * `d̂`, so a constant load leaves no steady-state offset at the held outputs.
  *
- * A law, design::state_feedback or design::mpc, takes it beside a filter (a KalmanNoise,
- * ObserverPoles or an ObserverGain), which is what estimates d: without one it does not compile.
+ * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
+ * `ObserverPoles` or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
  *
- * Beside a TrackedOutputs, @ref outputs lists the ones of its outputs d̂ corrects, every one when it is
- * left out. Beside an IntegralAction each lists its own: one left out does not compile, and an output
- * in both, or one that is not tracked, is refused with DesignStatus::bad_output_lists. A tracked output
- * neither lists is in feedforward alone, where a load leaves an offset.
+ * Beside a `TrackedOutputs`, `outputs` lists which of its outputs `d̂` corrects: every one when it
+ * is left out. Beside an `IntegralAction`, each option must list its own outputs, or the call does
+ * not compile. An output that both list, or one that is not tracked, is refused with
+ * `DesignStatus::bad_output_lists`. A tracked output that neither lists is held by feedforward
+ * alone, where a load leaves an offset.
  *
- * NZ is the count listed, `InputDisturbance{0, 2}` (or `InputDisturbance{{0, 2}}`, @ref outputs in
- * its braces); `InputDisturbance{}` corrects every tracked output, every measured one without a TrackedOutputs. @ref walk is d's random walk, which
- * a Kalman filter reads: `InputDisturbance{.walk = 10.0}`,
- * `InputDisturbance{.outputs = {0}, .walk = diag(1.0, 4.0)}`; a scalar is one disturbance's, a
- * matrix gives its size.
+ * List the outputs as `InputDisturbance{0, 2}` (or `InputDisturbance{{0, 2}}`).
+ * `InputDisturbance{}` corrects every tracked output, which is every measured output without a
+ * `TrackedOutputs`. Give the random walk in `walk`: `InputDisturbance{.walk = 10.0}`, or
+ * `InputDisturbance{.outputs = {0}, .walk = diag(1.0, 4.0)}`. A scalar is the walk of a single
+ * disturbance, and a matrix gives its size.
  *
- * The walk q is ND × ND and positive definite: a density in (units of d)²/s on a continuous plant,
- * a covariance per step on a discrete one. d drifts σ = √(q·τ) in τ seconds (√(q·k) in k steps on
- * a discrete plant), so q = σ²/τ says how far the disturbance may move between readings and how
- * fast the filter lets d̂ follow it. Here d is in the units of u. A Kalman filter's design reads it
- * (a KalmanNoise among design::state_feedback's or design::mpc's options, design::kalman,
- * design::mhe): there a model without one does not compile, and one that is not positive definite
- * (a d that never moves, which no filter learns) is refused with DesignStatus::bad_weights. A
- * placed or given filter (ObserverPoles, ObserverGain) does not read it, and a walk
- * given there is only checked for its size.
+ * The walk `q` is `ND × ND` and positive definite. On a continuous plant it is a density in
+ * `(units of d)²/s`, and on a discrete plant it is a covariance per step. Here `d` is in the units
+ * of `u`. The disturbance drifts by @f$\sigma = \sqrt{q \tau}@f$ in @f$\tau@f$ seconds
+ * (@f$\sqrt{q k}@f$ in @f$k@f$ steps on a discrete plant). Choose @f$q = \sigma^2 / \tau@f$ from
+ * how far the disturbance may move in a given time: a larger `q` lets `d̂` follow it faster.
  *
- * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every tracked output)
- * @tparam NDW The disturbances @ref walk is sized for, one per input (0: no walk given)
- * @tparam T   The walk's scalar, the plant's
+ * A Kalman filter's design reads the walk (a `KalmanNoise` option, `design::kalman` or
+ * `design::mhe`). There, a model without a walk does not compile, and a walk that is not positive
+ * definite (a `d` that never moves, which no filter learns) is refused with
+ * `DesignStatus::bad_weights`. A filter with placed poles or a given gain (`ObserverPoles`,
+ * `ObserverGain`) does not read the walk and only checks its size.
+ *
+ * @tparam NZ  Number of outputs held offset-free in `outputs` (0 means all tracked outputs)
+ * @tparam NDW Disturbance count for `walk` (one per plant input; 0 if omitted)
+ * @tparam T   Scalar type of `walk`, which must be the plant's
  *
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
@@ -120,17 +123,17 @@ concept WalkLike = requires { walk_shape<W>::size; };
  */
 template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct InputDisturbance {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
+    using option_kind = kind::Disturbance; ///< Design option kind
     // An array, so bare braces give NZ.
-    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once: the tracked ones, or some of a TrackedOutputs' beside it (left out: every tracked output)
-    Matrix<NDW, NDW, T> walk{};        ///< d's random walk q, ND × ND, positive definite: (units of u)²/s on a continuous plant, per step on a discrete one (left out: none, which a Kalman filter's design does not compile without)
+    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
+    Matrix<NDW, NDW, T> walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of u)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
-/** @brief An input disturbance, every tracked output held offset-free: no list. */
+/** @brief Input disturbance holding all tracked outputs offset-free (no explicit output list). */
 template<size_t NDW, typename T>
 struct InputDisturbance<0, NDW, T> {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
-    Matrix<NDW, NDW, T> walk{};            ///< d's random walk q, ND × ND, positive definite: (units of u)²/s on a continuous plant, per step on a discrete one (left out: none, which a Kalman filter's design does not compile without)
+    using option_kind = kind::Disturbance; ///< Design option kind
+    Matrix<NDW, NDW, T> walk{};            ///< Random walk q of d (ND × ND, positive definite): (units of u)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
 /** @brief InputDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -148,29 +151,26 @@ template<size_t NZ, detail::WalkLike W>
 InputDisturbance(size_t (&&)[NZ], W) -> InputDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief Models an unmeasured offset on each reading, a random-walk state that adds to y (B_d = 0,
- *        C_d = I).
+ * @brief Models an unmeasured additive offset on each measurement as a random-walk state added to
+ *        y (B_d = 0, C_d = I).
  *
- * One disturbance per output.
+ * Adds one disturbance state per measured output. `design::state_feedback` and `design::mpc` take
+ * this option beside a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`), which is what
+ * estimates `d`. Without one it does not compile.
  *
- * A law, design::state_feedback or design::mpc, takes it beside a filter (a KalmanNoise,
- * ObserverPoles or an ObserverGain), which is what estimates d: without one it does not compile.
+ * `outputs` works as in `InputDisturbance`, alone and beside a `TrackedOutputs` or an
+ * `IntegralAction`: list the outputs as `OutputDisturbance{0, 2}` (or
+ * `OutputDisturbance{{0, 2}}`), or write `OutputDisturbance{}` to correct every tracked output,
+ * which is every measured output without a `TrackedOutputs`. `walk` is the random walk of `d`, in
+ * `(units of y)²/s` on a continuous plant and per step on a discrete one, with the rules of
+ * `InputDisturbance::walk`.
  *
- * Beside a TrackedOutputs, @ref outputs lists the ones of its outputs d̂ corrects, every one when it is
- * left out. Beside an IntegralAction each lists its own: one left out does not compile, and an output
- * in both, or one that is not tracked, is refused with DesignStatus::bad_output_lists. A tracked output
- * neither lists is in feedforward alone, where a load leaves an offset.
+ * @note Compare with MATLAB®'s default MPC estimator, which uses this model: a step disturbance on
+ *       each measured output.
  *
- * NZ is the count listed, `OutputDisturbance{0, 2}` (or `OutputDisturbance{{0, 2}}`, @ref outputs
- * in its braces); `OutputDisturbance{}` corrects every tracked output, every measured one without a TrackedOutputs. @ref walk is d's random walk,
- * in (units of y)²/s on a continuous plant, as InputDisturbance's walk.
- *
- * @note Compare with MATLAB®'s default MPC estimator, whose model this is: a step on each measured
- *       output.
- *
- * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every tracked output)
- * @tparam NDW The disturbances @ref walk is sized for, one per output (0: no walk given)
- * @tparam T   The walk's scalar, the plant's
+ * @tparam NZ  Number of outputs held offset-free in `outputs` (0 means all tracked outputs)
+ * @tparam NDW Disturbance count for `walk` (one per plant output; 0 if omitted)
+ * @tparam T   Scalar type of `walk`, which must be the plant's
  *
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
@@ -179,17 +179,17 @@ InputDisturbance(size_t (&&)[NZ], W) -> InputDisturbance<NZ, detail::walk_shape<
  */
 template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct OutputDisturbance {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
+    using option_kind = kind::Disturbance; ///< Design option kind
     // An array, so bare braces give NZ.
-    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once: the tracked ones, or some of a TrackedOutputs' beside it (left out: every tracked output)
-    Matrix<NDW, NDW, T> walk{};        ///< d's random walk q, ND × ND, positive definite, as InputDisturbance's: (units of y)²/s on a continuous plant, per step on a discrete one (left out: none, which a Kalman filter's design does not compile without)
+    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
+    Matrix<NDW, NDW, T> walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of y)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
-/** @brief An output disturbance, every tracked output held offset-free: no list. */
+/** @brief Output disturbance holding all tracked outputs offset-free (no explicit output list). */
 template<size_t NDW, typename T>
 struct OutputDisturbance<0, NDW, T> {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
-    Matrix<NDW, NDW, T> walk{};            ///< d's random walk q, ND × ND, positive definite, as InputDisturbance's: (units of y)²/s on a continuous plant, per step on a discrete one (left out: none, which a Kalman filter's design does not compile without)
+    using option_kind = kind::Disturbance; ///< Design option kind
+    Matrix<NDW, NDW, T> walk{};            ///< Random walk q of d (ND × ND, positive definite): (units of y)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
 /** @brief OutputDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -207,31 +207,24 @@ template<size_t NZ, detail::WalkLike W>
 OutputDisturbance(size_t (&&)[NZ], W) -> OutputDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief Models an unmeasured force through the plant's own disturbance channel, a random-walk
- *        state entering through B_d = G and C_d = H.
+ * @brief Models an unmeasured disturbance entering through the plant's own disturbance matrices,
+ *        B_d = G and C_d = H.
  *
- * One disturbance per column of G (H needs as many columns), on a plant that names both
- * (NV = NW > 0; else it does not compile, as the noise convention G = I is not a channel).
+ * Adds one random-walk disturbance state per column of `G`. The plant must name both `G` and `H`,
+ * with the same number of columns (`NV == NW > 0`), or the call does not compile: the noise
+ * convention `G = I` of a plant that names neither is not a disturbance channel.
  *
- * For a plant whose G and H describe how an unmeasured force enters the dynamics and the
- * sensors (a force on the carriage that an accelerometer also reads). The process and
- * measurement noise still enter through G and H.
+ * Use it when `G` and `H` already describe how an external force enters the dynamics and the
+ * sensors, such as a force on a carriage that an accelerometer also reads. Process and measurement
+ * noise still enter through `G` and `H`.
  *
- * A law, design::state_feedback or design::mpc, takes it beside a filter (a KalmanNoise,
- * ObserverPoles or an ObserverGain), which is what estimates d: without one it does not compile.
+ * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
+ * `ObserverPoles` or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
+ * `outputs` and `walk` follow the rules of `InputDisturbance`.
  *
- * Beside a TrackedOutputs, @ref outputs lists the ones of its outputs d̂ corrects, every one when it is
- * left out. Beside an IntegralAction each lists its own: one left out does not compile, and an output
- * in both, or one that is not tracked, is refused with DesignStatus::bad_output_lists. A tracked output
- * neither lists is in feedforward alone, where a load leaves an offset.
- *
- * NZ is the count listed, `PlantDisturbance{0, 2}` (or `PlantDisturbance{{0, 2}}`, @ref outputs in
- * its braces); `PlantDisturbance{}` corrects every tracked output, every measured one without a TrackedOutputs. @ref walk is d's random walk, as
- * InputDisturbance's.
- *
- * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every tracked output)
- * @tparam NDW The disturbances @ref walk is sized for, one per column of G (0: no walk given)
- * @tparam T   The walk's scalar, the plant's
+ * @tparam NZ  Number of outputs held offset-free in `outputs` (0 means all tracked outputs)
+ * @tparam NDW Disturbance count for `walk` (one per column of G; 0 if omitted)
+ * @tparam T   Scalar type of `walk`, which must be the plant's
  *
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
@@ -240,17 +233,17 @@ OutputDisturbance(size_t (&&)[NZ], W) -> OutputDisturbance<NZ, detail::walk_shap
  */
 template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct PlantDisturbance {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
+    using option_kind = kind::Disturbance; ///< Design option kind
     // An array, so bare braces give NZ.
-    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once: the tracked ones, or some of a TrackedOutputs' beside it (left out: every tracked output)
-    Matrix<NDW, NDW, T> walk{};        ///< d's random walk q, ND × ND, positive definite, as InputDisturbance's: (units of d)²/s on a continuous plant, per step on a discrete one (left out: none, which a Kalman filter's design does not compile without)
+    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
+    Matrix<NDW, NDW, T> walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
-/** @brief The plant's own disturbance channel, every tracked output held offset-free: no list. */
+/** @brief Plant disturbance holding all tracked outputs offset-free (no explicit output list). */
 template<size_t NDW, typename T>
 struct PlantDisturbance<0, NDW, T> {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
-    Matrix<NDW, NDW, T> walk{};            ///< d's random walk q, ND × ND, positive definite, as InputDisturbance's: (units of d)²/s on a continuous plant, per step on a discrete one (left out: none, which a Kalman filter's design does not compile without)
+    using option_kind = kind::Disturbance; ///< Design option kind
+    Matrix<NDW, NDW, T> walk{};            ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
 /** @brief PlantDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -268,43 +261,38 @@ template<size_t NZ, detail::WalkLike W>
 PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief Models an unmeasured input or offset the way you give it, a random-walk state entering the
- *        state through B_d and the readings through C_d.
+ * @brief Models an unmeasured disturbance with custom coupling matrices B_d (into states) and
+ *        optional C_d (into measurements).
  *
- * B_d is in the plant's time domain (continuous on a continuous plant, discretized with it by
- * ZOH; per step on a discrete one), one row per plant state. On readings that arrive late
- * (OutputDelay) each holds what the plant moved under d until it was taken, and C_d·d as it was
- * then: the filter's model is the delayed discretization of [A, B_d; 0, 0], read through
- * [C, C_d].
+ * `Bd` (`NX × ND`) is in the plant's time domain: continuous on a continuous plant, where it is
+ * discretized with the plant by ZOH, and per step on a discrete one. With an `OutputDelay`, the
+ * filter's model is the delayed discretization of `[A, B_d; 0, 0]` read through `[C, C_d]`, so each
+ * late reading holds the disturbance as it was when the reading was taken.
  *
- * A law, design::state_feedback or design::mpc, takes it beside a filter (a KalmanNoise,
- * ObserverPoles or an ObserverGain), which is what estimates d: without one it does not compile.
+ * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
+ * `ObserverPoles` or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
+ * `outputs` works as in `InputDisturbance`, alone and beside a `TrackedOutputs` or an
+ * `IntegralAction`.
  *
- * Beside a TrackedOutputs, @ref outputs lists the ones of its outputs d̂ corrects, every one when it is
- * left out. Beside an IntegralAction each lists its own: one left out does not compile, and an output
- * in both, or one that is not tracked, is refused with DesignStatus::bad_output_lists. A tracked output
- * neither lists is in feedforward alone, where a load leaves an offset.
+ * The sizes come from the fields:
+ * `CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}, .walk = q}`. With `Cd` left out, `d` does
+ * not reach the measurements directly (@f$C_d = 0@f$). Sizes or a scalar type other than the
+ * plant's do not compile. An entry of `Bd` or `Cd` that is not finite is refused with
+ * `DesignStatus::bad_weights`.
  *
- * @ref outputs is an array, so `CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}}` takes NZ from
- * its list, and NX, NY and ND from the matrices; left out, every tracked output is corrected, every measured one without a TrackedOutputs. With
- * @ref Cd left out, d does not reach the readings: `CustomDisturbance{.Bd = sys.B}` is
- * CustomDisturbance<NX, 0, ND>, and the design reads C_d as zero on the plant's outputs. Its sizes
- * and scalar are the plant's (C_d left out or NY rows): another does not compile. A B_d or C_d entry
- * that is not finite is refused with DesignStatus::bad_weights.
+ * `walk` is the random walk of `d`, as in `InputDisturbance`. A scalar walk works in every form.
+ * When the only field after `Bd` is a matrix, its shape decides what it is: a square `ND × ND`
+ * matrix with `ND ≥ 2` is the walk, and any other shape is `Cd`. A `1 × 1` matrix there is
+ * therefore `Cd`, so give the walk of a single disturbance as a scalar. A square `Cd` with
+ * `ND ≥ 2` and neither `walk` nor `outputs`, which only a design without a Kalman filter takes,
+ * needs the template arguments named. It does not compile otherwise.
  *
- * @ref walk is d's random walk, as InputDisturbance's, in B_d's scalar:
- * `CustomDisturbance{.Bd = Bd, .Cd = Cd, .walk = 0.25}`. A scalar walk takes any of the forms. With
- * two or more disturbances, a square ND × ND matrix right after B_d is read as the walk and any
- * other shape as C_d, so `CustomDisturbance{.Bd = Bd, .walk = q}` deduces with a matrix q; with
- * one, a 1 × 1 matrix there is C_d (a SISO plant's D), and its walk is a scalar. A square C_d of
- * two or more rows with neither a walk nor outputs, which only a design without a Kalman filter
- * takes, needs the type named; it does not compile otherwise.
- *
- * @tparam NX  Plant states
- * @tparam NY  Measured outputs (0: d reaches no reading, C_d = 0)
- * @tparam ND  Disturbance states
- * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every tracked output)
- * @tparam NDW The disturbances @ref walk is sized for, ND (0: no walk given)
+ * @tparam NX  Plant state count
+ * @tparam NY  Measured output count (0 when `Cd` is omitted, meaning C_d = 0)
+ * @tparam ND  Disturbance state count
+ * @tparam NZ  Number of outputs held offset-free in `outputs` (0 means all tracked outputs)
+ * @tparam T   Scalar type, which must be the plant's
+ * @tparam NDW Disturbance count for `walk` (matches ND; 0 if omitted)
  *
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
@@ -313,25 +301,25 @@ PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<
  */
 template<size_t NX, size_t NY = 0, size_t ND = 1, size_t NZ = 0, typename T = double, size_t NDW = 0>
 struct CustomDisturbance {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
-    static constexpr size_t ny = NY;       ///< Readings C_d is on (0: left out)
-    static constexpr size_t nd = ND;       ///< Disturbance states
-    Matrix<NX, ND, T>       Bd{};          ///< B_d, how d enters the plant's state update: NX × ND, in the plant's time domain
-    Matrix<NY, ND, T>       Cd{};          ///< C_d, how d enters the readings directly: NY × ND (left out: zero, d reaches no reading)
+    using option_kind = kind::Disturbance; ///< Design option kind
+    static constexpr size_t ny = NY;       ///< Output count of C_d (0 if omitted)
+    static constexpr size_t nd = ND;       ///< Disturbance state count
+    Matrix<NX, ND, T>       Bd{};          ///< B_d (NX × ND): how d enters the plant's state update, in the plant's time domain
+    Matrix<NY, ND, T>       Cd{};          ///< C_d (NY × ND): how d enters the readings directly (left out: zero)
     // An array, so bare braces give NZ.
-    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once: the tracked ones, or some of a TrackedOutputs' beside it (left out: every tracked output)
-    Matrix<NDW, NDW, T> walk{};        ///< d's random walk q, ND × ND, positive definite, as InputDisturbance's: (units of d)²/s on a continuous plant, per step on a discrete one (left out: none, which a Kalman filter's design does not compile without)
+    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
+    Matrix<NDW, NDW, T> walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
-/** @brief An explicit disturbance model holding every tracked output offset-free: no list. */
+/** @brief Custom disturbance holding all tracked outputs offset-free (no explicit output list). */
 template<size_t NX, size_t NY, size_t ND, typename T, size_t NDW>
 struct CustomDisturbance<NX, NY, ND, 0, T, NDW> {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
-    static constexpr size_t ny = NY;       ///< Readings C_d is on (0: left out)
-    static constexpr size_t nd = ND;       ///< Disturbance states
-    Matrix<NX, ND, T>       Bd{};          ///< B_d, how d enters the plant's state update: NX × ND, in the plant's time domain
-    Matrix<NY, ND, T>       Cd{};          ///< C_d, how d enters the readings directly: NY × ND (left out: zero, d reaches no reading)
-    Matrix<NDW, NDW, T>     walk{};        ///< d's random walk q, ND × ND, positive definite, as InputDisturbance's: (units of d)²/s on a continuous plant, per step on a discrete one (left out: none, which a Kalman filter's design does not compile without)
+    using option_kind = kind::Disturbance; ///< Design option kind
+    static constexpr size_t ny = NY;       ///< Output count of C_d (0 if omitted)
+    static constexpr size_t nd = ND;       ///< Disturbance state count
+    Matrix<NX, ND, T>       Bd{};          ///< B_d (NX × ND): how d enters the plant's state update, in the plant's time domain
+    Matrix<NY, ND, T>       Cd{};          ///< C_d (NY × ND): how d enters the readings directly (left out: zero)
+    Matrix<NDW, NDW, T>     walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
 };
 
 // Sizes from the fields, in order: B_d, then C_d, the outputs and the walk, each or none. B_d gives
@@ -375,41 +363,48 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
  * @brief Feeds forward an input you measure but don't command, such as a load torque, a feed rate
  *        or the ambient temperature, read each tick.
  *
- * The law's target is the steady state under it, its design's res.target (target_d per unit
- * [d̂; d]): u = u_t(y_ref, d) − K·(x − x_t(y_ref, d)) on an LQ law and the QP posed
- * about that target on an MPC, which also holds d over its horizon; the runtime takes it each
- * tick, after the reference and its feedforward: control(y_ref, d), control(y_ref, x_ref, u_ref, d),
- * step(y_ref, d, m), step(y_ref, x_ref, u_ref, d, m). A filter (a KalmanNoise, ObserverPoles or an
- * ObserverGain; an MHE's window) takes it as a known input after u, its model's B being
- * [B, B_d], and its noise unchanged, so beside a disturbance model its d̂ estimates only the part
- * of a load that is not measured.
+ * The law's target becomes the steady state under the measured disturbance `d` (`res.target`, whose
+ * `target_d` maps `[d̂; d]`). An LQ law computes
+ * @f$u = u_t(y_{\text{ref}}, d) - K(x - x_t(y_{\text{ref}}, d))@f$. An MPC poses its QP about that
+ * target and holds `d` constant over the horizon.
  *
- * A regulator (no y_ref: no disturbance model, TrackedOutputs or IntegralAction) holds every output at
- * 0 under d, where a steady state can. With as many outputs as inputs and no unique steady state
- * it is refused (DesignStatus::singular). With more outputs than inputs no steady state holds
- * them all (a motor law that reads both speed and current under a load torque), and the design
- * does not compile: list the ones it holds, at most one per input, `TrackedOutputs{{i, …}}`, and
- * pass y_ref = 0.
+ * The runtime takes `d` each tick, after the reference and its feedforward: `control(y_ref, d)`,
+ * `control(y_ref, x_ref, u_ref, d)`, `step(y_ref, d, m)` or `step(y_ref, x_ref, u_ref, d, m)`. A
+ * regulator takes no `y_ref`: `control(d)`, `step(d, m)`.
  *
- * B_d is in the plant's time domain: continuous on a continuous plant, discretized with it by ZOH
- * (d held over the period), per step on a discrete one. On a plant whose input arrives late
- * (InputDelay) d enters the plant, not the delay states: it is not a command. On readings that
- * arrive late (OutputDelay) it reaches them as the plant moved under it until each was taken.
- * Unlike a disturbance model it is read, not estimated, and does not reach the readings directly.
+ * A filter (`KalmanNoise`, `ObserverPoles`, `ObserverGain`, or the window of an MHE) takes `d` as a
+ * known input after `u`, with input matrix `[B, B_d]` and its noise unchanged. Beside a disturbance
+ * model, its `d̂` then estimates only the part of the load that is not measured.
  *
- * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take NX, NM and the scalar from
- * the matrix, and a scalar is one state's, one input's: `MeasuredDisturbance{.Bd = 0.5}`. B_d has a
- * row per plant state, in the plant's scalar: another does not compile. An entry that is not finite
- * is refused with DesignStatus::bad_weights.
+ * A regulator (no `TrackedOutputs`, `IntegralAction` or disturbance model) holds every output at 0
+ * under `d`. With as many outputs as inputs and no unique steady state, it is refused with
+ * `DesignStatus::singular`. With more outputs than inputs, no steady state holds them all (a motor
+ * law that reads both speed and current under a load torque), and the design does not compile.
+ * List the outputs to hold, at most one per input, with `TrackedOutputs{{i, ...}}`, and pass
+ * `y_ref = 0`.
  *
- * @note Compare with MATLAB®'s measured-disturbance channels (setmpcsignals 'MD').
- * @tparam NX Plant states; NM Measured-disturbance inputs
+ * `Bd` is in the plant's time domain: continuous on a continuous plant, where it is discretized
+ * with the plant by ZOH (`d` held over the period), and per step on a discrete one. With an
+ * `InputDelay`, `d` enters the plant directly and not the delay states, because it is not a
+ * command. With an `OutputDelay`, a late reading holds the plant's motion under `d` up to when it
+ * was taken. Unlike a disturbance model, `d` is read and not estimated, and it does not reach the
+ * readings directly.
+ *
+ * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take `NX`, `NM` and the scalar type
+ * from the matrix. A scalar is one state's and one input's: `MeasuredDisturbance{.Bd = 0.5}`. `Bd`
+ * has one row per plant state, in the plant's scalar type; another size or type does not compile.
+ * An entry that is not finite is refused with `DesignStatus::bad_weights`.
+ *
+ * @note Compare with MATLAB®'s measured-disturbance channels (`setmpcsignals`, `'MD'`).
+ * @tparam NX Plant state count
+ * @tparam NM Measured-disturbance input count
+ * @tparam T  Scalar type, which must be the plant's
  */
 template<size_t NX, size_t NM, typename T = double>
 struct MeasuredDisturbance {
-    using option_kind = kind::MeasuredDisturbance; ///< Its kind of design option
-    static constexpr size_t inputs = NM;           ///< The measured inputs it carries
-    Matrix<NX, NM, T>       Bd{};                  ///< B_d, how the measured disturbance d enters the plant's state update: NX × NM, in the plant's time domain
+    using option_kind = kind::MeasuredDisturbance; ///< Design option kind
+    static constexpr size_t inputs = NM;           ///< Number of measured disturbance inputs
+    Matrix<NX, NM, T>       Bd{};                  ///< B_d (NX × NM): how d enters the plant's state update, in the plant's time domain
 };
 
 /** @brief Sizes from the matrix: `MeasuredDisturbance{Bd}`. */

@@ -69,18 +69,18 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Sets a repetitive controller's fundamental, learning gain, robustness filter DC gain and
- *        phase lead; Ts is passed beside it.
+ * @brief Specifies a repetitive controller's fundamental frequency, learning gain, robustness filter
+ *        DC gain, and phase lead; Ts is passed beside it.
  *
- * `design::repetitive({.w0 = 2.0 * pi * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, kTs)`: a
- * 50 Hz period at 1 kHz, N = 20 samples, the correction one sample early.
+ * Example: `design::repetitive({.w0 = 2.0 * pi * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, kTs)`
+ * at 1 kHz has a 50 Hz period of `N = 20` samples, and applies the correction one sample early.
  */
 template<typename T = double>
 struct RepetitiveSpec {
-    T w0{};       ///< The fundamental ω₀ of the periodic reference or disturbance [rad/s], > 0: N = round(2π/(ω₀·Ts)) samples per period
-    T gain{T{1}}; ///< The repetitive (learning) gain k_rc, in (0, 2], plant-dependent; default 1
-    T q{T{1}};    ///< The robustness filter's DC gain, in (0, 1], default 1: the scalar Q, or the scale of a binomial filter's taps
-    T lead{};     ///< The phase lead that offsets the plant's lag [s], ≥ 0, default 0: m = round(lead/Ts) samples, m plus the filter's half-width below N. A time within roundoff of a whole number of samples reads as that number, as an InputDelay's θ does
+    T w0{};       ///< Fundamental frequency ω₀ of the periodic reference or disturbance [rad/s], > 0; a period is N = round(2π/(ω₀·Ts)) samples
+    T gain{T{1}}; ///< Learning gain k_rc, in (0, 2], default 1; how much of that range is stable depends on the plant
+    T q{T{1}};    ///< Robustness filter's DC gain, in (0, 1], default 1: the scalar Q, or the scale of a binomial filter's taps
+    T lead{};     ///< Phase lead that offsets the plant's lag [s], ≥ 0, default 0; rounded to m = round(lead/Ts) samples, and m plus the filter's half-width must be below N. A time within roundoff of a whole number of samples counts as that number
 };
 
 /**
@@ -145,22 +145,21 @@ struct RepetitiveConfig {
 };
 
 /**
- * @brief Design result for the repetitive controller.
+ * @brief Design result for a repetitive controller.
  *
- * @tparam MaxQHalf  The robustness filter's largest half-width
- * @tparam MaxPeriod The buffer the runtime of a design made at start-up runs on (its Law's
- *                   ::Dense), the largest period plus filter half-width it may have
- *                   (design::repetitive<MaxPeriod>(spec, Ts)); 0: none, as a `constexpr` design's
- *                   Law sizes its buffer from its own period
+ * @tparam MaxQHalf  Maximum robustness-filter half-width
+ * @tparam MaxPeriod Buffer capacity in samples for a design made at start-up, whose Law's ::Dense
+ *                   runs on it: at least the period plus the filter's half-width. 0: none named, as
+ *                   a `constexpr` design's Law sizes its buffer from its own period
  */
 template<typename T = double, size_t MaxQHalf = 0, size_t MaxPeriod = 0>
 struct [[nodiscard]] RepetitiveResult {
-    static constexpr size_t q_half_max = MaxQHalf;  ///< The robustness filter's largest half-width
-    static constexpr size_t period_max = MaxPeriod; ///< The buffer a design made at start-up runs on (0: none named)
+    static constexpr size_t q_half_max = MaxQHalf;  ///< Maximum robustness-filter half-width
+    static constexpr size_t period_max = MaxPeriod; ///< Buffer capacity of a design made at start-up, in samples (0: none named)
 
-    RepetitiveConfig<T, MaxQHalf> config{};                            ///< The period, the gain, the robustness filter and the lead in whole samples
-    bool                          success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                  status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    RepetitiveConfig<T, MaxQHalf> config{};                            ///< Period N, learning gain, robustness filter taps, and whole-sample phase lead
+    bool                          success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus                  status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -200,64 +199,68 @@ using repetitive_options = option_set<>;
 } // namespace detail
 
 /**
- * @brief Designs a plug-in repetitive controller with a scalar robustness filter Q = q, deployed at
- *        Ts.
+ * @brief Designs a plug-in repetitive controller with a scalar robustness filter Q = q, deployed at Ts.
  *
- * Repetitive control rejects a periodic reference or disturbance and all its harmonics with one
- * delay loop: the internal model of the periodic signal, a positive-feedback delay line of one
- * fundamental period, N = round(2π/(ω₀·Ts)) samples. That one model puts (near-)infinite loop
- * gain at the fundamental and at every harmonic at once, which is why one repetitive block
- * out-rejects a stack of individual resonators. It is a plug-in: it sits beside any base
- * controller and adds a correction, u = base.step(r, y) + rc.step(r − y). It takes no options: it
- * is an add-on, clamped with the law it adds to, which holds the limits. The design deploys as
- * `Law<kRes, T>`, or as a RepetitiveController built from the result.
+ * Designs a plug-in repetitive controller, which rejects a periodic reference or disturbance and all
+ * its harmonics with one delay loop. The loop is the internal model of the periodic signal: a
+ * positive-feedback delay line of one fundamental period,
+ * @f$N = \operatorname{round}(2\pi / (\omega_0 T_s))@f$ samples. That one model puts infinite or
+ * nearly infinite loop gain at the fundamental and at every harmonic at once, so it rejects more than
+ * a stack of individual resonators does. It sits beside any base controller and adds a correction:
+ * `u = base.step(r, y) + rc.step(r - y)`. It takes no options, because the correction is clamped
+ * together with the command of the law it adds to, and that law holds the limits. Deploy as
+ * `Law<kRes, T>` or construct a `RepetitiveController` from the result.
  *
- * This form computes the period N and validates the tuning, with the scalar robustness filter
- * Q = q. It refuses an invalid spec with a status (rather than asserting) so it composes in
- * `constexpr` design code. The scalar follows Ts, so a braced spec needs no template argument.
+ * This overload computes the period `N`, checks the spec, and uses the scalar robustness filter
+ * `Q = q`. It refuses an invalid spec with a status and asserts nothing, so it can be used inside
+ * `constexpr` design code. The scalar type follows `Ts`, so a braced spec needs no template argument.
  *
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, kTs); // 50 Hz at 10 kHz: N = 200
- * static constinit Law<kRep, float> rc;                                      // a buffer of N samples
- * float u = base.step(r, y) + rc.step(r - y);                                // plug-in correction
+ * static constinit Law<kRep, float> rc;                                   // delay buffer of N samples
+ * float u = base.step(r, y) + rc.step(r - y);                             // plug-in correction
  * @endcode
  *
- * A design made at start-up (the grid's frequency measured at init) names the buffer its runtime
- * runs on, the largest N it may have, as MaxPeriod. Its Law's ::Dense runs on that buffer, a
- * RepetitiveController<256, float> here. A period that does not fit it is refused with
- * invalid_parameter.
+ * A design made at start-up, for example from a grid frequency measured at init, names its buffer's
+ * capacity as `MaxPeriod`: the largest `N` it may have. Its Law's `::Dense` runs on that buffer, a
+ * `RepetitiveController<256, float>` in the example below. A period longer than `MaxPeriod` is refused
+ * with `DesignStatus::invalid_parameter`.
  *
  * @code
  * static const auto kRep = design::repetitive<256>({.w0 = w_measured}, kTs);
  * Law<kRep, float>::Dense rc{kRep.as<float>()};
  * @endcode
  *
- * @tparam MaxPeriod The buffer the runtime of a design made at start-up runs on, its Law's ::Dense
- *                   (0: a `constexpr` design's, its own period)
- * @param spec The fundamental ω₀, the gain k_rc, the filter's DC gain q and the lead, its m = round(lead/Ts) samples below N.
- * @param Ts The law's sample period [s], finite and positive.
+ * @tparam MaxPeriod Buffer capacity in samples for a design made at start-up, whose Law's ::Dense
+ *                   runs on it: at least N. 0 (default) is for a `constexpr` design, whose Law sizes
+ *                   its buffer from N.
+ * @param spec Fundamental frequency ω₀, learning gain k_rc, filter DC gain q, and phase lead (with m = round(lead/Ts) < N).
+ * @param Ts Controller sample period [s], finite and positive.
  * @param opts None: an option does not compile, as the law it adds to holds the limits.
- * @return The design, a @ref RepetitiveResult with the tuning: the period, the gain, the robustness
- *         filter and the lead in whole samples (RepetitiveConfig::lead_samples).
+ * @return Design result (@ref RepetitiveResult) holding the period N, learning gain, robustness
+ *         filter, and phase lead in whole samples (`RepetitiveConfig::lead_samples`).
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: a spec out of its domain (a lead negative, not finite or of N samples or
- *   more), a period below 2 samples or, with a MaxPeriod, one past it.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: a spec field is out of domain (a lead that is negative, not finite, or `N`
+ *   samples or more included), the period is below 2 samples, or, with a `MaxPeriod`, the period is
+ *   longer than it.
  *
  * @par Algorithm
- * The standard discrete realization, with the robustness filter Q(z) and the integer phase lead m:
+ * This is the standard discrete realization, with the robustness filter Q(z) and the phase lead m in
+ * whole samples:
  * @f[
- *   w_k = Q(z)\,w_{k-N} + e_k,\qquad u_{rc,k} = k_{rc}\,Q(z)\,w_{k-N+m},
+ *   w_k = Q(z)\,w_{k-N} + e_k,\qquad u_{rc,k} = k_{rc}\,Q(z)\,w_{k-N+m} .
  * @f]
- * the memory a buffer of N samples and the correction phase-advanced by m. A scalar Q in (0, 1]
- * rolls the model's gain off uniformly over the harmonics, trading some steady-state rejection for
- * stability where the plant's phase is uncertain. Q filters the output tap as well as the memory,
- * so it multiplies the whole learning loop, and the stability condition is
- * @f$\|Q(1 - k_{rc} z^m G_o)\|_\infty < 1@f$, with @f$G_o@f$ the base loop's map from the
- * correction to y. The lead, a time, is rounded to whole samples, m = round(lead/Ts), to apply the
- * correction a few samples early against the plant's transport lag.
+ * The memory @f$w@f$ is a buffer of @f$N@f$ samples. The lead is a time, rounded to
+ * @f$m = \operatorname{round}(\text{lead}/T_s)@f$ samples, and it applies the correction @f$m@f$
+ * samples early to offset the plant's lag. A scalar @f$Q \in (0, 1]@f$ lowers the model's gain
+ * uniformly over the harmonics, which trades some steady-state rejection for stability where the
+ * plant's phase is uncertain. @f$Q@f$ filters the output tap as well as the memory, so it multiplies
+ * the whole learning loop, and the stability condition is
+ * @f$\|Q(1 - k_{rc} z^m G_o)\|_\infty < 1@f$, where @f$G_o@f$ is the base loop's map from the
+ * correction to @f$y@f$.
  *
  * @note Compare with MATLAB®, which has no single builtin: the internal model is a delay loop,
  *       `N = round(2 * pi / (w0 * Ts))`, `w(k) = q * w(k-N) + e(k)` and
@@ -286,31 +289,34 @@ template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
  * @brief Designs a plug-in repetitive controller with a binomial zero-phase FIR robustness filter,
  *        deployed at Ts.
  *
- * Builds the unity-DC-gain binomial robustness filter of half-width M, scaled by the spec's q:
- * q_i = q·C(2M, M+i)/4^M (M=1 → q·[1,2,1]/4, M=2 → q·[1,4,6,4,1]/16, …). This rolls the model
- * gain off the high harmonics for robust stability while preserving (near-)full rejection of the
- * low harmonics — the standard choice over a scalar Q. The rest is design::repetitive's.
+ * Builds the zero-phase binomial robustness filter of half-width `M`, its DC gain scaled by the
+ * spec's `q`: @f$q_i = q\,\binom{2M}{M+i} / 4^M@f$. `M = 1` gives `q * [1, 2, 1] / 4`, and `M = 2`
+ * gives `q * [1, 4, 6, 4, 1] / 16`. The filter rolls the model's gain off at the high harmonics for
+ * robust stability and keeps nearly full rejection of the low ones, so it is the standard choice over
+ * a scalar `Q`. The rest is as on `design::repetitive`.
  *
- * @tparam M         FIR Q half-width (the binomial order); MaxQHalf of the result
- * @tparam MaxPeriod As design::repetitive's: the buffer of a design made at start-up, N + M at most
- * @param spec The fundamental ω₀, the gain k_rc, the binomial filter's scale q and the lead, with m = round(lead/Ts) and m + M < N.
- * @param Ts The law's sample period [s], finite and positive.
- * @param opts None, as design::repetitive's.
- * @return The design, a @ref RepetitiveResult with the tuning; refused as design::repetitive's.
+ * @tparam M         Half-width of the FIR robustness filter (the binomial order), the result's MaxQHalf.
+ * @tparam MaxPeriod Buffer capacity in samples for a design made at start-up, at least N + M; 0 for a `constexpr` design.
+ * @param spec Fundamental frequency ω₀, learning gain k_rc, binomial filter scale q, and phase lead (requiring m + M < N).
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param opts None: an option does not compile, as on design::repetitive.
+ * @return Design result (@ref RepetitiveResult) holding the period N, learning gain, binomial filter
+ *         taps, and phase lead in whole samples.
  *
  * @par Errors
- * - `invalid_parameter`: a lead m with m + M ≥ N, as the filter's window on the memory must lie
- *   in the past.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: as on `design::repetitive`, and also where `m + M ≥ N`, as the filter's
+ *   window on the memory must lie in the past, or, with a `MaxPeriod`, where `N + M` is above it.
  *
  * @par Algorithm
  * The robustness filter is a zero-phase FIR with symmetric taps,
  * @f[
- *   Q(z) = \sum_{i=-M}^{M} q_i z^{-i},\qquad q_i = q_{-i},
+ *   Q(z) = \sum_{i=-M}^{M} q_i z^{-i},\qquad q_i = q_{-i} .
  * @f]
- * which keeps near-unity gain on the low harmonics, so full rejection there, and rolls off to
- * about 0 near Nyquist for robust stability, without adding phase. It is realizable inside the
- * loop because Q multiplies the N-delayed signal: its future taps read samples already buffered,
- * for m + M < N.
+ * It keeps near-unity gain on the low harmonics, so rejection there is nearly full, and rolls off to
+ * about 0 near Nyquist for robust stability. It adds no phase. It can run inside the loop because
+ * @f$Q@f$ multiplies the signal delayed by @f$N@f$ samples: its future taps read samples that are
+ * already in the buffer, as long as @f$m + M < N@f$.
  */
 template<size_t M, size_t MaxPeriod = 0, typename T = double, typename... Opts>
 [[nodiscard]] constexpr RepetitiveResult<T, M, MaxPeriod> repetitive_binomial(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {

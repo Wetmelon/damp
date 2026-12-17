@@ -19,43 +19,45 @@ namespace damp::design {
 
 /**
  * @struct AntiWindup
- * @brief Sets how fast a PID's or PR's internal states unwind after the command is clamped, and
- *        limits those states.
+ * @brief Sets how fast a PID's integral term or a PR's resonant terms unwind after a clamp, and
+ *        bounds them.
  *
- * The memory is the law's integrating term, a PID's integral term I or a PR's resonant terms. It
- * enters the command with unit gain, so it is in u's units. Without an AntiWindup, as with a
- * tracking time of 0, the memory holds where it would push a clamped command further (conditional
- * integration): it keeps what it carries, which is why that is the default, as on the LQ laws
- * (IntegralAction). A tracking time T_t > 0 unwinds it by back-calculation instead,
- * min(T_s/T_t, 1) of the clamp's excess each tick. `.limits` clamps the memory itself, in u's
- * units. Neither changes the linear law, so they are an option and not a gain: the law's gains are
- * the same with or without it, and the runtime holds the tracking time beside them, which
- * set_gains retunes.
+ * It acts on the law's memory: a PID's integral term I, or a PR's resonant terms. That memory
+ * enters the command with unit gain, so it is in u's units.
  *
- * Not IntegralAction, which an LQ design takes: there the integrators themselves are the option, so
- * their tracking time is a field of it, and its `.limits` bound ξ ≈ ∫e dt, which a gain row turns
- * into u. A law that holds its memory as a term of the command, already in u's units, has its
- * clamp in u's units too: the designs that take an AntiWindup refuse an IntegralAction at compile
- * time, with a message that names AntiWindup in its place. A tracking time below 0 or not finite,
- * or limits that are not a box, are refused with DesignStatus::invalid_parameter.
+ * Without an `AntiWindup`, or with `.tracking_time = 0`, the law uses conditional integration: the
+ * memory holds its value where the next step would push a clamped command further past its limit.
+ * This is the default, as on the LQ laws (`IntegralAction`). A `.tracking_time` @f$T_t > 0@f$ uses
+ * back-calculation instead, which takes @f$\min(T_s / T_t, 1)@f$ of the clamp's excess out of the
+ * memory each tick. `.limits` clamps the memory itself, in u's units. Neither field changes the
+ * linear law, so this is an option and not one of the gains. The runtime keeps the tracking time
+ * beside the gains, and `set_gains()` retunes it.
  *
- * The same T_t governs the law's own clamp and a clamp after it, reported with back_calculate(u_sat,
- * u_ff), and holding suits both: a clamp is a clamp wherever it sits. An input from another source
- * (an operator, another law) is not a clamp; that is what track(u, r, y) is for.
+ * An LQ design takes an `IntegralAction` instead. There the integrators themselves are the option,
+ * so their tracking time is a field of it, and its `.limits` bound @f$\xi \approx \int e\,dt@f$,
+ * which a gain row turns into u. The designs that take an `AntiWindup` refuse an `IntegralAction`
+ * at compile time, with a message that names `AntiWindup`. A tracking time that is negative or not
+ * finite, or `.limits` that are not a box, are refused with `DesignStatus::invalid_parameter`.
  *
- * @note Compare with MATLAB®'s PID Controller block, whose back-calculation coefficient Kb (its own
- *       saturation) and tracking coefficient Kt (the TR input, which back_calculate takes here) are
- *       both ≈ 1/T_t. Damp has one T_t for the two, and its 0 is the block's clamping method.
+ * The same tracking time applies to the law's own limits (`ActuatorLimits` and
+ * `ActuatorRateLimits`) and to a clamp after the law, reported with `back_calculate(u_sat, u_ff)`.
+ * An input from another source, such as an operator or another law, is not a clamp: call
+ * `track(u, r, y)` while that source drives the plant.
+ *
+ * @note Compare with MATLAB®'s PID Controller block, where back-calculation gain Kb (internal
+ *       saturation) and tracking gain Kt (external TR input, corresponding to `back_calculate`)
+ *       are both ≈ 1/T_t. Damp uses one T_t for both, with T_t = 0 corresponding to the block's
+ *       clamping method.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
  *      integration
- * @tparam T The scalar (converted to the design's)
+ * @tparam T Scalar type (converted to the design's scalar type)
  */
 template<typename T = double>
 struct AntiWindup {
-    using option_kind = kind::AntiWindup;                ///< Its kind of design option
-    T                                   tracking_time{}; ///< The back-calculation tracking time T_t [s], ≥ 0; 0, the default, holds the memory instead (conditional integration)
-    damp::type_identity_t<Bounds<1, T>> limits{};        ///< The memory's own limits [units of u]: a PID's I term, a PR's resonant sum; left out, unbounded
+    using option_kind = kind::AntiWindup;                ///< Design option kind
+    T                                   tracking_time{}; ///< Back-calculation tracking time T_t [s], ≥ 0; 0 (default) uses conditional integration (clamping)
+    damp::type_identity_t<Bounds<1, T>> limits{};        ///< Bounds on the memory itself [units of u]: a PID's I term, or the sum of a PR's resonant terms; unbounded if omitted
 };
 
 namespace detail {

@@ -48,24 +48,25 @@ namespace design {
 
 /**
  * @struct ESOGains
- * @brief Tunes an extended-state observer by its bandwidth ω_o and the plant's gain b₀.
+ * @brief Tunes an extended-state observer by its bandwidth ωo and the plant's gain b₀.
  *
- * design::eso's input, `design::eso<2>({.wo = 40.0, .b0 = 20.0}, Ts)`, and the observer half of
- * design::adrc's (ADRCGains).
+ * It is the input of `design::eso`, as in `design::eso<2>({.wo = 40.0, .b0 = 20.0}, Ts)`, and the
+ * observer half of the gains `design::adrc` takes (ADRCGains).
  *
  * @tparam T Scalar type (deduced from wo when the type is named)
  */
 template<typename T = double>
 struct ESOGains {
-    T                        wo{}; ///< Observer bandwidth: every pole at −ω_o, > 0 [rad/s]
-    damp::type_identity_t<T> b0{}; ///< Plant high-frequency gain, y⁽ⁿ⁾ = f + b₀u (finite; < 0 for a reverse-acting plant)
+    T                        wo{}; ///< Observer bandwidth ωo [rad/s], > 0: every observer pole is at −ωo
+    damp::type_identity_t<T> b0{}; ///< Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite (< 0 for a reverse-acting plant; 0 for a plain differentiator)
 };
 
 /**
- * @brief Extended-state observer design: continuous β and the discrete ESO at T_s
+ * @brief Extended-state observer design: the continuous gains β and the discrete ESO at Ts.
  *
- * @f$\bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1}@f$, @f$\hat z_k = \bar z_k + L (y_k - \bar z_{k,0})@f$.
- * Use .as\<U\>() to convert (e.g. double to float).
+ * The runtime ticks @f$\bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1}@f$, then
+ * @f$\hat z_k = \bar z_k + L (y_k - \bar z_{k,0})@f$. Use `.as<U>()` to convert to another scalar, such
+ * as `double` to `float`.
  *
  * @see "Discrete implementation and generalization of the extended state observer"
  *      (Miklosovic, Radke & Gao, 2006), ACC
@@ -74,23 +75,23 @@ template<size_t NX, typename T = double>
 struct [[nodiscard]] ESOResult {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
 
-    T wo{}; ///< Observer bandwidth, all poles at −ω_o [rad/s]
-    T b0{}; ///< Plant high-frequency gain: y⁽ⁿ⁾ = f + b₀ u
+    T wo{}; ///< Observer bandwidth ωo [rad/s], placing all continuous poles at −ωo
+    T b0{}; ///< Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u
 
-    ColVec<NX + 1, T> beta{}; ///< Continuous ESO gains (poles at −ω_o)
+    ColVec<NX + 1, T> beta{}; ///< Continuous ESO gains β placing poles at −ωo (for analysis)
 
-    Matrix<NX + 1, NX + 1, T> Phi{};   ///< ZOH state map Φ of the chain of integrators
-    ColVec<NX + 1, T>         Gamma{}; ///< ZOH input map Γ on u_{k−1}
-    ColVec<NX + 1, T>         L{};     ///< Current-estimator gain on the innovation y_k − z̄_k,₀
+    Matrix<NX + 1, NX + 1, T> Phi{};   ///< Discrete ZOH state transition matrix Φ of the integrator chain
+    ColVec<NX + 1, T>         Gamma{}; ///< Discrete ZOH input vector Γ applied to the previous command u[k−1]
+    ColVec<NX + 1, T>         L{};     ///< Current-estimator innovation gain L on y − z̄₀
 
-    bool         success{false};                      ///< status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
-    T            Ts{0};                               ///< Sample time of the tick [s]
+    bool         success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    T            Ts{0};                               ///< Fixed-rate tick sample period [s]
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief Estimation-error dynamics (I − L C)Φ; eigenvalues e^{−ω_o T_s}. */
+    /** @brief Estimation-error dynamics (I − L C)Φ, with all eigenvalues at exp(−ωo·Ts). */
     [[nodiscard]] constexpr Matrix<NX + 1, NX + 1, T> error_dynamics() const {
         Matrix<NX + 1, NX + 1, T> E{};
         for (size_t i = 0; i <= NX; ++i) {
@@ -181,53 +182,51 @@ using eso_options = option_set<>;
 } // namespace detail
 
 /**
- * @brief Designs an extended-state observer of a first- or second-order chain, every pole at −ω_o,
+ * @brief Designs an extended-state observer of a first- or second-order chain, every pole at −ωo,
  *        deployed at Ts.
  *
- * The Han–Gao extended-state observer for the SISO chain y⁽ⁿ⁾ = f + b₀u: it estimates the output,
- * its derivatives, and the lumped disturbance f (model error, load, unknown input), with no plant
- * A, B, C. ADRC is this observer plus a PD law that cancels f̂; the observer is the part people run
- * on its own, a robust differentiator or disturbance estimate. The result runs on ESO,
- * `ESO obs{res.as<float>()}` or `Law<kRes, T>`, whose predict advances the state, update corrects
- * it with the measurement, and step does both.
+ * This is the Han–Gao extended-state observer (ESO) for the SISO chain y⁽ⁿ⁾ = f + b₀u. It estimates the
+ * output, its derivatives and the lumped disturbance f (model error, load, unknown input), and needs no
+ * plant matrices A, B, C. ADRC is this observer plus a PD law that cancels f̂ (see `design::adrc`). The
+ * observer also serves on its own, as a differentiator or a disturbance estimate. The result runs on ESO,
+ * `ESO obs{res.as<float>()}` or `Law<kRes, T>`. Its `predict` advances the state, `update` corrects it
+ * with the measurement, and `step` does both.
  *
- * It estimates ŷ, then ẏ for NX = 2, then f̂, for y⁽ⁿ⁾ = f + b₀ u, every observer pole at
- * @f$-\omega_o@f$ (binomial β, the continuous design's gains, for analysis). Only plant orders
- * NX = 1 and NX = 2 (ESO dimension NX+1), same as linear ADRC. The observer never divides by b₀:
- * a negative b₀ is a reverse-acting plant (design::adrc takes one too), and b₀ = 0 with u = 0 is a
- * plain differentiator of y.
+ * The estimate is [ŷ, f̂] for NX = 1 and [ŷ, ẏ, f̂] for NX = 2, with every observer pole at
+ * @f$-\omega_o@f$. The continuous design's gains β (binomial) are in the result for analysis. Only plant
+ * orders NX = 1 and NX = 2 are supported, as in linear ADRC. The observer never divides by b₀. A negative
+ * b₀ is a reverse-acting plant, which `design::adrc` takes too, and b₀ = 0 with u = 0 is a plain
+ * differentiator of y.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // ω_o, b₀, then T_s
+ * constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // the gains, then Ts
  * static constinit ESO obs{res.as<float>()};
  * // ISR: z = [ŷ, ẏ, f̂]
  * const auto z = obs.step(y, u_applied);
  * const float fhat = obs.disturbance();
  * @endcode
  *
- * @tparam NX The plant's order n: 1 or 2, another does not compile. The observer estimates NX + 1
- *            states.
- * @param gains The observer bandwidth ω_o and the plant's high-frequency gain b₀
- * @param Ts The runtime's sample period, finite and positive [s]
+ * @tparam NX The plant's order n: 1 or 2, another does not compile. The observer estimates NX + 1 states.
+ * @param gains The observer bandwidth ωo [rad/s] and the plant's high-frequency gain b₀.
+ * @param Ts The runtime's sample period [s], finite and positive.
  * @param opts None: an option does not compile.
- * @return The design, an @ref ESOResult, with β, Φ, Γ and L.
+ * @return The design, an @ref ESOResult, with β, Φ, Γ, L and the status.
  *
  * @par Errors
- * - `invalid_sample_time`: a Ts that is not finite and positive, refused first, as every design
- *   refuses one.
- * - `invalid_parameter`: an observer bandwidth that is not finite and positive or a b₀ that is not
- *   finite; a product ωₒ·Ts below eps of T, where the observer would never correct; gains that do
+ * - `invalid_sample_time`: Ts is not finite and positive. This is checked first.
+ * - `invalid_parameter`: the bandwidth `wo` is not finite and positive; `b0` is not finite; the product
+ *   `wo * Ts` is below the machine epsilon of T, where the observer would never correct; or a gain does
  *   not fit in T.
  *
  * @par Algorithm
- * The design builds the discrete ESO the runtime ticks (Miklosovic, Radke & Gao, 2006). The ESO's
- * linear dynamics, A the chain of integrators,
+ * The design builds the discrete ESO the runtime ticks (Miklosovic, Radke & Gao, 2006). The ESO's linear
+ * dynamics, with A the chain of integrators,
  * @f[
- *   \dot z = A z + B u + \beta (y - C z),
+ *   \dot z = A z + B u + \beta (y - C z)
  * @f]
- * are discretized by ZOH (@ref discretize), exact for this model, to @f$(\Phi, \Gamma)@f$. The
- * current estimator
+ * are discretized by ZOH (`discretize`), exact for this model, to @f$(\Phi, \Gamma)@f$. The current
+ * estimator
  * @f[
  *   \bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1},\qquad
  *   \hat z_k = \bar z_k + L\,(y_k - C \bar z_k)
@@ -239,11 +238,10 @@ using eso_options = option_set<>;
  *   n = 3:\ L = \begin{bmatrix} 1-\lambda^3 \\ \tfrac{3}{2}(1-\lambda)^2(1+\lambda)/T_s \\
  *              (1-\lambda)^3/T_s^2 \end{bmatrix}.
  * @f]
- * The result carries @f$\Phi@f$, @f$\Gamma@f$ and @f$L@f$, and the runtime ticks those two
- * equations directly. The innovation @f$y_k - C \bar z_k@f$ is formed first, so a large
- * @f$|y|@f$ does not cancel inside the disturbance estimate. Unlike a forward-Euler step of
- * the continuous ESO, whose poles @f$1 - \omega_o T_s@f$ leave the unit circle for
- * @f$\omega_o T_s > 2@f$, these poles stay at @f$e^{-\omega_o T_s}@f$ for any @f$\omega_o T_s@f$.
+ * The runtime ticks the two equations of the current estimator directly. It forms the innovation
+ * @f$y_k - C \bar z_k@f$ first, so a large @f$|y|@f$ does not cancel inside the disturbance estimate. The
+ * poles stay at @f$e^{-\omega_o T_s}@f$ for any @f$\omega_o T_s@f$. Those of a forward-Euler step of the
+ * continuous ESO, @f$1 - \omega_o T_s@f$, leave the unit circle for @f$\omega_o T_s > 2@f$.
  *
  * @see "From PID to Active Disturbance Rejection Control" (Han, 1998)
  * @see "Discrete implementation and generalization of the extended state observer"
@@ -343,15 +341,15 @@ struct ESOStore {
  * Discrete Han–Gao ESO for y⁽ⁿ⁾ = f + b₀ u. State is [ŷ, (ẏ,) f̂]. The tick is the
  * ZOH current estimator design::eso builds, in innovation form.
  *
- * Same verbs as the other estimators. predict(u) advances the state one period with the
- * input the plant holds over it; call it alone through a missed sample. update(y) corrects
- * the state without advancing time, and last_status() says whether it took the reading: one that
- * is not finite, or any on an ESO that is not valid(), is refused and the state left as it was. step(y, u) is the fused tick: u is the input applied over
- * the last period, then y corrects. innovation() is the last reading's y − ŷ, kept as
- * FixedGainObserver keeps its own: one scalar of RAM, on every store.
+ * It ticks as the other estimators do. predict(u) advances the state one period with the input the
+ * plant holds over it; call it alone through a missed sample. update(y) corrects the state without
+ * advancing time, and last_status() says whether it took the reading. A reading that is not finite, or
+ * any reading on an ESO that is not valid(), is refused, and the state is left as it was. step(y, u) is
+ * the fused tick, with u the input applied over the last period. innovation() is the last reading's
+ * y − ŷ, kept as FixedGainObserver keeps its own: one scalar of RAM, on every store.
  *
- * Low-latency ISR: update(y), compute and write the command, back_calculate(u_sat), predict().
- * step(y) is predict() then update(y).
+ * A low-latency ISR runs update(y), computes and writes the command, then back_calculate(u_sat) and
+ * predict(). step(y) is predict() then update(y).
  *
  * @see "Discrete implementation and generalization of the extended state observer"
  *      (Miklosovic, Radke & Gao, 2006), ACC

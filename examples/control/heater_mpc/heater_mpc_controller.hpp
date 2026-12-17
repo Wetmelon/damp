@@ -5,7 +5,7 @@
 
 /**
  * @file heater_mpc_controller.hpp
- * @brief Heater with dead time — MPC with a disturbance model, the dead time in one sample (flashable)
+ * @brief Heater with dead time — an MPC with a disturbance model, the dead time held as one delay state
  *
  * Folder layout:
  *

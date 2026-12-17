@@ -35,21 +35,22 @@ namespace design {
 
 /**
  * @struct SMCGains
- * @brief Gives a first-order sliding-mode law its surface slope λ, its switching gain k, the plant's
- *        input gain b₀ and its boundary layer φ.
+ * @brief Specifies a first-order sliding-mode controller's surface slope λ, switching gain k, plant
+ *        input gain b₀, and boundary-layer thickness φ.
  *
- * design::smc's input, the result's gains, and what SMCController::gains and set_gains read and
- * take. SMC has no gain formula: you pick λ and k (SMCController says how). The caller names
- * each number, `design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, Ts)`.
+ * Passed to `design::smc`, stored in `SMCResult::gains`, and retuned at run time with
+ * `SMCController::gains()` and `set_gains()`. SMC has no gain formula: you choose `lambda` and `k`,
+ * and `SMCController`'s documentation says how. Give each number by name:
+ * `design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, Ts)`.
  *
  * @tparam T Scalar type (deduced from lambda when the type is named)
  */
 template<typename T = double>
 struct SMCGains {
-    T                        lambda{}; ///< The sliding surface's slope λ in s = λe + ė [1/s], > 0: larger is faster and noisier
-    damp::type_identity_t<T> k{};      ///< The switching gain k, > 0, above the lumped disturbance's bound on ÿ
-    damp::type_identity_t<T> b0{};     ///< The plant's input gain b₀ in ÿ = f + b₀u, finite and nonzero; < 0 for a reverse-acting plant
-    damp::type_identity_t<T> phi{};    ///< The boundary layer's thickness φ, ≥ 0; 0, the default, is the hard relay sign(s), and φ > 0 the saturation sat(s/φ)
+    T                        lambda{}; ///< Sliding surface slope λ in s = λe + ė [1/s], > 0 (larger is faster but amplifies noise)
+    damp::type_identity_t<T> k{};      ///< Switching gain k, > 0; choose it above the lumped disturbance's bound on ÿ
+    damp::type_identity_t<T> b0{};     ///< Plant input gain b₀ in ÿ = f + b₀u, finite and nonzero (< 0 for a reverse-acting plant)
+    damp::type_identity_t<T> phi{};    ///< Boundary-layer thickness φ, ≥ 0; 0 (default) is the hard relay sign(s), φ > 0 the saturation sat(s/φ)
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -93,11 +94,11 @@ struct SMCLimits {
  */
 template<typename T = double>
 struct [[nodiscard]] SMCResult {
-    SMCGains<T>  gains{};                             ///< The gains λ, k, b₀ and φ
-    SMCLimits<T> limits{};                            ///< The limits the law starts with: on the command and on its move
-    T            Ts{T{0}};                            ///< The sample period of the tick [s]
-    bool         success{false};                      ///< status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    SMCGains<T>  gains{};                             ///< Controller gains λ, k, b₀, and φ
+    SMCLimits<T> limits{};                            ///< Initial limits on the command and command rate
+    T            Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
+    bool         success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -126,17 +127,19 @@ struct [[nodiscard]] SMCResult {
 };
 
 /**
- * @brief Designs a first-order sliding-mode law from the gains you pick, deployed at Ts.
+ * @brief Designs a first-order sliding-mode controller from the gains you choose, deployed at Ts.
  *
- * A first-order sliding-mode law for a SISO plant ÿ = f + b₀u. It forces the tracking error onto
- * the sliding surface s = λe + ė and keeps it there under a bounded disturbance and model error,
- * with the relay (k/b₀)·sign(s), or its saturation sat(s/φ) inside a boundary layer φ. The design
- * deploys as `Law<kRes, T>`, or as an SMCController built from the result.
+ * Designs a first-order sliding-mode controller for a SISO plant @f$\ddot y = f + b_0 u@f$. It
+ * forces the tracking error onto the sliding surface @f$s = \lambda e + \dot e@f$ and keeps it there
+ * under a bounded disturbance and model error. The command is the relay
+ * @f$(k/b_0)\,\operatorname{sign}(s)@f$, or with a boundary layer @f$\varphi > 0@f$ the saturation
+ * @f$(k/b_0)\,\operatorname{sat}(s/\varphi)@f$, a linear ramp inside @f$|s| < \varphi@f$. Deploy as
+ * `Law<kRes, T>` or construct an `SMCController` from the result.
  *
- * There is no synthesis: SMC is tuned by choosing λ and k (SMCController says how). The design
- * checks them and deploys them at the loop's period, with the limits among the options. The
- * scalar follows Ts, so braced gains need no template argument. An option other than an
- * ActuatorLimits and an ActuatorRateLimits, each once on one input, does not compile.
+ * SMC has no gain formula: you choose `lambda` and `k`, and `SMCController`'s documentation says
+ * how. This call checks the gains and deploys them at `Ts` with the limits among the options. The
+ * scalar type follows `Ts`, so braced gains need no template argument. An option other than one
+ * `ActuatorLimits` and one `ActuatorRateLimits`, each on one input, does not compile.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -145,33 +148,40 @@ struct [[nodiscard]] SMCResult {
  * static constinit Law<kSmc, float> smc; // each tick: u = smc.step(r, y);
  * @endcode
  *
- * The relay is k/b₀ in u's units, so a b₀ < 0, a reverse-acting plant, turns it around: b₀u is
- * −k·sat(s/φ) either way, as design::adrc takes one.
+ * A negative @f$b_0@f$ is a reverse-acting plant. The relay is scaled by @f$1/b_0@f$, so its command
+ * changes sign with @f$b_0@f$ and @f$b_0 u = k\,\operatorname{sat}(s/\varphi)@f$ either way.
+ * `design::adrc` takes a negative @f$b_0@f$ in the same way.
  *
- * @param gains The gains λ [1/s], k, b₀ and φ.
- * @param Ts The law's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref SMCResult with the gains, the limits the law starts with and Ts.
+ * @param gains Sliding-mode parameters: λ [1/s], k, b₀, and φ.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref SMCResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Options
- * - `ActuatorLimits`: the command step returns is clamped into them. The law keeps only the last
- *   error, for the backward difference ė, so the clamp winds nothing up.
- * - `ActuatorRateLimits`: a move limit turns the relay's jumps between ±k/b₀ into ramps.
+ * - `ActuatorLimits`: clamps the command `step()` returns. The controller keeps only the last error,
+ *   for the backward difference ė, so the clamp winds nothing up.
+ * - `ActuatorRateLimits`: limits the command's rate, which turns the relay's jumps between `±k/b₀`
+ *   into ramps.
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: λ or k not finite and positive, b₀ zero or not finite, φ below 0 or not
- *   finite, a coefficient (k/b₀, 1/T_s, 1/φ) that overflows, or an ActuatorLimits or ActuatorRateLimits
- *   that is not a box.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `lambda` or `k` is not finite and positive, `b0` is zero or not finite,
+ *   `phi` is negative or not finite, a coefficient (`k/b0`, `1/Ts`, `1/phi`) overflows, or an
+ *   `ActuatorLimits` or `ActuatorRateLimits` is not a box.
  *
  * @par Algorithm
- * With e = r − y, the surface s = λe + ė is a line on which the error decays as e(0)·e^{−λt}, so
- * λ sets the closed-loop speed once sliding. While k exceeds the
- * lumped disturbance's bound on ÿ, the relay drives s to 0 in finite time and holds it there. The
- * hard sign(s) chatters; the boundary layer replaces it with sat(s/φ) inside |s| < φ, trading a
- * little steady-state accuracy for a continuous command. The runtime forms ė by the backward
- * difference (e − e_prev)/Ts, so a noisy y feeds noise straight into the surface: filter the
- * measurement on a real sensor.
+ * The sliding surface is a line in the plane of the error and its rate:
+ * @f[
+ *   s = \lambda e + \dot e = 0,\qquad e = r - y .
+ * @f]
+ * On it the error decays as @f$e(0)\,e^{-\lambda t}@f$, so @f$\lambda@f$ sets the closed-loop speed
+ * once sliding. While @f$k@f$ exceeds the lumped disturbance's bound on @f$\ddot y@f$, the relay
+ * drives @f$s@f$ to 0 in finite time and holds it there. The hard @f$\operatorname{sign}(s)@f$
+ * chatters. A boundary layer @f$\varphi > 0@f$ replaces it with
+ * @f$\operatorname{sat}(s/\varphi)@f$ inside @f$|s| < \varphi@f$, which gives a continuous command at
+ * the cost of a little steady-state accuracy. The runtime forms @f$\dot e@f$ by the backward
+ * difference `(e - e_prev) / Ts`, so noise on y goes straight into @f$s@f$: filter the measurement
+ * of a real sensor.
  *
  * @see "Variable Structure Systems with Sliding Modes" (Utkin, 1977), IEEE TAC 22(2),
  *      https://doi.org/10.1109/TAC.1977.1101446
@@ -211,7 +221,7 @@ template<typename T, typename... Opts>
  * @f[ s = \lambda\,e + \dot e @f]
  *
  * `s = 0` is a line through the origin with slope `−λ`; on it the error decays as
- * `e(t) = e(0)\,\mathrm{e}^{-\lambda t}`, so λ sets the closed-loop speed once
+ * @f$e(t) = e(0)\,e^{-\lambda t}@f$, so λ sets the closed-loop speed once
  * sliding. The surface @f$ (d/dt + \lambda)\,e @f$ is the relative-degree-2 case of
  * Slotine's @f$ (d/dt + \lambda)^{n-1} e @f$: for the plant @f$ \ddot y = f + b_0 u @f$
  * with input gain @f$ b_0 > 0 @f$ it obeys @f$ \dot s = -b_0 u + \ldots @f$, so the

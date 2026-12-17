@@ -5,7 +5,7 @@
 
 /**
  * @file lqi_controller.hpp
- * @brief Position LQI with a force limit — the plant, the cost and the design the firmware deploys
+ * @brief Position LQI with a force limit — the plant, the cost and the design that the firmware and the SIL share
  *
  * Canonical path: the continuous StateSpace in the coordinates you measure (x = position, speed),
  * then design::state_feedback(plant, Ts, cost, IntegralAction, ActuatorLimits): the design

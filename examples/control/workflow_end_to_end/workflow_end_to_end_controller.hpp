@@ -5,7 +5,7 @@
 
 /**
  * @file workflow_end_to_end_controller.hpp
- * @brief Linearize → LQGI → deploy, end to end — the model, the design and the law the firmware deploys
+ * @brief Linearize → LQGI → deploy, end to end — the nonlinear model, its LQGI design at compile time, and the law the firmware deploys
  *
  * Folder layout (Arduino-style example):
  *

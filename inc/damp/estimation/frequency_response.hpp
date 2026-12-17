@@ -10,7 +10,7 @@
  * @brief On-target FRF estimation and modal feature extraction.
  *
  * Stage 2–3 of the excite → measure → reduce → map → commit commissioning
- * pipeline ([decisions.md] D21). Allocation-free, fixed-size tables so the
+ * pipeline. Allocation-free, fixed-size tables so the
  * full FRF lives on the target.
  *
  * - FrequencyResponseEstimator — lock-in demodulation of (u, y) against a

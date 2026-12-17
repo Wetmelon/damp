@@ -36,7 +36,7 @@ u = law.step(r, y);                                            // the tick
   - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults.
   - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`; `classical_dob`: `ClassicalDOBSpec`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
-- A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's.
+- A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
 - A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive` and the other `fn(spec, kTs, opts...)` rows below.
 - `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
 - A design on a plant has two overloads: `fn(plant, kTs, …, opts...)` samples a continuous plant at `Ts`, and `fn(sys_d, …, opts...)` takes a discrete one.
@@ -133,7 +133,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `QPIterations` |  | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
 
-- ¹ At most one of `KalmanNoise`, a placed filter's poles and `ObserverGain` per call.
+- ¹ At most one of `KalmanNoise`, a pole-placed filter's error poles and `ObserverGain` per call.
 <!-- /option-matrix -->
 
 Its groups aside, the matrix shows each option alone. Some other combinations do not compile:

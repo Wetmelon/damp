@@ -23,11 +23,11 @@ constexpr auto plant = StateSpace{
 };
 } // namespace
 
-// The LQ cost of an LQI: its weights on position and speed, and on the force
+// The LQ cost: weights on position and speed, and on the force
 constexpr auto cost = design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1};
 
-// Discretize the plant and the cost, add an integrator on the position, clamp the force to ±1.2 N.
-// No feedforward of y_ref (reference_weight 0): its step would ask for more force than there is
+// Discretize the plant and the cost, add an integrator on the position, and clamp the force to ±1.2 N.
+// reference_weight = 0 leaves out the y_ref feedforward: its step would ask for more than 1.2 N.
 static constexpr auto kRes = design::state_feedback(
     plant,
     kTs,
@@ -36,14 +36,14 @@ static constexpr auto kRes = design::state_feedback(
     design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}
 );
 
-// The design's LQI in single precision, its gains and limits constants of the type; a failed design does not compile.
-// static: the design and its law stay in the file that ticks them (see "Sharing a design between files")
+// The LQI in single precision, its gains and limits constants of the type. A failed design does not compile.
+// static keeps the design and its law in the file that ticks them (see "Sharing a design between files").
 static constinit Law<kRes, float> law;
 
 int main() {
     const ColVec x{0.0f, 0.0f}; // position, speed from sensors
-    const ColVec y_ref{1.0f};   // where the mass should be
+    const ColVec y_ref{1.0f};   // target position
 
-    // One tick: the force, clamped into the ActuatorLimits, the integrator held while the clamp is against it
+    // One tick: the force, clamped into the ActuatorLimits. The integrator holds while the clamp is active.
     write_force(law.step(y_ref, x));
 }

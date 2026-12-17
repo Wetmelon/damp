@@ -261,44 +261,45 @@ struct Integrators {
 
 /**
  * @struct Gain
- * @brief Gives the law's gain K directly, in place of an LQ cost or poles.
+ * @brief Gives the state-feedback gain K directly, in place of an LQ cost or poles.
  *
- * `design::state_feedback(plant, Ts, Gain{.K = K}, opts…)` runs @c K as the law's gain,
- * u = −K·[x; v; ξ], about the target, and builds everything else from the plant and the options as
- * the LQ cost would: the target, the filter, the integrators and their anti-windup map (from
- * K), the limits, the delays and a disturbance model. The result and its runtime are the LQ
- * design's types, S zero.
+ * `design::state_feedback(plant, kTs, Gain{.K = K}, opts…)` runs `K` as the law's gain,
+ * `u = −K·[x; v; ξ]` about the target. The design builds the rest from the plant and the options as
+ * it does for an LQ cost: the target, the filter, the integrators and their anti-windup map (from
+ * `K`), the limits, the delays and a disturbance model. The result and its runtime have the types
+ * of an LQ design, with `S` zero. Use it for a gain tuned by hand, or one from another tool or
+ * method (H∞, loop shaping).
  *
- * @c K is one row per input and one column per state of the law's model: the plant's states, then
- * the N·NU delay states of an InputDelay<N> ([v(k−1); …; v(k−N)], the commands still on their
- * way), then the integrators of an IntegralAction. Those are the columns of the LQ design's K
- * (StateFeedbackResult::state_gain(), delay_gain(), integral_gain()) and of set_gains(K). A
- * disturbance model's states and an OutputDelay's take none. Another size does not compile.
+ * `K` has one row per input and one column per state of the law's model: the plant's states, then
+ * the `N·NU` delay states of an `InputDelay<N>` (`[v(k−1); …; v(k−N)]`, the commands still on their
+ * way), then the integrators of an `IntegralAction`. An LQ design's `K` has the same columns
+ * (`state_gain()`, `delay_gain()` and `integral_gain()` of the `StateFeedbackResult`), and so does
+ * the one `set_gains(K)` takes. The states of a disturbance model and of an `OutputDelay` have no
+ * column. A `K` of another size does not compile.
  *
- * @c K is the gain in the law's time domain: on the sampled form, state_feedback(plant, Ts, Gain,
- * …), the sampled law's gain at Ts, on the ZOH model; on a discrete plant, its gain; on a
- * continuous plant without Ts, the continuous gain (analysis, as the LQ design's CARE). The design
- * checks it as design::observer checks an ObserverGain: an entry that is not finite is refused
- * with DesignStatus::invalid_parameter, and a closed loop A − B·K on the law's model (the delay
- * states and the integrators included) that is not Schur stable (Hurwitz for the continuous gain)
- * with DesignStatus::not_stabilizable. Its eigenvalues are the result's closed-loop poles `e`.
+ * `K` is in the time domain of the call. On `state_feedback(plant, Ts, Gain{…}, …)` it is the
+ * discrete gain at `Ts`, on the ZOH model. On a discrete plant it is that plant's gain. On a
+ * continuous plant without `Ts` it is the continuous gain, for analysis. The design checks it as
+ * `design::observer` checks an `ObserverGain`. An entry that is not finite is refused with
+ * `DesignStatus::invalid_parameter`. A closed loop `A − B·K`, delay states and integrators
+ * included, that is not Schur stable (Hurwitz for the continuous gain) is refused with
+ * `DesignStatus::not_stabilizable`. Its eigenvalues are the result's closed-loop poles `e`.
  *
- * A gain tuned by hand, carried over from another tool or designed elsewhere (an H∞ or a
- * loop-shaping design) deploys this way with the runtime, the Law and the options of the others.
- * The size and the scalar are deduced from `K`: a Matrix gives its own, a scalar is 1 × 1.
+ * The sizes and the scalar type are deduced from `K`: a `Matrix` gives its own, and a scalar is
+ * `1 × 1`.
  *
- * @tparam NU The inputs: the rows of K
- * @tparam NK The law's states: the columns of K
- * @tparam T  The scalar (the plant's, or converted to it)
+ * @tparam NU Number of inputs (rows of K)
+ * @tparam NK Number of states of the law's model (columns of K)
+ * @tparam T  Scalar type (converted to the plant's scalar if needed)
  */
 template<size_t NU, size_t NK, typename T = double>
 struct Gain {
-    using option_kind = kind::GainSpec;  ///< Its kind of design option
-    static constexpr size_t inputs = NU; ///< The rows of K: the inputs
-    static constexpr size_t states = NK; ///< The columns of K: the states of the law's model
+    using option_kind = kind::GainSpec;  ///< Design option kind
+    static constexpr size_t inputs = NU; ///< Number of actuator inputs (rows of K)
+    static constexpr size_t states = NK; ///< Number of controller states (columns of K)
     static_assert(damp::is_floating_point_v<T>, "A Gain's K is a Matrix of floating-point entries, or one floating-point number.");
 
-    Matrix<NU, NK, T> K{}; ///< The law's gain, one row per input and one column per state of the law's model: u = −K·[x; v; ξ]
+    Matrix<NU, NK, T> K{}; ///< The law's gain, one row per input and one column per state of its model (NU × NK): u = −K·[x; v; ξ]
 };
 
 /** @brief Gain{.K = K}: the size and the scalar from K. */
@@ -347,161 +348,179 @@ template<typename Terms, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Adds integrators on y_ref − y, with their own cost and limits.
+ * @brief Adds integral action on y_ref − y, with its own cost, limits and anti-windup.
  *
- * The cost on the integrators is the action's own, so the design's LQRCost is the same with
- * or without it: `state_feedback(plant, kTs, LQRCost{.Q = Q, .R = 1.0}, IntegralAction{.Q = 80.0})`.
- * `.Q`'s type is its value's: a floating-point scalar for one integrator, an NI × NI Matrix for
- * NI; the fields it sizes take braces.
+ * `IntegralAction` carries the cost on its integrators, so the design's `LQRCost` is the same with
+ * or without it:
+ * `state_feedback(plant, kTs, LQRCost{.Q = Q, .R = 1.0}, IntegralAction{.Q = 80.0})`. `.Q` is a
+ * floating-point scalar for one integrator, or an `NI × NI` `Matrix` for `NI` of them. The fields
+ * it sizes take braces.
  *
- * `.outputs` is an array, so its length is deduced from bare braces, as TrackedOutputs' is:
- * `IntegralAction{.Q = 80.0, .outputs = {1}}` integrates output 1, and NL, the count listed, is part
- * of the type. Left out (NL = 0, a specialization without the array), every output is integrated,
- * in order, one integrator each: that needs NI = NY, and a Q of another size with no list does not
- * compile, nor does a list whose length is not Q's NI.
+ * `.outputs` lists the integrated outputs by zero-based index, one integrator each:
+ * `IntegralAction{.Q = 80.0, .outputs = {1}}` integrates output 1. Left out, every tracked output
+ * is integrated, in order: those of a `TrackedOutputs` beside it, else every output of the plant. A
+ * `.Q` whose size is not the number of integrated outputs does not compile.
  *
- * Inside a template, clang (18 to 23 at least) deduces nothing from a `.Q` set to a literal or a
- * constant (llvm/llvm-project#114870): `IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and
- * the design does not compile. Name the type there, `IntegralAction<double>{.Q = 80.0}` or
- * `IntegralAction<Matrix<2, 2>>{…}`, and with a list its length too,
- * `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`. The other options deduced from
- * their fields share it (docs/known_limitations.md).
+ * Inside a template, Clang (18 to 23 at least) deduces nothing from a `.Q` set to a literal or a
+ * constant (llvm/llvm-project#114870). `IntegralAction{.Q = 80.0}` is then an `IntegralAction<>`,
+ * and the design does not compile. Name the type there, `IntegralAction<double>{.Q = 80.0}` or
+ * `IntegralAction<Matrix<2, 2>>{…}`, and with a list its length too:
+ * `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`. Other options deduced from their
+ * fields have the same limitation (docs/known_limitations.md).
  *
- * Q is the cost on the Euler-integrated error ξ ≈ ∫e dt, not a block of a generic augmented Q.
- * LQRCost's Q, R and N are the plant cost (Van Loan on a continuous plant); Q keeps that meaning
- * on both the continuous and discrete routes. The stacked DARE cost is block-diagonal in the two:
- * x–ξ cross terms are not a public weight. The closed loop still couples x and ξ, so raising Q
- * speeds the integral and moves the regulator poles too. A Q that is not positive definite is
- * refused with DesignStatus::bad_weights, and outputs out of range or listed twice with
- * DesignStatus::bad_output_lists.
+ * `.Q` weights the Euler-integrated error @f$ \xi \approx \int e\,dt @f$, and means the same on a
+ * continuous plant and on a discrete one. It is not a block of a generic augmented `Q`: `LQRCost`'s
+ * `Q`, `R` and `N` stay the plant's cost, and there is no cross term between `x` and `ξ`. The
+ * closed loop still couples the two, so raising `.Q` speeds up the integral action and also moves
+ * the regulator's poles. A `.Q` that is not positive definite is refused with
+ * `DesignStatus::bad_weights`, and an output out of range or listed twice with
+ * `DesignStatus::bad_output_lists`.
  *
- * The law holds its integrators against the clamp of the ActuatorLimits (and of an ActuatorRateLimits),
- * with no back_calculate. limits is on ξ itself, in the units of ∫e dt (the error's times seconds):
- * through the gain, ξ moves input j by K(j, NX + i)·ξᵢ. The design refuses limits that are not a
- * box (an end NaN or ±Inf, or a lower end above its upper one) with DesignStatus::invalid_parameter.
- * The runtime moves them at run time with set_limits (StateFeedbackLimits::integral), and refuses
- * them as it refuses the ActuatorLimits.
+ * The integrators hold against the `ActuatorLimits` and the `ActuatorRateLimits` with no call to
+ * `back_calculate()`. `.limits` bounds `ξ` itself, in the units of @f$ \int e\,dt @f$ (the error's
+ * units times seconds). Integrator `i` moves input `j` by `−integral_gain()(j, i)·ξᵢ`. Limits that
+ * are not a box (an end that is not finite, or a lower end above its upper one) are refused with
+ * `DesignStatus::invalid_parameter`. At run time `set_limits()` moves them
+ * (`StateFeedbackLimits::integral`). It refuses limits that are not a box by returning `false`,
+ * with nothing changed.
  *
- * tracking_time picks how the integrators meet a clamp, as PIDGains::tracking_time does. At 0, the
- * default, the integrators take only the part of their step that leaves each command at its clamp
- * (conditional integration), decided per input: of the step's push on input j, ∂u/∂ξ·h·e, the
- * input keeps what its own excess leaves, between none and all of it, and what the inputs keep goes
- * back to the integrators through the same (∂u/∂ξ)⁺ as below (a direction of ξ no input sees keeps
- * its whole step). An input no clamp cut takes its whole push, so another input's limit does not
- * hold a channel whose input is free. A command the error holds on its limit rests there, flat,
- * while the plant moves, and what the integrators hold is never given up: with every input held,
- * ξ does not move. With one integrator and one input, the integrator never moves against its error; with
- * several, one may, its share in keeping the free inputs' push whole. An input held on its limit
- * for good leaves on a free channel the gain's own coupling of the held channel's error (with two,
- * e₁ = −(J₁₀/J₁₁)·e₀ for J = ∂u/∂ξ), the steady state back-calculation leaves too. Above 0 it integrates as ever and is pulled toward
- * the value that would have asked for the input applied (back-calculation),
+ * `.tracking_time` picks what the integrators do when a clamp cuts the command, as
+ * `PIDGains::tracking_time` does. At 0, the default, it is conditional integration: the integrators
+ * take only the part of their step that leaves each command at its clamp. Above 0 it is
+ * back-calculation: the integrators take their whole step, and are pulled toward the value that
+ * would have asked for the input applied.
+ *
+ * Conditional integration decides per input. The step of the integrators pushes the inputs by
+ * @f$ (\partial u / \partial \xi)\, T_s e @f$. Where that push drives an input further past its
+ * clamp, it is cut by the amount the command was already past it, down to nothing. A push away from
+ * the clamp, or on an input that no clamp cut, is kept whole, so a limit on one input does not hold
+ * a channel whose input is free. What the inputs keep goes back to the integrators through
+ * @f$ (\partial u / \partial \xi)^{+} @f$, and a direction of `ξ` that no input sees keeps its
+ * whole step.
+ *
+ * A command that the error holds on its limit then rests there, and what the integrators already
+ * hold is never given up. With every push cut to nothing, `ξ` does not move. With one integrator
+ * and one input, the integrator never moves against its error. With several, one may, to keep the
+ * push on the free inputs whole. An input held on its limit for good leaves an error on a free
+ * channel, the gain's own coupling of the held channel's error: with two channels,
+ * @f$ e_1 = -(J_{10}/J_{11})\, e_0 @f$ for @f$ J = \partial u / \partial \xi @f$. Back-calculation
+ * leaves the same error.
+ *
+ * Back-calculation moves the integrators by
  * @f[
  *   \xi \leftarrow \xi + T_s\, e + \min\!\left(\tfrac{T_s}{T_t}, 1\right)
  *   \left(\tfrac{\partial u}{\partial \xi}\right)^{+} \left(u_{\text{applied}} - u_{\text{asked}}\right),
  * @f]
- * the pseudo-inverse spreading the excess over the integrators by least squares, the PID's ΔI on
- * one integrator. A tracking time up to Ts takes the whole excess each tick: the integrators track the clamp.
- * A longer one takes a share, never more than the whole: past that it would overshoot the
- * realizable command, and past twice it diverges.
+ * where @f$ T_t @f$ is the tracking time. The pseudo-inverse spreads the excess over the
+ * integrators by least squares, which for one integrator is the PID's back-calculation. A tracking
+ * time up to @f$ T_s @f$ takes back the whole excess each tick, so the integrators track the clamp.
+ * A longer one takes back a share of it. The share is capped at 1: a larger one would overshoot the
+ * command the actuator can reach, and above 2 it would diverge.
  *
- * The law tracks y_ref in feedforward too: u = u* − K·[x − x*; ξ] with (x*, u*) the steady state that
- * holds the integrated outputs at @ref reference_weight times y_ref, so the integrators carry what the
- * model misses and the loads, not the reference. The feedforward is outside the loop: the poles, the
- * margins and the rejection of a load are the same at any weight, and the outputs settle at y_ref at any
- * weight. A step in y_ref steps the command by the weight times the feedforward gain at once; a weight
- * below 1 softens that and leaves the rest to the integrators, and 0 is MATLAB's lqi. An exact 0 in a
- * `constexpr` design costs its Law no code and no RAM, and any weight is folded into the target's
- * map, so none costs a multiplication. One that is not finite is refused with
- * DesignStatus::invalid_parameter.
+ * The law also tracks `y_ref` in feedforward: `u = u* − K·[x − x*; ξ]`, where `(x*, u*)` is the
+ * steady state that holds the integrated outputs at `.reference_weight` times `y_ref`. The
+ * integrators then carry the loads and what the model misses, not the reference. The feedforward is
+ * outside the loop, so the poles, the margins and the rejection of a load are the same at any
+ * weight, and the outputs settle at `y_ref` at any weight. A step in `y_ref` steps the command at
+ * once by the weight times the feedforward gain. A weight below 1 softens that step and leaves the
+ * rest to the integrators, and 0 is MATLAB®'s `lqi`. The weight is folded into the target's map, so
+ * it adds no multiplication to the tick, and an exact 0 in a `constexpr` design costs its `Law` no
+ * code and no RAM. A weight that is not finite is refused with `DesignStatus::invalid_parameter`.
  *
- * Beside a TrackedOutputs the integrators are on every tracked output, one each in y_ref's order, or
- * on the ones .outputs lists: `TrackedOutputs{{0, 1}}, IntegralAction{.Q = 5.0, .outputs = {0}}`
- * integrates output 0 and tracks output 1 in feedforward alone, where a load leaves an offset.
- * The feedforward reference_weight then leaves out is what that one integrator can supply, the share of
- * the steady state the integrators bring the loop to alone, so output 1 settles at y_ref at any
- * weight too, and at 0 the feedforward of output 0's reference only holds output 1 against it. That
- * share is the designed gain's: below weight 1 retune such a law with a redesign (set_gains(res)),
- * as a set_gains(K) alone leaves output 1 an offset.
+ * Beside a `TrackedOutputs`, the integrators are on every tracked output, in the order of `y_ref`,
+ * or on the ones `.outputs` lists.
+ * `TrackedOutputs{{0, 1}}, IntegralAction{.Q = 5.0, .outputs = {0}}` integrates output 0 and tracks
+ * output 1 in feedforward alone, where a load leaves an offset. A `.reference_weight` below 1 then
+ * leaves out only the part of the feedforward that the integrators can supply, so output 1 also
+ * settles at `y_ref` at any weight. That part depends on the designed gain. With a weight other
+ * than 1, retune such a law with a redesign, `set_gains(res)`, since `set_gains(K)` alone leaves an
+ * offset on output 1.
  *
- * A disturbance model may take the offset off the others: it lists its own outputs, none of them
- * here. An output listed here that is not tracked, or that the model lists too, is refused with
- * DesignStatus::bad_output_lists, and so is a list of every tracked output in another order than
- * theirs: with one integrator per reference, integrator i reads y_ref(i). With no
- * TrackedOutputs and no disturbance model, .outputs is the list of the tracked outputs itself.
+ * A disturbance model can take the offset off the other tracked outputs. It then lists its own
+ * outputs, none of them listed here. An output listed here that is not tracked, or that the model
+ * lists too, is refused with `DesignStatus::bad_output_lists`. So is a list of every tracked output
+ * in another order than that of `y_ref`, since integrator `i` then reads `y_ref(i)`. With no
+ * `TrackedOutputs` and no disturbance model, `.outputs` is itself the list of tracked outputs.
  *
- * The two ways against a clamp meet it differently. Back-calculation recovers from a long one without the
- * overshoot of holding: on a cart-pole with its force limited, a step that overshot by 55% while
- * the integrators held settles without overshoot at a tracking time of Ts to 0.2 s. It also
- * unwinds what the integrators carry against a constant load, integrated back once the clamp lets
- * go, and it takes back each excursion of noise that reaches the clamp, from that side only: an LQI
- * at 96% of its limit with noise on its reading settles with an offset about 13 times holding's,
- * and a slow integrator gives back for seconds what a short clamp took from it. Holding keeps what
- * the integrators carry, which is why it is the default, as tracking_time = 0 is on a PID. It is a
- * member of the result, and the runtime reads it with `law.tracking_time()` and takes a new one with
- * the redesign set_gains(res) installs; one that is negative or not finite is refused, by the design
- * with DesignStatus::invalid_parameter and by set_gains with false, nothing changed. A gain whose
- * (∂u/∂ξ)⁺ cannot be formed (its SVD does not converge) is refused with
- * DesignStatus::not_converged, whatever the tracking time.
+ * Which anti-windup to use depends on what the integrators carry. Back-calculation recovers from a
+ * long clamp without the overshoot of conditional integration: on a cart-pole with its force
+ * limited, a step that overshot by 55% with conditional integration settles without overshoot at a
+ * tracking time of `Ts` to 0.2 s. But back-calculation also unwinds what the integrators carry
+ * against a constant load, and they integrate it back once the clamp lets go, which takes seconds
+ * with slow integrators. It takes back each excursion of noise that reaches the clamp too, from
+ * that side only: an LQI at 96% of its limit, with noise on its reading, settles with an offset
+ * about 13 times that of conditional integration. Conditional integration keeps what the
+ * integrators carry, so it is the default, as it is on a PID.
+ *
+ * The tracking time is a member of the result. The runtime reads it with `law.tracking_time()` and
+ * takes a new one from the redesign that `set_gains(res)` installs. A negative or non-finite one is
+ * refused: the design returns `DesignStatus::invalid_parameter`, and `set_gains()` returns `false`
+ * with nothing changed. A gain whose @f$ (\partial u / \partial \xi)^{+} @f$ cannot be formed (its
+ * SVD does not converge) is refused with `DesignStatus::not_converged`, whatever the tracking time.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
  *      integration
- * @tparam TQ The type of Q: a floating-point scalar for one integrator, a square Matrix for NI
- * @tparam T  The scalar of the limits and the tracking time
- * @tparam NL The outputs .outputs lists: NI, or 0 for none (every output, NI = NY)
+ * @tparam TQ Type of Q: a floating-point scalar for one integrator, or an NI × NI Matrix
+ * @tparam T  Scalar type for limits and tracking_time
+ * @tparam NL Number of outputs listed in .outputs (NI, or 0 to integrate every tracked output)
  */
 template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0>
 struct IntegralAction {
-    using option_kind = kind::IntegralAction;               ///< Its kind of design option
-    static constexpr size_t NI = detail::weight_size<TQ>(); ///< Integrators
-    static constexpr size_t listed = NL;                    ///< The outputs .outputs lists (0: none, every output)
+    using option_kind = kind::IntegralAction;               ///< Design option kind
+    static constexpr size_t NI = detail::weight_size<TQ>(); ///< Number of integrators
+    static constexpr size_t listed = NL;                    ///< Number of outputs listed in .outputs (0 = all tracked outputs)
 
-    TQ Q{}; ///< The cost on the discrete integral state ξ ≈ ∫(y_ref − y) dt: NI × NI, positive definite (required)
+    TQ Q{}; ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite; required)
     // Sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization.
-    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};            ///< Limits on ξ, per integrator, NI of them, in the units of ∫e dt (default unbounded)
-    damp::type_identity_t<T>                                    tracking_time{};     ///< The integrators' back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
-    damp::type_identity_t<T>                                    reference_weight{1}; ///< The share of y_ref's steady-state feedforward the command takes: 1 (default) the whole of it, 0 none, the integrators alone (as MATLAB®'s lqi), as a PID's setpoint weight b; finite
+    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
+    damp::type_identity_t<T>                                    tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
+    damp::type_identity_t<T>                                    reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
     // An array, so bare braces give NL; last, as a CustomDisturbance's, so the other fields sit where
     // the specialization without it has them.
-    size_t outputs[NL]{}; ///< The integrated outputs of y = C·x + D·u, by index, in order, one per integrator: some of a TrackedOutputs' beside it, else the tracked outputs, y_ref in that order (left out: every tracked output, which needs NI of them)
+    size_t outputs[NL]{}; ///< Zero-based indices of the integrated outputs of y = C·x + D·u, one per integrator: some of a TrackedOutputs' beside it, else the tracked outputs themselves, y_ref in that order (left out: every tracked output)
 };
 
-/** @brief Integral action on every output, in order, one integrator each (NI = NY): no list. */
+/** @brief Integral action on every tracked output, in order, one integrator each: no list. */
 template<typename TQ, typename T>
 struct IntegralAction<TQ, T, 0> {
-    using option_kind = kind::IntegralAction;               ///< Its kind of design option
-    static constexpr size_t NI = detail::weight_size<TQ>(); ///< Integrators
-    static constexpr size_t listed = 0;                     ///< The outputs it lists: none, every output
+    using option_kind = kind::IntegralAction;               ///< Design option kind
+    static constexpr size_t NI = detail::weight_size<TQ>(); ///< Number of integrators
+    static constexpr size_t listed = 0;                     ///< Number of listed outputs (0 = all tracked outputs)
 
-    TQ Q{}; ///< The cost on the discrete integral state ξ ≈ ∫(y_ref − y) dt: NI × NI, positive definite (required)
+    TQ Q{}; ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite; required)
     // Sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization.
-    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};            ///< Limits on ξ, per integrator, NI of them, in the units of ∫e dt (default unbounded)
-    damp::type_identity_t<T>                                    tracking_time{};     ///< The integrators' back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
-    damp::type_identity_t<T>                                    reference_weight{1}; ///< The share of y_ref's steady-state feedforward the command takes: 1 (default) the whole of it, 0 none, the integrators alone (as MATLAB®'s lqi), as a PID's setpoint weight b; finite
+    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
+    damp::type_identity_t<T>                                    tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
+    damp::type_identity_t<T>                                    reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
 };
 
 /**
- * @brief Makes the return from track() bumpless, starting the command at the input tracked and
- *        fading it to the law's own with the time constant fade_time.
+ * @brief Makes the return from track() bumpless: the command starts at the tracked input and fades
+ *        to the law's own with time constant fade_time.
  *
- * While another source drives the plant (an operator, another law), the caller calls the law's
- * track(u, …) in place of step(…), u the input applied. An LQI or LQGI preloads its integrators so
- * that its first command is u, and an LQG with a disturbance model at a steady state has learned the load
- * into d̂; an LQR or LQG has nothing to preload, and one with a disturbance model not at a steady
- * state has a transient. With this
- * option the first step after a track stores the mismatch e = u − u_law and adds it to the command,
- * e decaying by exp(−Ts/fade_time) each tick. The sum is clamped into the actuator limits, and the
- * integrators take e as a feedforward, not as saturation. An LQI or LQGI takes it too, for what the
- * preload leaves: the least-squares remainder with fewer integrators than inputs, or a ξ held at
- * its limit. Without it the first step is the law's own command, and the law pays nothing for it:
- * no storage, no per-tick work. With it the law holds NU values, the factor and a flag, and adds e
- * to each command. The gain is the same with it or without. design::mpc refuses it: an offset outside the QP would break its constraints,
- * and the MPC's handover is its held input, the base of its first move.
+ * While another source drives the plant (an operator, another law), call `track(u, …)` in place of
+ * `step(…)`, with `u` the input applied. An LQI or LQGI then preloads its integrators so that its
+ * first command is `u`. An LQG with a disturbance model has learned the load into `d̂` once the
+ * plant is at a steady state, and needs no preload there. An LQR or a plain LQG has nothing to
+ * preload, and an LQG with a disturbance model has a transient away from a steady state.
  *
- * A fade_time that is not finite and positive is refused with DesignStatus::invalid_parameter.
+ * With this option, the first `step()` after a `track()` stores the mismatch `e = u − u_law` and
+ * adds it to the command, and `e` then decays by `exp(−Ts / fade_time)` each tick. The sum is
+ * clamped into the actuator limits, and the integrators take `e` as a feedforward, not as
+ * saturation. An LQI or LQGI takes the option too, for what its preload leaves: the least-squares
+ * remainder with fewer integrators than inputs, or a `ξ` held at its limit.
+ *
+ * Without it, the first `step()` returns the law's own command, at no cost: no storage and no work
+ * per tick. With it, the law holds `NU` values, the decay factor and a flag.
+ * The gain is the same either way. `design::mpc` does not take it, since an offset added outside
+ * the QP would break its constraints. An MPC hands over from its held input, the base of its first
+ * move.
+ *
+ * A `fade_time` that is not finite and positive is refused with `DesignStatus::invalid_parameter`.
  */
 struct Handover {
-    using option_kind = kind::Handover; ///< Its kind of design option
-    double fade_time{0};                ///< The time constant the mismatch e decays with [s], exp(−Ts/fade_time) per tick: finite and > 0 (required: the default 0 is refused)
+    using option_kind = kind::Handover; ///< Design option kind
+    double fade_time{0};                ///< Decay time constant [s] for the handover mismatch e (decays by exp(−Ts/fade_time) per tick); finite and > 0 (default 0 is refused)
 };
 
 /** @brief The integral action of a design: the integrated outputs, their maps of the state and the input, the per-sample step, and the maps the anti-windup moves the integrators through. */
@@ -581,22 +600,22 @@ struct [[nodiscard]] StateFeedbackResult {
     using PointMap = detail::maybe<kPointReference, Matrix<kReferences, NYP, T>, detail::OffSlot::design_point_map>;
     using Integrated = detail::maybe<kSelected, damp::array<size_t, NI>, detail::OffSlot::design_integrated>;
 
-    Matrix<NU, NK, T>                           K{};                                 ///< The law's gain: u = −K·[x; v; ξ], the plant's states, the delay states, then the integrators (optimal for an LQRCost, placed at Poles, or given as a Gain)
-    Matrix<NK, NK, T>                           S{};                                 ///< The Riccati solution, positive semidefinite (zero for a gain placed at Poles or given as a Gain)
-    damp::array<damp::complex<T>, NK>           e{};                                 ///< The closed-loop poles of the law's model: z-plane when Ts > 0, s-plane when Ts = 0
+    Matrix<NU, NK, T>                           K{};                                 ///< Feedback gain u = −K·[x; v; ξ] (plant states, delay states, then integrators; optimal for LQRCost, placed for Poles, or user-supplied for Gain)
+    Matrix<NK, NK, T>                           S{};                                 ///< Riccati solution, positive semidefinite (zero for Poles or a Gain)
+    damp::array<damp::complex<T>, NK>           e{};                                 ///< Closed-loop poles of the controller model (z-plane when Ts > 0, s-plane when Ts = 0)
     bool                                        success{false};                      ///< True when status is DesignStatus::ok
-    DesignStatus                                status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the first failure: the gain's, the limits', the filter's, the target's
-    T                                           Ts{0};                               ///< The law's sample time [s]: 0 continuous (e in the s-plane), > 0 discrete
-    [[no_unique_address]] Observer              observer{};                          ///< The filter, design::observer's result, with a KalmanNoise, ObserverPoles or an ObserverGain among the options (LQG, LQGI)
-    [[no_unique_address]] Integral              integral{};                          ///< The integral action: the integrated outputs Ci, Ci·C, Ci·D and the step (NI > 0)
-    [[no_unique_address]] Target                target{};                            ///< The steady-state target, the maps of y_ref and d to [x_t; u_t] (NZ > 0, or NM > 0: under the measured disturbance); absolute about an operating point
-    StateFeedbackLimits<NX, NU, T, NI, ND, NDU> limits{};                            ///< The limits the law starts with, its limits(): input, actuator_rate, integral, demand, disturbance (default unbounded, the demand limit off)
-    [[no_unique_address]] TrackingTime          tracking_time{};                     ///< The integrators' back-calculation tracking time [s], IntegralAction::tracking_time (NI > 0; default 0)
-    [[no_unique_address]] FadeTime              fade_time{};                         ///< The handover's fade time [s], Handover::fade_time (with a Handover among the options)
-    [[no_unique_address]] Point                 operating_point{};                   ///< The point the model was linearized about, x, u and y, y the model's C·x + D·u where the point gave none (NYP > 0: a linearization as the plant, or an OperatingPoint option): the law works in absolute units about it
-    [[no_unique_address]] PointMap              reference_map{};                     ///< y_ref's map of y at the point: the target's held outputs, or the integrated ones on a measured state (kPointReference: NYP > 0 with a target, or integrators on the measured state)
+    DesignStatus                                status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the first failure encountered (gain, limits, observer, or target)
+    T                                           Ts{0};                               ///< Sample period [s]: 0 for continuous-time analysis (e in s-plane), > 0 for discrete-time
+    [[no_unique_address]] Observer              observer{};                          ///< Observer design result (ObserverResult) when KalmanNoise, ObserverPoles, or ObserverGain is provided, else empty NoEstimator
+    [[no_unique_address]] Integral              integral{};                          ///< Integral-action matrices (Ci, Ci·C, Ci·D, step, anti-windup maps) when NI > 0
+    [[no_unique_address]] Target                target{};                            ///< Steady-state target maps from y_ref and d to [x_t; u_t] when NZ > 0 or NM > 0 (absolute around an operating point)
+    StateFeedbackLimits<NX, NU, T, NI, ND, NDU> limits{};                            ///< Initial runtime limits (actuator, actuator_rate, integral, demand, disturbance; default unbounded, demand limit off)
+    [[no_unique_address]] TrackingTime          tracking_time{};                     ///< Back-calculation tracking time of the integrators [s], from IntegralAction::tracking_time (NI > 0; default 0)
+    [[no_unique_address]] FadeTime              fade_time{};                         ///< Handover fade time constant [s] from Handover::fade_time (when Handover is provided)
+    [[no_unique_address]] Point                 operating_point{};                   ///< Operating point (x, u, y) when NYP > 0 (y defaults to C·x + D·u if omitted); the runtime operates in absolute units around it
+    [[no_unique_address]] PointMap              reference_map{};                     ///< Map from y to the outputs y_ref covers, which gives y_ref's value at the operating point: the target's outputs, or the integrated ones on a measured state (present when NYP > 0 and the law takes y_ref)
 
-    [[no_unique_address]] Integrated integrated_entries{}; ///< The entry of y_ref each integrator reads, in the integrators' order (kSelected: an IntegralAction on some of the tracked outputs)
+    [[no_unique_address]] Integrated integrated_entries{}; ///< Index into y_ref read by each integrator in order (present when IntegralAction covers a strict subset of tracked outputs)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }

@@ -20,36 +20,37 @@ namespace damp::design {
 
 /**
  * @struct LQRCost
- * @brief Weighs what an LQ design penalizes and by how much, ∫ xᵀQx + uᵀRu + 2xᵀNu.
+ * @brief Weights the states, the inputs and their cross term in an LQ cost: ∫ (xᵀQx + uᵀRu + 2xᵀNu)
+ *        dt, or its sum per step on a discrete plant.
  *
- * Q, R and N weigh the states, the inputs and their cross term in the plant's own time domain: a
- * cost integral on a continuous plant (with a Ts argument it is discretized exactly), per step on
- * a discrete one. Q penalizes the plant states x, R the inputs u, and N the cross term 2xᵀNu. The
- * cost takes its sizes from its fields: `LQRCost{.Q = diag(1.0, 0.1), .R = 0.5}`
- * is LQRCost<2, 1>, a scalar one input's weight (or one state's, `.Q = 1.0`; braced, `.R = {0.5}`,
- * the same). Q gives the scalar, double for an integer; the design converts it to the plant's. A
- * cost of another size than the plant's does not compile.
+ * `Q` weights the plant states `x`, `R` the inputs `u` and `N` the cross term `2xᵀNu`, in the
+ * plant's own time domain. On a continuous plant they are the weights of the integral, which a
+ * design at `Ts` discretizes exactly. On a discrete plant they are weights per step.
  *
- * Its deduction guides read the fields in order, not by name, and tell them apart by their shapes.
- * A lone weight, Q or R, is square either way, so it sizes both: `LQRCost{.R = diag(1.0, 2.0)}` is
- * LQRCost<2, 2>, Q zero, a cost for a plant with as many states as inputs. On any other plant give
- * both, or name the type, `LQRCost<3, 2>{.R = diag(1.0, 2.0)}`. Q alone leaves R zero, which no
- * design takes.
+ * The sizes are deduced from the fields: `LQRCost{.Q = diag(1.0, 0.1), .R = 0.5}` is an
+ * `LQRCost<2, 1>`. A scalar weights one input (`.R = 0.5`, or `.R = {0.5}`) or one state
+ * (`.Q = 1.0`). `Q` gives the scalar type, `double` for an integer, and the design converts it to
+ * the plant's. A cost of another size than the plant's does not compile.
  *
- * Integral action brings its own cost: IntegralAction{.Q, …} among the options. The limits the law
- * runs within are not the cost's: ActuatorLimits among the options.
+ * The deduction guides read the fields in order, not by name, and tell them apart by their shapes.
+ * A lone weight, `Q` or `R`, is square either way, so it sizes both: `LQRCost{.R = diag(1.0, 2.0)}`
+ * is an `LQRCost<2, 2>` with `Q` zero, a cost for a plant with as many states as inputs. On any
+ * other plant give both weights, or name the type: `LQRCost<3, 2>{.R = diag(1.0, 2.0)}`. `Q` alone
+ * leaves `R` zero, which every design refuses.
  *
- * An R that is not positive definite is refused with DesignStatus::bad_weights.
- * design::discretize_lqr_cost returns the discrete cost of a continuous one as an LQRCost.
+ * An `R` that is not positive definite is refused with `DesignStatus::bad_weights`. The
+ * integrators' cost is not here but in `IntegralAction{.Q, …}`, and the command's limits are in
+ * `ActuatorLimits`, both among the design's options. `design::discretize_lqr_cost` returns the
+ * discrete cost of a continuous one as an `LQRCost`.
  */
 template<size_t NX, size_t NU = 1, typename T = double>
 struct LQRCost {
-    using option_kind = kind::GainSpec;  ///< Its kind: design::state_feedback's spec
-    static constexpr size_t states = NX; ///< The states it weighs: the rows of Q
-    static constexpr size_t inputs = NU; ///< The inputs it weighs: the rows of R
-    Matrix<NX, NX, T>       Q{};         ///< The weight on the plant states x: NX × NX, positive semidefinite (default zero)
-    Matrix<NU, NU, T>       R{};         ///< The weight on the inputs u: NU × NU, positive definite (required: the default zero is refused)
-    Matrix<NX, NU, T>       N{};         ///< The weight on the cross term 2xᵀNu between x and u: NX × NU (default zero)
+    using option_kind = kind::GainSpec;  ///< Design spec kind for design::state_feedback
+    static constexpr size_t states = NX; ///< Number of weighted states (rows of Q)
+    static constexpr size_t inputs = NU; ///< Number of weighted inputs (rows of R)
+    Matrix<NX, NX, T>       Q{};         ///< State cost weight on x (NX × NX, positive semidefinite; default 0)
+    Matrix<NU, NU, T>       R{};         ///< Input cost weight on u (NU × NU, positive definite; required, default 0 is refused)
+    Matrix<NX, NU, T>       N{};         ///< Weight on the cross term 2xᵀNu (NX × NU; default 0)
 
     /** @brief The cost in another scalar. */
     template<typename U>

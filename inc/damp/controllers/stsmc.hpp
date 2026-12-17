@@ -37,22 +37,22 @@ namespace design {
 
 /**
  * @struct STSMCGains
- * @brief Gives a super-twisting law its gains k₁ and k₂, the (r, y) form's surface slope λ, the
- *        generalized algorithm's linear gain and the smoothed sign's half-width.
+ * @brief Specifies a super-twisting controller's gains k₁ and k₂, surface slope λ, linear gain k_lin,
+ *        and smoothed-sign half-width φ.
  *
- * design::stsmc's input when you tune k₁ and k₂ yourself, the result's gains, and what
- * STSMCController::gains and set_gains read and take:
+ * Passed to `design::stsmc` when you tune `k1` and `k2` yourself, stored in `STSMCResult::gains`,
+ * and retuned at run time with `STSMCController::gains()` and `set_gains()`:
  * `design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = 5.0}, Ts)`.
  *
  * @tparam T Scalar type (deduced from k1 when the type is named)
  */
 template<typename T = double>
 struct STSMCGains {
-    T                        k1{};     ///< The gain k₁ on |s|^½·sign(s), > 0
-    damp::type_identity_t<T> k2{};     ///< The integral gain k₂ on sign(s), > 0
-    damp::type_identity_t<T> lambda{}; ///< The slope λ of the (r, y) form's surface σ = −(λe + ė) [1/s], ≥ 0; 0 when you supply s yourself
-    damp::type_identity_t<T> k_lin{};  ///< The generalized algorithm's linear gain k_lin, ≥ 0; 0, the default, is the classic algorithm
-    damp::type_identity_t<T> phi{};    ///< The smoothed sign's half-width φ, ≥ 0; 0, the default, is the true sign. Exact for |s| ≥ φ, so |s| settles within about φ
+    T                        k1{};     ///< Gain k₁ on √|s|·sign(s), > 0
+    damp::type_identity_t<T> k2{};     ///< Integral gain k₂ on sign(s), > 0
+    damp::type_identity_t<T> lambda{}; ///< Slope λ of step(r, y)'s surface σ = −(λe + ė) [1/s], ≥ 0; 0 when you pass s to step_sliding(s) yourself
+    damp::type_identity_t<T> k_lin{};  ///< Linear gain k_lin of the generalized algorithm, ≥ 0; 0 (default) is the classic algorithm
+    damp::type_identity_t<T> phi{};    ///< Smoothed-sign half-width φ, ≥ 0; 0 (default) is the true sign. Exact for |s| ≥ φ, so |s| settles within about φ
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -63,21 +63,21 @@ struct STSMCGains {
 
 /**
  * @struct STSMCSpec
- * @brief Designs a super-twisting law from the bound L on the matched disturbance's rate, |ḋ| ≤ L.
+ * @brief Specifies a super-twisting controller by the bound L on the matched disturbance's rate, |ḋ| ≤ L.
  *
- * design::stsmc's input when the gains come from Levant's and Moreno and Osorio's sufficient
- * choice, k₁ = 1.5√L, k₂ = 1.1L, both scaled by the margin:
+ * Passed to `design::stsmc`, which computes the gains by a standard sufficient choice (Levant;
+ * Moreno and Osorio), @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, both multiplied by `gain_margin`:
  * `design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, Ts)`.
  *
  * @tparam T Scalar type (deduced from disturbance_bound when the type is named)
  */
 template<typename T = double>
 struct STSMCSpec {
-    T                        disturbance_bound{}; ///< The bound L on |ḋ|, > 0
-    damp::type_identity_t<T> lambda{};            ///< The slope λ of the (r, y) form's surface [1/s], ≥ 0; 0 when you supply s yourself
-    damp::type_identity_t<T> k_lin{};             ///< The generalized algorithm's linear gain k_lin, ≥ 0; 0, the default, is the classic algorithm
-    damp::type_identity_t<T> phi{};               ///< The smoothed sign's half-width φ, ≥ 0; 0, the default, is the true sign
-    damp::type_identity_t<T> gain_margin{T{1}};   ///< The robustness multiplier on both gains, ≥ 1; default 1
+    T                        disturbance_bound{}; ///< Upper bound L on disturbance rate |ḋ|, > 0
+    damp::type_identity_t<T> lambda{};            ///< Slope λ of step(r, y)'s surface [1/s], ≥ 0; 0 when you pass s to step_sliding(s) yourself
+    damp::type_identity_t<T> k_lin{};             ///< Linear gain k_lin of the generalized algorithm, ≥ 0; 0 (default) is the classic algorithm
+    damp::type_identity_t<T> phi{};               ///< Smoothed-sign half-width φ, ≥ 0; 0 (default) is the true sign
+    damp::type_identity_t<T> gain_margin{T{1}};   ///< Robustness multiplier on both k₁ and k₂, ≥ 1 (default 1)
 };
 
 /**
@@ -113,11 +113,11 @@ struct STSMCLimits {
  */
 template<typename T = double>
 struct [[nodiscard]] STSMCResult {
-    STSMCGains<T>  gains{};                             ///< The gains k₁, k₂, λ, k_lin and φ
-    STSMCLimits<T> limits{};                            ///< The limits the law starts with: on the command and on its move
-    T              Ts{T{0}};                            ///< The sample period of the tick [s]
-    bool           success{false};                      ///< status == DesignStatus::ok
-    DesignStatus   status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    STSMCGains<T>  gains{};                             ///< Controller gains k₁, k₂, λ, k_lin, and φ
+    STSMCLimits<T> limits{};                            ///< Initial limits on the command and command rate
+    T              Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
+    bool           success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus   status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -150,27 +150,27 @@ template<typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Designs a super-twisting law from a bound on the matched disturbance's rate, deployed at
- *        Ts.
+ * @brief Designs a super-twisting controller from a bound on the matched disturbance's rate, deployed at Ts.
  *
- * The super-twisting algorithm, a second-order sliding mode for a sliding variable of relative
- * degree 1, ṡ = u + d. It rejects a Lipschitz matched disturbance, |ḋ| ≤ L, with finite-time
- * convergence and a continuous command: the discontinuity is hidden under an integrator, so it has
- * none of the first-order SMC's boundary-layer chattering. step(r, y) builds the sliding variable
- * from e = r − y and λ, and step_sliding(s) takes one you form yourself. The design deploys as
- * `Law<kRes, T>`, or as an STSMCController built from the result.
+ * Designs a super-twisting controller, a second-order sliding mode, for a sliding variable of
+ * relative degree 1, @f$\dot s = u + d@f$. It rejects a matched disturbance of bounded rate,
+ * @f$|\dot d| \le L@f$, with finite-time convergence and a continuous command. The discontinuity is
+ * under an integrator, so the command has none of the boundary-layer chattering of a first-order
+ * SMC. `step(r, y)` builds the sliding variable from `e = r - y` and `lambda`, and
+ * `step_sliding(s)` takes one you form yourself. Deploy as `Law<kRes, T>` or construct an
+ * `STSMCController` from the result.
  *
- * This form takes L and gives k₁ = 1.5·√L and k₂ = 1.1·L, a standard sufficient choice (Levant;
- * Moreno and Osorio), both scaled by the spec's gain_margin ≥ 1 for robustness to model error. The
- * scalar follows Ts in this form and the gains' form, so braces need no template argument. An
- * option other than an ActuatorLimits and an ActuatorRateLimits, each once on one input, does not
- * compile.
+ * This overload takes the bound @f$L@f$ and sets @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, a
+ * standard sufficient choice (Levant; Moreno and Osorio). It multiplies both by the spec's
+ * `gain_margin`, at least 1, for robustness to model error. The scalar type follows `Ts` in both
+ * overloads, so braces need no template argument. An option other than one `ActuatorLimits` and one
+ * `ActuatorRateLimits`, each on one input, does not compile.
  *
- * For a noisy measurement or a higher-order or under-modelled actuator (a hydraulic swash-plate
- * stage), set k_lin > 0 to use the generalized super-twisting algorithm. It adds linear damping
- * terms (`+ k_lin·s`) that stiffen convergence and de-sensitize the loop to the `|s|^½` term
- * amplifying sensor noise: the usual cure when textbook super-twisting still chatters on real
- * hardware.
+ * Set `k_lin > 0` for a noisy measurement, or for a higher-order or under-modelled actuator such as
+ * a hydraulic swash-plate stage. That selects the generalized super-twisting algorithm. Its linear
+ * damping terms, @f$k_{\text{lin}}\, s@f$, stiffen the convergence and make the loop less sensitive
+ * to the @f$|s|^{1/2}@f$ term, which amplifies sensor noise. It is the usual cure when the classic
+ * algorithm still chatters on real hardware.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -179,31 +179,33 @@ template<typename T, typename... Opts>
  * static constinit Law<kSt, float> st; // each tick: u = st.step(r, y);
  * @endcode
  *
- * @param spec The bound L on |ḋ|, the slope λ [1/s], k_lin, φ and the gain margin.
- * @param Ts The law's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref STSMCResult with the gains, the limits the law starts with and Ts.
+ * @param spec Bound L on |ḋ|, surface slope λ [1/s], linear gain k_lin, smoothed-sign half-width φ, and gain margin.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref STSMCResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Options
- * - `ActuatorLimits`: the command step returns is clamped into them, and the integral state v holds
- *   against that clamp (conditional integration).
- * - `ActuatorRateLimits`: the integral state holds against the clamp.
+ * - `ActuatorLimits`: clamps the command `step()` returns, and the integral state `v` holds against
+ *   that clamp (conditional integration).
+ * - `ActuatorRateLimits`: limits the command's rate, and `v` holds against that clamp too.
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: L not finite and positive, a gain_margin below 1 or not finite, a λ, k_lin
- *   or φ below 0 or not finite, or an ActuatorLimits or ActuatorRateLimits that is not a box.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `disturbance_bound` is not finite and positive, `gain_margin` is below 1 or
+ *   not finite, `lambda`, `k_lin` or `phi` is negative or not finite, or an `ActuatorLimits` or
+ *   `ActuatorRateLimits` is not a box.
  *
  * @par Algorithm
- * The law is
+ * The control law is
  * @f[
- *   u = -k_1\left(|s|^{1/2}\operatorname{sign}(s) + k_{lin}\, s\right) + v,\qquad
- *   \dot v = -k_2\left(\operatorname{sign}(s) + 3 k_{lin} |s|^{1/2}\operatorname{sign}(s) + 2 k_{lin}^2 s\right),
+ *   u = -k_1\left(|s|^{1/2}\operatorname{sign}(s) + k_{\text{lin}}\, s\right) + v,\qquad
+ *   \dot v = -k_2\left(\operatorname{sign}(s) + 3 k_{\text{lin}} |s|^{1/2}\operatorname{sign}(s) + 2 k_{\text{lin}}^2 s\right),
  * @f]
- * the classic algorithm at k_lin = 0. The integral state v is what makes u continuous. The runtime
- * updates it by explicit Euler, so keep the gains matched to the sample rate. Noise on s is the
- * dominant real-world chattering source: if s is differentiated from a noisy signal, filter it, or
- * supply s directly.
+ * which is the classic super-twisting algorithm at @f$k_{\text{lin}} = 0@f$. The integral state
+ * @f$v@f$ is what makes @f$u@f$ continuous. The runtime updates it by explicit Euler, so keep the
+ * gains matched to the sample rate. Noise on @f$s@f$ is the main source of chattering on real
+ * hardware: if you differentiate a noisy signal to form @f$s@f$, filter it first, or supply
+ * @f$s@f$ directly.
  *
  * @see "Sliding order and sliding accuracy in sliding mode control" (Levant, 2003)
  * @see "Strict Lyapunov Functions for the Super-Twisting Algorithm" (Moreno & Osorio, 2012),
@@ -226,19 +228,19 @@ template<typename T, typename... Opts>
 }
 
 /**
- * @brief Designs a super-twisting law from the gains k₁ and k₂ you pick, deployed at Ts.
+ * @brief Designs a super-twisting controller from the gains k₁ and k₂ you choose, deployed at Ts.
  *
- * Bypasses the disturbance-bound formula for users who tune k₁ and k₂ themselves:
- * `design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = 5.0}, kTs)`. The options are the spec form's and
- * mean the same, and it is refused as the spec form is.
+ * Use this overload when you tune `k1` and `k2` yourself, without the disturbance bound:
+ * `design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = 5.0}, kTs)`. It takes the same options as the
+ * `STSMCSpec` overload and is refused in the same way.
  *
- * @param gains The gains k₁, k₂, the slope λ [1/s], k_lin and φ.
- * @param Ts The law's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref STSMCResult with the gains, the limits the law starts with and Ts.
+ * @param gains Gains k₁ and k₂, surface slope λ [1/s], linear gain k_lin, and smoothed-sign half-width φ.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref STSMCResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
- * - `invalid_parameter`: k₁ or k₂ not finite and positive.
+ * - `invalid_parameter`: `k1` or `k2` is not finite and positive.
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {

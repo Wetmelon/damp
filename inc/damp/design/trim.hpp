@@ -38,18 +38,19 @@ namespace damp::design {
 
 /**
  * @struct FixedStates
- * @brief Holds the listed states at the point's values during a trim, as in `FixedStates{0, 2}`.
+ * @brief Holds the listed states at their `OperatingPoint` values during a trim, as in
+ *        `FixedStates{0, 2}`.
  *
- * The others are free, and the trim moves them from the point's values, its guess. Left out (or
- * `FixedStates{}`), none is fixed. An index past the states or listed twice is refused with
- * DesignStatus::bad_weights.
+ * The other states are free, and the trim moves them from their `OperatingPoint` values, its
+ * initial guess. Left out (or `FixedStates{}`), no state is fixed. An index that is out of range or
+ * listed twice is refused with `DesignStatus::bad_weights`.
  *
- * @tparam N States listed
+ * @tparam N Number of fixed state indices
  */
 template<size_t N = 0>
 struct FixedStates {
-    static constexpr size_t listed = N;    ///< States listed
-    using option_kind = kind::FixedStates; ///< Its kind of design option
+    static constexpr size_t listed = N;    ///< Number of fixed state indices
+    using option_kind = kind::FixedStates; ///< Design option kind
     size_t states[N]{};                    ///< Indices of the states held at the point's values, each once
 };
 
@@ -70,18 +71,19 @@ FixedStates(size_t (&&)[N]) -> FixedStates<N>;
 
 /**
  * @struct FixedInputs
- * @brief Holds the listed inputs at the point's values during a trim, as in `FixedInputs{0}`.
+ * @brief Holds the listed inputs at their `OperatingPoint` values during a trim, as in
+ *        `FixedInputs{0}`.
  *
- * The others are free, and the trim moves them from the point's values, its guess. Left out (or
- * `FixedInputs{}`), none is fixed. An index past the inputs or listed twice is refused with
- * DesignStatus::bad_weights.
+ * The other inputs are free, and the trim moves them from their `OperatingPoint` values, its
+ * initial guess. Left out (or `FixedInputs{}`), no input is fixed. An index that is out of range or
+ * listed twice is refused with `DesignStatus::bad_weights`.
  *
- * @tparam N Inputs listed
+ * @tparam N Number of fixed input indices
  */
 template<size_t N = 0>
 struct FixedInputs {
-    static constexpr size_t listed = N;    ///< Inputs listed
-    using option_kind = kind::FixedInputs; ///< Its kind of design option
+    static constexpr size_t listed = N;    ///< Number of fixed input indices
+    using option_kind = kind::FixedInputs; ///< Design option kind
     size_t inputs[N]{};                    ///< Indices of the inputs held at the point's values, each once
 };
 
@@ -102,23 +104,24 @@ FixedInputs(size_t (&&)[N]) -> FixedInputs<N>;
 
 /**
  * @struct StateDerivative
- * @brief Gives the ẋ a trim solves for, such as a steady climb or a constant drift, in place of
- *        rest.
+ * @brief Gives the state derivative ẋ that a trim solves for, such as a steady climb or a constant
+ *        drift, in place of rest (ẋ = 0).
  *
- * `StateDerivative{0.0, 1.5}`, one entry per state, the count from the list and the scalar from
- * its first entry (double for an integer), or `StateDerivative{{0.0, 1.5}}`. Left out, ẋ = 0.
- * Another count than the model's states does not compile; an entry that is not finite is
- * refused with DesignStatus::invalid_parameter.
+ * Give one entry per state: `StateDerivative{0.0, 1.5}` or `StateDerivative{{0.0, 1.5}}`. The count
+ * comes from the list, and the scalar from its first entry (`double` for an integer). Left out, the
+ * trim solves for @f$\dot x = 0@f$. A count other than the model's states does not compile, and an
+ * entry that is not finite is refused with `DesignStatus::invalid_parameter`.
  *
- * The point found is then not at rest, on purpose: design::linearize there keeps that ẋ as its
- * drift, and a design that builds a law or a filter about the point refuses the linearization
- * (DesignStatus::not_at_rest). Its Jacobians are for analysis, or for a law about a trajectory.
+ * The point found is then not at rest, on purpose. `design::linearize` there keeps that ẋ as its
+ * `drift`, and a design that builds a law or a filter about the point refuses the linearization
+ * with `DesignStatus::not_at_rest`. Its Jacobians are for analysis, or for a law about a
+ * trajectory.
  */
 template<size_t NX = 1, typename T = double>
 struct StateDerivative {
-    static constexpr size_t states = NX;       ///< The states it gives
-    using option_kind = kind::StateDerivative; ///< Its kind of design option
-    T values[NX] = {};                         ///< ẋ, one entry per state
+    static constexpr size_t states = NX;       ///< Number of state derivative entries
+    using option_kind = kind::StateDerivative; ///< Design option kind
+    T values[NX] = {};                         ///< ẋ, one entry per state, in x's units per second
 };
 
 /** @brief StateDerivative{0.0, 1.5}: NX from the list, the scalar from its first entry (double for an integer). */
@@ -130,14 +133,14 @@ template<size_t NX, typename T>
 StateDerivative(T (&&)[NX]) -> StateDerivative<NX, T>;
 
 /**
- * @brief A trim's result: the point it found, how many steps it took, and whether it is one
+ * @brief Result of `design::trim`: the operating point it reached, iteration count, and status.
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
 struct [[nodiscard]] TrimResult {
-    OperatingPoint<NX, NU, NY, T> operating_point{};                   ///< x and u found, and y = h(x, u) there (no y without h)
-    size_t                        iterations{0};                       ///< Levenberg–Marquardt steps taken
-    bool                          success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                  status{DesignStatus::not_converged}; ///< ok, or why the trim failed
+    OperatingPoint<NX, NU, NY, T> operating_point{};                   ///< x and u found, and y = h(x, u) there (no y without h); the last iterate where the status is not_converged
+    size_t                        iterations{0};                       ///< Number of Levenberg–Marquardt iterations performed
+    bool                          success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus                  status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason trimming failed
 
     /** @brief True when the trim succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -684,57 +687,58 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Finds an operating point of a nonlinear model, the x and u where ẋ = f(x, u) is 0, holding
- *        the given states and inputs and the given outputs at their targets.
+ * @brief Finds an operating point `(x, u)` of a nonlinear model where `ẋ = f(x, u)` equals 0 (or a
+ *        given `StateDerivative`) while holding fixed states, fixed inputs, and output targets.
+ *
+ * Solves for an operating point of a nonlinear continuous model
+ * @f$\dot x = f(x, u),\; y = h(x, u)@f$, and returns it as an `OperatingPoint` to pass to
+ * `design::linearize`. You fix some states and inputs and give some outputs a target, and the trim
+ * solves for the other states and inputs by scaled Levenberg–Marquardt.
  *
  * @code
- * // The pendulum held still at 0.5 rad: θ fixed, θ̇ and τ found (τ = −m g ℓ sin θ)
+ * // Pendulum held still at 0.5 rad: θ fixed, θ̇ and τ solved (τ = −m g ℓ sin θ)
  * const auto held = design::trim(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
- * // A heater's steady state at 60 °C on its sensor: the power found, the temperature too
+ * // Heater steady state at 60 °C on its sensor: power and temperature solved together
  * const auto hot = design::trim(heater, sensor, design::OperatingPoint{.x = {}, .u = {}, .y = {60.0}});
  * @endcode
  *
- * The point is the OperatingPoint option: the values of the entries held (FixedStates,
- * FixedInputs), a guess for the others, and in .y the targets of the outputs held (every output
- * with a .y, or those a TrackedOutputs lists). A field left out is zero, and without a point the
- * guess is the origin. The trim solves r = [f(x, u) − ẋ; yᵢ − targetᵢ] = 0 for the free entries,
- * ẋ = 0 or a StateDerivative. It is square: as many free entries as equations, which the sizes
- * decide, so a count that differs does not compile. The fixed states, the fixed inputs and the
- * outputs held number the model's inputs between them.
+ * The system must be square: as many free entries as equations
+ * @f$r = [f(x, u) - \dot x;\; y_i - \text{target}_i] = 0@f$. So the fixed states, the fixed inputs
+ * and the outputs held at a target must together number the model's inputs. Any other count does
+ * not compile.
  *
- * The method is Levenberg–Marquardt: from the guess, each step solves the least-squares problem
- * [W·J; μ·D] δ = [−W·r; 0] by Householder QR, never forming JᵀJ, and is taken when it lowers
- * ‖W·r‖, μ falling by 4 when it does and rising by 4 when it does not. J = ∂r/∂(free entries)
- * comes from the model's jacobian(x, u) or central differences, as design::linearize takes it.
- * W weighs each equation by the size of its terms at the current point (sᵢ below), so equations
- * in different units count alike and an equation whose terms grow along the way (a cube) does
- * not hold the step back, and D scales each unknown by its column's largest norm so far (Moré),
- * so the step does not depend on the unknowns' units. It stops when the residual reaches the rounding of
- * its terms, when a step changes nothing at the rounding of the entries, when no step lowers the
- * merit (μ² past 1/ε), or after 100 steps; with a RestTolerance, an equation within it is held
- * where no step lowers the merit, and the others go on (Options).
+ * Each Levenberg–Marquardt step solves the damped least-squares system
+ * @f$[W J;\; \mu D]\,\delta = [-W r;\; 0]@f$ by Householder QR, without forming @f$J^\top J@f$. A
+ * step is taken when it lowers @f$\|W r\|@f$, and @f$\mu@f$ is then divided by 4. Otherwise
+ * @f$\mu@f$ is multiplied by 4. `J` comes from the model's `jacobian(x, u)` when it has one, else
+ * from central differences. `W` scales each equation by the size of its terms @f$s_i@f$ at the
+ * current point, so equations in different units count alike. `D` scales each unknown by the
+ * largest norm of its column so far (Moré), so the step does not depend on the unknowns' units. The
+ * search stops when the residual reaches the rounding of its terms, when a step is below the
+ * rounding of the entries, when no step lowers @f$\|W r\|@f$ (@f$\mu^2 > 1/\varepsilon@f$), or
+ * after 100 steps.
  *
- * Its answer is certified: every equation's |rᵢ| is within 64·(NX + NU)·ε of sᵢ =
- * Σⱼ |∂rᵢ/∂vⱼ|·max(|vⱼ|, 1) + |targetᵢ|, the size of the terms that form it at the point found,
- * or within a RestTolerance's entry for it, whichever is larger. Otherwise the result is
- * not_converged, with the last iterate in it: a local minimum of the merit that is no root (a
- * model with no equilibrium where asked, a guess in another basin), or a model whose evaluation
- * rounds past the size of its terms (large constants that cancel, a state carried on a large
- * offset): that rounding is not in s, and a RestTolerance states how much of it is rest.
+ * The answer is certified. Each equation must satisfy
+ * @f$|r_i| \le \max\bigl(64(N_X + N_U)\,\varepsilon\,s_i,\; \text{tol}_i\bigr)@f$, where
+ * @f$s_i = \sum_j |\partial r_i/\partial v_j|\max(|v_j|, 1) + |\text{target}_i|@f$ is the size of
+ * the terms that form it, with @f$v = [x; u]@f$, and @f$\text{tol}_i@f$ is the `RestTolerance`
+ * entry for it (0 without one). Otherwise the status is `not_converged`, and `operating_point`
+ * holds the last iterate. The search may have ended in a local minimum that is not a root, because
+ * the model has no equilibrium where you asked or the guess was too far from it. Or the model's
+ * evaluation rounds by more than the size of its terms (large constants that cancel, a state
+ * carried on a large offset). A `RestTolerance` is for that second case.
  *
- * It finds one point, the one Levenberg–Marquardt reaches from the guess; a model with several
- * (a pendulum hanging or upright) gives the one near the guess. It does not bound the entries.
- * The scale's floor of one unit per entry is linearize's: state small coordinates in units where
- * they are of order one.
+ * The trim finds one point, the one the search reaches from the guess. A model with several, such
+ * as a pendulum that hangs or stands upright, gives the one near the guess. The trim does not bound
+ * the entries. As in `design::linearize`, use units in which small coordinates are of order 1,
+ * because the scale of each entry has a floor of one unit.
  *
- * The point of a trim that converged with ẋ = 0 is at rest, to the certificate's bound, and
- * design::linearize there gives a model a design takes (LinearizationResult::at_rest allows twice
- * that bound, and a RestTolerance as given: pass linearize the one the trim took). Two points are
- * not at rest, and a design that builds a law or a filter about one refuses its linearization
- * with DesignStatus::not_at_rest: the last iterate of a trim that is
- * not_converged, whose residual is the model's ẋ there, and the point of a trim with a
- * StateDerivative, which moves by it. The linearization reads the model again at the point it is
- * given, so it does not carry the trim's status: test the trim's own `success`, which says why.
+ * The point of a trim that converged with `ẋ = 0` is at rest: `LinearizationResult::at_rest()`
+ * allows twice the bound of the trim's certificate, and reads a `RestTolerance` as given, so give
+ * `design::linearize` the one the trim took. Two points are not at rest, and a design that builds a
+ * law or a filter about one refuses its linearization with `DesignStatus::not_at_rest`: the last
+ * iterate of a trim that did not converge, and the point of a trim with a `StateDerivative`. The
+ * linearization does not carry the trim's status, so test the trim's own `success` first.
  *
  * @see "An Algorithm for Least-Squares Estimation of Nonlinear Parameters" (Marquardt, 1963),
  *      SIAM J. Appl. Math. 11(2): the damped step and the rule for λ
@@ -742,36 +746,42 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  *      Notes in Mathematics 630: the scaling D and the step by QR of [J; √λ·D]
  * @see "Numerical Methods for Unconstrained Optimization and Nonlinear Equations" (Dennis &
  *      Schnabel, 1983), §7.2: stopping on the residual and on the step
- * @note Compare with MATLAB®'s findop with an operspec (Simulink Control Design®), and with
- *       python-control's find_operating_point: FixedStates and FixedInputs are an operspec's Known
- *       flags, the point's .y and TrackedOutputs its output specifications. Both stop on their
- *       solvers' tolerances (optimset's, scipy.optimize.root's); here the search stops at the
- *       residual's rounding and the certificate decides, which a RestTolerance widens.
+ * @note Compare with MATLAB®'s `findop` with `operspec` (Simulink Control Design®) and
+ *       python-control's `find_operating_point`: `FixedStates` and `FixedInputs` correspond to
+ *       `Known` flags, and `OperatingPoint::y` and `TrackedOutputs` to output specifications. Both
+ *       stop on their solvers' tolerances. Damp's search goes on to the residual's rounding, and a
+ *       certificate then decides, which a `RestTolerance` widens.
  *
  * @par Options
- * - `RestTolerance`: widens the certificate, each ẋ equation by its .drift and each output held
- *   by its .output, against yᵢ − targetᵢ. It does not end the search, which goes on to the
- *   residual's rounding as without one, so the point is as near the root as the model resolves,
- *   not at the tolerance's edge. Where no step lowers the merit and an equation is within its
- *   tolerance but not its rounding (a staircase's step, which pulls every step its way), the trim
- *   holds it there and takes the others on to their rounding: its steps leave the equation held
- *   alone (a constraint of the step, to first order), and its merit counts that equation only past its tolerance. Give linearize the
- *   same tolerance: the point certified is then at rest.
+ * - `OperatingPoint`: the values of the fixed entries, the initial guess for the free ones, and in
+ *   `.y` the output targets. With a `.y` every output is held at its target, or only those a
+ *   `TrackedOutputs` lists. A field left out is 0, and without an `OperatingPoint` the guess is the
+ *   origin.
+ * - `TrackedOutputs`: the outputs held at their `.y` targets.
+ * - `RestTolerance`: widens the certificate, with `.drift` for each ẋ equation and `.output` for
+ *   each output held, against its target. It does not end the search, which still goes on to the
+ *   residual's rounding, so the point is as near the root as the model resolves. An equation can
+ *   stall inside its tolerance, for example on a quantized output whose steps pull every iteration
+ *   their way. The trim then holds that equation, to first order, and drives the others to their
+ *   rounding. Give `design::linearize` the same tolerance, and the certified point passes
+ *   `at_rest()`.
  *
- * @param dynamics Continuous dynamics ẋ = f(x, u) (Dynamics)
- * @param output   Measurement y = h(x, u) (Measurement), whose outputs .y holds
- * @param opts     OperatingPoint (the guess and the values held), FixedStates, FixedInputs,
- *                 TrackedOutputs, StateDerivative, JacobianStep and RestTolerance, each at most
- *                 once
- * @return The point found, a @ref TrimResult with x, u and y = h(x, u) there.
+ * @param dynamics Continuous nonlinear dynamics ẋ = f(x, u) (`Dynamics`).
+ * @param output   Nonlinear measurement map y = h(x, u) (`Measurement`), whose outputs `.y` holds.
+ * @param opts     Trailing options, in any order, at most one of each kind (`OperatingPoint`,
+ *                 `FixedStates`, `FixedInputs`, `TrackedOutputs`, `StateDerivative`,
+ *                 `JacobianStep`, `RestTolerance`).
+ * @return Trim result (@ref TrimResult) holding the solved `operating_point` (x, u, and y = h(x, u)),
+ *         iteration count, and status.
  *
  * @par Errors
- * - `invalid_parameter`: a guess, a target or a ẋ that is not finite, a JacobianStep that is not finite
- *   and positive, or a RestTolerance entry that is negative or not finite.
- * - `bad_weights`: a model value at the guess that is not finite, or a FixedStates or FixedInputs index
- *   past its field or listed twice.
- * - `bad_output_lists`: a TrackedOutputs index past the outputs or listed twice.
- * - `not_converged`: the residual is not certified.
+ * - `invalid_parameter`: an entry of the guess, the targets or the `StateDerivative` is not finite,
+ *   the `JacobianStep` is not finite and positive, or an entry of the `RestTolerance` is negative
+ *   or not finite.
+ * - `bad_weights`: the model's value at the guess is not finite, or an index of `FixedStates` or
+ *   `FixedInputs` is out of range or listed twice.
+ * - `bad_output_lists`: an index of `TrackedOutputs` is out of range or listed twice.
+ * - `not_converged`: the residual of an equation is past the certificate's bound.
  */
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)
@@ -781,11 +791,18 @@ template<typename F, typename H, typename... Opts>
 }
 
 /**
- * @brief Finds an operating point of nonlinear dynamics, the x and u where ẋ = f(x, u) is 0, with
- *        no outputs held.
+ * @brief Finds an operating point `(x, u)` of nonlinear dynamics where `ẋ = f(x, u)` equals 0 (or a
+ *        given `StateDerivative`), with no output targets.
  *
- * The options are those of trim(dynamics, output, opts...) but TrackedOutputs and a .y, which
- * need the measurement. The result's point has no y.
+ * Takes the options of `trim(dynamics, output, opts...)` except `TrackedOutputs` and an
+ * `OperatingPoint` with a `.y`, which need the measurement. The fixed states and inputs together
+ * number the model's inputs. The result's `operating_point` has no `.y`.
+ *
+ * @param dynamics Continuous nonlinear dynamics ẋ = f(x, u) (`Dynamics`).
+ * @param opts     Trailing options, in any order, at most one of each kind (`OperatingPoint`,
+ *                 `FixedStates`, `FixedInputs`, `StateDerivative`, `JacobianStep`,
+ *                 `RestTolerance`).
+ * @return Trim result (@ref TrimResult) holding solved x and u (no y), iteration count, and status.
  */
 template<typename F, typename... Opts>
     requires detail::starts_with_option<Opts...>

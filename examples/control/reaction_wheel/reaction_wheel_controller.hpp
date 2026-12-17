@@ -5,7 +5,7 @@
 
 /**
  * @file reaction_wheel_controller.hpp
- * @brief Single-axis reaction-wheel stabilization — one plant, a gallery of designs, each within the motor's torque
+ * @brief Single-axis reaction-wheel stabilization — one plant and many designs, from a PI cascade to an MPC, each within the motor's torque
  *
  * Folder layout:
  *

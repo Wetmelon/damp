@@ -54,39 +54,36 @@ namespace design {
  * @struct ObserverPoles
  * @brief Places a filter's error poles, in place of a KalmanNoise's Kalman gain.
  *
- * design::observer takes it as its spec, spelled:
- * `design::observer(plant, kTs, ObserverPoles{-30.0, -35.0, -40.0}, InputDisturbance{})` places a
- * filter's error poles. design::state_feedback and design::mpc take it among their trailing
- * options in place of a KalmanNoise, with any spec of the law's gain, LQRCost, Poles or a Gain:
- * `design::state_feedback(plant, kTs, LQRCost{.Q = Q, .R = R}, ObserverPoles{-40.0, -40.0, -40.0}, InputDisturbance{})`
- * gives the law's filter a placed gain where a KalmanNoise gives it the steady-state Kalman gain.
- * Either is the same FixedGainObserver in the current form,
- * @f$\hat x[k|k] = \hat x[k|k-1] + M (y - C \hat x[k|k-1] - D u)@f$, on the same model, and the
- * result is the ObserverResult of the placed kind. The poles are the eigenvalues of its error
- * dynamics, @f$e[k|k] = (I - M C) A\, e[k-1|k-1]@f$, the same as those of the predictor error
- * (A − L·C), L = A·M.
+ * `design::observer` takes it as its spec, the argument after the plant (and Ts):
+ * `design::observer(plant, kTs, ObserverPoles{-30.0, -35.0, -40.0}, InputDisturbance{})`.
+ * `design::state_feedback` and `design::mpc` take it among their trailing options in place of a
+ * KalmanNoise, with any spec of the law's own gain (an LQRCost, Poles or a Gain):
+ * `design::state_feedback(plant, kTs, LQRCost{.Q = Q, .R = R}, ObserverPoles{-40.0, -40.0, -40.0}, InputDisturbance{})`.
+ * Either way the filter is the FixedGainObserver in the current form,
+ * @f$\hat x[k|k] = \hat x[k|k-1] + M(y - C\hat x[k|k-1] - D u)@f$, on the model the Kalman design would
+ * use, and the result is the ObserverResult of the placed kind. The poles are the eigenvalues of its
+ * error dynamics, @f$e[k|k] = (I - M C) A\, e[k-1|k-1]@f$. They are also those of the predictor error
+ * (A − L·C), with L = A·M.
  *
- * The count is the plant's states plus the disturbance model's (none without one), refused at
- * compile time otherwise. The delay states take theirs at 0: an InputDelay's hold inputs already
- * sent, which the readings do not correct, and a late reading's (OutputDelay) are placed at 0
- * with the rest. A pole that is not finite is refused with DesignStatus::invalid_parameter.
+ * List one pole per plant state and one per state of the disturbance model. Another count does not
+ * compile. The delay states of an InputDelay and an OutputDelay take theirs at 0. A pole that is not
+ * finite is refused (`DesignStatus::invalid_parameter`).
  *
- * The list is in the plant's own time domain: rad/s (s-plane) on the sampled form, mapped to
- * z = e^{s·Ts}; z-plane on a discrete plant. Complex poles come as adjacent conjugate pairs,
- * `ObserverPoles{damp::complex{-30.0, 20.0}, damp::complex{-30.0, -20.0}}`, and a real one
- * converts. The count and the scalar are deduced from the entries (a deduction guide): the first
- * entry's scalar, real or complex, is the list's.
+ * The poles are in the plant's own time domain: s-plane poles [rad/s] on a continuous plant, mapped to
+ * z = e^{s·Ts}, and z-plane poles on a discrete one. Complex poles come as adjacent conjugate pairs,
+ * `ObserverPoles{damp::complex{-30.0, 20.0}, damp::complex{-30.0, -20.0}}`, and a real entry converts.
+ * The count is deduced from the list, and the scalar from its first entry.
  *
- * @tparam N The poles listed
- * @tparam T Their scalar (the plant's, or converted to it)
+ * @tparam N The number of poles listed
+ * @tparam T Their scalar, which the design converts to the plant's
  */
 template<size_t N, typename T = double>
 struct ObserverPoles {
-    using option_kind = kind::ObserverPoles; ///< Its kind of design option
-    static constexpr size_t listed = N;      ///< The poles it lists
+    using option_kind = kind::ObserverPoles; ///< Design option kind
+    static constexpr size_t listed = N;      ///< The number of poles it lists
     static_assert(damp::is_floating_point_v<T>, "A pole is a floating-point number or a damp::complex of one: ObserverPoles{-40.0, -40.0}.");
 
-    damp::complex<T> poles[N]{}; ///< The filter's error poles, adjacent conjugate pairs: rad/s on the sampled form, z-plane on a discrete plant
+    damp::complex<T> poles[N]{}; ///< The filter's error poles, complex ones as adjacent conjugate pairs: s-plane [rad/s] on a continuous plant, z-plane on a discrete one
 };
 
 /** @brief ObserverPoles{p, …}: the count from the list, the scalar from its first entry. */
@@ -95,29 +92,30 @@ ObserverPoles(P, Rest...) -> ObserverPoles<1 + sizeof...(Rest), typename detail:
 
 /**
  * @struct ObserverJordanPoles
- * @brief Places a filter's error poles with a chosen Jordan structure, and spends the freedom of several readings on a chosen objective.
+ * @brief Places a filter's error poles with a chosen Jordan structure, and spends the freedom of
+ *        several readings on a chosen objective.
  *
- * The dual of JordanPoles, and taken wherever ObserverPoles is:
+ * It is the dual of JordanPoles, and is taken wherever ObserverPoles is:
  * `design::observer(plant, kTs, ObserverJordanPoles{.blocks = {JordanBlock{-30.0, 2}, JordanBlock{-40.0}}})`.
- * The blocks' sizes add up to the poles ObserverPoles would list, the plant's states plus the
- * disturbance model's, checked where the design runs (`invalid_parameter` otherwise), in the same
- * time domain. A pole takes at most one block per reading, and the blocks' sizes are held against the
- * model's observability indices as JordanPoles' are against the controllability indices. The delay
- * states take theirs at 0, in the least defective structure.
+ * The blocks' sizes must add up to the number of poles ObserverPoles would list: the plant's states plus
+ * the disturbance model's. The design checks the sum (`invalid_parameter` otherwise). The poles are in
+ * the same time domain as those of ObserverPoles. A pole takes at most one block per reading, and the
+ * blocks' sizes are held against the model's observability indices, as those of JordanPoles are against
+ * the controllability indices. The delay states take their poles at 0, in the least defective structure.
  *
- * The structure and the objective are those of the predictor error (A − L·C). The error after an
- * update, (I − M·C)·A, has the same eigenvalues and the same structure.
+ * The structure and the objective are those of the predictor error (A − L·C). The error after an update,
+ * (I − M·C)·A, has the same eigenvalues and the same structure.
  *
- * @tparam NB The blocks listed
- * @tparam T  Their scalar (the plant's, or converted to it)
+ * @tparam NB The number of blocks listed
+ * @tparam T  Their scalar, which the design converts to the plant's
  */
 template<size_t NB, typename T = double>
 struct ObserverJordanPoles {
-    using option_kind = kind::ObserverPoles; ///< Its kind of design option
+    using option_kind = kind::ObserverPoles; ///< Design option kind
 
-    JordanBlock<T>  blocks[NB]{};                          ///< The blocks, their sizes adding up to the error poles placed
-    JordanObjective objective{JordanObjective::Separated}; ///< What the free eigenvectors are spent on: Separated (the default, as ObserverPoles places them), or a search for the lowest ConditionNumber or DepartureFromNormality
-    T               objective_weight{1};                   ///< Weight of a searched objective against the predictor gain's ‖L‖², which takes the rest, in [0, 1]; 1: the gain's size is free
+    JordanBlock<T>  blocks[NB]{};                          ///< The Jordan blocks; their sizes add up to the number of error poles placed
+    JordanObjective objective{JordanObjective::Separated}; ///< What the freedom of several readings is spent on: Separated (the default, as ObserverPoles places), or a search for the lowest ConditionNumber or DepartureFromNormality
+    T               objective_weight{1};                   ///< Weight of a searched objective, in [0, 1]; the rest weights the predictor gain's size ‖L‖² (1, the default, leaves the gain's size free)
 };
 
 /** @brief ObserverJordanPoles{.blocks = {…}, …}: the count and the scalar from the blocks. */
@@ -128,58 +126,61 @@ ObserverJordanPoles(const JordanBlock<T> (&)[NB], Rest...) -> ObserverJordanPole
  * @struct ObserverGain
  * @brief Gives a filter's innovation gain M directly, in place of a noise or poles.
  *
- * design::observer takes it as its spec, and design::state_feedback and design::mpc among their
- * trailing options in place of a KalmanNoise.
- * `design::observer(plant, Ts, ObserverGain{.M = M}, opts…)` runs @c M as the FixedGainObserver's
- * innovation gain in the current form,
- * @f$\hat x[k|k] = \hat x[k|k-1] + M (y - C \hat x[k|k-1] - D u)@f$, on the model the options
- * build (the one design::kalman would run). @c M is one row per state of that model,
- * the plant's, then the delay states of an InputDelay and an OutputDelay, then the disturbance
- * model's, and one column per reading, refused at compile time otherwise. The design checks the
- * gain as it checks its own: an entry that is not finite is refused with
- * DesignStatus::invalid_parameter, error dynamics (I − M·C)·A that are not Schur stable on the
- * whole model with DesignStatus::not_stabilizable, and eigenvalues that do not converge with
- * DesignStatus::not_converged. Their eigenvalues are the result's error poles `e`.
+ * `design::observer` takes it as its spec, the argument after the plant (and Ts).
+ * `design::state_feedback` and `design::mpc` take it among their trailing options in place of a
+ * KalmanNoise. `design::observer(plant, Ts, ObserverGain{.M = M}, opts…)` runs M as the innovation gain
+ * of the FixedGainObserver, in the current form
+ * @f$\hat x[k|k] = \hat x[k|k-1] + M(y - C\hat x[k|k-1] - D u)@f$, on the model the options build, which
+ * is the one `design::kalman` would use.
  *
- * A gain tuned by hand, carried over from another tool, or designed elsewhere (an H∞ or a
- * loop-shaping filter) deploys this way with the runtime, the Law and the options of the others.
- * The size and the scalar are deduced from `M`: a Matrix gives its own, a scalar is 1 × 1.
+ * M has one row per state of that model (the plant's, then the delay states of an InputDelay and an
+ * OutputDelay, then the disturbance model's) and one column per reading. Another size does not compile.
+ * The design checks the gain, and the eigenvalues of its error dynamics (I − M·C)·A are the result's
+ * error poles `e`. It refuses an entry that is not finite (`DesignStatus::invalid_parameter`), error
+ * dynamics that are not Schur stable on the whole model (`not_stabilizable`), and eigenvalues that do not
+ * converge (`not_converged`).
  *
- * A gain designed for another period deploys this way too. An encoder read every N control ticks
- * takes predict() each tick and update() only when a reading arrives: the filter on [θ, ω], and on
- * a load with an InputDisturbance, moves θ̂ by ω̂·Ts on each predict, and a reading corrects θ̂, ω̂
- * and the load together. Between readings the model runs N ticks, A_Ts^N = A_{N·Ts}, so the error
- * from one reading to the next contracts as (I − M·C)·A_{N·Ts}: place the poles at N·Ts and run
- * that M on the tick's model. A gain designed at Ts and updated every N ticks contracts as
- * (I − M·C)·A_Ts^N instead, which is not where its poles were placed. With a reading every tick
- * (N = 1) and two poles at @f$-\omega_{bw}@f$ on [θ, ω], M/Ts is the encoder PLL's,
- * @f$k_p \approx 2\omega_{bw}@f$ and @f$k_i \approx \omega_{bw}^2@f$ while @f$\omega_{bw} T_s@f$ is
- * small (EncoderTracker). Readings at no fixed interval want a gain
- * that depends on the time since the last one: a KalmanNoise run as `Law<kRes, T>::Recursive`, the
- * KalmanFilter, whose P grows on each tick without a reading and sizes the next update's gain to
- * match.
+ * Use it for a gain tuned by hand, carried over from another tool, or designed elsewhere (an H∞ or a
+ * loop-shaping filter). It deploys with the same runtime, `Law` and options as the others. The size and
+ * the scalar are deduced from M, and a scalar is 1 × 1.
+ *
+ * It also serves a sensor read every N control ticks, such as an encoder. Call `predict()` each tick and
+ * `update()` only when a reading arrives. On [θ, ω], and on a load with an InputDisturbance, each predict
+ * moves θ̂ by ω̂·Ts, and a reading corrects θ̂, ω̂ and the load together. Between readings the model runs
+ * N ticks, @f$A_{T_s}^N = A_{N T_s}@f$, so the error from one reading to the next contracts as
+ * @f$(I - M C) A_{N T_s}@f$. Place the poles in a design at the period N·Ts, then give its M to a design
+ * at Ts. A gain designed at Ts and updated every N ticks contracts as @f$(I - M C) A_{T_s}^N@f$ instead,
+ * and its poles are not where they were placed.
+ *
+ * With a reading every tick (N = 1) and two poles at @f$-\omega_{bw}@f$ on [θ, ω], M/Ts gives the gains of
+ * an encoder PLL, @f$k_p \approx 2\omega_{bw}@f$ and @f$k_i \approx \omega_{bw}^2@f$ while
+ * @f$\omega_{bw} T_s@f$ is small (see EncoderTracker).
+ *
+ * Readings at no fixed interval need a gain that depends on the time since the last one. Use a
+ * KalmanNoise, and run it as `Law<kRes, T>::Recursive`, the KalmanFilter: its P grows on each tick without
+ * a reading, and sizes the next update's gain to match.
  *
  * @code
- * constexpr double kTs = 1e-4;          // the control tick
- * constexpr double kTsRead = 4.0 * kTs; // a reading every 4 ticks
+ * constexpr double kTs = 1e-4;          // control tick
+ * constexpr double kTsRead = 4.0 * kTs; // reading every 4 ticks
  * constexpr auto at_reading = design::observer(axis, kTsRead, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
  * constexpr auto encoder = design::observer(axis, kTs, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
  * static constinit Law<encoder, float> enc;
  * // each tick: if (reading) { enc.update(ColVec{theta}); } u = law(enc.state_estimate()); enc.predict(ColVec{u});
  * @endcode
  *
- * @tparam NX The filter's states: the rows of M
+ * @tparam NX The states of the filter's model: the rows of M
  * @tparam NY The readings: the columns of M
- * @tparam T  The scalar (the plant's, or converted to it)
+ * @tparam T  The scalar, which the design converts to the plant's
  */
 template<size_t NX, size_t NY, typename T = double>
 struct ObserverGain {
-    using option_kind = kind::ObserverGain; ///< Its kind of design option
+    using option_kind = kind::ObserverGain; ///< Design option kind
     static constexpr size_t states = NX;    ///< The rows of M: the states of the filter's model
     static constexpr size_t readings = NY;  ///< The columns of M: the readings
     static_assert(damp::is_floating_point_v<T>, "An ObserverGain's M is a Matrix of floating-point entries, or one floating-point number.");
 
-    Matrix<NX, NY, T> M{}; ///< The innovation gain (MATLAB®'s Mx), one row per state of the filter's model and one column per reading: x̂ ← x̂ + M (y − C x̂ − D u)
+    Matrix<NX, NY, T> M{}; ///< The innovation gain of the current form (MATLAB®'s Mx), one row per state of the filter's model and one column per reading: x̂ ← x̂ + M(y − C·x̂ − D·u)
 };
 
 /** @brief ObserverGain{.M = M}: the size and the scalar from M. */
@@ -379,84 +380,81 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @brief Designs the filter on a discrete plant, its gain the steady-state Kalman gain of a noise,
  *        placed at z-plane error poles, or given.
  *
- * The filter design call: the FixedGainObserver on the model the options build, its gain the
- * steady-state Kalman gain of a noise, placed at error poles, or given. One call for every filter
- * gain: the spec is the argument after the plant, positional, its kind recognized by its type.
- * design::kalman is this call for a noise, under its searchable name. The result is the
- * ObserverResult of the spec's kind on the filter's model, so `FixedGainObserver obs{res}` and
- * `Law<kRes, T>` deploy any of them; `Law<kRes, T>::Recursive`, the recursive KalmanFilter, is the
- * Kalman kind's only (a placed or given gain has no noise to propagate).
+ * The filter is a FixedGainObserver on the model that the plant and the options build. One call designs
+ * it for every kind of gain. The gain spec is the argument after the plant, and its type says which kind
+ * it is. `design::kalman` is this call for a noise, under the name you would search for. The result is the
+ * ObserverResult of the spec's kind, and `FixedGainObserver obs{res}` or `Law<kRes, T>` deploys any of
+ * them. Only the Kalman kind also deploys as the recursive KalmanFilter (`Law<kRes, T>::Recursive`), since
+ * a placed or given gain has no noise to propagate.
  *
- * The spec is one of four, each in any scalar (converted to the plant's) and sized to the plant
- * and the options (another size does not compile). Bare braces name no kind and do not compile,
- * nor does anything else in the spec's place:
- * - KalmanNoise{.Q, .R}: the steady-state Kalman gain, design::kalman's design, its result the
- *   KalmanResult with Q, R and P∞. See design::kalman for the filter DARE and the noise.
- * - ObserverPoles{p, …}: the gain placed at the error poles eig((I − M·C)·A), one per plant state
- *   and per state of the disturbance model, real entries converting, complex ones in adjacent
- *   conjugate pairs; another count does not compile.
- * - ObserverJordanPoles{.blocks, …}: the same poles as Jordan blocks, with the structure and what
- *   several readings' freedom is spent on given.
- * - ObserverGain{.M = M}: the gain given, one row per state of the model and one column per
- *   reading, checked as the design checks its own (see Errors).
+ * The spec is one of four. Each takes any scalar, converted to the plant's, and is sized to the plant and
+ * the options. Another size does not compile, and neither do bare braces:
+ *
+ * - `KalmanNoise{.Q, .R}`: the steady-state Kalman gain. The result is the KalmanResult, with Q, R and
+ *   P∞. See `design::kalman` for the filter DARE and the noise.
+ * - `ObserverPoles{p, …}`: the gain that places the error poles eig((I − M·C)·A), one per plant state and
+ *   per state of the disturbance model. Real entries convert, and complex ones come in adjacent conjugate
+ *   pairs.
+ * - `ObserverJordanPoles{.blocks, …}`: the same poles as Jordan blocks, with a structure you choose and a
+ *   choice of what the freedom of several readings is spent on.
+ * - `ObserverGain{.M = M}`: the gain you give, one row per state of the filter's model and one column per
+ *   reading. The design checks that its error dynamics are Schur stable.
  *
  * The filter is the current estimator,
- * @f$\hat x[k|k] = \hat x[k|k-1] + M (y - C \hat x[k|k-1] - D u)@f$, its error after an update
- * @f$e[k|k] = (I - M C) A\, e[k-1|k-1]@f$; its poles, those of the predictor error A − L·C with
- * L = A·M, are the result's @c e for every kind.
+ * @f$\hat x[k|k] = \hat x[k|k-1] + M(y - C\hat x[k|k-1] - D u)@f$. Its error after an update is
+ * @f$e[k|k] = (I - M C) A\, e[k-1|k-1]@f$. The poles of that error, which are also those of the predictor
+ * error A − L·C with L = A·M, are the result's `e` for every kind.
  *
- * This form takes a discrete plant (Ts > 0), the poles in the z-plane. A gain spec among the
- * options (a KalmanNoise, ObserverPoles or an ObserverGain) does not compile, with a message of its
- * own: it is the argument after the plant. A refused design's status is the first check that
- * fails, in this order: a pole that is not finite, the plant's sample time, the model's entries,
- * then the spec's own.
+ * This form takes a discrete plant (Ts > 0), and the poles in the z-plane. A gain spec among the trailing
+ * options does not compile. A refused design has the status of the first check that fails, in this order:
+ * a pole that is not finite, the plant's sample time, the model's entries, then the spec's own checks.
  *
- * The plant is a StateSpace or a linearization, which carries its operating point. A design about
- * a point, the linearization's or an OperatingPoint option's, keeps it as the result's
- * operating_point, and its runtime takes absolute readings and inputs and reports an absolute
+ * The plant is a StateSpace or a linearization, the result of `design::linearize`, which carries its
+ * operating point. A design about a point, the linearization's or an OperatingPoint option's, keeps it as
+ * the result's `operating_point`. Its runtime takes absolute readings and inputs and reports an absolute
  * estimate (FixedGainObserver). A linearization that failed is refused with its own status.
  *
  * @param sys The discrete plant, a StateSpace or a linearization that carries its operating point.
  * @param spec The gain spec, sized to the plant and the options: a KalmanNoise (Q the process covariance per step), ObserverPoles or ObserverJordanPoles in the z-plane, or an ObserverGain.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the spec's kind on the filter's model: M, L, e and the status, and with a noise Q, R and P.
+ * @return The design, an @ref ObserverResult of the spec's kind on the filter's model: M, L, the error poles e and the status, and with a noise Q, R and P.
  *
  * @par Options
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the filter
- *   is on [x; d], d after the plant's states; poles listed are the plant's, then d's. ND ≤ NY, or
- *   it does not compile.
- * - `MeasuredDisturbance`: the model's D is [D, 0], so the gain is the same without it. Predict
- *   with [u; d].
- * - `OperatingPoint`: the result carries it as operating_point, on the filter's model before the
- *   disturbance, and the runtime forms u − u_op and y − y_op itself, its estimate absolute.
+ *   estimates [x; d], with ND integrating disturbances after the plant's states. List the plant's poles,
+ *   then those of d. ND ≤ NY, else it does not compile.
+ * - `MeasuredDisturbance`: the known d is an input after u, and the model's D is [D, 0]. The gain is the
+ *   same without it. Predict with [u; d].
+ * - `OperatingPoint`: the result carries the point as `operating_point`, on the filter's model before the
+ *   disturbance. The runtime forms u − u_op and y − y_op itself, and its estimate is absolute.
  *
  * @par Errors
- * - `invalid_parameter`: a pole that is not finite, checked first; ObserverJordanPoles whose blocks do
- *   not add up to the poles the filter places, or whose objective_weight is outside [0, 1], or below 1
- *   with no objective to weigh (Separated); an entry of a given gain that is
- *   not finite; an operating point with an entry that is not finite.
- * - `invalid_sample_time`: a plant that is not discrete.
- * - `bad_weights`: an entry of the model or of a measured channel that is not finite.
- * - `not_placeable`: poles on a mode the readings do not observe, a disturbance augment among them,
- *   or a complex pole without its conjugate; ObserverJordanPoles that ask for more
- *   blocks at a pole than readings, or a structure the plant does not admit.
+ * - `invalid_parameter`: a pole is not finite, which is checked first; the blocks of an
+ *   ObserverJordanPoles do not add up to the poles the filter places; its `objective_weight` is outside
+ *   [0, 1], or is below 1 with no objective to weight (`Separated`); an entry of a given gain is not
+ *   finite; or the operating point has an entry that is not finite.
+ * - `invalid_sample_time`: the plant is not discrete. A continuous one takes `observer(plant, Ts, …)`.
+ * - `bad_weights`: an entry of the model or of a measured channel is not finite.
+ * - `not_placeable`: the poles are on a mode the readings do not observe, a disturbance model's d among
+ *   them, or a complex pole comes without its conjugate. With ObserverJordanPoles, also more blocks at a
+ *   pole than readings, or a structure the plant does not admit.
  * - `singular`: poles on a plant whose C is rank-deficient.
- * - `not_stabilizable`: a given gain whose error dynamics (I − M·C)·A are not Schur stable on the
- *   whole model.
+ * - `not_stabilizable`: the error dynamics (I − M·C)·A of a given gain are not Schur stable on the whole
+ *   model.
  * - `not_converged`: the eigenvalues of a given gain's error dynamics do not converge.
- * - `not_detectable`: a noise on a disturbance augment the readings do not detect. A noise is
- *   refused otherwise as design::kalman refuses it.
- * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
- *   (LinearizationResult::drift): the filter would predict no motion at x_op under u_op, where the
- *   model moves.
- * - `output_offset`: a linearization without an OperatingPoint whose output at the origin,
- *   h(0, 0), is not 0: the law, about no point, would take it for a deviation.
+ * - `not_detectable`: a noise on a disturbance model whose d the readings do not detect. Otherwise a noise
+ *   is refused as `design::kalman` refuses it.
+ * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
+ *   (`LinearizationResult::drift`). The filter would predict no motion at x_op under u_op, where the model
+ *   moves.
+ * - `output_offset`: the plant is a linearization without an OperatingPoint, and its output at the
+ *   origin, h(0, 0), is not 0. The filter, about no point, would take that offset for a deviation.
  *
  * @par Algorithm
- * A noise's gain solves the filter DARE (design::kalman). Poles are placed where the Kalman design
- * solves the DARE: place on (Aᵀ, Cᵀ) as design::state_feedback places,
- * then A·M = L, or M placed directly on (A, C·A) on a numerically singular A. A given gain is
- * checked: its entries, then the eigenvalues of its error dynamics on the whole model.
+ * A noise's gain solves the filter DARE (see `design::kalman`). Poles are placed on the dual pair
+ * (Aᵀ, Cᵀ), as `design::state_feedback` places them, which gives the predictor gain L. The innovation gain
+ * M then solves A·M = L. On a numerically singular A, M is placed directly on (A, C·A) instead. A given
+ * gain is checked: its entries, then the eigenvalues of its error dynamics on the whole model.
  *
  * @note Compare with MATLAB®'s kalman(sys, Q, R) for a noise, L = place(A', C', p)' with the
  *       current estimator's Mx = mldivide(A, L) for poles, on the model augmented by hand.
@@ -471,16 +469,20 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
 }
 
 /**
- * @brief Designs the filter for a continuous plant sampled at Ts, on design::kalman's model, its
- *        gain the Kalman gain of a noise density, placed at s-plane poles, or given.
+ * @brief Designs the filter for a continuous plant sampled at Ts, its gain the Kalman gain of a noise
+ *        density, placed at s-plane poles, or given.
  *
- * The plant is discretized by ZOH at `Ts`, with its delays when the options hold them, and the
- * filter designed on that model as observer(sys, spec, opts…) designs it: the steady-state Kalman
- * gain of the noise, its process noise a density integrated over the period (Van Loan), the
- * readings' variance as it is (see design::kalman(plant, Ts, …)); the poles mapped to
- * z = e^{s·Ts}, so the same poles in rad/s give the same error dynamics at any rate; or the given
- * gain on the sampled model. The options are the discrete form's and mean the same, with the
- * delays on this form only.
+ * The plant is discretized by ZOH at Ts, with its delays when the options hold them, and the filter is
+ * designed on that model as `observer(sys, spec, opts…)` designs it. The spec is read in continuous time:
+ *
+ * - The process noise of a KalmanNoise is a density, which the design integrates over the period (Van
+ *   Loan). Its R is the covariance of each sample's readings, used as it is (see
+ *   `design::kalman(plant, Ts, …)`).
+ * - ObserverPoles and ObserverJordanPoles are in rad/s, mapped to z = e^{s·Ts}, so the same poles give the
+ *   same error dynamics at any rate.
+ * - An ObserverGain is the exception: its M is the gain on the sampled model.
+ *
+ * The options are the discrete form's and mean the same, and this form also takes the delays.
  *
  * @code
  * constexpr double kTs = 0.01;
@@ -490,26 +492,26 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * @endcode
  *
  * @param sys The continuous plant, a StateSpace or a linearization that carries its operating point.
- * @param Ts The filter's sample period, finite and positive [s]
- * @param spec The gain spec, sized to the plant and the options: a KalmanNoise (Q a density), ObserverPoles or ObserverJordanPoles in the s-plane [rad/s], or an ObserverGain on the sampled model.
+ * @param Ts The filter's sample period [s], finite and positive.
+ * @param spec The gain spec, sized to the plant and the options: a KalmanNoise (Q the process-noise density, R the covariance of each sample's readings), ObserverPoles or ObserverJordanPoles in rad/s, or an ObserverGain on the sampled model.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the spec's kind on the sampled model, its delay states and d.
+ * @return The design, an @ref ObserverResult of the spec's kind, on the discretized plant, its delay states and d.
  *
  * @par Options
- * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: another
- *   disturbance model than an InputDisturbance is a state of the plant held over the period.
- * - `InputDelay`: the filter is on discretize(plant, Ts, design::InputDelay<N>{θ}), the plant then the
- *   delay states v(k−1) … v(k−N) of the inputs still on their way. A Kalman or placed M has no
- *   rows on them (predict shifts the applied input in, the readings do not correct it), and their
- *   error poles are at 0; with an InputDisturbance they carry d's correction. A given M has a row
- *   for each, read as given.
- * - `OutputDelay`: placed, the delay states' error poles are at 0 with the rest, as chains where
- *   there are more of them than readings.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the d of a
+ *   disturbance model other than an InputDisturbance is a state of the plant held over the period.
+ * - `InputDelay`: the filter is on `discretize(plant, Ts, design::InputDelay<N>{θ})`: the plant, then the
+ *   delay states v(k−1) … v(k−N) of the inputs still on their way. A Kalman or placed M is zero on their
+ *   rows, as predict shifts the applied input in and the readings do not correct it, and their error poles
+ *   are at 0. With an InputDisturbance those rows carry the correction of d. A given M has a row for each
+ *   delay state, used as given.
+ * - `OutputDelay`: for placed poles, the error poles of its delay states are at 0 too, as Jordan chains
+ *   where there are more of them than readings.
  *
  * @par Errors
- * - `invalid_sample_time`: a discrete `sys`, or a Ts that is not positive and finite.
- * - `invalid_parameter`: a delay discretize refuses: negative, not finite or longer than its delay
- *   states hold.
+ * - `invalid_sample_time`: the plant is already discrete, or Ts is not finite and positive.
+ * - `invalid_parameter`: `discretize` refuses the delay: it is negative, not finite, or longer than its
+ *   delay states hold.
  *
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  */

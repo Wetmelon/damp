@@ -5,7 +5,7 @@
 
 /**
  * @file cart_pole_controller.hpp
- * @brief Cart-pole LQG — the model, the design and the law the firmware deploys (single source of truth)
+ * @brief Cart-pole LQG — the nonlinear model, its linearization and design at compile time, and the law the firmware deploys
  *
  * Folder layout (Arduino-style example):
  *

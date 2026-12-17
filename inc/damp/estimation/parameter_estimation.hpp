@@ -84,30 +84,30 @@ namespace design {
 
 /**
  * @struct FirstOrderPlantEstimatorConfig
- * @brief Tunes a first-order plant estimator by its RLS's memory and prior, and the covariance trace
- *        its confidence() reads against; Ts is passed beside it.
+ * @brief Specifies the RLS memory, prior covariance, and confidence scaling for a first-order
+ *        plant estimator; Ts is passed separately.
  *
- * `design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, Ts)`.
+ * Example: `design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, Ts)`.
  *
  * @tparam T Scalar type (deduced from memory when the type is named)
  */
 template<typename T = double>
 struct FirstOrderPlantEstimatorConfig {
-    T                        memory{damp::numeric_limits<T>::max()}; ///< The RLS's memory τ [s]: each update weighs the past by e^{−Ts/τ} (> 0; left out: never forgets), as RLSGains::memory
-    damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< The RLS's prior covariance P₀ = p₀·I (> 0; large: a weak prior; default 100), as RLSGains::p0
-    damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() reads 0.5 (> 0; default 1e-3)
+    T                        memory{damp::numeric_limits<T>::max()}; ///< RLS memory time constant τ [s], > 0: each update weights the past by exp(−Ts/τ) (default max(): no forgetting)
+    damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< RLS initial covariance scale in P₀ = p₀·I, > 0 (large = weak prior; default 100)
+    damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() equals 0.5, > 0 (default 1e-3)
 };
 
 /**
- * @brief A first-order plant estimator's design: the RLS it runs on the regression
- *        y_k = a·y_{k−1} + b·u_{k−1}, its confidence scale, and whether and why it failed
+ * @brief Design result for a first-order plant estimator: its RLS on y[k] = a·y[k−1] + b·u[k−1], its
+ *        confidence scale, and whether and why it failed.
  */
 template<typename T = double>
 struct [[nodiscard]] FirstOrderPlantEstimatorResult {
-    RLSResult<2, T> rls{};                                   ///< The RLS on θ = (a, b), its Ts the plant's sample time
-    T               confidence_scale{static_cast<T>(1e-3)};  ///< Covariance trace at which confidence() reads 0.5
-    bool            success{false};                          ///< status == DesignStatus::ok
-    DesignStatus    status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    RLSResult<2, T> rls{};                                   ///< Two-parameter RLS design on θ = (a, b) at sample period Ts
+    T               confidence_scale{static_cast<T>(1e-3)};  ///< Covariance trace at which confidence() equals 0.5
+    bool            success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus    status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -130,44 +130,47 @@ using first_order_plant_estimator_options = rls_options;
 } // namespace detail
 
 /**
- * @brief Designs an online estimator of a first-order plant's gain K and time constant τ from y and
- *        u sampled every Ts.
+ * @brief Designs an online estimator of a first-order plant's gain K and time constant τ from (y, u)
+ *        sampled every Ts.
  *
- * Online grey-box identification of @f$ \tau \dot y + y = K u @f$: recursive least squares on the
- * exact ZOH-discrete form @f$ y_k = a\, y_{k-1} + b\, u_{k-1} @f$, then the algebraic extraction
- * τ = −Ts/ln a and K = b/(1 − a), in physical units, with a plausibility gate and a confidence.
- * The result runs on FirstOrderPlantEstimator, `FirstOrderPlantEstimator estimator{res.as<float>()}`:
- * estimator.update(y, u) each tick, and gain() and time_constant() once valid() and confidence()
- * clear your gate.
+ * Designs an online grey-box estimator for a first-order plant @f$\tau \dot y + y = K u@f$. The
+ * estimator runs recursive least squares on the exact ZOH-discrete form
+ * @f$y_k = a\, y_{k-1} + b\, u_{k-1}@f$, then extracts @f$\tau = -T_s / \ln a@f$ and
+ * @f$K = b / (1 - a)@f$ in physical units. It also reports whether the estimate is physically
+ * plausible, `valid()`, and how far the data has shrunk its covariance, `confidence()`. Deploy the
+ * result as `FirstOrderPlantEstimator estimator{res.as<float>()}` or `Law<kRes, float>`. Call
+ * `estimator.update(y, u)` each tick, and read `steady_state_gain()` and `time_constant()` once
+ * `valid()` is true and `confidence()` is above your threshold.
  *
- * The design is the RLS of design::rls on θ = (a, b), its memory and prior the config's, and the
- * covariance trace at which confidence() reads 0.5. The plant must be excited to identify: a
- * constant input at steady state carries no information, so the covariance stays large and
- * confidence() stays low.
+ * The design is `design::rls<2>` on `θ = (a, b)`, with the config's memory and prior covariance,
+ * and the covariance trace at which `confidence()` reads 0.5. The plant must be excited to be
+ * identified. A constant input at steady state carries no information, so the covariance stays
+ * large and `confidence()` stays low.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * // First-order plant (e.g. velocity axis: tau*omega' + omega = K*tau_em), at 1 kHz, remembering 2 s:
+ * // First-order plant (e.g., velocity axis: tau*omega' + omega = K*tau_em), at 1 kHz, 2 s memory:
  * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, kTs);
  * static constinit FirstOrderPlantEstimator estimator{kEst.as<float>()}; // FirstOrderPlantEstimator<float>
  * // each tick: estimator.update(y, u);
  * @endcode
  *
- * @param config The tuning: the RLS's memory and prior, and the confidence scale.
- * @param Ts The sample time, finite and positive [s]
- * @param opts The options, in any order, at most one of each kind, on θ = (a, b).
- * @return The design, a @ref FirstOrderPlantEstimatorResult, the RLS on θ = (a, b) and the confidence scale.
+ * @param config RLS memory, prior covariance scale, and confidence scale.
+ * @param Ts Sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind, applied to θ = (a, b).
+ * @return Design result (@ref FirstOrderPlantEstimatorResult) holding the two-parameter RLS design and confidence scale.
  *
  * @par Options
- * - `ParameterLimits`: on θ = (a, b), as design::rls's: one that keeps the pole a in (0, 1).
- * - `InitialEstimate`: on θ = (a, b), as design::rls's: from a nameplate τ₀ and K₀, a = e^{−Ts/τ₀}
- *   and b = K₀·(1 − a).
+ * - `ParameterLimits`: the box on `θ = (a, b)`, as in `design::rls`. Use it to keep the discrete
+ *   pole `a` inside (0, 1), for example.
+ * - `InitialEstimate`: the estimate `θ = (a, b)` starts from, as in `design::rls`. From a nameplate
+ *   τ₀ and K₀, give a = e^{−Ts/τ₀} and b = K₀·(1 − a).
  *
  * @par Errors
- * - `invalid_sample_time`: a Ts that is not finite and positive.
- * - `invalid_parameter`: the RLS's, as design::rls refuses them (a memory or p₀ out of its domain,
- *   a ParameterLimits that is not a box, an InitialEstimate entry that is not finite), or a
- *   confidence scale that is not finite and positive.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `design::rls` refuses the tuning or an option (`memory` or `p0` is out of
+ *   its domain, `ParameterLimits` is not a box, or an `InitialEstimate` entry is not finite), or
+ *   `confidence_scale` is not finite and positive.
  *
  * @note Compare with MATLAB®'s Recursive Polynomial Model Estimator refit to physical
  *       parameterizations, and Simulink®'s inertia-estimation blocks.
@@ -224,9 +227,9 @@ struct PlantEstimatorGainSet {
  * probability.
  *
  * The plant must be excited to identify: a constant input at steady state
- * carries no information (the covariance stays large and confidence() stays
- * low — which is exactly the honest answer). Pair with a PRBS or chirp from
- * estimation/excitation.hpp during commissioning.
+ * carries no information, so the covariance stays large and confidence() stays
+ * low. Pair with a PRBS or chirp from estimation/excitation.hpp during
+ * commissioning.
  *
  * A failed design does not compile when constant-evaluated; at run time valid() is false and
  * every update is refused. gains()/set_gains() and limits()/set_limits() are its RLS's, on
@@ -433,21 +436,21 @@ namespace design {
 
 /**
  * @struct ParameterDriftMonitorSpec
- * @brief Tunes a residual drift monitor by the time constants of its two averages and the score at
- *        which it flags drift.
+ * @brief Specifies the fast and slow averaging time constants and alarm threshold for a residual
+ *        drift monitor.
  *
- * design::parameter_drift_monitor's input and the result's gains:
+ * Passed to `design::parameter_drift_monitor` and stored in `ParameterDriftMonitorResult::gains`:
  * `design::parameter_drift_monitor({.fast_time = 0.2, .slow_time = 5.0, .threshold = 3.0}, Ts)`.
- * Each average weighs a new residual by 1 − e^{−Ts/τ}, so the same τ means the same memory at
- * any sample rate.
+ * Each average weights a new residual by @f$1 - e^{-T_s/\tau}@f$, so the same @f$\tau@f$ is the same
+ * memory at any sample rate.
  *
  * @tparam T Scalar type (deduced from fast_time when the type is named)
  */
 template<typename T = double>
 struct ParameterDriftMonitorSpec {
-    T                        fast_time{};                  ///< The fast time constant, the memory of the recent-residual average (finite, > 0) [s]
-    damp::type_identity_t<T> slow_time{};                  ///< The slow time constant, the memory of the baseline average (finite, > fast_time) [s]
-    damp::type_identity_t<T> threshold{static_cast<T>(3)}; ///< The drift_score() above which drift is flagged (finite, > 0; default 3)
+    T                        fast_time{};                  ///< Fast averaging time constant for recent residuals [s], finite and > 0
+    damp::type_identity_t<T> slow_time{};                  ///< Slow averaging time constant for the baseline [s], finite and > fast_time
+    damp::type_identity_t<T> threshold{static_cast<T>(3)}; ///< drift_score() above which drift is flagged, finite and > 0 (default 3)
 
     /** @brief The same tuning in another scalar. */
     template<typename U>
@@ -457,18 +460,18 @@ struct ParameterDriftMonitorSpec {
 };
 
 /**
- * @brief A residual drift monitor's design: its tuning, the per-sample weights of its two averages
- *        at Ts, the samples before it may fire, and whether and why it failed
+ * @brief Design result for a residual drift monitor: its tuning, the per-sample weights of its two
+ *        averages at Ts, its warm-up sample count, and whether and why it failed.
  */
 template<typename T = double>
 struct [[nodiscard]] ParameterDriftMonitorResult {
-    ParameterDriftMonitorSpec<T> gains{};                                 ///< The time constants and the threshold
-    T                            fast_weight{};                           ///< 1 − exp(−Ts/fast_time): the weight of a new residual in the recent average
-    T                            slow_weight{};                           ///< 1 − exp(−Ts/slow_time): the weight of a new residual in the baseline
-    size_t                       warmup{0};                               ///< The samples the baseline takes to form, two slow time constants, before drift may be flagged
-    T                            Ts{};                                    ///< The period between updates [s]
-    bool                         success{false};                          ///< status == DesignStatus::ok
-    DesignStatus                 status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    ParameterDriftMonitorSpec<T> gains{};                                 ///< Fast/slow time constants and detection threshold
+    T                            fast_weight{};                           ///< Per-sample weight 1 − exp(−Ts/fast_time) for the recent average
+    T                            slow_weight{};                           ///< Per-sample weight 1 − exp(−Ts/slow_time) for the baseline average
+    size_t                       warmup{0};                               ///< Warm-up sample count (two slow time constants) before drift can be flagged
+    T                            Ts{};                                    ///< Update sample period [s]
+    bool                         success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus                 status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -541,17 +544,17 @@ using parameter_drift_monitor_options = option_set<>;
 } // namespace detail
 
 /**
- * @brief Designs a drift monitor on a model's residual, its two averages tuned by time constants in
- *        seconds at the period Ts.
+ * @brief Designs a drift monitor on a model's residual, which compares a fast average of it with a
+ *        slow one, updated every Ts.
  *
- * Has the plant moved away from its model? The monitor tracks the magnitude of a residual (an
- * estimator's one-step prediction error, FirstOrderPlantEstimator::residual(), or a filter's
- * innovation) with two exponential averages: a fast one, the recent behavior, and a slow one, the
- * baseline. Their ratio, the drift score, is about 1 while the model explains the data and rises
- * when the plant changes faster than the estimator adapts. Drift is flagged when the score passes
- * the threshold, once the baseline has had two slow time constants to form. The result runs on
- * ParameterDriftMonitor, `ParameterDriftMonitor monitor{res.as<float>()}`: monitor.update(residual)
- * each tick, then drift_detected().
+ * Designs a monitor that detects when the plant has moved away from its model. The monitor tracks
+ * the magnitude of a residual, such as `FirstOrderPlantEstimator::residual()` or a filter's
+ * innovation, with two exponential averages. The fast one follows recent behavior and the slow one
+ * is the baseline. Their ratio, `drift_score()`, is about 1 while the model explains the data, and
+ * it rises when the plant changes faster than the estimator adapts. `drift_detected()` is true when
+ * the score is above `threshold`, once the baseline has had two slow time constants to form. Deploy
+ * the result as `ParameterDriftMonitor monitor{res.as<float>()}` or `Law<kRes, float>`, and call
+ * `monitor.update(residual)` each tick.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -560,24 +563,24 @@ using parameter_drift_monitor_options = option_set<>;
  * // each tick: monitor.update(estimator.residual()); if (monitor.drift_detected()) { ... }
  * @endcode
  *
- * @param spec The tuning: the two time constants and the score that flags drift.
- * @param Ts The period between updates, finite and positive [s]
- * @param opts None: the design takes no options.
- * @return The design, a @ref ParameterDriftMonitorResult, with the two weights, the warm-up and the status.
+ * @param spec Fast and slow averaging time constants [s], and the score above which drift is flagged.
+ * @param Ts Update sample period [s], finite and positive.
+ * @param opts None: passing any option fails to compile.
+ * @return Design result (@ref ParameterDriftMonitorResult) holding the per-sample weights, warm-up count, and status.
  *
  * @par Errors
- * - `invalid_sample_time`: a Ts that is not finite and positive.
- * - `invalid_parameter`: a time constant that is not finite and positive, a slow one not above the
- *   fast one (or a Ts so short that their weights round together), or a threshold that is not
- *   finite and positive.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: either time constant or `threshold` is not finite and positive,
+ *   `slow_time` is not above `fast_time`, or `Ts` is so short that the two weights round together.
  *
  * @par Algorithm
- * Each update moves the two averages of the residual's magnitude toward it,
+ * Each update moves the two averages of the residual's magnitude toward it:
  * @f[
  *   f \leftarrow f + \alpha_f\,(|r| - f), \qquad s \leftarrow s + \alpha_s\,(|r| - s), \qquad
- *   \alpha = 1 - e^{-T_s/\tau},
+ *   \alpha = 1 - e^{-T_s/\tau}.
  * @f]
- * and the score is f/s, read as a product against the threshold so the tick divides by nothing.
+ * The score is @f$f / s@f$. The tick compares @f$f@f$ with the threshold times @f$s@f$, so it
+ * divides by nothing.
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
@@ -617,9 +620,9 @@ struct DriftMonitorGainSet {
  *        away from the model?
  *
  * Tracks the magnitude of an estimator's one-step prediction residual with two exponential moving
- * averages, a fast one (recent behavior) and a slow one (the learned baseline), each weighing a
- * new residual by 1 − e^{−Ts/τ}. drift_score() is their ratio: about 1 while the model explains
- * the data, rising when the plant changes faster than the estimator has adapted.
+ * averages, a fast one (recent behavior) and a slow one (the learned baseline), each weighting a
+ * new residual by @f$1 - e^{-T_s/\tau}@f$. drift_score() is their ratio: about 1 while the model
+ * explains the data, rising when the plant changes faster than the estimator has adapted.
  * drift_detected() is true when the score passes the threshold after the baseline has had two
  * slow time constants to form.
  *
@@ -770,7 +773,7 @@ ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>&) -> Paramete
  *
  * Continuous adaptation is this gate with a zero confidence floor and
  * unbounded steps; gated (commissioning-style) adaptation is the default
- * posture per decisions.md O2.
+ * posture.
  */
 template<size_t NPARAM, typename T = float>
     requires damp::is_floating_point_v<T>

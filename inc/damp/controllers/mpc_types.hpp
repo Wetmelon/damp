@@ -42,7 +42,7 @@ namespace detail {
 enum class MPCTerminal : uint8_t {
     dare_cost = 0, ///< No terminal option, or DareCost: V_f, the Δu stage cost's cost-to-go on z, no extra set
     invariant_set, ///< InvariantSet: that cost and the target-augmented invariant set
-    weight,        ///< TerminalCost: the plain cost, the last step's output weighed, nothing past it
+    weight,        ///< TerminalCost: the plain cost, the last step's output weighted, nothing past it
 };
 
 } // namespace detail
@@ -66,63 +66,63 @@ using ::damp::detail::MPCTerminal;
 
 /**
  * @struct MPCCost
- * @brief Weighs an MPC's output error, each move and the input's distance from its target, and
- *        prices the soft limits' slack.
+ * @brief Weights an MPC's output error, its moves and each input's distance from its target, and
+ *        sets the penalty on the soft limits' slack.
  *
- * Each weight's type is its value's: a Matrix, a floating-point scalar for one output or input, or
- * left out, so the cost names no size and the design sizes it from the plant: Qy NY × NY on every
- * output, RΔu and Ru NU × NU on every input, another size refused at compile time. Left out, Qy and
- * RΔu are the identity and Ru zero, so `MPCCost{}` is the default cost on any plant, and
- * `MPCCost{.Qy = diag(20.0, 1.0), .Rdu = 1.6}` weighs two outputs and one input. A weight in
- * braces (`.Rdu = {1.6}`) carries no type and does not compile: write the scalar. The design
- * converts every weight to the plant's scalar.
+ * `MPCCost{}` is the default cost on any plant: the identity for `Qy` and `Rdu`, and zero for `Ru`.
+ * `MPCCost{.Qy = diag(20.0, 1.0), .Rdu = 1.6}` weights two outputs and one input. A weight is a
+ * `Matrix`, or a floating-point scalar for one output or input. The cost names no size:
+ * `design::mpc` checks each weight against the plant (`Qy` is `NY × NY`, `Rdu` and `Ru` are
+ * `NU × NU`, and another size does not compile) and converts it to the plant's scalar. Write a
+ * scalar without braces: `.Rdu = {1.6}` carries no type and does not compile.
  *
- * The weights' types are deduced by the aggregate's own deduction, which reads each field by name.
- * MPCCost has no deduction guide, as LQRCost has: a guide reads the fields in order, and any field
- * may be left out, so one could not tell `.Rdu = 0.1` from `.Qy = 0.1`. Inside a template, clang
- * deduces nothing from a weight set to a literal or a constant (llvm/llvm-project#114870), and the
- * call does not compile, with a message: name the types there, `MPCCost<double, double>{…}`.
+ * The weights' types are deduced by the aggregate itself, which reads each field by name. Unlike
+ * `LQRCost`, `MPCCost` has no deduction guides: a guide reads the fields in order, and could not
+ * tell `.Rdu = 0.1` from `.Qy = 0.1`. Inside a template, Clang deduces nothing from a weight set to
+ * a literal or a constant (llvm/llvm-project#114870). The call then does not compile, with a
+ * message that says so. Name the types there: `MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}`.
  *
- * The weights are on the signals in their own units, Qy per unit of y squared and RΔu and Ru per
- * unit of u squared, whatever the limits: while no limit binds, the law is the same with one and
- * without. A weight on a signal as a fraction of its range s is divided by s².
+ * The weights are on the signals in their own units: `Qy` per unit of `y` squared, `Rdu` and `Ru`
+ * per unit of `u` squared. The limits do not scale them, so while no limit is active the law is the
+ * same with the limits and without. To weight a signal as a fraction of its range `s`, divide the
+ * weight by `s²`.
  *
- * Their time base is the plant's. On a discrete plant they are per prediction step: Qy on each
- * sampled output, RΔu on each move, Ru on each move's input. From a continuous plant
- * (design::mpc(plant, Ts, …)) they are per second: Qy and Ru weight the output error and the
- * input deviation integrated over time, and RΔu the input rate Δu/Ts, so a change of Ts keeps
- * their meaning (see design::mpc).
+ * Their time base is the plant's. On a discrete plant they are per prediction step: `Qy` on each
+ * sampled output, `Rdu` on each move `Δu`, `Ru` on each move's input. On a continuous plant,
+ * `design::mpc(plant, kTs, …)`, they are per second: `Qy` and `Ru` weight the output error and the
+ * input deviation integrated over time, and `Rdu` weights the input rate `Δu / Ts`. A change of
+ * `Ts` then keeps their meaning.
  *
- * Every weight matrix is symmetric positive semidefinite: design::mpc refuses others with
- * bad_weights, as design::state_feedback does. The QP's Hessian must come out positive definite
- * (singular otherwise), which holds whenever RΔu ≻ 0 or Ru ≻ 0. The terminal cost, design::mpc's
- * default, needs RΔu + Ru positive definite (bad_weights otherwise); with a TerminalCost the
- * output weights may stand in for them, as long as the Hessian factors.
+ * Every weight is symmetric and positive semidefinite (`DesignStatus::bad_weights` otherwise). The
+ * QP's Hessian has to be positive definite (`DesignStatus::singular` otherwise), and is whenever
+ * `Rdu ≻ 0` or `Ru ≻ 0`. The DARE terminal cost, which is the default, needs `Rdu + Ru ≻ 0`
+ * (`bad_weights` otherwise). With a `TerminalCost`, both can be zero if the output weights alone
+ * make the Hessian positive definite.
  *
- * Qy is on every output of the plant, the rows of C; a zero row and column leave an output out of
- * the cost. The last step is the terminal option's: the cost-to-go of this stage cost by default,
- * or a weight of its own (TerminalCost).
+ * `Qy` covers every output of the plant, the rows of `C`. A zero row and column leave an output out
+ * of the cost. The last step is weighted by the terminal option: the cost-to-go of this stage cost
+ * by default, or a weight of its own (`TerminalCost`).
  *
- * Ru pulls each input toward the steady-state target's input u_t, the steady input that holds
- * the reference (under the estimated or measured disturbance), so it damps the input without an
- * offset. The runtime's set_input_target replaces u_t with an operating point of its own, and
- * clear_input_target returns to u_t; neither is part of the cost's design.
+ * `Ru` pulls each input toward `u_t`, the steady input that holds the reference under the estimated
+ * or measured disturbance. It damps the input and leaves no offset. At run time,
+ * `set_input_target()` replaces `u_t` with an input target of your own, and `clear_input_target()`
+ * returns to `u_t`.
  *
- * @tparam TQy  The type of Qy, from its value: a Matrix or a scalar (Unset left out: the identity)
- * @tparam TRdu The type of Rdu, from its value (Unset left out: the identity)
- * @tparam TRu  The type of Ru, from its value (Unset left out: zero)
- * @tparam T    The type of slack_weight
- * @note Compare with MATLAB®'s mpc object's Weights.OV, Weights.MVRate, Weights.MV and
- *       Weights.ECR.
+ * @tparam TQy  Type of Qy: Matrix or scalar (Unset = identity)
+ * @tparam TRdu Type of Rdu: Matrix or scalar (Unset = identity)
+ * @tparam TRu  Type of Ru: Matrix or scalar (Unset = zero)
+ * @tparam T    Scalar type of slack_weight
+ * @note Compare with MATLAB®'s `mpc` `Weights.OV`, `Weights.MVRate`, `Weights.MV` and
+ *       `Weights.ECR`.
  */
 template<typename TQy = detail::Unset, typename TRdu = detail::Unset, typename TRu = detail::Unset, typename T = double>
 struct MPCCost {
-    using option_kind = kind::MPCCost; ///< Its kind: design::mpc's spec
+    using option_kind = kind::MPCCost; ///< Design spec kind for design::mpc
 
-    TQy  Qy{};                                ///< The weight on the output error, NY × NY or a scalar on one output, on every step the terminal option leaves to it: per step on a discrete plant, per second from a continuous one (left out: the identity)
-    TRdu Rdu{};                               ///< The weight on each move Δu, NU × NU or a scalar on one input: per step on a discrete plant; from a continuous one, on the rate Δu/Ts, per second (left out: the identity)
-    TRu  Ru{};                                ///< The weight on the input's deviation u − u_t from the target's input or the runtime's input target, NU × NU or a scalar on one input: per step, or per second from a continuous plant (left out: 0)
-    T    slack_weight{static_cast<T>(1.0e5)}; ///< The penalty ρ on the squared slack of the soft output and state limits, a violation v of one costing ρ·(v/V)², V its softness and v in the signal's units: finite and positive (bad_weights otherwise); the same from a continuous plant, not rescaled (default 10⁵)
+    TQy  Qy{};                                ///< Output-error weight (NY × NY, or scalar for 1 output): per step on discrete plants, per second on continuous plants (default: identity)
+    TRdu Rdu{};                               ///< Move weight on Δu (NU × NU, or scalar for 1 input): per step on discrete plants, or on rate Δu/Ts per second on continuous plants (default: identity)
+    TRu  Ru{};                                ///< Weight on the input's deviation u − u_t from the target's input or the runtime's input target (NU × NU, or scalar for 1 input): per step on discrete plants, per second on continuous plants (default: 0)
+    T    slack_weight{static_cast<T>(1.0e5)}; ///< Penalty ρ on squared soft-constraint slack: a violation v [signal units] with softness V incurs cost ρ·(v/V)²; finite and > 0, not rescaled by Ts (default 10⁵)
 
     /**
      * @brief Refuses a conversion to an MPCCost of other weight types, which only clang's deduction
@@ -143,136 +143,138 @@ struct MPCCost {
 
 /**
  * @struct OutputLimits
- * @brief Bounds the listed outputs over the whole prediction horizon, soft by default.
+ * @brief Bounds the listed plant outputs over the whole prediction horizon, soft by default.
  *
- * lower and upper bound the NYC outputs listed in outputs over the whole prediction horizon, and
- * the QP carries rows for those alone. The indices are the plant's outputs, the rows of C the QP
- * predicts and Qy weights, as a TrackedOutputs' and a disturbance model's are.
  * `OutputLimits{.outputs = {1, 2}, .lower = {-0.4, -0.26}, .upper = {0.4, 0.26}}` bounds outputs 1
- * and 2 and leaves the others free; outputs is an array, so the limits take NYC from its list, and
- * an end left out is unbounded. It lists one output
- * at least: OutputLimits<0> does not compile, and a design with no bounded output leaves it out.
+ * and 2 and leaves the others free. The indices are zero-based rows of `C`, as in a
+ * `TrackedOutputs` and a disturbance model. `NYC` is deduced from `.outputs`, which lists at least
+ * one output (`OutputLimits<0>` does not compile): leave the option out when no output is bounded.
+ * An end left out is unbounded, and an output not listed adds no rows to the QP.
  *
- * Soft by default: softness.lower(i) is how readily the lower(i) rows give and softness.upper(i)
- * how readily the upper(i) rows do, each in [0, ∞), 1 left out. Set one to 0 to make that
- * end hard. A larger one relaxes that end more readily relative to the others. One slack ε, its
- * penalty MPCCost::slack_weight, relaxes every soft row, so an over-tight limit degrades the plan
- * instead of making the QP infeasible. A row gives by its softness times ε in the output's own
- * units, so where outputs of very different sizes share the slack (a speed in rpm beside an angle
- * in rad), give each a softness about its range (Softness has the range that works).
+ * The limits are soft by default. `softness.lower(i)` and `softness.upper(i)` say how readily each
+ * end gives, finite and ≥ 0, and `1` when left out. `0` makes that end hard, and a larger value
+ * relaxes it more readily than the others. One slack `ε`, with the penalty `MPCCost::slack_weight`,
+ * relaxes every soft row by its softness times `ε`, in the output's own units. A limit that is too
+ * tight then degrades the plan instead of making the QP infeasible. Where outputs of very different
+ * sizes share the slack (a speed in rpm and an angle in rad), give each a softness about its range.
+ * `Softness` gives the range that works.
  *
- * A listed output left unbounded has its rows all the same, for set_limits to move at run time
- * (MPCLimits::output, in the order of outputs). An index past the plant's outputs or listed twice,
- * an end NaN or ±Inf, or a lower end above its upper one is refused with
- * DesignStatus::invalid_parameter, and a negative or non-finite softness with DesignStatus::bad_weights.
+ * A listed output with both ends left out still has its rows, so `set_limits()` can bound it at run
+ * time (`MPCLimits::output`, in the order of `.outputs`). An index out of range or listed twice, an
+ * end that is not finite, or a lower end above its upper one is refused with
+ * `DesignStatus::invalid_parameter`. A negative or non-finite softness is refused with
+ * `DesignStatus::bad_weights`.
  *
- * @note Compare with MATLAB®'s mpc object's OutputVariables Min and Max, with MinECR and MaxECR.
+ * @note Compare with MATLAB®'s `mpc` `OutputVariables` `Min` and `Max`, with `MinECR` and `MaxECR`.
  */
 template<size_t NYC, typename T = double>
 struct OutputLimits {
-    using option_kind = kind::OutputLimits; ///< Its kind of design option
-    static constexpr size_t listed = NYC;   ///< The outputs it bounds
+    using option_kind = kind::OutputLimits; ///< Design option kind
+    static constexpr size_t listed = NYC;   ///< Number of bounded outputs
     static_assert(NYC > 0, "OutputLimits lists the outputs it bounds: .outputs = {i, ...}, at least one; leave it out for none.");
 
     // An array, so bare braces give NYC.
-    size_t           outputs[NYC]{};                                                       ///< The plant's outputs it bounds, by index (rows of C), each once
-    ColVec<NYC, T>   lower = Matrix<NYC, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< The lowest value of each listed output, soft by softness.lower [units of y]; left out, unbounded
-    ColVec<NYC, T>   upper = Matrix<NYC, 1, T>::constant(damp::numeric_limits<T>::max());  ///< The highest value of each listed output, soft by softness.upper [units of y]; left out, unbounded
-    Softness<NYC, T> softness{};                                                           ///< How readily each end gives [units of y], in [0, ∞) and best about the range upper − lower: 0 makes it hard (MATLAB®'s MinECR and MaxECR); left out, 1
+    size_t           outputs[NYC]{};                                                       ///< Zero-based indices of the plant outputs it bounds (rows of C), each once
+    ColVec<NYC, T>   lower = Matrix<NYC, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< Lower bound per listed output [units of y], relaxed by softness.lower (default: unbounded)
+    ColVec<NYC, T>   upper = Matrix<NYC, 1, T>::constant(damp::numeric_limits<T>::max());  ///< Upper bound per listed output [units of y], relaxed by softness.upper (default: unbounded)
+    Softness<NYC, T> softness{};                                                           ///< Softness per end [units of y], finite and ≥ 0, sized near upper − lower (0 = hard; default 1)
 };
 
 /**
  * @struct DareCost
- * @brief Ends the MPC's horizon with the cost-to-go of its own Δu stage cost, from a DARE (the
+ * @brief Ends an MPC's horizon with the cost-to-go of its own Δu stage cost, from a DARE (the
  *        default).
  *
- * Leaving the terminal option out gives this cost, and `DareCost{}` spells it. A design takes at
- * most one terminal option: DareCost, InvariantSet or TerminalCost.
+ * A design without a terminal option uses this one, and `DareCost{}` names it. A design takes at
+ * most one of `DareCost`, `InvariantSet` and `TerminalCost`.
  *
- * The last step's output weight gives way to @f$ V_f = z_N^\top P z_N @f$ on
- * @f$ z = [x - x_t;\, u'_{prev} - u'_t] @f$, the cost-to-go of the MPC's own Δu stage cost: a DARE
- * on z with the move as input, so @f$ V_f @f$ is a control Lyapunov function of the Δu form. It
- * needs RΔu + Ru positive definite (bad_weights otherwise). Its stability argument rests on
- * shifting the last plan and appending the terminal move, which needs a free move at every step:
- * it holds with NC = NP, where the law with no limit active is the LQR of that stage cost. With
- * NC < NP the design's certificate of the loop stands in for it.
+ * It replaces the last step's output weight with @f$ V_f = z_N^\top P z_N @f$ on
+ * @f$ z = [x - x_t;\, u'_{prev} - u'_t] @f$, the infinite-horizon cost-to-go of the MPC's own stage
+ * cost. `P` solves a DARE on `z` with the move as input, so @f$ V_f @f$ is a control Lyapunov
+ * function of the Δu form. It needs `Rdu + Ru ≻ 0` (`DesignStatus::bad_weights` otherwise).
  *
- * On a discrete plant @f$ V_f @f$ takes the place of the last sampled output's weight; on a
- * continuous one every period keeps its output integral on Qy, the last included, and
- * @f$ V_f @f$ is the cost-to-go from @f$ z_{NP} @f$. It is solved once at design time, adds nothing
- * to the tick, and is cheap enough for constinit.
+ * The stability argument shifts the last plan by one step and appends the terminal move, so it
+ * needs a free move at every step, `NC = NP`. There the law with no limit active is the LQR of that
+ * stage cost. With `NC < NP` the argument does not hold, and the design's own check of the loop's
+ * poles with no limit active takes its place.
+ *
+ * On a discrete plant @f$ V_f @f$ replaces the last sampled output's weight. On a continuous plant
+ * every period keeps its output integral on `Qy`, the last included, and @f$ V_f @f$ is the
+ * cost-to-go from @f$ z_{NP} @f$. It is solved once at design time, adds nothing to the tick, and
+ * is cheap enough for a `constinit` design.
  */
 struct DareCost {
-    using option_kind = kind::Terminal; ///< Its kind of design option
-    static constexpr size_t rows = 0;   ///< The terminal rows it keeps in the QP: none
+    using option_kind = kind::Terminal; ///< Design option kind
+    static constexpr size_t rows = 0;   ///< Terminal inequality rows added to the QP (none)
 };
 
 /**
  * @struct TerminalCost
- * @brief Ends the MPC's horizon with the plain finite-horizon cost, the last step's output weighed
- *        by Qy and nothing past it.
+ * @brief Ends an MPC's horizon with a plain output weight on the last step, and no cost past it.
  *
- * It opts out of the terminal cost: the last predicted output (a discrete plant) or the last
- * period's output integral (a continuous one) is weighed by Qy. Qy is a scalar on a plant with one
- * output or an NY × NY Matrix (another size does not compile), symmetric positive semidefinite
- * (bad_weights otherwise). Left out, it is MPCCost::Qy, as on every other step: MATLAB®'s
- * default until `setterminal`. `TerminalCost{}`, `TerminalCost{.Qy = 10.0}`, and
- * `TerminalCost{.Qy = lqr.S}`, the hand-built terminal weight of an LQR on C = I.
+ * It opts out of the DARE terminal cost. `Qy` weights the last predicted output on a discrete
+ * plant, or the last period's output integral on a continuous one. It is a scalar on a plant with
+ * one output, or an `NY × NY` `Matrix` (another size does not compile), symmetric and positive
+ * semidefinite (`DesignStatus::bad_weights` otherwise). Left out, it is `MPCCost::Qy`, as on every
+ * other step, which is MATLAB®'s default until `setterminal`. Examples are `TerminalCost{}`,
+ * `TerminalCost{.Qy = 10.0}`, and `TerminalCost{.Qy = lqr.S}`, an LQR's cost-to-go set by hand on a
+ * plant with `C = I`.
  *
- * Nothing weighs the state left at step NP, so the loop is stable only if NP·Ts covers its
- * settling. The design certifies the loop it closes with no limit active, and refuses one that is
- * not Schur stable (not_stabilizable), and weights that leave a mode on the unit circle unseen
- * (bad_weights, as the DARE cost does). An input with no Ru whose first move reaches no output
- * within NP steps is refused (invalid_parameter), and so is a Hessian that does not factor
- * (singular): the move weight RΔu or the input weight Ru may be zero as long as the output
- * weights make it definite.
+ * Nothing weights the state left at step `NP`, so the loop is stable only if `NP·Ts` covers its
+ * settling. The design checks the loop it closes with no limit active. It refuses one that is not
+ * Schur stable (`not_stabilizable`), and weights that do not see a mode on the unit circle
+ * (`bad_weights`), as the DARE cost does. An input with no `Ru` whose first move reaches no output
+ * within `NP` steps is refused (`invalid_parameter`). So is a Hessian that is not positive definite
+ * (`singular`): `Rdu` and `Ru` can both be zero if the output weights alone make it positive
+ * definite.
  *
- * @tparam TQ The type of Qy, from its value: a scalar or a Matrix (Unset left out, Qy then MPCCost::Qy)
+ * @tparam TQ Type of Qy: scalar or Matrix (Unset = reuse MPCCost::Qy)
  */
 template<typename TQ = detail::Unset>
 struct TerminalCost {
-    using option_kind = kind::Terminal; ///< Its kind of design option
-    static constexpr size_t rows = 0;   ///< The terminal rows it keeps in the QP: none
+    using option_kind = kind::Terminal; ///< Design option kind
+    static constexpr size_t rows = 0;   ///< Terminal inequality rows added to the QP (none)
 
-    TQ Qy{}; ///< The weight on the output error on the final step NP, or over the last period from a continuous plant, NY × NY or a scalar on one output (left out: MPCCost::Qy)
+    TQ Qy{}; ///< Output-error weight on final step NP (or final period for continuous plants), NY × NY or scalar (default: MPCCost::Qy)
 };
 
 // Its one field's type, by a guide, so clang deduces it inside a template too (llvm/llvm-project#114870);
 // a weight in braces deduces nothing, Unset, whose constructor says to write the value.
 
-/** @brief TerminalCost{.Qy = q}: the weight's type is its value's. */
+/** @brief TerminalCost{.Qy = q}: deduces the weight type from its value. */
 template<typename TQ = detail::Unset>
 TerminalCost(TQ) -> TerminalCost<TQ>;
 
 /**
  * @struct InvariantSet
- * @brief Ends the MPC's horizon with the DARE terminal cost and its terminal law's maximal
- *        invariant set as hard rows, in room for NT_max of them.
+ * @brief Ends an MPC's horizon with the DARE terminal cost, and keeps the last state in that cost's
+ *        maximal invariant set with up to NT_max hard rows.
  *
- * DareCost's cost, and the set of its terminal law Δu′ = −K·z, augmented with the constant target
- * (MPC for tracking), as hard rows on the last state's z: one set valid for every target that
- * keeps target_margin of each half-range clear of its bounds (the ActuatorLimits and the
- * OutputLimits), the target moving each row's offset at run time.
- * `InvariantSet<64>{.target_margin = 0.05}`. It is one of the terminal options, of which a design
- * takes at most one.
+ * It adds to `DareCost` the maximal positively invariant set of the terminal law `Δu′ = −K·z`, as
+ * hard rows on the last state's `z`: `InvariantSet<64>{.target_margin = 0.05}`. The set is
+ * augmented with the constant target (MPC for tracking), so one set is valid for every target that
+ * keeps `target_margin` of each half-range clear of the bounds in `ActuatorLimits` and
+ * `OutputLimits`. The target moves each row's offset at run time. A design takes at most one
+ * terminal option.
  *
- * NT_max is the room the QP keeps for the set's rows, and it is named because the facet count is
- * known only once the set is computed: a target-augmented set has more than a zero-target one (a
- * 2-state double integrator ~48), and one that does not fit is refused (not_converged). The
- * Gilbert–Tan iteration that computes it stops at 32 steps: a set it has not closed by then, or an
- * empty one, is refused the same way. Design it at initialization, since constant-evaluated it
- * exceeds GCC's default -fconstexpr-ops-limit.
+ * `NT_max` is the room the QP keeps for the set's rows. You name it because the number of rows is
+ * known only once the set is computed. A target-augmented set has more of them than one for a zero
+ * target: about 48 on a 2-state double integrator. A set that does not fit, that the Gilbert–Tan
+ * iteration has not closed within 32 steps, or that is empty is refused with
+ * `DesignStatus::not_converged`. Make this design at initialization: constant-evaluated, it exceeds
+ * GCC's default `-fconstexpr-ops-limit`.
  *
- * The set's rows are hard and the target is the steady state of y_ref[0], so the QP is feasible only
- * from states that reach the set within NP steps for that target: a reference step outside that
- * region makes every tick Infeasible, and the runtime holds its input. Size NP for the reference
- * range.
+ * The rows are hard, and the target is the steady state of `y_ref[0]`. The QP is then feasible only
+ * from states that can reach the set within `NP` steps for that target. A reference step outside
+ * that region makes every tick `Infeasible`, and the runtime holds its input. Size `NP` for the
+ * range of your references.
  *
- * InvariantSet<0> does not compile, nor InvariantSet{} without a room, nor a design with NC < NP
- * (the shifted plan needs a free move at every step) or with a StateLimits, whose rows the set
- * does not cover. A margin outside (0, 1) is refused (invalid_parameter). The runtime's set_limits
- * refuses a change of the u, Δu and output limits, which the set was built for; the disturbance
- * limit of an MPC with a disturbance model still moves.
+ * `InvariantSet<0>` and `InvariantSet{}` without its `NT_max` do not compile. Neither does a design
+ * with `NC < NP`, since the stability argument needs a free move at every step, or one with a
+ * `StateLimits`, whose rows the set does not cover. A `target_margin` outside `(0, 1)` is refused
+ * with `DesignStatus::invalid_parameter`. At run time, `set_limits()` refuses a change of the
+ * limits the set was built for: `actuator`, `actuator_rate` and `output`. The `disturbance` limit
+ * of an MPC with a disturbance model still moves.
  *
  * @see "Linear Systems with State and Control Constraints: The Theory and Application of Maximal
  *      Output Admissible Sets" (Gilbert & Tan, 1991)
@@ -281,15 +283,15 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  */
 template<size_t NT_max = 0, typename T = double>
 struct InvariantSet {
-    using option_kind = kind::Terminal;    ///< Its kind of design option
-    static constexpr size_t rows = NT_max; ///< The terminal rows it keeps room for in the QP
+    using option_kind = kind::Terminal;    ///< Design option kind
+    static constexpr size_t rows = NT_max; ///< Capacity for terminal-set inequality rows in the QP
     static_assert(
         NT_max > 0,
         "InvariantSet<N>{.target_margin = ...} names the room N the QP keeps for the terminal set's rows, at least its facet count "
         "(~48 on a 2-state double integrator): the count is known only once the set is computed."
     );
 
-    T target_margin{static_cast<T>(0.05)}; ///< The fraction of each half-range of the input and output limits a tracked target keeps clear of its bounds, in (0, 1) (default 0.05)
+    T target_margin{static_cast<T>(0.05)}; ///< Fraction of each input/output limit half-range kept clear by tracked targets, in (0, 1) (default 0.05)
 };
 
 /**
@@ -363,7 +365,7 @@ struct MPCConstraintSet {
  * convert safely).
  *
  * @tparam NX       States of the prediction model
- * @tparam NY       Outputs the QP predicts and weighs: every row of the plant's C
+ * @tparam NY       Outputs predicted and weighted by the QP (every row of plant C)
  * @tparam ND       Disturbance channels: the estimated disturbances, then the measured ones
  * @tparam NXC      States with bounds (the design's StateLimits; 0: none)
  * @tparam NYC      Outputs with bounds (the design's OutputLimits; 0: none)
@@ -382,7 +384,7 @@ struct [[nodiscard]] MPCArtifacts {
     using scalar = T;                                        ///< The scalar of its matrices
     static constexpr size_t nx = NX;                         ///< States of the prediction model
     static constexpr size_t nu = NU;                         ///< Inputs
-    static constexpr size_t ny = NY;                         ///< Outputs the QP predicts and weighs
+    static constexpr size_t ny = NY;                         ///< Outputs predicted and weighted by the QP
     static constexpr size_t np = NP;                         ///< Prediction horizon
     static constexpr size_t nc = NC;                         ///< Control horizon
     static constexpr size_t nd = ND;                         ///< Disturbance channels: the estimated ones, then the measured ones
@@ -412,7 +414,7 @@ struct [[nodiscard]] MPCArtifacts {
     Bounds<NI1, T>                                  b_bound{};                                ///< Constant term of the rows' bounds (an unbounded end a sentinel)
     Matrix<NIX, NXA, T>                             B_map{};                                  ///< State term of both bounds, B_map·x̃0, on the last NIX limit rows; the u rows' is −u'_prev and the Δu rows have none
     Matrix<NY, NX, T>                               C{};                                      ///< Output map of the prediction model (the target's output)
-    Matrix<NY, ND, T>                               Cd{};                                     ///< The disturbance channels into the outputs (C_{d,z}; zero for measured ones)
+    Matrix<NY, ND, T>                               Cd{};                                     ///< Disturbance channels into the outputs (C_d,z; zero for measured disturbances)
     ColVec<NU, T>                                   scale_u{};                                ///< Input scale factors
     ColVec<NY, T>                                   scale_y{};                                ///< Output scale factors (1 on an output the OutputLimits does not list)
     ColVec<NXC, T>                                  scale_x{};                                ///< Scale factors of the bounded states
@@ -616,50 +618,46 @@ template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typen
  *        target the runtime poses the QP about, and the limits the law starts with; consumed by
  *        damp::MPC
  *
- * The runtime starts from `limits`, as an LQ law starts from StateFeedbackResult::limits: limits
- * edited on the result before it is deployed rewrite the QP's bounds as set_limits does, and ones
- * that are not boxes, or not the design's on a design with an InvariantSet, leave the law invalid
- * (and do not compile when constant-evaluated). mpc.constraints.limits is the QP's own copy.
+ * The runtime starts from `limits`, as an LQ law starts from `StateFeedbackResult::limits`. Limits
+ * edited on the result before it is deployed rewrite the QP's bounds as `set_limits()` does. Limits
+ * that are not boxes, or on a design with an `InvariantSet` any other than the design's, leave the
+ * law invalid (and do not compile when constant-evaluated). `mpc.constraints.limits` is the QP's
+ * own copy.
  *
- * @tparam Law       The QP on the law's model, MPCArtifacts
- * @tparam Estimator design::observer's result with the design's options (an ObserverResult of the
- *                   filter spec's kind), or NoEstimator when the measurement is the state
- * @tparam Target    SteadyStateTargetResult on the estimator's model (the law's without one), on
- *                   the outputs it holds
- * @tparam NID       Delay states per input of a plant whose input arrives late (InputDelay), NID·NU
- *                   states of the law's model after the plant's (0: none): the measured-state
- *                   runtime holds them, a filter carries them
- * @tparam NH        Outputs the target holds at y_ref, as a TrackedOutputs or the disturbance model lists
- *                   them, NY when it lists none (y_ref then the QP's reference on each output); 0: a
- *                   regulator, which takes no y_ref
- * @tparam NYP       The operating point's outputs, the plant's NY, for a design about one (0: none)
+ * About an operating point (a linearization as the plant, or an `OperatingPoint` option), the QP,
+ * the filter and the target are the deviation model's, and the law works in absolute units. The
+ * QP's rows are the limits less the point. `limits`, the target (through its offset) and the
+ * filter's readings and estimate are absolute. `operating_point` holds the point, and
+ * `reference_map` the map to the outputs `y_ref` covers, which the runtime's
+ * `set_operating_point()` reads.
  *
- * About an operating point (a linearization as the plant, or an OperatingPoint option) the QP, the
- * filter and the target are the deviation model's, and the law works in absolute units: the QP's
- * rows are the limits less the point, while limits, the target (its offset) and the filter's
- * readings and estimate are absolute. operating_point holds the point and reference_map y_ref's held
- * outputs, which the runtime's set_operating_point reads.
+ * @tparam Law       The QP on the law's model (MPCArtifacts)
+ * @tparam Estimator The filter's design (ObserverResult, of the filter option's kind), or NoEstimator on the measured state
+ * @tparam Target    Steady-state target maps for the outputs held (SteadyStateTargetResult, on the filter's model, or the law's without one)
+ * @tparam NID       Delay states per input of a plant whose input arrives late (NID·NU states after the plant's; 0: none). The runtime holds them on the measured state, a filter carries them
+ * @tparam NH        Number of outputs held at y_ref: those a TrackedOutputs or the disturbance model lists, NY when it lists none (0: a regulator, which takes no y_ref)
+ * @tparam NYP       Outputs of the operating point, the plant's NY (0: a design about none)
  */
 template<typename Law, typename Estimator, typename Target, size_t NID = 0, size_t NH = 0, size_t NYP = 0>
 struct [[nodiscard]] MPCResult {
-    using T = Law::scalar;                                                                                             ///< The scalar
-    static constexpr size_t ND = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::ND;              ///< Disturbance states the filter estimates (0: none)
-    static constexpr bool   kPoint = NYP > 0;                                                                          ///< The design runs about an operating point
-    static constexpr size_t NXP = Law::nx - (NID * Law::nu);                                                           ///< The plant's states: the law's model before its input delay states
-    static constexpr bool   kEstimated = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::present; ///< A filter estimates the state
-    static constexpr size_t kReferences = NH;                                                                          ///< The references y_ref: the held outputs (0: a regulator)
-    using Limits = MPCLimits<Law::nu, Law::nxc, Law::nyc, T, ND, Law::ndu>;                                            ///< What limits holds, and the runtime's limits() returns
+    using T = Law::scalar;                                                                                             ///< Scalar type
+    static constexpr size_t ND = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::ND;              ///< Number of estimated disturbance states (0 if none)
+    static constexpr bool   kPoint = NYP > 0;                                                                          ///< True when designed around an operating point
+    static constexpr size_t NXP = Law::nx - (NID * Law::nu);                                                           ///< Number of plant states (excluding input-delay states)
+    static constexpr bool   kEstimated = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::present; ///< True when an observer estimates the state
+    static constexpr size_t kReferences = NH;                                                                          ///< Number of y_ref reference channels (0 for a regulator)
+    using Limits = MPCLimits<Law::nu, Law::nxc, Law::nyc, T, ND, Law::ndu>;                                            ///< Runtime limits struct type returned by limits()
     using Point = detail::maybe<kPoint, OperatingPoint<NXP, Law::nu, NYP, T>, detail::OffSlot::mpc_point>;
     using PointMap = detail::maybe<kPoint && (NH > 0), Matrix<NH, NYP, T>, detail::OffSlot::mpc_point_map>;
 
     Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits (less the operating point about one)
-    [[no_unique_address]] Estimator observer{};                          ///< The filter, design::observer's result of the spec's kind (nothing on the measured state)
-    Target                          target{};                            ///< The steady-state target's maps from the reference y_ref and the disturbance d to (x_t, u_t), absolute about an operating point (its offset; the runtime takes the target's move from the point, and reads the maps alone)
-    Limits                          limits{};                            ///< The limits the law starts with, its limits(): input, actuator_rate, output, state and disturbance, in physical units (unbounded on a refused design)
-    bool                            success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
-    DesignStatus                    status{DesignStatus::not_converged}; ///< ok, or why the design failed
-    [[no_unique_address]] Point     operating_point{};                   ///< The point the model was linearized about (NYP > 0): the law works in absolute units about it
-    [[no_unique_address]] PointMap  reference_map{};                     ///< y_ref's map of y: the outputs the target holds (NYP > 0 and NH > 0), which moves the target's offset with the point
+    [[no_unique_address]] Estimator observer{};                          ///< Observer design result (ObserverResult) matching the selected filter option, or empty NoEstimator for measured states
+    Target                          target{};                            ///< Steady-state target maps from y_ref and d to (x_t, u_t), absolute about an operating point through its offset (the runtime reads the maps alone and takes the target's move from the point)
+    Limits                          limits{};                            ///< Initial runtime limits: actuator, actuator_rate, output, state, and disturbance in physical units (unbounded on a failed design)
+    bool                            success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus                    status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    [[no_unique_address]] Point     operating_point{};                   ///< Operating point around which the runtime operates in absolute units (present when NYP > 0)
+    [[no_unique_address]] PointMap  reference_map{};                     ///< Map from y to the outputs y_ref covers, which moves the target's offset with the operating point (present when NYP > 0 and NH > 0)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }

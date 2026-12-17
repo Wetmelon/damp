@@ -7,12 +7,12 @@
 
 /**
  * @file differentiator.hpp
- * @brief Levant's robust exact differentiator — derivative of a noisy or
+ * @brief Levant's robust exact differentiator: the derivative of a noisy or
  *        quantized signal without a linear low-pass filter chain.
  *
  * A first-order sliding-mode (super-twisting) differentiator. Fed a measured
  * signal f(t), it produces a denoised estimate of f and its derivative ḟ.
- * Pairs with the super-twisting controller (`controllers/smc.hpp`): both use
+ * Pairs with the super-twisting controller (`controllers/stsmc.hpp`): both use
  * the same gain structure, and the differentiator supplies ḟ without finite
  * differencing a noisy or quantized measurement when forming the sliding variable.
  *
@@ -31,9 +31,9 @@
  * L bounds the signal's |second derivative| (so for position in, it is a bound on
  * the acceleration). The standard gains λ0 = 1.5, λ1 = 1.1 are the same pair as
  * the super-twisting algorithm and are the defaults. Convergence is finite-time
- * and exact in the absence of noise; with noise the derivative error scales like
- * the noise magnitude, not its derivative (unlike finite differencing of noisy
- * measurements).
+ * and exact in the absence of noise. With noise bounded by ε the derivative error
+ * is of order √(L·ε): it follows the noise's magnitude, not its derivative, unlike
+ * finite differencing of noisy measurements.
  *
  * @note Explicit-Euler discretization. Keep L·dt bounded (don't over-estimate L on
  *       a slow loop); if L is wildly too large for the step the discrete iteration
@@ -41,7 +41,7 @@
  *
  * @see "Robust exact differentiation via sliding mode technique" (Levant, 1998),
  *      Automatica, https://doi.org/10.1016/S0005-1098(98)00209-2
- * @see controllers/smc.hpp for the super-twisting controller it pairs with
+ * @see controllers/stsmc.hpp for the super-twisting controller it pairs with
  */
 
 
@@ -61,16 +61,16 @@ namespace design {
 
 /**
  * @struct ExactDifferentiatorSpec
- * @brief Sets an exact differentiator from a bound on its signal's second derivative.
+ * @brief Sets an exact differentiator from a bound L on its signal's second derivative.
  *
- * design::exact_differentiator takes it, and RobustExactDifferentiator's gains and set_gains read and
- * write it.
+ * Pass it to `design::exact_differentiator`. `RobustExactDifferentiator::gains()` and `set_gains()`
+ * read and retune it at run time.
  */
 template<typename T = double>
 struct ExactDifferentiatorSpec {
-    T                        second_derivative{};          ///< L, the bound on |f̈|, > 0: an acceleration for a position signal
-    damp::type_identity_t<T> lambda0{static_cast<T>(1.5)}; ///< λ₀, the gain on |e|^½, > 0; left out, 1.5
-    damp::type_identity_t<T> lambda1{static_cast<T>(1.1)}; ///< λ₁, the gain on sign(e), > 0; left out, 1.1
+    T                        second_derivative{};          ///< Upper bound L on |f̈|, > 0: an acceleration for a position signal
+    damp::type_identity_t<T> lambda0{static_cast<T>(1.5)}; ///< Gain λ₀ on √|e|·sign(e), e the error of the signal's estimate, > 0 (default 1.5)
+    damp::type_identity_t<T> lambda1{static_cast<T>(1.1)}; ///< Gain λ₁ on sign(e), > 0 (default 1.1)
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -79,13 +79,13 @@ struct ExactDifferentiatorSpec {
     }
 };
 
-/** @brief An exact differentiator's design: its spec, its period, and whether and why it failed. RobustExactDifferentiator runs it. */
+/** @brief Design result for an exact differentiator: its spec, its period, and whether and why it failed. RobustExactDifferentiator runs it. */
 template<typename T = double>
 struct [[nodiscard]] ExactDifferentiatorResult {
-    ExactDifferentiatorSpec<T> gains{};                                 ///< L, λ₀ and λ₁
-    T                          Ts{};                                    ///< [s] The sample time
-    bool                       success{false};                          ///< status == DesignStatus::ok
-    DesignStatus               status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    ExactDifferentiatorSpec<T> gains{};                                 ///< Second-derivative bound L and gains λ₀, λ₁
+    T                          Ts{};                                    ///< Sample period [s]
+    bool                       success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -141,13 +141,13 @@ using exact_differentiator_options = option_set<>;
 } // namespace detail
 
 /**
- * @brief Designs an exact differentiator, which gives a signal's derivative without differencing its
- *        noise.
+ * @brief Designs an exact differentiator, which estimates a signal's derivative without differencing
+ *        its noise.
  *
- * Levant's robust exact differentiator, a sliding-mode observer of a signal and its derivative. Give it
- * a bound L on the signal's second derivative: too small and the estimate lags a fast signal, too
- * large and it rings at the sample rate. The result runs on RobustExactDifferentiator, `Law<kRes, T>`
- * or `RobustExactDifferentiator red{res.as<float>()}`.
+ * Designs Levant's robust exact differentiator, a first-order sliding-mode observer of a signal and
+ * its derivative. You give it an upper bound `L` on the signal's second derivative. If `L` is too
+ * small, the estimate lags a fast signal. If it is too large, the estimate rings at the sample rate.
+ * Deploy the result as `Law<kRes, T>` or `RobustExactDifferentiator red{res.as<float>()}`.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -156,17 +156,18 @@ using exact_differentiator_options = option_set<>;
  * // each tick: const float omega = rate.step(theta);
  * @endcode
  *
- * @param spec The bound on the second derivative, and the gains λ₀ and λ₁.
- * @param Ts The sample time [s], finite and positive.
- * @param opts None: an option does not compile.
- * @return The design, an @ref ExactDifferentiatorResult with the spec and Ts.
+ * @param spec Bound L on the second derivative, and the gains λ₀ and λ₁.
+ * @param Ts Sample period [s], finite and positive.
+ * @param opts None: passing any option fails to compile.
+ * @return Design result (@ref ExactDifferentiatorResult) holding the spec, Ts, and status.
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: an L or a gain that is not finite and positive, or one whose step over Ts is 0 or not finite in T.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `second_derivative`, `lambda0`, or `lambda1` is not finite and positive,
+ *   or a per-tick gain, λ₀·√L·Ts or λ₁·L·Ts, underflows to 0 or overflows in `T`.
  *
  * @par Algorithm
- * Levant's first-order differentiator by explicit Euler at Ts:
+ * The tick is Levant's first-order differentiator, stepped by explicit Euler at `Ts`:
  * @f[
  *   \dot z_0 = -\lambda_0 L^{1/2} |z_0 - f|^{1/2} \operatorname{sign}(z_0 - f) + z_1,\qquad
  *   \dot z_1 = -\lambda_1 L \operatorname{sign}(z_0 - f).

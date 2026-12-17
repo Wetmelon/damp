@@ -5,7 +5,7 @@
 
 /**
  * @file foc_controller.hpp
- * @brief PMSM FOC current loop — the nameplate, the designs and the regulator the firmware deploys
+ * @brief PMSM FOC current loop — the motor's nameplate, the dq current-loop designs, and the float regulator the firmware deploys
  *
  * Folder layout (Arduino-style example):
  *

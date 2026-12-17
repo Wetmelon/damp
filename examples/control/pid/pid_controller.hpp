@@ -5,7 +5,7 @@
 
 /**
  * @file pid_controller.hpp
- * @brief Motor speed PI — the models bump tests fit, a row per hardware variant, and the design the firmware deploys (single source of truth)
+ * @brief Motor speed PI — an FOPDT model from a bump test for each hardware variant, and the SIMC design the firmware deploys
  *
  * Folder layout:
  *

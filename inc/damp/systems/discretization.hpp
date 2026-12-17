@@ -550,39 +550,41 @@ template<size_t N, typename T>
 namespace design {
 
 /**
- * @brief Models a delay of θ seconds between a command and the plant receiving it, in up to N delay
- *        states (0 ≤ θ ≤ N·Ts).
+ * @brief Models an actuator transport delay of θ seconds between issuing a command and the plant
+ *        receiving it, using N delay states per input (0 ≤ θ ≤ N·Ts).
  *
- * Each delay state holds the inputs already sent, v(k−1) … v(k−N).
- * `discretize(sys, Ts, design::InputDelay<N>{θ})` returns that model; design on it like any other.
- * `InputDelay{θ}` is N = 1.
+ * The delay states hold the inputs already sent, `v(k−1) ... v(k−N)`.
+ * `discretize(sys, Ts, design::InputDelay<N>{θ})` returns the model with them, and you design on it
+ * like any other. `InputDelay{θ}` is `N = 1`.
  *
- * @ref seconds is one delay for every input, a scalar, or one per input, a ColVec<NU>:
- * `InputDelay<3, ColVec<2>>{{0.012, 0.025}}` holds a 12 ms and a 25 ms actuator in three
- * delay states. A ColVec of another size does not compile, and a delay that is negative, not finite
- * or longer than N·Ts is refused with DesignStatus::invalid_parameter, by discretize and by every
- * design that takes it. N sizes the model and the delays are values, so the model's type is the
- * same for any delays up to N·Ts, ones measured at init included. Every input gets N delay states, the longest
- * delay's; a shorter one leaves its last delay states unread. Each delay state is a state of every matrix
- * the law runs on. On a `constexpr` design, Law runs on those matrices as constants, so a delay state
- * costs only its nonzero terms; a runtime holding its matrices pays for every state,
- * (NX + N·NU)² per tick for a filter's products and more for a recursive KalmanFilter. For many
- * samples of dead time, sample slower or, for a single loop, use SmithPredictor.
+ * `seconds` is one delay for every input, or a `ColVec<NU>` with one per input. For example,
+ * `InputDelay<3, ColVec<2>>{{0.012, 0.025}}` holds a 12 ms and a 25 ms actuator in three delay
+ * states. A `ColVec` of another size does not compile. A delay that is negative, not finite or
+ * longer than `N * Ts` is refused with `DesignStatus::invalid_parameter`, by `discretize` and by
+ * every design that takes it. `N` sizes the model and the delays are values, so the model's type is
+ * the same for any delay up to `N * Ts`, including one measured at start-up.
  *
- * A design takes it as a trailing option on its sampled form, with Ts: the delay is sampled with
- * the plant, and on a discrete plant it does not compile (design on the model discretize returns).
- * The cost and the noise stay the plant's, as without the delay. An InputDisturbance adds to u, so
- * it reaches the plant through the delay states; a load on the plant itself, which acts at once, is
- * CustomDisturbance{.Bd = sys.B, .Cd = sys.D} or a PlantDisturbance.
+ * Every input gets `N` delay states, enough for the longest delay. A shorter one leaves its last
+ * delay states unread. Each delay state is a state of every matrix the law runs on. The `Law` of a
+ * `constexpr` design holds those matrices as constants, so a delay state costs only its nonzero
+ * terms. A runtime that holds its matrices pays for every state: `(NX + N * NU)²` per tick for a
+ * filter's products, and more for a recursive `KalmanFilter`. For many samples of dead time, sample
+ * slower or, for a single loop, use a `SmithPredictor`.
  *
- * @tparam N Delay states, the longest delay the model can hold in samples
- * @tparam S The delay: a scalar, the same on every input, or ColVec<NU, T>, one per input
+ * A design takes this as a trailing option in its form with `Ts`, because the delay is sampled with
+ * the plant. With a discrete plant it does not compile: design on the model that `discretize`
+ * returns. The cost and the noise stay the plant's, as without the delay. An `InputDisturbance`
+ * adds to `u`, so it reaches the plant through the delay states. For a load on the plant itself,
+ * which acts at once, use `CustomDisturbance{.Bd = sys.B, .Cd = sys.D}` or a `PlantDisturbance`.
+ *
+ * @tparam N Delay states per input, the longest delay the model can hold in samples (≥ 1)
+ * @tparam S Type of the delay: a scalar, the same on every input, or `ColVec<NU, T>`, one per input
  */
 template<size_t N = 1, typename S = double>
 struct InputDelay {
     static_assert(N >= 1, "InputDelay holds at least one delay state: a plant without delay is discretize(sys, Ts).");
-    using option_kind = kind::InputDelay; ///< Its kind of design option
-    S seconds{};                          ///< The delay θ between a command and the plant receiving it [s], 0 ≤ θ ≤ N·Ts, for every input or per input (default 0)
+    using option_kind = kind::InputDelay; ///< Design option kind
+    S seconds{};                          ///< Delay θ between a command and the plant receiving it [s], 0 ≤ θ ≤ N·Ts, for every input or per input (default 0)
 };
 
 /** @brief One delay state, the delay's type from the seconds: `InputDelay{theta}`. */
@@ -590,37 +592,36 @@ template<typename S>
 InputDelay(S) -> InputDelay<1, S>;
 
 /**
- * @brief Models a measurement delay of θ seconds in up to N delay states (0 ≤ θ ≤ N·Ts), so the
- *        reading at sample k is y(t_k − θ).
- *
- * `discretize(sys, Ts, design::OutputDelay<N>{θ})` returns that model; design on it like any other.
- * `OutputDelay{θ}` is N = 1.
+ * @brief Models a measurement transport delay of θ seconds using N delay states per output
+ *        (0 ≤ θ ≤ N·Ts), so the reading arriving at sample k is y(t_k − θ).
  *
  * A sensor that reports late (a camera pipeline, a GPS fix, a reading over a bus, a sensor's own
- * filter) is a plant whose output is delayed: each delay state holds a reading already taken, and the
- * model's y is the one that arrives now. A filter designed on that model estimates the current
- * state from the late readings. @ref seconds is one delay for every output, a scalar, or one per
- * output, a ColVec<NY>: `OutputDelay<2, ColVec<2>>{{0.0, 0.015}}` reads an encoder at once and
- * a camera 15 ms late. Every output gets N delay states, the longest delay's. As with InputDelay,
- * N sizes the model and the delays are values, a ColVec of another size does not compile, and a
- * delay that is negative, not finite or longer than N·Ts is refused with
- * DesignStatus::invalid_parameter.
+ * filter) is a plant whose output is delayed. Each delay state holds a reading already taken, and
+ * the model's `y` is the one that arrives now. A filter designed on that model estimates the
+ * current state from the late readings. `discretize(sys, Ts, design::OutputDelay<N>{θ})` returns
+ * the model, and you design on it like any other. `OutputDelay{θ}` is `N = 1`.
  *
- * A design takes it as a trailing option on its sampled form,
- * `kalman(plant, Ts, noise, OutputDelay<2>{0.015})`: the filter on this model, its noise exact. The
- * filter carries the readings already taken in N delay states per output, update(y) takes the
- * reading as it arrives, and the estimate is the current state. design::state_feedback and
- * design::mpc take it with a filter (a KalmanNoise, ObserverPoles or an ObserverGain), and without
- * one it does not compile.
+ * `seconds` is one delay for every output, or a `ColVec<NY>` with one per output. For example,
+ * `OutputDelay<2, ColVec<2>>{{0.0, 0.015}}` reads an encoder at once and a camera 15 ms late. Every
+ * output gets `N` delay states, enough for the longest delay. As with `InputDelay`, `N` sizes the
+ * model and the delays are values. A `ColVec` of another size does not compile, and a delay that is
+ * negative, not finite or longer than `N * Ts` is refused with `DesignStatus::invalid_parameter`.
  *
- * @tparam N Delay states, the longest delay the model can hold in samples
- * @tparam S The delay: a scalar, the same on every output, or ColVec<NY, T>, one per output
+ * A design takes this as a trailing option in its form with `Ts`, as in
+ * `design::kalman(plant, Ts, noise, design::OutputDelay<2>{0.015})`, which designs the filter on
+ * this model with its noise exact. The filter carries the readings already taken in its delay
+ * states. `update(y)` takes each reading as it arrives, and the estimate is the current state.
+ * `design::state_feedback` and `design::mpc` take it beside a filter (`KalmanNoise`,
+ * `ObserverPoles` or `ObserverGain`). Without one it does not compile.
+ *
+ * @tparam N Delay states per output, the longest delay the model can hold in samples (≥ 1)
+ * @tparam S Type of the delay: a scalar, the same on every output, or `ColVec<NY, T>`, one per output
  */
 template<size_t N = 1, typename S = double>
 struct OutputDelay {
     static_assert(N >= 1, "OutputDelay holds at least one delay state: a plant without delay is discretize(sys, Ts).");
-    using option_kind = kind::OutputDelay; ///< Its kind of design option
-    S seconds{};                           ///< The age θ of the reading that arrives at a sample [s], 0 ≤ θ ≤ N·Ts, for every output or per output (default 0)
+    using option_kind = kind::OutputDelay; ///< Design option kind
+    S seconds{};                           ///< Age θ of the reading that arrives at a sample [s], 0 ≤ θ ≤ N·Ts, for every output or per output (default 0)
 };
 
 /** @brief One delay state, the delay's type from the seconds: `OutputDelay{theta}`. */

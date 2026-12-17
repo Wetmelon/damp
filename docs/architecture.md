@@ -143,7 +143,7 @@ What the gain does not depend on is an option, not part of the cost.
 ### The PID's call
 
 - `pid(model, Ts, rule, opts...)` is the PID's one call, and its runtime is `PIDController`.
-- The model is an `FOPDT`, a relay test's `Ultimate`, or a continuous `StateSpace` or `TransferFunction`.
+- The model is an `FOPDT`, a relay test's `Ultimate`, or a continuous `StateSpace` or `TransferFunction`. `pid(sys_d, rule, opts...)`, without `Ts`, takes a discrete `StateSpace` or a `ClosedLoopModel`.
 - The rule sits in the spec's slot: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`.
 - A rule on a model it cannot use is refused at compile time.
 - Gains you have, `Parallel` or `Standard`, take the place of both the model and the rule.

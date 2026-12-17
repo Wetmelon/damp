@@ -164,18 +164,20 @@
     const side = document.getElementById("side"), q = document.getElementById("q");
     if (side) {
         const cats = [...side.querySelectorAll("details.cat")];
-        const name = d => d.querySelector("summary").textContent;
+        const name = d => d.querySelector("summary").textContent, key = d => d.dataset.key;
+        const links = [...side.querySelectorAll("a:not(.navh)")];
+        const about = new Map(links.map(a => [a, a.title || a.dataset.tip || ""]));
         let kept = [];
         try { kept = JSON.parse(sessionStorage.getItem("damp-nav") || "[]"); } catch (e) { }
         for (const d of cats) {
-            if (kept.includes(name(d))) d.open = true;
+            if (kept.includes(key(d))) d.open = true;
             d.dataset.was = d.open ? "1" : "";
         }
         side.addEventListener("toggle", e => {
             if (q && q.value.trim()) return;
             const d = e.target;
             d.dataset.was = d.open ? "1" : "";
-            const open = cats.filter(x => x.open && !x.querySelector("a.on")).map(name);
+            const open = cats.filter(x => x.open && !x.querySelector("a.on")).map(key);
             try { sessionStorage.setItem("damp-nav", JSON.stringify(open)); } catch (err) { }
         }, true);
         const on = side.querySelector("a.on");
@@ -184,25 +186,29 @@
             const none = document.getElementById("qnone");
             q.addEventListener("input", () => {
                 const v = q.value.trim().toLowerCase();
-                let any = false;
-                for (const d of cats) {
-                    const all = v && name(d).toLowerCase().includes(v);
-                    let hit = false;
-                    for (const a of d.querySelectorAll("a")) {
-                        const ok = !v || all || a.textContent.toLowerCase().includes(v);
-                        a.hidden = !ok;
-                        hit = hit || ok;
-                    }
-                    d.hidden = !!v && !hit;
-                    d.open = v ? hit : d.dataset.was === "1";
-                    any = any || hit;
+                // A link matches by its name, its description or its topic's name; the names decide which topics' types unfold.
+                const hits = (a, s) => s.toLowerCase().includes(v) && !!v;
+                for (const a of links) {
+                    const topic = a.closest("details.cat:not(.sub)");
+                    a.dataset.hit = hits(a, a.textContent) ? "name" : hits(a, about.get(a)) ? "about" : "";
+                    a.hidden = !!v && !a.dataset.hit && !(topic && hits(a, name(topic)));
                 }
-                for (const h of side.querySelectorAll(".navsec")) h.hidden = !!v && !h.querySelector("details.cat:not([hidden])");
+                for (const d of cats) {
+                    d.hidden = !!v && !d.querySelector("a:not([hidden])");
+                    d.open = v ? !d.hidden && (!d.matches(".sub") || !!d.querySelector('a[data-hit="name"]')) : d.dataset.was === "1";
+                }
+                for (const s of side.querySelectorAll(".navsub")) {
+                    let a = s.nextElementSibling;
+                    while (a && a.matches("a[hidden]")) a = a.nextElementSibling;
+                    s.hidden = !a || !a.matches("a");
+                }
+                for (const h of side.querySelectorAll(".navsec")) h.hidden = !!v && !links.some(a => !a.hidden && h.contains(a));
+                const any = links.some(a => !a.hidden);
                 if (none) none.hidden = !v || any;
             });
             q.addEventListener("keydown", e => {
                 if (e.key === "Enter") {
-                    const a = side.querySelector("details.cat:not([hidden]) a:not([hidden])");
+                    const a = links.find(x => x.dataset.hit === "name") || links.find(x => !x.hidden);
                     if (a && q.value.trim()) location.href = a.href;
                 } else if (e.key === "Escape") {
                     q.value = "";
@@ -244,7 +250,7 @@
         const btn = (attrs, label, title, pressed, off) =>
             `<button type="button" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(v)}"`).join(" ")} aria-pressed="${pressed}"${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${esc(label)}</button>`;
         // A row: its name and hint in the first column, its choices in the second, so every row's buttons start in one column.
-        const row = (title, hint, body) => `<div class="lab">${esc(title)}${hint ? `<i>${esc(hint)}</i>` : ""}</div><div class="opts">${body}</div>`;
+        const row = (title, hint, body) => `<div class="lab g-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}">${esc(title)}${hint ? `<i>${esc(hint)}</i>` : ""}</div><div class="opts">${body}</div>`;
         const set = (title, cls, buttons) => `<div class="${cls}" role="group" aria-label="${esc(title)}">${buttons.join("")}</div>`;
 
         const render = () => {
@@ -255,7 +261,7 @@
             }
             if (D.spec && f.args.includes(D.spec.name)) { // the picked spec's page, its fields and what they mean, linked after its buttons
                 const t = D.spec.types[st.spec];
-                const link = t.href ? `<a class="speclink" href="${esc(t.href)}">the fields of ${esc(t.name)} ↗</a>` : "";
+                const link = t.href ? `<a class="speclink" href="${esc(t.href)}">${esc(t.name)} fields ↗</a>` : "";
                 if (D.spec.types.length > 1) {
                     h += row(D.spec.name, "pick one", set(D.spec.name, "seg", D.spec.types.map((t, i) => btn({ act: "spec", v: i }, t.name, t.title, i === st.spec, false))) + link);
                 } else if (link) {
@@ -272,11 +278,11 @@
                             bs.push(btn({ act: "pick", g: gi, v: k, t: i }, many ? t.name : D.kinds[k].label, many ? t.title : D.kinds[k].title, st.pick[gi] === k && (st.type[k] || 0) === i, off || !takes(k)));
                         });
                     }
-                    h += row(r, "one of", set(r, "seg", bs));
+                    h += row(r, "pick one", set(r, "seg", bs));
                 });
                 const cs = D.chips.filter(k => D.kinds[k].row === r);
                 if (cs.length) {
-                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Only on the form with Ts: a delay is sampled with the plant", st.on.has(k) && takes(k), off || !takes(k)))));
+                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Available only with Ts: delays are discretized with the continuous plant", st.on.has(k) && takes(k), off || !takes(k)))));
                 }
             }
             ctl.innerHTML = h;

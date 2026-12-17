@@ -4,11 +4,9 @@ Compile-time controls for embedded C++. Header-only, C++20.
 
 v0.6.0 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrating from 0.5](docs/migrating_0.6.md) · BSL-1.0 ([LICENSE](LICENSE))
 
-`design::state_feedback` (and the rest) run at compile time or init. The MCU keeps a small
-runtime and calls `step` every tick. SIL uses that same object. Hardware variants
-are `constexpr` parameters in the same headers.
+Design functions such as `design::state_feedback` run at compile time or at startup. The MCU keeps a small runtime object and calls its `step()` on every tick, and the host SIL runs that same object. Hardware variants are `constexpr` parameters in the same headers.
 
-**Using Damp:** point the compiler at `inc/`, include `damp/control.hpp`, and start from the [user docs][docs]: the guide, the examples, and a reference page for every design, option and spec. The guide and the examples are also in this tree, [docs/guide.md](docs/guide.md) and [examples/README.md](examples/README.md). They're also on each release as `damp-docs.zip` to read offline, and `make site` builds them from this tree. The rest of this page is for C++ and control developers working on Damp itself.
+**Using Damp:** add `inc/` to your include path, include `damp/control.hpp`, and start with the [user docs][docs] (the guide, examples, and reference pages for every design, option, and spec). The guide and examples also live in this repository at [docs/guide.md](docs/guide.md) and [examples/README.md](examples/README.md). To read them offline, take `damp-docs.zip` from a release, or build them with `make site`. The rest of this page is for C++ and control developers working on Damp itself.
 
 ## Plant → law → tick
 
@@ -32,7 +30,7 @@ ColVec x{0.1f, 0.0f};
 float  u = pendulum.step(x); // one input: the command is a number
 ```
 
-That is the design-is-deploy path. The DARE runs in the compiler; `Law<result, float>` holds the gain's nonzeros as constants of its type, so the tick is the multiply-adds those terms need, in flash, with no constructor to run. A failed design doesn't compile.
+The compiler solves the discrete Riccati equation, and `Law<result, float>` holds the gain's nonzeros as constants of its type. The tick is then only the multiply-adds that those terms need, in flash, with no constructor to run. A failed design does not compile. That is the design-is-deploy path.
 
 ## How it's built
 

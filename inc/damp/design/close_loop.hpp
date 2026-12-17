@@ -34,84 +34,87 @@
 namespace damp::design {
 
 /**
- * @brief Names the references of the inner loop that the outer command drives, as in `DrivenReferences{0}`.
+ * @brief Selects the inner-loop references that the outer command drives, as in `DrivenReferences{0}`.
  *
- * The indices of the inner law's r, each once; the outer command's entry k drives the k-th listed. The
- * references left out stay the caller's, and the model holds them where they are. Without it the outer
- * command drives every reference, in order. More indices than the inner law has references do not
- * compile, and one past them or listed twice is refused with bad_weights. The count is deduced,
- * `DrivenReferences{0, 2}` or `DrivenReferences{.references = {0, 2}}`.
+ * Lists zero-based indices into the inner law's reference vector `r`, each once. Entry `k` of the
+ * outer command drives the `k`-th listed reference. The references you leave out stay yours to set,
+ * and the model holds them where they are. Without this option, the outer command drives every
+ * reference, in order. Listing more indices than the inner law has references does not compile. An
+ * index that is out of range or listed twice is refused with `DesignStatus::bad_weights`. The count
+ * is deduced from `DrivenReferences{0, 2}` or `DrivenReferences{.references = {0, 2}}`.
  *
- * @tparam N The references listed
+ * @tparam N Number of driven inner references
  */
 template<size_t N>
 struct DrivenReferences {
     static_assert(N >= 1, "DrivenReferences lists at least one inner reference: DrivenReferences{0}.");
-    static constexpr size_t listed = N;         ///< The references listed
-    using option_kind = kind::DrivenReferences; ///< Its kind of design option
+    static constexpr size_t listed = N;         ///< Number of listed references
+    using option_kind = kind::DrivenReferences; ///< Design option kind
     size_t references[N]{};                     ///< Indices of the inner law's references, each once, in the outer command's order
 };
 
-/** @brief DrivenReferences{0, 2}: N from the indices. */
+/** @brief DrivenReferences{0, 2}: deduces N from the index list. */
 template<typename I, typename... Rest>
     requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
 DrivenReferences(I, Rest...) -> DrivenReferences<1 + sizeof...(Rest)>;
-/** @brief DrivenReferences{{0, 2}} and DrivenReferences{.references = {0, 2}}: N from the braces. */
+/** @brief DrivenReferences{{0, 2}} and DrivenReferences{.references = {0, 2}}: deduces N from braces. */
 template<size_t N>
 DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
 
 /**
- * @brief Names the plant outputs that the outer law reads, as in `MeasuredOutputs{1}`.
+ * @brief Selects the plant outputs that the outer law reads, as in `MeasuredOutputs{1}`.
  *
- * The indices of the plant's outputs, each once; they are the model's outputs, in that order. Without
- * it the outer law reads every output. More indices than the plant has outputs do not compile, and one
- * past them or listed twice is refused with bad_output_lists. The count is deduced, `MeasuredOutputs{1, 2}` or
- * `MeasuredOutputs{.outputs = {1, 2}}`.
+ * Lists zero-based indices of the plant's outputs, each once. They become the outputs of the
+ * closed-loop model, in the listed order. Without this option, the outer law reads every output.
+ * Listing more indices than the plant has outputs does not compile. An index that is out of range
+ * or listed twice is refused with `DesignStatus::bad_output_lists`. The count is deduced from
+ * `MeasuredOutputs{1, 2}` or `MeasuredOutputs{.outputs = {1, 2}}`.
  *
- * @tparam N The outputs listed
+ * @tparam N Number of measured plant outputs
  */
 template<size_t N>
 struct MeasuredOutputs {
     static_assert(N >= 1, "MeasuredOutputs lists at least one plant output: MeasuredOutputs{0}.");
-    static constexpr size_t listed = N;        ///< The outputs listed
-    using option_kind = kind::MeasuredOutputs; ///< Its kind of design option
+    static constexpr size_t listed = N;        ///< Number of listed outputs
+    using option_kind = kind::MeasuredOutputs; ///< Design option kind
     size_t outputs[N]{};                       ///< Indices of the plant's outputs, each once, in the outer law's order
 };
 
-/** @brief MeasuredOutputs{0, 2}: N from the indices. */
+/** @brief MeasuredOutputs{0, 2}: deduces N from the index list. */
 template<typename I, typename... Rest>
     requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
 MeasuredOutputs(I, Rest...) -> MeasuredOutputs<1 + sizeof...(Rest)>;
-/** @brief MeasuredOutputs{{0, 2}} and MeasuredOutputs{.outputs = {0, 2}}: N from the braces. */
+/** @brief MeasuredOutputs{{0, 2}} and MeasuredOutputs{.outputs = {0, 2}}: deduces N from braces. */
 template<size_t N>
 MeasuredOutputs(size_t (&&)[N]) -> MeasuredOutputs<N>;
 
 /**
- * @brief Runs the outer loop once every so many ticks of the inner loop, as in `InnerTicks{10}`.
+ * @brief Sets the number of inner-loop ticks per outer-loop tick, as in `InnerTicks{10}`.
  *
- * A count, not a time. The model is then at that many inner periods with the outer command held over
- * those inner ticks, which is what the two loops do at run time, so it is exact. Without it the outer
- * loop runs at the inner period.
+ * This is a count, not a time. The closed-loop model is at that many inner periods, with the outer
+ * command held over those inner ticks. The two loops do the same at run time, so the model is
+ * exact. Without this option, the outer loop runs at the inner period.
  */
 struct InnerTicks {
-    using option_kind = kind::InnerTicks; ///< Its kind of design option
-    size_t per_outer_tick{1};             ///< The inner loop's ticks per tick of the outer loop, at least 1 (default 1); 0 is refused with invalid_parameter
+    using option_kind = kind::InnerTicks; ///< Design option kind
+    size_t per_outer_tick{1};             ///< Inner-loop ticks per outer-loop tick, at least 1 (default 1); 0 is refused with invalid_parameter
 };
 
 /**
- * @brief A closed inner loop as the plant of an outer design: a discrete model from the inner
- *        references the outer command drives to the outputs the outer law reads
+ * @brief A closed inner loop as the plant of an outer design: a discrete model from the driven
+ *        inner references to the outputs the outer law reads
  *
- * design::close_loop's result, and a PlantModel: a design takes it in its form without Ts, as any
- * discrete plant. Its states are the plant's, then the delay states of an InputDelay and an
- * OutputDelay, then the inner law's. About an operating point (a linearization as the plant, or an
- * inner law designed about one) it carries the point, the driven references' values there as its .u, and
- * an outer LQ law or MPC on it works in absolute units.
+ * `design::close_loop` returns it. It is a `PlantModel`, so an outer design takes it like any
+ * discrete plant, in its form without `Ts`. Its states are the plant's, then the delay states of an
+ * `InputDelay` and an `OutputDelay`, then the inner law's. About an operating point (a
+ * linearization as the plant, or an inner law designed about a point), it carries that point with
+ * the driven references' values there as its `.u`, and an outer LQ law or MPC on it works in
+ * absolute units.
  *
- * @tparam Plant The plant's type, as given
- * @tparam Inner The inner law's result
- * @tparam NX    States
- * @tparam NU    References the outer command drives
+ * @tparam Plant Plant model type, as given
+ * @tparam Inner Inner law's design result type
+ * @tparam NX    Closed-loop states
+ * @tparam NU    Inner references the outer command drives
  * @tparam NY    Outputs the outer law reads
  * @tparam Point OperatingPoint, or detail::NoPoint
  */
@@ -121,13 +124,13 @@ struct [[nodiscard]] ClosedLoopModel {
 
     Plant                     plant{};                             ///< The plant, as given. No outer design reads it: it is kept for design::cascade (#88), which reaches the innermost of three loops through it
     Inner                     inner{};                             ///< The inner law's result, as given. No outer design reads it: it is kept for design::cascade (#88), which runs it under the outer law
-    StateSpace<NX, NU, NY, T> loop{};                              ///< The closed inner loop at the outer period, in deviations from the point about one
-    damp::array<size_t, NU>   references{};                        ///< The inner references the outer command drives (DrivenReferences)
-    damp::array<size_t, NY>   outputs{};                           ///< The plant outputs the outer law reads (MeasuredOutputs)
-    size_t                    inner_ticks{1};                      ///< The inner loop's ticks per tick of the outer loop (InnerTicks)
-    Point                     operating_point{};                   ///< The point: the states (the inner law's at rest there), the driven references and the measured outputs
-    bool                      success{false};                      ///< status == DesignStatus::ok
-    DesignStatus              status{DesignStatus::not_converged}; ///< ok, or why the loop was refused
+    StateSpace<NX, NU, NY, T> loop{};                              ///< The closed inner loop at the outer period, in deviations from the point where there is one
+    damp::array<size_t, NU>   references{};                        ///< Inner reference indices driven by the outer command (DrivenReferences)
+    damp::array<size_t, NY>   outputs{};                           ///< Plant output indices measured by the outer law (MeasuredOutputs)
+    size_t                    inner_ticks{1};                      ///< Inner-loop ticks per outer-loop tick (InnerTicks)
+    Point                     operating_point{};                   ///< The point: the states (the inner law's at rest there), the driven references as .u and the measured outputs as .y
+    bool                      success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus              status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason closing the loop failed
 
     /** @brief True when the loop was closed (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -398,17 +401,19 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
 } // namespace detail
 
 /**
- * @brief Closes a designed inner law on its plant, as the plant of an outer loop's design.
+ * @brief Closes a designed inner controller around its plant to form a discrete plant model for
+ *        outer-loop design.
  *
- * An outer loop drives the inner loop's reference, so its plant is the closed inner loop and not the
- * plant behind it. The model holds the inner law's discrete tick (its result's to_state_space()) on the
- * sampled plant, its delays included, and says which references the outer command drives and which
- * outputs the outer law reads. The outer design takes it as a discrete plant, with no Ts. An MPC inner
- * law enters as its unconstrained law, exact while no constraint binds.
+ * An outer loop drives the inner loop's reference, so its plant is the closed inner loop and not
+ * the plant behind it. The model combines the inner law's discrete tick (its result's
+ * `to_state_space()`) with the sampled plant and its delays. Its inputs are the inner references
+ * the outer command drives, and its outputs are the plant outputs the outer law reads. Pass it to
+ * the outer design as a discrete plant, with no `Ts`. An inner `MPC` enters as its unconstrained
+ * law, which is exact while no constraint is active.
  *
- * A single-loop inner law (a PID, a PR, a lead-lag, an ADRC or a Smith predictor) reads one output, so
- * on a plant with several TrackedOutputs names it. An inner design or a linearization that failed is
- * refused with its own status.
+ * A single-loop inner law (PID, PR, lead-lag, ADRC or Smith predictor) reads one output. On a plant
+ * with several, name that output with `TrackedOutputs`. An inner design or a linearization that
+ * failed is refused with its own status.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -417,41 +422,49 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
- * @param plant The plant the inner law drives: a StateSpace, continuous or discrete at the inner law's period, or a linearization that carries its operating point.
- * @param inner The inner law's design, its sample period the inner loop's.
- * @param opts The options, in any order, at most one of each kind.
- * @return The closed loop, a @ref ClosedLoopModel, with the plant, the inner result and the discrete model.
+ * @param plant Plant the inner law drives: a `StateSpace`, continuous or discrete at the inner law's period, or a linearization carrying its operating point.
+ * @param inner Inner law's design result. Its sample period is the inner loop's.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return A @ref ClosedLoopModel holding the plant, the inner result, and the discrete closed-loop model.
  *
  * @par Options
- * - `TrackedOutputs`: the plant outputs the inner law reads and holds at its r, for a law that reads
- *   fewer than the plant has. Without it the law reads every output, in order. A law on the measured
- *   state reads the state and takes none.
- * - `InputDelay`: the delay of the plant's input, the one the inner law was designed with or another.
- * - `OutputDelay`: the delay of the plant's readings, the outer law's among them.
+ * - `TrackedOutputs`: the plant outputs the inner law reads and holds at its `r`, for a law that
+ *   reads fewer than the plant has. Left out, the law reads every output, in order. A law on the
+ *   measured state reads the state and takes no `TrackedOutputs`.
+ * - `InputDelay`: the delay of the plant's input. It can be the one the inner law was designed with
+ *   or a different one.
+ * - `OutputDelay`: the delay of the plant's readings, including those the outer law reads.
  *
  * @par Errors
- * - `not_stabilizable`: the inner loop is not stable on the modes of this plant that the inner law's
- *   readings show. Any other mode, such as the position outside a speed loop, is left to the outer
- *   design, even one that grows: there design::pid takes one its own reading does not show only where
- *   it does not grow.
- * - `bad_weights`: an index of DrivenReferences is out of range or listed twice, or a plant entry is not finite.
- * - `bad_output_lists`: an index of MeasuredOutputs or TrackedOutputs is out of range or listed twice.
- * - `invalid_sample_time`: the inner law has no period, or a discrete plant has another.
- * - `invalid_parameter`: an InnerTicks of 0, or an output the inner or the outer law reads has a
- *   feedthrough (D ≠ 0): a reading is taken before the tick's command, so it holds D times the command
- *   before it. Give the plant that command as a state, and D in its C. Or an inner law designed about
- *   another point than the plant's: another u, or other values of what the law reads.
+ * - `not_stabilizable`: the inner loop is not stable on the modes of this plant that the inner
+ *   law's readings show. Any other mode, such as the position outside a speed loop, is left to the
+ *   outer design, even one that grows. An outer `design::pid` takes a mode its own reading does not
+ *   show only where that mode does not grow.
+ * - `bad_weights`: an index of `DrivenReferences` is out of range or listed twice, or an entry of
+ *   the plant is not finite.
+ * - `bad_output_lists`: an index of `MeasuredOutputs` or `TrackedOutputs` is out of range or listed
+ *   twice.
+ * - `invalid_sample_time`: the inner law has no sample period, or a discrete plant has a different
+ *   one.
+ * - `invalid_parameter`: one of three cases. (1) `InnerTicks` is 0. (2) An output that the inner or
+ *   the outer law reads has a feedthrough (`D ≠ 0`). A reading is taken before the tick's command,
+ *   so it holds `D` times the previous command: give the plant that command as a state, with `D` in
+ *   its `C`. (3) The inner law was designed about a different point than the plant's, with another
+ *   `u` or other values of what the law reads.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium.
- * - `singular`: about a point, no reference makes the inner law command u_op there.
+ * - `output_offset`: the plant is a linearization without an `OperatingPoint` whose output at the
+ *   origin is not 0.
+ * - `singular`: at the operating point, no reference makes the inner law command `u_op`.
  * - `not_converged`: the model overflows within one period.
  *
  * @par Algorithm
- * The plant is sampled with a zero-order hold at the inner period, and the loop closed on it exactly.
+ * Samples the plant with a zero-order hold at the inner period, and closes the loop on it exactly.
  *
- * With an InnerTicks of N the model is @f$ \Phi = A^N @f$ and @f$ \Gamma = \sum_{k<N} A^k B @f$, the
- * outer command held over the N inner ticks, as MATLAB®'s d2d of a zero-order-hold model. The outer
- * command is taken to reach the inner law on the tick that computes it. A cascade whose inner tick
- * reads the outer command a tick later has one inner period of delay more than the model.
+ * With `InnerTicks{N}`, the model is @f$ \Phi = A^N @f$ and @f$ \Gamma = \sum_{k<N} A^k B @f$: the
+ * outer command is held over the `N` inner ticks, as in MATLAB®'s `d2d` of a zero-order-hold model.
+ * The model assumes that the outer command reaches the inner law on the tick that computes it. If
+ * your inner loop reads the outer command one tick later, the real loop has one inner period of
+ * delay more than the model.
  *
  * @note Compare with MATLAB®'s `d2d(feedback(G * C, 1), N * Ts)`.
  */

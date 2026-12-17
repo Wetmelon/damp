@@ -101,21 +101,22 @@ namespace design {
 
 /**
  * @struct RelayTestSpec
- * @brief Sets the relay of a relay-feedback test.
+ * @brief Specifies the relay amplitudes and hysteresis for a relay-feedback experiment.
  *
- * Symmetric (default): u = u_bias ± amplitude. Asymmetric / biased: the positive half uses
- * @ref amplitude and the negative half @ref amplitude_neg (> 0), a nonzero mean command from which
- * the static gain Kₛ ≈ ȳ / ū (deviations about the operating point) is estimated for AMIGO.
- * Hysteresis ε around the setpoint rejects measurement noise: the relay flips only when
- * |y − setpoint| exceeds ε.
+ * By default (`amplitude_neg == 0`) the relay is symmetric: `u = u_bias ± amplitude`. A positive
+ * `amplitude_neg` other than `amplitude` makes an asymmetric (biased) relay: the positive half uses
+ * `amplitude` and the negative half `amplitude_neg`. Its mean command is not zero, so the test can
+ * also estimate the static gain @f$K_s \approx \bar y / \bar u@f$ (deviations about the operating
+ * point) that `AMIGO` needs. A `hysteresis` above 0 rejects measurement noise: the relay switches
+ * only when `|y − setpoint| > hysteresis`.
  *
  * @tparam T Scalar type (deduced from amplitude when the type is named)
  */
 template<typename T = double>
 struct RelayTestSpec {
-    T                        amplitude{};         ///< The relay's positive half-amplitude d⁺ [units of u], finite and > 0
-    damp::type_identity_t<T> hysteresis{T{0}};    ///< The hysteresis ε around the setpoint [units of y], finite and ≥ 0; default 0
-    damp::type_identity_t<T> amplitude_neg{T{0}}; ///< The negative half-amplitude d⁻ [units of u], finite and ≥ 0; 0, the default, is d⁺: a symmetric relay
+    T                        amplitude{};         ///< Positive relay half-amplitude d⁺ [units of u], finite and > 0
+    damp::type_identity_t<T> hysteresis{T{0}};    ///< Switching hysteresis ε around the setpoint [units of y], finite and ≥ 0 (default 0)
+    damp::type_identity_t<T> amplitude_neg{T{0}}; ///< Negative relay half-amplitude d⁻ [units of u], finite and ≥ 0; 0 (default) matches d⁺ for a symmetric relay
 
     /** @brief d⁺. */
     [[nodiscard]] constexpr T d_pos() const { return amplitude; }
@@ -133,21 +134,22 @@ struct RelayTestSpec {
 
 /**
  * @struct LimitCycle
- * @brief Sets the half-periods a relay test discards and averages, and the spread at which it calls
- *        the cycle settled.
+ * @brief Configures how many half-periods a relay test discards and averages, and the period-spread
+ *        tolerance used to declare the oscillation settled.
  *
- * The test discards the first half-periods as transient, then averages the half-periods it
- * measures for Tᵤ, rounded up to an even count so that an asymmetric relay's unequal halves pair.
- * The cycle counts as settled when the spread of the full periods, (max − min)/mean, is at most the
- * tolerance. Left out: 2, 6 and 0.05. The design refuses fewer than two measured half-periods, or
- * a tolerance that is not finite and positive, with DesignStatus::invalid_parameter.
+ * The test discards the first `warmup` half-periods as transient, then averages the next `measure`
+ * half-periods to compute `Tu`. It rounds `measure` up to an even count, so that the unequal halves
+ * of an asymmetric relay pair. The limit cycle counts as settled when the spread of its full
+ * periods, `(max − min) / mean`, is at most `period_tolerance`. The defaults are `warmup = 2`,
+ * `measure = 6` and `period_tolerance = 0.05`. The design refuses `measure < 2`, or a tolerance that
+ * is not finite and positive, with `DesignStatus::invalid_parameter`.
  */
 template<typename T = double>
 struct LimitCycle {
-    using option_kind = kind::LimitCycle;          ///< Its kind of design option
-    size_t warmup{2};                              ///< The half-periods discarded as transient; default 2
-    size_t measure{6};                             ///< The half-periods averaged for Tᵤ, ≥ 2, rounded up to an even count; default 6
-    T      period_tolerance{static_cast<T>(0.05)}; ///< The full periods' spread (max − min)/mean at which the cycle counts as settled, > 0; default 0.05
+    using option_kind = kind::LimitCycle;          ///< Design option kind
+    size_t warmup{2};                              ///< Initial half-periods discarded as transient (default 2)
+    size_t measure{6};                             ///< Half-periods averaged for Tᵤ, ≥ 2 (rounded up to even; default 6)
+    T      period_tolerance{static_cast<T>(0.05)}; ///< Largest spread of the full periods, (max − min)/mean, that counts as settled, > 0 (default 0.05)
 
     /** @brief The same option in another scalar. */
     template<typename U>
@@ -158,15 +160,16 @@ struct LimitCycle {
 
 /**
  * @struct Timeout
- * @brief Sets how long an experiment may run before it fails.
+ * @brief Sets the maximum duration a relay-feedback experiment may run before failing.
  *
- * Past it the experiment fails (RelayAutotuneStatus::Failed). Left out, 30 s. The design refuses
- * one that is not finite and positive with DesignStatus::invalid_parameter.
+ * If the limit cycle has not settled within `seconds`, the experiment fails:
+ * `RelayAutotuner::step()` reports `RelayAutotuneStatus::Failed`. The default is 30 s. The design
+ * refuses a value that is not finite and positive with `DesignStatus::invalid_parameter`.
  */
 template<typename T = double>
 struct Timeout {
-    using option_kind = kind::Timeout; ///< Its kind of design option
-    T seconds{T{30}};                  ///< The time the experiment may run before it fails [s]; default 30
+    using option_kind = kind::Timeout; ///< Design option kind
+    T seconds{T{30}};                  ///< Maximum experiment duration before failure [s], > 0 (default 30)
 };
 
 /**
@@ -191,14 +194,14 @@ struct RelayLimits {
  */
 template<typename T = double>
 struct [[nodiscard]] RelayTestResult {
-    RelayTestSpec<T>           relay{};                                 ///< The relay: d⁺, ε and d⁻
-    OperatingPoint<0, 1, 1, T> operating_point{};                       ///< The point: the bias u_bias in .u and the setpoint r in .y
-    LimitCycle<T>              cycle{};                                 ///< The half-periods discarded and measured, and the spread
-    T                          timeout{T{30}};                          ///< The time the experiment may run before it fails [s]
-    RelayLimits<T>             limits{};                                ///< The command's box (ActuatorLimits; unbounded without one)
-    T                          Ts{0};                                   ///< The period the experiment ticks at [s]
-    bool                       success{false};                          ///< status == DesignStatus::ok
-    DesignStatus               status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    RelayTestSpec<T>           relay{};                                 ///< Relay amplitudes d⁺, d⁻, and hysteresis ε
+    OperatingPoint<0, 1, 1, T> operating_point{};                       ///< Loop operating point: bias u_bias in .u and setpoint r in .y
+    LimitCycle<T>              cycle{};                                 ///< Warm-up count, measurement count, and period-spread tolerance
+    T                          timeout{T{30}};                          ///< Maximum experiment duration before failure [s]
+    RelayLimits<T>             limits{};                                ///< Command clamp box (from ActuatorLimits; unbounded if omitted)
+    T                          Ts{0};                                   ///< Experiment tick sample period [s]
+    bool                       success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -262,59 +265,61 @@ template<typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Sets up a relay-feedback test, checking its relay, its operating point, the limit cycle it
- *        measures and the command's box.
+ * @brief Designs a relay-feedback test that measures a plant's ultimate gain and period, and checks
+ *        its relay, operating point, limit cycle, timeout and actuator limits.
  *
- * Åström and Hägglund's relay-feedback experiment, which finds a plant's ultimate point. A
- * hysteresis relay drives the plant into a sustained limit cycle, and the test estimates the
- * ultimate gain Kᵤ and period Tᵤ from its amplitude and period. The (Kᵤ, Tᵤ) pair is a
- * design::Ultimate, the model design::pid tunes with LoopShape (the phase-margin design at that
- * point) or, with the static gain Kₛ, with AMIGO. The design checks the experiment, and a
- * RelayAutotuner built from the result runs it in place of the loop's controller. An option of
+ * Designs Åström and Hägglund's relay-feedback experiment, which finds a plant's ultimate point. A
+ * relay with hysteresis drives the plant into a sustained limit cycle, and the test estimates the
+ * ultimate gain `Kᵤ` and period `Tᵤ` from the cycle's amplitude and period. The pair is a
+ * `design::Ultimate`, a model `design::pid` tunes on: with `LoopShape` (the phase-margin design at
+ * that point) or, if you also have the static gain `Kₛ`, with `AMIGO`. Build a `RelayAutotuner` from
+ * the result and run it in place of the loop's controller during the experiment. An option of
  * another kind does not compile.
  *
- * The relay is symmetric by default, u = u_bias ± d. An asymmetric or biased one, d⁻ other than
- * d⁺, has a nonzero mean command, from which the test also estimates the static gain Kₛ that AMIGO
- * needs. The hysteresis ε around the setpoint rejects measurement noise: the relay flips only when
- * |y − r| exceeds it.
+ * By default (`amplitude_neg == 0`) the relay is symmetric, `u = u_bias ± d`. With a negative
+ * half-amplitude `d⁻` other than `d⁺`, the mean command is not zero and the test also estimates the
+ * static gain `Kₛ` that `AMIGO` needs. The hysteresis `ε` around the setpoint rejects measurement
+ * noise: the relay switches only when `|y − r|` exceeds it.
  *
  * @code
  * constexpr double kTs = 0.02;
  * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit RelayAutotuner<float> tuner{kTest.as<float>()};
- * // About a setpoint of 1.0 with the relay's levels about a bias of 0.25:
+ * // About a setpoint of 1.0, with the relay's levels about a bias of 0.25:
  * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, design::OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
  * @endcode
  *
- * @param spec The relay: its levels d⁺ and d⁻ and its hysteresis ε.
- * @param Ts The period the experiment ticks at [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref RelayTestResult with the relay, the operating point, the limit cycle,
- *         the timeout, the command's box and Ts.
+ * @param spec The relay: its half-amplitudes d⁺ and d⁻ and its hysteresis ε.
+ * @param Ts Sample period the experiment ticks at [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref RelayTestResult) holding the relay spec, operating point, limit-cycle
+ *         settings, timeout, actuator limits, and sample period Ts.
  *
  * @par Options
- * - `ActuatorLimits`: the relay's command is clamped into them, and both relay levels, u_bias + d⁺
- *   and u_bias − d⁻, must lie inside: a clipped level is not the d that Kᵤ = 4d/(πa) uses. The
- *   autotuner's set_limits moves them at run time (RelayLimits::actuator).
- * - `OperatingPoint`: the loop's point, the bias u_bias the two relay levels sit about in .u and
- *   the setpoint r the relay switches about in .y, each 0 when left out, and no state, `.x = {}`.
- *   The relay switches to u_bias + d⁺ below the setpoint and to u_bias − d⁻ above it. A point with
- *   an .x, or with more than one entry in .u or .y, does not compile.
+ * - `ActuatorLimits`: the relay's command is clamped into them. Both relay levels, `u_bias + d⁺` and
+ *   `u_bias − d⁻`, must lie inside the box or on its ends, because a clipped level is not the `d`
+ *   that `Kᵤ = 4d/(πa)` uses. The autotuner's `set_limits()` moves the box at run time
+ *   (`RelayLimits::actuator`).
+ * - `OperatingPoint`: the loop's point. Give the bias `u_bias` in `.u`, the setpoint `r` in `.y`
+ *   (each 0 if left out) and no state, `.x = {}`. The relay switches to `u_bias + d⁺` when
+ *   `y < r − ε` and to `u_bias − d⁻` when `y > r + ε`. A point with an `.x`, or with more than one
+ *   entry in `.u` or `.y`, does not compile.
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: a relay, operating point, limit cycle or timeout out of its domain, or
- *   an ActuatorLimits that is not a box or clips a relay level.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: the relay, `OperatingPoint`, `LimitCycle` or `Timeout` is out of its domain,
+ *   or `ActuatorLimits` is not a box or clips a relay level.
  *
  * @par Algorithm
- * The relay law, with hysteresis ε around the setpoint r, is u = u_bias + d⁺ while y − r < −ε,
- * u_bias − d⁻ while y − r > ε, and the last level in between. Once the limit cycle settles,
- * Tᵤ = 2·mean(half-period) and Kᵤ = 4d/(π·√(a² − ε²)), a being half the peak-to-peak excursion of
- * y about the setpoint: 4d/(πa) at ε = 0. Kᵤ relies on the relay's first-harmonic describing
- * function N(a) = 4d/(πa) and is typically accurate to 15–25% on low-order plants, whose higher
- * harmonics are not fully filtered. Tᵤ, a zero-crossing measurement, is accurate to a few percent.
- * The relay test gives a single Nyquist point, so any tuning rule downstream works on limited
- * information.
+ * The relay has hysteresis ε around the setpoint r. Its command is u_bias + d⁺ while y − r < −ε and
+ * u_bias − d⁻ while y − r > ε, and it holds its last level in between. Once the limit cycle settles,
+ * Tᵤ = 2·mean(half-period) and Kᵤ = 4d/(π·√(a² − ε²)), where a is half the peak-to-peak excursion of
+ * y about the setpoint. At ε = 0 this is 4d/(πa). For an asymmetric relay, d = √(d⁺·d⁻).
+ *
+ * Kᵤ relies on the relay's first-harmonic describing function, N(a) = 4d/(πa). It is typically
+ * accurate to 15–25% on low-order plants, which do not fully filter the higher harmonics. Tᵤ is a
+ * zero-crossing measurement, accurate to a few percent. The test gives a single Nyquist point, so any
+ * tuning rule that uses it works on limited information.
  *
  * @see "Automatic tuning of simple regulators with specifications on phase and
  *      amplitude margins" (Åström & Hägglund, 1984), Automatica 20(5).

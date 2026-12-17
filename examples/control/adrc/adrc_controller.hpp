@@ -5,7 +5,7 @@
 
 /**
  * @file adrc_controller.hpp
- * @brief Position ADRC — the nameplate and the designs the firmware deploys (the compare SIL uses the same ones)
+ * @brief Position ADRC — the nameplate, the ADRC design the firmware deploys, and the PI-D design the SIL compares it with
  *
  * Folder layout:
  *

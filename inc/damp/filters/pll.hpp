@@ -39,24 +39,26 @@ namespace design {
 
 /**
  * @struct PLLSpec
- * @brief Sets a PLL: the frequency it starts at and its phase loop's bandwidth and damping.
+ * @brief Sets a PLL's nominal frequency, and its phase loop's natural frequency and damping ratio.
  *
- * design::pll takes it first, `design::pll({.frequency = 50.0, .bandwidth = 60.0}, kTs)`, and each
- * PLL's gains and set_gains read and write it. The input's frequency is in Hz and the loop's bandwidth
- * in rad/s, as every closed loop's.
+ * Pass it to `design::pll`: `design::pll({.frequency = 50.0, .bandwidth = 60.0}, kTs)`. Each PLL's
+ * `gains()` and `set_gains()` read and retune it at run time. The input's frequency is in Hz. The
+ * loop's `bandwidth`, its natural frequency, is in rad/s, as every closed loop's.
  *
- * The loop filter is a PI from the per-unit phase error e = sin(θ − θ̂) ≈ θ − θ̂ to the frequency
- * offset Δf about nominal, in Hz, and the phase integrates 2π(f + Δf). Linearized, the phase
- * loop is 2π(Kp s + Kᵢ)/(s² + 2π Kp s + 2π Kᵢ): its natural frequency @f$\omega_n@f$ and damping
- * ζ set @f$K_p = 2\zeta\omega_n/(2\pi)@f$ and @f$K_i = \omega_n^2/(2\pi)@f$.
+ * The loop filter is a PI from the per-unit phase error
+ * @f$e = \sin(\theta - \hat\theta) \approx \theta - \hat\theta@f$ to the frequency offset
+ * @f$\Delta f@f$ about nominal, in Hz. The phase integrates @f$2\pi(f + \Delta f)@f$. The linearized
+ * phase loop is @f$2\pi(K_p s + K_i) / (s^2 + 2\pi K_p s + 2\pi K_i)@f$, so its natural frequency
+ * @f$\omega_n@f$ and damping @f$\zeta@f$ set @f$K_p = 2\zeta\omega_n / (2\pi)@f$ and
+ * @f$K_i = \omega_n^2 / (2\pi)@f$.
  *
  * @tparam T Scalar type (deduced from the first field given when the type is named)
  */
 template<typename T = double>
 struct PLLSpec {
-    T                        frequency{};   ///< [Hz] The nominal frequency f the loop starts at and offsets from, finite and > 0
-    damp::type_identity_t<T> bandwidth{};   ///< [rad/s] The linearized phase loop's natural frequency ωn, finite and > 0
-    damp::type_identity_t<T> damping{T{1}}; ///< Its damping ratio ζ, finite and > 0; left out, 1
+    T                        frequency{};   ///< Nominal frequency f [Hz], finite and > 0: the loop starts at it, and Δf is the offset from it
+    damp::type_identity_t<T> bandwidth{};   ///< Linearized phase-loop natural frequency ωn [rad/s], finite and > 0
+    damp::type_identity_t<T> damping{T{1}}; ///< Linearized phase-loop damping ratio ζ, finite and > 0 (default 1)
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -84,14 +86,14 @@ PLLSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>, damp::type_identi
 
 /**
  * @struct ThreePhase
- * @brief Locks a PLL to a balanced three-phase input, as the phases [a, b, c].
+ * @brief Locks a PLL to a balanced three-phase input, given as the phases [a, b, c].
  *
- * The design deploys as ThreePhasePLL, the synchronous-reference-frame PLL: its step takes the three
- * samples. It is design::pll's default.
+ * This is the default of `design::pll`. The design deploys as `ThreePhasePLL`, the
+ * synchronous-reference-frame PLL, whose `step()` takes the three phase samples.
  */
 template<typename T = double>
 struct ThreePhase {
-    using option_kind = kind::PLLInput; ///< Its kind: what a PLL locks to
+    using option_kind = kind::PLLInput; ///< Design option kind (PLL input mode)
 
     /** @brief The same input in another scalar. */
     template<typename U>
@@ -102,21 +104,21 @@ struct ThreePhase {
 
 /**
  * @struct SinglePhase
- * @brief Locks a PLL to a single-phase input.
+ * @brief Locks a PLL to a single-phase input, with a quadrature generator that builds its second axis.
  *
- * The design deploys as SinglePhasePLL, whose quadrature generator builds the second axis and rejects
- * a DC offset: its step takes one sample. `SinglePhase{.sogi_gain = …}` sets the generator's damping
- * gain: a lower one filters harmonics harder and settles later.
+ * The design deploys as `SinglePhasePLL`, whose `step()` takes one sample. Its quadrature generator,
+ * an `MSTOGI`, also rejects a DC offset. `sogi_gain` is the generator's damping gain: a lower one
+ * filters harmonics harder and settles later.
  *
- * `SinglePhase{.integrator_leak = …}` bleeds the loop filter's integral toward 0, so a transient or a
- * biased phase error does not park a frequency offset. The leak costs lock accuracy: off nominal it
- * leaves a steady phase error.
+ * An `integrator_leak` above 0 bleeds the loop filter's integral toward 0, so that a transient or a
+ * biased phase error does not leave a lasting frequency offset. The leak costs lock accuracy: away
+ * from the nominal frequency it leaves a steady phase error.
  */
 template<typename T = double>
 struct SinglePhase {
-    using option_kind = kind::PLLInput;                            ///< Its kind: what a PLL locks to
-    T                        integrator_leak{};                    ///< The rate the integral bleeds at, 1 over its time constant [1/s], from 0 to 1/Ts; left out, 0: a pure integrator
-    damp::type_identity_t<T> sogi_gain{damp::numbers::sqrt2_v<T>}; ///< The damping gain of the quadrature generator, finite and > 0, typically 1 to 2; left out, √2
+    using option_kind = kind::PLLInput;                            ///< Design option kind (PLL input mode)
+    T                        integrator_leak{};                    ///< Rate the loop filter's integral bleeds at, 1 over its time constant [1/s], in [0, 1/Ts]; 0 (default) is a pure integrator
+    damp::type_identity_t<T> sogi_gain{damp::numbers::sqrt2_v<T>}; ///< Quadrature-generator damping gain, finite and > 0 (typically 1–2; default √2)
 
     /** @brief The same input in another scalar. */
     template<typename U>
@@ -138,19 +140,17 @@ SinglePhase(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SinglePhas
  * @struct PositiveSequence
  * @brief Locks a PLL to the positive sequence of an unbalanced or distorted three-phase input.
  *
- * The design deploys as DSOGIPLL, which separates the sequences with two quadrature generators ahead
- * of the same loop filter: its step takes the input's @f$\alpha\beta@f$ components,
- * `clarke_transform(v_abc)`.
- *
- * `PositiveSequence{.sogi_gain = …}` sets the generators' damping gain: a lower one filters harmonics
- * harder and settles later. `PositiveSequence{.reject_dc = true}` is for components that carry a DC
- * offset, a current sensor's for example: each generator takes it out of its quadrature.
+ * The design deploys as `DSOGIPLL`, which separates the sequences with two quadrature generators
+ * ahead of the same loop filter. Its `step()` takes the input's @f$\alpha\beta@f$ components,
+ * `clarke_transform(v_abc)`. `sogi_gain` is the generators' damping gain: a lower one filters
+ * harmonics harder and settles later. Set `reject_dc = true` when the components carry a DC offset,
+ * a current sensor's for example. Each generator then takes the offset out of its quadrature.
  */
 template<typename T = double>
 struct PositiveSequence {
-    using option_kind = kind::PLLInput;        ///< Its kind: what a PLL locks to
-    T    sogi_gain{damp::numbers::sqrt2_v<T>}; ///< The damping gain of the two quadrature generators, finite and > 0, typically 1 to 2; left out, √2
-    bool reject_dc{false};                     ///< Whether the generators take a DC offset out of the quadrature (an MSTOGI each, in place of a SOGI); left out, they do not
+    using option_kind = kind::PLLInput;        ///< Design option kind (PLL input mode)
+    T    sogi_gain{damp::numbers::sqrt2_v<T>}; ///< Damping gain of both quadrature generators, finite and > 0 (typically 1–2; default √2)
+    bool reject_dc{false};                     ///< Whether both generators take a DC offset out of the quadrature, an MSTOGI each in place of a SOGI (default false)
 
     /** @brief The same input in another scalar. */
     template<typename U>
@@ -169,20 +169,21 @@ template<typename T = double>
 PositiveSequence(T, bool) -> PositiveSequence<detail::literal_scalar_t<T>>;
 
 /**
- * @brief A PLL's design: its spec, its band, the loop filter's PI design, and whether and why it failed
+ * @brief Design result for a phase-locked loop: its spec, its period, its frequency band, its loop
+ *        filter's PI design, the input it locks to, and whether and why it failed.
  *
- * @tparam Input What it locks to: ThreePhase, SinglePhase or PositiveSequence, which is the runtime
- *               its Law<kRes, T> and `PLL pll{res}` are, and the one it builds
+ * @tparam Input What it locks to: ThreePhase, SinglePhase or PositiveSequence. It selects the runtime
+ *               that `Law<kRes, T>` and `PLL pll{res}` are.
  */
 template<typename T = double, template<typename> class Input = ThreePhase>
 struct [[nodiscard]] PLLResult {
-    PLLSpec<T>         gains{};                                 ///< The nominal frequency, and the phase loop's natural frequency ωn and damping ζ
-    T                  Ts{};                                    ///< The period the loop is designed for [s]
-    FrequencyLimits<T> limits{};                                ///< The band the frequency is clamped into, as given
-    PIDResult<T>       loop_filter{};                           ///< The loop filter: Kp, Kᵢ, its tracking time Kp/Kᵢ and its limits on Δf [Hz], the band less the nominal frequency
+    PLLSpec<T>         gains{};                                 ///< Nominal frequency f, natural frequency ωn, and damping ζ
+    T                  Ts{};                                    ///< Design sample period [s]
+    FrequencyLimits<T> limits{};                                ///< Band the frequency is clamped into [Hz], as given
+    PIDResult<T>       loop_filter{};                           ///< PI loop filter: Kp, Kᵢ, its tracking time Kp/Kᵢ and its limits on Δf [Hz], the band less the nominal frequency
     Input<T>           input{};                                 ///< What it locks to, with its front end's settings
-    bool               success{false};                          ///< status == DesignStatus::ok
-    DesignStatus       status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    bool               success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -313,15 +314,16 @@ struct pll_result<T, Input<U>> {
 } // namespace detail
 
 /**
- * @brief Designs a phase-locked loop about a nominal frequency, its loop filter's PI from the phase
- *        loop's natural frequency and damping.
+ * @brief Designs a phase-locked loop about a nominal frequency, its PI loop filter computed from the
+ *        phase loop's natural frequency and damping ratio.
  *
- * A phase-locked loop for grid and signal synchronization. Its loop filter is a PI from the
- * per-unit phase error sin(θ − θ̂) to the frequency offset Δf about nominal, in Hz, and its phase
- * integrates 2π(f + Δf). The design gives that PI from the linearized phase loop's natural
- * frequency and damping. The result runs on the PLL of its input, `Law<kRes, T>` or
- * `PLL pll{res.as<float>()}`: step(…) at the design's Ts, on the loop filter's fixed-rate
- * coefficients, or step(…, Ts) at a period measured each tick.
+ * Designs a phase-locked loop (PLL) for grid and signal synchronization. Its loop filter is a PI from
+ * the per-unit phase error `sin(θ − θ̂)` to the frequency offset `Δf` about nominal, in Hz, and its
+ * phase integrates `2π(f + Δf)`. The design computes that PI from the linearized phase loop's
+ * natural frequency and damping ratio. Deploy the result as `Law<kRes, T>` or
+ * `PLL pll{res.as<float>()}`. The input option selects the runtime: `ThreePhasePLL`,
+ * `SinglePhasePLL` or `DSOGIPLL`. Call `step(…)` to tick at the design's `Ts`, on the loop filter's
+ * fixed-rate coefficients, or `step(…, Ts)` to tick over a period you measure each time.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -330,35 +332,36 @@ struct pll_result<T, Input<U>> {
  * // each tick: pll.step(v_abc); theta = pll.phase();
  * @endcode
  *
- * @param spec The nominal frequency [Hz], the phase loop's natural frequency ωn [rad/s] and its damping ζ.
- * @param Ts The loop's sample period [s], finite and positive.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref PLLResult with the spec, Ts, the band and the loop filter's PI design.
+ * @param spec Nominal frequency [Hz], phase-loop natural frequency ωn [rad/s], and damping ratio ζ.
+ * @param Ts Sample period [s], finite and positive.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref PLLResult) holding the spec, Ts, frequency limits, PI loop filter, and input configuration.
  *
  * @par Options
- * - `FrequencyLimits`: the loop filter's output is clamped so that the frequency stays in them, and its
- *   integral holds against that clamp, back-calculated with the loop filter's tracking time
- *   Tᵢ = Kp/Kᵢ. Left out, they are half the nominal frequency either side of it. The upper end is held
- *   to the highest frequency the input's front end runs at: 90 % of a quadrature generator's
- *   stability bound, or half the sample rate on a `ThreePhase` input.
+ * - `FrequencyLimits`: the loop filter's output is clamped so that the frequency stays in them. Its
+ *   integral holds against that clamp, back-calculated with the tracking time Tᵢ = Kp/Kᵢ. Without
+ *   this option the limits are half the nominal frequency either side of it, 25 to 75 Hz about
+ *   50 Hz. The upper end is held to the highest frequency the input's front end runs at: 90 % of a
+ *   quadrature generator's stability bound, or half the sample rate on a `ThreePhase` input.
  * - `ThreePhase`: the default, a balanced three-phase input.
  *
  * @par Errors
- * - `invalid_sample_time`: Ts is not finite and positive.
- * - `invalid_parameter`: a frequency, ωn or ζ that is not finite and positive, a FrequencyLimits with a
- *   lower end that is not positive or nothing in it, a nominal frequency above its upper end or above
- *   what the front end runs at, a SinglePhase whose integrator_leak is not from 0 to 1/Ts, or a
- *   sogi_gain that is not finite and positive.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `frequency`, `bandwidth` or `damping` is not finite and positive;
+ *   `FrequencyLimits` has an end that is not finite, a lower end that is not positive, or nothing
+ *   between its ends; the nominal frequency is above the upper end, or above what the front end runs
+ *   at; a `SinglePhase` has an `integrator_leak` outside [0, 1/Ts]; or a `sogi_gain` is not finite
+ *   and positive.
  *
  * @par Algorithm
- * With the phase error e ≈ θ − θ̂, the linearized phase loop is
+ * For a small phase error, e ≈ θ − θ̂, the linearized phase loop is
  * @f[
- *   \frac{2\pi(K_p s + K_i)}{s^2 + 2\pi K_p s + 2\pi K_i},
+ *   \frac{2\pi(K_p s + K_i)}{s^2 + 2\pi K_p s + 2\pi K_i}.
  * @f]
- * so @f$K_p = 2\zeta\omega_n/(2\pi)@f$ and @f$K_i = \omega_n^2/(2\pi)@f$ per unit phase error give
- * it the characteristic polynomial @f$s^2 + 2\zeta\omega_n s + \omega_n^2@f$. It is a continuous
- * design, which holds while @f$\omega_n T_s@f$ is small. The loop filter's tracking time is
- * @f$T_i = K_p/K_i@f$, which back-calculates the integrator off the clamp.
+ * The gains @f$K_p = 2\zeta\omega_n / (2\pi)@f$ and @f$K_i = \omega_n^2 / (2\pi)@f$, per unit phase
+ * error, give it the characteristic polynomial @f$s^2 + 2\zeta\omega_n s + \omega_n^2@f$. This is a
+ * continuous-time design, which holds while @f$\omega_n T_s@f$ is small. The loop filter's tracking
+ * time is @f$T_i = K_p / K_i@f$, which back-calculates the integral when the frequency is at a limit.
  *
  * @see "Grid Converters for Photovoltaic and Wind Power Systems" (Teodorescu, Liserre &
  *      Rodríguez, 2011), ch. 8: the linearized SRF-PLL and its PI tuning

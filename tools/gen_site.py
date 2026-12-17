@@ -45,6 +45,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 INC = ROOT / "inc"
@@ -74,14 +75,16 @@ PAGED = sorted(DESIGNS + list(FAMILIES))
 BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
     "Disturbance model": ["Disturbance"],
-    "Filter": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
-    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits"],
+    "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
+    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "MeasuredOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
+    "Input": ["PLLInput"],
+    "Estimate": ["ComplementaryEstimate"],
     "More": [],
 }
-BUILDER_ROW = {k: r for r, ks in BUILDER_ROWS.items() for k in ks}
+BUILDER_ROW = {k: r for r, ks in BUILDER_ROWS.items() for k in ks}  # a design page's Options list has the same groups; style.css colors each (.g-limits)
 
 # Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
 # redefine MathBackend when compiled alone.
@@ -93,17 +96,17 @@ GITHUB = "https://github.com/Wetmelon/damp"
 
 # --- The site's map ----------------------------------------------------------------------------
 
-# Where each design and each option type sits in the nav, on the front page and on options.html. A
+# The topic each design sits under, in the sidebar, on the front page and on designs.html, and the category of
+# each option and spec type on options.html and specs.html. The sidebar places the types itself (nav_tree). A
 # design or an option type missing here, or a name here with no page, stops the run.
 CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
-        ("State feedback and MPC", ["state_feedback", "mpc", "state_feedforward", "output_inverse"]),
-        ("Cascaded loops", ["close_loop"]),
-        ("State estimation", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob"]),
-        ("Single-loop control", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt"]),
-        ("Identification and tuning", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test"]),
-        ("Linearization and trim", ["linearize", "trim"]),
-        ("Signals and sensors", ["pll", "sogi_fll", "exact_differentiator", "encoder_tracker", "complementary"]),
+        ("State feedback and MPC", ["state_feedback", "mpc", "state_feedforward", "output_inverse", "close_loop"]),
+        ("PID and single-loop control", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt"]),
+        ("Estimation", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob", "encoder_tracker", "complementary"]),
+        ("Filters and signal processing", ["pll", "sogi_fll", "exact_differentiator"]),
+        ("Identification and test signals", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test"]),
+        ("Models", ["linearize", "trim"]),
     ],
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "FrequencyLimits"]),
@@ -136,34 +139,34 @@ SLOT_TYPES = {
 }
 # What each category holds, one line: its card on the front page and its lede on designs.html and options.html.
 CATEGORY_NOTES = {
-    "State feedback and MPC": "LQ laws and model-predictive control, and the model inverses that give them a reference trajectory.",
-    "Cascaded loops": "A designed inner loop closed on its plant, as the plant an outer loop is designed on.",
-    "State estimation": "Kalman filters, observers, moving-horizon estimation, and extended-state and disturbance observers.",
-    "Single-loop control": "PID and PR, lead-lag, sliding mode, ADRC, the Smith predictor, and repetitive and extremum-seeking control.",
-    "Identification and tuning": "Online least squares, a first-order plant's gain and time constant, a drift monitor on a model's residual, and the relay test.",
-    "Linearization and trim": "A nonlinear model's Jacobians at a point, and the point where it rests.",
-    "Signals and sensors": "Phase- and frequency-locked loops, an exact differentiator, an encoder's position and velocity, and complementary filters.",
-    "Limits": "Bounds on the actuators and their rates, outputs, states, disturbances, an operating point and parameters, and a demand limit.",
-    "Reference and handover": "How a law holds its reference (integral action, tracked outputs, setpoint weights), and its handover after track(): a bumpless transfer.",
-    "Disturbances": "The disturbance a law's filter estimates, or one it is given measured.",
-    "Estimators": "How an estimator's gain is set, where it starts, and what it does with its innovation and its arrival cost.",
-    "Delays": "An input or a reading that arrives late, modelled in the design.",
-    "Closed inner loops": "Which reference of the inner loop the outer command drives, which outputs the outer law reads, and how often it runs.",
-    "MPC": "The terminal cost and set, and the QP's iteration cap.",
-    "PID and PR": "The derivative filter, anti-windup, and a resonant controller's harmonics.",
-    "Operating point and trim": "The point a model is linearized or trimmed about, the Jacobian's step, the drift taken for rest, and what a trim holds.",
-    "Experiments": "The relay test's limit cycle and its timeout.",
-    "Encoders": "The encoder tracker's position interpolation.",
-    "PLL inputs": "What a PLL locks to: three balanced phases, a single phase, or the positive sequence of an unbalanced set.",
-    "Complementary filters": "One measurement blended with its rate, in place of an orientation.",
-    "LQ and MPC specs": "The LQ cost, poles, a gain given, and the MPC's cost.",
-    "PID rules, gains and models": "The PID tuning rules, the gains in parallel and standard form, and the models a rule tunes on.",
-    "Single-loop specs": "The PR, lead-lag, sliding-mode, ADRC, repetitive and extremum-seeking laws' specs and gains.",
-    "Estimator specs": "The ESO's gains and the disturbance observers' bandwidths and Q filters.",
-    "Identification specs": "The RLS gains, the first-order estimator's and the drift monitor's settings, and the relay test.",
-    "Signal and sensor specs": "The settings of the phase- and frequency-locked loops, the exact differentiator, the encoder tracker and the complementary filters.",
+    "State feedback and MPC": "LQ controllers, model-predictive control, model inverses for reference trajectory generation, and inner loops closed for a cascade.",
+    "Estimation": "Kalman filters, fixed-gain observers, moving-horizon estimation, extended-state and disturbance observers, encoder velocity tracking, and complementary filters.",
+    "PID and single-loop control": "PID and PR controllers, lead-lag compensators, sliding mode, ADRC, Smith predictors, repetitive control, and extremum-seeking control.",
+    "Identification and test signals": "Online recursive least squares, first-order plant identification, model-residual drift monitoring, and relay autotuning.",
+    "Models": "Jacobian linearization of a nonlinear model at an operating point, and equilibrium (trim) finding.",
+    "Filters and signal processing": "Phase- and frequency-locked loops, and robust exact differentiation.",
+    "Limits": "Bounds on actuator commands and slew rates, outputs, states, disturbances, operating points, parameters, and inner-state demand.",
+    "Reference and handover": "Reference tracking (integral action, tracked outputs, setpoint weights) and bumpless handover after track().",
+    "Disturbances": "Unmeasured disturbance models estimated by the filter, and measured disturbances fed forward directly.",
+    "Estimators": "Estimator gain selection (noise, poles, or direct gain), initial estimates, innovation deadbands, and MHE arrival-cost propagation.",
+    "Delays": "Input and measurement delays modeled directly in the sampled design.",
+    "Closed inner loops": "Inner-loop reference channels driven by the outer command, plant outputs read by the outer law, and multi-rate tick ratios.",
+    "MPC": "Terminal cost, maximal invariant terminal set, and QP iteration budget.",
+    "PID and PR": "Derivative filtering, anti-windup tracking and limits, and harmonic resonators for PR control.",
+    "Operating point and trim": "Operating point for linearization or trim, finite-difference step size, equilibrium tolerance, and trim constraints.",
+    "Experiments": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
+    "Encoders": "Sub-count position interpolation for the encoder tracker.",
+    "PLL inputs": "Input configuration for a PLL: balanced three-phase, single-phase, or unbalanced positive-sequence extraction.",
+    "Complementary filters": "Select between 3D orientation estimation and scalar measurement-plus-rate blending.",
+    "LQ and MPC specs": "LQR and MPC cost weights, closed-loop pole placement, and user-supplied feedback gains.",
+    "PID rules, gains and models": "PID tuning rules, parallel and standard (ISA) gain forms, and plant models used for tuning.",
+    "Single-loop specs": "Tuning specs and gain structs for PR, lead-lag, sliding-mode, ADRC, repetitive, and extremum-seeking controllers.",
+    "Estimator specs": "Tuning specs for extended-state and disturbance observers.",
+    "Identification specs": "Settings for RLS, first-order plant identification, drift monitoring, and relay-feedback tests.",
+    "Signal and sensor specs": "Settings for PLLs, SOGI-FLL, the exact differentiator, encoder tracking, and complementary filters.",
 }
 SECTION_TITLES = {"design": "Designs", "option": "Options", "spec": "Specs"}
+SHARED_TOPIC = "Design options"  # the sidebar's last topic: the options and specs several topics share
 SECTION_HOME = {"design": "designs.html", "option": "options.html", "spec": "specs.html"}
 
 
@@ -481,6 +484,8 @@ def inline_nodes(nodes: list[ET.Element], c: Corpus) -> str:
         elif k == "code":
             out.append(f"<code>{inlines(n, c) or esc(n.findtext('literal'))}</code>")
         elif k == "math":
+            if out and re.search(r"[\w,;:.)]$", out[-1]):  # MrDocs drops the space before math in a list item and under a @par heading
+                out.append(" ")
             out.append(f"\\({esc(n.findtext('literal'))}\\)")
         elif k == "reference":
             page = c.pages.get(n.findtext("id") or "")
@@ -531,6 +536,59 @@ def blocks(parent: ET.Element | list[ET.Element] | None, c: Corpus) -> str:
 
 def brief(e: ET.Element, c: Corpus) -> str:
     return inlines(e.find("doc/brief"), c)
+
+
+# A name in prose that no markup marks: a qualified name, a call track(), an identifier of words y_ref, or a type of
+# several words KalmanNoise. A name that is also an acronym or a word (MPC, Poles) stays as it is written.
+PLAIN_NAME = re.compile(r"\b(?:[A-Za-z_]\w*::)+[A-Za-z_]\w*(?:\(\))?|\b[a-z]\w*\(\)|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_[a-z][a-z0-9]+\b|\b[A-Z]\w*\b")
+NO_NAMES = {"a", "pre", "script", "button", "h1", "h2", "h3", "h4", "th", "b"}  # the elements whose text stays as it is
+
+
+def link_names(body: str, here: str, c: Corpus, prose: bool) -> str:
+    """@p body with the names of designs, options and specs in its code linked to their pages, once in each paragraph, item or
+    cell, and, with @p prose, the names its prose spells without markup as code too. A page does not link to itself."""
+    def page_of(name: str) -> str:
+        bare = name.removeprefix("design::").removesuffix("{}")
+        page = c.type_pages.get(bare) or (page_file("design", bare) if name.startswith("design::") and bare in PAGED else "")
+        return "" if page in (here, *seen) else page
+
+    def code(name: str, shown: str) -> str:
+        page = page_of(html.unescape(name))
+        if page:
+            seen.add(page)
+        return f'<a href="{page}"><code>{shown}</code></a>' if page else f"<code>{shown}</code>"
+
+    def plain(m: re.Match[str]) -> str:
+        n = m.group(0)
+        if re.fullmatch(r"[A-Z]\w*", n) and not (n in c.names and re.search(r"[a-z0-9][A-Z]|[A-Z]{2}[a-z]", n) or n in c.type_pages and n.isupper()):
+            return n
+        return code(n, n)
+
+    body = re.sub(rf'<a href="{re.escape(here)}">(<code>.*?</code>)</a>', r"\1", body)
+    out, held, seen = [], [], set()
+    tokens = re.split(r"(<[^>]+>)", body)
+    for i, t in enumerate(tokens):
+        if i % 2:  # a tag
+            m = re.match(r"<(/?)(\w+)", t)
+            tag = m.group(2) if m else ""
+            if tag in NO_NAMES and ("script" not in held or tag == "script"):
+                if not m.group(1):
+                    held.append(tag)
+                elif tag in held:
+                    held.remove(tag)
+            if tag in ("p", "li", "td", "summary"):
+                seen.clear()
+        elif t and not held:
+            if tokens[i - 1] == "<code>" if i else False:
+                names_row = not tokens[i - 2] and i > 2 and re.match(r"<summary|<td data-l=\"(Argument|Member|Field|DesignStatus)", tokens[i - 3])
+                if not names_row and tokens[i + 1] == "</code>" and (linked := code(t, t)).startswith("<a "):
+                    out[-1] = linked.split("<code>")[0] + "<code>"
+                    t = t + "</code></a>"
+                    tokens[i + 1] = ""
+            elif prose and not (i and tokens[i - 1].startswith("<code")):
+                t = "".join(s if j % 2 else PLAIN_NAME.sub(plain, s) for j, s in enumerate(re.split(r"(\\\(.*?\\\)|\\\[.*?\\\]|&\w+;|&#x?\w+;)", t)))
+        out.append(t)
+    return "".join(out)
 
 
 def sees(es: list[ET.Element], c: Corpus) -> tuple[list[str], list[str]]:
@@ -784,10 +842,10 @@ THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme")
 
 
 def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
-    """A page: the top bar (tab: home, design or option), the category tree, the body and the page's contents."""
+    """A page: the top bar (tab: the page's kind, or a doc's page), the sidebar, the body and the page's contents."""
     toc_html = "".join(f'<a href="#{a}">{esc(t)}</a>' for a, t in toc)
-    tabs = [("home", "index.html", "Home"), ("design", "designs.html", "Designs"), ("option", "options.html", "Options"), ("spec", "specs.html", "Specs")]
-    tabs_html = "".join(f'<a href="{h}"{" aria-current=page" if k == tab else ""}>{t}</a>' for k, h, t in tabs)
+    tabs = [(("guide.html",), "guide.html", "Guide"), (("examples.html",), "examples.html", "Examples"), (tuple(SECTION_HOME), "designs.html", "Reference")]
+    tabs_html = "".join(f'<a href="{h}"{" aria-current=page" if tab in k else ""}>{t}</a>' for k, h, t in tabs)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -803,7 +861,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <header class="top">
   <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
-  <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>All pages, as a .zip</a><a href="{ONE_PAGE}">Every page on one page, to read or print</a></div></details>
+  <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>Offline archive (.zip)</a><a href="{ONE_PAGE}">Single-page edition (read or print)</a></div></details>
   <button type="button" class="tips" aria-pressed="true">Tooltips</button>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
   <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
@@ -825,26 +883,54 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 """
 
 
-def nav_html(current: str, where: dict[str, str]) -> str:
-    """The category tree down the left: every design and option type under its category, the current page's open and marked."""
-    out = ['<input id="q" type="search" placeholder="Filter designs, options and specs" aria-label="Filter designs, options and specs">']
-    for kind in ("design", "option", "spec"):
-        out.append(f'<div class="navsec"><a class="navh" href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a>')
+class Topic(NamedTuple):
+    """A topic of the sidebar: its designs as (page, name, description), and the types only its designs take, as (heading, [(page, name)])."""
+    title: str
+    links: list[tuple[str, str, str]]
+    types: list[tuple[str, list[tuple[str, str]]]]
+
+
+def nav_tree(designs: dict[str, Design], takers: Takers) -> list[Topic]:
+    """The sidebar's topics. An option or a spec that designs of one topic alone take goes under that topic, and one that
+    several topics share under Design options, the last, by its category."""
+    topic_of = {n: cat for cat, names in CATEGORIES["design"] for n in names}
+    own: dict[str, dict[str, list[tuple[str, str]]]] = {}
+    for kind in ("option", "spec"):
         for cat, names in CATEGORIES[kind]:
-            links = "".join(
-                f'<a href="{page_file(kind, n)}"' + (' class="on" aria-current="page"' if page_file(kind, n) == current else "") + f">{esc(n)}</a>"
-                for n in names
-            )
-            here = " open" if where.get(current) == cat and current.startswith(kind + ".") else ""
-            out.append(f'<details class="cat"{here}><summary>{esc(cat)}</summary>{links}</details>')
-        out.append("</div>")
-    out.append('<p class="none" id="qnone" hidden>Nothing matches.</p>')
+            for n in names:
+                topics = {topic_of[d] for d in takers.get(n, {})}
+                topic, heading = (topics.pop(), SECTION_TITLES[kind]) if len(topics) == 1 else (SHARED_TOPIC, cat)
+                own.setdefault(topic, {}).setdefault(heading, []).append((page_file(kind, n), n))
+    tree = [Topic(cat, [(page_file("design", n), n, plain_text(lede_sentence(designs[n]))) for n in names], list(own.get(cat, {}).items()))
+            for cat, names in CATEGORIES["design"]]
+    return tree + [Topic(SHARED_TOPIC, [], list(own.get(SHARED_TOPIC, {}).items()))]
+
+
+def nav_html(current: str, tree: list[Topic]) -> str:
+    """The sidebar: the docs to start from, the reference by topic, then the release docs, the current page's topic open and the page marked."""
+    def link(page: str, text: str, title: str = "") -> str:
+        on = ' class="on" aria-current="page"' if page == current else ""
+        return f'<a href="{page}"{on}' + (f' title="{esc(title)}"' if title else "") + f">{esc(text)}</a>"
+
+    def docs(heading: str, entries: list[tuple[str, str, str]]) -> str:
+        return f'<div class="navsec docs"><span class="navh">{heading}</span>' + "".join(link(page, t) for t, _, page in entries) + "</div>"
+
+    out = ['<input id="q" type="search" placeholder="Filter designs, options, and specs" aria-label="Filter designs, options, and specs">',
+           docs("Start here", DOCS[:START_DOCS]), '<div class="navsec"><a class="navh" href="designs.html">Reference</a>']
+    for t in tree:
+        here = any(page == current for _, ls in t.types for page, _ in ls)
+        types = "".join(f'<span class="navsub">{esc(h)}</span>' + "".join(link(*ln) for ln in ls) for h, ls in t.types)
+        if types and t.links:  # folded at the end of the topic, behind its designs
+            types = f'<details class="cat sub"{" open" if here else ""} data-key="{esc(t.title)}/types"><summary>Options and specs</summary>{types}</details>'
+        is_open = " open" if here or any(page == current for page, _, _ in t.links) else ""
+        out.append(f'<details class="cat"{is_open} data-key="{esc(t.title)}"><summary>{esc(t.title)}</summary>{"".join(link(*ln) for ln in t.links)}{types}</details>')
+    out += ["</div>", docs("Releases", DOCS[START_DOCS:]), '<p class="none" id="qnone" hidden>Nothing matches.</p>']
     return "".join(out)
 
 
 def crumb_html(kind: str, cat: str) -> str:
-    home = SECTION_HOME[kind].split("#")[0]
-    return f'<a href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a> › <a href="{home}#{slug(cat)}">{esc(cat)}</a>'
+    index = "" if kind == "design" else f'<a href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a> › '
+    return f'<a href="designs.html">Reference</a> › {index}<a href="{SECTION_HOME[kind]}#{slug(cat)}">{esc(cat)}</a>'
 
 
 def details(summary: str, inner: str, sub: str = "", open_: bool = False, id_: str = "") -> str:
@@ -861,11 +947,6 @@ def section(id_: str, title: str, inner: str, toc: list[tuple[str, str]], body: 
 
 def plain_text(html_: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", "", html_)).split())
-
-
-def code_html(s: str) -> str:
-    """A code span of Markdown-ish text: backticks to <code>."""
-    return re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
 
 
 def capitalized(html_: str) -> str:
@@ -973,13 +1054,21 @@ def type_link(name: str, c: Corpus, text: str = "") -> str:
     return f'<a href="{page}">{code}</a>' if page else code
 
 
-def slot_cell(names: list[str], c: Corpus) -> str:
-    links = [type_link(n, c) for n in names]
-    return links[0] if len(links) == 1 else ", ".join(links[:-1]) + " or " + links[-1]
+def either(cells: list[str]) -> str:
+    return cells[0] if len(cells) == 1 else ", ".join(cells[:-1]) + " or " + cells[-1]
+
+
+def stopped(html_: str) -> str:
+    """A table's text ended by a full stop: a `///<` often leaves it out, where a @param or a @brief has it."""
+    return html_ if not html_ or re.search(r"[.!?:]$", plain_text(html_)) else html_ + "."
 
 
 def type_cell(t: str, c: Corpus) -> str:
-    """An argument's type, linked to the page of the type it names (DOBSpec<T> to spec.DOBSpec.html)."""
+    """An argument's type, linked to the page of the type it names (DOBSpec<T> to spec.DOBSpec.html); words, not a type, stay out of code."""
+    if t == DISPLAY_TYPES["detail::plant_scalar_t<P>"]:
+        return esc(t)
+    if m := re.fullmatch(r"template argument, (.+?)(?:, default (.+))?", t):
+        return f"template argument, <code>{esc(m.group(1))}</code>" + (f", default <code>{esc(m.group(2))}</code>" if m.group(2) else "")
     bare = t
     while re.search(r"<[^<>]*>", bare):
         bare = re.sub(r"<[^<>]*>", "", bare)
@@ -1013,6 +1102,13 @@ def kind_types(kind: str, c: Corpus, labels: dict[str, str]) -> list[ET.Element]
     return sorted(recs, key=lambda r: named.index(r.findtext("name")) if r.findtext("name") in named else len(named))
 
 
+def exclusive_sets(types: dict[str, list], groups: list[list[str]]) -> list[list[str]]:
+    """The sets of option kinds a call takes one type of at most: the groups that exclude each other, then each kind of several types.
+    @p types gives each kind's types."""
+    grouped = {k for g in groups for k in g}
+    return [[k for k in g if k in types] for g in groups] + [[k] for k in types if k not in grouped and len(types[k]) > 1]
+
+
 def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str], meanings: dict[str, str]) -> dict | None:
     """What the call builder needs: the forms, the kinds of option the design takes with their types and fields, and the groups."""
     c = d.c
@@ -1023,7 +1119,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             continue
         kinds[k] = {
             "label": recs[0].findtext("name") if len(recs) == 1 else k,
-            "title": plain_text(brief(recs[0], c)) if len(recs) == 1 else meanings.get(k, "").capitalize(),
+            "title": plain_text(brief(recs[0], c)) if len(recs) == 1 else (lambda s: s[:1].upper() + s[1:])(meanings.get(k, "")),
             "types": [{"name": r.findtext("name"), "call": option_call(r, c), "href": c.pages.get(r.findtext("id") or "", ""), "title": plain_text(brief(r, c))} for r in recs],
             "row": BUILDER_ROW.get(k, "More"),
         }
@@ -1050,8 +1146,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
     return {
         "forms": forms,
         "spec": spec,
-        # a kind of several types, outside a group, is a group of its own: none, or one of its types
-        "groups": [[k for k in g if k in kinds] for g in listed.groups] + [[k] for k in kinds if k not in grouped and len(kinds[k]["types"]) > 1],
+        "groups": exclusive_sets({k: v["types"] for k, v in kinds.items()}, listed.groups),
         "chips": [k for k in kinds if k not in grouped and len(kinds[k]["types"]) == 1],
         "order": list(kinds),
         "kinds": kinds,
@@ -1120,7 +1215,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     def body_of(k: int) -> list[ET.Element]:  # the first overload's opening paragraph is the lede
         return d.parts[k][0][1:] if k == 0 and lede != brief(fs[0], c) else d.parts[k][0]
 
-    desc = '<button class="reset" id="expand" type="button">Expand all</button>'
+    desc = ""
     for i, f in enumerate(fs):
         if i in d.twin:
             continue
@@ -1129,10 +1224,10 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         decl = declaration(fs[a], q) + ("\n\n" + declaration(fs[b], q) if b is not None else "")
         inner = f'<pre class="decl"><code class=hl>{esc(decl)}</code></pre>' + blocks(body_of(a), c)
         if b is not None:
-            inner += f"<h4>Without <code>Ts</code>, a sampled plant</h4><p>{brief(fs[b], c)}</p>" + blocks(body_of(b), c)
+            inner += f"<h4>Without <code>Ts</code></h4><p>{brief(fs[b], c)}</p>" + blocks(body_of(b), c)
         said = a == 0 and lede == brief(fs[a], c)  # the lede is this form's @brief already: the line shows the call alone
         desc += details(f"<code class=hl>{esc(d.call(i))};</code>" + ("" if said else f"<span class=s>{brief(fs[a], c)}</span>"), inner, id_=d.anchor(i))
-    section("description", "Description", desc, toc, body)
+    section("description", "Description", f'<button class="reset" id="expand" type="button">Expand all</button><div class="rows forms">{desc}</div>', toc, body)
 
     # Input arguments: the template arguments a caller spells, then every @param once by the name its
     # call lines give it, in the order the longest forms place them, with the forms that read it
@@ -1158,44 +1253,44 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     slots = slot_types(d)
     for n in sorted(entries, key=lambda n: (entries[n][0], place.get(n, 0))):
         uses = entries[n][1]
-        texts = list(dict.fromkeys(opts_text(t) if entries[n][0] == 2 else t for _, _, t in uses if t))
+        uses = [(lb, ty, stopped(opts_text(t) if entries[n][0] == 2 else t)) for lb, ty, t in uses]
+        texts = list(dict.fromkeys(t for _, _, t in uses if t))
         types = list(dict.fromkeys(ty for _, ty, _ in uses))
         if len(texts) > 1:  # each form's text, under its label: one form's text alone would read as the rule for all
-            shown = [(u[0], opts_text(u[2]) if entries[n][0] == 2 else u[2]) for u in uses]
-            meaning = "".join(f"<p>{', '.join(form_label(lb) for lb in dict.fromkeys(lb for lb, x in shown if x == t))}: {t}</p>" for t in texts)
+            meaning = "".join(f"<p>{', '.join(form_label(lb) for lb in dict.fromkeys(lb for lb, _, x in uses if x == t))}: {t}</p>" for t in texts)
         else:
             meaning = texts[0] if texts else ""
-        rows.append([f"<code>{esc(n)}</code>", slot_cell(slots[n], c) if n in slots else " | ".join(type_cell(t, c) for t in types), meaning])
-    req = table(["Argument", "Type", "Meaning"], rows, "fields args") if rows else ""
+        rows.append([f"<code>{esc(n)}</code>", either([type_link(t, c) for t in slots[n]] if n in slots else [type_cell(t, c) for t in types]), meaning])
+    req = table(["Argument", "Type", "Meaning"], rows, "fields") if rows else ""
     section("inputs", "Input arguments", req, toc, body)
 
-    opt = "<p>The options trail in any order, at most one of each kind.</p>" if listed.kinds else ""
-    for g in listed.groups:
-        names = [code_html(esc(option_table.legend_name(k, labels, meanings))) for k in g]
-        opt += f"<p>At most one of {option_table.listing(names)} per call.</p>"
+    opt = "<p>Trailing options may appear in any order, with at most one option of each kind.</p>" if listed.kinds else ""
     # A note that names options of several kinds is said once, above the options, not under each of them.
     kind_of = {r.findtext("name"): k for k in listed.kinds for r in kind_types(k, c, labels)}
     shared = {h for h, (ns, _) in d.note_names.items() if len({kind_of[n] for n in ns if n in kind_of}) > 1}
     for h in sorted(shared, key=list(d.note_names).index):
         ns, raw = d.note_names[h]
         opt += raw.replace("<p>", "<p>" + option_table.listing([f"<code>{esc(n)}</code>" for n in ns]) + ": ", 1)
-    for k in listed.kinds:
-        recs = kind_types(k, c, labels)
-        if not recs:
-            continue
-        names = [r.findtext("name") or "" for r in recs]
-        notes = []
-        for h in dict.fromkeys(h for n in names for h in d.option_notes.get(n, []) if h not in shared):
-            ns, raw = d.note_names[h]  # a note on some of the kind's types names them
-            notes.append(h if set(names) <= set(ns) else raw.replace("<p>", "<p>" + ", ".join(f"<code>{esc(n)}</code>" for n in ns) + ": ", 1))
-        if d.twin and names[0] in ("InputDelay", "OutputDelay"):
-            notes.insert(0, "<p>With <code>Ts</code> only: a delay is sampled with the plant.</p>")
-        inner = "".join(f'<p><a href="{c.pages.get(r.findtext("id") or "", "#")}"><code>{esc(r.findtext("name"))}</code></a>: {brief(r, c)}</p>' for r in recs) if len(recs) > 1 else ""
-        if notes:
-            inner += f"<h4>On {esc(q)}</h4>" + "".join(notes)
-        inner += f'<a class="more" href="{c.pages.get(recs[0].findtext("id") or "", "#")}">Read more about {esc(names[0]) if len(recs) == 1 else "each"} →</a>'
-        summary = brief(recs[0], c) if len(recs) == 1 else "one of these."
-        opt += details(f"<code>{esc(', '.join(names))}</code><span class=s>{summary}</span>", inner)
+    recs_of = {k: rs for k in listed.kinds if (rs := kind_types(k, c, labels))}
+
+    def option_row(rec: ET.Element) -> str:
+        n = rec.findtext("name") or ""
+        notes = [h for h in dict.fromkeys(d.option_notes.get(n, [])) if h not in shared]
+        if d.twin and n in ("InputDelay", "OutputDelay"):
+            notes.insert(0, "<p>Available only with <code>Ts</code>: delays are discretized together with the continuous plant.</p>")
+        inner = f"<h4>On {esc(q)}</h4>" + "".join(notes) if notes else ""
+        inner += f'<a class="more" href="{c.pages.get(rec.findtext("id") or "", "#")}">Read more about {esc(n)} →</a>'
+        return details(f"<code>{esc(n)}</code><span class=s>{brief(rec, c)}</span>", inner, id_=f"opt-{n}")
+
+    # A block per row of the call builder, and one for each set that excludes its members: "pick one" is said once, in its heading.
+    sets = exclusive_sets(recs_of, listed.groups)
+    alone = [k for k in recs_of if not any(k in g for g in sets)]
+    for row in BUILDER_ROWS:
+        for ks in [g for g in sets if g and BUILDER_ROW.get(g[0], "More") == row] + [[k for k in alone if BUILDER_ROW.get(k, "More") == row]]:
+            rs = [r for k in ks for r in recs_of[k]]
+            pick = '<span class="pick">pick one</span>' if ks in sets and len(rs) > 1 else ""
+            if rs:
+                opt += f'<div class="rows g-{slug(row)}"><h3>{esc(row)}{pick}</h3>' + "".join(option_row(r) for r in rs) + "</div>"
     section("opt", "Options", opt, toc, body)
 
     out = ""
@@ -1207,11 +1302,9 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         ref = next((r for r in ret.iter("reference")), None)
         rec = c.by_id.get(ref.findtext("id") or "") if ref is not None else None
         if rec is not None:
-            rows = "".join(
-                f'<tr><td data-l="Member"><code>{esc(v.findtext("name"))}</code></td><td data-l="Meaning">{brief(v, c)}</td></tr>'
-                for v in c.members(rec, "variables")
-            )
-            out += f'<div class="scroll"><table class="stack"><thead><tr><th>Member</th><th>Meaning</th></tr></thead><tbody>{rows}</tbody></table></div>'
+            out += table(["Member", "Meaning"], [[f'<code>{esc(v.findtext("name"))}</code>', stopped(brief(v, c))] for v in c.members(rec, "variables")])
+        else:
+            warn(f"design::{name}'s @return names no result with @ref: its page has no table of the result's fields")
         break
     section("returns", "Output arguments", out, toc, body)
 
@@ -1219,13 +1312,12 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     for i, (_, secs) in enumerate(d.parts):
         label = "" if i == 0 else "With <code>Ts</code>: " if i in d.twin else "Without <code>Ts</code>: " if i in d.sampled else f"<code>{esc(d.call(i, ''))}</code>: "
         for names, html_ in keyed_items(secs.get("Errors", []), c):
-            html_ = html_.replace("<p>", "<p>" + label, 1)
+            html_ = capitalized(html_).replace("<p>", "<p>" + label, 1)
             for n in names:
                 errs.setdefault(n, [])
                 if html_ not in errs[n]:
                     errs[n].append(html_)
-    rows = "".join(f'<tr><td data-l="DesignStatus"><code>{esc(s)}</code></td><td data-l="When">{"".join(h)}</td></tr>' for s, h in errs.items())
-    section("errors", "Errors", f'<div class="scroll"><table class="stack"><thead><tr><th>DesignStatus</th><th>When</th></tr></thead><tbody>{rows}</tbody></table></div>' if errs else "", toc, body)
+    section("errors", "Errors", table(["DesignStatus", "When"], [[f"<code>{esc(s)}</code>", "".join(h)] for s, h in errs.items()]) if errs else "", toc, body)
 
     algo = "".join(blocks(secs.get("Algorithm", []), c) for _, secs in d.parts)
     section("algorithm", "Algorithm", algo, toc, body)
@@ -1281,12 +1373,9 @@ def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: di
     section("description", "Description", blocks(rec.find("doc/document"), c), toc, body)
     # The fields, after the type as a call writes it: the call shows the namespace and the braces (a list's
     # entries without a field name, ObserverPoles{…}), the table what each field means.
-    rows = "".join(
-        f'<tr><td data-l="Field"><code>.{esc(f.findtext("name"))}</code></td><td data-l="Type"><code>{esc(shown_type(f.find("type")))}</code></td><td data-l="Meaning">{brief(f, c)}</td></tr>'
-        for f in fields
-    )
+    rows = [[f'<code>.{esc(f.findtext("name"))}</code>', f'<code>{esc(shown_type(f.find("type")))}</code>', stopped(brief(f, c))] for f in fields]
     spelling = f"<pre><code class=hl>{esc(option_call(rec, c))}</code></pre>"
-    table_ = f'<div class="scroll"><table class="stack fields"><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>{rows}</tbody></table></div>' if fields else ""
+    table_ = table(["Field", "Type", "Meaning"], rows, "fields") if fields else ""
     section("fields", "Fields" if fields else "Spelling", spelling + table_, toc, body)
     on = ""
     for d, arg in sorted(takers.get(name, {}).items()):
@@ -1332,6 +1421,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first fou
 ]
 DOC_PAGES = {src: page for _, src, page in DOCS}
 LINKS_ROW = 4
+START_DOCS = 2  # the sidebar's Start here; the rest are its Releases
 
 
 TYPE_PAGES: dict[str, str] = {}  # an option's or a spec's name -> its page, for a doc's link to its header
@@ -1423,23 +1513,25 @@ def landing(designs: dict[str, Design], option_recs: list[tuple[str, ET.Element]
     toc: list[tuple[str, str]] = []
     sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])} From README.md.</p>'
     section("sample", r["title"], sample, toc, body)
-    for kind, noun in (("design", "design"), ("option", "option"), ("spec", "spec")):
-        section(SECTION_TITLES[kind].lower(), SECTION_TITLES[kind], category_cards(kind, noun), toc, body)
+    section("reference", "Reference", topic_cards() + INDEX_LINKS, toc, body)
     return "\n".join(body), toc
 
 
-def category_cards(kind: str, noun: str) -> str:
-    """The categories of @p kind as a grid of cards, each its name, its note and its count, a link to its section of the index page."""
+INDEX_LINKS = '<p>Indexes of every type: <a href="options.html">options</a> and <a href="specs.html">specs</a>.</p>'
+
+
+def topic_cards() -> str:
+    """The topics as a grid of cards, each its name, its note and its count, a link to its section of designs.html."""
     cards = "".join(
-        f'<a href="{SECTION_HOME[kind]}#{slug(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
-        f'<small>{len(names)} {noun}{"s" if len(names) > 1 else ""}</small></a>'
-        for cat, names in CATEGORIES[kind]
+        f'<a href="designs.html#{slug(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
+        f'<small>{len(names)} design{"s" if len(names) > 1 else ""}</small></a>'
+        for cat, names in CATEGORIES["design"]
     )
     return f'<div class="cards">{cards}</div>'
 
 
 def designs_index(designs: dict[str, Design]) -> tuple[str, list[tuple[str, str]]]:
-    body = ['<h1 class="title">Designs</h1>', '<p class="lede">The design calls, by category. Each takes a plant or a model and its spec, and returns a result that a law deploys from.</p>']
+    body = ['<h1 class="title">Reference</h1>', '<p class="lede">Design functions organized by category. Each takes a plant (or model) and a specification, and returns a result that a runtime law can deploy.</p>', INDEX_LINKS]
     toc: list[tuple[str, str]] = []
     for cat, names in CATEGORIES["design"]:
         rows = [[f'<a href="design.{n}.html"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in names]
@@ -1448,8 +1540,8 @@ def designs_index(designs: dict[str, Design]) -> tuple[str, list[tuple[str, str]
 
 
 INDEX_LEDES = {
-    "option": "The trailing options of the design calls, by category. The options trail in any order, at most one of each kind.",
-    "spec": "The specs, by category: the argument after the plant (and Ts) a design reads its gain or tuning from, a cost, poles, a gain, a rule or a design's own spec.",
+    "option": "Trailing options accepted by design functions, grouped by category. Options may appear in any order, with at most one option of each kind.",
+    "spec": "Design specifications grouped by category: the positional argument after the plant (and Ts) that defines the cost, poles, gain, tuning rule, or controller parameters.",
 }
 
 
@@ -1514,6 +1606,7 @@ def main() -> int:
     TYPE_PAGES.update(c.type_pages)
     designs = {d: Design(d, c) for d in PAGED}
     takers = takers_of(designs, lists, labels)
+    tree = nav_tree(designs, takers)
 
     BUILD.mkdir(parents=True, exist_ok=True)
     vendor()
@@ -1526,8 +1619,12 @@ def main() -> int:
     def write(file: str, title: str, crumb: str, page: tuple[str, list[tuple[str, str]]], tab: str) -> None:
         nonlocal written
         body, toc = page
+        if file != ONE_PAGE:
+            body = link_names(body, file, c, prose=tab in SECTION_HOME)
+        if tab == "design":  # an option this page lists opens here; its "Read more" goes to its own page
+            body = re.sub(r'<a href="option\.(\w+)\.html">(?=<code>)', lambda m: f'<a href="#opt-{m.group(1)}">' if f'id="opt-{m.group(1)}"' in body else m.group(0), body)
         pages.append((file, title, body))
-        (BUILD / file).write_text(layout(title, crumb, body, nav_html(file, where), toc, tab), encoding="utf-8", newline="\n")
+        (BUILD / file).write_text(layout(title, crumb, body, nav_html(file, tree), toc, tab), encoding="utf-8", newline="\n")
         written += 1
 
     for d in designs.values():
@@ -1538,17 +1635,17 @@ def main() -> int:
             file = page_file(kind, r.findtext("name") or "")
             write(file, r.findtext("name") or "", crumb_html(kind, where[file]), type_page(r, k, c, takers, designs, where[file]), kind)
     write("index.html", "", "", landing(designs, option_recs, c), "home")
-    write("designs.html", "Designs", "", designs_index(designs), "design")
+    write("designs.html", "Reference", "", designs_index(designs), "design")
     for _, src, page in DOCS:
         title, body, toc = doc_page(src)
-        write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), "doc")
+        write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), page)
     write("options.html", "Options", "", types_index("option", option_recs, c, takers), "option")
     write("specs.html", "Specs", "", types_index("spec", spec_recs, c, takers), "spec")
     order = ["index.html"] + [pg for _, _, pg in DOCS] + ["designs.html"] + [page_file("design", n) for _, ns in CATEGORIES["design"] for n in ns]
     for kind in ("option", "spec"):
         order += [SECTION_HOME[kind]] + [page_file(kind, n) for _, ns in CATEGORIES[kind] for n in ns]
     rank = {f: i for i, f in enumerate(order)}
-    write(ONE_PAGE, "Every page", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
+    write(ONE_PAGE, "All pages", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
     for f in ("style.css", "site.js", "icon.svg"):
         shutil.copyfile(SITE / f, BUILD / f)
     package(pages)

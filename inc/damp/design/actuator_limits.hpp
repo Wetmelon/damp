@@ -34,134 +34,145 @@ namespace damp::design {
  * @struct ActuatorLimits
  * @brief Bounds the command u, per input.
  *
- * Left out, the inputs are unbounded. An end left out is unbounded too, as a Bounds' is. The
- * ends are written flat, one entry per input, and the braces give the count and the scalar:
- * `ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}` for one input,
- * `ActuatorLimits{.lower = {0.0, -1.0}, .upper = {40.0, 1.0}}` for two,
- * `ActuatorLimits{.upper = {40.0, 1.0}}` for two bounded above alone, inside a template on clang
- * too. Entries of mixed types (`{0, 1.5}`) name the type, `ActuatorLimits<2>{…}`, as a Matrix
- * literal's do. A count other than the design's inputs (one on a SISO law) does not compile.
+ * Without this option the inputs are unbounded, and an end left out is unbounded too. Write each
+ * end as a flat brace list with one entry per input. The braces give the input count and the scalar
+ * type: `ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}` for one input,
+ * `ActuatorLimits{.lower = {0.0, -1.0}, .upper = {40.0, 1.0}}` for two, or
+ * `ActuatorLimits{.upper = {40.0, 1.0}}` for two bounded above alone. Entries of mixed types (such
+ * as `{0, 1.5}`) need the count named, `ActuatorLimits<2>{...}`. A count other than the design's
+ * inputs (1 on a SISO law) does not compile.
  *
- * What each design does with them is on that design's page. The runtime's set_limits moves them (StateFeedbackLimits::actuator, MPCLimits::actuator, each SISO
- * family's limits().actuator, RelayLimits::actuator), and
- * back_calculate stays for a stage that clamps after the law. Every design refuses an end that is
- * NaN or ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter, and
- * design::relay_test a box that clips a relay level.
+ * How a design applies the limits is on that design's page: an LQ law or a PID clamps its command,
+ * and an MPC's QP constrains it. `set_limits()` changes them at run time
+ * (`StateFeedbackLimits::actuator`, `MPCLimits::actuator`, `limits().actuator` of each SISO law,
+ * `RelayLimits::actuator`). Use `back_calculate()` to report a stage that clamps after the law.
+ * Every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
+ * `DesignStatus::invalid_parameter`. `design::relay_test` also refuses limits that clip a relay
+ * level.
  *
- * The other limits are options of their own: ActuatorRateLimits on the move, a DemandLimit on what
- * an LQ gain's outer terms ask of one state, an IntegralAction's on its integrators, and an MPC's
- * OutputLimits and StateLimits.
+ * The other limits are options of their own: `ActuatorRateLimits` for the command's rate,
+ * `DemandLimit` for what an LQ gain's outer terms ask of one state, `IntegralAction::limits` for LQ
+ * integrators, and `OutputLimits` and `StateLimits` for an MPC.
  *
  * @note Compare with MATLAB®'s mpc object's ManipulatedVariables Min/Max.
  */
 template<size_t NU = 1, typename T = double>
 struct ActuatorLimits {
-    static constexpr size_t inputs = NU;      ///< The inputs it bounds
-    using option_kind = kind::ActuatorLimits; ///< Its kind of design option
+    static constexpr size_t inputs = NU;      ///< Number of bounded inputs
+    using option_kind = kind::ActuatorLimits; ///< Design option kind
     // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< The lowest command per input [units of u]; left out, unbounded
-    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< The highest command per input [units of u]; left out, unbounded
+    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< Lowest command per input [units of u]; left out, unbounded
+    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< Highest command per input [units of u]; left out, unbounded
 };
 
 /**
  * @struct ActuatorRateLimits
  * @brief Bounds how fast the command moves, per input, in the input's units per second.
  *
- * A rate, as the designs' weights and noise densities are continuous and a SlewLimiter's rates
- * are: `ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}` lets one input move at most 20 a second
- * either way. Each runtime bounds one tick's move Δu = u_k − u_{k−1} by it over the tick's period,
- * Δu ∈ [lower, upper]·T_s on a fixed-rate tick and [lower, upper]·dt on a
- * PIDController::step(r, y, dt): at T_s = 0.01 s that example moves at most 0.2 a tick. It
- * deduces as ActuatorLimits does, and an end left out is unbounded over any period: an end at or past
- * max()/4, or one whose product with the period would reach it, stays unbounded, and no product
- * overflows.
+ * The limit is a rate in continuous time, as the designs' weights and noise densities are and as a
+ * `SlewLimiter`'s rates are: `ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}` lets one input
+ * move at most 20 units per second either way. Each tick bounds its move
+ * @f$\Delta u = u_k - u_{k-1}@f$ to @f$[\text{lower}, \text{upper}] \cdot T_s@f$, or to the limits
+ * times `dt` on a `PIDController::step(r, y, dt)`. At `Ts = 0.01 s` the example moves at most 0.2
+ * per tick.
  *
- * On a law's tick the command is clamped into u_prev + [lower, upper]·Ts and the ActuatorLimits,
- * u_prev being the law's last command, back_calculate's u_sat − u_ff or track's u, and the law's
- * memory holds against that clamp as against the ActuatorLimits'.
+ * The input count and the scalar come from the braces, as for `ActuatorLimits`. An end left out is
+ * unbounded over any period. So is an end at or past `max()/4`, or one whose product with the
+ * period would reach it, and no product overflows.
  *
- * Only a matrix design with one pays for it: an MPC's QP carries the NC·NU rows on Δu, and an
- * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
- * MPCCost::Rdu alone. One left unbounded keeps the rows and the clamp, for set_limits to move
- * at run time (StateFeedbackLimits::actuator_rate, MPCLimits::actuator_rate), in the same units per
- * second, which limits() reads back. A SISO law's runtime, a design's ::Dense, holds its move limit
- * always, unbounded without one, as it does its ActuatorLimits: two comparisons a tick, and the box and
- * u_prev in RAM (PIDLimits::actuator_rate, PRLimits::actuator_rate, …); a `constexpr` design's Law holds
- * it only with one, as a constant of the type, and its ::Tunable as a member. Every design refuses an end that is NaN or
- * ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter, and so does
- * every set_limits.
+ * On a law's tick, the command is clamped into both `u_prev + [lower, upper] * Ts` and the
+ * `ActuatorLimits`. Here `u_prev` is the law's last command, the `u_sat - u_ff` given to
+ * `back_calculate()`, or the `u` given to `track()`. The law's memory holds against that clamp as
+ * it does against the `ActuatorLimits`.
  *
- * Where u_prev sits outside the ActuatorLimits (after a limit change), the two boxes do not meet and
- * the ActuatorLimits win: the command is their end nearest the move's box, as the MPC's clamp gives.
- * After construction and reset() u_prev is 0, as an MPC's held input is, until back_calculate
- * records another (a bumpless transfer).
+ * A matrix design pays for this limit only when you give it. An MPC's QP then carries the
+ * `NC * NU` rows on Δu, and an LQ law the clamp and the record of `u_prev`. Without it, an MPC
+ * shapes its moves with `MPCCost::Rdu` alone. A limit given but left unbounded keeps the rows and
+ * the clamp, so that `set_limits()` can change it at run time
+ * (`StateFeedbackLimits::actuator_rate`, `MPCLimits::actuator_rate`), in the same units per second.
  *
- * @note Compare with MATLAB®'s mpc object's ManipulatedVariables RateMin/RateMax, hard as they are
- *       by default. Those are per sample period: a RateMax of r there is r/T_s here.
+ * A SISO law's `::Dense` runtime always holds a move limit, unbounded without one
+ * (`PIDLimits::actuator_rate`, `PRLimits::actuator_rate`, and so on). It costs two comparisons a
+ * tick, and RAM for the box and `u_prev`. The `Law` of a `constexpr` design holds one only when
+ * given, as a constant of the type, and its `::Tunable` as a member.
+ *
+ * Every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
+ * `DesignStatus::invalid_parameter`. `set_limits()` refuses the same.
+ *
+ * If `u_prev` lies outside the `ActuatorLimits` (after a limit change), the two boxes may not
+ * overlap. The `ActuatorLimits` then win: the command is their end nearest to the move's box. After
+ * construction and `reset()`, `u_prev` is 0. For a bumpless transfer, record another with
+ * `back_calculate()`.
+ *
+ * @note Compare with MATLAB®'s mpc object's ManipulatedVariables RateMin/RateMax, which are hard
+ *       by default and expressed per sample period: a RateMax of r there equals r / Ts here.
  */
 template<size_t NU = 1, typename T = double>
 struct ActuatorRateLimits {
-    static constexpr size_t inputs = NU;          ///< The inputs whose move it bounds
-    using option_kind = kind::ActuatorRateLimits; ///< Its kind of design option
+    static constexpr size_t inputs = NU;          ///< Number of rate-limited inputs
+    using option_kind = kind::ActuatorRateLimits; ///< Design option kind
     // A tick's move is the rate times the period, detail::move_bound; a SISO law's clamp is
     // detail::SisoCommand. An end left out keeps its default first entry, which
     // detail::end_left_out reads as unbounded.
-    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< The lowest rate per input [units of u/s]; left out, unbounded
-    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< The highest rate per input [units of u/s]; left out, unbounded
+    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< Lowest rate per input [units of u/s]; left out, unbounded
+    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< Highest rate per input [units of u/s]; left out, unbounded
 };
 
 /**
  * @struct DisturbanceLimits
  * @brief Bounds the disturbance estimate d̂, per disturbance state, in d's units.
  *
- * Each update clamps d̂ into them, so a load past them (a wall the plant is held against, a sensor
- * fault, a bad model) does not wind d̂ up, nor the target or the compensation with it, the way an
- * integrator's limits keep ξ in. Not part of the tuning: the filter's or the observer's gain is the
- * same with or without them, so they are an option. The ends are written flat, one entry per
- * disturbance state, as an ActuatorLimits' are per input:
+ * Each update clamps `d̂` into these limits. A load past them (a wall the plant is held against, a
+ * sensor fault, a bad model) then does not wind up `d̂`, nor the target or the compensation that
+ * uses it, as an integrator's limits keep `ξ` from winding up. The limits are an option and not
+ * part of the tuning, because the filter's or the observer's gain is the same with or without them.
+ * Write each end as a flat brace list with one entry per disturbance state, as in `ActuatorLimits`:
  * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
  *
- * Left out, d̂ is unbounded. A `constexpr` LQ, MPC or MHE design's Law and its ::Tunable then hold no
- * box and no clamp, and set_limits refuses to add one; the dense runtime, `Law<kRes, T>::Dense`,
- * holds one, unbounded, for set_limits to move (StateFeedbackLimits::disturbance,
- * MPCLimits::disturbance, MHELimits::disturbance). An LQ, MPC or MHE design without a disturbance model does not compile with
- * one, nor does any design with a count other than its disturbance states (one on a DOB), and
- * every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
- * DesignStatus::invalid_parameter. A DOB holds its box at run time, DOBLimits::disturbance, which
- * limits() reads and set_limits() moves.
+ * Without this option `d̂` is unbounded. The `Law` and the `::Tunable` of a `constexpr` LQ, MPC or
+ * MHE design then hold no box and no clamp, and `set_limits()` refuses to add one. The dense
+ * runtime, `Law<kRes, T>::Dense`, always holds a box, unbounded at first, that `set_limits()` can
+ * change (`StateFeedbackLimits::disturbance`, `MPCLimits::disturbance`, `MHELimits::disturbance`).
+ * A DOB holds its box at run time in `DOBLimits::disturbance`, which `limits()` reads and
+ * `set_limits()` changes.
+ *
+ * An LQ, MPC or MHE design without a disturbance model does not compile with this option, and
+ * neither does a design with a count other than its disturbance states (1 on a DOB). Every design
+ * refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
+ * `DesignStatus::invalid_parameter`.
  */
 template<size_t ND = 1, typename T = double>
 struct DisturbanceLimits {
-    static constexpr size_t disturbances = ND;   ///< The disturbance states it bounds
-    using option_kind = kind::DisturbanceLimits; ///< Its kind of design option
+    static constexpr size_t disturbances = ND;   ///< Number of bounded disturbance states
+    using option_kind = kind::DisturbanceLimits; ///< Design option kind
     // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    T lower[ND] = {damp::numeric_limits<T>::max()};  ///< The lowest estimate per disturbance state [units of d]; left out, unbounded
-    T upper[ND] = {-damp::numeric_limits<T>::max()}; ///< The highest estimate per disturbance state [units of d]; left out, unbounded
+    T lower[ND] = {damp::numeric_limits<T>::max()};  ///< Lowest estimate per disturbance state [units of d]; left out, unbounded
+    T upper[ND] = {-damp::numeric_limits<T>::max()}; ///< Highest estimate per disturbance state [units of d]; left out, unbounded
 };
 
 /**
- * @brief The limits an LQ law takes at run time: u, its move, the integrators ξ, what the outer
- *        terms ask of a state and the disturbance estimate d̂, in physical units. A field left out
- *        is unbounded (the demand limit off), and one the law does not have is empty.
+ * @brief Runtime limits for a state-feedback controller (command, command rate, integrators,
+ *        outer-state demand, and disturbance estimate) in physical units.
  *
- * The gain, the filter and the target stay as designed. `auto l = law.limits(); l.actuator.upper(0)
- * = …; law.set_limits(l);` changes one, as on an MPC (MPCLimits, whose fields start and end the
- * same way); `l.demand = design::DemandLimit{…}` sets the demand limit, and `l.demand = {}` turns it off.
- * A design's result holds the limits its law starts with in the same struct
- * (StateFeedbackResult::limits).
+ * A field left out is unbounded (the demand limit is off), and a field for something the law does
+ * not have is empty. Changing a limit leaves the gain, the filter and the target as designed. To
+ * change one, read the limits, edit them and set them back, as on an MPC (`MPCLimits`):
+ * `auto l = law.limits(); l.actuator.upper(0) = ...; law.set_limits(l);`. Set the demand limit with
+ * `l.demand = design::DemandLimit{...}`, and turn it off with `l.demand = {}`.
+ * `StateFeedbackResult::limits` holds the limits the law starts with.
  *
- * @tparam NX  Plant states (the demand limit's terms: these, then the integrators)
- * @tparam NI  Integrators (0: none, integral empty)
- * @tparam ND  Disturbance states of the filter (0: none, disturbance empty)
- * @tparam NDU Inputs with a move limit: NU with an ActuatorRateLimits among the design's options (0: none, actuator_rate empty)
+ * @tparam NX  Plant states (the demand limit's terms are these, then the integrators)
+ * @tparam NI  Integrators (0 if none; `integral` is empty)
+ * @tparam ND  Filter disturbance states (0 if none; `disturbance` is empty)
+ * @tparam NDU Rate-limited inputs: NU with an `ActuatorRateLimits` among the design's options (0 if none; `actuator_rate` is empty)
  */
 template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t ND = 0, size_t NDU = 0>
 struct StateFeedbackLimits {
-    Bounds<NU, T>                   actuator{};      ///< Limits on the command (ActuatorLimits)
-    Bounds<NDU, T>                  actuator_rate{}; ///< Limits on the command's rate, per second (ActuatorRateLimits; NDU > 0)
-    Bounds<NI, T>                   integral{};      ///< Limits on the integrators ξ (IntegralAction::limits; NI > 0)
-    detail::DemandTerms<NX + NI, T> demand{};        ///< A limit on what the outer terms ask of one state (a DemandLimit; default off)
-    Bounds<ND, T>                   disturbance{};   ///< Limits on the disturbance estimate d̂, in d's units (DisturbanceLimits; ND > 0)
+    Bounds<NU, T>                   actuator{};      ///< Command bounds (from ActuatorLimits)
+    Bounds<NDU, T>                  actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; NDU > 0)
+    Bounds<NI, T>                   integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; NI > 0)
+    detail::DemandTerms<NX + NI, T> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit; off by default)
+    Bounds<ND, T>                   disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; ND > 0)
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>

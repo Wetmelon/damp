@@ -196,69 +196,77 @@ namespace design {
  * @brief Caps what a state-feedback law's outer terms ask of one of its states, as an outer loop's
  *        limit does in a cascade.
  *
- * Read the law u = u* − K·z, z = [x − x*; ξ], as a cascade on the state s: u = −K_s·(z_s − z_c) − (the
- * other terms), where the outer terms (the plant states and integrators listed in @ref outer) ask for
- * z_c = −(Σ K_j·z_j)/K_s. The law clamps z_c into [lower, upper], per input that acts on s (K_s ≠ 0). A
- * balancing robot's position, speed and integral ask for a lean; this bounds the lean they may ask
- * for, not the lean itself, which no law without a prediction can bound. The integrators hold
- * against the clamp as against the ActuatorLimits', or unwind with a tracking_time. At a steady state the outer terms carry the input that holds it (none
- * for a robot balanced upright; a spring's force through its position): a limit below that holds the
- * plant short of its reference.
+ * Read the law @f$u = u^* - K z@f$, with @f$z = [x - x^*;\; \xi]@f$, as a cascade on the state
+ * @f$s@f$: @f$u = -K_s (z_s - z_c) - (\text{the other terms})@f$. The outer terms are the plant
+ * states and integrators listed in `outer`. They ask for the setpoint
+ * @f$z_c = -(\sum_{j \in \text{outer}} K_j z_j) / K_s@f$, and the law clamps @f$z_c@f$ into
+ * `[lower, upper]` for each input that acts on @f$s@f$ (@f$K_s \ne 0@f$). For example, the
+ * position, speed and integral terms of a balancing robot ask for a lean angle. This option bounds
+ * the lean they may ask for. It does not bound the lean itself, which no law without a prediction
+ * can do.
  *
- * On the tick the law is computed as ever, u = u* − K·z, a plain product with the gain, and the clamp
- * corrects it afterwards. For each input i that acts on s, the outer terms' share of uᵢ,
- * oᵢ = −Σ K_ij·z_j over @ref outer, is formed again, and where oᵢ/K_is falls outside its box it is
- * replaced by K_is·clamp(oᵢ/K_is). K itself never changes. The law is piecewise linear: with K split by
- * columns into K_out, the outer terms, and K_in = K − K_out, and k_s the column on s,
+ * The integrators hold against this clamp as they do against the `ActuatorLimits`, or unwind with a
+ * `tracking_time`. At a steady state, the outer terms carry the input that holds the plant there.
+ * That input is 0 for a robot balanced upright, and the spring's force for a plant held against a
+ * spring. A limit too small for it holds the plant short of its reference.
+ *
+ * On each tick the law first computes @f$u = u^* - K z@f$, and then corrects it. For each input
+ * @f$i@f$ that acts on @f$s@f$, it forms the outer terms' share
+ * @f$o_i = -\sum_{j \in \text{outer}} K_{ij} z_j@f$. Where @f$o_i / K_{is}@f$ falls outside the
+ * limits, that share is replaced by @f$K_{is}\operatorname{clamp}(o_i / K_{is})@f$. The gain
+ * @f$K@f$ itself never changes. Split @f$K@f$ by columns into the outer terms
+ * @f$K_{\mathrm{out}}@f$ and @f$K_{\mathrm{in}} = K - K_{\mathrm{out}}@f$, with @f$k_s@f$ the
+ * column on @f$s@f$. The law is then piecewise linear,
  * @f[
  *   u = u^* - K_{\mathrm{in}}\, z + k_s \circ \operatorname{sat}_{\mathrm{lim}}\!\left(\frac{-K_{\mathrm{out}}\, z}{k_s}\right),
  * @f]
- * entry by entry over the inputs, which inside the box is u* − K·z. Outside it only the outer terms
- * are bounded: the gain on s and the other terms keep their full stiffness. An input whose gain on s
- * is rounding (|K_is| ≤ 4ε of its row's largest) is left as it is. Off, the limit costs one
- * comparison; on, a second pass over each row of K, NU·(NX + NI) multiply-adds, and NU divisions.
+ * entry by entry over the inputs. Inside the limits this is @f$u^* - K z@f$. Outside them only the
+ * outer terms are bounded, and the gain on @f$s@f$ and the other terms keep their full stiffness.
+ * An input whose gain on @f$s@f$ is only rounding (@f$|K_{is}| \le 4\varepsilon@f$ times the
+ * largest in its row) is left as it is. When the limit is off, it costs one comparison. When it is
+ * on, it costs a second pass over `K` (`NU * (NX + NI)` multiply-adds) and `NU` divisions.
  *
- * What it does not promise. The split is a reading of the gain, not part of its design: the gain is
- * optimal while the clamp does not bind, and while it binds the loop holds a saturation the Riccati
- * equation never saw (a Lur'e system), which nothing certifies. The outer terms then act through a
- * bounded demand; where they must stabilize a mode that is unstable on its own, that may not bring it
- * back. A disturbance can still carry the state itself past the box. A bound on the state with a
- * guarantee is design::mpc's StateLimits, or an ActionGovernor around the law.
+ * What it does not promise: the split is a reading of the gain, not part of its design. The gain is
+ * optimal while the clamp is not active. While it is active, the loop holds a saturation that the
+ * Riccati equation did not see (a Lur'e system), and nothing certifies that loop. The outer terms
+ * then act through a bounded demand. Where they must stabilize a mode that is unstable on its own,
+ * the bounded demand may not bring it back. A disturbance can still carry the state itself past the
+ * limits. For a bound on the state with a guarantee, use `StateLimits` on `design::mpc`, or an
+ * `ActionGovernor` around the law.
  *
- * Published work has each part. A pole-placed state feedback with integral action on an unstable
- * plant has been read as the equivalent cascade of loops, there to protect the actuator with an
- * override. The pitch setpoint an outer position loop asks of a multirotor has been saturated, with an
- * anti-windup compensator synthesized on generalized sector conditions. Nested saturations clamp the
- * intermediate control of a chain of integrators, with gains chosen so that the saturated loop is
- * provably stable. The setpoint read out of one finished optimal gain and clamped per input, with the
- * integrators held against it, is not in that work. docs/demand_lim.md derives the construction, the
- * loop it makes, and a regional certificate Damp does not compute yet.
+ * Published work has each part of this method: pole-placed state feedback read as an equivalent
+ * cascade, to protect the actuator with an override; a saturated pitch setpoint from an outer
+ * position loop, with an anti-windup compensator from sector conditions; and nested saturations
+ * that keep a chain of integrators provably stable. It does not have the combination used here,
+ * where the setpoint is read out of one finished optimal gain and clamped per input, with the
+ * integrators held against it. `docs/demand_lim.md` derives the construction and the loop it makes,
+ * and a regional certificate that Damp does not compute yet.
  *
- * A design takes it among its trailing options, the terms that ask listed by index in `outer`:
- * the plant states 0 … NX − 1, then the integrators NX … NX + NI − 1 (the delay states of a plant
- * whose input arrives late are never outer).
- * `DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}`: the position, the
- * speed and the integrator ask for the lean, x₂, at most 0.26 either way. @ref outer is an array,
- * so the limit takes M, how many terms ask, from its list; the ends are scalars, one state's, and
- * one left out is unbounded. A state that is not the plant's, an index past the terms, one listed
- * twice, the state among its own outer terms, or a box Bounds::valid refuses (an end NaN or ±Inf,
- * or the lower above the upper) is refused with DesignStatus::invalid_parameter.
+ * Give it among a design's trailing options, with the outer terms listed by index in `outer`: the
+ * plant states `0 ... NX - 1`, then the integrators `NX ... NX + NI - 1`. The delay states of an
+ * `InputDelay` are never outer terms. For example,
+ * `DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}` lets the position,
+ * the speed and the integrator (index 4) ask for a lean, state 2, of at most 0.26 either way. The
+ * count `M` comes from `outer`.
+ * The ends are scalars, and one left out is unbounded. The design refuses, with
+ * `DesignStatus::invalid_parameter`, a `state` that is not a plant state, an `outer` index that is
+ * out of range or listed twice, the state among its own outer terms, an end that is NaN or ±Inf,
+ * and a lower end above the upper one.
  *
- * The ends are values of x_s, in the units the law takes x in. On a design about an operating
- * point they are absolute, as every other limit of the law is: on a speed whose point is 0.3,
+ * The ends are values of @f$x_s@f$, in the units the law reads `x` in. About an operating point
+ * they are absolute, as the law's other limits are: for a speed whose point is 0.3,
  * `.lower = 0.1, .upper = 0.5` lets the outer terms ask for a speed from 0.1 to 0.5. The law holds
- * the box less x_op on s, formed where the limit or the point is set (the design, `set_limits()`,
- * `set_operating_point()`, `set_gains(res)`) and never on the tick, and `limits()` reports the ends
- * as they were given. The box is about the reference that holds x_s at the point's value, 0
- * without a point: a reference that moves x_s's own target (a TrackedOutputs target or an x_ref
- * on s) moves the box by as much.
+ * the limits less the point's value. It forms them where the limit or the point is set (the design,
+ * `set_limits()`, `set_operating_point()`, `set_gains(res)`), never on the tick, and `limits()`
+ * returns the ends as you gave them. The limits are relative to a reference that holds @f$x_s@f$ at
+ * the point's value (0 without a point). A reference that moves the target of @f$x_s@f$ itself
+ * moves the limits by the same amount.
  *
- * A runtime that holds its matrices holds it with its other limits, read with `limits()` and set at
- * run time with `set_limits()`
- * (`auto l = law.limits(); l.demand = design::DemandLimit{…}; law.set_limits(l);`, and
- * `l.demand = {}` turns it off). The Law of a `constexpr` design holds
- * it as a constant of the type, so it costs that law nothing, and has no set_limits; its ::Tunable
- * holds it as a member, and its set_limits refuses one where the design gives none.
+ * A runtime that holds its matrices in members holds this limit with the others, in
+ * `StateFeedbackLimits::demand`. Read it with `limits()` and change it with `set_limits()`, with
+ * `l.demand = design::DemandLimit{...}`, or `l.demand = {}` to turn it off. The `Law` of a
+ * `constexpr` design holds it as a constant of the type, which takes no RAM, and has no
+ * `set_limits()`. Its `::Tunable` holds it as a member, and refuses to add one the design left out.
  *
  * @see "Antiwindup and override control for exponentially unstable systems with actuator
  *      constraints" (Glattfelder & Schaufelberger, 2005), 16th IFAC World Congress, §4: a state
@@ -269,18 +277,18 @@ namespace design {
  * @see "Global stabilization and restricted tracking for multiple integrators with bounded controls"
  *      (Teel, 1992), Systems & Control Letters 18(3): nested saturations
  *
- * @tparam M The terms that ask, listed in @ref outer (at least one: an empty list does not compile)
+ * @tparam M Number of outer terms listed in `outer` (≥ 1; an empty list does not compile)
  */
 template<size_t M, typename T = double>
 struct DemandLimit {
     static_assert(M > 0, "DemandLimit lists the terms that ask by index: .outer = {i, ...}, at least one.");
-    using option_kind = kind::DemandLimit; ///< Its kind of design option
+    using option_kind = kind::DemandLimit; ///< Design option kind
 
-    size_t state{static_cast<size_t>(-1)}; ///< s: the state asked for, an index of the plant state x (required)
+    size_t state{static_cast<size_t>(-1)}; ///< s, the state the outer terms ask for: an index of the plant state x (required)
     // An array, so that bare braces give M.
-    size_t outer[M]{};                             ///< The terms that ask, by index: plant states 0 … NX − 1, then the integrators; M is the list's length
-    T      lower{-damp::numeric_limits<T>::max()}; ///< The lowest value they may ask of x_s, absolute about an operating point; it moves with a reference that moves x_s's own target [units of x_s]; default unbounded
-    T      upper{damp::numeric_limits<T>::max()};  ///< The highest value they may ask of x_s, as the lowest [units of x_s]; default unbounded
+    size_t outer[M]{};                             ///< Indices of the outer terms, which ask: plant states 0 … NX − 1, then the integrators (the list's length gives M)
+    T      lower{-damp::numeric_limits<T>::max()}; ///< Lowest value they may ask of x_s [units of x_s], absolute about an operating point; unbounded by default. It moves with a reference that moves the target of x_s
+    T      upper{damp::numeric_limits<T>::max()};  ///< Highest value they may ask of x_s [units of x_s], as for the lowest; unbounded by default
 };
 
 } // namespace design

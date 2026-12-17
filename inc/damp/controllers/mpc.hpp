@@ -120,7 +120,7 @@
  * solved each tick by the Goldfarb–Idnani active-set solver (controllers/qp_solvers.hpp)
  * under a hard iteration budget. Everything is fixed-size and allocation-free.
  *
- * Feedthrough is not supported: the outputs the QP weighs or bounds must have @f$ D = 0 @f$
+ * Feedthrough is not supported: the outputs the QP weights or bounds must have @f$ D = 0 @f$
  * (synthesis fails otherwise). Offset-free tracking under plant/model mismatch or unmeasured
  * disturbances needs a disturbance model and an estimator (design::mpc with a filter, a KalmanNoise, ObserverPoles or an ObserverGain, and a disturbance model); the velocity form alone rejects only what its integral action sees
  * through the measured state.
@@ -207,74 +207,76 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Designs a constrained linear MPC on a discrete plant, its QP the condensed Δu QP and its
- *        weights per prediction step.
+ * @brief Designs a constrained linear MPC on a discrete plant, its cost weights per prediction
+ *        step.
  *
- * The constrained linear model-predictive law, run as the kind its options pick: an MPC on the
- * measured state, an MPC through a filter (a KalmanNoise, ObserverPoles or an ObserverGain), and an
- * MPC with a filter and a disturbance model, which holds y_ref without offset. Each tick the law solves
- * a condensed QP in the moves Δu over a prediction horizon of NP steps and a control horizon of NC
- * moves, the template arguments of design::mpc<NP, NC>, under hard limits on u and Δu and limits on
- * the outputs and states, soft by default. It deploys as MPC, as `Law<kRes, T>` or `MPC law{res}`,
- * whichever options it took.
+ * Each tick, the law solves a quadratic program (QP) in the moves `Δu`, over a prediction horizon
+ * of `NP` steps and a control horizon of `NC` moves: the template arguments of
+ * `design::mpc<NP, NC>`. The limits on `u` and `Δu` are hard, and the limits on outputs and states
+ * are soft by default. The options pick the kind of law: an MPC on the measured state, an MPC
+ * through a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`), or an MPC with a filter and
+ * a disturbance model, which holds `y_ref` without offset. Every kind deploys as `MPC`:
+ * `Law<kRes, T>` or `MPC law{res}`.
  *
  * This form takes a discrete plant, and the cost's weights are per prediction step. The plant and
- * the cost are positional, the cost an MPCCost that names no size: the design sizes it from the
- * plant, and bare braces do not compile. The rest trails as options, at most one of each kind, in
- * any order. The plant is a StateSpace or a linearization, design::linearize's result, which
- * carries the operating point it was taken about (an OperatingPoint option names one for a
- * StateSpace). On either form the options pick what the law runs as:
+ * the cost are positional, and the options follow in any order, at most one of each kind. The cost
+ * is an `MPCCost`, which names no size: the design checks it against the plant, and bare braces do
+ * not compile. The plant is a `StateSpace`, or a `LinearizationResult`, which carries its operating
+ * point. An `OperatingPoint` option names one for a `StateSpace`. On either form, the options say
+ * what the law does and how it ticks:
  *
- * - with no filter, TrackedOutputs or MeasuredDisturbance: MPC on the measured state x, a
- *   regulator as an LQR is (no y_ref: control(), step(x));
- * - with a TrackedOutputs{}: MPC holding every output at y_ref, step(y_ref, x);
- * - with a MeasuredDisturbance{Bd}: MPC with a known disturbance input, given each tick, a
- *   regulator under d, step(d, x);
- * - with a KalmanNoise: MPC through a Kalman filter on x from the outputs, a regulator, step(y);
- *   with a TrackedOutputs{} too, step(y_ref, y), the QP about the target of y_ref;
- * - with a KalmanNoise and a disturbance model: MPC through a Kalman filter on [x; d], which holds
- *   y_ref without offset under a constant load;
- * - with a KalmanNoise, a disturbance model and a MeasuredDisturbance{Bd}: the same, taking d each
- *   tick, d̂ estimating the rest;
- * - with ObserverPoles{…} or ObserverGain{.M} in place of the KalmanNoise: the same, the filter's
- *   gain placed or given.
+ * - No filter, `TrackedOutputs` or `MeasuredDisturbance`: a regulator on the measured state, as an
+ *   LQR is. It takes no `y_ref`: `control()`, `step(x)`.
+ * - `TrackedOutputs{}`: every output is held at `y_ref`, `step(y_ref, x)`. With a list,
+ *   `TrackedOutputs{{0}}`, the listed ones are.
+ * - `MeasuredDisturbance{Bd}`: a regulator under a known disturbance, given each tick,
+ *   `step(d, x)`.
+ * - `KalmanNoise`: a regulator through a Kalman filter on the outputs, `step(y)`. With a
+ *   `TrackedOutputs{}` too, `step(y_ref, y)`.
+ * - `KalmanNoise` and a disturbance model: the filter estimates `[x; d]`, and the law holds `y_ref`
+ *   without offset under a constant load.
+ * - `KalmanNoise`, a disturbance model and a `MeasuredDisturbance{Bd}`: the same, with the measured
+ *   `d` given each tick and `d̂` estimating the rest.
+ * - `ObserverPoles{…}`, `ObserverJordanPoles{…}` or `ObserverGain{.M}` in place of the
+ *   `KalmanNoise`: the same, with the filter's gain placed or given.
  *
- * The QP predicts and weighs every output of the plant, the rows of C, and bounds the ones an
- * OutputLimits lists: Qy is NY × NY and an OutputLimits index is a row of C. The outputs it weighs
- * or bounds must have D = 0: feedthrough is not supported. On the measured state the runtime takes
- * the plant state x as its measurement (update(x)), and C names those outputs, y = C·x, as the LQI
- * on a measured state integrates y_ref − C·x; a state the cost weighs is a row of C. With a filter, C
- * and D are the measured outputs, which the filter reconstructs the state from.
+ * The QP predicts and weights every output of the plant, the rows of `C`, and bounds the ones an
+ * `OutputLimits` lists. `Qy` is `NY × NY`, and an `OutputLimits` index is a row of `C`. The outputs
+ * it weights or bounds must have `D = 0`: feedthrough is not supported. To weight a state, make it
+ * a row of `C`. On the measured state, `update(x)` takes the plant's state, and `C` only names the
+ * outputs, `y = C·x`. With a filter, `C` and `D` are the measured outputs, from which the filter
+ * estimates the state.
  *
- * The runtime poses the QP about the steady state (x_t, u_t) of the reference, the result's
- * steady-state target (`res.target`), as the LQ laws do. The QP's reference on
- * each output at each step is y_ref itself when the target holds every output, else that steady
- * state's output for y_ref at that step, so an output y_ref does not list settles where the target puts
- * it, the lean at which gravity balances a load. Ru weighs the input's deviation from the target's
- * input (set_input_target replaces it), so it leaves no offset. An equilibrium leaves the QP the
- * absolute one; the terminal cost and set are on the deviation from it. With neither a
- * TrackedOutputs nor a disturbance model the design is a regulator, as an LQR is: no y_ref, the QP
- * posed about x = 0, u = 0, or under a MeasuredDisturbance about the steady state that holds every
- * output at 0; the runtime stores no map of y_ref and takes control(), step(x), control(d), step(d, x).
+ * The runtime poses the QP about the steady state `(x_t, u_t)` of the reference, the result's
+ * steady-state target (`res.target`), as the LQ laws do. When the target holds every output, the
+ * QP's reference at each step is `y_ref` itself. Otherwise it is that steady state's output, so an
+ * output that `y_ref` does not cover settles where the target puts it, such as the lean at which
+ * gravity balances a load. `Ru` weights the input's deviation from the target's input, so it leaves
+ * no offset, and `set_input_target()` replaces that input. The target is an equilibrium, so this QP
+ * is the same as one in absolute coordinates. Only the terminal cost and set are on the deviation
+ * from the target.
  *
- * About an operating point, a linearization as the plant or an OperatingPoint option, the model is
- * the deviation from it and the QP works in those deviations: its rows are the limits less the
- * point, and x − x_op, u_prev − u_op and y_ref − y_op are formed inside the runtime. Everything the
- * law takes or reports is absolute, as on the LQ laws: the state or the readings, y_ref and a Preview,
- * the command, the limits (ActuatorLimits, OutputLimits and StateLimits, and limits() and
- * set_limits() at run time), the target, the input target and back_calculate. A planned
- * trajectory is a difference from the target with y_ref, and absolute on a regulator. A regulator holds
- * the point itself, and a disturbance model estimates what the model about the point leaves. A
- * linearization that failed is refused with its own status.
+ * With neither a `TrackedOutputs` nor a disturbance model, the law is a regulator and takes no
+ * `y_ref`: `control()`, `step(x)`, `control(d)`, `step(d, x)`. Its QP is posed about `x = 0`,
+ * `u = 0`, or under a `MeasuredDisturbance` about the steady state that holds every output at 0.
  *
- * Beyond NC − 1 moves the input is held. With a TerminalCost, each input's first move has to
- * reach a predicted output within NP steps, or the law would never use that input: a shorter
- * horizon, NP = 1 on a model with a one-sample delay for one, is refused (invalid_parameter). An
- * input with an Ru weight is the exception, since Ru steers it to its input target, as long as some
- * input reaches an output. The test is relative to the data: the units of x, u and y and the
- * model's basis do not change it. The terminal cost weighs the state at NP, delay states included,
- * so it sees past the horizon. suggest_mpc_horizon(sys) counts the dead time into the horizon it
- * suggests.
+ * About an operating point, from a linearization or from an `OperatingPoint` option, the model is
+ * the deviation from the point. The runtime forms the deviations itself, and everything the law
+ * takes or reports is absolute: the state or the readings, `y_ref` and a `Preview`, the command,
+ * the limits (the options, `limits()` and `set_limits()`), the target, the input target and
+ * `back_calculate()`. A planned trajectory `(x_ref, u_ref)` is a difference from the target beside
+ * `y_ref`, and absolute on a regulator. A regulator holds the point itself, and a disturbance model
+ * estimates what the model about the point leaves out. A linearization that failed is refused with
+ * its own status.
+ *
+ * After the `NC` moves the input is held. With a `TerminalCost`, each input's first move has to
+ * reach a predicted output within `NP` steps, or the law would never use that input. A shorter
+ * horizon is refused (`invalid_parameter`), such as `NP = 1` on a model with a one-sample delay. An
+ * input with an `Ru` weight is exempt, since `Ru` steers it to its input target, as long as some
+ * input reaches an output. The units of `x`, `u` and `y` and the model's basis do not change the
+ * test. The DARE terminal cost weights the state at `NP`, delay states included, so it sees past
+ * the horizon and needs no such test. `suggest_mpc_horizon(sys)` counts the dead time into the
+ * horizon it suggests.
  *
  * @code
  * constexpr design::ActuatorLimits     limits{.lower = {-0.5}, .upper = {0.5}};
@@ -284,198 +286,199 @@ namespace design {
  * // each tick: u = controller.step(ColVec<1, float>{y_ref}, x); controller.back_calculate(u_applied);
  * @endcode
  *
- * @tparam NP Prediction horizon (steps, NP ≥ 1; 0 does not compile)
- * @tparam NC Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
- * @param sys The discrete plant, a StateSpace or a linearization that carries its operating point; C its outputs, D = 0 on those the QP weighs or bounds.
- * @param cost The cost, its weights per prediction step.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref MPCResult, with the condensed QP, the filter, the target and the limits the law starts with; deploy it with `MPC law{res}`.
+ * @tparam NP Prediction horizon in steps (NP ≥ 1; 0 does not compile)
+ * @tparam NC Control horizon in moves (1 ≤ NC ≤ NP, else it does not compile; equal to NP with an InvariantSet)
+ * @param sys Discrete plant: a `StateSpace`, or a linearization, which carries its operating point. `C` gives its outputs, with `D = 0` on those the QP weights or bounds.
+ * @param cost Cost weights, per prediction step.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return An @ref MPCResult with the condensed QP, the filter, the target and the limits the law starts with. Deploy it with `MPC law{res}` or `Law<kRes, T>`.
  *
  * @par Options
- * - `ActuatorLimits`: hard rows on u over the control horizon, as MATLAB®'s are by default; left out,
- *   u is unbounded.
- * - `ActuatorRateLimits`: hard rows Δu ∈ [lower, upper]·Ts over the control horizon, so the plan is
- *   one a slew-limited actuator can make, and a clamp on the applied move; set_limits rewrites the
- *   rows the same way (MPCLimits::actuator_rate). u_prev is the held input.
- * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state from the
- *   measured outputs C and D (design::kalman's with the same options) and takes the outputs,
- *   update(y); with a disturbance model the filter estimates d too.
- * - `ObserverPoles`, `ObserverJordanPoles`: in place of the KalmanNoise, the law's filter gets a placed gain where a
- *   KalmanNoise gives it the steady-state Kalman gain: the same filter on the same model, its
- *   error poles placed there as design::state_feedback places an LQG's, one per plant state and per
- *   disturbance state (a delay state's at 0). With a disturbance model they place d̂'s poles with
- *   the plant's, and the model's .walk is not read, only checked for its size.
- * - `ObserverGain`: in place of the KalmanNoise, the same filter on the same model with its gain M
- *   given, one row per state of the filter's model and one column per reading, checked as
- *   design::observer checks it: finite, its error dynamics Schur stable. A disturbance model's
- *   .walk is not read, only checked for its size.
+ * - `ActuatorLimits`: hard limits on `u` over the control horizon, as MATLAB®'s are by default.
+ *   Left out, `u` is unbounded.
+ * - `ActuatorRateLimits`: hard limits `Δu ∈ [lower, upper]·Ts` over the control horizon, so the
+ *   plan is one a slew-limited actuator can follow, and a clamp on the move applied. The first move
+ *   is from the held input `u_prev`. `set_limits()` changes them the same way
+ *   (`MPCLimits::actuator_rate`).
+ * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state, as
+ *   `design::kalman` designs it with the same options, and takes the outputs, `update(y)`. With a
+ *   disturbance model the filter estimates `d` too.
+ * - `ObserverPoles`, `ObserverJordanPoles`: in place of a `KalmanNoise`, the same filter on the
+ *   same model with its gain placed. List one error pole per plant state and per disturbance state.
+ *   The delay states take theirs at 0. A disturbance model's `.walk` is not read, only checked for
+ *   its size.
+ * - `ObserverGain`: in place of a `KalmanNoise`, the same filter on the same model with its gain
+ *   `M` given, one row per state of the filter's model and one column per reading. The design
+ *   checks it as `design::observer` does: finite, with Schur stable error dynamics. A disturbance
+ *   model's `.walk` is not read, only checked for its size.
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a
- *   filter, the law holds y_ref without offset, the disturbance model of Muske and Badgwell and of
- *   Pannocchia and Rawlings. The filter estimates [x; d], design::observer's with the same options
- *   (design::kalman's for a KalmanNoise). The estimate rides the QP's disturbance channels B_d and
- *   C_d, so the predictions and the output limits carry it. Each tick the target holds the outputs
- *   the model's .outputs lists at
- *   y_ref under d̂, every output when it lists none, as an LQG with a disturbance model does; y_ref is on
- *   those outputs, while the weights and an OutputLimits are on every output, so
- *   CustomDisturbance{.Bd = …, .outputs = {0}} on a plant with four readings weighs all four and
- *   holds the first at a scalar y_ref, the others at the target's. Offset-free tracking of every listed
- *   output needs NZ ≤ NU and a steady state that reaches any y_ref: with NZ = NU the target is unique
- *   or the design is refused (singular), and more listed outputs than inputs, or no list on a plant
- *   with more outputs than inputs, does not compile. The augment must be detectable (so ND ≤ NY;
- *   see Algorithm), or the design is refused (not_detectable): an output disturbance on a plant
- *   with a pole at z = 1 is not, which is why MATLAB® falls back to input disturbances on
- *   integrating plants.
- * - `MeasuredDisturbance`: a regulator ticks control(d) and step(d, m). Beside a disturbance model,
- *   d's channels follow the estimated ones in the QP and the target, [d̂; d].
- * - `TrackedOutputs`: without a disturbance model, the outputs y_ref holds through the target,
- *   TrackedOutputs{} every output; left out, with no disturbance model, the design is a regulator
- *   and takes no y_ref. y_ref is on the listed outputs, in their order: TrackedOutputs{{0}} on a plant with
- *   four outputs takes a scalar y_ref, and a list of every output is in the plant's order (another is
- *   refused with bad_output_lists, as with every output held the runtime reads y_ref as the QP's reference
- *   on each). The QP still weighs every output, those it does not list toward C·x*. With NZ = NU
- *   listed outputs the steady state is unique or the design is refused (singular), and with fewer
- *   it is the minimum-norm steady state that holds every y_ref (refused when none does). More listed
- *   outputs than inputs does not compile, as no steady state holds them all: a plant with more
- *   outputs than inputs lists the ones y_ref holds, at most NU. An index past the plant's outputs or
- *   listed twice is refused (bad_output_lists), as a disturbance model's is. A disturbance model
- *   beside a TrackedOutputs takes the offset off every one of them, or off the ones its own .outputs
- *   lists, the others then in feedforward alone.
- * - `OutputLimits`: soft rows on the outputs it lists, over the whole prediction horizon, on the
- *   absolute outputs the QP predicts, as MATLAB®'s are on the plant's: a limit that should ride
- *   the reference (a speed window around the commanded speed) is moved at run time with
- *   set_limits (MPCLimits::output). With a disturbance model the predicted outputs carry d̂ through
- *   C_d.
- * - `StateLimits`: rows on the predicted states it lists over the whole prediction horizon: a
- *   lean, a speed or a temperature the law must keep within without tracking it. A soft row gives
- *   by its softness times ε in the state's own units, as an output's does, the cost being in those units. They
- *   share the output limits' slack, its penalty ρ MPCCost::slack_weight, and set_limits moves them at run
- *   time (MPCLimits::state). An InvariantSet, whose rows do not cover the states, does not compile
- *   beside it.
- * - `DisturbanceLimits`: d̂ is clamped before the target and the QP read it, and set_limits moves
- *   them at run time with an InvariantSet too.
- * - `DareCost`, `InvariantSet`, `TerminalCost`: the terminal option, at most one; left out, the
- *   DARE cost, which DareCost{} spells. The DARE cost replaces the last step's output weight with
- *   the cost-to-go of the stage cost itself, a DARE on the Δu form solved here once, nothing added
- *   to the tick. It needs RΔu + Ru positive definite, and a mode on the unit circle that no weight
- *   sees fails it (bad_weights: an input combination that moves no weighed output at steady state
- *   while Ru = 0, for one, which the plain cost would have left to drift too). An InvariantSet adds
- *   that cost's terminal set, hard rows in room for NT_max of them, and needs NC = NP and no
- *   StateLimits. A TerminalCost opts out, MATLAB®'s default: the last step weighed by its Qy
- *   (left out, MPCCost::Qy) and nothing past it, so the loop is stable only if the horizon
- *   covers its settling. Whichever is given, the design certifies the loop the law closes while no
- *   limit is active (see Algorithm).
- * - `QPIterations`: the QP's iteration budget each tick; left out, ten times the moves,
- *   the limits' ends over the horizon, the terminal rows and two for the slack.
- * - `InputDelay`: the output cost is integrated exactly over each period, the plant holding the
- *   older command until each input's switch. A measured-state MPC takes the plant's state,
- *   update(x), and holds the delay states itself from the input back_calculate recorded (else its
- *   command); a filter carries them, as design::kalman with the same delay does. The first outputs
- *   of the horizon are ones no decision can change, so a longer delay wants a longer NP.
- * - `OutputDelay`: the filter and the target are design::observer's (design::kalman's for a noise)
- *   and the steady-state target on the same delays, the late readings' delay states the filter's
- *   alone; the QP's model and its weights are as without it.
- * - `OperatingPoint`: the QP's rows are the limits less it, each input delay state at u_op, and the
- *   filter and the target carry it, so the law works in absolute units.
+ *   filter, which it needs, the law holds `y_ref` without offset. This is the disturbance model of
+ *   Muske and Badgwell, and of Pannocchia and Rawlings. The filter estimates `[x; d]`, and `d̂`
+ *   enters the QP through `B_d` and `C_d`, so the predictions and the output limits carry it. Each
+ *   tick the target holds the outputs in the model's `.outputs` at `y_ref` under `d̂`, or every
+ *   output when it lists none. `Qy` and an `OutputLimits` still cover every output:
+ *   `CustomDisturbance{.Bd = …, .outputs = {0}}` on a plant with four outputs weights all four,
+ *   holds the first at a scalar `y_ref`, and pulls the others to the target's values. More held
+ *   outputs than inputs do not compile, and neither does an empty list on a plant with more outputs
+ *   than inputs. With as many as inputs the target must be unique (`singular` otherwise). `ND > NY`
+ *   does not compile, and the readings must detect the augmented model (`not_detectable` otherwise,
+ *   with a `KalmanNoise`). They do not detect an output disturbance on a plant with a pole at
+ *   `z = 1`: use an `InputDisturbance` there, as MATLAB® does on integrating plants.
+ * - `MeasuredDisturbance`: a regulator ticks `control(d)` and `step(d, m)`. Beside a disturbance
+ *   model, the channels of `d` follow the estimated ones in the QP and the target, `[d̂; d]`.
+ * - `TrackedOutputs`: the outputs `y_ref` holds through the target, in the listed order.
+ *   `TrackedOutputs{}` is every output, and `TrackedOutputs{{0}}` on a plant with four outputs
+ *   takes a scalar `y_ref`. Without it or a disturbance model the law is a regulator and takes no
+ *   `y_ref`. The QP still weights every output, and pulls the ones not listed toward `C·x*`. A list
+ *   of every output has to be in the plant's order (`bad_output_lists` otherwise), since the
+ *   runtime then reads `y_ref` as the QP's reference on each. With as many outputs as inputs the
+ *   steady state must be unique. With fewer it is the minimum-norm one that holds every `y_ref`.
+ *   The design is refused with `singular` when there is none. More outputs than inputs do not
+ *   compile, since no steady state holds them all. A disturbance model beside it takes the offset
+ *   off every tracked output, or off the ones in its own `.outputs`, and the others are then in
+ *   feedforward alone.
+ * - `OutputLimits`: limits on the listed outputs over the whole prediction horizon, soft by
+ *   default. They are on the absolute outputs the QP predicts, as MATLAB®'s are on the plant's. A
+ *   limit that should follow the reference (a speed window around the commanded speed) is moved at
+ *   run time with `set_limits()` (`MPCLimits::output`). With a disturbance model the predicted
+ *   outputs carry `d̂` through `C_d`.
+ * - `StateLimits`: limits on the listed predicted states over the whole prediction horizon, soft by
+ *   default: a lean, a speed or a temperature the law must keep within bounds without tracking it.
+ *   A soft limit gives by its softness times `ε`, in the state's own units. They share the slack of
+ *   the output limits and its penalty, `MPCCost::slack_weight`, and `set_limits()` moves them at
+ *   run time (`MPCLimits::state`). Beside an `InvariantSet`, whose rows do not cover the states,
+ *   they do not compile.
+ * - `DisturbanceLimits`: clamps `d̂` before the target and the QP read it. `set_limits()` moves it
+ *   at run time, with an `InvariantSet` too.
+ * - `DareCost`, `InvariantSet`, `TerminalCost`: the terminal option, at most one. Left out, it is
+ *   `DareCost{}`. That replaces the last step's output weight with the infinite-horizon cost-to-go
+ *   of the Δu stage cost, from a DARE solved once at design time, and adds nothing to the tick. It
+ *   needs `Rdu + Ru ≻ 0`, and weights that see every mode on the unit circle (`bad_weights`
+ *   otherwise). For example, with `Ru = 0` they do not see an input combination that moves no
+ *   weighted output at steady state. An `InvariantSet` adds that cost's terminal set as hard rows,
+ *   in room for `NT_max` of them, and needs `NC = NP` and no `StateLimits`. A `TerminalCost` opts
+ *   out, which is MATLAB®'s default: its `Qy` (`MPCCost::Qy` when left out) weights the last step
+ *   and nothing is weighted past it, so the loop is stable only if the horizon covers its settling.
+ *   With any of them, the design certifies the loop the law closes while no limit is active (see
+ *   Algorithm).
+ * - `QPIterations`: the QP's iteration budget each tick. Left out, it is ten times the sum of the
+ *   moves, both ends of every limit over the horizon, the terminal rows, and two for the slack
+ *   where there are output or state limits.
+ * - `InputDelay`: the output cost is integrated exactly over each period, with the plant holding
+ *   the older command until each input's switch. An MPC on the measured state takes the plant's
+ *   state, `update(x)`, and holds the delay states itself, from the input `back_calculate()`
+ *   recorded or else its own command. A filter carries them, as `design::kalman` with the same
+ *   delay does. No decision can change the first outputs of the horizon, so a longer delay needs a
+ *   longer `NP`.
+ * - `OutputDelay`: the filter and the target are those of `design::observer` (`design::kalman` for
+ *   a noise) on the same delays. The late readings' delay states are in the filter alone, and the
+ *   QP's model and weights are the same as without the delay.
+ * - `OperatingPoint`: the QP's rows are the limits less the point, each input delay state is at
+ *   `u_op`, and the filter and the target carry the point, so the law works in absolute units.
  *
  * @par Errors
- * - `invalid_sample_time`: the plant is not discrete; a continuous plant takes mpc(plant, Ts, …).
- * - `bad_output_lists`: a TrackedOutputs or a disturbance model lists an output past the plant's or one
- *   twice, a list of every output is in another order than the plant's, or a disturbance model lists an
- *   output the TrackedOutputs beside it does not.
- * - `bad_weights`: an entry of the plant, a B_d or a C_d that is not finite; feedthrough on an
- *   output the QP weighs or bounds; a weight (an MPCCost's, a TerminalCost's Qy) that is not
- *   finite, symmetric and positive semidefinite, or a slack penalty that is not finite and
- *   positive; RΔu + Ru not positive definite under the DARE cost, or a mode on the unit circle that
- *   no weight sees; a negative or non-finite softness; and a noise or a .walk the filter's design refuses (design::kalman's).
- * - `invalid_parameter`: an ActuatorLimits, ActuatorRateLimits, OutputLimits, StateLimits or
- *   DisturbanceLimits that is not a box (an end NaN or ±Inf, or a lower end above its upper one);
- *   an OutputLimits or StateLimits index past the plant's outputs or the model's states, or listed
- *   twice; QPIterations{0}; an InvariantSet margin outside (0, 1); with a TerminalCost, an input
- *   with no Ru whose first move reaches no output within NP steps; an ObserverPoles pole or an
- *   ObserverGain entry that is not finite; an operating point with an entry that is not finite.
- * - `singular`: the QP's Hessian is not positive definite, which RΔu ≻ 0 or Ru ≻ 0 rules out, and
- *   as<U>() refuses one that does not factor in U; the target's steady state is not unique
- *   (NZ = NU), or none holds every y_ref (NZ < NU); ObserverPoles on a plant whose C is
+ * - `invalid_sample_time`: the plant is not discrete. For a continuous plant, call
+ *   `mpc(plant, Ts, …)`.
+ * - `bad_output_lists`: a `TrackedOutputs` or a disturbance model lists an output out of range or
+ *   twice, a list of every output is not in the plant's order, or a disturbance model lists an
+ *   output that the `TrackedOutputs` beside it does not.
+ * - `bad_weights`: an entry of the plant, of `B_d` or of `C_d` that is not finite. Feedthrough on
+ *   an output the QP weights or bounds. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
+ *   that is not finite, symmetric and positive semidefinite, or a `slack_weight` that is not finite
+ *   and positive. `Rdu + Ru` not positive definite under the DARE cost, or a mode on the unit
+ *   circle that no weight sees. A negative or non-finite softness. A noise or a `.walk` that
+ *   `design::kalman` refuses.
+ * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`
+ *   or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower end above its
+ *   upper one). An `OutputLimits` or `StateLimits` index out of range or listed twice.
+ *   `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
+ *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
+ *   `ObserverPoles` or an entry of an `ObserverGain` that is not finite. An operating point with an
+ *   entry that is not finite.
+ * - `singular`: the QP's Hessian is not positive definite, which `Rdu ≻ 0` or `Ru ≻ 0` rules out
+ *   (`as<U>()` checks it again in the scalar `U`). The target's steady state is not unique
+ *   (`NZ = NU`), or none holds every `y_ref` (`NZ < NU`). `ObserverPoles` on a plant whose `C` is
  *   rank-deficient.
- * - `not_stabilizable`: the loop the law closes while no limit is active is not Schur stable; a
- *   mode on or past the unit circle that the move cannot reach (the DARE cost's, or a
- *   TerminalCost's test of its weights); an ObserverGain whose error dynamics are not Schur
- *   stable.
- * - `not_detectable`: a disturbance model whose augment the readings do not detect, through a
- *   KalmanNoise.
- * - `not_placeable`: ObserverPoles whose placement fails, a disturbance augment the readings do
- *   not detect among them (design::observer's).
- * - `not_converged`: the terminal cost's DARE does not converge; an InvariantSet's set does not fit
- *   its NT_max rows, is not closed within the 32 steps of its iteration, or is empty; the target's
- *   least-squares solve does not converge; the eigenvalues of an
- *   ObserverGain's error dynamics do not converge.
- * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
- *   (LinearizationResult::drift): the QP's deviation model would rest at x_op under u_op, where
- *   the model moves.
- * - `output_offset`: a linearization without an OperatingPoint whose output at the origin,
- *   h(0, 0), is not 0: the law, about no point, would take it for a deviation.
+ * - `not_stabilizable`: the loop the law closes while no limit is active is not Schur stable. A
+ *   mode on or outside the unit circle that the move cannot reach. An `ObserverGain` whose error
+ *   dynamics are not Schur stable.
+ * - `not_detectable`: the readings do not detect the disturbance model's augmented states, with a
+ *   `KalmanNoise`.
+ * - `not_placeable`: `ObserverPoles` whose placement fails, as it does when the readings do not
+ *   detect a disturbance model's states.
+ * - `not_converged`: the terminal cost's DARE does not converge. The set of an `InvariantSet` does
+ *   not fit its `NT_max` rows, is not closed within 32 iterations, or is empty. The target's
+ *   least-squares solve does not converge. The eigenvalues of an `ObserverGain`'s error dynamics do
+ *   not converge.
+ * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
+ *   (`LinearizationResult::drift`). The QP's deviation model would rest at `x_op` under `u_op`,
+ *   where the model moves.
+ * - `output_offset`: the plant is a linearization without an `OperatingPoint` whose output at the
+ *   origin, `h(0, 0)`, is not 0. The law, about no point, would take that offset for a deviation.
  *
  * @par Algorithm
- * The QP is condensed on the model augmented with the held input and the disturbance, the state
- * the runtime solves from:
+ * The QP is condensed on the model augmented with the held input and the disturbance, the state the
+ * runtime solves from:
  * @f[
  *   \tilde A = \begin{bmatrix} A & B' & B_d \\ 0 & I & 0 \\ 0 & 0 & I \end{bmatrix},\quad
  *   \tilde B = \begin{bmatrix} B' \\ I \\ 0 \end{bmatrix},\quad
  *   \tilde C = [\,C' \;\; 0 \;\; 0\,],
  * @f]
- * the primes on the internally scaled B and C. The horizon cost condenses into
+ * where the primes denote the internally scaled `B` and `C`. The horizon cost condenses into
  * @f$ \tfrac{1}{2} \zeta^\top H \zeta + f^\top \zeta @f$ over @f$ \zeta = [Z; \varepsilon] @f$,
- * @f$ Z = [\Delta u_0; \dots; \Delta u_{NC-1}] @f$, with
- * @f$ f = [F_x \tilde x_0 - F_r y'_r - F_{ut} u'_t;\; 0] @f$, and the hard u and Δu rows and the
- * soft output and state rows stack as two-sided rows, one per limit, @f$ A_{con} \zeta @f$ between
- * @f$ b_{lower} + B_{map}\tilde x_0 @f$ and @f$ b_{upper} + B_{map}\tilde x_0 @f$, each end with its
- * own softness on ε.
- * Beyond NC − 1 the input is held (Δu = 0), which the augmented model carries. The runtime solves
- * the QP each tick with the Goldfarb–Idnani active-set solver under its iteration budget.
+ * with @f$ Z = [\Delta u_0; \dots; \Delta u_{NC-1}] @f$ and
+ * @f$ f = [F_x \tilde x_0 - F_r y'_r - F_{ut} u'_t;\; 0] @f$. The hard limits on `u` and `Δu` and
+ * the soft limits on outputs and states stack as two-sided rows, one per limit:
+ * @f$ A_{con} \zeta @f$ between @f$ b_{lower} + B_{map}\tilde x_0 @f$ and
+ * @f$ b_{upper} + B_{map}\tilde x_0 @f$, each end with its own softness on `ε`. After the `NC`
+ * moves the input is held (`Δu = 0`), which the augmented model carries. Each tick the runtime
+ * solves the QP with the Goldfarb–Idnani active-set solver under its iteration budget.
+ * `MPC law{res, AdmmSolver{}}` names another solver.
  *
- * Without a terminal option the last step's output weight gives way to the cost-to-go of the stage
- * cost itself, @f$ V_f = z_N^\top P z_N @f$ on @f$ z = [x - x_t;\, u'_{prev} - u'_t] @f$, from a
- * DARE on the Δu form solved once at design time. An InvariantSet adds the maximal positively
- * invariant set of its terminal law, augmented with the constant target, as hard rows on
+ * Without a terminal option, the last step's output weight is replaced by the cost-to-go of the
+ * stage cost itself, @f$ V_f = z_N^\top P z_N @f$ on @f$ z = [x - x_t;\, u'_{prev} - u'_t] @f$,
+ * from a DARE on the Δu form solved once at design time. An `InvariantSet` adds the maximal
+ * positively invariant set of its terminal law, augmented with the constant target, as hard rows on
  * @f$ z_N @f$.
  *
- * The loop is certified. With no limit active the law is linear, Δu′₀ = −K·z plus the reference's
- * and the disturbance's terms, and the design checks the poles of the loop it closes on its model,
- * eig(A_z − B_z·K) in the Δu form, as a given gain's: each must be inside the unit circle. A
- * TerminalCost's weights are first tested as the DARE tests the terminal cost's: a mode on the
- * unit circle that no weight sees, which the law would leave where it is, is bad_weights. With the
- * DARE cost and NC = NP that loop is the terminal LQR's; the check covers NC < NP, where the
- * terminal cost's argument does not hold, and a TerminalCost. With a filter it is the law's loop,
- * the filter's poles its own design's (separation). A limit that becomes active leaves the
- * certified region: an InvariantSet is what keeps the constrained loop stable and feasible.
+ * The design certifies the loop. With no limit active the law is linear, `Δu′₀ = −K·z` plus the
+ * terms of the reference and the disturbance. The design checks the poles of the loop it closes on
+ * its model, `eig(A_z − B_z·K)` in the Δu form, as it checks a given gain's: each must be inside
+ * the unit circle. The weights of a `TerminalCost` are tested first, as the DARE tests those of the
+ * terminal cost: if they do not see a mode on the unit circle, the law would leave that mode where
+ * it is, and the design is refused with `bad_weights`. With the DARE cost and `NC = NP`, the loop
+ * is the terminal LQR's. The check also covers `NC < NP`, where the terminal cost's argument does
+ * not hold, and a `TerminalCost`. With a filter, the loop checked is the law's, and the filter's
+ * poles are certified by its own design (separation). The certificate does not cover a limit that
+ * becomes active. An `InvariantSet` is what keeps the constrained loop stable and feasible.
  *
- * With a disturbance model the filter's model is augmented with ND integrating disturbances,
+ * With a disturbance model, the filter's model is augmented with `ND` integrating disturbances,
  * @f[
  *   x_{k+1} = A x_k + B u_k + B_d d_k,\qquad d_{k+1} = d_k,\qquad
  *   y_k = C x_k + C_d d_k + D u_k ,
  * @f]
- * which the readings detect when
+ * which the readings detect when they detect the plant's own states, @f$ (C, A) @f$, and
  * @f[
  *   \operatorname{rank} \begin{bmatrix} A - I & B_d \\ C & C_d \end{bmatrix} = NX + ND .
  * @f]
  * Each tick the steady-state target holds the outputs the model lists,
- * @f$ z = C_z x + C_{d,z} \hat d @f$, at y_ref under the estimate,
+ * @f$ z = C_z x + C_{d,z} \hat d @f$, at `y_ref` under the estimate:
  * @f[
  *   \begin{bmatrix} A-I & B \\ C_z & 0 \end{bmatrix}
  *   \begin{bmatrix} x_t \\ u_t \end{bmatrix}
  *   =
  *   \begin{bmatrix} -B_d\hat d \\ y_{\mathrm{ref}} - C_{d,z}\hat d \end{bmatrix},
  * @f]
- * solved once at design for unit d and y_ref (the result's `target`), and the QP is posed in
- * deviations from (x_t, u_t). At a steady state of the closed loop the innovation is zero, so the
- * readings match the model with d̂ and z = y_ref whatever the true disturbance or model error: no
- * offset under constant disturbances and plant/model mismatch. The estimator holds deviations from
- * the target (FixedGainObserver with the filter's fixed gain, anchored by SteadyStateTarget each
- * tick), so the QP's gradient stays a sum of small terms however far the plant sits from zero (a
- * temperature at 200 °C, a position in metres at micrometre precision).
+ * solved once at design time for unit `d` and `y_ref` (the result's `target`). The QP is posed in
+ * deviations from @f$ (x_t, u_t) @f$. At a steady state of the closed loop the innovation is zero,
+ * so the readings match the model with `d̂`, and `z = y_ref` whatever the true disturbance or model
+ * error. The law then has no offset under constant disturbances and plant/model mismatch. The
+ * filter holds deviations from the target, so the QP's gradient stays a sum of small terms however
+ * far the plant is from zero (a temperature at 200 °C, a position in metres at micrometre
+ * precision).
  *
- * @note Compare with MATLAB®'s mpc(plant, Ts, p, m), p = NP and m = NC, with its built-in
- *       estimator (setindist, setoutdist, getEstimator) and mpcmove(mpcobj, xc, ym, r).
+ * @note Compare with MATLAB®'s `mpc(plant, Ts, p, m)`, with `p = NP` and `m = NC`, its built-in
+ *       estimator (`setindist`, `setoutdist`, `getEstimator`) and `mpcmove(mpcobj, xc, ym, r)`.
  * @see "Predictive Control with Constraints" (Maciejowski, 2002), ch. 2–3: the condensed Δu
  *      formulation
  * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
@@ -496,48 +499,49 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
  * @brief Designs a constrained linear MPC from a continuous plant and a continuous cost, its QP on
  *        the ZOH model at Ts and its weights per second.
  *
- * The QP is that of design::mpc(discretize(plant, Ts), …), with the cost in continuous time: the
- * weights are per second, like those of the sampled-data LQ designs (state_feedback(plant, Ts, …)).
- * Qy weights the output error integrated over each period, exactly under the held input, and a
- * TerminalCost's Qy the last period's; Ru weights the input's deviation integrated over the
- * period, and RΔu the input rate Δu/Ts, so a move costs Δuᵀ·RΔu·Δu / Ts. A terminal cost (the
- * default, and an InvariantSet's) is the cost-to-go of that period cost. The same weights at a
- * shorter Ts, with the horizons in steps rescaled to the same seconds, give nearly the same loop.
+ * The QP is that of `design::mpc(discretize(plant, Ts), …)`, with the cost in continuous time, as
+ * in the sampled-data LQ designs, `state_feedback(plant, Ts, …)`. `Qy` weights the output error
+ * integrated over each period, exactly, under the held input, and the `Qy` of a `TerminalCost`
+ * weights the last period's. `Ru` weights the input's deviation integrated over the period. `Rdu`
+ * weights the input rate `Δu / Ts`, so a move costs `Δuᵀ·Rdu·Δu / Ts`. A DARE terminal cost (the
+ * default, and that of an `InvariantSet`) is the cost-to-go of that period cost. The same weights
+ * at a shorter `Ts`, with `NP` and `NC` rescaled to the same time in seconds, give nearly the same
+ * loop.
  *
- * The options are those of mpc(sys, cost, opts…) and mean the same. It is refused as the discrete
- * form is, and as below.
+ * The options are those of `mpc(sys, cost, opts…)` and mean the same. The design is refused as the
+ * discrete form is, and as below.
  *
- * @tparam NP Prediction horizon (steps, NP ≥ 1; 0 does not compile)
- * @tparam NC Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
- * @param plant The continuous plant, a StateSpace or a linearization that carries its operating point; C its outputs, D = 0 on those the QP weighs or bounds.
- * @param Ts The law's sample period, finite and positive [s].
- * @param cost The continuous cost, its weights per second.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref MPCResult at Ts; deploy it with `MPC law{res}`.
+ * @tparam NP Prediction horizon in steps (NP ≥ 1; 0 does not compile)
+ * @tparam NC Control horizon in moves (1 ≤ NC ≤ NP, else it does not compile; equal to NP with an InvariantSet)
+ * @param plant Continuous plant: a `StateSpace`, or a linearization, which carries its operating point. `C` gives its outputs, with `D = 0` on those the QP weights or bounds.
+ * @param Ts Sample period of the law [s], finite and positive.
+ * @param cost Continuous-time cost, its weights per second.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return An @ref MPCResult at Ts. Deploy it with `MPC law{res}` or `Law<kRes, T>`.
  *
  * @par Options
- * - `OutputLimits`: on the sampled form it holds at the samples.
+ * - `OutputLimits`: holds at the samples. Nothing bounds the output between them.
  *
  * @par Errors
- * - `invalid_sample_time`: the plant is already discrete, or Ts is not finite and positive.
- * - `invalid_parameter`: an InputDelay or an OutputDelay that is negative, not finite or longer
- *   than its N·Ts.
+ * - `invalid_sample_time`: the plant is already discrete, or `Ts` is not finite and positive.
+ * - `invalid_parameter`: an `InputDelay` or an `OutputDelay` that is negative, not finite or longer
+ *   than its `N·Ts`.
  * - `bad_weights`: a weight that is not finite once the plant is sampled.
- * - `not_converged`: the plant does not discretize: the model overflows within one period.
+ * - `not_converged`: the plant does not discretize, since the model overflows within one period.
  *
  * @par Algorithm
- * On the sampled form each period's integral is a quadratic form in the state, the input, the
- * disturbance and the reference, cross terms included, computed exactly by one Van Loan
- * exponential, as the sampled-data LQ designs discretize their cost. The cost is
+ * Each period's integral is a quadratic form in the state, the input, the disturbance and the
+ * reference, cross terms included. One Van Loan exponential computes it exactly, as the
+ * sampled-data LQ designs discretize their cost. The cost is
  * @f[
  *   J = \sum_{k=0}^{NP-1} \int_{kT_s}^{(k+1)T_s} \lVert y(t) - y_{r,k} \rVert^2_{Q_y} dt + V_f
  *     + \sum_{k=0}^{NC-1} T_s \Bigl( \bigl\lVert \tfrac{\Delta u_k}{T_s} \bigr\rVert^2_{R_{\Delta u}}
  *     + \lVert u_k - u_{t,k} \rVert^2_{R_u} \Bigr) + \rho_\varepsilon\, \varepsilon^2,
  * @f]
- * with @f$ y(t) = C x(t) + D u_k @f$ under the held input, @f$ R_{\Delta u} @f$ on the rate
- * @f$ \Delta u/T_s @f$ (the Riemann sum of @f$ \int \dot u^\top R_{\Delta u} \dot u\, dt @f$) and
- * @f$ V_f @f$ the cost-to-go of this period cost from @f$ z_{NP} @f$, or with a TerminalCost none
- * and @f$ Q_{y,N} @f$ on the last period.
+ * with @f$ y(t) = C x(t) + D u_k @f$ under the held input. @f$ R_{\Delta u} @f$ is on the rate
+ * @f$ \Delta u/T_s @f$ (the Riemann sum of @f$ \int \dot u^\top R_{\Delta u} \dot u\, dt @f$).
+ * @f$ V_f @f$ is the cost-to-go of this period cost from @f$ z_{NP} @f$. With a `TerminalCost`
+ * there is no @f$ V_f @f$, and @f$ Q_{y,N} @f$ weights the last period.
  *
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
  * @see state_feedback(plant, Ts, …) for the same discretization of an LQ cost

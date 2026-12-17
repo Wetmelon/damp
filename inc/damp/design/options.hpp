@@ -57,54 +57,54 @@ namespace damp::design {
  */
 namespace kind {
 
-struct ActuatorLimits {};        ///< ActuatorLimits: the command's limits
-struct ActuatorRateLimits {};    ///< ActuatorRateLimits: the move's limits
-struct DisturbanceLimits {};     ///< DisturbanceLimits: the disturbance estimate's limits
-struct OperatingPointLimits {};  ///< OperatingPointLimits: an extremum-seeking law's operating point's limits
-struct DemandLimit {};           ///< DemandLimit: what an LQ gain's outer terms ask of a state
-struct IntegralAction {};        ///< IntegralAction: integrators on y_ref − y
-struct TrackedOutputs {};        ///< TrackedOutputs: the outputs the target holds at y_ref
-struct Disturbance {};           ///< InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance: a disturbance model
-struct MeasuredDisturbance {};   ///< MeasuredDisturbance: a disturbance read each tick
-struct KalmanNoise {};           ///< KalmanNoise: a Kalman filter's noise
-struct ObserverPoles {};         ///< ObserverPoles or ObserverJordanPoles: a placed filter's poles
+struct ActuatorLimits {};        ///< ActuatorLimits: bounds on the control command
+struct ActuatorRateLimits {};    ///< ActuatorRateLimits: bounds on the command's rate
+struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
+struct OperatingPointLimits {};  ///< OperatingPointLimits: bounds on an extremum-seeking controller's operating point
+struct DemandLimit {};           ///< DemandLimit: bounds on what an LQ gain's outer terms ask of one state
+struct IntegralAction {};        ///< IntegralAction: integral states on y_ref − y
+struct TrackedOutputs {};        ///< TrackedOutputs: the outputs held at y_ref
+struct Disturbance {};           ///< InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance: a model of an unmeasured disturbance
+struct MeasuredDisturbance {};   ///< MeasuredDisturbance: a disturbance measured each tick
+struct KalmanNoise {};           ///< KalmanNoise: a Kalman filter's process and measurement noise
+struct ObserverPoles {};         ///< ObserverPoles or ObserverJordanPoles: a pole-placed filter's error poles
 struct ObserverGain {};          ///< ObserverGain: a filter's gain, given
-struct InputDelay {};            ///< InputDelay: the input arrives late
-struct OutputDelay {};           ///< OutputDelay: the reading arrives late
-struct Handover {};              ///< Handover: an LQ law's fade after track()
+struct InputDelay {};            ///< InputDelay: input transport delay
+struct OutputDelay {};           ///< OutputDelay: measurement transport delay
+struct Handover {};              ///< Handover: the fade of an LQ law's command after track()
 struct GainSpec {};              ///< LQRCost, Poles, JordanPoles or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
 struct ClassicalDOBSpec {};      ///< ClassicalDOBSpec: design::classical_dob's Q filter, the argument after the plant (and Ts), never an option
-struct OutputLimits {};          ///< OutputLimits: an MPC's bounded outputs
-struct StateLimits {};           ///< StateLimits: an MPC's or an MHE's bounded states
-struct Terminal {};              ///< DareCost, InvariantSet or TerminalCost: an MPC's terminal ingredient (none: the DARE cost)
-struct QPIterations {};          ///< QPIterations: a QP's iteration budget
-struct Rule {};                  ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, which is an argument, never an option
+struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
+struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states
+struct Terminal {};              ///< DareCost, InvariantSet or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
+struct QPIterations {};          ///< QPIterations: a QP's iteration limit per tick
+struct Rule {};                  ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
 struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filter
 struct SetpointWeights {};       ///< SetpointWeights: a PID's setpoint weights
-struct AntiWindup {};            ///< AntiWindup: a PID's or a PR's tracking time and the clamp on its memory
-struct Harmonics {};             ///< Harmonics: a PR law's resonances, at harmonics of its fundamental
-struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight propagated each tick
-struct ParameterLimits {};       ///< ParameterLimits: the box an RLS projects its estimate into
-struct InitialEstimate {};       ///< InitialEstimate: the estimate an RLS or an EncoderTracker starts from
-struct InnovationDeadband {};    ///< InnovationDeadband: an innovation a DOB takes as 0
+struct AntiWindup {};            ///< AntiWindup: a PID's or a PR's tracking time and the limits on its memory
+struct Harmonics {};             ///< Harmonics: a PR law's resonances at harmonics of its fundamental
+struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight, propagated each tick
+struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
+struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
+struct InnovationDeadband {};    ///< InnovationDeadband: the size below which a DOB ignores an innovation
 struct ComplementaryEstimate {}; ///< ScalarEstimate or OrientationEstimate: what a complementary filter estimates
-struct FrequencyLimits {};       ///< FrequencyLimits: the band a SOGI-FLL or a PLL tracks in
+struct FrequencyLimits {};       ///< FrequencyLimits: the frequency band a SOGI-FLL or a PLL tracks in
 struct PLLInput {};              ///< SinglePhase, ThreePhase or PositiveSequence: the signal a PLL locks to
-struct InterpolatePosition {};   ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
-struct OperatingPoint {};        ///< OperatingPoint: the point a nonlinear model is linearized or trimmed about, a relay test oscillates about, or a design on a linearized model works about
+struct InterpolatePosition {};   ///< InterpolatePosition: an EncoderTracker's position() returns its loop's sub-count estimate
+struct OperatingPoint {};        ///< OperatingPoint: the point a model is linearized or trimmed about, a relay test oscillates about, or a design works about
 struct JacobianStep {};          ///< JacobianStep: the relative step of a central-difference Jacobian
-struct RestTolerance {};         ///< RestTolerance: the drift a linearization or a trim takes for rest, and the output it takes for 0
+struct RestTolerance {};         ///< RestTolerance: the drift a linearization or a trim accepts as rest, and the output error it accepts as 0
 struct FixedStates {};           ///< FixedStates: the states a trim holds at the point's values
 struct FixedInputs {};           ///< FixedInputs: the inputs a trim holds at the point's values
-struct StateDerivative {};       ///< StateDerivative: the ẋ a trim solves for, other than 0
-struct LimitCycle {};            ///< LimitCycle: the half-periods a relay test discards and measures, and their spread
-struct Timeout {};               ///< Timeout: how long an experiment may run before it fails
-struct DrivenReferences {};      ///< DrivenReferences: the references of a closed inner loop the outer command drives
-struct MeasuredOutputs {};       ///< MeasuredOutputs: the plant outputs the outer law of a closed inner loop reads
+struct StateDerivative {};       ///< StateDerivative: the ẋ a trim solves for in place of 0
+struct LimitCycle {};            ///< LimitCycle: the half-periods a relay test discards and averages, and the spread it allows
+struct Timeout {};               ///< Timeout: how long a relay test may run before it fails
+struct DrivenReferences {};      ///< DrivenReferences: the references of a closed inner loop that the outer command drives
+struct MeasuredOutputs {};       ///< MeasuredOutputs: the plant outputs that the outer law of a closed inner loop reads
 struct InnerTicks {};            ///< InnerTicks: the inner loop's ticks per tick of the outer loop
-struct LogStride {};             ///< LogStride: the integration steps per sample a sampled simulation records
-struct TickJitter {};            ///< TickJitter: how late a sampled simulation's ticks fire
+struct LogStride {};             ///< LogStride: the integration steps per sample that a sampled simulation records
+struct TickJitter {};            ///< TickJitter: how late the ticks of a sampled simulation fire
 
 } // namespace kind
 
@@ -112,16 +112,16 @@ struct TickJitter {};            ///< TickJitter: how late a sampled simulation'
  * @struct InitialEstimate
  * @brief Starts a recursive estimator from the estimate given, one entry per state or parameter.
  *
- * `InitialEstimate{1.25, -0.5}`, the count from the list and the scalar from its first entry, an
- * integer's double (or `InitialEstimate{{1.25, -0.5}}`, @ref values in its braces, the scalar
- * theirs); left out, 0. Another count than the design's states or parameters does not compile. The
- * design refuses an entry that is not finite with invalid_parameter.
+ * Write it as `InitialEstimate{1.25, -0.5}` or `InitialEstimate{{1.25, -0.5}}`. The count comes
+ * from the list, and the scalar from its first entry (`double` for an integer). Left out, the
+ * estimate starts from 0. A count other than the design's states or parameters does not compile,
+ * and an entry that is not finite is refused with `DesignStatus::invalid_parameter`.
  */
 template<size_t NP = 1, typename T = double>
 struct InitialEstimate {
-    static constexpr size_t parameters = NP;   ///< The parameters it gives
-    using option_kind = kind::InitialEstimate; ///< Its kind of design option
-    T values[NP] = {};                         ///< The starting estimate, one entry per state or parameter (left out, 0)
+    static constexpr size_t parameters = NP;   ///< Number of initial values
+    using option_kind = kind::InitialEstimate; ///< Design option kind
+    T values[NP] = {};                         ///< Starting estimate, one entry per state or parameter (default 0)
 };
 
 /** @brief InitialEstimate{1.25, -0.5}: NP from the list, the scalar from its first entry (double for an integer), as Poles{…}'s. */
