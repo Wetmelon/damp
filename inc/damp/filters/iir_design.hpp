@@ -919,7 +919,7 @@ template<typename T = float>
  * @brief Designs the continuous notch, for an analysis in s.
  *
  * Designs a notch, which removes a narrow band around one frequency. Use it on a mechanical resonance or
- * on mains interference. The gain is 0 at the center and 1 at DC and at high frequencies, and the −3 dB
+ * on mains interference at 50 or 60 Hz. The gain is 0 at the center and 1 at DC and at high frequencies, and the −3 dB
  * bandwidth is center/Q.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.

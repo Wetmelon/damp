@@ -23,7 +23,7 @@ tree.
 | Public API table | [REFERENCE.md](REFERENCE.md) (regen: `make refs` or `python3 tools/gen_reference.py`) |
 | API shape: design calls, delays, ticks, limits, errors, the `Law` spellings | [docs/architecture.md](docs/architecture.md) |
 | Option matrices, one line per design | [docs/design_calls.md](docs/design_calls.md) |
-| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/guide.md, examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design function, option, spec, and runtime from the headers |
+| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/getting_started.md (a first law, then build setup), docs/find_a_tool.md (tasks, and the names users know), docs/guide.md (limits, delays, ownership, handover, the tick), examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design function, option, spec, and runtime from the headers |
 | Developer front door | [README.md](README.md) (a short blurb for users, then how Damp is built and checked), [docs/architecture.md](docs/architecture.md), [docs/design_calls.md](docs/design_calls.md) |
 
 ## Build and test
@@ -224,7 +224,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 
 ### Reference pages
 
-`make site` (`tools/gen_site.py`) writes a page per public `design::` function, per option, per spec, and per runtime from the headers, through MrDocs, and a page per group of small blocks (the toolbox, the encoders' decoding). It stops on one its `CATEGORIES` or `BLOCKS` does not place. The sidebar's top level holds only what a topic is for, its main designs: a helper, a conversion, or a variant (`suggest_mpc_horizon`, `to_coeffs`) goes in `MORE`, which folds it under More functions. The full lists are the Reference and Reference index pages, `REFERENCE.md` and `REFERENCE_INDEX.md` written by the same script (`tools/gen_reference.py`) from the headers as they are. It reads these, so every one of them follows them:
+`make site` (`tools/gen_site.py`) writes a page per public `design::` function, per option, per spec, and per runtime from the headers, through MrDocs, and a page per group of small blocks (the toolbox, the encoders' decoding). It stops on one its `CATEGORIES` or `BLOCKS` does not place. The sidebar's top level holds only what a topic is for, its main designs: a helper, a conversion, or a variant (`suggest_mpc_horizon`, `to_coeffs`) goes in `MORE`, which folds it under More functions. `PLAIN_NAMES` says beside an acronym what it stands for. The search (`search.js`) reads each page's lede and the tables of docs/find_a_tool.md, so a design that users look for by a task or by MATLAB®'s name needs its row there. The full lists are the Reference and Reference index pages, `REFERENCE.md` and `REFERENCE_INDEX.md` written by the same script (`tools/gen_reference.py`) from the headers as they are. It reads these, so every one of them follows them:
 
 - **A design's overloads:**
   - `@brief`: one sentence on what that form designs, shown beside the form's call under Description and as the call builder's tooltip on the form.

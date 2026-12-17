@@ -1,6 +1,6 @@
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// Keep in sync with the Canonical path snippet in docs/guide.md.
+// Keep in sync with the snippet under "A first law" in docs/getting_started.md.
 
 #include "damp/control.hpp"
 using namespace damp;
@@ -37,7 +37,7 @@ static constexpr auto kRes = design::state_feedback(
 );
 
 // The LQI in single precision, its gains and limits constants of the type. A failed design does not compile.
-// static keeps the design and its law in the file that ticks them (see "Sharing a design between files").
+// static keeps the design and its law in the file that ticks them (the guide, "Sharing a design between files").
 static constinit Law<kRes, float> law;
 
 int main() {

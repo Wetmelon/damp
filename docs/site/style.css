@@ -41,6 +41,7 @@ button.tips[aria-pressed=true]::before{background:var(--red);border-color:var(--
 .dl>summary{display:flex;align-items:center;min-height:34px;padding:0 12px;font:500 13px Inter,sans-serif;border:1px solid var(--rule);border-radius:6px;background:var(--bg)}
 .dl>summary::before{display:none}
 .dl>div{position:absolute;right:0;top:40px;z-index:6;display:flex;flex-direction:column;min-width:260px;padding:6px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);box-shadow:0 8px 24px rgb(0 0 0/.2)}
+.dl>div b{padding:8px 10px 3px;font:600 12px/1 Inter,sans-serif;color:var(--mute)}
 .dl>div a{padding:9px 10px;border-radius:5px;text-decoration:none;font-size:14px}
 .dl>div a:hover{background:var(--soft)}
 .onepage+.onepage{margin-top:56px;padding-top:28px;border-top:3px solid var(--rule)}
@@ -77,9 +78,21 @@ nav.side .docs a:hover,nav.side .docs a.on{background:var(--soft)}
 nav.side .docs a.on{box-shadow:inset 2px 0 0 var(--red)}
 nav.side details.sub{margin-left:13px;border-left:1px solid var(--rule)}
 nav.side details.sub>summary{font-size:13px;color:var(--mute)}
-nav.side .navsub{display:block;margin-left:13px;padding:7px 8px 2px 14px;border-left:1px solid var(--rule);font:600 12px/1.4 Inter,sans-serif;color:var(--mute)}
 nav.side [hidden]{display:none!important}
 nav.side .none{color:var(--mute);margin:14px 2px}
+/* A topic: its name opens its page, its arrow folds it. A design's plain name stands beside it */
+nav.side details.cat>summary>a{display:inline;margin:0;padding:0;border:0;font:inherit;color:inherit;background:none;overflow-wrap:normal}
+nav.side details.cat>summary>a:hover{text-decoration:underline;background:none}
+nav.side details.cat>summary>a.on{border:0;padding:0;background:none;box-shadow:inset 0 -2px 0 var(--red)}
+nav.side details.cat a i{font:normal 12px/1 Inter,sans-serif;margin-left:6px;opacity:.75}
+/* The search's results, in the tree's place */
+#qres{margin-top:10px}
+#qres a{display:grid;grid-template-columns:fit-content(75%) minmax(0,1fr);gap:1px 8px;align-items:baseline;padding:8px;border-radius:5px;text-decoration:none}
+#qres a+a{border-top:1px solid var(--rule)}
+#qres a:hover,#qres a:focus{background:var(--soft);outline:none;box-shadow:inset 2px 0 0 var(--red)}
+#qres b{font:600 13px/1.4 "JetBrains Mono",monospace;overflow-wrap:anywhere}
+#qres small{font-size:11.5px;color:var(--mute);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#qres span{grid-column:1/-1;font-size:12.5px;line-height:1.4;color:var(--mute);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
 /* Page heads. One rule for a page's text: what a row or a section names is --ink, its prose --text, and its labels --mute */
 main{color:var(--text)}
@@ -93,6 +106,7 @@ h1.home{font:700 clamp(44px,5vw,64px)/1 "Inter Tight",sans-serif;letter-spacing:
 .intro{font-size:16.5px;margin:0 0 6px}
 .meta{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:14px;color:var(--mute);margin-bottom:6px}
 .meta b{color:var(--ink);font-weight:500}
+.foot p{margin:0 0 10px;font-size:14px;color:var(--text)}
 .foot{margin-top:56px;padding-top:14px;border-top:1px solid var(--rule);font-size:12.5px;color:var(--mute)}
 .note{font-size:13.5px;color:var(--mute);margin:10px 0 0}
 h2{font:600 26px/1.15 "Inter Tight",sans-serif;letter-spacing:-.02em;margin:50px 0 14px;padding-top:14px;border-top:1px solid var(--rule)}
@@ -100,6 +114,13 @@ h3{font:600 17px/1.3 "Inter Tight",sans-serif;margin:26px 0 8px}
 .links{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 4px}
 .links a{border:1px solid var(--rule);border-radius:6px;padding:8px 14px;text-decoration:none;font-weight:500;font-size:15px;background:var(--bg)}
 .links a:hover{border-color:var(--red)}
+.links a.main{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+/* The front page: what Damp is, and the ways to get it */
+.points>div{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border-radius:8px;background:var(--panel);border:1px solid var(--rule)}
+.cards.two{grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))}
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px 28px}
+.ways>div:nth-child(2){grid-row:span 2}  /* CMake's block is as tall as the two beside it */
+.ways h3{margin:0 0 4px}.ways p{margin:0 0 8px}.ways pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-top:16px}
 .cards a{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border:1px solid var(--rule);border-radius:8px;text-decoration:none;background:var(--bg)}
 .cards a:hover{border-color:var(--red)}

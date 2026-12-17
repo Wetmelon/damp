@@ -4,8 +4,10 @@
 MrDocs (Clang) reads inc/damp into XML, tools/option_table.py gives each design's option list,
 and this script writes static HTML into docs/site/build/, ready for GitHub Pages:
 
-    docs/site/build/index.html             the front page: README.md's own words, then a line per category
-    docs/site/build/designs.html           Topics: every design function, runtime, and block with a page, by topic
+    docs/site/build/index.html             the front page: README.md's own words, how to get the library, the topics, and where to get help
+    docs/site/build/designs.html           Topics: a card per topic
+    docs/site/build/topic.<slug>.html      one per topic: its designs, runtimes, blocks, options, and specs, a line each
+    docs/site/build/search.js              what the sidebar's search reads: every page, every doc's headings, and every public name
     docs/site/build/reference.html         every public name by domain, REFERENCE.md (tools/gen_reference.py)
     docs/site/build/reference-index.html   every public name from A to Z, REFERENCE_INDEX.md
     docs/site/build/guide.html, …          the Markdown docs in DOCS, so the site reads offline (markdown-it-py)
@@ -48,6 +50,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import NamedTuple
@@ -121,6 +124,13 @@ SKIP_DIRS = {"simulation"}
 SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29_backend.hpp", "matlab.hpp", "workbench.hpp"}
 
 GITHUB = "https://github.com/Wetmelon/damp"
+PLATFORMIO = "https://registry.platformio.org/libraries/wetmelon/damp"
+DISCORD = "https://discord.gg/CEF3n5g"  # "Control Engineering", the r/ControlTheory community's server: not Damp's own
+
+
+def library_zip() -> str:
+    """The source archive of the release README.md names: inc/ is the library."""
+    return f"{GITHUB}/archive/refs/tags/v{readme()['version']}.zip"
 
 
 # --- The site's map ----------------------------------------------------------------------------
@@ -196,6 +206,13 @@ MORE = {
     "project_affine", "cbf_relative_degree_1", "unbounded_bound",
     "steinhart_hart", "thermistor_beta",
 }
+# What a design's name stands for, beside it in the sidebar where the name alone says nothing.
+PLAIN_NAMES = {
+    "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
+    "esc": "extremum seeking", "mhe": "moving horizon", "eso": "extended state", "dob": "disturbance", "classical_dob": "Ohnishi's",
+    "eskf_imu": "no magnetometer", "eskf_marg": "with magnetometer", "ins_eskf": "navigation", "pll": "phase-locked loop", "sogi_fll": "frequency lock",
+    "rls": "least squares", "prbs": "binary sequence", "fir": "linear phase", "minreal": "minimal model", "solve_miqp": "integers",
+}
 # The spec slots whose type is a template argument no `<design>_spec` list names: the types each takes, by design and argument.
 SLOT_TYPES = {
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
@@ -239,7 +256,6 @@ CATEGORY_NOTES = {
     "QP solver settings": "Penalty, tolerances, and iteration cap of the ADMM solver.",
 }
 SECTION_TITLES = {"design": "Designs", "option": "Options", "spec": "Specs", "runtime": "Runtimes", "block": "Blocks"}
-SHARED_TOPIC = "Design options"  # the sidebar's last topic: the options and specs several topics share
 SECTION_HOME = {"design": "designs.html", "option": "options.html", "spec": "specs.html", "runtime": "designs.html", "block": "designs.html"}
 
 
@@ -262,8 +278,8 @@ def check_placed(have: dict[str, list[str]]) -> dict[str, str]:
             problems.append(f"no {kind} page for {', '.join(stale)}")
         if twice:
             problems.append(f"{', '.join(twice)} placed twice")
-        if kind == "design" and (gone := sorted(MORE - set(names))):
-            problems.append(f"MORE names {', '.join(gone)}, which is no design function")
+        if kind == "design" and (gone := sorted((MORE | set(PLAIN_NAMES)) - set(names))):
+            problems.append(f"MORE or PLAIN_NAMES names {', '.join(gone)}, which is no design function")
         for cat, ns in CATEGORIES[kind]:
             for n in ns:
                 where[page_file(kind, n)] = cat
@@ -277,6 +293,10 @@ def check_placed(have: dict[str, list[str]]) -> dict[str, str]:
 
 def page_file(kind: str, name: str) -> str:
     return f"{kind}.{slug(name) if kind == 'block' else name}.html"
+
+
+def topic_file(cat: str) -> str:
+    return f"topic.{slug(cat)}.html"
 
 
 def check_design_calls(c: Corpus) -> None:
@@ -420,6 +440,7 @@ class Corpus:
             self.records.setdefault(rec.findtext("name") or "", []).append(rec)
         for recs in self.records.values():
             recs.sort(key=lambda x: x.find("template/primary") is not None)
+        self.typedefs = [t for t in self.root.iter("typedef") if self.scope(t) == "damp"]
         self.design_fns: dict[str, list[ET.Element]] = {}  # the public design:: functions by name
         for f in self.root.iter("function"):
             if f.find("loc/defLoc") is not None and self.scope(f) == "damp::design":
@@ -880,7 +901,7 @@ def warn(message: str) -> None:
 
 @functools.lru_cache(maxsize=None)
 def readme() -> dict[str, str]:
-    """README.md's own words for the front page: its tagline, its first paragraph, its version, and its first sample,
+    """README.md's own words for the front page: its tagline, its version, and its first sample,
     and the trademark paragraph of every page's foot."""
     text = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     top = text.split("\n## ", 1)[0]
@@ -889,11 +910,11 @@ def readme() -> dict[str, str]:
     words = [p for p in paras if not re.match(r"v\d", p)]
     sample = re.search(r"^## (Plant[^\n]*)\n.*?^```cpp\n(.*?)^```\n\n([^\n]*)", text, re.M | re.S)
     marks = re.search(r"^## Trademarks\n\n(.*?)(?:\n\n|\Z)", text, re.M | re.S)
-    if len(words) < 2 or not version or not sample or not marks:
-        sys.exit("gen_site: README.md has lost what the site shows: a tagline and a paragraph before the first ##, "
+    if not words or not version or not sample or not marks:
+        sys.exit("gen_site: README.md has lost what the site shows: a tagline before the first ##, "
                  "a line starting v<version>, a ```cpp sample under ## Plant …, and a paragraph under ## Trademarks")
     after = re.match(r"[^.]*\.", sample.group(3))
-    return {"tagline": words[0], "intro": words[1], "version": version.group(1), "title": sample.group(1).strip(),
+    return {"tagline": words[0], "version": version.group(1), "title": sample.group(1).strip(),
             "sample": sample.group(2).rstrip(), "after": after.group(0) if after else "",
             "trademarks": " ".join(marks.group(1).split())}
 
@@ -1003,7 +1024,8 @@ THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme")
 def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
     """A page: the top bar (tab: the page's kind, or a doc's page), the sidebar, the body, and the page's contents."""
     toc_html = "".join(f'<a href="#{a}">{esc(t)}</a>' for a, t in toc)
-    tabs = [(("guide.html",), "guide.html", "Guide"), (("examples.html",), "examples.html", "Examples"), (tuple(SECTION_HOME), "designs.html", "Topics"), (("full",), FULL_LISTS[0][3], "Reference")]
+    guides = tuple(page for _, _, page in DOCS[:START_DOCS - 1])  # Examples has a tab of its own
+    tabs = [(guides, guides[0], "Guide"), (("examples.html",), "examples.html", "Examples"), (("design", "runtime", "block"), "designs.html", "Topics"), (("full", "option", "spec"), FULL_LISTS[0][3], "Reference")]
     tabs_html = "".join(f'<a href="{h}"{" aria-current=page" if tab in k else ""}>{t}</a>' for k, h, t in tabs)
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1020,7 +1042,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <header class="top">
   <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
-  <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>Offline archive (.zip)</a><a href="{ONE_PAGE}">Single-page edition (read or print)</a></div></details>
+  <details class="dl"><summary>Download</summary><div><b>Damp</b><a href="{library_zip()}">Library v{esc(readme()["version"])} (.zip)</a><a href="index.html#get">PlatformIO, CMake</a><a href="{GITHUB}/releases">All releases</a><b>These docs</b><a href="{ZIP_NAME}" download>Offline archive (.zip)</a><a href="{ONE_PAGE}">Single page (read or print)</a></div></details>
   <button type="button" class="tips" aria-pressed="true">Tooltips</button>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
   <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
@@ -1030,10 +1052,11 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <main>
 <div class="crumb">{crumb}</div>
 {body}
-<footer class="foot">{esc(readme()["trademarks"])}</footer>
+<footer class="foot"><p>Something wrong or unclear{" on this page" if title else ""}? <a href="{GITHUB}/issues/new{"?title=" + urllib.parse.quote(f"Docs, {title}: ") if title else ""}">Open an issue</a>, or see <a href="index.html#help">where to get help</a>.</p>{esc(readme()["trademarks"])}</footer>
 </main>
 <nav class="toc" aria-label="On this page">{"<b>On this page</b>" + toc_html if toc else ""}</nav>
 </div>
+<script src="search.js"></script>
 <script src="site.js"></script>
 <script>window.MathJax={{tex:{{inlineMath:[["\\\\(","\\\\)"]]}},svg:{{fontCache:"global"}}}};</script>
 <script defer src="{VENDOR_JS}"></script>
@@ -1057,16 +1080,16 @@ def in_topic(kind: str, cat: str) -> list[str]:
 
 
 def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topic]:
-    """The sidebar's topics. An option or a spec that designs of one topic alone take goes under that topic, and one that
-    several topics share under Design options, the last, by its category."""
+    """The topics. An option or a spec that designs of one topic alone take is on that topic's page, and one that several
+    topics share on none: options.html and specs.html have them all."""
     topic_of = {n: cat for cat, names in CATEGORIES["design"] for n in names}
     own: dict[str, dict[str, list[tuple[str, str]]]] = {}
     for kind in ("option", "spec"):
         for cat, names in CATEGORIES[kind]:
             for n in names:
                 topics = {topic_of[d] for d in takers.get(n, {})}
-                topic, heading = (topics.pop(), SECTION_TITLES[kind]) if len(topics) == 1 else (SHARED_TOPIC, cat)
-                own.setdefault(topic, {}).setdefault(heading, []).append((page_file(kind, n), n))
+                if len(topics) == 1:
+                    own.setdefault(topics.pop(), {}).setdefault(SECTION_TITLES[kind], []).append((page_file(kind, n), n))
 
     def functions(names: list[str]) -> list[tuple[str, str, str]]:
         return [(page_file("design", n), n, plain_text(lede_sentence(designs[n]))) for n in names]
@@ -1078,40 +1101,42 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
         runtimes = [(page_file("runtime", n), n, plain_text(brief(c.records[n][0], c))) for n in in_topic("runtime", cat)]
         # Pages of blocks are what the Toolbox is for, and a detail of any topic with designs.
         tree.append(Topic(cat, main or pages, [("Runtimes", runtimes), ("More functions", more + pages if main else more)], list(own.get(cat, {}).items())))
-    return tree + [Topic(SHARED_TOPIC, [], [], list(own.get(SHARED_TOPIC, {}).items()))]
+    return tree
 
 
 def nav_html(current: str, tree: list[Topic]) -> str:
-    """The sidebar: the docs to start from, the topics, the full lists, then the release docs, the current page's topic open, and the page marked."""
+    """The sidebar: the search, the docs to start from, the topics, the full lists, then the release docs. The current page's topic is
+    open and the page marked; a topic's name opens its page, its arrow folds it, and opening one closes the last."""
+    marked = SECTION_HOME[kind] if (kind := current.split(".")[0]) in ("option", "spec") else current  # an option's page marks Options
+
     def link(page: str, text: str, title: str = "") -> str:
-        cls = " ".join(k for k, has in (("title", page.startswith("block.")), ("on", page == current)) if has)
-        on = (f' class="{cls}"' if cls else "") + (' aria-current="page"' if page == current else "")
-        return f'<a href="{page}"{on}' + (f' title="{esc(title)}"' if title else "") + f">{esc(text)}</a>"
+        cls = " ".join(k for k, has in (("title", page.startswith("block.")), ("on", page == marked)) if has)
+        on = (f' class="{cls}"' if cls else "") + (' aria-current="page"' if page == marked else "")
+        plain = f" <i>{esc(PLAIN_NAMES[text])}</i>" if page.startswith("design.") and text in PLAIN_NAMES else ""
+        return f'<a href="{page}"{on}' + (f' title="{esc(title)}"' if title else "") + f">{esc(text)}{plain}</a>"
 
     def docs(heading: str, entries: list[tuple[str, str, str]]) -> str:
         return f'<div class="navsec docs"><span class="navh">{heading}</span>' + "".join(link(page, t) for t, _, page in entries) + "</div>"
 
-    out = ['<input id="q" type="search" placeholder="Filter the reference" aria-label="Filter the reference">',
-           docs("Start here", DOCS[:START_DOCS]), '<div class="navsec"><a class="navh" href="designs.html">Topics</a>']
+    out = ['<input id="q" type="search" placeholder="Search (press /)" aria-label="Search the docs" autocomplete="off"><div id="qres" hidden></div><div id="tree">',
+           docs("Start here", [*DOCS[:START_DOCS], ("Get help", "", "index.html#help")]), '<div class="navsec"><a class="navh" href="designs.html">Topics</a>']
     for t in tree:
-        here = any(page == current for _, ls in t.types for page, _ in ls)
-        types = "".join(f'<span class="navsub">{esc(h)}</span>' + "".join(link(*ln) for ln in ls) for h, ls in t.types)
-        if types and t.links:  # folded at the end of the topic, behind its designs
-            types = f'<details class="cat sub"{" open" if here else ""} data-key="{esc(t.title)}/types"><summary>Options and specs</summary>{types}</details>'
-        folded, inside = "", False
+        folded, inside = "", topic_file(t.title) == current
         for heading, ls in t.folded:
             on = any(page == current for page, _, _ in ls)
             inside = inside or on
-            folded += f'<details class="cat sub"{" open" if on else ""} data-key="{esc(t.title)}/{slug(heading)}"><summary>{heading}</summary>{"".join(link(*ln) for ln in ls)}</details>' if ls else ""
-        is_open = " open" if here or inside or any(page == current for page, _, _ in t.links) else ""
-        out.append(f'<details class="cat"{is_open} data-key="{esc(t.title)}"><summary>{esc(t.title)}</summary>{"".join(link(*ln) for ln in t.links)}{folded}{types}</details>')
-    out += ["</div>", docs("Full list", [(t, src, page) for t, _, src, page, _ in FULL_LISTS]), docs("Releases", DOCS[START_DOCS:]), '<p class="none" id="qnone" hidden>No page matches. The <a href="reference-index.html">reference index</a> has every name.</p>']
+            folded += f'<details class="cat sub"{" open" if on else ""}><summary>{heading}</summary>{"".join(link(*ln) for ln in ls)}</details>' if ls else ""
+        is_open = " open" if inside or any(page == current for page, _, _ in t.links) else ""
+        out.append(f'<details class="cat" name="topic"{is_open}><summary>{link(topic_file(t.title), t.title)}</summary>{"".join(link(*ln) for ln in t.links)}{folded}</details>')
+    lists = [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
+    out += ["</div>", docs("Full list", lists), docs("Releases", DOCS[START_DOCS:]), "</div>"]
     return "".join(out)
 
 
 def crumb_html(kind: str, cat: str) -> str:
-    index = "" if SECTION_HOME[kind] == "designs.html" else f'<a href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a> › '
-    return f'<a href="designs.html">Topics</a> › {index}<a href="{SECTION_HOME[kind]}#{slug(cat)}">{esc(cat)}</a>'
+    if SECTION_HOME[kind] == "designs.html":
+        return f'<a href="designs.html">Topics</a> › <a href="{topic_file(cat)}">{esc(cat)}</a>'
+    return f'<a href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a> › <a href="{SECTION_HOME[kind]}#{slug(cat)}">{esc(cat)}</a>'
 
 
 def details(summary: str, inner: str, sub: str = "", open_: bool = False, id_: str = "") -> str:
@@ -1669,6 +1694,11 @@ def tparams_table(rec: ET.Element, c: Corpus) -> str:
     return table(["Argument", "Meaning"], rows) if rows else ""
 
 
+def other_names(name: str, c: Corpus) -> list[ET.Element]:
+    """The aliases of a runtime: LQR and LQG, of StateFeedback."""
+    return [t for t in c.typedefs if re.match(rf"{name}<", type_text(t.find("type")))]
+
+
 def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> tuple[str, list[tuple[str, str]]]:
     """A runtime's page: what it runs, the designs it is built from, its construction, and its object functions."""
     rec = c.records[name][0]
@@ -1680,7 +1710,7 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     members = next((b for b in text if b.tag == "code" and (t := md_table(b)) and t[0][0] == "Member"), None)
     section("description", "Description", blocks([b for b in text if b is not members], c), toc, body)
 
-    aliases = [t for t in c.root.iter("typedef") if c.scope(t) == "damp" and re.match(rf"{name}<", type_text(t.find("type")))]
+    aliases = other_names(name, c)
     section("names", "Other names", table(["Name", "What it is"], [[f"<code>{esc(t.findtext('name'))}</code>", stopped(brief(t, c)) or f"<code>{esc(type_text(t.find('type')))}</code>"] for t in aliases]) if aliases else "", toc, body)
 
     by = [n for n, d in designs.items() if name in c.runs.get(n, [])]
@@ -1765,7 +1795,9 @@ def table(head: list[str], rows: list[list[str]], cls: str = "") -> str:
     return f'<div class="scroll"><table class="stack {cls}"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
 
 
-DOCS = [  # The user docs written as pages, (title, source, page); the first four are the front page's links row. The developer docs (architecture.md, design_calls.md, AGENTS.md) stay on GitHub.
+DOCS = [  # The user docs written as pages, (title, source, page); the first START_DOCS are the front page's links row. The developer docs (architecture.md, design_calls.md, AGENTS.md) stay on GitHub.
+    ("Getting started", "docs/getting_started.md", "getting-started.html"),
+    ("Find a tool", "docs/find_a_tool.md", "find-a-tool.html"),
     ("Guide", "docs/guide.md", "guide.html"),
     ("Examples", "examples/README.md", "examples.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
@@ -1782,8 +1814,7 @@ FULL_LISTS = [
     ("Reference index", "idx", "REFERENCE_INDEX.md", "reference-index.html", 'Every public name of the library, from A to Z. The <a href="reference.html">reference</a> has the same names by domain.'),
 ]
 DOC_PAGES |= {src: page for _, _, src, page, _ in FULL_LISTS}
-LINKS_ROW = 4
-START_DOCS = 2  # the sidebar's Start here; the rest are its Releases
+START_DOCS = 4  # the sidebar's Start here; the rest are its Releases
 
 
 TYPE_PAGES: dict[str, str] = {}  # an option's or a spec's name -> its page, for a doc's link to its header
@@ -1898,14 +1929,39 @@ def doc_page(src: str, text: str | None = None) -> tuple[str, str, list[tuple[st
 
 
 
-def landing(designs: dict[str, Design], option_recs: list[tuple[str, ET.Element]], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+FRONT_INTRO = "Give Damp a model of your plant and what you want from it. It designs the controller or the estimator while your firmware compiles, and gives you a small object to call on every tick. Your simulation runs that same object."
+# What the front page says of Damp under its sample, a heading and a line each. README.md's "How it's built" has the detail.
+FRONT_POINTS = [
+    ("Designed at compile time", "The compiler solves for the gains and keeps them as constants. A design that fails doesn't compile. The same calls also run at startup."),
+    ("Small on the target", "No heap, exceptions, or virtual functions, and every loop has a fixed bound. An option you leave out costs no code and no RAM."),
+    ("Simulate what you flash", "The simulation on your PC calls the same object as the firmware, with the same gains and limits."),
+    ("Your toolchain", "C++20 with GCC 13.3 or Clang 19 and newer, on the standard library, on ETL, or with no C++ standard headers."),
+]
+
+
+def landing() -> tuple[str, list[tuple[str, str]]]:
+    """The front page of the library, not only of its docs: what it is, how to get it, what's in it, and where to get help."""
     r = readme()
-    links = "".join(f'<a href="{page}">{esc(t)}</a>' for t, _, page in DOCS[:LINKS_ROW])
-    body = ['<h1 class="home">Damp</h1>', f'<p class="lede">{md_inline(r["tagline"])}</p>', f'<p class="intro">{md_inline(r["intro"])}</p>', f'<div class="links">{links}</div>']
+    body = ['<h1 class="home">Damp</h1>', f'<p class="lede">{md_inline(r["tagline"])}</p>', f'<p class="intro">{FRONT_INTRO}</p>',
+            f'<div class="links"><a class="main" href="{DOCS[0][2]}">Get started</a><a href="{library_zip()}">Download v{esc(r["version"])}</a><a href="{GITHUB}">GitHub</a></div>',
+            '<p class="note">Alpha: the API can change between 0.x versions, so pin one. Boost Software License 1.0: free in commercial products, with no notice needed in a binary.</p>']
     toc: list[tuple[str, str]] = []
-    sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])} From README.md.</p>'
+    sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])}</p>'
     section("sample", r["title"], sample, toc, body)
-    section("topics", "Topics", topic_cards() + INDEX_LINKS, toc, body)
+    body.append('<div class="cards two points">' + "".join(f"<div><b>{esc(h)}</b><span>{esc(t)}</span></div>" for h, t in FRONT_POINTS) + "</div>")
+    get = (f'<div class="ways"><div><h3>Download</h3><p><a href="{library_zip()}">damp-{esc(r["version"])}.zip</a>, or any of the <a href="{GITHUB}/releases">releases</a>. Add its <code>inc/</code> folder to your include path. There is nothing to build or link.</p></div>'
+           f'<div><h3>CMake</h3><p>With <code>FetchContent</code>:</p><pre><code>FetchContent_Declare(damp\n    GIT_REPOSITORY {GITHUB}.git\n    GIT_TAG v{esc(r["version"])}\n    GIT_SUBMODULES "")\nFetchContent_MakeAvailable(damp)\ntarget_link_libraries(your_fw\n    PRIVATE wetmelon::damp)</code></pre></div>'
+           f'<div><h3>PlatformIO</h3><p>From the <a href="{PLATFORMIO}">registry</a>, in <code>platformio.ini</code>:</p><pre><code>lib_deps = wetmelon/damp@{esc(r["version"])}</code></pre></div></div>'
+           f'<p>Flags, compilers, and ETL are under <a href="{DOCS[0][2]}#build-setup">Build setup</a>.</p>')
+    section("get", "Get Damp", get, toc, body)
+    section("topics", "What's in it", topic_cards() + INDEX_LINKS, toc, body)
+    asks = [
+        (DOCS[1][2], "Find the right tool", "Look up a task, or the name you know from MATLAB®. The search at the top left covers both."),
+        (f"{GITHUB}/issues/new", "Ask a question or report a bug", "Open a GitHub issue. For a bug, give the Damp version, the compiler and its flags, and the smallest code that shows it."),
+        ("known-issues.html", "Known issues", "Compiler bugs that change results, and how to avoid them. What Damp doesn't do is under known limitations."),
+        (DISCORD, "Talk control engineering", "The Control Engineering server on Discord, for questions about control in general. It isn't run by Damp."),
+    ]
+    section("help", "Get help", '<div class="cards two">' + "".join(f'<a href="{h}"><b>{esc(t)}</b><span>{esc(x)}</span></a>' for h, t, x in asks) + "</div>", toc, body)
     return "\n".join(body), toc
 
 
@@ -1919,29 +1975,106 @@ def counted(cat: str) -> str:
 
 
 def topic_cards() -> str:
-    """The topics as a grid of cards, each its name, its note, and its count, a link to its section of designs.html."""
+    """The topics as a grid of cards, each its name, its note, and its count, a link to its page."""
     cards = "".join(
-        f'<a href="designs.html#{slug(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
+        f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
         f'<small>{counted(cat)}</small></a>'
         for cat, names in CATEGORIES["design"]
     )
     return f'<div class="cards">{cards}</div>'
 
 
-def designs_index(designs: dict[str, Design], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
-    body = ['<h1 class="title">Topics</h1>', '<p class="lede">The library by topic: the design functions, which run at compile time or at start-up, then the runtimes and blocks that tick on the target.</p>', INDEX_LINKS]
+def topics_index() -> tuple[str, list[tuple[str, str]]]:
+    body = ['<h1 class="title">Topics</h1>', '<p class="lede">The library by topic. Each has the design functions, which run at compile time or at start-up, and the runtimes and blocks that tick on the target.</p>']
+    return "\n".join(body + [topic_cards(), INDEX_LINKS]), []
+
+
+def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+    """A topic's overview: a line on each of its main designs, its runtimes, its blocks, its other functions, and the types only its designs take."""
+    cat, names = t.title, in_topic("design", t.title)
+    body = [f'<h1 class="title">{esc(cat)}</h1>', f'<p class="lede">{esc(CATEGORY_NOTES[cat])}</p>']
     toc: list[tuple[str, str]] = []
-    for cat, names in CATEGORIES["design"]:
-        rows = {more: [[f'<a href="design.{n}.html"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in names if (n in MORE) == more] for more in (False, True)}
-        tables = table(["Design", "What it does"], rows[False], "cat") if rows[False] else ""
-        if runtimes := in_topic("runtime", cat):
-            tables += table(["Runtime", "What it does"], [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in runtimes], "cat")
-        if titles := in_topic("block", cat):
-            tables += table(["Blocks", "What they are"], [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in titles], "cat")
-        if rows[True]:
-            tables += table(["More functions", "What it does"], rows[True], "cat")
-        section(slug(cat), cat, f'<p class="catnote">{esc(CATEGORY_NOTES[cat])}</p>' + tables, toc, body)
+
+    def rows(ns: list[str]) -> list[list[str]]:
+        return [[f'<a href="{page_file("design", n)}"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in ns]
+
+    def listed(id_: str, title: str, head: str, rs: list[list[str]]) -> None:
+        section(id_, title, table([head, "What it does"], rs, "cat") if rs else "", toc, body)
+
+    blocks_ = [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in in_topic("block", cat)]
+    listed("designs", "Designs", "Design", rows([n for n in names if n not in MORE]))
+    listed("runtimes", "Runtimes", "Runtime", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat)])
+    listed("blocks", "Blocks", "Block", blocks_)
+    listed("more", "More functions", "Function", rows([n for n in names if n in MORE]))
+    for heading, ls in t.types:
+        listed(slug(heading), heading, heading[:-1], [[f'<a href="{page}"><code>{esc(n)}</code></a>', brief(c.records[n][0], c)] for page, n in ls])
+    if t.types:
+        body.append('<p class="note">These are the ones only this topic\'s designs take. The rest are under <a href="options.html">options</a> and <a href="specs.html">specs</a>.</p>')
     return "\n".join(body), toc
+
+
+def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option_recs: list, spec_recs: list, headings: list[tuple[str, str, str]]) -> str:
+    """search.js: an entry per page, per type and function of a block page, per heading of the docs, per example, and per public name without a
+    page, each [its href, its name, where it is, its summary, more words that find it, the names it is known by elsewhere]. The words are a
+    page's lede, and what docs/find_a_tool.md says beside its name: the task, or the name MATLAB has for it, which is a name of its own."""
+    words: dict[str, list[str]] = {}
+    known: dict[str, list[str]] = {}
+    for line in (ROOT / "docs" / "find_a_tool.md").read_text(encoding="utf-8").splitlines():
+        cells = [x.strip() for x in line.strip().strip("|").split("|")]
+        if not line.startswith("|") or len(cells) < 2 or set(cells[0]) <= set("-: "):
+            continue
+        for i, name in enumerate(dict.fromkeys(re.findall(r"`(?:design::)?(\w+)", cells[1]))):
+            words.setdefault(name, []).append(cells[0].replace("`", ""))
+            if len(cells) == 2 and i == 0:  # the table of names: the row's first answer is the tool for each of them
+                known.setdefault(name, []).extend(x.lower() for x in re.findall(r"`(\w+)`", cells[0]))
+
+    # A runtime is also known by its aliases (StateFeedback: LQR) and its initials (ExtendedKalmanFilter: EKF).
+    for n in (n for _, ns in CATEGORIES["runtime"] for n in ns):
+        known.setdefault(n, []).extend((t.findtext("name") or "").lower() for t in other_names(n, c))
+        if len(initials := re.sub(r"[^A-Z]", "", n)) > 2 and initials != n:
+            known[n].append(initials.lower())
+
+    out: list[list[str]] = []
+
+    def add(href: str, name: str, where: str, summary: str, more: str = "") -> None:
+        out.append([href, name, where, plain_text(summary), " ".join([more, *words.get(name, [])]).strip(), " ".join(known.get(name, []))])
+
+    for t in tree:
+        add(topic_file(t.title), t.title, "Topic", CATEGORY_NOTES[t.title])
+
+    def functions(more: bool) -> None:
+        for cat, names in CATEGORIES["design"]:
+            for n in (n for n in names if (n in MORE) == more):
+                first = designs[n].parts[0][0]
+                lede = plain_text(inlines(first[0], c)) if first and first[0].tag == "paragraph" else ""
+                add(page_file("design", n), n, cat, lede_sentence(designs[n]), PLAIN_NAMES.get(n, "") + " " + lede)
+
+    # In the order that breaks a tie: what a reader is most likely after comes first.
+    functions(more=False)
+    for href, text, doc in headings:
+        add(href, text, doc, "")
+    for cat, names in CATEGORIES["runtime"]:
+        for n in names:
+            add(page_file("runtime", n), n, "Runtime", brief(c.records[n][0], c), cat)
+    for kind, recs in (("option", option_recs), ("spec", spec_recs)):
+        for _, r in recs:
+            add(page_file(kind, r.findtext("name") or ""), r.findtext("name") or "", SECTION_TITLES[kind][:-1], brief(r, c))
+    functions(more=True)
+    for title in BLOCKS:
+        add(page_file("block", title), title, "Toolbox", " ".join(file_brief(h) for h in BLOCKS[title]))
+    for title in BLOCKS:
+        for e in block_symbols(title, c):
+            n = e.findtext("name") or ""
+            add(f"{page_file('block', title)}#{'functions' if e.tag == 'function' else n}", n, title, brief(e, c))
+    for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
+        m = re.search(r"@brief\s+(.*)", h.read_text(encoding="utf-8"))
+        add(f"{GITHUB}/tree/main/{h.parent.relative_to(ROOT).as_posix()}", h.parent.name, "Example", esc(m.group(1).strip()) if m else "", h.parent.parent.name)
+    have = {e[1] for e in out}
+    import gen_reference  # full_lists() has read it, from the repo root
+    for name, _, domain, text, link in gen_reference.flat:
+        if name not in have:
+            out.append([f"{GITHUB}/blob/main/{link}", name, domain, re.sub(r"\$?`\$?", "", text), " ".join(words.get(name, [])), ""])
+    return "window.dampSearch=" + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n"
 
 
 INDEX_LEDES = {
@@ -2042,7 +2175,7 @@ def main() -> int:
             body = link_names(link_docs(body) if tab in SECTION_HOME else body, file, c, prose=tab in SECTION_HOME)
         if tab == "design":  # an option this page lists opens here; its "Read more" goes to its own page
             body = re.sub(r'<a href="option\.(\w+)\.html">(?=<code>)', lambda m: f'<a href="#opt-{m.group(1)}">' if f'id="opt-{m.group(1)}"' in body else m.group(0), body)
-        if tab != "full":  # too long to print
+        if tab != "full" and not file.startswith("topic."):  # the full lists are too long to print, and a topic's page repeats its designs' ledes
             pages.append((file, title, body))
         (BUILD / file).write_text(layout(title, crumb, body, nav_html(file, tree), toc, tab), encoding="utf-8", newline="\n")
         written += 1
@@ -2060,10 +2193,15 @@ def main() -> int:
     for title in BLOCKS:
         file = page_file("block", title)
         write(file, title, crumb_html("block", where[file]), block_page(title, c, where[file]), "block")
-    write("index.html", "", "", landing(designs, option_recs, c), "home")
-    write("designs.html", "Topics", "", designs_index(designs, c), "design")
+    write("index.html", "", "", landing(), "home")
+    write("designs.html", "Topics", "", topics_index(), "design")
+    for t in tree:
+        write(topic_file(t.title), t.title, '<a href="designs.html">Topics</a>', topic_page(t, designs, c), "design")
+    headings: list[tuple[str, str, str]] = []
     for _, src, page in DOCS:
         title, body, toc = doc_page(src)
+        if page in [p for _, _, p in DOCS[:START_DOCS]]:
+            headings += [(page, title, "Docs")] + [(f"{page}#{id_}", plain_text(text), title) for id_, text in re.findall(r'<h[23] id="([^"]+)">(.*?)</h', body)]
         write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), page)
     for file, title, page in full_lists(c):
         write(file, title, '<a href="index.html">Home</a>', page, "full")
@@ -2074,6 +2212,7 @@ def main() -> int:
         order += [SECTION_HOME[kind]] + [page_file(kind, n) for _, ns in CATEGORIES[kind] for n in ns]
     rank = {f: i for i, f in enumerate(order)}
     write(ONE_PAGE, "All pages", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
+    (BUILD / "search.js").write_text(search_data(tree, designs, c, option_recs, spec_recs, headings), encoding="utf-8", newline="\n")
     for f in ("style.css", "site.js", "icon.svg"):
         shutil.copyfile(SITE / f, BUILD / f)
     package(pages)

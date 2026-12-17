@@ -17,7 +17,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 
 ## No C++ standard headers
 
-- The core compiles on ETL with `ETL_NO_STL`, and with `DAMP_MATH_BACKEND_FREESTANDING` or your own `DAMP_MATH_BACKEND_HEADER` for the math ([guide](guide.md#etl-instead-of-the-standard-library)).
+- The core compiles on ETL with `ETL_NO_STL`, and with `DAMP_MATH_BACKEND_FREESTANDING` or your own `DAMP_MATH_BACKEND_HEADER` for the math ([build setup](getting_started.md#etl-instead-of-the-standard-library)).
 - `make nostd-check` emulates this with `-nostdinc++` on GCC.
 - It has also been checked by hand on Clang 19, Clang 23, and `arm-none-eabi-g++`.
 - It has not been tried on a toolchain that ships no C++ headers at all, such as `avr-gcc`.

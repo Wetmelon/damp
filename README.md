@@ -6,7 +6,7 @@ v0.6.0 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrati
 
 Design functions such as `design::state_feedback` run at compile time or at startup. The MCU keeps a small runtime object and calls its `step()` on every tick, and the host SIL runs that same object. Hardware variants are `constexpr` parameters in the same headers.
 
-**Using Damp:** add `inc/` to your include path, include `damp/control.hpp`, and start with the [user docs][docs] (the guide, examples, and reference pages for every design, option, and spec). The guide and examples also live in this repository at [docs/guide.md](docs/guide.md) and [examples/README.md](examples/README.md). To read them offline, take `damp-docs.zip` from a release, or build them with `make site`. The rest of this page is for C++ and control developers working on Damp itself.
+**Using Damp:** add `inc/` to your include path, include `damp/control.hpp`, and start with the [user docs][docs] (a first law, a table of tasks, the guide, the examples, and a page for every design, option, and runtime). They also live in this repository: [Getting started](docs/getting_started.md), [Find a tool](docs/find_a_tool.md), the [guide](docs/guide.md), and the [examples](examples/README.md). To read them offline, take `damp-docs.zip` from a release, or build them with `make site`. Questions and bug reports go in the [issues](https://github.com/Wetmelon/damp/issues). The rest of this page is for C++ and control developers working on Damp itself.
 
 ## Plant → law → tick
 

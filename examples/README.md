@@ -6,7 +6,7 @@ The folders hold host demos and software-in-the-loop (SIL) simulations that run 
 
 ## Start here
 
-For a table of tasks and a map from MATLAB® and firmware names, see [docs/guide.md](../docs/guide.md).
+For a table of tasks and a map from MATLAB® names, see [Find a tool](../docs/find_a_tool.md). To add Damp to your build, see [Getting started](../docs/getting_started.md).
 
 | Domain | Folder | Reference layout |
 | ------ | ------ | ---------------- |

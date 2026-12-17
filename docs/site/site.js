@@ -159,63 +159,53 @@
     const menu = document.querySelector(".top .menu");
     if (menu) menu.addEventListener("click", () => menu.setAttribute("aria-expanded", document.body.classList.toggle("menu-open")));
 
-    // --- The category tree: the filter opens the categories it matches; a category opened by hand
-    // stays open from page to page --------------------------------------------------------------
+    // --- The sidebar: the current page in view, and the search, which shows its results in the tree's place ---
     const side = document.getElementById("side"), q = document.getElementById("q");
     if (side) {
-        const cats = [...side.querySelectorAll("details.cat")];
-        const name = d => d.querySelector("summary").textContent, key = d => d.dataset.key;
-        const links = [...side.querySelectorAll("a:not(.navh)")].filter(a => !a.closest(".none"));
-        const about = new Map(links.map(a => [a, a.title || a.dataset.tip || ""]));
-        let kept = [];
-        try { kept = JSON.parse(sessionStorage.getItem("damp-nav") || "[]"); } catch (e) { }
-        for (const d of cats) {
-            if (kept.includes(key(d))) d.open = true;
-            d.dataset.was = d.open ? "1" : "";
-        }
-        side.addEventListener("toggle", e => {
-            if (q && q.value.trim()) return;
-            const d = e.target;
-            d.dataset.was = d.open ? "1" : "";
-            const open = cats.filter(x => x.open && !x.querySelector("a.on")).map(key);
-            try { sessionStorage.setItem("damp-nav", JSON.stringify(open)); } catch (err) { }
-        }, true);
         const on = side.querySelector("a.on");
         if (on && on.offsetTop + on.offsetHeight > side.clientHeight) side.scrollTop = on.offsetTop - side.clientHeight / 2; // only when it is out of view
-        if (q) {
-            const none = document.getElementById("qnone");
-            q.addEventListener("input", () => {
-                const v = q.value.trim().toLowerCase();
-                // A link matches by its name, its description or its topic's name; the names decide which topics' types unfold.
-                const hits = (a, s) => s.toLowerCase().includes(v) && !!v;
-                for (const a of links) {
-                    const topic = a.closest("details.cat:not(.sub)");
-                    a.dataset.hit = hits(a, a.textContent) ? "name" : hits(a, about.get(a)) ? "about" : "";
-                    a.hidden = !!v && !a.dataset.hit && !(topic && hits(a, name(topic)));
-                }
-                for (const d of cats) {
-                    d.hidden = !!v && !d.querySelector("a:not([hidden])");
-                    d.open = v ? !d.hidden && (!d.matches(".sub") || !!d.querySelector('a[data-hit="name"]')) : d.dataset.was === "1";
-                }
-                for (const s of side.querySelectorAll(".navsub")) {
-                    let a = s.nextElementSibling;
-                    while (a && a.matches("a[hidden]")) a = a.nextElementSibling;
-                    s.hidden = !a || !a.matches("a");
-                }
-                for (const h of side.querySelectorAll(".navsec")) h.hidden = !!v && !links.some(a => !a.hidden && h.contains(a));
-                const any = links.some(a => !a.hidden);
-                if (none) none.hidden = !v || any;
+    }
+    if (side && q) {
+        const tree = document.getElementById("tree"), box = document.getElementById("qres");
+        const all = (window.dampSearch || []).map(([href, name, where, about, more, known]) => ({
+            href, name, where, about, known: known.split(" "), low: name.toLowerCase(), // What an entry's kind adds to its fit: a name with no page, only its header on GitHub, comes after every one with, and a helper's type after a design.
+            kind: href.includes("/blob/") ? 100 : where === "Spec" || where === "Example" || /^block\..*#/.test(href) ? 1.5 : 0,
+            parts: name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(), text: `${about} ${where} ${more}`.toLowerCase(),
+        }));
+        const starts = w => new RegExp("(?:^|[^\\p{L}\\p{N}])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "u"); // a word that starts so: imu is not in maximum
+        // How well one word of the query fits an entry, 0 the best: its name here or elsewhere, the start of it, a word of it, the words about it, a part of its name. No fit: undefined.
+        const fit = (e, w, rx) => e.low === w || e.known.includes(w) ? 0 : e.low.startsWith(w) ? 1 : rx.test(e.parts) ? 2 : rx.test(e.text) ? 3 : e.low.includes(w) && w.length > 3 ? 4 : undefined;
+        const find = query => {
+            const ws = query.toLowerCase().split(/\s+/).filter(Boolean), rx = ws.map(starts), hits = [];
+            all.forEach((e, i) => {
+                const fits = ws.map((w, k) => fit(e, w, rx[k]));
+                if (!fits.includes(undefined)) hits.push([fits.reduce((a, b) => a + b, 0) + e.kind, i, e]);
             });
-            q.addEventListener("keydown", e => {
-                if (e.key === "Enter") {
-                    const a = links.find(x => x.dataset.hit === "name") || links.find(x => !x.hidden);
-                    if (a && q.value.trim()) location.href = a.href;
-                } else if (e.key === "Escape") {
-                    q.value = "";
-                    q.dispatchEvent(new Event("input"));
-                }
-            });
-        }
+            return hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(h => h[2]);
+        };
+        const show = () => {
+            const v = q.value.trim();
+            tree.hidden = !!v;
+            box.hidden = !v;
+            if (!v) return;
+            const hits = find(v), shown = hits.slice(0, 40);
+            box.innerHTML = shown.map(e => `<a href="${esc(e.href)}"><b>${esc(e.name)}</b><small>${esc(e.where)}</small><span>${esc(e.about)}</span></a>`).join("")
+                + (shown.length ? hits.length > shown.length ? `<p class="none">${hits.length - shown.length} more. Add a word to narrow them.</p>` : "" : `<p class="none">Nothing matches. Try the task in <a href="find-a-tool.html">Find a tool</a>.</p>`);
+            side.scrollTop = 0;
+        };
+        q.addEventListener("input", show);
+        if (q.value) show(); // back to a page the browser kept the query of
+        side.addEventListener("keydown", e => {
+            const links = [...box.querySelectorAll("a")], at = links.indexOf(document.activeElement);
+            if (e.key === "Escape") { q.value = ""; show(); q.focus(); }
+            else if (box.hidden || !links.length) return;
+            else if (e.key === "Enter" && e.target === q) location.href = links[0].href;
+            else if (e.key === "ArrowDown") { e.preventDefault(); (links[at + 1] || links[0]).focus(); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); (at > 0 ? links[at - 1] : q).focus(); }
+        });
+        document.addEventListener("keydown", e => {
+            if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(?:INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); q.select(); }
+        });
     }
 
     // --- "Expand all", and an entry opened when a link names it ----------------------------------
