@@ -52,15 +52,15 @@ struct [[nodiscard]] BiquadResult {
     /**
      * @brief Converts the coefficients to the scalar U.
      *
-     * Refused (invalid_parameter) where U loses the poles next to z = 1, as of a low-pass far below the
-     * sample rate: 1 + a1 + a2 is off by half or more.
+     * Refused (invalid_parameter) where U loses the poles next to the unit circle, as of a filter far below
+     * the sample rate or of a very high Q: 1 + a1 + a2, 1 − a1 + a2, or 1 − a2 is off by half or more.
      *
      * @tparam U The scalar to convert to
      * @return The same design in U
      */
     template<typename U>
     [[nodiscard]] constexpr BiquadResult<U> as() const {
-        return (success && !detail::keeps_slow_poles<U>(a1, a2)) ? detail::refused<BiquadResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
+        return (success && !detail::keeps_poles<U>(a1, a2)) ? detail::refused<BiquadResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
     }
 
     /**
@@ -150,10 +150,11 @@ struct BiquadSet {
     T Ts{T{0}}; ///< [s] The sample time
 };
 
-/** @brief The coefficients of the design @p c in the scalar @p T: nullopt for a failed one, an entry that is not finite, or a Ts that is not finite and positive. */
+/** @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose poles T loses (BiquadResult::as), an entry that is not finite, or a Ts that is not finite and positive. */
 template<typename T, bool Checked = false, typename U>
-[[nodiscard]] constexpr damp::optional<BiquadSet<T, Checked>> biquad_set(const design::BiquadResult<U>& c) {
-    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(c.b0), .b1 = static_cast<T>(c.b1), .b2 = static_cast<T>(c.b2), .a1 = static_cast<T>(c.a1), .a2 = static_cast<T>(c.a2), .Ts = static_cast<T>(c.Ts)};
+[[nodiscard]] constexpr damp::optional<BiquadSet<T, Checked>> biquad_set(const design::BiquadResult<U>& design) {
+    const auto                  c = design.template as<T>();
+    const BiquadSet<T, Checked> set{.b0 = c.b0, .b1 = c.b1, .b2 = c.b2, .a1 = c.a1, .a2 = c.a2, .Ts = c.Ts};
     const bool                  runs = c.success && damp::finite_positive(set.Ts) && damp::isfinite(set.b0) && damp::isfinite(set.b1) && damp::isfinite(set.b2) && damp::isfinite(set.a1) && damp::isfinite(set.a2);
     return runs ? damp::optional{set} : damp::nullopt;
 }
@@ -282,7 +283,10 @@ public:
             y2_ = static_cast<T>(o.y2_);
         }
         k_.set = {.b0 = static_cast<T>(o.k_->b0), .b1 = static_cast<T>(o.k_->b1), .b2 = static_cast<T>(o.k_->b2), .a1 = static_cast<T>(o.k_->a1), .a2 = static_cast<T>(o.k_->a2), .Ts = static_cast<T>(o.k_->Ts)};
-        valid_ = detail::biquad_set<T>(o.gains()).has_value(); // not one whose coefficients overflow this scalar
+        valid_ = detail::biquad_set<T>(o.gains()).has_value(); // not one whose coefficients overflow this scalar, or whose poles it loses
+        if (o.valid() && !valid_) {
+            k_.set = {.b0 = T{0}, .Ts = k_.set.Ts}; // a refused design outputs 0
+        }
     }
 
     /** @brief Returns true when the filter runs a design, false when default-constructed or built from a design it refused. */
@@ -340,8 +344,8 @@ public:
      * Use it for a notch that follows a resonance.
      *
      * @param c The design to install.
-     * @return True when it is installed. False, with nothing changed, for a failed design, a coefficient that
-     *         is not finite, or a Ts that is not finite and positive.
+     * @return True when it is installed. False, with nothing changed, for a failed design, one whose poles this
+     *         scalar loses, a coefficient that is not finite, or a Ts that is not finite and positive.
      */
     template<typename U>
         requires kHeld
@@ -527,8 +531,9 @@ public:
      * @brief Installs the sections of another design with as many sections, in any scalar, and keeps each delay line.
      *
      * @param result The design to install.
-     * @return True when it is installed. False, with nothing changed, for a failed design, a coefficient that
-     *         is not finite, or sections that are not all at the design's Ts.
+     * @return True when it is installed. False, with nothing changed, for a failed design, a section whose
+     *         poles this scalar loses, a coefficient that is not finite, or sections that are not all at the
+     *         design's Ts.
      */
     template<typename U>
         requires kHeld

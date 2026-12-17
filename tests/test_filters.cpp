@@ -6,6 +6,7 @@
 #include <cmath>
 #include <complex>
 #include <numbers>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -621,6 +622,82 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(design::highpass_2nd({.cutoff = 10.0}, tsd).as<float>().success);
         const design::BiquadResult<double> integrator{.b0 = 1.0, .a1 = -1.0, .Ts = tsd};
         CHECK(integrator.as<float>().success);
+    }
+
+    TEST_CASE("no float section reports success with a pole on or outside the unit circle, at any frequency or Q (#513)") {
+        //! The stability triangle, in double, where sums of floats this close to it are exact.
+        const auto inside = [](const auto& r) {
+            const double a1 = static_cast<double>(r.a1);
+            const double a2 = static_cast<double>(r.a2);
+            return 1.0 + a1 + a2 > 0.0 && 1.0 - a1 + a2 > 0.0 && 1.0 - a2 > 0.0;
+        };
+        const auto each = [](auto f, auto Ts, auto judge) {
+            using T = decltype(f);
+            const T Q{T{0.75}};
+            const T dB{6};
+            judge("lowpass_2nd", design::lowpass_2nd<T>({.cutoff = f, .Q = Q}, Ts));
+            judge("highpass_2nd", design::highpass_2nd<T>({.cutoff = f, .Q = Q}, Ts));
+            judge("bandpass", design::bandpass<T>({.center = f, .Q = T{20}}, Ts));
+            judge("notch", design::notch<T>({.center = f, .Q = T{20}}, Ts));
+            judge("allpass", design::allpass<T>({.center = f, .Q = Q}, Ts));
+            judge("peaking", design::peaking<T>({.frequency = f, .gain_db = dB, .Q = Q}, Ts));
+            judge("lowshelf", design::lowshelf<T>({.frequency = f, .gain_db = dB, .Q = Q}, Ts));
+            judge("highshelf", design::highshelf<T>({.frequency = f, .gain_db = dB, .Q = Q}, Ts));
+        };
+        constexpr float  ts = 1e-4F;
+        constexpr double tsd = 1e-4;
+        for (int i = 0; i <= 400; ++i) {
+            const double ratio = 1e-7 * std::pow(10.0, i / 100.0); // fc/fs, from 1e-7 to 1e-3
+            CAPTURE(ratio);
+            for (const bool nyquist : {false, true}) { // that far from DC, or from Nyquist
+                CAPTURE(nyquist);
+                const double f = (nyquist ? 0.5 - ratio : ratio) / tsd;
+                const auto   judge = [&](const std::string& name, const auto& r) {
+                    CAPTURE(name);
+                    CHECK((!r.success || inside(r)));
+                    if (ratio < 2e-5 || ratio > 1e-4) { // lost for certain, or held
+                        CHECK(r.success == (ratio > 1e-4));
+                    }
+                };
+                each(static_cast<float>(f), ts, judge);
+                each(f, tsd, [&](const std::string& name, const auto& r) { // designed in double, converted or installed
+                    REQUIRE(r.success);
+                    judge(name, r.template as<float>());
+                    Biquad<float> filter;
+                    const bool    taken = filter.set_gains(r);
+                    CHECK(taken == r.template as<float>().success);
+                    CHECK(filter.valid() == taken);
+                });
+            }
+            //! The float design holds 1 + a1 + a2 as well as a double design rounded once does.
+            if (ratio > 1e-4) {
+                const auto r = design::highpass_2nd<float>({.cutoff = static_cast<float>(ratio / tsd)}, ts);
+                const auto d = design::highpass_2nd<double>({.cutoff = ratio / tsd}, tsd);
+                CHECK((1.0 + static_cast<double>(r.a1) + static_cast<double>(r.a2)) == doctest::Approx(1.0 + d.a1 + d.a2).epsilon(0.25));
+            }
+        }
+
+        //! A Q so high that a2 rounds to 1: the pair is on the circle.
+        for (const float Q : {1e7F, 1e8F}) {
+            CAPTURE(Q);
+            CHECK(design::notch<float>({.center = 500.0F, .Q = Q}, ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::bandpass<float>({.center = 500.0F, .Q = Q}, ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::notch<double>({.center = 500.0, .Q = static_cast<double>(Q)}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
+        }
+        CHECK(design::notch<float>({.center = 500.0F, .Q = 1e4F}, ts).success);
+
+        //! The first-order high-pass, whose a1 rounded to −1, and the runtimes that skipped as()'s test.
+        CHECK(design::highpass_1st<float>({.cutoff = 1e-9F / ts}, ts).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::highpass_sections<3, float>({.cutoff = 1e-5F / ts}, ts).status == design::DesignStatus::invalid_parameter);
+        FirstOrderSection<float> washout;
+        CHECK_FALSE(washout.set_gains(design::highpass_1st<double>({.cutoff = 1e-9 / tsd}, tsd)));
+        CHECK_FALSE(washout.valid());
+        BiquadCascade<2, float> cascade;
+        CHECK_FALSE(cascade.set_gains(design::highpass_sections<4, double>({.cutoff = 1e-5 / tsd}, tsd)));
+        const Biquad<double> wide{design::highpass_2nd<double>({.cutoff = 1e-5 / tsd}, tsd)};
+        Biquad<float>        narrow{wide};
+        CHECK_FALSE(narrow.valid());
+        CHECK(narrow.step(1.0F) == 0.0F);
     }
 
     TEST_CASE("lowpass_2nd refuses Q = 0 with invalid_parameter and zero coeffs") {

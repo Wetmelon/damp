@@ -16,6 +16,11 @@ and [known limitations](docs/known_limitations.md)).
 ### Changed
 
 - Passing a `y_ref` to a regulator, as `law.step(y_ref, x)` on a plain LQR, now fails to compile with the fix in the error (add `design::TrackedOutputs{}`) instead of "no matching function".
+- The float second-order sections (high-pass, notch, band-pass, all-pass, peaking, and shelves) hold their low frequencies more closely: 1 + a1 + a2 is off by 14 % at fc·Ts = 1e-4 where it was up to 49 %.
+
+### Fixed
+
+- A float section whose poles round onto or outside the unit circle, at a frequency below about 5e-5 of the sample rate, as close to Nyquist, or with a very high Q, is refused instead of reporting success (#513). `set_gains` refuses one from a double design too.
 
 ## [0.6.0] — 2026-12-15
 

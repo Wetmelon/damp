@@ -25,27 +25,46 @@ namespace design {
 namespace detail {
 
 /**
- * @brief 1 + a1 + a2, a section's denominator at DC, as the sum the section's own taps hold: (1 + a2) first, its terms of one size
+ * @brief 1 + a1 + a2, a section's denominator at DC, exact for the taps as they are where it is small
  *
- * Fenced, so -ffast-math does not cancel it against what a1 and a2 were formed from: it is 0 where the
- * rounded taps have lost the poles next to z = 1, and a low-pass scaled by it would output 0 (#503).
+ * The two terms that cancel are added first. Fenced, so -ffast-math does not cancel the sum against what a1
+ * and a2 were formed from: it is 0 where the rounded taps have lost the poles next to z = 1, and a low-pass
+ * scaled by it would output 0 (#503).
  */
 template<typename T>
 [[nodiscard]] constexpr T dc_denominator(T a1, T a2) {
-    return assoc_barrier(T{1} + assoc_barrier(a2)) + assoc_barrier(a1);
+    a1 = assoc_barrier(a1);
+    a2 = assoc_barrier(a2);
+    return (a1 < T{-0.5}) ? assoc_barrier(T{1} + a1) + a2 : assoc_barrier(T{1} + a2) + a1;
 }
 
-/**
- * @brief Whether a section keeps its poles next to z = 1 when its taps round from T to U: 1 + a1 + a2 is off by less than half
- *
- * The sum is the DC gain's denominator, so past that a low-pass's gain is off by a third or more. One
- * that T does not resolve itself, as a pole on z = 1 has, is not judged.
- */
+/** @brief A section's distances from the edges of the stability triangle: its poles are inside the unit circle exactly where all three are positive. */
+template<typename T>
+struct SectionMargins {
+    T dc{};      ///< 1 + a1 + a2: 0 with a pole on z = 1
+    T nyquist{}; ///< 1 − a1 + a2: 0 with a pole on z = −1
+    T loss{};    ///< 1 − a2: 0 with a complex pair on the circle
+};
+
+/** @brief The margins that the taps a1 and a2 hold. */
+template<typename T>
+[[nodiscard]] constexpr SectionMargins<T> section_margins(T a1, T a2) {
+    return {.dc = dc_denominator(a1, a2), .nyquist = dc_denominator(-a1, a2), .loss = T{1} - assoc_barrier(a2)};
+}
+
+/** @brief Whether a margin that rounded taps hold is off from the exact one by less than half, so a stable section stays stable and its poles stay near their places. False where the exact one is 0. */
+template<typename T>
+[[nodiscard]] constexpr bool within_half(T exact, T held) {
+    return damp::abs(held - exact) < exact / T{2};
+}
+
+/** @brief Whether a section keeps its poles when its taps round from T to U (within_half on each margin). A margin that T does not resolve itself, as a pole on the circle has, is not judged. */
 template<typename U, typename T>
-[[nodiscard]] constexpr bool keeps_slow_poles(T a1, T a2) {
-    const T dc = dc_denominator(a1, a2);
-    const T rounded = static_cast<T>(dc_denominator(static_cast<U>(a1), static_cast<U>(a2)));
-    return !(dc > T{8} * eps<T>()) || (damp::abs(rounded - dc) < dc / T{2});
+[[nodiscard]] constexpr bool keeps_poles(T a1, T a2) {
+    const auto exact = section_margins(a1, a2);
+    const auto held = section_margins(static_cast<T>(assoc_barrier(static_cast<U>(a1))), static_cast<T>(assoc_barrier(static_cast<U>(a2)))); // fenced: clang's fast-math folds T → U → T to nothing
+    const auto kept = [](T e, T h) { return !(e > T{8} * eps<T>()) || within_half(e, h); };
+    return kept(exact.dc, held.dc) && kept(exact.nyquist, held.nyquist) && kept(exact.loss, held.loss);
 }
 
 } // namespace detail
@@ -75,15 +94,15 @@ struct [[nodiscard]] FirstOrderSectionResult {
     /**
      * @brief Converts the coefficients to the scalar U.
      *
-     * Refused (invalid_parameter) where U loses a pole next to z = 1, as of a low-pass far below the sample
-     * rate: 1 + a1 is off by half or more.
+     * Refused (invalid_parameter) where U loses a pole next to the unit circle, as of a filter far below the
+     * sample rate: 1 + a1 or 1 − a1 is off by half or more.
      *
      * @tparam U The scalar to convert to
      * @return The same design in U
      */
     template<typename U>
     [[nodiscard]] constexpr FirstOrderSectionResult<U> as() const {
-        return (success && !detail::keeps_slow_poles<U>(a1, T{0})) ? detail::refused<FirstOrderSectionResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
+        return (success && !detail::keeps_poles<U>(a1, T{0})) ? detail::refused<FirstOrderSectionResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
     }
 
     /**
@@ -117,10 +136,11 @@ struct FirstOrderSet {
     T Ts{T{0}}; ///< [s] The sample time
 };
 
-/** @brief The coefficients of the design @p c in the scalar @p T: nullopt for a failed one, an entry that is not finite, or a Ts that is not finite and positive. */
+/** @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive. */
 template<typename T, bool Checked = false, typename U>
-[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, Checked>> first_order_set(const design::FirstOrderSectionResult<U>& c) {
-    const FirstOrderSet<T, Checked> set{.b0 = static_cast<T>(c.b0), .b1 = static_cast<T>(c.b1), .a1 = static_cast<T>(c.a1), .Ts = static_cast<T>(c.Ts)};
+[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, Checked>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
+    const auto                      c = design.template as<T>();
+    const FirstOrderSet<T, Checked> set{.b0 = c.b0, .b1 = c.b1, .a1 = c.a1, .Ts = c.Ts};
     const bool                      runs = c.success && damp::finite_positive(set.Ts) && damp::isfinite(set.b0) && damp::isfinite(set.b1) && damp::isfinite(set.a1);
     return runs ? damp::optional{set} : damp::nullopt;
 }
@@ -213,8 +233,8 @@ public:
      * @brief Installs the coefficients of another design, in any scalar, and keeps the delay line.
      *
      * @param c The design to install.
-     * @return True when it is installed. False, with nothing changed, for a failed design, a coefficient that
-     *         is not finite, or a Ts that is not finite and positive.
+     * @return True when it is installed. False, with nothing changed, for a failed design, one whose pole this
+     *         scalar loses, a coefficient that is not finite, or a Ts that is not finite and positive.
      */
     template<typename U>
         requires kHeld

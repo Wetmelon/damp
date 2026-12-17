@@ -366,19 +366,6 @@ template<typename T>
 }
 
 /**
- * @brief Prewarped bilinear gain k = ω / tan(ω·Ts/2), ω = 2π·f
- *
- * With s ← k·(1 − z⁻¹)/(1 + z⁻¹) the analog response at ω lands exactly on the
- * digital frequency ω (plain Tustin, k = 2/Ts, compresses it toward DC). Requires
- * valid_cutoff(f, Ts).
- */
-template<typename T>
-[[nodiscard]] constexpr T prewarped_bilinear_gain(T f, T Ts) {
-    const T omega = T{2} * damp::numbers::pi_v<T> * f;
-    return omega / damp::tan(omega * Ts / T{2});
-}
-
-/**
  * @brief α = tan(π·bw·Ts) of a sampled resonance of −3 dB bandwidth bw = center/Q, on the denominator
  *        1 + α, −2cosω₀, 1 − α: nullopt where the center or the bandwidth is not inside (0, Nyquist)
  *
@@ -394,28 +381,71 @@ template<typename T>
     return damp::tan(damp::numbers::pi_v<T> * (spec.center / spec.Q) * Ts);
 }
 
-// Biquad (second-order IIR) designs from the RBJ audio-EQ cookbook formulas: the discrete
-// notch, band-pass, and second-order high-pass, and the EQ section at the end.
-//
-// Coefficients use the normalized difference equation
-//   y[n] = b0·x[n] + b1·x[n-1] + b2·x[n-2] − a1·y[n-1] − a2·y[n-2]
-// matching BiquadResult and the Biquad runtime. Frequencies are designed
-// directly in the digital domain: ω₀ = 2π·f·Ts. Quality factor Q controls
-// bandwidth (BW in octaves ≈ asinh(1/2Q)·2/ln2 near ω₀); larger Q is narrower.
+/** @brief a1 of the first-order bilinear section with its corner at @p f [Hz], (t − 1)/(t + 1) with t = tan(π·f·Ts): nullopt where T does not hold its pole off the unit circle. Requires valid_cutoff(f, Ts). */
 template<typename T>
-[[nodiscard]] constexpr BiquadResult<T> normalize_biquad(T b0, T b1, T b2, T a0, T a1, T a2, T Ts) {
-    // Every caller's a0 is a sum of positive terms (> 0 for valid f/Q/gain): the degenerate
-    // zero is refused, and a spec so extreme that a coefficient overflows T.
-    if (!damp::isfinite(a0)) {
+[[nodiscard]] constexpr damp::optional<T> first_order_pole(T f, T Ts) {
+    const auto [s, c] = damp::sincos(damp::numbers::pi_v<T> * f * Ts);
+    // 1 + a1 and 1 − a1 without a cancellation, and a1 rounded once, from the smaller of them.
+    const T    dc = (T{2} * s) / (s + c);
+    const T    nyquist = (T{2} * c) / (s + c);
+    const T    a1 = assoc_barrier((dc < nyquist) ? dc - T{1} : T{1} - nyquist);
+    const auto held = section_margins(a1, T{0});
+    return (within_half(dc, held.dc) && within_half(nyquist, held.nyquist)) ? damp::optional<T>{a1} : damp::nullopt;
+}
+
+/**
+ * @brief low·(1 + z⁻¹)² + mid·(1 − z⁻²) + high·(1 − z⁻¹)², a polynomial of a second-order bilinear section
+ *
+ * The prewarped transform of p + m·s + q·s², s in units of ω₀, has low = p·sin²θ, mid = m·sinθ·cosθ and
+ * high = q·cos²θ, θ = ω₀·Ts/2. At z = 1 it is 4·low and at z = −1 4·high, with no cancellation, where its
+ * coefficients in z⁻¹ are sums of terms of size 2.
+ */
+template<typename T>
+struct BilinearPolynomial {
+    T low{};  ///< The constant term's
+    T mid{};  ///< The term's in s
+    T high{}; ///< The term's in s²
+};
+
+/** @brief sin²θ, sinθ·cosθ and cos²θ, θ = π·f·Ts: what the polynomials of a section at @p f [Hz] are built from. */
+template<typename T>
+[[nodiscard]] constexpr BilinearPolynomial<T> bilinear_basis(T f, T Ts) {
+    const auto [s, c] = damp::sincos(damp::numbers::pi_v<T> * f * Ts);
+    return {.low = s * s, .mid = s * c, .high = c * c};
+}
+
+/**
+ * @brief The section num/den as its taps, on y[n] = b0·x[n] + b1·x[n−1] + b2·x[n−2] − a1·y[n−1] − a2·y[n−2]
+ *
+ * a2 comes from 1 − a2, and a1 from 1 + a1 + a2 or 1 − a1 + a2, whichever is smaller, so that each tap is
+ * rounded once and the poles next to the unit circle stay as near their places as T can hold them. The
+ * numerator's b1 comes from its sum the same way, which keeps the gain at DC and at Nyquist.
+ *
+ * Refused (invalid_parameter) where a tap is not finite in T, or where the rounded taps lose the poles: one
+ * of the three margins is off by half or more, which a pole on or outside the circle always is (#513).
+ */
+template<typename T>
+[[nodiscard]] constexpr BiquadResult<T> bilinear_section(const BilinearPolynomial<T>& num, const BilinearPolynomial<T>& den, T Ts) {
+    const T a0 = den.low + den.mid + den.high;
+    if (!damp::finite_positive(a0)) {
         return refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
     }
-    if (!(damp::abs(a0) > T{0})) {
-        return refused<BiquadResult<T>>(DesignStatus::singular);
-    }
-    const T               inv = T{1} / a0;
-    const BiquadResult<T> out{.b0 = b0 * inv, .b1 = b1 * inv, .b2 = b2 * inv, .a1 = a1 * inv, .a2 = a2 * inv, .Ts = Ts};
-    const bool            finite = damp::isfinite(out.b0) && damp::isfinite(out.b1) && damp::isfinite(out.b2) && damp::isfinite(out.a1) && damp::isfinite(out.a2);
-    return finite ? out : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    const T                 inv = T{1} / a0;
+    const SectionMargins<T> exact{.dc = T{4} * den.low * inv, .nyquist = T{4} * den.high * inv, .loss = T{2} * den.mid * inv};
+
+    const T a2 = assoc_barrier(T{1} - exact.loss);
+    const T loss = assoc_barrier(T{1} - a2); // as a2 holds it: 1 + a2 = 2 − loss
+    const T a1 = assoc_barrier((exact.dc < exact.nyquist) ? assoc_barrier(exact.dc + loss) - T{2} : T{2} - assoc_barrier(exact.nyquist + loss));
+
+    const T b0 = assoc_barrier((num.low + num.mid + num.high) * inv);
+    const T b2 = assoc_barrier((num.low - num.mid + num.high) * inv);
+    const T ends = assoc_barrier(b0 + b2);
+    const T b1 = (num.low < num.high) ? (T{4} * num.low * inv) - ends : ends - (T{4} * num.high * inv);
+
+    const auto held = section_margins(a1, a2);
+    const bool finite = damp::isfinite(b0) && damp::isfinite(b1) && damp::isfinite(b2) && damp::isfinite(a1) && damp::isfinite(a2) && damp::isfinite(exact.dc) && damp::isfinite(exact.nyquist);
+    const bool kept = within_half(exact.dc, held.dc) && within_half(exact.nyquist, held.nyquist) && within_half(exact.loss, held.loss);
+    return (finite && kept) ? BiquadResult<T>{.b0 = b0, .b1 = b1, .b2 = b2, .a1 = a1, .a2 = a2, .Ts = Ts} : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
 }
 
 /** @brief The cookbook's A = 10^(gain/40) of an equalizer's gain [dB]: nullopt for a gain that is not finite, or past what A holds in T (pow saturates at T's largest value, or gives 0). */
@@ -484,7 +514,7 @@ template<typename T = double>
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so far below the sample rate that
- *   1 + a1 rounds to 0 in `T`.
+ *   `T` does not hold the pole off z = 1.
  *
  * @par Algorithm
  * The sampled filter is the bilinear (Tustin) transform of @f$H(s)@f$, prewarped at the cutoff
@@ -503,23 +533,15 @@ template<typename T = float>
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
     }
-    // Bilinear: s ← k (1 − z⁻¹)/(1 + z⁻¹), k prewarped to ωc.
-    // Pole gives a1; numerator is forced to unit DC by construction so
-    // (b0 + b1) = (1 + a1) holds under -ffast-math reassociation (same pattern
-    // as lowpass_2nd).
-    const T omega_c = T{2} * damp::numbers::pi_v<T> * fc;
-    const T k = detail::prewarped_bilinear_gain(fc, Ts);
-    const T denom = omega_c + k;
-
-    const T a1 = (omega_c - k) / denom;
-    const T dc_sum = detail::dc_denominator(a1, T{0}); // = b0 + b1 for H(1) = 1
-    if (!damp::finite_positive(dc_sum)) {
+    const auto a1 = detail::first_order_pole(fc, Ts);
+    if (!a1) {
         return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_parameter);
     }
+    const T dc_sum = detail::dc_denominator(*a1, T{0}); // = b0 + b1 for H(1) = 1, on the rounded pole
     return FirstOrderSectionResult<T>{
         .b0 = dc_sum / T{2},
         .b1 = dc_sum / T{2},
-        .a1 = a1,
+        .a1 = *a1,
         .Ts = Ts,
     };
 }
@@ -577,7 +599,8 @@ template<typename T = double>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the cutoff is not inside (0, Nyquist).
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so far below the sample rate that
+ *   `T` does not hold the pole off z = 1.
  *
  * @par Algorithm
  * The sampled filter is the bilinear (Tustin) transform of @f$H(s)@f$, prewarped at the cutoff:
@@ -595,18 +618,16 @@ template<typename T = float>
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
     }
-    // Prewarped bilinear of H(s) = s/(s+ωc). Pin a1 from the pole; force exact
-    // DC null (b1 = −b0) and unit Nyquist gain H(−1) = 1 by construction:
-    //   (b0 − b1)/(1 − a1) = 1 with b1 = −b0  ⇒  b0 = (1 − a1)/2.
-    const T omega_c = T{2} * damp::numbers::pi_v<T> * fc;
-    const T k = detail::prewarped_bilinear_gain(fc, Ts);
-    const T denom = omega_c + k;
-    const T a1 = (omega_c - k) / denom;
-    const T b0 = (T{1} - a1) / T{2};
+    const auto a1 = detail::first_order_pole(fc, Ts);
+    if (!a1) {
+        return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_parameter);
+    }
+    // An exact DC null (b1 = −b0) and a unit gain at Nyquist, (b0 − b1)/(1 − a1) = 1, on the rounded pole.
+    const T b0 = (T{1} - *a1) / T{2};
     return FirstOrderSectionResult<T>{
         .b0 = b0,
         .b1 = -b0,
-        .a1 = a1,
+        .a1 = *a1,
         .Ts = Ts,
     };
 }
@@ -666,11 +687,11 @@ template<typename T = double>
  * @endcode
  *
  * A cutoff far below the sample rate needs care in float. The denominator at DC, 1 + a1 + a2, is about
- * (2π·fc·Ts)², the small remainder of terms of size 2. Below about fc·Ts = 1e-4 float keeps no accurate
- * digit of it, and the design is refused where it rounds to 0 or less. Near that limit, a section
- * designed in double and converted with `.as<float>()` has a DC gain up to 15 % off. A design made in
- * float keeps the DC gain at 1, and so does `design::lowpass`, which rescales its numerator when it is
- * converted. The rounding still moves the cutoff itself, so run a cutoff that low in double.
+ * (2π·fc·Ts)², the small remainder of terms of size 2. At fc·Ts = 1e-4 float holds it to about 15 %, which
+ * moves the cutoff by up to 7 %. Below about 5e-5 half of it can be lost, and the design is refused, made in
+ * float or converted with `.as<float>()`. A section designed in double and converted has a DC gain as far off
+ * as that remainder. A design made in float keeps the DC gain at 1, and so does `design::lowpass`, which
+ * rescales its numerator when it is converted. Run a cutoff that low in double.
  *
  * @param spec The cutoff [Hz], inside (0, Nyquist), and Q, finite and positive.
  * @param Ts The sample time [s], finite and positive.
@@ -678,8 +699,8 @@ template<typename T = double>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), Q is not finite and positive, or
- *   1 + a1 + a2 is not positive in `T`.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), Q is not finite and positive, or `T` does
+ *   not hold the poles inside the unit circle, as below about fc·Ts = 5e-5 in float.
  *
  * @par Algorithm
  * The sampled filter is the bilinear (Tustin) transform of @f$H(s)@f$, prewarped at the cutoff:
@@ -699,39 +720,16 @@ template<typename T = float>
     if (!detail::valid_cutoff(fc, Ts) || !detail::valid_Q(Q)) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    // Discretize H(s) = ω₀² / (s² + (ω₀/Q)s + ω₀²) with the bilinear transform
-    // s ← k·(1 − z⁻¹)/(1 + z⁻¹), k prewarped to ω₀. Clearing (1 + z⁻¹)² gives a
-    // numerator proportional to (1 + z⁻¹)² (tap shape 1 : 2 : 1) over a
-    // denominator with a0 = k² + (ω₀/Q)k + ω₀².
-    const T omega_0 = T{2} * damp::numbers::pi_v<T> * fc;
-    const T k = detail::prewarped_bilinear_gain(fc, Ts);
-    const T k_sq = k * k;
-    const T omega_0_sq = omega_0 * omega_0;
-    const T omega_over_Q = omega_0 / Q;
-
-    const T a0 = k_sq + omega_over_Q * k + omega_0_sq;
-
-    const T a1 = (T{2} * omega_0_sq - T{2} * k_sq) / a0;
-    const T a2 = (k_sq - omega_over_Q * k + omega_0_sq) / a0;
-
-    // The numerator is ω₀²·(1 + z⁻¹)², so the taps are in fixed ratio 1 : 2 : 1 and
-    // their only free parameter is the overall scale. Pin that scale from the
-    // unit-DC-gain identity H(1) = 1 ⇔ (b0 + b1 + b2) = (1 + a1 + a2): deriving the
-    // taps from that sum makes unity DC gain hold *by construction*, so it survives
-    // -ffast-math reassociation in downstream builds instead of depending on the raw
-    // bilinear numerator/denominator terms cancelling exactly.
-    const T dc_sum = detail::dc_denominator(a1, a2);
-    if (!damp::finite_positive(dc_sum)) {
-        return detail::refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    const auto h = detail::bilinear_basis(fc, Ts);
+    auto       out = detail::bilinear_section({.low = h.low}, {.low = h.low, .mid = h.mid / Q, .high = h.high}, Ts);
+    if (out.success) {
+        // The numerator is g·(1 + z⁻¹)², and g = (1 + a1 + a2)/4 on the rounded taps makes H(1) = 1 on them too.
+        const T dc_sum = detail::dc_denominator(out.a1, out.a2);
+        out.b0 = dc_sum / T{4};
+        out.b1 = dc_sum / T{2};
+        out.b2 = dc_sum / T{4};
     }
-    return BiquadResult<T>{
-        .b0 = dc_sum / T{4},
-        .b1 = dc_sum / T{2},
-        .b2 = dc_sum / T{4},
-        .a1 = a1,
-        .a2 = a2,
-        .Ts = Ts,
-    };
+    return out;
 }
 
 // ---- Second-order high-pass ------------------------------------------------
@@ -789,9 +787,8 @@ template<typename T = double>
  * static constinit Law<kWashout, float> washout; // each tick: y = washout.step(x);
  * @endcode
  *
- * For a cutoff far below the sample rate, design in double and convert the result, as the example
- * does. The conversion refuses a section whose poles next to z = 1 do not survive the rounding. A design made in
- * float is not checked for it.
+ * In float, a cutoff far below the sample rate moves by up to 7 % at fc·Ts = 1e-4, and below about 5e-5 the
+ * design is refused, as `design::lowpass_2nd` explains.
  *
  * @param spec The cutoff [Hz], inside (0, Nyquist), and Q, finite and positive.
  * @param Ts The sample time [s], finite and positive.
@@ -799,7 +796,8 @@ template<typename T = double>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or Q is not finite and positive.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), Q is not finite and positive, or `T` does
+ *   not hold the poles inside the unit circle, as below about fc·Ts = 5e-5 in float.
  *
  * @par Algorithm
  * The sampled filter is the high-pass of the audio EQ cookbook, which is the bilinear transform of
@@ -819,13 +817,8 @@ template<typename T = float>
     if (!detail::valid_cutoff(fc, Ts) || !detail::valid_Q(Q)) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const T w0 = T{2} * damp::numbers::pi_v<T> * fc * Ts;
-    const auto [s, c] = damp::sincos(w0);
-    const T alpha = s / (T{2} * Q);
-    // RBJ highpass: num taps ∝ (1+cos) · {1, −2, 1} → exact DC null by shape.
-    // Normalize a0; DC identity H(1) = 0 holds independent of -ffast-math.
-    const T b0 = (T{1} + c) / T{2};
-    return detail::normalize_biquad<T>(b0, -(T{1} + c), b0, T{1} + alpha, T{-2} * c, T{1} - alpha, Ts);
+    const auto h = detail::bilinear_basis(fc, Ts);
+    return detail::bilinear_section({.high = h.high}, {.low = h.low, .mid = h.mid / Q, .high = h.high}, Ts);
 }
 
 // ---- Band-pass -------------------------------------------------------------
@@ -888,8 +881,9 @@ template<typename T = double>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the center or the bandwidth center/Q is not inside (0, Nyquist), or Q is not
- *   finite and positive.
+ * - `invalid_parameter`: the center or the bandwidth center/Q is not inside (0, Nyquist), Q is not finite
+ *   and positive, or `T` does not hold the poles inside the unit circle. In float that is a center below
+ *   about 5e-5 of the sample rate, or a bandwidth below about 1e-8 of it.
  *
  * @par Algorithm
  * The sampled filter is
@@ -909,8 +903,8 @@ template<typename T = float>
     if (!alpha) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const T c = damp::cos(T{2} * damp::numbers::pi_v<T> * spec.center * Ts);
-    return detail::normalize_biquad<T>(*alpha, T{0}, -*alpha, T{1} + *alpha, T{-2} * c, T{1} - *alpha, Ts);
+    const auto h = detail::bilinear_basis(spec.center, Ts);
+    return detail::bilinear_section({.mid = *alpha}, {.low = h.low, .mid = *alpha, .high = h.high}, Ts);
 }
 
 // ---- Notch (band-reject) ---------------------------------------------------
@@ -974,8 +968,9 @@ template<typename T = double>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the center or the bandwidth center/Q is not inside (0, Nyquist), or Q is not
- *   finite and positive.
+ * - `invalid_parameter`: the center or the bandwidth center/Q is not inside (0, Nyquist), Q is not finite
+ *   and positive, or `T` does not hold the poles inside the unit circle. In float that is a center below
+ *   about 5e-5 of the sample rate, or a bandwidth below about 1e-8 of it.
  *
  * @par Algorithm
  * The sampled filter is
@@ -995,8 +990,8 @@ template<typename T = float>
     if (!alpha) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const T c = damp::cos(T{2} * damp::numbers::pi_v<T> * spec.center * Ts);
-    return detail::normalize_biquad<T>(T{1}, T{-2} * c, T{1}, T{1} + *alpha, T{-2} * c, T{1} - *alpha, Ts);
+    const auto h = detail::bilinear_basis(spec.center, Ts);
+    return detail::bilinear_section({.low = h.low, .high = h.high}, {.low = h.low, .mid = *alpha, .high = h.high}, Ts);
 }
 
 // ---- All-pass --------------------------------------------------------------
@@ -1059,7 +1054,8 @@ template<typename T = double>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the center is not inside (0, Nyquist), or Q is not finite and positive.
+ * - `invalid_parameter`: the center is not inside (0, Nyquist), Q is not finite and positive, or `T` does
+ *   not hold the poles inside the unit circle, as at a center below about 5e-5 of the sample rate in float.
  *
  * @par Algorithm
  * The sampled filter is the all-pass of the audio EQ cookbook, which is the bilinear transform of
@@ -1080,14 +1076,16 @@ template<typename T = float>
     if (!detail::valid_cutoff(f0, Ts) || !detail::valid_Q(Q)) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
     }
-    const auto [s, c] = damp::sincos(T{2} * damp::numbers::pi_v<T> * f0 * Ts);
-    const T alpha = s / (T{2} * Q);
-    // Fenced, so the numerator holds these two values: under -ffast-math clang may divide once for
-    // b0 and b1 and again, with a reciprocal estimate, for a1 and a2.
-    const T a1 = detail::assoc_barrier((T{-2} * c) / (T{1} + alpha));
-    const T a2 = detail::assoc_barrier((T{1} - alpha) / (T{1} + alpha));
-    return BiquadResult<T>{.b0 = a2, .b1 = a1, .b2 = T{1}, .a1 = a1, .a2 = a2, .Ts = Ts};
+    const auto h = detail::bilinear_basis(f0, Ts);
+    auto       out = detail::bilinear_section({.low = h.low, .mid = -h.mid / Q, .high = h.high}, {.low = h.low, .mid = h.mid / Q, .high = h.high}, Ts);
+    if (out.success) {
+        out.b0 = out.a2; // the denominator reversed, to the bit
+        out.b1 = out.a1;
+        out.b2 = T{1};
+    }
+    return out;
 }
+
 // ---- Butterworth low-pass and high-pass of order N --------------------------
 
 namespace detail {
@@ -1134,7 +1132,7 @@ template<typename T>
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so far below the sample rate that
- *   the poles of a section round onto z = 1 in `T` (`design::lowpass_2nd` gives the limit).
+ *   `T` does not hold the poles of a section (`design::lowpass_2nd` gives the limit).
  *
  * @par Algorithm
  * Section @f$k@f$ is the prewarped Tustin design of `design::lowpass_2nd` at the same cutoff, with
@@ -1183,9 +1181,8 @@ template<size_t N, typename T = double>
  * static constinit Law<kWashout, float> washout; // each tick: y = washout.step(x);
  * @endcode
  *
- * For a cutoff far below the sample rate, design in double and convert the result, as the example
- * does. The conversion refuses a section whose poles next to z = 1 do not survive the rounding. A design made in
- * float is not checked for it.
+ * In float, a cutoff far below the sample rate moves by up to 7 % at fc·Ts = 1e-4, and below about 5e-5 the
+ * design is refused, as `design::lowpass_2nd` explains.
  *
  * @tparam N The order of the filter, 1 or more.
  * @param spec The cutoff [Hz], inside (0, Nyquist).
@@ -1194,7 +1191,8 @@ template<size_t N, typename T = double>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the cutoff is not inside (0, Nyquist).
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so far below the sample rate that
+ *   `T` does not hold the poles of a section (`design::lowpass_2nd` gives the limit).
  *
  * @par Algorithm
  * Section @f$k@f$ is the design of `design::highpass_2nd` at the same cutoff, with
@@ -1380,8 +1378,9 @@ template<size_t N, typename T = double>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, or the
- *   gain is not finite or too extreme for `T`.
+ * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, the gain
+ *   is not finite or too extreme for `T`, or `T` does not hold the poles inside the unit circle, as at a
+ *   frequency below about 5e-5 of the sample rate in float.
  *
  * @par Algorithm
  * The section is the bilinear transform of the cookbook's prototype, prewarped at the spec's frequency
@@ -1405,15 +1404,10 @@ template<typename T = float>
     if (!amplitude) {
         return detail::refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
     }
-    const T A = *amplitude;
-    const T w0 = T{2} * damp::numbers::pi_v<T> * f0 * Ts;
-    const auto [s, c] = damp::sincos(w0);
-    const T alpha = s / (T{2} * Q);
-    return detail::normalize_biquad<T>(
-        T{1} + (alpha * A), T{-2} * c, T{1} - (alpha * A),
-        T{1} + (alpha / A), T{-2} * c, T{1} - (alpha / A),
-        Ts
-    );
+    const T    A = *amplitude;
+    const auto h = detail::bilinear_basis(f0, Ts);
+    const T    alpha = h.mid / Q;
+    return detail::bilinear_section({.low = h.low, .mid = alpha * A, .high = h.high}, {.low = h.low, .mid = alpha / A, .high = h.high}, Ts);
 }
 
 /**
@@ -1434,9 +1428,9 @@ template<typename T = float>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, or the
- *   gain is not finite or too extreme for `T`.
- * - `singular`: the gain and Q are so extreme that the denominator rounds to 0.
+ * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, the gain
+ *   is not finite or too extreme for `T`, or `T` does not hold the poles inside the unit circle, as at a
+ *   frequency below about 5e-5 of the sample rate in float.
  *
  * @par Algorithm
  * The section is the bilinear transform of the cookbook's prototype, prewarped at the spec's frequency
@@ -1460,22 +1454,10 @@ template<typename T = float>
     if (!amplitude) {
         return detail::refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
     }
-    const T A = *amplitude;
-    const T w0 = T{2} * damp::numbers::pi_v<T> * fc * Ts;
-    const auto [s, c] = damp::sincos(w0);
-    const T alpha = s / (T{2} * Q);
-    const T tsa = T{2} * damp::sqrt(A) * alpha;
-    const T Ap = A + T{1};
-    const T Am = A - T{1};
-    return detail::normalize_biquad<T>(
-        A * (Ap - (Am * c) + tsa),
-        T{2} * A * (Am - (Ap * c)),
-        A * (Ap - (Am * c) - tsa),
-        Ap + (Am * c) + tsa,
-        T{-2} * (Am + (Ap * c)),
-        Ap + (Am * c) - tsa,
-        Ts
-    );
+    const T    A = *amplitude;
+    const auto h = detail::bilinear_basis(fc, Ts);
+    const T    mid = damp::sqrt(A) * h.mid / Q;
+    return detail::bilinear_section({.low = A * A * h.low, .mid = A * mid, .high = A * h.high}, {.low = h.low, .mid = mid, .high = A * h.high}, Ts);
 }
 
 /**
@@ -1496,9 +1478,9 @@ template<typename T = float>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, or the
- *   gain is not finite or too extreme for `T`.
- * - `singular`: the gain and Q are so extreme that the denominator rounds to 0.
+ * - `invalid_parameter`: the frequency is not inside (0, Nyquist), Q is not finite and positive, the gain
+ *   is not finite or too extreme for `T`, or `T` does not hold the poles inside the unit circle, as at a
+ *   frequency below about 5e-5 of the sample rate in float.
  *
  * @par Algorithm
  * The section is the bilinear transform of the cookbook's prototype, prewarped at the spec's frequency
@@ -1522,22 +1504,10 @@ template<typename T = float>
     if (!amplitude) {
         return detail::refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
     }
-    const T A = *amplitude;
-    const T w0 = T{2} * damp::numbers::pi_v<T> * fc * Ts;
-    const auto [s, c] = damp::sincos(w0);
-    const T alpha = s / (T{2} * Q);
-    const T tsa = T{2} * damp::sqrt(A) * alpha;
-    const T Ap = A + T{1};
-    const T Am = A - T{1};
-    return detail::normalize_biquad<T>(
-        A * (Ap + (Am * c) + tsa),
-        T{-2} * A * (Am + (Ap * c)),
-        A * (Ap + (Am * c) - tsa),
-        Ap - (Am * c) + tsa,
-        T{2} * (Am - (Ap * c)),
-        Ap - (Am * c) - tsa,
-        Ts
-    );
+    const T    A = *amplitude;
+    const auto h = detail::bilinear_basis(fc, Ts);
+    const T    mid = damp::sqrt(A) * h.mid / Q;
+    return detail::bilinear_section({.low = A * h.low, .mid = A * mid, .high = A * A * h.high}, {.low = A * h.low, .mid = mid, .high = h.high}, Ts);
 }
 } // namespace design
 
