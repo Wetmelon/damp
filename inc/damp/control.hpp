@@ -68,6 +68,7 @@
 #include "damp/design/anti_windup.hpp"     // IWYU pragma: export
 #include "damp/design/bryson_weights.hpp"  // IWYU pragma: export
 #include "damp/design/close_loop.hpp"      // IWYU pragma: export
+#include "damp/design/handover.hpp"        // IWYU pragma: export
 #include "damp/design/invariant_set.hpp"   // IWYU pragma: export
 #include "damp/design/linearization.hpp"   // IWYU pragma: export
 #include "damp/design/lqr_cost.hpp"        // IWYU pragma: export

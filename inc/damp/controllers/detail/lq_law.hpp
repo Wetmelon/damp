@@ -15,6 +15,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/handover_fade.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
@@ -271,7 +272,7 @@ struct LqMatrices {
     static constexpr auto kMove = move_box(design.limits.actuator_rate, design.Ts);        ///< The box on one tick's move at T_s (empty without an ActuatorRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
-            return damp::exp(-design.Ts / design.fade_time);
+            return detail::fade_decay(design.Ts, design.fade_time);
         } else {
             return T{0};
         }

@@ -101,10 +101,12 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
 | `OperatingPointLimits` |  |  |  |  |  |  |  | ✓ |  |
 | `InputDelay` | ✓ |  |  |  |  |  |  |  |  |
+| `Handover` | ✓ |  |  |  |  |  |  |  |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |
 | `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
+| `OperatingPoint` | ✓ |  |  |  |  |  |  |  |  |
 <!-- /option-matrix -->
 
 - `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument; its four-argument form forwards the rest to `design::pid`.

@@ -32,6 +32,9 @@ constexpr auto kPidRate = pid_of(ActuatorRateLimits{.lower = {-50.0}, .upper = {
 constexpr auto kPidIntegral = pid_of(AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
 constexpr auto kPidFilter = pid_of(DerivativeFilter{.Tf = 0.002});
 constexpr auto kPidWeights = pid_of(SetpointWeights{.b = 0.5, .c = 0.0});
+constexpr auto kPidHandover = pid_of(Handover{.fade_time = 0.1});
+// About a point: a plant's, LoopShape's gains of the bare one's structure (K_p, K_i, K_d, b = c = 1, no filter).
+constexpr auto kPidPoint = pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.001, LoopShape{.wc = 20.0}, OperatingPoint{.x = {1.0}, .u = {1.0}, .y = {1.0}});
 
 constexpr auto pr_of(const auto&... opts) {
     return pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, opts...);
@@ -239,6 +242,8 @@ PFU_SISO(pid, rate, kPidRate)
 PFU_SISO(pid, integral, kPidIntegral)
 PFU_SISO(pid, filter, kPidFilter)
 PFU_SISO(pid, weights, kPidWeights)
+PFU_SISO(pid, handover, kPidHandover)
+PFU_SISO(pid, point, kPidPoint)
 
 PFU_SISO(pr, bare, kPrBare)
 PFU_SISO(pr, input, kPrInput)

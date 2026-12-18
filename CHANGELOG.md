@@ -13,9 +13,12 @@ and [known limitations](docs/known_limitations.md)).
 
 - `design::pid` takes the loop's delay, `design::InputDelay<N>{θ}`: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits the loop behind it, exact, with no Padé term (#359).
 - `design::BrysonWeights{.x_max, .u_max}` (or `.y_max`) weighs an LQ design by the largest acceptable value of each state or output and input, the same design as the `LQRCost` it stands for, and `IntegralAction{.integral_max}` does the same for the integrators (#86).
+- `design::pid` on a plant takes an operating point, a linearization as the plant or an `OperatingPoint` option: `step(r, y)`, the limits, and `set_operating_point(op)` are in absolute units, and a P or a PD commands `u_op` at the point (#475).
+- `design::pid` takes `design::Handover{.fade_time}`: after a `track()` a P or a PD starts from the input applied and fades to its own command, as an LQR does, at no cost without it (#475).
 
 ### Changed
 
+- Breaking: `design::pid` on a linearization about a point gives a law about it, `PIDResult<T, true>`, where it ignored the point: a P or a PD there now commands `u_op` at the point, and a PI's integral starts at 0 there (#475).
 - Breaking: `LoopShape` on a continuous plant certifies the loop as it runs, sampled at `Ts` with its delay, so a crossover near the Nyquist frequency that passed before may now be refused with `not_stabilizable` (#359).
 
 - Breaking: `Law` is in `damp/law.hpp`, not `damp/controllers/law.hpp`. Every runtime's header and `control.hpp` still bring it, and a filter or an estimator no longer pulls in the controllers' headers (#498).

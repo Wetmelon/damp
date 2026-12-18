@@ -128,6 +128,8 @@ static_assert(SisoLaw<PIDController<double>, double>);
 static_assert(SisoLaw<PIController<float>, float>);
 static_assert(SisoLaw<PDController<float>, float>);
 static_assert(SisoLaw<PController<float>, float>);
+static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, true, true>, float>); // about an operating point, with a Handover (#475)
+static_assert(SisoLaw<PDController<float, true>, float>);
 static_assert(SisoLaw<SMCController<float>, float>);
 static_assert(SisoLaw<SMCController<double>, double>);
 static_assert(SisoLaw<STSMCController<float>, float>);
@@ -196,7 +198,8 @@ inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, 
 inline constexpr auto kPidRaw = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});                                                               // T_f = 0, b = c = 1, T_t = 0: no member
 inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4}); // b = c = 0: no member
 inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
-inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}}); // 0.02 a tick
+inline constexpr auto kPidPoint = design::pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.01, design::LoopShape{.wc = 6.0}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::OperatingPoint{.x = {0.5}, .u = {0.5}, .y = {0.5}}, design::Handover{.fade_time = 0.05}); // about a point, with a Handover (#475)
+inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});                                                                                                    // 0.02 a tick
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kRepetitive = design::repetitive_binomial<2>({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4);
@@ -732,6 +735,7 @@ TEST_SUITE("Runtime contract") {
         const double pid_raw = worst_of_three<kPidRaw, T>(by_r_y, n);
         const double ipd = worst_of_three<kIpd, T>(by_r_y, n);
         const double pi = worst_of_three<kPiLoop, T>(by_r_y, n);
+        const double pointed = worst_of_three<kPidPoint, T>(by_r_y, n);
         const double slewed = worst_of_three<kPiSlewed, T>(by_r_y, n); // its move limit binds on the reference's swings
         const double pr = worst_of_three<kPr, T>(by_r_y, n);
         const double lead_lag = worst_of_three<kLeadLag, T>(by_r_y, n);
@@ -749,6 +753,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(pid_raw <= tol);
         CHECK(ipd <= tol);
         CHECK(pi <= tol);
+        CHECK(pointed <= tol);
         CHECK(slewed <= tol);
         CHECK(pr <= tol);
         CHECK(lead_lag <= tol);

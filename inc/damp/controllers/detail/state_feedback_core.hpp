@@ -18,6 +18,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/handover_fade.hpp"
 #include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
@@ -62,19 +63,9 @@ struct IntegralAction {
     [[no_unique_address]] UnseenMatrix unseen{};                      ///< N = I − (∂u/∂ξ)⁺·∂u/∂ξ, the directions of ξ no input sees, which conditional integration gives their whole step (none with one input and one integrator; on a `constexpr` design's store none where ∂u/∂ξ has full column rank)
 };
 
-/**
- * @brief The fade of a law designed with a Handover: the mismatch its command carries after a
- *        track, and the factor it decays by each tick, held (@p Held) or a constant of the type on
- *        a `constexpr` design's Law.
- */
+/** @brief The fade of an LQ law designed with a Handover (HandoverFade): its mismatch a column of the inputs. */
 template<size_t NU, typename T, bool Held>
-struct HandoverFade {
-    using Decay = maybe<Held, T, LqSlot::fade_decay>;
-
-    ColVec<NU, T>               offset{};       ///< While pending, the input tracked; then e, the mismatch the command carries
-    [[no_unique_address]] Decay decay{};        ///< exp(−Ts/fade_time): e's factor per tick
-    bool                        pending{false}; ///< A track since the last command: the next takes e = u_tracked − u_law
-};
+using LqHandoverFade = HandoverFade<ColVec<NU, T>, T, Held, LqSlot::fade_decay>;
 
 /**
  * @brief A move limit as an LQ law holds it: the ActuatorRateLimits' box, per second, its move over
@@ -409,7 +400,7 @@ struct StateFeedbackCore {
     using Demand = Store::template Demand<NX + NI, T>;                                                                  ///< The demand limit as the store holds it: a member, or constants of the type
     using HeldDemandGains = detail::maybe<!Demand::constant, detail::DemandGains<NU, T>, detail::LqSlot::demand_gains>; ///< What a demand limit held as a member takes of K (detail::DemandGains), formed where K or the limit is set
     using DemandBox = detail::maybe<(NYP > 0 && !Demand::constant), Bounds<1, T>, detail::LqSlot::demand_box>;          ///< A demand limit held as a member, less the operating point's x on its state: what the tick clamps into about a point, formed where the limit or the point is set
-    using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::LqSlot::handover>;
+    using Fade = detail::maybe<HO, LqHandoverFade<NU, T, !Store::constant>, detail::LqSlot::handover>;
     using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>;                            ///< What limits() returns and set_limits() takes
     static constexpr bool kPoint = NYP > 0;                                                        ///< The law runs about an operating point
     static constexpr bool kPointState = kPoint && !kEstimated;                                     ///< It holds x_op itself: a measured state (a filter holds its own)
@@ -980,8 +971,7 @@ public:
             last_ = point_input(); // the next move from 0, as an MPC's (the point's u about one)
         }
         if constexpr (HO) {
-            handover_.offset = ColVec<NU, T>{}; // the factor is the design's
-            handover_.pending = false;
+            handover_.clear(); // the factor is the design's
         }
     }
 
@@ -1369,7 +1359,7 @@ private:
             target = Target(result.target);
         }
         if constexpr (HO) {
-            handover_.decay = static_cast<T>(damp::exp(-result.Ts / result.fade_time)); // admits(): fade_time > 0
+            handover_.decay = static_cast<T>(detail::fade_decay(result.Ts, result.fade_time)); // admits(): fade_time > 0
         }
         if constexpr (NDU > 0) {
             rate_lim_.set(rate_lim_.limit.rate, static_cast<T>(result.Ts)); // the rate moves over the redesign's period
@@ -1833,17 +1823,11 @@ private:
     constexpr ColVec<NU, T> fade(const ColVec<NU, T>& u)
         requires HO
     {
-        if (handover_.pending) {
-            handover_.offset = ColVec<NU, T>(handover_.offset - u);
-            handover_.pending = false;
-        }
-        const ColVec<NU, T> e = handover_.offset;
         if constexpr (Store::constant) {
-            handover_.offset = ColVec<NU, T>(e * Store::kFadeDecay);
+            return handover_.carried(u, Store::kFadeDecay);
         } else {
-            handover_.offset = ColVec<NU, T>(e * handover_.decay);
+            return handover_.carried(u, handover_.decay);
         }
-        return e;
     }
 
     /**
@@ -1857,8 +1841,7 @@ private:
     constexpr void follow(const ColVec<NU, T>& u, const Control& law) {
         const ColVec<NU, T> from = clamp_input(u); // the law cannot emit more: what it hands over from
         if constexpr (HO) {
-            handover_.offset = ColVec<NU, T>{}; // the law's own command, with no fade
-            handover_.pending = false;
+            handover_.clear(); // the law's own command, with no fade
         }
         if constexpr (kRecord) {
             const Record before = applied_; // the input applied last period, which each command here moves from
@@ -1880,8 +1863,7 @@ private:
             static_cast<void>(law); // no memory: the state is all update holds
         }
         if constexpr (HO) {
-            handover_.offset = from;
-            handover_.pending = true;
+            handover_.hand_over(from);
         }
     }
 
