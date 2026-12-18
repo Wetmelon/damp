@@ -7,7 +7,7 @@
 
 /**
  * @file filters.hpp
- * @brief Filters: the design:: functions and the runtimes that run them — umbrella
+ * @brief Includes every filter: the design:: functions and the runtimes that run them
  *
  * Design at compile time or init, run the runtime each sample: `LowPass lpf{design::lowpass<2>({.cutoff = fc}, Ts)}`,
  * then `y = lpf.step(x)`. Every runtime built from a failed design refuses it under constant evaluation.

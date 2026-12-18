@@ -7,7 +7,7 @@
 
 /**
  * @file biquad.hpp
- * @brief Second-order section runtimes, Biquad and BiquadCascade, and the design results they run
+ * @brief Runs second-order IIR sections, one or in series: Biquad and BiquadCascade, and the design results they run
  *
  * The designs are in filters/iir_design.hpp (the shapes, and a Butterworth low-pass or high-pass of
  * any order) and filters/second_order_sections.hpp (any transfer function in z).
@@ -57,27 +57,32 @@ namespace design {
  * a1 and a2 are the coefficients of the denominator, as in MATLAB®, and the recursion subtracts them.
  * Some filter libraries store the negated values: negate a1 and a2 for them.
  *
- * Beside the taps it carries the numerator and the denominator at z = 1, b_dc = b0 + b1 + b2 and
- * a_dc = 1 + a1 + a2, which Biquad runs on. Far below the sample rate both are small sums of taps near 1 and
- * 2, which the rounded taps hold only to ε: a float notch, peaking section, or shelf at fc = fs/10⁴ lost 15%
- * of its gain at DC to them (#528). The designs form both sums without that rounding, and `as<U>()` rounds
- * each once. Taps of your own need no sums: left out, they are the taps'. Sums that disagree with their taps by
- * more than rounding, as after the taps are changed, are taken from the taps (detail::kept_sums).
+ * Beside the taps it carries three sums, which Biquad runs on: the numerator and the denominator at z = 1,
+ * b_dc = b0 + b1 + b2 and a_dc = 1 + a1 + a2, and 1 − a2, the poles' distance in radius from the unit circle
+ * (1 − r² for a pair). Far below the sample rate the taps are near 1 and 2, and hold these small sums only to
+ * ε. The designs form them without the taps' rounding, and `as<U>()` rounds each once, so the section keeps its
+ * gain at DC and its poles in float.
  *
- * It carries 1 − a2 the same way, the poles' distance in radius from the unit circle (1 − r² for a pair), which
- * Biquad runs on in place of a2: next to the circle a2 is near 1 and holds it only to ε.
+ * Taps of your own need no sums: leave all three out, and the section forms them from the taps. It does the
+ * same where a sum disagrees with its taps by more than rounding, as after you change a tap of a design.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr design::BiquadResult<double> kMine{.b0 = 0.1, .b1 = 0.2, .b2 = 0.1, .a1 = -1.0, .a2 = 0.4, .Ts = kTs};
+ * static constinit Law<kMine, float> mine; // each tick: y = mine.step(x);
+ * @endcode
  */
 template<typename T = float>
 struct [[nodiscard]] BiquadResult {
     T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ b2{0}, /**< Coefficient of x[n−2] */ a1{0}, /**< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹ + a2·z⁻²: the recursion subtracts a1·y[n−1] */ a2{0}; ///< Coefficient of z⁻² in the denominator: the recursion subtracts a2·y[n−2]
 
-    T b_dc{detail::dc_numerator(b0, b1, b2)}; ///< b0 + b1 + b2, the numerator at z = 1, as the design forms it without the taps' rounding. Left out, or off its taps by more than rounding, the taps' sum
-    T a_dc{detail::dc_denominator(a1, a2)};   ///< 1 + a1 + a2, the denominator at z = 1, as the design forms it without the taps' rounding. Left out, or off its taps by more than rounding, the taps' sum
-    T one_minus_a2{T{1} - a2};                ///< 1 − a2, as the design forms it without a2's rounding. Left out, or off a2 by more than rounding, 1 − a2
+    T b_dc{detail::dc_numerator(b0, b1, b2)}; ///< b0 + b1 + b2, the numerator at z = 1: filled by the design, without the taps' rounding. Leave it out with taps of your own
+    T a_dc{detail::dc_denominator(a1, a2)};   ///< 1 + a1 + a2, the denominator at z = 1: filled by the design, without the taps' rounding. Leave it out with taps of your own
+    T one_minus_a2{T{1} - a2};                ///< 1 − a2: filled by the design, without a2's rounding. Leave it out with taps of your own
 
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
-    bool         success{true};            ///< status == DesignStatus::ok (a hand-built set is a valid design)
+    bool         success{true};            ///< status == DesignStatus::ok: true by default, so taps you fill in run as given
     DesignStatus status{DesignStatus::ok}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
@@ -252,25 +257,37 @@ struct ConstantSection {
  * @brief Runs a second-order IIR section, such as a notch or a band-pass.
  *
  * Call `step(x)` once per sample period. Any design that returns a `BiquadResult` runs on it: a notch, a
- * band-pass, an all-pass, a second-order low-pass or high-pass, a peaking section, or a shelf.
+ * band-pass, an all-pass, a second-order low-pass or high-pass, a peaking section, a shelf, or a second-order
+ * model converted with `design::to_coeffs`.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto   kNotch = design::notch({.center = 50.0, .Q = 5.0}, kTs);
  *
  * static constinit Law<kNotch, float> notch; // the coefficients are constants of the type
- * float clean = notch.step(sample);          // once per sample
+ * float clean = notch.step(sample);          // once per sample, on each reading
  *
+ * // A notch that follows a resonance: f_resonance [Hz] as an estimate of it moves
  * static constinit Biquad<float> tracking{kNotch}; // the coefficients are members, which set_gains changes
- * if (!tracking.set_gains(design::notch({.center = f_resonance, .Q = 5.0f}, static_cast<float>(kTs)))) { } // refused: nothing changed
+ * if (!tracking.set_gains(design::notch({.center = f_resonance, .Q = 5.0f}, static_cast<float>(kTs)))) {
+ *     // refused, a center at or past Nyquist: the notch stays where it was
+ * }
+ *
+ * // Taps of your own, [b, a] = butter(2, 0.1) in MATLAB® or SciPy, with a[0] = 1: the sums are left out
+ * static constinit Biquad<float> mine{{.b0 = 0.0200834f, .b1 = 0.0401667f, .b2 = 0.0200834f, .a1 = -1.5610181f, .a2 = 0.6413515f, .Ts = 1e-3f}};
  * @endcode
  *
- * The delay line starts at 0, as if the input had been 0 before the first sample. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
- * the filter outputs 0 and valid() is false.
+ * A design fills the sums at z = 1 and 1 − a2 of its `BiquadResult`, and the section runs on them: it keeps
+ * its gain at DC and its poles in float, designed in float or in double, down to about fc·Ts = 5e-5, where a
+ * second-order design in float is refused. Taps of your own, such as those of MATLAB® or SciPy, run as they
+ * are: leave the three sums out, as the last lines of the example do.
  *
- * On `Law<kRes, T>`, a coefficient that is exactly 0 costs no multiplication: the numerator at z = 1 of a
- * high-pass or a band-pass, and b₂ of a first-order section, which then keeps x[n−1], y[n−1], and the value it
- * holds (below). On members the section also keeps y[n−1] − y[n−2], so that set_gains keeps the delay line.
+ * `set_gains` and the constructor from another `Biquad` need the coefficients as members: the runtime itself or
+ * `Law<kRes, T>::Tunable`. `Law<kRes, T>` holds them as constants of its type and has neither.
+ *
+ * The delay line starts at 0, as if the input had been 0 before the first sample. A design that failed does not
+ * compile where the filter is constant-evaluated, as above. At run time, and without a design, the filter
+ * outputs 0 and valid() is false.
  *
  * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
  *       every output, until reset(). Check the readings before the filter, with damp::isfinite.
@@ -288,13 +305,12 @@ struct ConstantSection {
  * @f$y[n] = b_0\,x[n] + b_1\,x[n-1] + b_2\,x[n-2] - a_1\,y[n-1] - a_2\,y[n-2]@f$, so the transfer function and
  * the delay line, which set_gains keeps, are those of a Direct Form I section; only the rounding differs.
  * β and κ are the design's own, BiquadResult's b_dc and a_dc, formed without the taps' rounding and rounded
- * to T once, so a design in float or in double run in float keeps its gain at DC (#528).
+ * to T once, so a design in float or in double run in float keeps its gain at DC.
  *
  * What it guards against. Far below the sample rate the poles sit next to z = 1: at fc = fs/10⁴, κ is 4e-7,
- * and the Direct Form I terms a1·y and a2·y, near 2 and 1, round by as much as the input adds in a sample. A
- * float Direct Form I low-pass there settled 14 to 25% off its gain at DC, on a side that depends on the
- * compiler's order of the sum (#519). Here every term of d is small where the output settles, βx − κy and
- * the increments, so d is 0 only at the gain at DC.
+ * and the Direct Form I terms a1·y and a2·y, near 2 and 1, round by as much as the input adds in a sample, so
+ * a float Direct Form I section settles far off its gain at DC. Here every term of d is small where the output
+ * settles, βx − κy and the increments, so d is 0 only at the gain at DC.
  *
  * The rounding of y = y[n−1] + d is fed back (Dattorro 1988): e[n] = d[n] − Δy[n] is what y lost of d, exactly
  * (Fast2Sum, where |d| ≤ |y[n−1]|), and the next increment takes it back. The section holds one value for both,
@@ -303,9 +319,12 @@ struct ConstantSection {
  * @f]
  * and adds it to the next d, on 1 − a2, the design's own as β and κ are. In z, with E the rounding,
  * @f$Y\,A(z) = \ldots - (1 - z^{-1})\,E@f$: no rounding reaches the gain at DC. Without it, the rounding
- * reaches the output as @f$(1 - a_2 z^{-1})\,E@f$, (1 − a2)/κ ulps of y at DC: a float second-order low-pass
- * settled 7e-5 off at fs/10⁴ and 1.5e-4 at fs/10⁵, and a first-order section, a2 = 0, 0.7% at fs/10⁶ (#531).
- * set_gains moves s by the change in a2 times the last increment, which a section on members keeps.
+ * would reach the output as @f$(1 - a_2 z^{-1})\,E@f$, (1 − a2)/κ ulps of y at DC. set_gains moves s by the
+ * change in a2 times the last increment, which a section on members keeps.
+ *
+ * Cost. On `Law<kRes, T>`, a coefficient that is exactly 0 costs no multiplication: the numerator at z = 1 of a
+ * high-pass or a band-pass, and b₂ of a first-order section, which then keeps x[n−1], y[n−1], and s. On members
+ * the section also keeps y[n−1] − y[n−2], so that set_gains keeps the delay line.
  *
  * Limits. Next to Nyquist the poles approach z = −1, where
  * 1 − a1 + a2 = 2·(1 + a2) − κ cancels, held to an ulp of 4 where a1 holds it to an ulp of 2: a float design
@@ -508,16 +527,23 @@ Biquad(const design::BiquadResult<T>&) -> Biquad<T>;
  * constexpr auto   kSmooth = design::lowpass_sections<4>({.cutoff = 100.0}, kTs); // 2 sections
  *
  * static constinit Law<kSmooth, float> lpf; // the coefficients are constants of the type
- * float smooth = lpf.step(sample);          // once per sample
+ * float smooth = lpf.step(sample);          // once per sample, on each reading
  *
  * static constinit BiquadCascade<2, float> tunable{kSmooth}; // the coefficients are members, which set_gains changes
  * @endcode
  *
- * The delay lines start at 0, as if the input had been 0 before the first sample. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
- * the filter outputs 0 and valid() is false.
+ * The sections run in the order of the design's: `design::second_order_sections` puts the overall gain in the
+ * first section and runs the poles farthest from the unit circle first, and the Butterworth designs put their
+ * first-order section, for an odd order, first. Sections of your own, such as a notch and a low-pass, run in
+ * the order of the array given to the constructor, and each keeps its gain at DC in float as a Biquad does.
  *
- * `set_gains`, `set_section`, and `step(x, n_active)` need the coefficients as members, so `Law<kRes, T>`
- * does not have them. `section<I>()` returns one section, on every spelling.
+ * `set_gains`, `set_section`, and `step(x, n_active)` need the coefficients as members: the runtime itself or
+ * `Law<kRes, T>::Tunable`. `Law<kRes, T>` holds them as constants of its type and has none of the three.
+ * `section<I>()` returns one section, on every spelling.
+ *
+ * The delay lines start at 0, as if the input had been 0 before the first sample. A design that failed does
+ * not compile where the filter is constant-evaluated, as above. At run time, and without a design, the filter
+ * outputs 0 and valid() is false.
  *
  * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
  *       every output, until reset(). Check the readings before the filter, with damp::isfinite.

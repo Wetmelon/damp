@@ -110,19 +110,28 @@ private:
  * @brief Runs a Butterworth low-pass of order N, as second-order sections in series.
  *
  * Call `step(x)` once per sample period. `design::lowpass` designs it, at any order. It runs the sections of
- * a BiquadCascade, each a Biquad, with its order in its type.
+ * a BiquadCascade, each a Biquad, with its order in its type: `LowPass<3, float>` is a third-order filter, where
+ * the cascade's type counts its two sections. Choose `design::lowpass_sections` and a BiquadCascade instead to
+ * retune the sections one at a time or run some of them.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto   kSmooth = design::lowpass<2>({.cutoff = 10.0}, kTs); // 10 Hz at 1 kHz
  *
  * static constinit Law<kSmooth, float> lpf; // the coefficients are constants of the type
- * float smooth = lpf.step(sample);          // once per sample
+ * float smooth = lpf.step(sample);          // once per sample, on each reading
  *
  * static constinit LowPass<2, float> tunable{kSmooth}; // the coefficients are members, which set_gains changes
  * @endcode
  *
- * The delay lines start at 0, so the output rises from 0 to the signal over the first samples. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
+ * In float it keeps its gain at DC to a few ulps and its cutoff in place, designed in float or in double, down
+ * to about fc·Ts = 5e-5, below which the design is refused in float.
+ *
+ * `set_gains` needs the coefficients as members: the runtime itself or `Law<kRes, T>::Tunable`. `Law<kRes, T>`
+ * holds them as constants of its type and has no `set_gains`.
+ *
+ * The delay lines start at 0, so the output rises from 0 to the signal over the first samples. A design that
+ * failed does not compile where the filter is constant-evaluated, as above. At run time, and without a design,
  * the filter outputs 0 and valid() is false.
  *
  * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
@@ -131,8 +140,8 @@ private:
  * @par Algorithm
  * Each section is a Biquad: the direct form written around z = 1, with the rounding of its output fed back,
  * so a float filter far below the sample rate settles within a few ulps of its gain at DC. One difference
- * equation of order N, its denominator multiplied out, does not: in float, order 2 settled 6% off at
- * fs/5000 and was refused at fs/10⁴, and order 1 settled 4e-4 off at fs/10⁵ (#551).
+ * equation of order N, its denominator multiplied out, would not: the rounding of its coefficients moves the
+ * poles next to z = 1 far more than it moves those of a section.
  *
  * @see Biquad, BiquadCascade
  *

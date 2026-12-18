@@ -135,21 +135,23 @@ using ::damp::detail::within_half;
  * libraries store the negated value: negate a1 for them.
  *
  * Beside the taps it carries the numerator and the denominator at z = 1, b_dc = b0 + b1 and a_dc = 1 + a1,
- * which FirstOrderSection runs on. Far below the sample rate 1 + a1 is small and a1 near −1, so the rounded
- * a1 holds 1 + a1 only to ε/(1 + a1); the design forms both sums without that rounding. Taps of your own
- * need no sums: left out, they are the taps'. Sums that disagree with their taps by more than rounding, as after
- * the taps are changed, are taken from the taps (detail::kept_sums); the filter's gain at DC is b_dc/a_dc.
+ * which FirstOrderSection runs on; the filter's gain at DC is b_dc/a_dc. Far below the sample rate 1 + a1 is
+ * small and a1 near −1, so the rounded a1 holds 1 + a1 only to ε/(1 + a1); the designs form both sums without
+ * that rounding.
+ *
+ * Taps of your own need no sums: leave both out, and the section forms them from the taps. It does the same
+ * where a sum disagrees with its taps by more than rounding, as after you change a tap of a design.
  */
 template<typename T = float>
 struct [[nodiscard]] FirstOrderSectionResult {
     T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ a1{0}; ///< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹: the tick subtracts a1·y[n−1]
 
-    T b_dc{detail::dc_numerator(b0, b1)};     ///< b0 + b1, the numerator at z = 1, as the design forms it without the taps' rounding. Left out, or off its taps by more than rounding, the taps' sum
-    T a_dc{detail::dc_denominator(a1, T{0})}; ///< 1 + a1, the denominator at z = 1, as the design forms it without the taps' rounding. Left out, or off its taps by more than rounding, the taps' sum
+    T b_dc{detail::dc_numerator(b0, b1)};     ///< b0 + b1, the numerator at z = 1: filled by the design, without the taps' rounding. Leave it out with taps of your own
+    T a_dc{detail::dc_denominator(a1, T{0})}; ///< 1 + a1, the denominator at z = 1: filled by the design, without the taps' rounding. Leave it out with taps of your own
 
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
-    bool         success{true};            ///< status == DesignStatus::ok (a hand-built set is a valid design)
+    bool         success{true};            ///< status == DesignStatus::ok: true by default, so taps you fill in run as given
     DesignStatus status{DesignStatus::ok}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
@@ -270,23 +272,31 @@ template<typename T, bool Checked = false, typename U>
 /**
  * @brief Runs a first-order IIR section, such as a high-pass (washout) or a low-pass.
  *
- * Call `step(x)` once per sample period. The design sets the shape: `design::highpass_1st` removes the DC
- * part and the slow drift of a signal, `design::lowpass_1st` smooths it, and `design::to_coeffs` converts
- * a first-order model of your own. Use a high-pass to remove the drift of an integrating sensor, to
- * AC-couple a signal, or to take a perturbation from its operating point.
+ * Call `step(x)` once per sample period. The design sets the shape: `design::lowpass_1st` smooths a signal, as
+ * an RC filter or an exponential moving average does; `design::highpass_1st` removes its DC part and its slow
+ * drift, as a DC blocker or a washout does; and `design::to_coeffs` converts a first-order model of your own,
+ * such as a lead or a lag. Use a high-pass to remove the drift of an integrating sensor, to AC-couple a signal,
+ * or to take a perturbation from its operating point.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto   kWashout = design::highpass_1st({.cutoff = 2.0}, kTs); // 2 Hz at 1 kHz
  *
  * static constinit Law<kWashout, float> washout; // the coefficients are constants of the type
- * float ac = washout.step(sample);               // once per sample
+ * float ac = washout.step(sample);               // once per sample, on each reading
  *
  * static constinit FirstOrderSection<float> tunable{kWashout}; // the coefficients are members, which set_gains changes
  * @endcode
  *
- * The delay line starts at 0, as if the input had been 0 before the first sample. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
- * the filter outputs 0 and valid() is false.
+ * In float the section keeps its gain at DC to a few ulps, designed in float or in double, down to a cutoff of
+ * about fs/10⁷.
+ *
+ * `set_gains` needs the coefficients as members: the runtime itself or `Law<kRes, T>::Tunable`. `Law<kRes, T>`
+ * holds them as constants of its type and has no `set_gains`.
+ *
+ * The delay line starts at 0, as if the input had been 0 before the first sample. A design that failed does not
+ * compile where the filter is constant-evaluated, as above. At run time, and without a design, the filter
+ * outputs 0 and valid() is false.
  *
  * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
  *       every output, until reset(). Check the readings before the filter, with damp::isfinite.
@@ -304,11 +314,10 @@ template<typename T, bool Checked = false, typename U>
  * and the rounding of y moves it by an ulp at most.
  *
  * What it guards against. Far below the sample rate the pole sits next to z = 1, and each sample adds
- * κ·(x − y) to the output, which is lost to rounding once it is under half an ulp of y: a float section
- * stalled about ε/κ off its gain at DC, 0.5 to 1.4% at fc = fs/10⁶ and 5 to 16% at fs/10⁷, in Direct
- * Form I as around z = 1 (#529). Carried in e, the increments add up: it settles within a few ulps of its
- * gain at DC, from the rounding of βx and κy. It costs four additions and one word of state more than
- * Direct Form I.
+ * κ·(x − y) to the output, which is lost to rounding once it is under half an ulp of y: without e, a float
+ * section would stall about ε/κ off its gain at DC. Carried in e, the increments add up: it settles within a
+ * few ulps of its gain at DC, from the rounding of βx and κy, down to fc = fs/10⁷. It costs four additions and
+ * one word of state more than Direct Form I.
  *
  * @see "The implementation of recursive digital filters for high-fidelity audio" (Dattorro, 1988),
  *      J. Audio Eng. Soc. 36(11): error feedback, the rounding of the accumulator fed into the next sample
