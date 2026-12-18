@@ -75,6 +75,9 @@ struct Handover {};              ///< Handover: the fade of a law's command afte
 struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
 struct ClassicalDOBSpec {};      ///< ClassicalDOBSpec: design::classical_dob's Q filter, the argument after the plant (and Ts), never an option
+struct LeadSpec {};              ///< LeadSpec: design::lead's spec, the argument after the plant (and Ts), never an option
+struct LagSpec {};               ///< LagSpec: design::lag's spec, the argument after the plant (and Ts), never an option
+struct LeadLagSpec {};           ///< LeadLagSpec: design::lead_lag's spec, the argument after the plant (and Ts), never an option
 struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
 struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states
 struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
@@ -500,7 +503,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::KalmanNoise> || damp::is_same_v<K, kind::ObserverPoles> || damp::is_same_v<K, kind::ObserverGain>) {
         static_assert(option_of_kinds<Given, Kinds...>, "KalmanNoise, ObserverPoles and ObserverGain give an LQ law or an MPC its filter: options of design::state_feedback and mpc, not of this design. A filter's own design takes its noise, poles or gain in the spec's slot: design::observer(plant, kTs, spec) (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InputDelay>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "InputDelay is an option of design::state_feedback, mpc, observer, kalman, mhe, state_feedforward, output_inverse, close_loop and pid, not of this design. Another SISO law's dead time is its model's, or a Smith predictor's: design::smith_predictor(model, kTs, InputDelay<N>{L}, rule) (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "InputDelay is an option of design::state_feedback, mpc, observer, kalman, mhe, state_feedforward, output_inverse, close_loop, pid, lead, lag and lead_lag, not of this design. Another SISO law's dead time is its model's, or a Smith predictor's: design::smith_predictor(model, kTs, InputDelay<N>{L}, rule) (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OutputDelay>) {
         static_assert(option_of_kinds<Given, Kinds...>, "OutputDelay is carried by a filter: an option of design::observer, kalman, mhe and close_loop, and of design::state_feedback and mpc with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OutputLimits> || damp::is_same_v<K, kind::Terminal>) {
@@ -545,6 +548,8 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "MPCCost is design::mpc's cost, the argument after the plant and its Ts, never an option: design::mpc<NP, NC>(plant, kTs, MPCCost{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::ClassicalDOBSpec>) {
         static_assert(option_of_kinds<Given, Kinds...>, "ClassicalDOBSpec is design::classical_dob's spec, the argument after the plant and its Ts, never an option: design::classical_dob(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
+    } else if constexpr (damp::is_same_v<K, kind::LeadSpec> || damp::is_same_v<K, kind::LagSpec> || damp::is_same_v<K, kind::LeadLagSpec>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "LeadSpec, LagSpec and LeadLagSpec are the lead-lag designs' specs, the argument after the plant and its Ts, or before Ts without a plant, never an option: design::lead(plant, kTs, LeadSpec{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::Rule>) {
         static_assert(option_of_kinds<Given, Kinds...>, "SIMC, AMIGO, LoopShape and PolePlacement are a PID's rule, the argument after the model and its Ts, never an option: design::pid(model, kTs, rule, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, void>) {
@@ -700,22 +705,26 @@ struct AnyField {
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
  * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, ClassicalDOBSpec's
- * q_bandwidth), each a value, a list, or a
+ * q_bandwidth, the lead-lag specs' phase_max, wc, dc_gain_boost, and margin_factor), each a value, a list, or a
  * matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 10 entries (a list
  * of poles, in one pair of braces or two), reach that refusal rather than "no matching function".
  * It is never designed with.
  */
 struct Unspelled {
-    AnyField Q{};            ///< LQRCost's and KalmanNoise's
-    AnyField R{};            ///< LQRCost's and KalmanNoise's
-    AnyField N{};            ///< LQRCost's
-    AnyField K{};            ///< Gain's
-    AnyField M{};            ///< ObserverGain's
-    AnyField Qy{};           ///< MPCCost's
-    AnyField Rdu{};          ///< MPCCost's
-    AnyField Ru{};           ///< MPCCost's
-    AnyField slack_weight{}; ///< MPCCost's
-    AnyField q_bandwidth{};  ///< ClassicalDOBSpec's
+    AnyField Q{};             ///< LQRCost's and KalmanNoise's
+    AnyField R{};             ///< LQRCost's and KalmanNoise's
+    AnyField N{};             ///< LQRCost's
+    AnyField K{};             ///< Gain's
+    AnyField M{};             ///< ObserverGain's
+    AnyField Qy{};            ///< MPCCost's
+    AnyField Rdu{};           ///< MPCCost's
+    AnyField Ru{};            ///< MPCCost's
+    AnyField slack_weight{};  ///< MPCCost's
+    AnyField q_bandwidth{};   ///< ClassicalDOBSpec's
+    AnyField phase_max{};     ///< LeadSpec's and LeadLagSpec's
+    AnyField wc{};            ///< LeadSpec's, LagSpec's, and LeadLagSpec's
+    AnyField dc_gain_boost{}; ///< LagSpec's and LeadLagSpec's
+    AnyField margin_factor{}; ///< LagSpec's and LeadLagSpec's
 };
 
 /**
@@ -761,6 +770,12 @@ struct spec_set {
                 takes<Spec>,
                 "design::mpc's cost, after the plant (and Ts), names its type: MPCCost{.Qy = ..., .Rdu = ...}, or MPCCost{} for its defaults. "
                 "Bare braces name none (option_of_kinds<the argument given, kind::MPCCost>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::LeadSpec>> || damp::is_same_v<spec_set, spec_set<kind::LagSpec>> || damp::is_same_v<spec_set, spec_set<kind::LeadLagSpec>>) {
+            static_assert(
+                takes<Spec>,
+                "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_max = ..., .wc = ...}), lag(plant, kTs, LagSpec{.wc = ..., .dc_gain_boost = ...}), "
+                "lead_lag(plant, kTs, LeadLagSpec{...}). Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ClassicalDOBSpec>>) {
             static_assert(

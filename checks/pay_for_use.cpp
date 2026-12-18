@@ -56,7 +56,7 @@ constexpr auto kLeadLagRate = lead_lag_of(ActuatorRateLimits{.lower = {-10.0}, .
 
 // A Handover only where the last section's pole is at z = 0 (p = 2/Ts): one such section, bare and with it.
 constexpr auto lead_lag_origin_of(const auto&... opts) {
-    return lead_lag_direct({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, opts...);
+    return lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, opts...);
 }
 constexpr auto kLeadLagOriginBare = lead_lag_origin_of();
 constexpr auto kLeadLagOriginHandover = lead_lag_origin_of(Handover{.fade_time = 0.01});

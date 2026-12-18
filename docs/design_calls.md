@@ -89,7 +89,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - ✓ means accepted as a trailing option, and a blank does not compile.
 - Each row names its option types bare: every one is `design::`, and the tool fails on one declared outside `damp::design`.
 - Rows with the same superscript exclude each other: a call gives at most one of them, and the line under the matrix names the group. The list spells it `one_of<kind::…>`.
-- A column is the design whose list it is: `lead_lag` is `lead`, `lag`, `lead_lag`, and `lead_lag_direct`, `repetitive` also `repetitive_binomial`, `esc` also `esc_mppt`, and `simulate_sampled` every sampled simulation.
+- A column is the design whose list it is: `lead_lag` is `lead`, `lag`, and `lead_lag`, `repetitive` also `repetitive_binomial`, `esc` also `esc_mppt`, and `simulate_sampled` every sampled simulation.
 - An option that crosses families (`ActuatorLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appears in each family it applies to.
 
 ### SISO laws
@@ -100,7 +100,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ActuatorLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
 | `OperatingPointLimits` |  |  |  |  |  |  |  | ✓ |  |
-| `InputDelay` | ✓ |  |  |  |  |  |  |  |  |
+| `InputDelay` | ✓ |  | ✓ |  |  |  |  |  |  |
 | `Handover` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
@@ -241,7 +241,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | --- | --- | --- | --- |
 | [`design::pid`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `pid(model, kTs, rule, opts...)`, `pid(discrete_plant, rule, opts...)`, `pid(gains, kTs, opts...)` | `PIDController` (`PController`, `PIController`, `PDController`) | [design/pid_design.hpp](../inc/damp/design/pid_design.hpp), [controllers/pid.hpp](../inc/damp/controllers/pid.hpp) |
 | [`design::pr`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `pr(spec, kTs, opts...)` | `PRController` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) |
-| [`design::lead`, `lag`, `lead_lag`, `lead_lag_direct`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `lead(spec, kTs, opts...)`, `lead_lag_direct(gains, kTs, opts...)` | `LeadLagController` | [controllers/lead_lag.hpp](../inc/damp/controllers/lead_lag.hpp) |
+| [`design::lead`, `lag`, `lead_lag`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `lead(plant, kTs, LeadSpec{…}, opts...)`, `lead(discrete_plant, LeadSpec{…}, opts...)`, `lead(spec, kTs, opts...)`, `lead_lag(gains, kTs, opts...)` | `LeadLagController` | [controllers/lead_lag.hpp](../inc/damp/controllers/lead_lag.hpp) |
 | [`design::repetitive`, `repetitive_binomial`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `repetitive<MaxPeriod>(spec, kTs)`, `repetitive_binomial<M, MaxPeriod>(spec, kTs)` | `RepetitiveController` | [controllers/repetitive.hpp](../inc/damp/controllers/repetitive.hpp) |
 | [`design::smc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smc(gains, kTs, opts...)` | `SMCController` | [controllers/smc.hpp](../inc/damp/controllers/smc.hpp) |
 | [`design::stsmc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `stsmc(spec, kTs, opts...)`, `stsmc(gains, kTs, opts...)` | `STSMCController` | [controllers/stsmc.hpp](../inc/damp/controllers/stsmc.hpp) |

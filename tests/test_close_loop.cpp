@@ -141,7 +141,7 @@ TEST_SUITE("close_loop") {
             check_siso(lag, pd, PIDController{pd});
         }
         SUBCASE("lead-lag") {
-            const auto res = design::lead_lag_direct(design::LeadLagGains<T>{.K = T{2}, .z = T{50}, .p = T{200}}, Ts);
+            const auto res = design::lead_lag(design::LeadLagGains<T>{.K = T{2}, .z = T{50}, .p = T{200}}, Ts);
             check_siso(lag, res, LeadLagController{res});
         }
         SUBCASE("PR") {

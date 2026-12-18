@@ -20,6 +20,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/design/detail/sampled_loop.hpp"
 #include "damp/design/detail/shown_modes.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/complex.hpp"
@@ -248,28 +249,6 @@ template<typename T>
 [[nodiscard]] constexpr damp::complex<T> pid_response(const PIDGains<T>& g, T w, T Ts, T b, T c) {
     const auto f = pid_factors(w, g.Tf, Ts);
     return (damp::complex<T>{b * g.Kp, T{0}} + (g.Ki * f.integral)) + ((c * g.Kd) * f.derivative);
-}
-
-/**
- * @brief The plant's response at ω, or nullopt where there is none: P(jω)e^{−jωθ} of a continuous
- *        plant behind the input delay θ = @p delay, at z = e^{jωT_s} of a discrete one. A discrete
- *        reading is taken before the tick's command, so its feedthrough is of the command before:
- *        C(zI − A)⁻¹B + D z⁻¹.
- */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<damp::complex<T>> plant_response(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, T w, T delay) {
-    using Cplx = damp::complex<T>;
-    if (sys.Ts == T{0}) {
-        const auto P = damp::eval_frf(sys, Cplx{T{0}, w});
-        if (!P) {
-            return damp::nullopt;
-        }
-        const auto [sn, cs] = damp::sincos(w * delay); // e^{−jωθ}, exact: no Padé term
-        return damp::optional<Cplx>{(*P)(0, 0) * Cplx{cs, -sn}};
-    }
-    const auto [sn, cs] = damp::sincos(w * sys.Ts);
-    const auto P = damp::eval_frf(StateSpace<NX, 1, 1, T>{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = sys.Ts}, Cplx{cs, sn});
-    return P ? damp::optional<Cplx>{(*P)(0, 0) + (sys.D(0, 0) * Cplx{cs, -sn})} : damp::nullopt;
 }
 
 /** @brief The highest crossover or bandwidth a search on @p sys may try: just below Nyquist on a discrete plant, unbounded (the scalar's largest) on a continuous one. */
@@ -657,24 +636,14 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  *        with the runtime's own law at the plant's period, holds what it reads
  *
  * The law is PIDResult::to_state_space, its backward-Euler integral and backward-difference
- * derivative, exactly as the tick computes it. The plant gets its last command as a state, which a
- * feedthrough reads: a reading is taken before the tick's command. Every eigenvalue of the closed
- * loop is inside the unit circle, but for a mode y does not show, which may sit on it
- * (holds_what_it_reads).
+ * derivative, exactly as the tick computes it, closed on the plant as held_command_certificate
+ * closes a law.
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr auto sampled_loop_certificate(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys) {
-    Matrix<NX + 1, NX + 1, T> A{};
-    Matrix<NX + 1, 1, T>      B{};
-    Matrix<1, NX + 1, T>      C{};
-    A.template block<NX, NX>(0, 0) = sys.A;
-    B.template block<NX, 1>(0, 0) = sys.B;
-    B(NX, 0) = T{1};
-    C.template block<1, NX>(0, 0) = sys.C;
-    C(0, NX) = sys.D(0, 0);
-    return [A, B, C, Ts = sys.Ts](const PIDGains<T>& g) {
+    return [holds = held_command_certificate(sys), Ts = sys.Ts](const PIDGains<T>& g) {
         const PIDResult<T> law{.gains = g, .Ts = Ts, .success = true, .status = DesignStatus::ok};
-        return holds_what_it_reads<HiddenModes::at_rest, 1>(A, B, C, law.to_state_space());
+        return holds(law.to_state_space());
     };
 }
 

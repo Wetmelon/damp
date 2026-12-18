@@ -80,7 +80,6 @@ DESIGNS = sorted(set(option_table.lists()) - {"simulate_sampled"})
 FAMILIES = {
     "lead": "lead_lag",
     "lag": "lead_lag",
-    "lead_lag_direct": "lead_lag",
     "esc_mppt": "esc",
     "repetitive_binomial": "repetitive",
 }
@@ -207,7 +206,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Matrices and matrix operations", []),
         ("Scalar math and rotations", []),
         ("Models", ["linearize", "trim", "minreal", "minreal_zpk", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
-        ("Classical SISO", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
+        ("Classical SISO", ["pid", "pr", "lead_lag", "lead", "lag", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
         ("MPC", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "unbounded_bound"]),
         ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt", "project_affine", "cbf_relative_degree_1"]),
@@ -279,7 +278,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
 # main design. What a topic is for stays at its top level.
 MORE = {
     "discretize_lqr_cost", "suggest_mpc_horizon", "maximal_invariant_set",
-    "lead_lag_direct", "repetitive_binomial", "esc_mppt", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio",
+    "repetitive_binomial", "esc_mppt", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio",
     "discretize_process_noise",
     "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections", "to_coeffs",
     "sogi", "mstogi",

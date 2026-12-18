@@ -117,7 +117,7 @@ namespace damp {
  * | `design::state_feedforward`, `design::output_inverse` | `StateFeedforward`, `OutputInverse` | `set_gains(res)` |
  * | `design::pid` | `PIDController`, in the narrowest mode its gains need. `Kp`, `Tf`, and `tracking_time` at 0, and `b` and `c` at 0 or 1, are no member and no code. `::Dense` is the full PID | `set_gains(g)`, `set_limits(lim)` |
  * | `design::pr` | `PRController`, with the design's resonators, and no tracking time where it is 0 | `set_gains(g)`, `set_frequency(w0)`, `set_limits(lim)` |
- * | `design::lead_lag`, `design::lead`, `design::lag`, `design::lead_lag_direct` | `LeadLagController`, with the design's sections | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::lead_lag`, `design::lead`, `design::lag` | `LeadLagController`, with the design's sections | `set_gains(g)`, `set_limits(lim)` |
  * | `design::smc`, `design::stsmc` | `SMCController`, `STSMCController`, without the boundary layer or the linear terms a design leaves at 0 | `set_gains(g)`, `set_limits(lim)` |
  * | `design::adrc` | `ADRCController` of the design's order, with its ESO | `set_gains(g)`, `set_limits(lim)` |
  * | `design::smith_predictor` | `SmithPredictor`, its primary the design's PID in its narrowest mode. `::Dense` has a full PID | `primary().set_gains(g)`, `set_limits(lim)` |

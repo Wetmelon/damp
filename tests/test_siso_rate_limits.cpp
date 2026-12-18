@@ -369,7 +369,7 @@ TEST_SUITE("SISO move limits") {
         CHECK(pid.template as<double>().limits.actuator_rate.lower(0) == -25.0);
         CHECK(design::pid(design::Parallel{.Kp = T{1}}, static_cast<T>(0.01), design::ActuatorRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pr({.Kp = T{1}, .Ki = T{1}, .w0 = T{100}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.lower = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::lead_lag_direct({.K = T{1}, .z = T{1}, .p = T{10}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.lower = {T{1}}, .upper = {T{-1}}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::lead_lag({.K = T{1}, .z = T{1}, .p = T{10}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.lower = {T{1}}, .upper = {T{-1}}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::smc({.lambda = T{1}, .k = T{1}, .b0 = T{1}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.upper = {runtime_inf<T>()}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = T{1}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::adrc<2>({.wc = T{10}, .wo = T{50}, .b0 = T{1}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);

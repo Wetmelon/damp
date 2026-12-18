@@ -48,8 +48,8 @@ static_assert(kPrFaded.success && kPrPlain.success && kBankFaded.success && kBan
 // A lead-lag section whose pole is at z = 0: p = 2/Ts.
 constexpr double                 kTsLl = 0.01;
 constexpr design::LeadLagGains<> kAtOrigin{.K = 2.0, .z = 50.0, .p = 2.0 / kTsLl};
-constexpr auto                   kLlFaded = design::lead_lag_direct(kAtOrigin, kTsLl, kHandover, kLimits);
-constexpr auto                   kLlPlain = design::lead_lag_direct(kAtOrigin, kTsLl, kLimits);
+constexpr auto                   kLlFaded = design::lead_lag(kAtOrigin, kTsLl, kHandover, kLimits);
+constexpr auto                   kLlPlain = design::lead_lag(kAtOrigin, kTsLl, kLimits);
 static_assert(kLlFaded.success && kLlPlain.success);
 
 // Pay for use: without a Handover, the type it had, and the law holds nothing for it.
@@ -97,7 +97,7 @@ TEST_SUITE("PR handover") {
         CHECK(std::abs(plain.step(1.0f, 0.25f) - 4.0f) > 1e-3f); // κ·u
         CHECK(faded.step(1.0f, 0.25f) == doctest::Approx(4.0f));
         auto g = faded.gains();
-        g.w0 = kTwoPi * 6.0;
+        g.w0 = static_cast<float>(kTwoPi * 6.0);
         CHECK(faded.set_gains(g));
         faded.track(4.0f, 1.0f, 0.25f);
         CHECK(faded.step(1.0f, 0.25f) == doctest::Approx(4.0f));
@@ -155,11 +155,11 @@ TEST_SUITE("Lead-lag handover") {
     TEST_CASE("Refused where the last section's pole is not at z = 0, or for a fade time not finite and positive") {
         constexpr auto kRefused = design::DesignStatus::invalid_parameter;
         CHECK(design::lead({.phase_max = 0.6, .wc = 20.0}, kTsLl, kHandover).status == kRefused);
-        CHECK(design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTsLl, kHandover).status == kRefused);
+        CHECK(design::lag({.wc = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
         CHECK(design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
-        CHECK(design::lead_lag_direct({.K = 2.0, .z = 50.0, .p = 150.0}, kTsLl, kHandover).status == kRefused);
-        CHECK(design::lead_lag_direct(kAtOrigin, kTsLl, design::Handover{}).status == kRefused);
-        CHECK(design::lead_lag_direct(kAtOrigin, kTsLl, design::Handover{.fade_time = runtime_nan<double>()}).status == kRefused);
+        CHECK(design::lead_lag({.K = 2.0, .z = 50.0, .p = 150.0}, kTsLl, kHandover).status == kRefused);
+        CHECK(design::lead_lag(kAtOrigin, kTsLl, design::Handover{}).status == kRefused);
+        CHECK(design::lead_lag(kAtOrigin, kTsLl, design::Handover{.fade_time = runtime_nan<double>()}).status == kRefused);
         CHECK_FALSE(LeadLagController{design::lead({.phase_max = 0.6, .wc = 20.0}, kTsLl, kHandover)}.valid());
     }
 }

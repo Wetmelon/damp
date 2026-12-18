@@ -132,8 +132,8 @@ inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::Obser
 
 static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover>);
 static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics, kind::Handover>);
-static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover>); // lead, lag, lead_lag, lead_lag_direct
-static_assert(takes_exactly<detail::repetitive_options>);                                                               // repetitive, repetitive_binomial: an add-on, clamped with its law
+static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay>); // lead, lag, lead_lag: an InputDelay on a continuous plant alone
+static_assert(takes_exactly<detail::repetitive_options>);                                                                                 // repetitive, repetitive_binomial: an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
@@ -308,6 +308,10 @@ static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::Kalma
 static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
 static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);
 static_assert(std::is_same_v<detail::classical_dob_spec, detail::spec_set<kind::ClassicalDOBSpec>>);
+static_assert(std::is_same_v<detail::lead_spec, detail::spec_set<kind::LeadSpec>> && std::is_same_v<detail::lag_spec, detail::spec_set<kind::LagSpec>> && std::is_same_v<detail::lead_lag_spec, detail::spec_set<kind::LeadLagSpec>>);
+static_assert(detail::lead_spec::takes<LeadSpec<>> && detail::lag_spec::takes<LagSpec<>> && detail::lead_lag_spec::takes<LeadLagSpec<>>);
+static_assert(!detail::lead_spec::takes<LagSpec<>> && !detail::lag_spec::takes<LeadLagSpec<>> && !detail::lead_lag_spec::takes<LeadSpec<>> && !detail::lead_spec::takes<detail::Unspelled>);
+static_assert(!detail::lead_lag_options::takes<kind::LeadSpec> && !detail::lead_lag_options::takes<kind::LagSpec> && !detail::lead_lag_options::takes<kind::LeadLagSpec>);
 static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<BrysonWeights<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
 static_assert(detail::observer_spec::takes<KalmanNoise<2, 1>> && detail::observer_spec::takes<ObserverPoles<2>> && detail::observer_spec::takes<ObserverGain<2, 1>>);
 static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::classical_dob_spec::takes<ClassicalDOBSpec<>>);

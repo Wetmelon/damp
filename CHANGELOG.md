@@ -46,6 +46,7 @@ and [known limitations](docs/known_limitations.md)).
 - `PIDController::set_gains(res)` installs another `design::pid` result, such as the one on a relay test's `Ultimate`, with its point and handover, keeping the integral and the limits, as `RLS::set_gains(res)` does (#553).
 - Two examples, each with a SIL that runs the sketch's ticks: `examples/control/relay_autotune/`, a relay test whose PID is installed in the running loop, and `examples/estimation/resonance_notch/`, a resonance measured with a stepped sine and notched out (#553).
 - `Cascade` takes `design::InnerTicks{N}` and runs its outer law on one tick in N, the timing `design::close_loop` models with the same option, and refuses an outer law whose period is not N times the inner law's (#546).
+- `design::lead`, `lag`, and `lead_lag` take the plant, `lead(plant, kTs, LeadSpec{…})` or a discrete plant without `Ts`, and set the gain so the loop crosses at `wc`, behind an `InputDelay` where one is given, certifying the loop as it runs as `LoopShape` does for `pid` (#546).
 
 ### Changed
 
@@ -71,6 +72,8 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `SteppedSineSpec::frequencies_hz` and `MultiSineSpec::tones` are C arrays, so `design::SteppedSineSpec{.frequencies_hz = {10.0, 20.0}}` deduces its size, and a multi-sine's tones take one pair of braces fewer (#553).
 - Breaking: `ModeExtractorSpec` (was `ModeExtractorConfig`), `ModeExtractorResult`, and `FrfFeatureResult` are in `design::`, and `ResonantMode::peak_gain` is `gain`, which is a valley's depth too (#553).
 - Breaking: the `CascadePPI` alias is gone: it was `Cascade` under a narrower name (#546).
+- Breaking: `design::lead_lag_direct` is `design::lead_lag(LeadLagGains{.K, .z, .p}, Ts)`, an overload of `lead_lag` as `pid(Parallel{…}, Ts)` is of `pid` (#546).
+- Breaking: `LagSpec`'s fields are `.wc`, `.dc_gain_boost`, `.margin_factor`, in the order `LeadLagSpec` has them, so `lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs)` is now `lag({.wc = 20.0, .dc_gain_boost = 10.0}, kTs)` (#546).
 
 ### Fixed
 
