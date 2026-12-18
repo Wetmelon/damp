@@ -246,10 +246,10 @@ Every law follows the same contract:
 | `ExtremumSeekingController` | On `design::esc`: `ActuatorLimits` (on `û + dither` and `û`), `OperatingPointLimits` (on `û` alone); runtime `set_limits()`. No `ActuatorRateLimits`: it would clip the dither | The operating point `û` stays inside its limits, and follows a clamp reported with `back_calculate()` |
 | `SmithPredictor` | Forwards `limits()` and `set_limits()` to the primary law | The primary law's memory; the internal models run on the input reported |
 | `RepetitiveController` | None (returns an additive correction) | A sample that the clamp cut off is not learned |
-| `ClassicalDOB` | `DisturbanceLimits`, on `d̂` alone; the command it returns is not clamped | The estimate takes the input reported |
+| `DOB` | `DisturbanceLimits`, on `d̂` alone; the command it returns is not clamped | The estimate takes the input reported |
 | `Cascade` | Inner law's limits (`limits()`, `set_limits()`); outer law keeps its own | The outer law holds at the last command the inner loop could follow, while the inner command is on its actuator limit or its move limit |
 
-A limit on a law's memory is in that memory's units. `PIDLimits::integral` bounds a PID's I term, in output units. `IntegralAction::limits` (`limits().integral` at run time) bounds `ξ ≈ ∫e·dt` on the LQ laws. `DisturbanceLimits` (`limits().disturbance`) bounds `d̂`, in `d`'s units, on an LQG, an MPC, or an MHE with a disturbance model, and on a DOB. An `ActuatorRateLimits` is a rate per second on every law that takes one, as a `SlewLimiter`'s rates are, and each runtime multiplies it by its period.
+A limit on a law's memory is in that memory's units. `PIDLimits::integral` bounds a PID's I term, in output units. `IntegralAction::limits` (`limits().integral` at run time) bounds `ξ ≈ ∫e·dt` on the LQ laws. `DisturbanceLimits` (`limits().disturbance`) bounds `d̂`, in `d`'s units, on an LQG, an MPC, or an MHE with a disturbance model, and on a DOB or an InnovationDOB. An `ActuatorRateLimits` is a rate per second on every law that takes one, as a `SlewLimiter`'s rates are, and each runtime multiplies it by its period.
 
 A limit on a **state** or an **output** needs a prediction:
 

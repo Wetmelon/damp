@@ -30,7 +30,7 @@
  * each: `predict` and `update` return nothing, and what the last update did is `last_status()`;
  * `step` returns the estimate it holds (x̂, q̂, θ̂, …), by const reference, a scalar by value. A
  * query for the model's output is not a time update and is named for what it returns
- * (`RLS::output(φ)`). A ClassicalDOB's `step` returns its command u − d̂, as a law's does. `step(y, u)` is the fused
+ * (`RLS::output(φ)`). A DOB's `step` returns its command u − d̂, as a law's does. `step(y, u)` is the fused
  * estimator tick (time update + measurement update + readout), so generic code
  * cannot silently skip the prediction step; the explicit `predict`/`update`
  * split remains available for multirate use. A SISO law (PID, PR, lead-lag, SMC, ADRC, …) has

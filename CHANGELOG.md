@@ -99,6 +99,8 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: each PLL's `step()` returns the phase of the sample it takes, which `clarke_park_transform` of that sample's currents needs, where it returned the next sample's, 1.8° ahead at 50 Hz and 10 kHz; `phase()` reads it again, and `phase_after(dt)` gives the phase dt later, for a command applied then (#552).
 - Breaking: a PLL's phase is a `TurnPhase`, held in turns on an integer count, which the Park transforms take as it is and `.radians()` reads in [−π, π], as every other phase of the PLLs and SOGI topic, where it was a float in [0, 2π) (#552).
 - Breaking: `design::discretize_lqr_cost(plant, kTs, LQRCost{.Q, .R})` takes the plant and the cost as the designs do and returns an `LQRCostResult`, whose `status` says why a conversion was refused, where it took bare `A`, `B`, `Q`, `R`, `Ts`, and `N` and returned an empty optional (#547).
+- Breaking: `design::dob` and `DOB` are the disturbance observer an engineer expects, Ohnishi's Pₙ⁻¹·Q on a nominal plant (they were `classical_dob` and `ClassicalDOB`, with `DOBSpec{.q_bandwidth}`), and the observer that integrates your own prediction's error is `design::innovation_dob` and `InnovationDOB`, with `InnovationDOBSpec` and `InnovationDOBResult` (#549).
+- Breaking: every estimator reads its disturbance estimate with `disturbance_estimate()`, which `ESO` and `DOB` called `disturbance()`, and `InnovationDOB` reads its last innovation with `innovation()`, in place of `state()` (#549).
 
 ### Fixed
 

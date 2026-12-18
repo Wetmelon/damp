@@ -74,7 +74,7 @@ struct OutputDelay {};           ///< OutputDelay: measurement transport delay
 struct Handover {};              ///< Handover: the fade of a law's command after track()
 struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
-struct ClassicalDOBSpec {};      ///< ClassicalDOBSpec: design::classical_dob's Q filter, the argument after the plant (and Ts), never an option
+struct DOBSpec {};      ///< DOBSpec: design::dob's Q filter, the argument after the plant (and Ts), never an option
 struct LeadSpec {};              ///< LeadSpec: design::lead's spec, the argument after the plant (and Ts), never an option
 struct LagSpec {};               ///< LagSpec: design::lag's spec, the argument after the plant (and Ts), never an option
 struct LeadLagSpec {};           ///< LeadLagSpec: design::lead_lag's spec, the argument after the plant (and Ts), never an option
@@ -93,7 +93,7 @@ struct RobustnessFilter {};      ///< BinomialFilter: a repetitive controller's 
 struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight, propagated each tick
 struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
-struct InnovationDeadband {};    ///< InnovationDeadband: the size below which a DOB ignores an innovation
+struct InnovationDeadband {};    ///< InnovationDeadband: the size below which an InnovationDOB ignores an innovation
 struct ComplementaryEstimate {}; ///< ScalarEstimate or OrientationEstimate: what a complementary filter estimates
 struct ReferenceFrame {};        ///< ReferenceFrame: the navigation frame, NED or ENU, an orientation filter estimates in
 struct FrequencyLimits {};       ///< FrequencyLimits: the frequency band a SOGI-FLL or a PLL tracks in
@@ -488,7 +488,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
         static_assert(option_of_kinds<Given, Kinds...>, "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc and adrc, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback and mpc with a disturbance model, and of design::dob and classical_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback and mpc with a disturbance model, and of design::dob and innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OperatingPointLimits>) {
         static_assert(option_of_kinds<Given, Kinds...>, "OperatingPointLimits bounds an extremum-seeking law's operating point: an option of design::esc, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {
@@ -528,7 +528,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::InitialEstimate>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InitialEstimate is an option of design::rls, first_order_plant_estimator and encoder_tracker, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InnovationDeadband>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "InnovationDeadband is an option of design::dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "InnovationDeadband is an option of design::innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InterpolatePosition>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InterpolatePosition is an option of design::encoder_tracker, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OperatingPoint>) {
@@ -551,8 +551,8 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "LQRCost, BrysonWeights, Poles and Gain are design::state_feedback's spec, the argument after the plant and its Ts, never an option: design::state_feedback(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::MPCCost>) {
         static_assert(option_of_kinds<Given, Kinds...>, "MPCCost is design::mpc's cost, the argument after the plant and its Ts, never an option: design::mpc<NP, NC>(plant, kTs, MPCCost{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
-    } else if constexpr (damp::is_same_v<K, kind::ClassicalDOBSpec>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "ClassicalDOBSpec is design::classical_dob's spec, the argument after the plant and its Ts, never an option: design::classical_dob(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
+    } else if constexpr (damp::is_same_v<K, kind::DOBSpec>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "DOBSpec is design::dob's spec, the argument after the plant and its Ts, never an option: design::dob(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::LeadSpec> || damp::is_same_v<K, kind::LagSpec> || damp::is_same_v<K, kind::LeadLagSpec>) {
         static_assert(option_of_kinds<Given, Kinds...>, "LeadSpec, LagSpec and LeadLagSpec are the lead-lag designs' specs, the argument after the plant and its Ts, or before Ts without a plant, never an option: design::lead(plant, kTs, LeadSpec{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::ADRCGains> || damp::is_same_v<K, kind::ESOGains>) {
@@ -711,7 +711,7 @@ struct AnyField {
  *        slot's default, which spec_set refuses with the slot's message
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
- * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, ClassicalDOBSpec's
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, DOBSpec's
  * q_bandwidth, the lead-lag specs' phase_max, wc, dc_gain_boost, and margin_factor, ADRCGains' and
  * ESOGains' wo and b0), each a value, a list, or a
  * matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 10 entries (a list
@@ -728,7 +728,7 @@ struct Unspelled {
     AnyField Rdu{};           ///< MPCCost's
     AnyField Ru{};            ///< MPCCost's
     AnyField slack_weight{};  ///< MPCCost's
-    AnyField q_bandwidth{};   ///< ClassicalDOBSpec's
+    AnyField q_bandwidth{};   ///< DOBSpec's
     AnyField phase_max{};     ///< LeadSpec's and LeadLagSpec's
     AnyField wc{};            ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{}; ///< LagSpec's and LeadLagSpec's
@@ -793,11 +793,11 @@ struct spec_set {
                 "The gains, after the plant and Ts, name their type: design::adrc(plant, kTs, ADRCGains{.wc = ..., .wo = ...}), design::eso(plant, kTs, ESOGains{.wo = ...}), "
                 "b0 left out for the plant's. Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
-        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ClassicalDOBSpec>>) {
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::DOBSpec>>) {
             static_assert(
                 takes<Spec>,
-                "design::classical_dob's Q filter, after the plant (and Ts), names its type: ClassicalDOBSpec{.q_bandwidth = ...}. "
-                "Bare braces name none (option_of_kinds<the argument given, kind::ClassicalDOBSpec>)."
+                "design::dob's Q filter, after the plant (and Ts), names its type: DOBSpec{.q_bandwidth = ...}. "
+                "Bare braces name none (option_of_kinds<the argument given, kind::DOBSpec>)."
             );
         } else {
             static_assert(takes<Spec>, "The spec after the plant (and Ts) names its type, one of the kinds its slot takes: option_of_kinds<the argument given, kind::...>.");

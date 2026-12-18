@@ -209,7 +209,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
         ("MPC", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "unbounded_bound"]),
         ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt", "project_affine", "cbf_relative_degree_1"]),
-        ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob", "encoder_tracker", "state_variable_filter", "discretize_process_noise"]),
+        ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "state_variable_filter", "discretize_process_noise"]),
         ("Attitude and navigation", ["complementary", "madgwick", "mahony", "eskf_imu", "eskf_marg", "ins_eskf"]),
         ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
         ("Biquads and cascades", ["lowpass_2nd", "lowpass", "lowpass_sections", "highpass_2nd", "highpass_sections", "bandpass", "notch", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
@@ -227,7 +227,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("State feedback (MIMO)", ["Law", "StateFeedback", "StateFeedforward", "OutputInverse"]),
         ("MPC", ["MPC", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
         ("Nonlinear", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
-        ("Kalman filters and observers", ["KalmanFilter", "FixedGainObserver", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "ClassicalDOB", "EncoderTracker", "StateVariableFilter"]),
+        ("Kalman filters and observers", ["KalmanFilter", "FixedGainObserver", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "StateVariableFilter"]),
         ("Attitude and navigation", ["ComplementaryFilter", "MadgwickFilter", "MahonyFilter", "ESKFOrientationFilter", "InsNavigator"]),
         ("First order", ["FirstOrderSection"]),
         ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
@@ -265,7 +265,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("LQ and MPC specs", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain", "MPCCost"]),
         ("PID rules, gains and models", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate"]),
         ("Single-loop specs", ["PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "SMCGains", "STSMCSpec", "STSMCGains", "ADRCGains", "RepetitiveSpec", "ESCSpec"]),
-        ("Estimator specs", ["ESOGains", "DOBSpec", "ClassicalDOBSpec", "EncoderTrackerSpec", "StateVariableFilterSpec"]),
+        ("Estimator specs", ["ESOGains", "DOBSpec", "InnovationDOBSpec", "EncoderTrackerSpec", "StateVariableFilterSpec"]),
         ("Attitude and navigation specs", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "InsNoise"]),
         ("Filter specs", ["CutoffSpec", "SecondOrderSpec", "ResonanceSpec", "EqualizerSpec", "FirSpec", "FirBandSpec", "DelaySpec"]),
         ("PLL and differentiator specs", ["PLLSpec", "SOGIFLLSpec", "SOGISpec", "ExactDifferentiatorSpec"]),
@@ -291,7 +291,7 @@ MORE = {
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
-    "esc": "extremum seeking", "mhe": "moving horizon", "eso": "extended state", "dob": "disturbance", "classical_dob": "Ohnishi's",
+    "esc": "extremum seeking", "mhe": "moving horizon", "eso": "extended state", "dob": "disturbance observer", "innovation_dob": "on your prediction",
     "eskf_imu": "no magnetometer", "eskf_marg": "with magnetometer", "ins_eskf": "navigation", "pll": "phase-locked loop", "sogi_fll": "frequency lock",
     "rls": "least squares", "prbs": "binary sequence", "fir": "linear phase", "minreal": "minimal model", "solve_miqp": "integers",
 }
@@ -1672,7 +1672,7 @@ def stopped(html_: str) -> str:
 
 
 def type_cell(t: str, c: Corpus) -> str:
-    """An argument's type, linked to the page of the type it names (DOBSpec<T> to spec.DOBSpec.html); words, not a type, stay out of code."""
+    """An argument's type, linked to the page of the type it names (InnovationDOBSpec<T> to spec.InnovationDOBSpec.html); words, not a type, stay out of code."""
     if t == DISPLAY_TYPES["detail::plant_scalar_t<P>"]:
         return esc(t)
     if m := re.fullmatch(r"template argument, (.+?)(?:, default (.+))?", t):
@@ -1765,7 +1765,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
 
 def spec_slot(d: Design, labels: dict[str, str]) -> dict | None:
     """The argument a design reads its gain or tuning from, as the builder spells it: the types its `<design>_spec`
-    list takes, else the record a parameter names when it is an option type or a *Spec (DOBSpec{.bandwidth = …, …})."""
+    list takes, else the record a parameter names when it is an option type or a *Spec (InnovationDOBSpec{.bandwidth = …, …})."""
     c = d.c
     if SPECS.get(d.name):
         recs = [r for k in SPECS[d.name] for r in kind_types(k, c, labels)]
@@ -2725,7 +2725,7 @@ def types_index(kind: str, recs: list[tuple[str, ET.Element]], c: Corpus, takers
 
 def spec_types(c: Corpus, options: set[str], option_kinds: set[str], labels: dict[str, str]) -> list[tuple[str, ET.Element]]:
     """The spec types, each with its kind ("" for none): the types of a kind no design takes as an option (LQRCost, SIMC),
-    and the record a design call's positional argument names, not an option (DOBSpec, Parallel, FOPDT)."""
+    and the record a design call's positional argument names, not an option (InnovationDOBSpec, Parallel, FOPDT)."""
     out: dict[str, tuple[str, ET.Element]] = {}
     for k in c.options:
         if k not in option_kinds:

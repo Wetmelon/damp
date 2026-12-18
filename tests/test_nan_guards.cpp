@@ -252,10 +252,10 @@ TEST_SUITE("NaN guards") {
         CHECK_FALSE(MadgwickFilter<float>{design::madgwick({.beta = big})}.valid());
         CHECK_FALSE(MahonyFilter<float>{design::mahony({.Kp = big, .Ki = 0.0})}.valid());
         CHECK_FALSE(ComplementaryFilter<float>{design::complementary({.tau = big})}.valid());
-        auto dob = design::dob({.bandwidth = 100.0}, 1e-4);
-        REQUIRE(DOB<float>{dob}.valid());
+        auto dob = design::innovation_dob({.bandwidth = 100.0}, 1e-4);
+        REQUIRE(InnovationDOB<float>{dob}.valid());
         dob.gains.bandwidth = big;
-        CHECK_FALSE(DOB<float>{dob}.valid());
+        CHECK_FALSE(InnovationDOB<float>{dob}.valid());
         CHECK_FALSE(RLS<2, float>{design::rls<2>({.memory = 0.5, .p0 = big}, 1e-3)}.valid());
         auto                            plant = design::first_order_plant_estimator({.memory = 0.5}, 1e-3);
         FirstOrderPlantEstimator<float> fits{plant};
@@ -874,26 +874,26 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("the DOB designs and the classical DOB's kernel refuse a non-finite entry", T, float, double) {
         const T Ts = static_cast<T>(1e-3);
         for (const T bad : non_finite<T>()) {
-            REQUIRE(design::dob<T>({.bandwidth = T{50}, .leak_time = T{2}}, Ts).success);
-            CHECK(design::dob<T>({.bandwidth = bad}, Ts).status == DesignStatus::invalid_parameter);
-            CHECK(design::dob<T>({.bandwidth = T{50}, .leak_time = bad}, Ts).status == DesignStatus::invalid_parameter);
-            CHECK(design::dob<T>({.bandwidth = T{50}}, bad).status == DesignStatus::invalid_sample_time);
-            CHECK(design::dob<T>({.bandwidth = T{50}}, Ts, design::InnovationDeadband<T>{.threshold = bad}).status == DesignStatus::invalid_parameter);
-            CHECK(design::dob<T>({.bandwidth = T{50}}, Ts, design::DisturbanceLimits<1, T>{.lower = {bad}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
+            REQUIRE(design::innovation_dob<T>({.bandwidth = T{50}, .leak_time = T{2}}, Ts).success);
+            CHECK(design::innovation_dob<T>({.bandwidth = bad}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::innovation_dob<T>({.bandwidth = T{50}, .leak_time = bad}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, Ts, design::InnovationDeadband<T>{.threshold = bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, Ts, design::DisturbanceLimits<1, T>{.lower = {bad}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> plant{.A = Matrix<1, 1, T>{{T{-10}}}, .B = Matrix<1, 1, T>{{T{10}}}, .C = Matrix<1, 1, T>{{T{1}}}};
-            REQUIRE(design::classical_dob(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = T{100}}).success);
-            CHECK(design::classical_dob(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = bad}).status == DesignStatus::invalid_parameter);
+            REQUIRE(design::dob(plant, Ts, design::DOBSpec{.q_bandwidth = T{100}}).success);
+            CHECK(design::dob(plant, Ts, design::DOBSpec{.q_bandwidth = bad}).status == DesignStatus::invalid_parameter);
             auto broken = plant;
             broken.A(0, 0) = bad;
-            CHECK(design::classical_dob(broken, Ts, design::ClassicalDOBSpec{.q_bandwidth = T{100}}).status == DesignStatus::non_finite_model);
+            CHECK(design::dob(broken, Ts, design::DOBSpec{.q_bandwidth = T{100}}).status == DesignStatus::non_finite_model);
             const damp::array<T, 2> Bn{T{1}, static_cast<T>(0.5)};
             const damp::array<T, 2> An{T{1}, static_cast<T>(-0.9)};
             const damp::array<T, 1> Qn{static_cast<T>(0.1)};
             const damp::array<T, 2> Qd{T{1}, static_cast<T>(-0.9)};
-            REQUIRE(design::detail::classical_dob_from(Bn, An, Qn, Qd).success);
-            CHECK_FALSE(design::detail::classical_dob_from(damp::array<T, 2>{bad, static_cast<T>(0.5)}, An, Qn, Qd).success);
-            CHECK_FALSE(design::detail::classical_dob_from(Bn, damp::array<T, 2>{bad, static_cast<T>(-0.9)}, Qn, Qd).success);
-            CHECK_FALSE(design::detail::classical_dob_from(Bn, An, Qn, damp::array<T, 2>{T{1}, bad}).success);
+            REQUIRE(design::detail::dob_from(Bn, An, Qn, Qd).success);
+            CHECK_FALSE(design::detail::dob_from(damp::array<T, 2>{bad, static_cast<T>(0.5)}, An, Qn, Qd).success);
+            CHECK_FALSE(design::detail::dob_from(Bn, damp::array<T, 2>{bad, static_cast<T>(-0.9)}, Qn, Qd).success);
+            CHECK_FALSE(design::detail::dob_from(Bn, An, Qn, damp::array<T, 2>{T{1}, bad}).success);
             CHECK_FALSE(::damp::detail::schur_stable(damp::array<T, 3>{T{1}, bad, static_cast<T>(0.25)}));
         }
     }

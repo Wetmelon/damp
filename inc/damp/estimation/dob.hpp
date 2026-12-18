@@ -7,19 +7,24 @@
 
 /**
  * @file dob.hpp
- * @brief Disturbance observers: the innovation-driven DOB and the classical Pₙ⁻¹·Q DOB, each a
- *        design in design:: and its runtime
+ * @brief Disturbance observers: Ohnishi's Pₙ⁻¹·Q disturbance observer (design::dob, DOB) and the
+ *        innovation DOB on your own model's prediction (design::innovation_dob, InnovationDOB)
  *
- * Both take the design shape: `design::dob({.bandwidth, .leak_time}, Ts, opts...)` in normal units,
- * and `design::classical_dob<NQ>(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth}, opts...)` on the continuous nominal
- * plant (or `(sys, design::ClassicalDOBSpec{.q_bandwidth}, opts...)` on a discrete one), each with a DisturbanceLimits that
- * the runtime reads and moves with limits() / set_limits().
+ * Both take the design shape: `design::dob<NQ>(plant, Ts, design::DOBSpec{.q_bandwidth}, opts...)` on
+ * the continuous nominal plant (or `(sys, design::DOBSpec{.q_bandwidth}, opts...)` on a discrete one),
+ * and `design::innovation_dob({.bandwidth, .leak_time}, Ts, opts...)` in normal units, each with a
+ * DisturbanceLimits that the runtime reads and moves with limits() / set_limits().
  *
  * @code
+ * using namespace damp;
  * constexpr double kTs = 1e-3;
- * constexpr auto kDob = design::dob({.bandwidth = 50.0}, kTs);
+ * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
+ * constexpr auto kDob = design::dob<2>(kPlant, kTs, design::DOBSpec{.q_bandwidth = 200.0});
  * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
- * // each tick: dob.update(y_model, y); u = dob.compensate(u_nominal);
+ *
+ * float tick(float y, float u_command) {
+ *     return dob.step(y, u_command); // the command less the disturbance estimate
+ * }
  * @endcode
  */
 
@@ -46,12 +51,11 @@ namespace damp {
 namespace design {
 
 /**
- * @struct DOBSpec
- * @brief Tunes a first-order disturbance observer in physical units, by its bandwidth and its leak
- *        time.
+ * @struct InnovationDOBSpec
+ * @brief Tunes an innovation DOB in physical units, by its bandwidth and its leak time.
  *
- * `design::dob` takes it, as in `design::dob({.bandwidth = 50.0, .leak_time = 2.0}, Ts)`, and
- * `DOB::gains()` and `DOB::set_gains(g)` read and write it.
+ * `design::innovation_dob` takes it, as in `design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs)`,
+ * and `InnovationDOB::gains()` and `InnovationDOB::set_gains(g)` read and write it.
  *
  * Each update is d̂ ← (1 − leak)·d̂ + innovation_weight·ν, with the innovation ν = y − ŷ that the caller
  * forms. When the caller's prediction ŷ carries d̂, ν is d − d̂, and d̂ follows d as a first-order lag at
@@ -62,16 +66,16 @@ namespace design {
  * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
 template<typename T = double>
-struct DOBSpec {
+struct InnovationDOBSpec {
     T                        bandwidth{};     ///< Bandwidth ωb at which d̂ follows d [rad/s], finite and > 0
     damp::type_identity_t<T> leak_time{T{0}}; ///< Time constant τ with which d̂ decays between innovations [s], ≥ 0; 0 (the default) or max() is no leak, an integrator
 
     /** @brief The same tuning in another scalar: a leak time left unbounded stays unbounded. */
     template<typename U>
-    [[nodiscard]] constexpr DOBSpec<U> as() const {
-        static_assert(detail::member_count<DOBSpec> == 2, "DOBSpec: a member added here needs a line in as<U>()");
+    [[nodiscard]] constexpr InnovationDOBSpec<U> as() const {
+        static_assert(detail::member_count<InnovationDOBSpec> == 2, "InnovationDOBSpec: a member added here needs a line in as<U>()");
         const auto leak_u = Bounds<1, T>{.lower = ColVec<1, T>{T{0}}, .upper = ColVec<1, T>{leak_time}}.template as<U>().upper(0); // Bounds::as reads max()/4 and above as unbounded
-        return DOBSpec<U>{static_cast<U>(bandwidth), leak_u};
+        return InnovationDOBSpec<U>{static_cast<U>(bandwidth), leak_u};
     }
 };
 
@@ -93,7 +97,7 @@ struct InnovationDeadband {
  *
  * To move it, read the limits, change them and set them:
  * `auto l = dob.limits(); l.disturbance.upper(0) = …; dob.set_limits(l);`. The box the runtime starts with
- * is in the same struct of the design's result (`DOBResult::limits`, `ClassicalDOBResult::limits`).
+ * is in the same struct of the design's result (`InnovationDOBResult::limits`, `DOBResult::limits`).
  */
 template<typename T = double>
 struct DOBLimits {
@@ -107,27 +111,27 @@ struct DOBLimits {
 };
 
 /**
- * @brief First-order disturbance observer design: its tuning, the per-sample innovation weight and leak
+ * @brief Innovation DOB design: its tuning, the per-sample innovation weight and leak
  *        it runs at Ts, its deadband and limits, and the status.
  */
 template<typename T = double>
-struct [[nodiscard]] DOBResult {
-    DOBSpec<T>   gains{};                                 ///< Bandwidth ωb and leak time constant τ
-    T            innovation_weight{};                     ///< The share of the innovation an update takes, 1 − exp(−ωb·Ts)
-    T            leak{};                                  ///< The share of d̂ an update forgets, 1 − exp(−Ts/τ) (0: an integrator)
-    T            Ts{};                                    ///< Update sample period [s]
-    T            deadband{};                              ///< Innovation deadband threshold (0 if disabled)
-    DOBLimits<T> limits{};                                ///< Clamp box applied to d̂ (from DisturbanceLimits; unbounded if omitted)
-    T            steady_state_gain{};                     ///< innovation_weight / leak: the d̂ a constant innovation of 1, not fed back, settles at (0 for an integrator, which has none)
-    bool         success{false};                          ///< True when status == DesignStatus::ok
-    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+struct [[nodiscard]] InnovationDOBResult {
+    InnovationDOBSpec<T> gains{};                                 ///< Bandwidth ωb and leak time constant τ
+    T                    innovation_weight{};                     ///< The share of the innovation an update takes, 1 − exp(−ωb·Ts)
+    T                    leak{};                                  ///< The share of d̂ an update forgets, 1 − exp(−Ts/τ) (0: an integrator)
+    T                    Ts{};                                    ///< Update sample period [s]
+    T                    deadband{};                              ///< Innovation deadband threshold (0 if disabled)
+    DOBLimits<T>         limits{};                                ///< Clamp box applied to d̂ (from DisturbanceLimits; unbounded if omitted)
+    T                    steady_state_gain{};                     ///< innovation_weight / leak: the d̂ a constant innovation of 1, not fed back, settles at (0 for an integrator, which has none)
+    bool                 success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus         status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    constexpr DOBResult<U> as() const {
+    constexpr InnovationDOBResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -148,7 +152,7 @@ template<typename T>
  *        finite and positive or a leak time that is negative or not finite
  */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<damp::pair<T, T>> dob_rates(const design::DOBSpec<T>& spec, T Ts) {
+[[nodiscard]] constexpr damp::optional<damp::pair<T, T>> innovation_dob_rates(const design::InnovationDOBSpec<T>& spec, T Ts) {
     if (!damp::finite_positive(spec.bandwidth) || !damp::finite_non_negative(spec.leak_time) || !damp::finite_positive(Ts)) {
         return damp::nullopt;
     }
@@ -165,12 +169,12 @@ template<typename T>
     return damp::pair<T, T>{gain, leak};
 }
 
-/** @brief A DOB's gains and limits: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+/** @brief An InnovationDOB's gains and limits: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
 template<typename T, bool Limited = true, bool Checked = false>
-struct DOBGainSet {
+struct InnovationDOBGainSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
-    design::DOBSpec<T>                                  gains{};    ///< The bandwidth and leak time
+    design::InnovationDOBSpec<T>                        gains{};    ///< The bandwidth and leak time
     T                                                   weight{};   ///< Per-sample innovation weight
     T                                                   leak{};     ///< Per-sample leak
     T                                                   Ts{};       ///< [s] The design's period, for set_gains
@@ -182,16 +186,16 @@ struct DOBGainSet {
 
 namespace design {
 
-/** @brief The DOB's per-sample rates under the designs' own detail: design::dob forms them as the observer's set_gains does. */
+/** @brief The InnovationDOB's per-sample rates under the designs' own detail: design::innovation_dob forms them as the observer's set_gains does. */
 namespace detail {
 
-using ::damp::detail::dob_rates;
+using ::damp::detail::innovation_dob_rates;
 
-/** @brief The options design::dob takes: the box it clamps d̂ into and its innovation deadband. */
-using dob_options = option_set<kind::DisturbanceLimits, kind::InnovationDeadband>;
+/** @brief The options design::innovation_dob takes: the box it clamps d̂ into and its innovation deadband. */
+using innovation_dob_options = option_set<kind::DisturbanceLimits, kind::InnovationDeadband>;
 
-/** @brief The options design::classical_dob takes: the box it clamps d̂ into. */
-using classical_dob_options = option_set<kind::DisturbanceLimits>;
+/** @brief The options design::dob takes: the box it clamps d̂ into. */
+using dob_options = option_set<kind::DisturbanceLimits>;
 
 /** @brief The box of the DisturbanceLimits among @p opts on one disturbance, in T (none: unbounded). */
 template<typename T, typename... Opts>
@@ -209,15 +213,14 @@ template<typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Designs a first-order disturbance observer updated every Ts, tuned in physical units by a
- *        bandwidth and a leak time.
+ * @brief Designs an innovation DOB updated every Ts, tuned in physical units by a bandwidth and a leak time.
  *
- * Designs a first-order disturbance observer (DOB), which estimates a disturbance from the error of your own
- * model's prediction. Each update moves the estimate d̂ by a share of the innovation ν = y − ŷ, which the
- * caller forms. When the caller's prediction ŷ carries d̂, d̂ follows d as a first-order lag at the bandwidth. This observer
- * takes no plant model, where `design::classical_dob` inverts a nominal plant. The result runs on DOB,
- * `DOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick `dob.update(y_model, y)`, then
- * `u = dob.compensate(u_nominal)`.
+ * Designs an innovation disturbance observer, which estimates a disturbance from the error of a prediction
+ * you form with your own model, linear or not. Each update moves the estimate d̂ by a share of the
+ * innovation ν = y − ŷ. When your prediction ŷ carries d̂, d̂ follows d as a first-order lag at the
+ * bandwidth. This observer takes no plant model, where `design::dob` inverts a nominal plant. The result
+ * runs on InnovationDOB, `InnovationDOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick
+ * `dob.update(y_model, y)`, then `u = dob.compensate(u_nominal)`.
  *
  * `compensate` subtracts d̂ from the command as it is, so d̂, the prediction, and the reading are all in
  * the command's units. Form them from one period of your model, scaled to those units. For a motor's
@@ -234,8 +237,8 @@ template<typename T, typename... Opts>
  * // A motor's speed: J ω̇ = u + d, with u the torque command and d the torque the model leaves out [N·m]
  * constexpr double kTs = 1e-3;
  * constexpr double kJ = 2e-4; // [kg·m²]
- * constexpr auto   kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
- * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
+ * constexpr auto   kDob = design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+ * static constinit InnovationDOB dob{kDob.as<float>()}; // a failed design does not compile
  *
  * // The prediction and the reading in the command's units, N·m: the speed times J/Ts
  * constexpr float kScale = static_cast<float>(kJ / kTs);
@@ -244,7 +247,7 @@ template<typename T, typename... Opts>
  *
  * // Each tick, with the speed read and the speed loop's command
  * float tick(float speed, float u_nominal) {
- *     dob.update(kScale * speed_last + u_last + dob.state().disturbance_hat, kScale * speed); // ν = d − d̂
+ *     dob.update(kScale * speed_last + u_last + dob.disturbance_estimate(), kScale * speed); // ν = d − d̂
  *     const float u = dob.compensate(u_nominal); // u_nominal − d̂: the load cancelled
  *     speed_last = speed;
  *     u_last = u;
@@ -255,7 +258,7 @@ template<typename T, typename... Opts>
  * @param spec The tuning: the bandwidth and the leak time.
  * @param Ts The period between updates [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref DOBResult, with the per-sample innovation weight and leak it runs at Ts.
+ * @return The design, a @ref InnovationDOBResult, with the per-sample innovation weight and leak it runs at Ts.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
@@ -275,13 +278,13 @@ template<typename T, typename... Opts>
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-constexpr DOBResult<T> dob(const DOBSpec<T>& spec, T Ts, const Opts&... opts) {
-    detail::dob_options::check<Opts...>();
-    using Result = DOBResult<T>;
+constexpr InnovationDOBResult<T> innovation_dob(const InnovationDOBSpec<T>& spec, T Ts, const Opts&... opts) {
+    detail::innovation_dob_options::check<Opts...>();
+    using Result = InnovationDOBResult<T>;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    const auto         rates = detail::dob_rates(spec, Ts);
+    const auto         rates = detail::innovation_dob_rates(spec, Ts);
     const Bounds<1, T> box = detail::disturbance_box_of<T>(opts...);
     const T            deadband = static_cast<T>(detail::option<kind::InnovationDeadband>(InnovationDeadband<T>{}, opts...).threshold);
     if (!rates || !box.valid() || !damp::finite_non_negative(deadband)) {
@@ -300,31 +303,30 @@ constexpr DOBResult<T> dob(const DOBSpec<T>& spec, T Ts, const Opts&... opts) {
 }
 
 /**
- * @struct ClassicalDOBSpec
- * @brief Sets the Q filter of a classical disturbance observer, as in
- *        `ClassicalDOBSpec{.q_bandwidth = 200.0}`.
+ * @struct DOBSpec
+ * @brief Sets the Q filter of a disturbance observer, as in `DOBSpec{.q_bandwidth = 200.0}`.
  *
  * Q is NQ first-order low-pass sections in series, each with its pole at @f$p = e^{-\omega_q T_s}@f$ and
  * unity DC gain: @f$Q(z) = \left(\frac{1 - p}{1 - p z^{-1}}\right)^{NQ}@f$. NQ is the template argument
- * of `design::classical_dob<NQ>`. The scalar is deduced from `q_bandwidth`, and the design converts it to
+ * of `design::dob<NQ>`. The scalar is deduced from `q_bandwidth`, and the design converts it to
  * the plant's.
  */
 template<typename T = double>
-struct ClassicalDOBSpec {
-    using option_kind = kind::ClassicalDOBSpec; ///< Design option kind (`design::classical_dob` spec)
-    T q_bandwidth{};                            ///< Corner frequency ωq of each Q-filter section [rad/s], finite and > 0
+struct DOBSpec {
+    using option_kind = kind::DOBSpec; ///< Design option kind (`design::dob` spec)
+    T q_bandwidth{};                   ///< Corner frequency ωq of each Q-filter section [rad/s], finite and > 0
 
     /** @brief The same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ClassicalDOBSpec<U> as() const {
+    [[nodiscard]] constexpr DOBSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
-/** @brief ClassicalDOBSpec{.q_bandwidth = w}: the scalar is w's, double for an integer (a guide, so clang deduces it inside a template too). */
+/** @brief DOBSpec{.q_bandwidth = w}: the scalar is w's, double for an integer (a guide, so clang deduces it inside a template too). */
 template<typename T = double>
     requires damp::is_arithmetic_v<T>
-ClassicalDOBSpec(T) -> ClassicalDOBSpec<detail::literal_scalar_t<T>>;
+DOBSpec(T) -> DOBSpec<detail::literal_scalar_t<T>>;
 
 } // namespace design
 
@@ -333,10 +335,10 @@ namespace detail {
 /**
  * @brief The step 1 − p of each of Q's sections at @p Ts, p = e^{−ω_q·Ts}, without the cancellation at
  *        a slow Q (one_minus_exp_neg_over_x); nullopt for an ω_q or a Ts that is not finite and
- *        positive, or a product that is not: design::classical_dob's and ClassicalDOB::set_gains's one check
+ *        positive, or a product that is not: design::dob's and DOB::set_gains's one check
  */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<T> classical_dob_step(const design::ClassicalDOBSpec<T>& spec, T Ts) {
+[[nodiscard]] constexpr damp::optional<T> dob_step(const design::DOBSpec<T>& spec, T Ts) {
     const T x = spec.q_bandwidth * Ts;
     if (!damp::finite_positive(spec.q_bandwidth) || !damp::finite_positive(Ts) || !damp::finite_positive(x)) {
         return damp::nullopt;
@@ -350,7 +352,7 @@ namespace design {
 
 namespace detail {
 
-using ::damp::detail::classical_dob_step;
+using ::damp::detail::dob_step;
 
 /** @brief Whether every coefficient of @p p is finite (both parts of a complex one). */
 template<size_t N, typename T>
@@ -403,7 +405,7 @@ zinv_to_tf(const damp::array<T, NN>& num, const damp::array<T, ND>& den) {
 } // namespace detail
 
 /**
- * @brief Design result for the classical Pₙ⁻¹·Q disturbance observer.
+ * @brief Design result for the disturbance observer, Ohnishi's Pₙ⁻¹·Q.
  *
  * For analysis it holds the two digital filters as polynomials in @f$z^{-1}@f$: @f$F_y = Q P_n^{-1}@f$ on
  * the measurement y, and @f$F_u = Q@f$ on the applied input u. The disturbance estimate is
@@ -418,12 +420,12 @@ zinv_to_tf(const damp::array<T, NN>& num, const damp::array<T, ND>& den) {
  * @tparam NQn,NQd Coefficients of the Q filter Qn/Qd (in z⁻¹)
  */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
-struct [[nodiscard]] ClassicalDOBResult {
+struct [[nodiscard]] DOBResult {
 
     static constexpr size_t NFyNum = NQn + NAn - 1; ///< Coefficients of Qn·An
     static constexpr size_t NFyDen = NQd + NBn - 1; ///< Coefficients of Qd·Bn
 
-    ClassicalDOBSpec<T>    gains{};                                 ///< Q-filter corner frequency ωq
+    DOBSpec<T>             gains{};                                 ///< Q-filter corner frequency ωq
     damp::array<T, NFyNum> fy_num{};                                ///< Measurement filter Fy = Q·Pₙ⁻¹ numerator Qn·An (in z⁻¹)
     damp::array<T, NFyDen> fy_den{};                                ///< Measurement filter Fy denominator Qd·Bn (in z⁻¹)
     damp::array<T, NQn>    fu_num{};                                ///< Input filter Fu = Q numerator Qn (in z⁻¹)
@@ -441,7 +443,7 @@ struct [[nodiscard]] ClassicalDOBResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, damp::remove_const_t<U>> as() const {
+    constexpr DOBResult<NBn, NAn, NQn, NQd, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -459,7 +461,7 @@ struct [[nodiscard]] ClassicalDOBResult {
 namespace detail {
 
 /**
- * @brief The classical DOB of a nominal plant and a Q filter given as z⁻¹ polynomials: Fy = Q·Pₙ⁻¹
+ * @brief The DOB of a nominal plant and a Q filter given as z⁻¹ polynomials: Fy = Q·Pₙ⁻¹
  *        = (Qn·An)/(Qd·Bn) and Fu = Q = Qn/Qd, refused unless both are causal and stable
  *
  * Pₙ = Bn/An is the sampled plant with its one-sample ZOH delay removed, y[k+1] = a·y[k] + b·u[k]
@@ -471,7 +473,7 @@ namespace detail {
  * Schur-stable (every zero of Bn becomes a pole of Fy).
  */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
-constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T> classical_dob_from(
+constexpr DOBResult<NBn, NAn, NQn, NQd, T> dob_from(
     const damp::array<T, NBn>& Bn,
     const damp::array<T, NAn>& An,
     const damp::array<T, NQn>& Qn,
@@ -479,7 +481,7 @@ constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T> classical_dob_from(
     T                          q_step
 ) {
     static_assert(NQn == 1 && NQd >= 2, "Q is first-order sections, each (1 − p)/(1 − p·z⁻¹): one numerator coefficient and a denominator of degree NQ ≥ 1.");
-    using Result = ClassicalDOBResult<NBn, NAn, NQn, NQd, T>;
+    using Result = DOBResult<NBn, NAn, NQn, NQd, T>;
     if (!finite_coefficients(Bn) || !finite_coefficients(An) || !finite_coefficients(Qn) || !finite_coefficients(Qd) || !damp::isfinite(q_step)) {
         return refused<Result>(DesignStatus::non_finite_model);
     }
@@ -501,11 +503,11 @@ constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T> classical_dob_from(
     return set_status(result, DesignStatus::ok);
 }
 
-/** @brief classical_dob_from of a Q whose step is read from its first section's pole: 1 − p, p = −Qd[1]/NQ. */
+/** @brief dob_from of a Q whose step is read from its first section's pole: 1 − p, p = −Qd[1]/NQ. */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
-constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T>
-classical_dob_from(const damp::array<T, NBn>& Bn, const damp::array<T, NAn>& An, const damp::array<T, NQn>& Qn, const damp::array<T, NQd>& Qd) {
-    return classical_dob_from(Bn, An, Qn, Qd, T{1} + (Qd[1] / static_cast<T>(NQd - 1)));
+constexpr DOBResult<NBn, NAn, NQn, NQd, T>
+dob_from(const damp::array<T, NBn>& Bn, const damp::array<T, NAn>& An, const damp::array<T, NQn>& Qn, const damp::array<T, NQd>& Qd) {
+    return dob_from(Bn, An, Qn, Qd, T{1} + (Qd[1] / static_cast<T>(NQd - 1)));
 }
 
 /** @brief The coefficients of (1 − p·z⁻¹)^N, z⁻⁰ first: Q's denominator, N sections at the pole p. */
@@ -522,21 +524,21 @@ template<size_t N, typename T>
 }
 
 /**
- * @brief design::classical_dob once its call compiles: the options checked, the model
+ * @brief design::dob once its call compiles: the options checked, the model
  *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts by ZOH), its z⁻¹
  *        polynomials with the one-sample delay removed, the Q filter of NQ sections, then the kernel
  */
 template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typename... Opts>
-constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T>
-classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const ClassicalDOBSpec<T>& spec, const Opts&... opts) {
-    classical_dob_options::check<Opts...>();
-    using Result = ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T>;
+constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T>
+dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const DOBSpec<T>& spec, const Opts&... opts) {
+    dob_options::check<Opts...>();
+    using Result = DOBResult<NX, NX + 1, 1, NQ + 1, T>;
     const auto m = sampled_model(sys, Ts, D);
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
     }
     const Bounds<1, T> box = disturbance_box_of<T>(opts...);
-    const auto         step = classical_dob_step(spec, m.law.Ts);
+    const auto         step = dob_step(spec, m.law.Ts);
     if (!step || !box.valid() || m.law.D(0, 0) != T{0}) {
         return refused<Result>(DesignStatus::invalid_parameter); // a plant with feedthrough has no one-sample delay to remove
     }
@@ -554,44 +556,44 @@ classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Class
     for (size_t n = 0; n < NQ; ++n) {
         gain *= *step;
     }
-    Result out = classical_dob_from(Bn, An, damp::array<T, 1>{gain}, binomial_sections<NQ>(damp::exp(-spec.q_bandwidth * m.law.Ts)), *step);
-    out.gains = out.success ? spec : ClassicalDOBSpec<T>{};
+    Result out = dob_from(Bn, An, damp::array<T, 1>{gain}, binomial_sections<NQ>(damp::exp(-spec.q_bandwidth * m.law.Ts)), *step);
+    out.gains = out.success ? spec : DOBSpec<T>{};
     out.Ts = m.law.Ts;
     out.limits = {box};
     return out;
 }
 
 
-/** @brief The kinds design::classical_dob's spec takes: a ClassicalDOBSpec, by its type. */
-using classical_dob_spec = spec_set<kind::ClassicalDOBSpec>;
+/** @brief The kinds design::dob's spec takes: a DOBSpec, by its type. */
+using dob_spec = spec_set<kind::DOBSpec>;
 
 /**
- * @brief design::classical_dob once the spec in its slot is read: a ClassicalDOBSpec, in the
+ * @brief design::dob once the spec in its slot is read: a DOBSpec, in the
  *        plant's scalar. Anything else there, bare braces included, does not compile.
  */
 template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
-constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T> classical_dob_spec_of(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
-    if constexpr (!classical_dob_spec::check<Spec>()) {
+constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T> dob_spec_of(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
+    if constexpr (!dob_spec::check<Spec>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
         static_cast<void>(spec);
         (static_cast<void>(opts), ...);
-        return ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T>{}; // the message says why: nothing further
+        return DOBResult<NX, NX + 1, 1, NQ + 1, T>{}; // the message says why: nothing further
     } else {
-        return classical_dob_with<NQ, D>(sys, Ts, ClassicalDOBSpec<T>{static_cast<T>(spec.q_bandwidth)}, opts...);
+        return dob_with<NQ, D>(sys, Ts, DOBSpec<T>{static_cast<T>(spec.q_bandwidth)}, opts...);
     }
 }
 } // namespace detail
 
 /**
- * @brief Designs the classical disturbance observer of a continuous nominal plant sampled at Ts, with a
- *        Q filter of NQ first-order sections.
+ * @brief Designs the disturbance observer of a continuous nominal plant sampled at Ts, with a Q filter of NQ
+ *        first-order sections.
  *
- * Designs a classical disturbance observer (Ohnishi's DOB, Pₙ⁻¹·Q), which adds to an existing controller an
- * estimate of the disturbance at the plant's input. It forms that estimate from a nominal plant model and a
- * low-pass Q filter, and subtracts it from the command. `design::dob` is the observer that takes a bandwidth and no
- * plant model, and `design::eso` the extended-state observer (ADRC is that observer plus a PD law). The
- * result runs on ClassicalDOB, `ClassicalDOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick
+ * Designs a disturbance observer (DOB, Ohnishi's Pₙ⁻¹·Q), which adds to an existing controller an estimate
+ * of the disturbance at the plant's input. It forms that estimate from a nominal plant model and a low-pass
+ * Q filter, and subtracts it from the command. `design::innovation_dob` is the observer that takes your own
+ * model's prediction and no plant, and `design::eso` the extended-state observer (ADRC is that observer
+ * plus a PD law). The result runs on DOB, `DOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick
  * `u = dob.step(y, u_command)`.
  *
  * With d the disturbance at the plant's input,
@@ -616,18 +618,19 @@ constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T> classical_dob_spec_of(con
  *   a nominal model of lower order with the same DC gain.
  *
  * @code
- * constexpr double kTs = 1e-3;
- * constexpr auto kDob = design::classical_dob<2>(plant, kTs, design::ClassicalDOBSpec{.q_bandwidth = 200.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
- * static constinit ClassicalDOB dob{kDob.as<float>()};
+ * constexpr double     kTs = 1e-3;
+ * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
+ * constexpr auto kDob = design::dob<2>(kPlant, kTs, design::DOBSpec{.q_bandwidth = 200.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+ * static constinit DOB dob{kDob.as<float>()};
  * // each tick: u = dob.step(y, u_command);
  * @endcode
  *
  * @tparam NQ The number of first-order sections of Q (≥ 1).
  * @param plant The continuous SISO nominal plant, strictly proper (D = 0).
  * @param Ts The period the observer runs at [s], finite and positive.
- * @param spec The Q filter's corner, a ClassicalDOBSpec.
+ * @param spec The Q filter's corner, a DOBSpec.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref ClassicalDOBResult, with the filters Fy and Fu, the plant's polynomials, Q's step, and the limits.
+ * @return The design, a @ref DOBResult, with the filters Fy and Fu, the plant's polynomials, Q's step, and the limits.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not continuous, or Ts is not finite and positive.
@@ -649,32 +652,32 @@ constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T> classical_dob_spec_of(con
  * @see "Robust Motion Control by Disturbance Observer" (Ohnishi et al., 1996)
  */
 template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
-[[nodiscard]] constexpr auto classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
-    static_assert(NQ >= 1, "design::classical_dob<NQ>: Q has at least one section.");
-    return detail::classical_dob_spec_of<NQ, detail::Domain::sampled>(plant, Ts, spec, opts...);
+[[nodiscard]] constexpr auto dob(const StateSpace<NX, 1, 1, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
+    static_assert(NQ >= 1, "design::dob<NQ>: Q has at least one section.");
+    return detail::dob_spec_of<NQ, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
 
 /**
- * @brief Designs the classical disturbance observer of a discrete nominal plant at its own Ts, with the
- *        poles of Q at exp(−ωq·Ts).
+ * @brief Designs the disturbance observer of a discrete nominal plant at its own Ts, with the poles of Q at
+ *        exp(−ωq·Ts).
  *
  * It takes the plant's own model, at its own period, in place of the ZOH model at Ts. The rest is the
  * sampled form's, its other errors included.
  *
  * @tparam NQ The number of first-order sections of Q (≥ 1).
  * @param sys The discrete SISO nominal plant, strictly proper (D = 0).
- * @param spec The Q filter's corner, a ClassicalDOBSpec.
+ * @param spec The Q filter's corner, a DOBSpec.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref ClassicalDOBResult at the plant's period.
+ * @return The design, a @ref DOBResult at the plant's period.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete.
  */
 template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr auto classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const Spec& spec = Spec{}, const Opts&... opts) {
-    static_assert(NQ >= 1, "design::classical_dob<NQ>: Q has at least one section.");
-    return detail::classical_dob_spec_of<NQ, detail::Domain::plant>(sys, T{0}, spec, opts...);
+[[nodiscard]] constexpr auto dob(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const Spec& spec = Spec{}, const Opts&... opts) {
+    static_assert(NQ >= 1, "design::dob<NQ>: Q has at least one section.");
+    return detail::dob_spec_of<NQ, detail::Domain::plant>(sys, T{0}, spec, opts...);
 }
 
 } // namespace design
@@ -750,12 +753,12 @@ struct IirDF2 {
     constexpr void reset() { w = damp::array<T, Nstate>{}; }
 };
 
-/** @brief A ClassicalDOB's filters and limits: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+/** @brief A DOB's filters and limits: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
 template<size_t NBn, size_t NAn, typename T, bool Limited = true, bool Checked = false>
-struct ClassicalDOBGainSet {
+struct DOBGainSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
-    design::ClassicalDOBSpec<T>                         gains{};      ///< Q's corner ω_q
+    design::DOBSpec<T>                                  gains{};      ///< Q's corner ω_q
     MonicIir<NAn, NBn, T>                               inverse{};    ///< Pₙ⁻¹ = Aₙ/Bₙ on the measurement
     T                                                   q_step{T{0}}; ///< 1 − p, the step of each of Q's sections
     T                                                   Ts{};         ///< [s] The design's period, for set_gains
@@ -764,43 +767,34 @@ struct ClassicalDOBGainSet {
 
 } // namespace detail
 
-/** @brief Holds a DOB's memory between ticks: the estimate, the last innovation, and whether it has run. */
-template<typename T = float>
-struct DOBState {
-
-    T    disturbance_hat{};  ///< Estimate of the disturbance, d̂
-    T    innovation{};       ///< Last innovation, after the deadband
-    bool initialized{false}; ///< True when an update was taken since construction or reset
-};
-
 /**
- * @brief Runs a first-order disturbance observer, which estimates a disturbance from the error of your
- *        model's prediction and subtracts it from the command.
+ * @brief Runs an innovation DOB, which estimates a disturbance from the error of your model's prediction
+ *        and subtracts it from the command.
  *
  * Each tick, predict the output with your own model, call `update` with the prediction and the reading, and
  * pass the command through `compensate`:
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
- * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
+ * constexpr auto kDob = design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+ * static constinit InnovationDOB dob{kDob.as<float>()}; // a failed design does not compile
  * // each tick, with y_model your model's prediction (d̂ in it) and y the reading, in the command's units:
  * dob.update(y_model, y);
  * u = dob.compensate(u_nominal);
  * @endcode
  *
- * The estimate, `state().disturbance_hat`, settles at the disturbance only when your prediction includes it.
+ * The estimate, `disturbance_estimate()`, settles at the disturbance only when your prediction includes it.
  * It is in the units of the innovation, and `compensate` subtracts it as it is: give the prediction and the
  * reading in the command's units. For a motor's speed, @f$J \dot\omega = u + d@f$, the reading is
  * @f$(J/T_s)\,\omega_k@f$ and the prediction @f$(J/T_s)\,\omega_{k-1} + u_{k-1} + \hat d@f$, both in N·m;
- * `design::dob` shows that tick whole.
+ * `design::innovation_dob` shows that tick whole.
  *
  * | Member | What it is |
  * | --- | --- |
  * | update(y_predicted, y_measured) | one sample: moves the estimate by a share of the innovation |
  * | compensate(u_nominal) | the command less the estimate |
- * | state() | the estimate, the last innovation, and whether an update was taken |
- * | gains(), set_gains(g) | the bandwidth and the leak time in force (design::DOBSpec), changed at run time |
+ * | disturbance_estimate(), innovation() | the estimate d̂, and the last update's innovation after the deadband |
+ * | gains(), set_gains(g) | the bandwidth and the leak time in force (design::InnovationDOBSpec), changed at run time |
  * | limits(), set_limits(lim) | the box that the estimate is clamped into (design::DOBLimits), changed at run time |
  * | innovation_weight(), leak(), deadband() | the share of the innovation an update takes, the share of the estimate it forgets, and the innovation below which it takes 0 |
  * | sample_time(), valid(), last_status(), reset() | the design's period; whether the design succeeded; whether the last update was taken; back to an estimate of 0 |
@@ -824,25 +818,25 @@ struct DOBState {
  *               and `set_limits` change. `Law<kRes, T>` names the type that holds them as constants.
  */
 template<typename T = float, typename Gains = void>
-class DOB {
-    using Store = detail::gain_store_t<Gains, detail::DOBGainSet<T>>; ///< The gains' and limits' storage
-    static constexpr bool kHeld = !Store::constant;                   ///< They are members: set_gains and set_limits change them
+class InnovationDOB {
+    using Store = detail::gain_store_t<Gains, detail::InnovationDOBGainSet<T>>; ///< The gains' and limits' storage
+    static constexpr bool kHeld = !Store::constant;                             ///< They are members: set_gains and set_limits change them
 
 public:
     using scalar_type = T; ///< The scalar
 
     /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one. */
-    constexpr DOB() = default;
+    constexpr InnovationDOB() = default;
 
     /** @brief Constructs the observer from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr DOB(const design::DOBResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : DOB(result.template as<T>()) {}
+    constexpr InnovationDOB(const design::InnovationDOBResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : InnovationDOB(result.template as<T>()) {}
 
     /** @brief Constructs the observer from its design, at an estimate of 0. */
-    constexpr DOB(const design::DOBResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, detail::dob_rates(design.gains, design.Ts).has_value())) {
+    constexpr InnovationDOB(const design::InnovationDOBResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(design.success, design.status, detail::innovation_dob_rates(design.gains, design.Ts).has_value())) {
         if constexpr (kHeld) {
             k_.set.gains = design.gains;
             k_.set.weight = design.innovation_weight;
@@ -871,38 +865,38 @@ public:
         if (damp::abs(innovation) < k_->deadband) {
             innovation = T{0};
         }
-        state_.disturbance_hat = detail::clamp_estimate(k_->limits, ColVec<1, T>{((T{1} - k_->leak) * state_.disturbance_hat) + (k_->weight * innovation)})(0);
-        state_.innovation = innovation;
-        state_.initialized = true;
+        d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{((T{1} - k_->leak) * d_hat_) + (k_->weight * innovation)})(0);
+        innovation_ = innovation;
         record(true);
     }
 
     /** @brief Returns the command less the estimate of the disturbance. */
-    [[nodiscard]] constexpr T compensate(const T& u_nominal) const { return u_nominal - state_.disturbance_hat; }
+    [[nodiscard]] constexpr T compensate(const T& u_nominal) const { return u_nominal - d_hat_; }
 
     /** @brief Sets the estimate and the innovation to 0, and forgets the last status. */
     constexpr void reset() {
-        state_ = DOBState<T>{};
+        d_hat_ = T{0};
+        innovation_ = T{0};
         last_status_ = UpdateStatus::ok;
     }
 
     /** @brief Returns the bandwidth and the leak time in force. */
-    [[nodiscard]] constexpr design::DOBSpec<T> gains() const { return k_->gains; }
+    [[nodiscard]] constexpr design::InnovationDOBSpec<T> gains() const { return k_->gains; }
 
     /**
      * @brief Changes the bandwidth and the leak time, with the estimate kept.
      *
      * The share of the innovation and the leak per update are computed again at the design's Ts.
      *
-     * @param g The new tuning, a DOBSpec.
+     * @param g The new tuning, a InnovationDOBSpec.
      * @return True when it is in force. False, with nothing changed, on an observer that is not valid() or for a
-     *         tuning that `design::dob` would refuse.
+     *         tuning that `design::innovation_dob` would refuse.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_gains(const design::DOBSpec<T>& g)
+    [[nodiscard]] constexpr bool set_gains(const design::InnovationDOBSpec<T>& g)
         requires kHeld
     {
-        const auto rates = detail::dob_rates(g, k_->Ts);
+        const auto rates = detail::innovation_dob_rates(g, k_->Ts);
         if (!valid_ || !rates) {
             return false;
         }
@@ -925,7 +919,7 @@ public:
      */
     template<typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::DOBResult<U>& result) {
+    [[nodiscard]] constexpr bool set_gains(const design::InnovationDOBResult<U>& result) {
         const auto design = result.template as<T>();
         if (!detail::install_redesign(*this, design)) {
             return false;
@@ -952,7 +946,7 @@ public:
         if (!detail::take_estimate_box(k_.set.limits, lim.disturbance)) {
             return false;
         }
-        state_.disturbance_hat = detail::clamp_estimate(k_->limits, ColVec<1, T>{state_.disturbance_hat})(0);
+        d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
         return true;
     }
 
@@ -964,8 +958,10 @@ public:
     [[nodiscard]] constexpr T deadband() const { return k_->deadband; }
     /** @brief Returns the period between updates that the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
-    /** @brief Returns the estimate, the last innovation, and whether an update was taken, as a DOBState. */
-    [[nodiscard]] constexpr const auto& state() const { return state_; }
+    /** @brief Returns the estimate of the disturbance, d̂, in the innovation's units. */
+    [[nodiscard]] constexpr T disturbance_estimate() const { return d_hat_; }
+    /** @brief Returns the last update's innovation y − ŷ, 0 inside the deadband (0 before any update). */
+    [[nodiscard]] constexpr T innovation() const { return innovation_; }
     /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
     /** @brief Returns whether the last update was taken (`ok`) or refused, with the estimate unchanged (`refused`). */
@@ -976,34 +972,39 @@ private:
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     [[no_unique_address]] Store                                 k_{};                           ///< The gains, their per-sample rates, the design's period, the deadband, and the box on d̂: members, or no storage on a `constexpr` design's Law<kRes, T>
-    DOBState<T>                                                 state_{};                       ///< d̂ and the last innovation
+    T                                                           d_hat_{0};                      ///< d̂
+    T                                                           innovation_{0};                 ///< The last innovation, after the deadband
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
     UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<typename T>
-DOB(const design::DOBResult<T>&) -> DOB<T>;
+InnovationDOB(const design::InnovationDOBResult<T>&) -> InnovationDOB<T>;
 
 /**
  * @ingroup estimators
- * @brief Runs a classical disturbance observer, which estimates the disturbance at the plant's input and
+ * @brief Runs a disturbance observer, which estimates the disturbance at the plant's input and
  *        subtracts it from your controller's command.
  *
  * Put it between an existing controller and the plant. Each tick, `step` takes the reading and the
  * controller's command, and returns the command to apply:
  *
  * @code
- * constexpr double kTs = 1e-3;
- * constexpr auto kDob = design::classical_dob<2>(plant, kTs, design::ClassicalDOBSpec{.q_bandwidth = 200.0});
- * static constinit ClassicalDOB dob{kDob.as<float>()}; // a failed design does not compile
- * // each tick:
- * u = dob.step(y, u_command);
+ * constexpr double     kTs = 1e-3;
+ * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
+ * constexpr auto kDob = design::dob<2>(kPlant, kTs, design::DOBSpec{.q_bandwidth = 200.0});
+ * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
+ *
+ * // Each tick, with the reading y and your controller's command
+ * float tick(float y, float u_command) {
+ *     return dob.step(y, u_command); // u_command − d̂
+ * }
  * @endcode
  *
  * The observer takes the command it returned as the plant's input on the next tick. If a later stage clamps
  * that command, report the input applied with `back_calculate(u_sat)`, so that the estimate does not absorb
- * what the clamp cut off. The estimate, `disturbance()`, is clamped into the design's DisturbanceLimits, which
+ * what the clamp cut off. The estimate, `disturbance_estimate()`, is clamped into the design's DisturbanceLimits, which
  * `set_limits` changes.
  *
  * A reading that is not finite is refused: the filters and the estimate stay as they were, the step returns
@@ -1033,21 +1034,21 @@ DOB(const design::DOBResult<T>&) -> DOB<T>;
  *               constants.
  */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = float, typename Gains = void>
-class ClassicalDOB {
-    using Store = detail::gain_store_t<Gains, detail::ClassicalDOBGainSet<NBn, NAn, T>>; ///< The coefficients' and limits' storage
-    static constexpr bool kHeld = !Store::constant;                                      ///< They are members: set_gains and set_limits change them
+class DOB {
+    using Store = detail::gain_store_t<Gains, detail::DOBGainSet<NBn, NAn, T>>; ///< The coefficients' and limits' storage
+    static constexpr bool kHeld = !Store::constant;                             ///< They are members: set_gains and set_limits change them
 
 public:
-    using result_type = design::ClassicalDOBResult<NBn, NAn, NQn, NQd, T>; ///< The design it runs
+    using result_type = design::DOBResult<NBn, NAn, NQn, NQd, T>; ///< The design it runs
 
     /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one. */
-    constexpr ClassicalDOB() = default;
+    constexpr DOB() = default;
 
     /** @brief Constructs the observer from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr ClassicalDOB(const design::ClassicalDOBResult<NBn, NAn, NQn, NQd, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : ClassicalDOB(design.template as<T>()) {}
+    constexpr DOB(const design::DOBResult<NBn, NAn, NQn, NQd, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : DOB(design.template as<T>()) {}
 
     /**
      * @brief Constructs the observer from its design, at an estimate of 0.
@@ -1056,7 +1057,7 @@ public:
      * underflows, or a coefficient that overflows), does not compile when constant-evaluated. At run time
      * `valid()` is false.
      */
-    constexpr ClassicalDOB(const result_type& design) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr DOB(const result_type& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status)) {
         if constexpr (kHeld) {
             static_cast<void>(detail::take_estimate_box(k_.set.limits, design.limits.disturbance)); // a design's box is one
@@ -1070,7 +1071,7 @@ public:
     }
 
     /** @brief Returns the corner of the Q filter in force. */
-    [[nodiscard]] constexpr design::ClassicalDOBSpec<T> gains() const { return k_->gains; }
+    [[nodiscard]] constexpr design::DOBSpec<T> gains() const { return k_->gains; }
 
     /** @brief Returns the period the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
@@ -1079,15 +1080,15 @@ public:
      * @brief Changes the corner of the Q filter, with the nominal plant, the filters' states, and the box on the
      *        estimate kept.
      *
-     * @param spec The new corner, a ClassicalDOBSpec.
+     * @param spec The new corner, a DOBSpec.
      * @return True when it is in force. False, with nothing changed, on an observer that is not valid() or for a
-     *         corner that `design::classical_dob` would refuse.
+     *         corner that `design::dob` would refuse.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_gains(const design::ClassicalDOBSpec<T>& spec)
+    [[nodiscard]] constexpr bool set_gains(const design::DOBSpec<T>& spec)
         requires kHeld
     {
-        const auto step = detail::classical_dob_step(spec, k_->Ts);
+        const auto step = detail::dob_step(spec, k_->Ts);
         if (!valid_ || !step) {
             return false;
         }
@@ -1110,13 +1111,13 @@ public:
      */
     template<typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::ClassicalDOBResult<NBn, NAn, NQn, NQd, U>& result) {
+    [[nodiscard]] constexpr bool set_gains(const design::DOBResult<NBn, NAn, NQn, NQd, U>& result) {
         const auto design = result.template as<T>();
         if (!design.success || (valid_ && design.Ts != sample_time())) {
             return false;
         }
         if (!valid_) {
-            const ClassicalDOB started{design};
+            const DOB started{design};
             if (started.valid()) {
                 *this = started;
             }
@@ -1171,7 +1172,7 @@ public:
     }
 
     /** @brief Returns the estimate of the disturbance, clamped into its box. */
-    [[nodiscard]] constexpr T disturbance() const { return d_hat_; }
+    [[nodiscard]] constexpr T disturbance_estimate() const { return d_hat_; }
 
     /** @brief Returns the box that the estimate is clamped into. */
     [[nodiscard]] constexpr design::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
@@ -1244,35 +1245,35 @@ private:
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T>
-ClassicalDOB(const design::ClassicalDOBResult<NBn, NAn, NQn, NQd, T>&) -> ClassicalDOB<NBn, NAn, NQn, NQd, T>;
+DOB(const design::DOBResult<NBn, NAn, NQn, NQd, T>&) -> DOB<NBn, NAn, NQn, NQd, T>;
 
 namespace detail {
 
-/** @brief design::dob's deploys as DOB. A box on d̂ the design leaves out (a DisturbanceLimits) is no clamp; ::Tunable's set_gains retunes the bandwidth and the leak time, d̂ kept. */
+/** @brief design::innovation_dob's deploys as InnovationDOB. A box on d̂ the design leaves out (a DisturbanceLimits) is no clamp; ::Tunable's set_gains retunes the bandwidth and the leak time, d̂ kept. */
 template<typename U>
-struct law_family<design::DOBResult<U>> : gain_set_family {
+struct law_family<design::InnovationDOBResult<U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = DOB<T, Gains>; ///< The runtime on a gain store
+    using runtime = InnovationDOB<T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = DOBGainSet<T, bounds_anything(Res.limits.disturbance), true>;
+        using Set = InnovationDOBGainSet<T, bounds_anything(Res.limits.disturbance), true>;
         constexpr auto d = Res.template as<T>();
         Set            set{.gains = d.gains, .weight = d.innovation_weight, .leak = d.leak, .Ts = d.Ts, .deadband = d.deadband};
-        const bool     ok = dob_rates(d.gains, d.Ts).has_value() && take_estimate_box(set.limits, d.limits.disturbance);
+        const bool     ok = innovation_dob_rates(d.gains, d.Ts).has_value() && take_estimate_box(set.limits, d.limits.disturbance);
         return ok ? damp::optional<Set>{set} : damp::nullopt;
     }
 };
 
-/** @brief design::classical_dob's deploys as ClassicalDOB, as design::dob's as DOB; ::Tunable's set_gains(spec) retunes Q's corner and set_gains(res) installs a redesign of the same sizes. */
+/** @brief design::dob's deploys as DOB, as design::innovation_dob's as InnovationDOB; ::Tunable's set_gains(spec) retunes Q's corner and set_gains(res) installs a redesign of the same sizes. */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename U>
-struct law_family<design::ClassicalDOBResult<NBn, NAn, NQn, NQd, U>> : gain_set_family {
+struct law_family<design::DOBResult<NBn, NAn, NQn, NQd, U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = ClassicalDOB<NBn, NAn, NQn, NQd, T, Gains>; ///< The runtime on a gain store
+    using runtime = DOB<NBn, NAn, NQn, NQd, T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = ClassicalDOBGainSet<NBn, NAn, T, bounds_anything(Res.limits.disturbance), true>;
+        using Set = DOBGainSet<NBn, NAn, T, bounds_anything(Res.limits.disturbance), true>;
         constexpr auto d = Res.template as<T>();
         const auto     inverse = MonicIir<NAn, NBn, T>::of(d.pn_den, d.pn_num);
         Set            set{.gains = d.gains, .q_step = d.q_step, .Ts = d.Ts};

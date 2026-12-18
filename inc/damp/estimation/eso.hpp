@@ -19,12 +19,16 @@
  * update corrects it with the measurement; step does both.
  *
  * @code
+ * using namespace damp;
  * constexpr double kTs = 1e-3;
- * constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // ω_o, b₀, then T_s
- * static constinit ESO obs{res.as<float>()};
- * // ISR: z = [ŷ, ẏ, f̂]
- * const auto z = obs.step(y, u_applied);
- * const float fhat = obs.disturbance();
+ * constexpr auto kRes = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // ω_o, b₀, then T_s
+ * static constinit ESO obs{kRes.as<float>()};
+ *
+ * // The ISR, with the reading and the input applied over the period before it
+ * float tick(float y, float u_applied) {
+ *     const auto& z = obs.step(y, u_applied); // [ŷ, ẏ, f̂]
+ *     return z[2];                            // f̂, as obs.disturbance_estimate() reads it
+ * }
  * @endcode
  */
 
@@ -315,11 +319,14 @@ template<typename P, typename Gains>
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // the gains, then Ts
- * static constinit ESO obs{res.as<float>()};
- * // ISR: z = [ŷ, ẏ, f̂]
- * const auto z = obs.step(y, u_applied);
- * const float fhat = obs.disturbance();
+ * constexpr auto kRes = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // the gains, then Ts
+ * static constinit ESO obs{kRes.as<float>()};
+ *
+ * // The ISR, with the reading and the input applied over the period before it
+ * float tick(float y, float u_applied) {
+ *     obs.step(y, u_applied);            // z = [ŷ, ẏ, f̂]
+ *     return obs.disturbance_estimate(); // f̂
+ * }
  * @endcode
  *
  * @tparam NX The plant's order n: 1 or 2, another does not compile. The observer estimates NX + 1 states.
@@ -513,9 +520,12 @@ struct ESOStore {
  * constexpr double kTs = 1e-3;
  * constexpr auto kRes = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs);
  * static constinit ESO obs{kRes.as<float>()}; // a failed design does not compile
- * // each tick:
- * const auto& z = obs.step(y, u_previous);    // [ŷ, ẏ, f̂]
- * const float load = obs.disturbance();       // f̂
+ *
+ * // Each tick, with the reading y and the input u_previous applied over the period before it
+ * float tick(float y, float u_previous) {
+ *     const auto& z = obs.step(y, u_previous); // [ŷ, ẏ, f̂], f̂ also as obs.disturbance_estimate()
+ *     return z[1];                             // ẏ
+ * }
  * @endcode
  *
  * The estimate is [ŷ, f̂] on a plant of order 1 and [ŷ, ẏ, f̂] on one of order 2, with the disturbance f in
@@ -727,7 +737,7 @@ public:
     [[nodiscard]] constexpr T output() const { return z_[0]; }
 
     /** @brief Returns the estimate of the lumped disturbance, f̂. */
-    [[nodiscard]] constexpr T disturbance() const { return z_[NX]; }
+    [[nodiscard]] constexpr T disturbance_estimate() const { return z_[NX]; }
 
     /** @brief Returns the input that the next `predict()` uses: that of `back_calculate`, or of the last tick. */
     [[nodiscard]] constexpr T last_command() const { return u_prev_; }

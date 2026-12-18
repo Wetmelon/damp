@@ -22,7 +22,7 @@ namespace detail {
 
 /** @brief Which of a scalar estimator's optional members an Off stands in for (Off, maybe). */
 enum class EstimateSlot : uint8_t {
-    estimate_limit, ///< A scalar estimator's box on its estimate (DOBGainSet, ClassicalDOBGainSet, RLSGainSet: a design without one)
+    estimate_limit, ///< A scalar estimator's box on its estimate (InnovationDOBGainSet, DOBGainSet, RLSGainSet: a design without one)
 };
 
 } // namespace detail

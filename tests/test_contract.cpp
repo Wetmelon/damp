@@ -389,9 +389,9 @@ static_assert(damp::constructible_from<MHE<1, 1, 1, 4, float>, design::MHEResult
 static_assert(StateEstimator<FixedGainObserver<2, 1, 1, float>, 2, 1, 1, float> && ReportsValidity<FixedGainObserver<2, 1, 1, float>>);
 static_assert(damp::constructible_from<FixedGainObserver<2, 1, 1, float>, design::KalmanResult<2, 1, 1, float>>);
 static_assert(StateEstimator<ESO<2, float>, 3, 1, 1, float> && ReportsValidity<ESO<2, float>> && damp::constructible_from<ESO<2, float>, design::ESOResult<2, float>>);
-static_assert(ReportsValidity<DOB<float>> && ReportsUpdateStatus<DOB<float>> && damp::constructible_from<DOB<float>, design::DOBResult<float>>);
-static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
-static_assert(damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDOBResult<1, 2, 1, 2, float>>);
+static_assert(ReportsValidity<InnovationDOB<float>> && ReportsUpdateStatus<InnovationDOB<float>> && damp::constructible_from<InnovationDOB<float>, design::InnovationDOBResult<float>>);
+static_assert(ReportsValidity<DOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<DOB<1, 2, 1, 2, float>>);
+static_assert(damp::constructible_from<DOB<1, 2, 1, 2, float>, design::DOBResult<1, 2, 1, 2, float>>);
 static_assert(ReportsValidity<RLS<2, float>> && ReportsUpdateStatus<RLS<2, float>> && damp::constructible_from<RLS<2, float>, design::RLSResult<2, float>>);
 static_assert(ReportsValidity<EncoderTracker<float>> && ReportsUpdateStatus<EncoderTracker<float>> && damp::constructible_from<EncoderTracker<float>, design::EncoderTrackerResult<float>>);
 static_assert(ReportsValidity<StateVariableFilter<2, float>> && ReportsUpdateStatus<StateVariableFilter<2, float>>);
@@ -403,13 +403,13 @@ static_assert(CarriesStatus<design::ParameterDriftMonitorResult<double>> && Carr
 // ---------------------------------------------------------------------------------------------
 // One return type per tick (#294): predict and update return nothing, what the last update did is
 // last_status(), and step returns the estimate it holds, by const reference (a scalar by value).
-// A ClassicalDOB's step returns its command u − d̂, as a law's does.
+// A DOB's step returns its command u − d̂, as a law's does.
 // ---------------------------------------------------------------------------------------------
 
 using C1 = ColVec<1, float>;
 static_assert(UpdatesInPlace<KF, ColVec<1, float>> && UpdatesInPlace<FixedGainObserver<2, 1, 1, float>, C1> && UpdatesInPlace<FixedGainObserver<2, 1, 1, float>, C1, C1>);
 static_assert(UpdatesInPlace<MHE<1, 1, 1, 4, float>, C1> && UpdatesInPlace<ESO<2, float>, C1>);
-static_assert(UpdatesInPlace<DOB<float>, float, float> && UpdatesInPlace<RLS<2, float>, ColVec<2, float>, float> && UpdatesInPlace<EncoderTracker<float>, SplitReal<float>, float>);
+static_assert(UpdatesInPlace<InnovationDOB<float>, float, float> && UpdatesInPlace<RLS<2, float>, ColVec<2, float>, float> && UpdatesInPlace<EncoderTracker<float>, SplitReal<float>, float>);
 static_assert(UpdatesInPlace<FirstOrderPlantEstimator<float>, float, float> && UpdatesInPlace<ParameterDriftMonitor<float>, float>);
 static_assert(requires(Navigator n, const Vec3<float>& p, const Matrix<3, 3, float>& R) {
     requires std::is_void_v<decltype(n.update_position(p))> && std::is_void_v<decltype(n.update_velocity(p, R))> && std::is_void_v<decltype(n.update_zupt(R))>;
@@ -429,7 +429,7 @@ static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredS
 static_assert(StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float> && StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float, float>); // θ̂ of its sample, in turns
 static_assert(StepsTo<ThreePhasePLL<float>, TurnPhase<float>, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, TurnPhase<float>, AlphaBeta<float>>);
 static_assert(StepsTo<SOGIFLL<float>, float, float>);
-static_assert(StepsTo<ClassicalDOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
+static_assert(StepsTo<DOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
 static_assert(StepsTo<ExactDifferentiator<float>, float, float>);             // ḟ, by value
 
 // What a tick that is all step did with its sample: the PLLs, the SOGI-FLL and the differentiator.
@@ -471,7 +471,7 @@ static_assert(ReportsValidity<ESO<2, float>> && ReportsUpdateStatus<ESO<2, float
 // Every estimator design carries success, its status and as<U>().
 static_assert(CarriesStatus<design::KalmanResult<2, 1, 1, double>> && CarriesStatus<design::MHEResult<1, 1, 1, 4, double>> && CarriesStatus<design::ESOResult<2, double>>);
 static_assert(CarriesStatus<design::ESKFResult<6, 3, double>> && CarriesStatus<design::ESKFResult<kInsErrorDim, kInsMeasDim, double>>);
-static_assert(CarriesStatus<design::DOBResult<double>> && CarriesStatus<design::ClassicalDOBResult<1, 2, 1, 2, double>>);
+static_assert(CarriesStatus<design::InnovationDOBResult<double>> && CarriesStatus<design::DOBResult<1, 2, 1, 2, double>>);
 static_assert(CarriesStatus<design::RLSResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
 static_assert(CarriesStatus<design::ChirpResult<double>> && CarriesStatus<design::ImpulseResult<double>> && CarriesStatus<design::MultiSineResult<3, double>>);
 static_assert(CarriesStatus<design::PRBSResult<double>> && CarriesStatus<design::RampResult<double>> && CarriesStatus<design::StepResult<double>>);
@@ -616,9 +616,9 @@ TEST_SUITE("Runtime contract") {
         ComplementaryFilter<float, float> scalar{};
         MadgwickFilter<float>             madgwick{};
         MahonyFilter<float>               mahony{};
-        ClassicalDOB<1, 2, 1, 2, float>   cdob{};
+        DOB<1, 2, 1, 2, float>            cdob{};
         StateVariableFilter<2, float>     svf{};
-        DOB<float>                        dob{};
+        InnovationDOB<float>              dob{};
         RLS<2, float>                     rls{};
         comp.step(level, Vec3<float>{}, 0.01F);
         scalar.step(1.0F, 0.0F, 0.01F);
@@ -649,14 +649,14 @@ TEST_SUITE("Runtime contract") {
         CHECK(mhe.last_qp_status() == design::QPStatus::Refused);
     }
 
-    TEST_CASE_TEMPLATE("ClassicalDOB, StateVariableFilter and DOB refuse a reading that is not finite, and say so", T, float, double) {
+    TEST_CASE_TEMPLATE("DOB, StateVariableFilter, and InnovationDOB refuse a reading that is not finite, and say so", T, float, double) {
         const T nan = damp::test::runtime_nan<T>();
         const T inf = damp::test::runtime_inf<T>();
 
-        // ClassicalDOB: the filters and d̂ hold through the refused sample, and the command is less the d̂ held.
-        const auto dob_design = design::detail::classical_dob_from(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, damp::array<double, 1>{0.2}, damp::array<double, 2>{1.0, -0.8});
+        // DOB: the filters and d̂ hold through the refused sample, and the command is less the d̂ held.
+        const auto dob_design = design::detail::dob_from(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, damp::array<double, 1>{0.2}, damp::array<double, 2>{1.0, -0.8});
         REQUIRE(dob_design.success);
-        ClassicalDOB<1, 2, 1, 2, T> cdob{dob_design.template as<T>()};
+        DOB<1, 2, 1, 2, T> cdob{dob_design.template as<T>()};
         for (int k = 0; k < 10; ++k) {
             (void)cdob.step(static_cast<T>(0.1 * k), static_cast<T>(0.5));
         }
@@ -664,17 +664,17 @@ TEST_SUITE("Runtime contract") {
         for (const T bad : {nan, inf}) {
             (void)cdob.step(T{1}, static_cast<T>(0.5)); // a good one first, so the refusal must write the status
             REQUIRE(cdob.last_status() == UpdateStatus::ok);
-            const T d_hat = cdob.disturbance();
+            const T d_hat = cdob.disturbance_estimate();
             CHECK(static_cast<double>(cdob.step(bad, static_cast<T>(0.5))) == doctest::Approx(static_cast<double>(static_cast<T>(0.5) - d_hat)).epsilon(4.0 * static_cast<double>(eps<T>())));
             CHECK(cdob.last_status() == UpdateStatus::refused);
-            CHECK(cdob.disturbance() == d_hat);
+            CHECK(cdob.disturbance_estimate() == d_hat);
         }
         (void)cdob.step(static_cast<T>(1.0), nan); // a NaN command is returned as it is, never held
         CHECK(cdob.last_status() == UpdateStatus::ok);
         CHECK(damp::isfinite(cdob.step(static_cast<T>(1.0), static_cast<T>(0.5))));
         cdob.reset();
         CHECK(cdob.last_status() == UpdateStatus::ok);
-        ClassicalDOB<1, 2, 1, 2, T> inert{};
+        DOB<1, 2, 1, 2, T> inert{};
         CHECK(inert.step(T{1}, static_cast<T>(0.5)) == static_cast<T>(0.5));
         CHECK(inert.last_status() == UpdateStatus::refused);
 
@@ -700,15 +700,15 @@ TEST_SUITE("Runtime contract") {
         no_design.step(ColVec<2, T>{T{1}, T{1}});
         CHECK(no_design.last_status() == UpdateStatus::refused);
 
-        // DOB: an innovation that is not finite is refused, d̂ held.
-        DOB<T>     dob{design::dob({.bandwidth = 700.0}, 1e-3).template as<T>()};
-        const auto refused = [&dob](T y_predicted, T y_measured) { // after a good reading, so the refusal must write the status
+        // InnovationDOB: an innovation that is not finite is refused, d̂ held.
+        InnovationDOB<T> dob{design::innovation_dob({.bandwidth = 700.0}, 1e-3).template as<T>()};
+        const auto       refused = [&dob](T y_predicted, T y_measured) { // after a good reading, so the refusal must write the status
             dob.update(T{0}, T{1});
             REQUIRE(dob.last_status() == UpdateStatus::ok);
-            const T held = dob.state().disturbance_hat;
+            const T held = dob.disturbance_estimate();
             dob.update(y_predicted, y_measured);
             CHECK(dob.last_status() == UpdateStatus::refused);
-            CHECK(dob.state().disturbance_hat == held);
+            CHECK(dob.disturbance_estimate() == held);
         };
         for (const T bad : {nan, inf}) {
             refused(T{0}, bad);
@@ -1224,7 +1224,7 @@ static_assert(ReportsLastUpdate<ParameterDriftMonitor<float>> && GainRetunable<P
 
 // The contract's names only (#259): no gain() beside gains() meaning another number, an action
 // governor's polyhedron its limits, and no get_ prefix.
-static_assert(!NamesGain<DOB<float>> && requires(const DOB<float>& d) { d.innovation_weight(); });
+static_assert(!NamesGain<InnovationDOB<float>> && requires(const InnovationDOB<float>& d) { d.innovation_weight(); });
 static_assert(!NamesGain<FirstOrderPlantEstimator<float>> && requires(const FirstOrderPlantEstimator<float>& e) { e.steady_state_gain(); });
 static_assert(HoldsLimits<ActionGovernor<2, 1, float>> && !SetsBounds<ActionGovernor<2, 1, float>>);
 static_assert(requires(const Delay<4, float>& d) {

@@ -823,7 +823,7 @@ template<typename T>
 
 } // namespace detail
 
-/** @brief A first-order lag's step under the designs' own detail: design::pid and design::dob take it, as the DOB's set_gains does. */
+/** @brief A first-order lag's step under the designs' own detail: design::pid and design::innovation_dob take it, as the InnovationDOB's set_gains does. */
 namespace design::detail {
 
 using ::damp::detail::all_finite;

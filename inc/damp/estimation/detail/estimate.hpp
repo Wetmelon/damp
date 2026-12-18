@@ -139,7 +139,7 @@ inline void fence_in_register(S& v) {
  *
  * An update that reads x̂ once needs none, since every copy then follows the closed loop: the scalar
  * ComplementaryFilter's blend α (x̂ + ẋ dt) + (1 − α) y, and MHE's steady-state arrival step, whose
- * A (I − M C) x̄ is precomputed. Neither does a DOB, whose innovation its caller forms.
+ * A (I − M C) x̄ is precomputed. Neither does an InnovationDOB, whose innovation its caller forms.
  *
  * @tparam V The estimate's type: a float or double, a vector of them, or any other (in memory)
  */

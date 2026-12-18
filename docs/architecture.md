@@ -60,7 +60,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 - What every call needs is positional: the plant, `Ts` for a continuous one, and the spec.
 - The spec after a plant (and `Ts`) names its type, one of the kinds its slot takes, with no default; bare braces do not compile, and the refusal names the kinds.
   - Each design lists its slot's kinds once, `using fn_spec = spec_set<kind::…>;`, beside its `option_set`, and bare braces reach the slot as `detail::Unspelled`, its default, which the check refuses.
-  - A design with no plant whose spec comes first, before `Ts` (`dob`, `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, …), takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`.
+  - A design with no plant whose spec comes first, before `Ts` (`innovation_dob`, `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, …), takes its one spec type in bare braces, its scalar from `Ts`: `design::innovation_dob({.bandwidth = 50.0}, kTs)`.
 - `state_feedback`'s spec is `LQRCost{.Q, .R, .N}`, the cost of the LQ gain, `Poles{…}` for the gain placed there (`JordanPoles{.blocks, .objective, .objective_weight}` with the Jordan structure and the objective given), or `Gain{.K}` for one given.
 - A filter design's spec is its gain's, `observer(plant, kTs, spec)`:
   - `KalmanNoise{.Q, .R}` is a noise, and gives the Kalman gain.
@@ -244,7 +244,7 @@ No design can check the kind of a number given to it.
 ## Ticks
 
 - Estimators tick with `predict` and `update`, and controllers with `control`.
-- An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate, a scalar by value (a `ClassicalDOB`'s returns its command, as a law's does): by const reference where the estimator holds the estimate as it reports it, and by value where it stores a deviation and forms the estimate on the call ([Operating point](#operating-point)).
+- An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate, a scalar by value (a `DOB`'s returns its command, as a law's does): by const reference where the estimator holds the estimate as it reports it, and by value where it stores a deviation and forms the estimate on the call ([Operating point](#operating-point)).
 - A filter with a reading of its own keeps the last innovation its update of that reading took, for `innovation()`, on every `Law` spelling: `FixedGainObserver` (and so an LQG's or an MPC's filter), `ESO`, and `KalmanFilter`, whose readings of another C leave it as it was. The EKF and the UKF keep none: each reading brings its own h and size.
 - `step` is predict, then update, then control: m_k in, u_k out.
 - A SISO law (PID, PR, lead-lag, SMC, ADRC, and the others) has no split: `step(r, y)` is its whole tick, and `SisoController` asks for it.

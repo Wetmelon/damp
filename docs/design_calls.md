@@ -34,10 +34,10 @@ u = law.step(r, y);                                            // the tick
   - `state_feedback`: `LQRCost{.Q, .R}`, `BrysonWeights{.x_max or .y_max, .u_max}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
   - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}`, or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
   - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults.
-  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `classical_dob`: `ClassicalDOBSpec`.
+  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
-- A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, and the other `fn(spec, kTs, opts...)` rows below.
+- A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::innovation_dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, and the other `fn(spec, kTs, opts...)` rows below.
 - `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
 - A design on a plant has two overloads: `fn(plant, kTs, …, opts...)` samples a continuous plant at `Ts`, and `fn(sys_d, …, opts...)` takes a discrete one.
 - The spec is never an option. Among `state_feedback`'s options it is a spec given twice and does not compile; `pid` says the same of a rule, and the other calls refuse it with a message that names the call that takes it.
@@ -175,29 +175,28 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob classical_dob pll sogi_fll exact_differentiator encoder_tracker complementary madgwick mahony relay_test -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `classical_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `madgwick` | `mahony` | `relay_test` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `DisturbanceLimits` |  |  | ✓ |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `InnovationDeadband` |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |
-| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
-| `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |
-| `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
-| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
-| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob innovation_dob pll sogi_fll exact_differentiator encoder_tracker complementary relay_test -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `innovation_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `relay_test` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `DisturbanceLimits` |  |  | ✓ |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |
+| `InnovationDeadband` |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |
+| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |
+| `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |
+| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
+| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |
+| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
@@ -259,9 +258,9 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::mhe`](../REFERENCE.md#observers--estimators) | `mhe<NH>(plant, kTs, noise, opts...)` | `MHE` | [estimation/mhe.hpp](../inc/damp/estimation/mhe.hpp) |
 | [`design::eso`](../REFERENCE.md#observers--estimators) | `eso(plant, kTs, ESOGains{…})`, `eso<NX>(gains, kTs)` | `ESO` | [estimation/eso.hpp](../inc/damp/estimation/eso.hpp) |
 | [`design::rls`](../REFERENCE.md#observers--estimators) | `rls<NP>(gains, kTs, opts...)` | `RLS` | [estimation/rls.hpp](../inc/damp/estimation/rls.hpp) |
-| [`design::first_order_plant_estimator`](../REFERENCE.md#observers--estimators) | `first_order_plant_estimator(spec, kTs, opts...)` | `FirstOrderPlantEstimator` | [estimation/parameter_estimation.hpp](../inc/damp/estimation/parameter_estimation.hpp) |
-| [`design::dob`](../REFERENCE.md#observers--estimators) | `dob(spec, kTs, opts...)` | `DOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |
-| [`design::classical_dob`](../REFERENCE.md#observers--estimators) | `classical_dob<NQ>(plant, kTs, spec, opts...)` | `ClassicalDOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |
+| [`design::first_order_plant_estimator`](../REFERENCE.md#observers--estimators) | `first_order_plant_estimator(config, kTs, opts...)` | `FirstOrderPlantEstimator` | [estimation/parameter_estimation.hpp](../inc/damp/estimation/parameter_estimation.hpp) |
+| [`design::dob`](../REFERENCE.md#observers--estimators) | `dob<NQ>(plant, kTs, spec, opts...)` | `DOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |
+| [`design::innovation_dob`](../REFERENCE.md#observers--estimators) | `innovation_dob(spec, kTs, opts...)` | `InnovationDOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |
 | [`design::pll`](../REFERENCE.md#filters--signal-conditioning) | `pll(spec, kTs, opts...)` | `SinglePhasePLL`, `ThreePhasePLL`, `DSOGIPLL` | [filters/pll.hpp](../inc/damp/filters/pll.hpp) |
 | [`design::sogi_fll`](../REFERENCE.md#filters--signal-conditioning) | `sogi_fll(spec, kTs, opts...)` | `SOGIFLL` | [filters/sogi.hpp](../inc/damp/filters/sogi.hpp) |
 | [`design::exact_differentiator`](../REFERENCE.md#filters--signal-conditioning) | `exact_differentiator(spec, kTs)` | `ExactDifferentiator` | [filters/differentiator.hpp](../inc/damp/filters/differentiator.hpp) |

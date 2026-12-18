@@ -10,8 +10,8 @@
  * @brief ActuatorLimits and ActuatorRateLimits, the limits on a law's command and on its move, trailing
  *        options of design::state_feedback, design::mpc and the SISO designs (ActuatorLimits of
  *        design::esc, design::pll and design::relay_test too); DisturbanceLimits, the limits on a
- *        disturbance estimate, of design::state_feedback, design::mpc, design::dob and
- *        design::classical_dob; and StateFeedbackLimits, the limits an LQ law takes at run time
+ *        disturbance estimate, of design::state_feedback, design::mpc, design::innovation_dob and
+ *        design::dob; and StateFeedbackLimits, the limits an LQ law takes at run time
  *
  * Both matrix design families read them the same way, actuator_limits_of<NU, T>(opts...) and
  * actuator_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
@@ -133,11 +133,11 @@ struct ActuatorRateLimits {
  * MHE design then hold no box and no clamp, and `set_limits()` refuses to add one. The dense
  * runtime, `Law<kRes, T>::Dense`, always holds a box, unbounded at first, that `set_limits()` can
  * change (`StateFeedbackLimits::disturbance`, `MPCLimits::disturbance`, `MHELimits::disturbance`).
- * A DOB holds its box at run time in `DOBLimits::disturbance`, which `limits()` reads and
- * `set_limits()` changes.
+ * A DOB and an InnovationDOB hold their box at run time in `DOBLimits::disturbance`, which `limits()`
+ * reads and `set_limits()` changes.
  *
  * An LQ, MPC, or MHE design without a disturbance model does not compile with this option, and
- * neither does a design with a count other than its disturbance states (1 on a DOB). Every design
+ * neither does a design with a count other than its disturbance states (1 on a DOB or an InnovationDOB). Every design
  * refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
  * `DesignStatus::invalid_parameter`.
  */
