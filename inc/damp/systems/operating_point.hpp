@@ -47,8 +47,8 @@ namespace design {
  * type is that of the first field given (`double` for integers), and the other fields are converted
  * to it. The fields are either all brace lists or all `ColVec`s.
  *
- * On a design whose plant is a `StateSpace` (`state_feedback`, `mpc`, `kalman`, `observer`, `mhe`
- *, and the model inverses), the option is the point that the model is about. There, `x` and `u` left
+ * On a design whose plant is a `StateSpace` (`state_feedback`, `mpc`, `kalman`, `observer`, `mhe`,
+ * and the model inverses), the option is the point that the model is about. There, `x` and `u` left
  * out are 0, and `y` left out is the model's `C·x + D·u`. A linearization as the plant carries its
  * own point, and the option beside one does not compile.
  *

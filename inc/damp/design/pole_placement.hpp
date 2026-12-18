@@ -17,8 +17,8 @@
  * state-feedback gain K such that the eigenvalues of (A − B·K) equal the desired
  * poles. The gain follows from the closed loop's eigenvectors V, K = −W·V⁻¹, and with several
  * inputs they are free within a subspace of NU dimensions each (Klein & Moore, 1977). That
- * freedom goes to the condition number of V, which bounds how far the placed poles move with A, B
- *, and K. Each eigenvector is first picked farthest from those before it, then re-chosen in turn,
+ * freedom goes to the condition number of V, which bounds how far the placed poles move with A, B,
+ * and K. Each eigenvector is first picked farthest from those before it, then re-chosen in turn,
  * given the others, while ‖V⁻¹‖_F falls (separate_eigenvectors). The poles are exact however far
  * the sweeps run: that takes only an invertible V.
  *

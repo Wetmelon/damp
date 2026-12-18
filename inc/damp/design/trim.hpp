@@ -705,8 +705,8 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * @endcode
  *
  * The system must be square: as many free entries as equations
- * @f$r = [f(x, u) - \dot x;\; y_i - \text{target}_i] = 0@f$. So the fixed states, the fixed inputs
- *, and the outputs held at a target must together number the model's inputs. Any other count does
+ * @f$r = [f(x, u) - \dot x;\; y_i - \text{target}_i] = 0@f$. So the fixed states, the fixed inputs,
+ * and the outputs held at a target must together number the model's inputs. Any other count does
  * not compile.
  *
  * The answer is certified: each equation must hold to the rounding of its terms, or to the

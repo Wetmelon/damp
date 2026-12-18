@@ -10,8 +10,8 @@
  * @brief Active Disturbance Rejection Control: design::adrc<NX>(gains, Ts, opts...) → ADRCResult
  *        → ADRCController
  *
- * Linear ADRC: an extended-state observer (ESO) estimates the plant output, its derivatives
- *, and the total disturbance f on the model y⁽ⁿ⁾ = f + b₀u, and a PD law on the estimate cancels
+ * Linear ADRC: an extended-state observer (ESO) estimates the plant output, its derivatives,
+ * and the total disturbance f on the model y⁽ⁿ⁾ = f + b₀u, and a PD law on the estimate cancels
  * f̂. The observer is @ref design::eso / @ref ESO; this header is that observer plus the PD law.
  * The runtime's ESO is the discrete one of Miklosovic, Radke, and Gao: the ESO's linear
  * dynamics discretized by ZOH, in current-estimator form, with its poles at the image

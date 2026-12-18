@@ -88,8 +88,8 @@ struct SMCLimits {
  * @brief Holds a sliding-mode design deployed at a sample period: the gains, the limits the law
  *        starts with, and Ts.
  *
- * The runtime differentiates the error by backward difference over T_s, and computes k/b₀, 1/T_s
- *, and 1/φ when the gains are set. Use `.as<U>()` to deploy in another scalar.
+ * The runtime differentiates the error by backward difference over T_s, and computes k/b₀, 1/T_s,
+ * and 1/φ when the gains are set. Use `.as<U>()` to deploy in another scalar.
  *
  * @tparam T Scalar type (default: double)
  */
