@@ -690,6 +690,77 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(near_dc(settled(BiquadCascade<2, float>{kSections}, 0.7F, 400000), 1.0, 0.7));
     }
 
+    TEST_CASE("every float second-order section far below the sample rate settles within a few ulps of its gain at DC (#531)") {
+        //! Each section feeds the rounding of y back on 1 − a2: without it the rounding reached the gain at DC as
+        //! (1 − a2)/κ ulps of y, 7e-5 of a low-pass at fs/10⁴. Within 1e-6 here, 8 ulps of 1.
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, float x, int n) {
+            volatile float reading = x;
+            double         y = 0.0;
+            for (int k = 0; k < n; ++k) {
+                y = static_cast<double>(filter.step(reading));
+            }
+            return y;
+        };
+        const auto                                         within_ulps = [](double y, double gain, double x) { return std::abs(y - (gain * x)) < 1e-6 * std::max(std::abs(gain), 1.0) * x; };
+        constexpr double                                   ratio = 1e-4;
+        const int                                          n = static_cast<int>(40.0 / ratio);
+        const damp::array<design::BiquadResult<double>, 5> designs{
+            design::lowpass_2nd({.cutoff = ratio / tsd}, tsd),
+            design::highpass_2nd({.cutoff = ratio / tsd}, tsd),
+            design::notch({.center = ratio / tsd, .Q = 2.0}, tsd),
+            design::peaking({.frequency = ratio / tsd, .gain_db = -6.0}, tsd),
+            design::lowshelf({.frequency = ratio / tsd, .gain_db = 6.0}, tsd),
+        };
+        const damp::array<double, 5> gain{1.0, 0.0, 1.0, 1.0, std::pow(10.0, 6.0 / 20.0)};
+        for (size_t i = 0; i < designs.size(); ++i) {
+            CAPTURE(i);
+            REQUIRE(designs[i].success);
+            const auto in_float = designs[i].as<float>();
+            REQUIRE(in_float.success);
+            for (const float x : {1.0F, 0.7F}) {
+                CAPTURE(x);
+                CHECK(within_ulps(settled(Biquad<float>{designs[i]}, x, n), gain[i], static_cast<double>(x)));
+                CHECK(within_ulps(settled(Biquad<float>{in_float}, x, n), gain[i], static_cast<double>(x)));
+            }
+        }
+        static constexpr auto kLow = design::lowpass_2nd({.cutoff = 1.0}, tsd);
+        CHECK(within_ulps(settled(Law<kLow, float>{}, 0.7F, n), 1.0, 0.7));
+        CHECK(within_ulps(settled(Law<kLow, float>::Tunable{}, 0.7F, n), 1.0, 0.7));
+    }
+
+    TEST_CASE("set_gains keeps the delay line of Direct Form I, across a change of a2 and of order") {
+        //! The section holds a2·Δy + e, which set_gains moves by the change in a2 times the last increment: the
+        //! output then follows a Direct Form I section that switches its taps and keeps x[n−1], x[n−2], y[n−1], y[n−2].
+        constexpr double                                   tsd = 1e-3;
+        const damp::array<design::BiquadResult<double>, 4> steps{
+            design::lowpass_2nd({.cutoff = 10.0}, tsd),
+            design::notch({.center = 100.0, .Q = 2.0}, tsd),
+            design::lowpass_sections<1>({.cutoff = 20.0}, tsd).sections[0], // a2 = 0
+            design::bandpass({.center = 50.0, .Q = 1.0}, tsd),
+        };
+        Biquad<double> f{steps[0]};
+        double         x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+        double         worst = 0.0;
+        for (size_t s = 0; s < steps.size(); ++s) {
+            const auto& c = steps[s];
+            REQUIRE(c.success);
+            if (s > 0) {
+                REQUIRE(f.set_gains(c));
+            }
+            for (int k = 0; k < 40; ++k) {
+                const double x = std::sin(0.37 * static_cast<double>((40 * static_cast<int>(s)) + k)) + 0.5;
+                const double y = (c.b0 * x) + (c.b1 * x1) + (c.b2 * x2) - (c.a1 * y1) - (c.a2 * y2);
+                x2 = x1;
+                x1 = x;
+                y2 = y1;
+                y1 = y;
+                worst = std::max(worst, std::abs(f.step(x) - y));
+            }
+        }
+        CHECK(worst < 1e-10); // without moving s by the change in a2, about 1e-2 at the first switch
+    }
+
     TEST_CASE("a section's sums at z = 1 are its taps' where it is built by hand, and the filter gives back those it runs (#528)") {
         const design::BiquadResult<double> hand{.b0 = 0.5, .b1 = 0.25, .b2 = 0.125, .a1 = -0.5, .a2 = 0.25, .Ts = 1e-3};
         CHECK(hand.b_dc == 0.875);
@@ -795,7 +866,7 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(off(settled(Law<kOdd, float>{}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
         CHECK(off(settled(Law<kOdd, float>::Tunable{}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
         CHECK(off(settled(Law<kOdd, float>::Dense{kOdd}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
-        static_assert(sizeof(Law<kOdd, float>) == 7 * sizeof(float)); // x[n−1], y[n−1], and the rounding of y; x[n−1], x[n−1] − x[n−2], y[n−1], and d[n−1]
+        static_assert(sizeof(Law<kOdd, float>) == 7 * sizeof(float)); // x[n−1], y[n−1], and the rounding of y; x[n−1], x[n−1] − x[n−2], y[n−1], and a₂·Δy[n−1] with the rounding of y
     }
 
     TEST_CASE("no float section reports success with a pole on or outside the unit circle, at any frequency or Q (#513)") {

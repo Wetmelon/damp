@@ -443,7 +443,7 @@ template<typename T>
  * numerator's b1 comes from its sum the same way, which keeps the gain at DC and at Nyquist.
  *
  * The sums at z = 1 the result carries are 4·low over the polynomials' sum, as T holds them, not the taps'
- * sums: far below the sample rate those are a few ε of taps near 1 and 2 (#528).
+ * sums: far below the sample rate those are a few ε of taps near 1 and 2 (#528). So is 1 − a2, 2·mid over it.
  *
  * Refused (invalid_parameter) where a tap is not finite in T, or where the rounded taps lose the poles: one
  * of the three margins is off by half or more, which a pole on or outside the circle always is (#513).
@@ -471,7 +471,7 @@ constexpr BiquadResult<T> bilinear_section(const BilinearPolynomial<T>& num, con
     const auto held = section_margins(a1, a2);
     const bool finite = damp::isfinite(b0) && damp::isfinite(b1) && damp::isfinite(b2) && damp::isfinite(a1) && damp::isfinite(a2) && damp::isfinite(b_dc) && damp::isfinite(exact.dc) && damp::isfinite(exact.nyquist);
     const bool kept = within_half(exact.dc, held.dc) && within_half(exact.nyquist, held.nyquist) && within_half(exact.loss, held.loss);
-    return (finite && kept) ? BiquadResult<T>{.b0 = b0, .b1 = b1, .b2 = b2, .a1 = a1, .a2 = a2, .b_dc = b_dc, .a_dc = exact.dc, .Ts = Ts} : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    return (finite && kept) ? BiquadResult<T>{.b0 = b0, .b1 = b1, .b2 = b2, .a1 = a1, .a2 = a2, .b_dc = b_dc, .a_dc = exact.dc, .one_minus_a2 = exact.loss, .Ts = Ts} : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
 }
 
 /** @brief The cookbook's A = 10^(gain/40) of an equalizer's gain [dB]: nullopt for a gain that is not finite, or past what A holds in T (pow saturates at T's largest value, or gives 0). */

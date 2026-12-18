@@ -22,18 +22,18 @@ compiler c29      TI C29 Clang Compiler 2.2.2.LTS
 
 # tick       build           instr  cycles  vdiv  vsqrt  calls
 biquad       c29-O2-c29         46      24     0      0  -
-biquad       clang-O2-m33       63      87     0      0  -
-biquad       clang-O2-m4f       63      87     0      0  -
-biquad       clang-O2-m7        57     100     0      0  -
-biquad       clang19-O2-m33     63      87     0      0  -
-biquad       clang19-O2-m4f     63      87     0      0  -
-biquad       clang19-O2-m7      59     102     0      0  -
-biquad       gcc-O2-m33         31      59     0      0  -
-biquad       gcc-O2-m4f         31      59     0      0  -
-biquad       gcc-O2-m7          31      59     0      0  -
-biquad       gcc-O3-m33         51     104     0      0  -
-biquad       gcc-O3-m4f         49     100     0      0  -
-biquad       gcc-O3-m7          49     100     0      0  -
+biquad       clang-O2-m33       67      91     0      0  -
+biquad       clang-O2-m4f       67      91     0      0  -
+biquad       clang-O2-m7        59     106     0      0  -
+biquad       clang19-O2-m33     67      91     0      0  -
+biquad       clang19-O2-m4f     67      91     0      0  -
+biquad       clang19-O2-m7      61     108     0      0  -
+biquad       gcc-O2-m33         30      58     0      0  -
+biquad       gcc-O2-m4f         30      58     0      0  -
+biquad       gcc-O2-m7          30      58     0      0  -
+biquad       gcc-O3-m33         49     102     0      0  -
+biquad       gcc-O3-m4f         47      98     0      0  -
+biquad       gcc-O3-m7          47      98     0      0  -
 biquad       gcc-Os-m33         32      60     0      0  -
 biquad       gcc-Os-m4f         32      60     0      0  -
 biquad       gcc-Os-m7          33      61     0      0  -
