@@ -36,6 +36,45 @@ template<typename T>
     return (a1 < T{-0.5}) ? assoc_barrier(T{1} + a1) + a2 : assoc_barrier(T{1} + a2) + a1;
 }
 
+/** @brief b0 + b1 + b2, a section's numerator at DC, as its taps hold it: the first two added first, fenced as in dc_denominator. */
+template<typename T>
+[[nodiscard]] constexpr T dc_numerator(T b0, T b1, T b2 = T{0}) {
+    return assoc_barrier(assoc_barrier(b0 + b1) + b2);
+}
+
+/** @brief Whether the coefficient @p c of a section on @p Store is a term: on a `constexpr` design's Law only where it is not exactly 0 (a first-order section's b₂ and a₂, a high-pass's numerator at z = 1). */
+template<typename Store, typename T>
+[[nodiscard]] consteval bool section_holds(T Store::Set::* c) {
+    if constexpr (Store::constant) {
+        return Store::set.*c != T{0};
+    } else {
+        static_cast<void>(c);
+        return true;
+    }
+}
+
+/** @brief A section's β·x[n−1] + b₀·Δx[n], without a term whose coefficient is not held (section_holds): exactly 0 on a `constexpr` design's Law. */
+template<bool Bdc, bool B0, typename T>
+[[nodiscard]] constexpr T section_rise(T b_dc, T b0, T x1, T dx) {
+    if constexpr (Bdc && B0) {
+        return (b_dc * x1) + (b0 * dx);
+    } else if constexpr (Bdc) {
+        static_cast<void>(b0);
+        static_cast<void>(dx);
+        return b_dc * x1;
+    } else if constexpr (B0) {
+        static_cast<void>(b_dc);
+        static_cast<void>(x1);
+        return b0 * dx;
+    } else {
+        static_cast<void>(b_dc);
+        static_cast<void>(b0);
+        static_cast<void>(x1);
+        static_cast<void>(dx);
+        return T{0};
+    }
+}
+
 /** @brief A section's distances from the edges of the stability triangle: its poles are inside the unit circle exactly where all three are positive. */
 template<typename T>
 struct SectionMargins {
@@ -77,6 +116,7 @@ namespace design {
 namespace detail {
 
 using ::damp::detail::dc_denominator;
+using ::damp::detail::dc_numerator;
 using ::damp::detail::keeps_poles;
 using ::damp::detail::section_margins;
 using ::damp::detail::SectionMargins;
@@ -93,10 +133,19 @@ using ::damp::detail::within_half;
  * @f]
  * a1 is the coefficient of the denominator, as in MATLAB®, and the recursion subtracts it. Some filter
  * libraries store the negated value: negate a1 for them.
+ *
+ * Beside the taps it carries the numerator and the denominator at z = 1, b_dc = b0 + b1 and a_dc = 1 + a1,
+ * which FirstOrderSection runs on. Far below the sample rate 1 + a1 is small and a1 near −1, so the rounded
+ * a1 holds 1 + a1 only to ε/(1 + a1); the design forms both sums without that rounding. Taps of your own
+ * need no sums: left out, they are the taps'. Taps changed after the design need their sums changed too:
+ * the filter's gain at DC is b_dc/a_dc.
  */
 template<typename T = float>
 struct [[nodiscard]] FirstOrderSectionResult {
     T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ a1{0}; ///< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹: the tick subtracts a1·y[n−1]
+
+    T b_dc{detail::dc_numerator(b0, b1)};     ///< b0 + b1, the numerator at z = 1, as the design forms it without the taps' rounding. Left out, the taps' sum; change it with them
+    T a_dc{detail::dc_denominator(a1, T{0})}; ///< 1 + a1, the denominator at z = 1, as the design forms it without the taps' rounding. Left out, the taps' sum; change it with them
 
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
@@ -140,23 +189,33 @@ struct [[nodiscard]] FirstOrderSectionResult {
 
 namespace detail {
 
-/** @brief A first-order section's coefficients and its period: the members a FirstOrderSection holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+/**
+ * @brief A first-order section's coefficients as its tick runs them, and its period: the members a FirstOrderSection holds, or the constants of a `constexpr` design's Law<kRes, T>.
+ *
+ * The numerator and the denominator at z = 1 in place of b1 and a1, as in BiquadSet.
+ */
 template<typename T, bool Checked = false>
 struct FirstOrderSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
-    T b0{T{0}}; ///< On x[n]
-    T b1{T{0}}; ///< On x[n−1]
-    T a1{T{0}}; ///< On −y[n−1]
-    T Ts{T{0}}; ///< [s] The sample time
+    T b0{T{0}};   ///< On x[n] − x[n−1]
+    T b_dc{T{0}}; ///< b0 + b1, the numerator at z = 1, on x[n−1]
+    T a_dc{T{1}}; ///< 1 + a1, the denominator at z = 1, on −y[n−1]
+    T Ts{T{0}};   ///< [s] The sample time
 };
 
-/** @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive. */
+/**
+ * @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive.
+ *
+ * The sums are the design's, b_dc and a_dc, rounded to T once. Refused, too, where T loses the margin
+ * 1 − a1 = 2 − a_dc that the set holds (margin_kept).
+ */
 template<typename T, bool Checked = false, typename U>
 [[nodiscard]] constexpr damp::optional<FirstOrderSet<T, Checked>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
-    const auto                      c = design.template as<T>();
-    const FirstOrderSet<T, Checked> set{.b0 = c.b0, .b1 = c.b1, .a1 = c.a1, .Ts = c.Ts};
-    const bool                      runs = c.success && damp::finite_positive(set.Ts) && damp::isfinite(set.b0) && damp::isfinite(set.b1) && damp::isfinite(set.a1);
+    const FirstOrderSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b_dc = static_cast<T>(design.b_dc), .a_dc = static_cast<T>(design.a_dc), .Ts = static_cast<T>(design.Ts)};
+    const U                         nyquist = U{2} - static_cast<U>(assoc_barrier(set.a_dc));
+    const bool                      finite = damp::isfinite(set.b0) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc);
+    const bool                      runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(design.a1, U{0}).nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
 
@@ -187,11 +246,28 @@ template<typename T, bool Checked = false, typename U>
  *       every output, until reset(). Check the readings before the filter, with damp::isfinite.
  *
  * @par Algorithm
- * The section runs in Direct Form I:
+ * The section is the direct form written around z = 1, as Biquad's, with the numerator and the denominator
+ * at z = 1, @f$\beta = b_0 + b_1@f$ and @f$\kappa = 1 + a_1@f$, and the rounding of the output fed back:
  * @f[
- *   y[n] = b_0\,x[n] + b_1\,x[n-1] - a_1\,y[n-1].
+ *   d[n] = \beta\,x[n-1] + b_0\,\Delta x[n] - \kappa\,y[n-1] + e[n-1],\qquad
+ *   y[n] = y[n-1] + d[n],\qquad e[n] = d[n] - (y[n] - y[n-1]),
  * @f]
+ * with @f$\Delta x[n] = x[n] - x[n-1]@f$. Without e it is Direct Form I term for term,
+ * @f$y[n] = b_0\,x[n] + b_1\,x[n-1] - a_1\,y[n-1]@f$. e is what the rounded sum y lost of d, exactly
+ * (Fast2Sum, where |d| ≤ |y[n−1]|), and goes into the next increment: y and e hold the output to about ε²,
+ * and the rounding of y moves it by an ulp at most.
  *
+ * What it guards against. Far below the sample rate the pole sits next to z = 1, and each sample adds
+ * κ·(x − y) to the output, which is lost to rounding once it is under half an ulp of y: a float section
+ * stalled about ε/κ off its gain at DC, 0.5 to 1.4% at fc = fs/10⁶ and 5 to 16% at fs/10⁷, in Direct
+ * Form I as around z = 1 (#529). Carried in e, the increments add up: it settles within a few ulps of its
+ * gain at DC, from the rounding of βx and κy. It costs four additions and one word of state more than
+ * Direct Form I.
+ *
+ * @see "The implementation of recursive digital filters for high-fidelity audio" (Dattorro, 1988),
+ *      J. Audio Eng. Soc. 36(11): error feedback, the rounding of the accumulator fed into the next sample
+ * @see "A floating-point technique for extending the available precision" (Dekker, 1971), Numerische
+ *      Mathematik 18(3): Fast2Sum, the rounding error of a sum, exact
  * @see design::highpass_1st, design::lowpass_1st, Biquad
  *
  * @tparam T Scalar type, float or double.
@@ -237,7 +313,9 @@ public:
      * Its `success` is false while the filter is not valid().
      */
     [[nodiscard]] constexpr design::FirstOrderSectionResult<T> gains() const {
-        design::FirstOrderSectionResult<T> out{.b0 = k_->b0, .b1 = k_->b1, .a1 = k_->a1, .Ts = k_->Ts};
+        const T                            b1 = k_->b_dc - k_->b0;
+        const T                            a1 = k_->a_dc - T{1};
+        design::FirstOrderSectionResult<T> out{.b0 = k_->b0, .b1 = b1, .a1 = a1, .b_dc = k_->b_dc, .a_dc = k_->a_dc, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
@@ -264,7 +342,9 @@ public:
 
     /** @brief Filters one sample and returns the output. */
     constexpr T step(T x) {
-        const T y = (k_->b0 * x) + (k_->b1 * x1_) - (k_->a1 * y1_);
+        const T d = rise(x1_, x - x1_) - (k_->a_dc * y1_) + e1_;
+        const T y = detail::assoc_barrier(y1_ + d);
+        e1_ = d - detail::assoc_barrier(y - y1_); // what y lost of d, fenced: -ffast-math would make it 0
         x1_ = x;
         y1_ = y;
         return y;
@@ -274,12 +354,21 @@ public:
     constexpr void reset() {
         x1_ = T{0};
         y1_ = T{0};
+        e1_ = T{0};
     }
 
 private:
+    static constexpr bool kB0 = detail::section_holds<Store, T>(&Store::Set::b0);    ///< b₀ is a term
+    static constexpr bool kBdc = detail::section_holds<Store, T>(&Store::Set::b_dc); ///< β is
+
+    /** @brief β·x[n−1] + b₀·Δx[n] (detail::section_rise). */
+    [[nodiscard]] constexpr T rise(T x1, T dx) const { return detail::section_rise<kBdc, kB0>(k_->b_dc, k_->b0, x1, dx); }
+
     [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
 
-    T x1_{T{0}}, y1_{T{0}};
+    T x1_{T{0}}; ///< x[n−1]
+    T y1_{T{0}}; ///< y[n−1]
+    T e1_{T{0}}; ///< What y[n−1] lost of its increment when it was rounded, carried into the next one
 
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false}; ///< It runs a design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };

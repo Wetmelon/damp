@@ -160,8 +160,8 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
 - **Arduino:** you can include Damp's headers before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro, so name the controller `PIController`. A sketch's `abs()` is then the standard library's, because Damp undefines Arduino's macro.
 - **ESKF and Kalman, large Δt:** the ESKF uses a thin-`H` Joseph update. Some Kalman and ESKF transitions assume a small `Δt`; the headers say where.
 - **IIR sections far below the sample rate, in float:**
-  - `Biquad` and `BiquadCascade` settle to their gain at DC within 0.02% at fc = fs/10⁴ ([#519](https://github.com/Wetmelon/damp/issues/519)). The taps of a notch, a peaking section, or a shelf designed in float do not hold that gain there (15%), so design it in double and give the runtime the double design, not `.as<float>()`.
-  - A first-order section (`FirstOrderSection`, or one in a cascade) holds its gain at DC to about ε/(1 + a1): 0.7% at fc = fs/10⁶.
+  - `Biquad` and `BiquadCascade` settle to their design's gain at DC within 0.02% at fc = fs/10⁴, designed in float or in double ([#519](https://github.com/Wetmelon/damp/issues/519), [#528](https://github.com/Wetmelon/damp/issues/528)). They run on the sums at z = 1 that `BiquadResult` carries beside its taps, `b_dc` and `a_dc`: taps you change after the design need their sums changed too.
+  - `FirstOrderSection` settles to its gain at DC within a few ulps down to fc = fs/10⁷ ([#529](https://github.com/Wetmelon/damp/issues/529)). A first-order section in a cascade does not feed its rounding back, and holds its gain at DC to about ε/(1 + a1): 0.7% at fc = fs/10⁶, so run one that slow as a `FirstOrderSection` beside the cascade.
 - **Host analysis:** some frequency-response helpers take continuous models only, unless you go through a discrete `StateSpace`.
 - **Model inverse (`design::output_inverse`):**
   - It controls exactly as many outputs as the model has inputs, and the model needs a vector relative degree for them.

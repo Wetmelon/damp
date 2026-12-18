@@ -362,9 +362,9 @@ TEST_SUITE("Estimator Laws") {
         CHECK(widest_gap<kSections>(500, tick) < 1e-4f);
         CHECK(widest_gap<kLowPass>(500, tick) < 1e-5f);
         CHECK(widest_gap<kTaps>(500, tick) < 1e-5f);
-        static_assert(sizeof(Law<kWashout, float>) == 2 * sizeof(float)); // x[n−1] and y[n−1]
+        static_assert(sizeof(Law<kWashout, float>) == 3 * sizeof(float)); // x[n−1], y[n−1], and the rounding of y fed back (#529)
         static_assert(sizeof(Law<kNotch, float>) == 4 * sizeof(float));
-        static_assert(sizeof(Law<kSections, float>) == (2 * sizeof(Law<kNotch, float>)) + sizeof(Law<kWashout, float>));     // 5th order: its first-order section keeps x[n−1] and y[n−1]
+        static_assert(sizeof(Law<kSections, float>) == (2 * sizeof(Law<kNotch, float>)) + (2 * sizeof(float)));              // 5th order: its first-order section keeps x[n−1] and y[n−1]
         static_assert(sizeof(Law<kTaps, float>) == (21 * sizeof(float)) + sizeof(size_t) + ((alignof(size_t) > 4) ? 4 : 0)); // 21 taps, not MaxTaps
         static_assert(std::is_same_v<Law<kTaps, float>::Dense, FirFilter<64, float>>);
 

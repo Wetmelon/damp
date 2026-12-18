@@ -56,10 +56,20 @@ namespace design {
  * @f]
  * a1 and a2 are the coefficients of the denominator, as in MATLAB®, and the recursion subtracts them.
  * Some filter libraries store the negated values: negate a1 and a2 for them.
+ *
+ * Beside the taps it carries the numerator and the denominator at z = 1, b_dc = b0 + b1 + b2 and
+ * a_dc = 1 + a1 + a2, which Biquad runs on. Far below the sample rate both are small sums of taps near 1 and
+ * 2, which the rounded taps hold only to ε: a float notch, peaking section, or shelf at fc = fs/10⁴ lost 15%
+ * of its gain at DC to them (#528). The designs form both sums without that rounding, and `as<U>()` rounds
+ * each once. Taps of your own need no sums: left out, they are the taps'. Taps changed after the design
+ * need their sums changed too: the filter's gain at DC is b_dc/a_dc.
  */
 template<typename T = float>
 struct [[nodiscard]] BiquadResult {
     T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ b2{0}, /**< Coefficient of x[n−2] */ a1{0}, /**< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹ + a2·z⁻²: the recursion subtracts a1·y[n−1] */ a2{0}; ///< Coefficient of z⁻² in the denominator: the recursion subtracts a2·y[n−2]
+
+    T b_dc{detail::dc_numerator(b0, b1, b2)}; ///< b0 + b1 + b2, the numerator at z = 1, as the design forms it without the taps' rounding. Left out, the taps' sum; change it with them
+    T a_dc{detail::dc_denominator(a1, a2)};   ///< 1 + a1 + a2, the denominator at z = 1, as the design forms it without the taps' rounding. Left out, the taps' sum; change it with them
 
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
@@ -74,8 +84,8 @@ struct [[nodiscard]] BiquadResult {
      *
      * Refused (invalid_parameter) where U loses the poles next to the unit circle, as of a filter far below
      * the sample rate or of a very high Q: 1 + a1 + a2, 1 − a1 + a2, or 1 − a2 is off by half or more.
-     * Far below the sample rate the rounded taps lose some of the gain at DC: to run a design in float, give
-     * Biquad the design as it is, which forms its sums in this scalar.
+     * The sums at z = 1, b_dc and a_dc, are rounded once, so the section keeps its gain at DC in U where the
+     * rounded taps alone lose it.
      *
      * @tparam U The scalar to convert to
      * @return The same design in U
@@ -186,15 +196,15 @@ template<typename T, bool Checked>
 /**
  * @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose poles T loses (BiquadResult::as), an entry that is not finite, or a Ts that is not finite and positive.
  *
- * The sums are formed in the design's scalar, the terms that cancel first, and rounded to T once: a
- * section designed in double keeps its gain at DC in float, which its taps rounded to float do not.
- * Refused, too, where T loses the margin 1 − a1 + a2 = 2·(1 + a2) − a_dc that the set holds (within_half).
+ * The sums are the design's, b_dc and a_dc, rounded to T once: a section designed in double
+ * keeps its gain at DC in float, which its taps rounded to float do not, and one designed in float keeps
+ * the gain its design formed, which its taps hold only to ε (#528). Refused, too, where T loses the margin
+ * 1 − a1 + a2 = 2·(1 + a2) − a_dc that the set holds (within_half).
  */
 template<typename T, bool Checked = false, typename U>
 [[nodiscard]] constexpr damp::optional<BiquadSet<T, Checked>> biquad_set(const design::BiquadResult<U>& design) {
     const auto                  margins = section_margins(design.a1, design.a2);
-    const U                     b_dc = assoc_barrier(assoc_barrier(design.b0 + design.b1) + design.b2);
-    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(b_dc), .a_dc = static_cast<T>(margins.dc), .a2 = static_cast<T>(design.a2), .Ts = static_cast<T>(design.Ts)};
+    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(design.b_dc), .a_dc = static_cast<T>(design.a_dc), .a2 = static_cast<T>(design.a2), .Ts = static_cast<T>(design.Ts)};
     const U                     nyquist = assoc_barrier(U{2} * assoc_barrier(U{1} + static_cast<U>(assoc_barrier(set.a2)))) - static_cast<U>(assoc_barrier(set.a_dc));
     const bool                  finite = damp::isfinite(set.b0) && damp::isfinite(set.b2) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc) && damp::isfinite(set.a2);
     const bool                  runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(margins.nyquist, nyquist);
@@ -225,17 +235,6 @@ struct ConstantSection {
     /** @brief The set. */
     [[nodiscard]] constexpr const Set* operator->() const { return &set; }
 };
-
-/** @brief Whether the coefficient @p c of a biquad on @p Store is a term: on a `constexpr` design's Law only where it is not exactly 0 (a first-order section's b₂ and a₂, a high-pass's numerator at z = 1). */
-template<typename Store, typename T>
-[[nodiscard]] consteval bool biquad_holds(T Store::Set::* c) {
-    if constexpr (Store::constant) {
-        return Store::set.*c != T{0};
-    } else {
-        static_cast<void>(c);
-        return true;
-    }
-}
 
 } // namespace detail
 
@@ -276,8 +275,8 @@ template<typename Store, typename T>
  * with @f$\Delta x[n] = x[n] - x[n-1]@f$. Substituting d gives Direct Form I term for term,
  * @f$y[n] = b_0\,x[n] + b_1\,x[n-1] + b_2\,x[n-2] - a_1\,y[n-1] - a_2\,y[n-2]@f$, so the transfer function and
  * the delay line, which set_gains keeps, are those of a Direct Form I section; only the rounding differs.
- * β and κ are formed in the design's scalar and rounded once, so a design in double run in float keeps its
- * gain at DC.
+ * β and κ are the design's own, BiquadResult's b_dc and a_dc, formed without the taps' rounding and rounded
+ * to T once, so a design in float or in double run in float keeps its gain at DC (#528).
  *
  * What it guards against. Far below the sample rate the poles sit next to z = 1: at fc = fs/10⁴, κ is 4e-7,
  * and the Direct Form I terms a1·y and a2·y, near 2 and 1, round by as much as the input adds in a sample. A
@@ -286,11 +285,9 @@ template<typename Store, typename T>
  * the increments, so d is 0 only at the gain at DC, and the rounding of y = y[n−1] + d moves it by a few ulps
  * of y over κ/(1 − a2): 2e-4 at fs/10⁴ in float, in any order of the sum.
  *
- * Limits. The taps of a design made in float hold its gain at DC only as well as b0 + b1 + b2 does, the
- * sum of numbers near 1 for a notch, a peaking section, or a shelf: 15% at fc = fs/10⁴. Design in double and
- * run in float to keep it, not through `.as<float>()`, which rounds the taps. A first-order section has no
- * a2·d term to take out the rounding of y, and holds its gain at DC to about ε/(1 + a1), as
- * FirstOrderSection does: 0.7% at fc = fs/10⁶ in float. Next to Nyquist the poles approach z = −1, where
+ * Limits. A first-order section has no a2·d term to take out the rounding of y, and holds its gain at DC
+ * to about ε/(1 + a1): 0.7% at fc = fs/10⁶ in float. FirstOrderSection feeds that rounding back and holds
+ * it; run a first-order section that far below the sample rate there, beside the cascade. Next to Nyquist the poles approach z = −1, where
  * 1 − a1 + a2 = 2·(1 + a2) − κ cancels, held to an ulp of 4 where a1 holds it to an ulp of 2: a float design
  * within about 8e-5·fs of Nyquist is refused, where the taps alone lose it within about 3e-5·fs.
  *
@@ -312,11 +309,11 @@ class Biquad {
     using Store = detail::gain_store_t<Gains, detail::BiquadSet<T>>; ///< The coefficients' storage
     static constexpr bool kHeld = !Store::constant;                  ///< They are members: set_gains changes them
 
-    static constexpr bool kB0 = detail::biquad_holds<Store, T>(&Store::Set::b0);    ///< b₀ is a term
-    static constexpr bool kB2 = detail::biquad_holds<Store, T>(&Store::Set::b2);    ///< b₂ is, and x[n−1] − x[n−2] is kept
-    static constexpr bool kBdc = detail::biquad_holds<Store, T>(&Store::Set::b_dc); ///< β is
-    static constexpr bool kAdc = detail::biquad_holds<Store, T>(&Store::Set::a_dc); ///< κ is
-    static constexpr bool kA2 = detail::biquad_holds<Store, T>(&Store::Set::a2);    ///< a₂ is, and y[n−1] − y[n−2] is kept
+    static constexpr bool kB0 = detail::section_holds<Store, T>(&Store::Set::b0);    ///< b₀ is a term
+    static constexpr bool kB2 = detail::section_holds<Store, T>(&Store::Set::b2);    ///< b₂ is, and x[n−1] − x[n−2] is kept
+    static constexpr bool kBdc = detail::section_holds<Store, T>(&Store::Set::b_dc); ///< β is
+    static constexpr bool kAdc = detail::section_holds<Store, T>(&Store::Set::a_dc); ///< κ is
+    static constexpr bool kA2 = detail::section_holds<Store, T>(&Store::Set::a2);    ///< a₂ is, and y[n−1] − y[n−2] is kept
 
 public:
     /** @brief Constructs a filter with no design: it returns its input and is not valid() until set_gains installs one. */
@@ -371,7 +368,7 @@ public:
     [[nodiscard]] constexpr design::BiquadResult<T> gains() const {
         const T                 b1 = detail::assoc_barrier(k_->b_dc - k_->b0) - k_->b2;
         const T                 a1 = detail::assoc_barrier(k_->a_dc - T{1}) - k_->a2;
-        design::BiquadResult<T> out{.b0 = k_->b0, .b1 = b1, .b2 = k_->b2, .a1 = a1, .a2 = k_->a2, .Ts = k_->Ts};
+        design::BiquadResult<T> out{.b0 = k_->b0, .b1 = b1, .b2 = k_->b2, .a1 = a1, .a2 = k_->a2, .b_dc = k_->b_dc, .a_dc = k_->a_dc, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
@@ -449,22 +446,8 @@ private:
         }
     }
 
-    /** @brief β·x[n−1] + b₀·Δx[n], without a term whose coefficient is exactly 0 on a `constexpr` design's Law. */
-    [[nodiscard]] constexpr T rise(T x1, T dx) const {
-        if constexpr (kBdc && kB0) {
-            return (k_->b_dc * x1) + (k_->b0 * dx);
-        } else if constexpr (kBdc) {
-            static_cast<void>(dx);
-            return k_->b_dc * x1;
-        } else if constexpr (kB0) {
-            static_cast<void>(x1);
-            return k_->b0 * dx;
-        } else {
-            static_cast<void>(x1);
-            static_cast<void>(dx);
-            return T{0};
-        }
-    }
+    /** @brief β·x[n−1] + b₀·Δx[n] (detail::section_rise). */
+    [[nodiscard]] constexpr T rise(T x1, T dx) const { return detail::section_rise<kBdc, kB0>(k_->b_dc, k_->b0, x1, dx); }
 
     [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
 

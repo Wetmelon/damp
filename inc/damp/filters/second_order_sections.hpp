@@ -298,6 +298,7 @@ template<size_t NS, size_t MZ, size_t MP, typename T>
     out.sections[0].b0 *= gain;
     out.sections[0].b1 *= gain;
     out.sections[0].b2 *= gain;
+    out.sections[0].b_dc *= gain; // the numerator at z = 1 the filter runs on, with its taps
     return set_status(out, DesignStatus::ok);
 }
 

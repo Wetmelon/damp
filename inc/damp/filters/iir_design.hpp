@@ -395,16 +395,23 @@ template<typename T>
     return damp::tan(damp::numbers::pi_v<T> * (spec.center / spec.Q) * Ts);
 }
 
-/** @brief a1 of the first-order bilinear section with its corner at @p f [Hz], (t − 1)/(t + 1) with t = tan(π·f·Ts): nullopt where T does not hold its pole off the unit circle. Requires valid_cutoff(f, Ts). */
+/** @brief The pole of a first-order section: a1, and 1 + a1 as the design forms it, which a1 holds only to ε. */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<T> first_order_pole(T f, T Ts) {
+struct FirstOrderPole {
+    T a1{}; ///< The tap
+    T dc{}; ///< 1 + a1, without a1's rounding
+};
+
+/** @brief The pole of the first-order bilinear section with its corner at @p f [Hz], a1 = (t − 1)/(t + 1) with t = tan(π·f·Ts): nullopt where T does not hold it off the unit circle. Requires valid_cutoff(f, Ts). */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<FirstOrderPole<T>> first_order_pole(T f, T Ts) {
     const auto [s, c] = damp::sincos(damp::numbers::pi_v<T> * f * Ts);
     // 1 + a1 and 1 − a1 without a cancellation, and a1 rounded once, from the smaller of them.
     const T    dc = (T{2} * s) / (s + c);
     const T    nyquist = (T{2} * c) / (s + c);
     const T    a1 = assoc_barrier((dc < nyquist) ? dc - T{1} : T{1} - nyquist);
     const auto held = section_margins(a1, T{0});
-    return (within_half(dc, held.dc) && within_half(nyquist, held.nyquist)) ? damp::optional<T>{a1} : damp::nullopt;
+    return (within_half(dc, held.dc) && within_half(nyquist, held.nyquist)) ? damp::optional<FirstOrderPole<T>>{FirstOrderPole<T>{.a1 = a1, .dc = dc}} : damp::nullopt;
 }
 
 /**
@@ -435,6 +442,9 @@ template<typename T>
  * rounded once and the poles next to the unit circle stay as near their places as T can hold them. The
  * numerator's b1 comes from its sum the same way, which keeps the gain at DC and at Nyquist.
  *
+ * The sums at z = 1 the result carries are 4·low over the polynomials' sum, as T holds them, not the taps'
+ * sums: far below the sample rate those are a few ε of taps near 1 and 2 (#528).
+ *
  * Refused (invalid_parameter) where a tap is not finite in T, or where the rounded taps lose the poles: one
  * of the three margins is off by half or more, which a pole on or outside the circle always is (#513).
  */
@@ -456,10 +466,12 @@ template<typename T>
     const T ends = assoc_barrier(b0 + b2);
     const T b1 = (num.low < num.high) ? (T{4} * num.low * inv) - ends : ends - (T{4} * num.high * inv);
 
+    const T b_dc = T{4} * num.low * inv; // the numerator at z = 1, which b0 + b1 + b2 holds only to ε (#528)
+
     const auto held = section_margins(a1, a2);
-    const bool finite = damp::isfinite(b0) && damp::isfinite(b1) && damp::isfinite(b2) && damp::isfinite(a1) && damp::isfinite(a2) && damp::isfinite(exact.dc) && damp::isfinite(exact.nyquist);
+    const bool finite = damp::isfinite(b0) && damp::isfinite(b1) && damp::isfinite(b2) && damp::isfinite(a1) && damp::isfinite(a2) && damp::isfinite(b_dc) && damp::isfinite(exact.dc) && damp::isfinite(exact.nyquist);
     const bool kept = within_half(exact.dc, held.dc) && within_half(exact.nyquist, held.nyquist) && within_half(exact.loss, held.loss);
-    return (finite && kept) ? BiquadResult<T>{.b0 = b0, .b1 = b1, .b2 = b2, .a1 = a1, .a2 = a2, .Ts = Ts} : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    return (finite && kept) ? BiquadResult<T>{.b0 = b0, .b1 = b1, .b2 = b2, .a1 = a1, .a2 = a2, .b_dc = b_dc, .a_dc = exact.dc, .Ts = Ts} : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
 }
 
 /** @brief The cookbook's A = 10^(gain/40) of an equalizer's gain [dB]: nullopt for a gain that is not finite, or past what A holds in T (pow saturates at T's largest value, or gives 0). */
@@ -547,15 +559,17 @@ template<typename T = float>
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
     }
-    const auto a1 = detail::first_order_pole(fc, Ts);
-    if (!a1) {
+    const auto pole = detail::first_order_pole(fc, Ts);
+    if (!pole) {
         return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_parameter);
     }
-    const T dc_sum = detail::dc_denominator(*a1, T{0}); // = b0 + b1 for H(1) = 1, on the rounded pole
+    const T dc_sum = detail::dc_denominator(pole->a1, T{0}); // = b0 + b1 for H(1) = 1, on the rounded pole
     return FirstOrderSectionResult<T>{
         .b0 = dc_sum / T{2},
         .b1 = dc_sum / T{2},
-        .a1 = *a1,
+        .a1 = pole->a1,
+        .b_dc = pole->dc, // H(1) = 1 on the sums the filter runs on
+        .a_dc = pole->dc,
         .Ts = Ts,
     };
 }
@@ -632,16 +646,18 @@ template<typename T = float>
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
     }
-    const auto a1 = detail::first_order_pole(fc, Ts);
-    if (!a1) {
+    const auto pole = detail::first_order_pole(fc, Ts);
+    if (!pole) {
         return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_parameter);
     }
     // An exact DC null (b1 = −b0) and a unit gain at Nyquist, (b0 − b1)/(1 − a1) = 1, on the rounded pole.
-    const T b0 = (T{1} - *a1) / T{2};
+    const T b0 = (T{1} - pole->a1) / T{2};
     return FirstOrderSectionResult<T>{
         .b0 = b0,
         .b1 = -b0,
-        .a1 = *a1,
+        .a1 = pole->a1,
+        .b_dc = T{0},
+        .a_dc = pole->dc,
         .Ts = Ts,
     };
 }
@@ -742,6 +758,7 @@ template<typename T = float>
         out.b0 = dc_sum / T{4};
         out.b1 = dc_sum / T{2};
         out.b2 = dc_sum / T{4};
+        out.b_dc = out.a_dc; // H(1) = 1 on the sums the filter runs on
     }
     return out;
 }
@@ -1096,6 +1113,7 @@ template<typename T = float>
         out.b0 = out.a2; // the denominator reversed, to the bit
         out.b1 = out.a1;
         out.b2 = T{1};
+        out.b_dc = out.a_dc;
     }
     return out;
 }
@@ -1113,7 +1131,7 @@ template<typename T>
 /** @brief A first-order section as a BiquadResult, b₂ = a₂ = 0. */
 template<typename T>
 [[nodiscard]] constexpr BiquadResult<T> first_order_section(const FirstOrderSectionResult<T>& c) {
-    return BiquadResult<T>{.b0 = c.b0, .b1 = c.b1, .b2 = T{0}, .a1 = c.a1, .a2 = T{0}, .Ts = c.Ts, .success = c.success, .status = c.status};
+    return BiquadResult<T>{.b0 = c.b0, .b1 = c.b1, .b2 = T{0}, .a1 = c.a1, .a2 = T{0}, .b_dc = c.b_dc, .a_dc = c.a_dc, .Ts = c.Ts, .success = c.success, .status = c.status};
 }
 
 } // namespace detail
