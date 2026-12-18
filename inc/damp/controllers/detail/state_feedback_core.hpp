@@ -47,7 +47,7 @@ namespace detail {
  */
 template<
     size_t NI, size_t NC, size_t NU, size_t NYH, typename T, typename CiMatrix = Matrix<NI, NC, T>, typename CiuMatrix = Matrix<NI, NU, T>, typename UnwindMatrix = Matrix<NI, NU, T>,
-    typename UnseenMatrix = Matrix<NI, NI, T>, bool HeldStep = true>
+    typename UnseenMatrix = Matrix<NI, NI, T>, bool HeldStep = true, typename PairedMatrix = Matrix<NI, NU, T>>
 struct IntegralAction {
     using HeldY = maybe<(NYH > 0), ColVec<NYH, T>, LqSlot::held_y>;
     using Step = maybe<HeldStep, T, LqSlot::integrator_step>; ///< The per-sample gain, where held
@@ -61,6 +61,7 @@ struct IntegralAction {
     ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits, and the feedforward a back_calculate reported added outside it: what the applied input is compared with (moved with ξ by each predict, to the command asked at the new ξ)
     [[no_unique_address]] UnwindMatrix unwind{};                      ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess, and conditional integration per unit of what the inputs keep of the push (dense, or a constant of a Law<kRes, T>)
     [[no_unique_address]] UnseenMatrix unseen{};                      ///< N = I − (∂u/∂ξ)⁺·∂u/∂ξ, the directions of ξ no input sees, which conditional integration gives their whole step (none with one input and one integrator; on a `constexpr` design's store none where ∂u/∂ξ has full column rank)
+    [[no_unique_address]] PairedMatrix paired{};                      ///< With integrators paired with inputs, 1/(∂u/∂ξ)ⱼᵢ at (i, j) for the input j paired with integrator i: what both anti-windups move ξ by per unit of a clamp's excess in place of (∂u/∂ξ)⁺ (none with one input and one integrator; on a `constexpr` design's store none without a pairing)
 };
 
 /** @brief The fade of an LQ law designed with a Handover (HandoverFade): its mismatch a column of the inputs. */
@@ -127,6 +128,7 @@ struct HeldGains {
     static constexpr bool integral_limited = true;    ///< The box on the integrators is held, unbounded by default
     static constexpr bool disturbance_limited = true; ///< The box on d̂ is held, unbounded by default
     static constexpr bool feedforward = true;         ///< The reference's feedforward beside the integrators is held, at a reference weight of 0 too: set_gains(res) may install another
+    static constexpr bool pairing_held = true;        ///< Whether the integrators are paired with inputs is held, as a redesign's set_gains(res) sets it
 
     template<size_t R, size_t C, typename T>
     using K = Matrix<R, C, T>; ///< The gain
@@ -140,6 +142,8 @@ struct HeldGains {
     using Unwind = Matrix<R, C, T>; ///< What back-calculation moves the integrators by
     template<size_t R, size_t C, typename T>
     using Unseen = Matrix<R, C, T>; ///< The integrators' directions no input sees
+    template<size_t R, size_t C, typename T>
+    using Paired = Matrix<R, C, T>; ///< The map of the integrators paired with inputs
     template<size_t R, size_t C, typename T>
     using TargetD = Matrix<R, C, T>; ///< The target per unit d̂
     template<size_t R, size_t C, typename T>
@@ -370,6 +374,7 @@ struct StateFeedbackCore {
     using CiuStore = Store::template Ci_u<NI, NU, T>;                    ///< Their feedthrough's store
     using UnwindStore = Store::template Unwind<NI, NU, T>;               ///< The back-calculation map's store
     using UnseenStore = Store::template Unseen<NI, NI, T>;               ///< The store of N, the integrators' directions no input sees
+    using PairedStore = Store::template Paired<NI, NU, T>;               ///< The store of the map of the integrators paired with inputs
     using TargetDStore = Store::template TargetD<NXE + NU, ND + NMD, T>; ///< The target's map of d̂ (then d)
     using TargetRStore = Store::template TargetR<NXE + NU, NZT, T>;      ///< The target's map of y_ref
     /** @brief The target's stores about a point where the law holds them as members: the offset, and y_ref at the point only where the target anchors a filter on [x; d] (ND > 0); with a measured d alone nothing reads it. */
@@ -385,7 +390,7 @@ struct StateFeedbackCore {
     /** @brief Conditional integration clips per input, through (∂u/∂ξ)⁺ and N (several inputs or integrators); with one of each, in ξ, and N is none. */
     static constexpr bool kClipPerInput = (NI > 0) && !(NU == 1 && NI == 1);
     using Integral = detail::maybe<
-        (NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore, detail::maybe<kClipPerInput, UnseenStore, detail::LqSlot::integral_unseen>, !Store::constant>,
+        (NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore, detail::maybe<kClipPerInput, UnseenStore, detail::LqSlot::integral_unseen>, !Store::constant, detail::maybe<kClipPerInput, PairedStore, detail::LqSlot::integral_paired>>,
         detail::LqSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::LqSlot::held_x>;
     static constexpr bool kLimitsHeld = !Store::constant;                                                                                        ///< The limits are members, which set_limits moves; a `constexpr` design's Law's are constants of the type
@@ -394,6 +399,7 @@ struct StateFeedbackCore {
     using ActuatorLim = detail::maybe<Store::actuator_limited && kLimitsHeld, Bounds<NU, T>, detail::LqSlot::actuator_limit>;                    ///< The box on u, where held as a member
     using TrackingTime = detail::maybe<(NI > 0 && !Store::constant), T, detail::LqSlot::tracking_time>;                                          ///< The tracking time, where held: a constant of the type on a `constexpr` design's Law
     using TrackingShare = detail::maybe<(NI > 0 && !Store::constant), T, detail::LqSlot::tracking_share>;                                        ///< The back-calculation share min(Ts/T_t, 1), held beside the tracking time
+    using PairingFlag = detail::maybe<(kClipPerInput && Store::pairing_held), bool, detail::LqSlot::pairing_flag>;                               ///< Whether the integrators are paired with inputs, where held: the design's on a `constexpr` design's Law and ::Tunable
     using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::LqSlot::held_measured>;
     using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::LqSlot::actuator_rate>;  ///< The move limit, where held as a member
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::LqSlot::held_command>;              ///< The base of the move limit where no record keeps it
@@ -425,6 +431,7 @@ struct StateFeedbackCore {
 private:
     [[no_unique_address]] TrackingTime  tracking_time_{};  ///< [s] The integrators' back-calculation tracking time (NI > 0; 0, the default: conditional integration; up to Ts: the whole excess each tick): tracking_time(), set_gains(res)
     [[no_unique_address]] TrackingShare tracking_share_{}; ///< min(Ts/T_t, 1), the share of the excess back-calculation takes per tick, formed where T_t or Ts is set (0 at T_t = 0)
+    [[no_unique_address]] PairingFlag   paired_{};         ///< The integrators are paired with inputs (IntegralAction::paired_inputs): the design's, or the last redesign's set_gains(res)
 
 public:
     /** @brief No design: not valid(), control returns 0, until a design is assigned or set_gains installs one (set_gains(K) where K is all the law runs on). */
@@ -810,6 +817,17 @@ public:
             const auto maps = detail::integrator_maps<NI>(K_new);
             if (!maps || !detail::store_admits<UnwindStore>(maps->unwind) || (kClipPerInput && !detail::store_admits<UnseenStore>(maps->unseen))) {
                 return false;
+            }
+            if constexpr (kClipPerInput) {
+                Matrix<NI, NU, T> paired{};
+                if (integrators_paired()) { // the same pairing on the new K
+                    const auto map = detail::paired_map(K_new, detail::pairing_of(detail::dense_of(integral.paired)));
+                    if (!map || !detail::store_admits<PairedStore>(*map)) {
+                        return false;
+                    }
+                    paired = *map;
+                }
+                integral.paired = PairedStore(paired);
             }
             integral.unwind = UnwindStore(maps->unwind);
             if constexpr (kClipPerInput) {
@@ -1313,6 +1331,10 @@ private:
         }
         if constexpr (kClipPerInput) {
             ok = ok && detail::store_admits<UnseenStore>(result.integral.unseen.template as<T>()); // on a masked store: within the design's structure
+            ok = ok && detail::store_admits<PairedStore>(result.integral.paired.template as<T>());
+            if constexpr (!Store::pairing_held) {
+                ok = ok && (detail::holds_any(result.integral.paired) == Store::kPaired); // the store's design's pairing, or its lack
+            }
         }
         if constexpr (kTarget) {
             ok = ok && detail::store_admits<TargetDStore>(result.target.target_d.template as<T>()) && detail::store_admits<TargetRStore>(result.target.target_y_ref.template as<T>());
@@ -1346,6 +1368,10 @@ private:
             integral.unwind = UnwindStore(result.integral.unwind.template as<T>());
             if constexpr (kClipPerInput) {
                 integral.unseen = UnseenStore(result.integral.unseen.template as<T>());
+                integral.paired = PairedStore(result.integral.paired.template as<T>());
+                if constexpr (Store::pairing_held) {
+                    paired_ = detail::holds_any(result.integral.paired);
+                }
             }
             integral.step = static_cast<T>(result.integral.step);
             tracking_time_ = static_cast<T>(result.tracking_time); // admits(): finite and ≥ 0
@@ -1523,6 +1549,19 @@ private:
             return Store::kTrackingShare;
         } else {
             return tracking_share_;
+        }
+    }
+
+    /** @brief Whether the integrators are paired with inputs (IntegralAction::paired_inputs): the member, or a `constexpr` design's on its Law and ::Tunable. */
+    [[nodiscard]] constexpr bool integrators_paired() const
+        requires(NI > 0)
+    {
+        if constexpr (!kClipPerInput) {
+            return false; // one input and one integrator: the only pairing, which the tick has
+        } else if constexpr (Store::pairing_held) {
+            return paired_;
+        } else {
+            return Store::kPaired;
         }
     }
 
@@ -2114,6 +2153,28 @@ private:
         return ColVec<NI, T>(integral.unwind * ColVec<NU, T>(applied_.applied - integral.asked));
     }
 
+    /** @brief The excess taken to the integrators paired with inputs: each input's, over its integrator's (∂u/∂ξ)ⱼᵢ, on that integrator alone (IntegralAction::paired_inputs). */
+    constexpr ColVec<NI, T> excess_paired() const
+        requires(kClipPerInput)
+    {
+        return ColVec<NI, T>(integral.paired * ColVec<NU, T>(applied_.applied - integral.asked));
+    }
+
+    /** @brief What back-calculation moves ξ by per unit of its share: the excess through the pairing where the integrators are paired with inputs, else through (∂u/∂ξ)⁺. */
+    constexpr ColVec<NI, T> excess_taken() const {
+        if constexpr (kClipPerInput && !Store::pairing_held) {
+            if constexpr (Store::kPaired) {
+                return excess_paired();
+            } else {
+                return excess_in_xi();
+            }
+        } else if constexpr (kClipPerInput) {
+            return paired_ ? excess_paired() : excess_in_xi();
+        } else {
+            return excess_in_xi();
+        }
+    }
+
     /**
      * @brief Back-calculation: the integrators advance by h·e and take back min(Ts/T_t, 1) of the
      *        excess, the applied input less the command asked, through (∂u/∂ξ)⁺, into their limits
@@ -2126,7 +2187,7 @@ private:
      * as far past the limit's other side.
      */
     constexpr void unwind_against_clamp(const ColVec<NI, T>& e, T h) {
-        integral.xi = clamp_integral(ColVec<NI, T>((integral.xi + (h * e)) + (back_calculation_share() * excess_in_xi()))); // a limit narrowed at run time pulls ξ in
+        integral.xi = clamp_integral(ColVec<NI, T>((integral.xi + (h * e)) + (back_calculation_share() * excess_taken()))); // a limit narrowed at run time pulls ξ in
     }
 
     /**
@@ -2177,7 +2238,10 @@ private:
      * held the integrator with the second input free. Per input, a steady state with input j held
      * and the others free has (∂u/∂ξ·e)ₖ = 0 on each free input k: the gain's own cross-coupling of
      * the held channel's error, e₁ = −(J₁₀/J₁₁)·e₀ on two, back-calculation's steady state too.
-     * Clearing it would need a pairing of integrators with inputs that the gain does not carry.
+     * Clearing it needs a pairing of integrators with inputs, which the gain does not carry:
+     * IntegralAction::paired_inputs gives one, and with it each integrator holds against its own
+     * input's clamp alone (hold_paired), and back-calculation takes each input's excess off its own
+     * integrator (excess_taken).
      *
      * Holding the whole step whenever the last command was clamped, and taking it whole whenever it
      * was not, made the command hunt across its limit (#362): taking the part the excess leaves keeps
@@ -2205,22 +2269,61 @@ private:
             const T step = h * e(0);
             const T up = damp::max(step, T{0}); // the step's ends are 0 and step: up the upper, step − up the lower, exactly
             integral.xi(0) += damp::max(step - up, damp::min(up, step + excess_in_xi()(0)));
+        } else if constexpr (!Store::pairing_held) {
+            if constexpr (Store::kPaired) {
+                hold_paired(ColVec<NI, T>(h * e));
+            } else {
+                clip_per_input(ColVec<NI, T>(h * e));
+            }
+        } else if (paired_) {
+            hold_paired(ColVec<NI, T>(h * e));
         } else {
-            const ColVec<NI, T> step(h * e);
-            const ColVec<NU, T> push = command_move(step);
-            ColVec<NU, T>       kept{};
-            for (size_t j = 0; j < NU; ++j) {
-                const T back = -push(j);
-                const T up = damp::max(back, T{0});                                                               // the cut's ends are 0 and −pⱼ: up the upper, back − up the lower, exactly
-                kept(j) = push(j) + damp::max(back - up, damp::min(up, applied_.applied(j) - integral.asked(j))); // pⱼ + cⱼ: 0 exactly where the input is held whole
-            }
-            ColVec<NI, T> dxi(integral.unwind * kept);
-            if constexpr (detail::store_holds_any<UnseenStore>()) { // none on a `constexpr` design's Law of full column rank
-                dxi += ColVec<NI, T>(integral.unseen * step);
-            }
-            integral.xi += dxi;
+            clip_per_input(ColVec<NI, T>(h * e));
         }
         integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls ξ in
+    }
+
+    /**
+     * @brief Conditional integration per input, through (∂u/∂ξ)⁺ and N: the integrators move by
+     *        what the inputs keep of the push of @p step (integrate_within_clamp)
+     */
+    constexpr void clip_per_input(const ColVec<NI, T>& step)
+        requires(kClipPerInput)
+    {
+        const ColVec<NU, T> push = command_move(step);
+        ColVec<NU, T>       kept{};
+        for (size_t j = 0; j < NU; ++j) {
+            const T back = -push(j);
+            const T up = damp::max(back, T{0});                                                               // the cut's ends are 0 and −pⱼ: up the upper, back − up the lower, exactly
+            kept(j) = push(j) + damp::max(back - up, damp::min(up, applied_.applied(j) - integral.asked(j))); // pⱼ + cⱼ: 0 exactly where the input is held whole
+        }
+        ColVec<NI, T> dxi(integral.unwind * kept);
+        if constexpr (detail::store_holds_any<UnseenStore>()) { // none on a `constexpr` design's Law of full column rank
+            dxi += ColVec<NI, T>(integral.unseen * step);
+        }
+        integral.xi += dxi;
+    }
+
+    /**
+     * @brief Conditional integration on integrators paired with inputs: integrator i takes its
+     *        @p step hᵢ·eᵢ, less its input's excess over (∂u/∂ξ)ⱼᵢ, kept between 0 and the step
+     *        (IntegralAction::paired_inputs)
+     *
+     * Each integrator is the one-input, one-integrator rule on its own input, the PID's hold
+     * (detail::hold_against_clamp): held whole while its input's excess covers the push of its
+     * step, the whole step on a free input, and never against its error. A free channel's
+     * integrator then takes its whole step whatever the other inputs' clamps, so with another
+     * input held for good it settles where its own error is 0. Another integrator's step can move
+     * a held input further past its limit: its integrator holds, and does not take that back.
+     */
+    constexpr void hold_paired(const ColVec<NI, T>& step)
+        requires(kClipPerInput)
+    {
+        const ColVec<NI, T> cut = excess_paired();
+        for (size_t i = 0; i < NI; ++i) {
+            const T up = damp::max(step(i), T{0}); // the step's ends are 0 and step: up the upper, step − up the lower, exactly
+            integral.xi(i) += damp::max(step(i) - up, damp::min(up, step(i) + cut(i)));
+        }
     }
 };
 

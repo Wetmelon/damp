@@ -322,16 +322,18 @@ constexpr SteadyStateTargetResult<NXF, NU, ND, NZ, T> integrators_share(
 
 /**
  * @brief @p law with the @p limits it runs within (the command's, its move's, the integrators' and
- *        the demand limit), the integrators' @p tracking_time and the fade time of @p handover (a
- *        Handover; Unset for none). A refused design ships none.
+ *        the demand limit), the integrators' @p tracking_time, the fade time of @p handover (a
+ *        Handover; Unset for none), and the inputs @p pairing pairs the integrators with (none by
+ *        default). A refused design ships none.
  * @return Refused with DesignStatus::invalid_parameter for a limit that is not a box (an end NaN
  *         or ±Inf, or a lower end above its upper one), a negative tracking time or a fade time
  *         that is not finite and positive; not_converged when the law has integrators and the
  *         pseudo-inverse of its gain on them, which both anti-windups move ξ through, has no SVD;
- *         else @p law, a failed one as it is
+ *         bad_weights for a pairing with an input out of range or listed twice, or one its
+ *         integrator does not move (paired_map); else @p law, a failed one as it is
  */
-template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t NDU, typename Fade>
-[[nodiscard]] constexpr Result with_limits(Result law, const StateFeedbackLimits<NX, NU, T, NI, 0, NDU>& limits, T tracking_time, const Fade& handover) {
+template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t NDU, typename Fade, size_t NY = 0>
+[[nodiscard]] constexpr Result with_limits(Result law, const StateFeedbackLimits<NX, NU, T, NI, 0, NDU>& limits, T tracking_time, const Fade& handover, const Integrators<NI, NY, T>& pairing = {}) {
     if (!law.success) {
         return law;
     }
@@ -356,6 +358,13 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
             law.integral.unseen = maps->unseen; // conditional integration's directions of ξ no input sees: 0 at full column rank
         } else {
             return refused<Result>(DesignStatus::not_converged); // no SVD of the gain
+        }
+        if (pairing.paired) {
+            if (const auto map = paired_map(law.K, pairing.paired_inputs)) {
+                law.integral.paired = *map; // both anti-windups take each input's excess off its own integrator
+            } else {
+                return refused<Result>(DesignStatus::bad_weights); // an input out of range or twice, or one its integrator does not move
+            }
         }
     }
     return law;
@@ -424,7 +433,7 @@ template<
     constexpr size_t NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
     using Result = StateFeedbackResult<NX, NU, T, NI, NYL, damp::remove_cvref_t<decltype(estimator)>, NZ, input_delay_states<Delay>, NM, NDU, !is_unset<Fade>, point_outputs<Point>>;
 
-    Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain, m), limits, integ.tracking_time, handover);
+    Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain, m), limits, integ.tracking_time, handover, integ);
     DesignStatus status = out.status;
     out.limits.disturbance = disturbance_limits_of<Result::ND, T>(disturbance_limits);
     if (status == DesignStatus::ok && !out.limits.disturbance.valid()) {

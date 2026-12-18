@@ -47,6 +47,8 @@ enum class LqSlot : uint8_t {
     target_reference,     ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no disturbance to anchor a filter under)
     target,               ///< StateFeedbackCore::target (NZ = 0)
     integral_unseen,      ///< IntegralAction::unseen (one input and one integrator: conditional integration clips in ξ)
+    integral_paired,      ///< IntegralAction::paired (one input and one integrator: the pairing is the only one)
+    pairing_flag,         ///< StateFeedbackCore's flag that the integrators are paired with inputs (one of each, or a constant of the type on a `constexpr` design's Law or ::Tunable)
     integral,             ///< StateFeedbackCore::integral (NI = 0)
     held_x,               ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
     integral_lim,         ///< StateFeedbackCore::integral_lim (NI = 0)

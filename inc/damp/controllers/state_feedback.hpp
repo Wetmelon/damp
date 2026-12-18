@@ -67,11 +67,11 @@ namespace detail {
  * @brief @p action on the outputs @p track lists (a TrackedOutputs, or Absent): itself where it
  *        lists its own or @p track none
  */
-template<typename TQ, typename TI, size_t NL, typename TE, typename Track>
-[[nodiscard]] constexpr auto integrating(const ::damp::design::IntegralAction<TQ, TI, NL, TE>& action, const Track& track) {
+template<typename TQ, typename TI, size_t NL, typename TE, size_t NP, typename Track>
+[[nodiscard]] constexpr auto integrating(const ::damp::design::IntegralAction<TQ, TI, NL, TE, NP>& action, const Track& track) {
     constexpr size_t NZ = outputs_listed<Track>;
     if constexpr (NL == 0 && NZ > 0) {
-        ::damp::design::IntegralAction<TQ, TI, NZ, TE> out{};
+        ::damp::design::IntegralAction<TQ, TI, NZ, TE, NP> out{};
         out.Q = action.Q;
         out.integral_max = action.integral_max;
         out.limits = action.limits;
@@ -79,6 +79,11 @@ template<typename TQ, typename TI, size_t NL, typename TE, typename Track>
         out.reference_weight = action.reference_weight;
         for (size_t i = 0; i < NZ; ++i) {
             out.outputs[i] = track.outputs[i];
+        }
+        if constexpr (NP > 0) {
+            for (size_t i = 0; i < NP; ++i) {
+                out.paired_inputs[i] = action.paired_inputs[i];
+            }
         }
         return out;
     } else {
@@ -101,6 +106,7 @@ consteval bool check_integrated() {
     } else {
         constexpr size_t NI = Action::NI;
         constexpr size_t NL = Action::listed;
+        constexpr size_t NP = Action::paired;
         constexpr size_t NT = outputs_listed<option_t<kind::TrackedOutputs, Absent, Opts...>>; // the outputs a TrackedOutputs beside it lists
         using Weight = damp::remove_cvref_t<decltype(Action{}.Q)>;
         using Tolerance = damp::remove_cvref_t<decltype(Action{}.integral_max)>;
@@ -109,6 +115,7 @@ consteval bool check_integrated() {
         constexpr bool counted = NI == 0 || !square || NI <= NY;
         constexpr bool sized = NI == 0 || !square || !counted;
         constexpr bool listed = sized || NL == 0 || NL == NI;
+        constexpr bool paired = sized || NP == 0 || NP == NI;
         constexpr bool tracked = sized || NL > 0 || NT == 0 || NI == NT;
         constexpr bool every = sized || NL > 0 || NT > 0 || NI == NY;
         static_assert(one, "IntegralAction weighs its integrators by .Q or by .integral_max, Bryson's rule: give one, not both.");
@@ -126,6 +133,7 @@ consteval bool check_integrated() {
         );
         static_assert(counted, "IntegralAction::Q has one integrator per integrated output: at most one per measured output.");
         static_assert(listed, "IntegralAction::outputs lists one output per integrator: as many as Q's NI.");
+        static_assert(paired, "IntegralAction::paired_inputs lists one input per integrator: as many as Q's NI.");
         static_assert(
             tracked,
             "An IntegralAction that lists no outputs integrates every output of the TrackedOutputs beside it, an integrator each, so its Q is NZ x NZ for the NZ listed there. "
@@ -136,19 +144,19 @@ consteval bool check_integrated() {
             "An IntegralAction that lists no outputs integrates every one, an integrator each, so its Q is NY x NY. "
             "To integrate fewer, list them, one per integrator: IntegralAction{.Q = ..., .outputs = {i, ...}}."
         );
-        return one && NI > 0 && square && counted && listed && tracked && every;
+        return one && NI > 0 && square && counted && listed && paired && tracked && every;
     }
 }
 
 /**
  * @brief The integrators of an IntegralAction as the design reads them, on a plant of NY outputs in
  *        its scalar `T`: Ci of the outputs it lists (every one, in order, when it lists none), its
- *        cost, and tracking time; nullopt for an output out of range or listed twice. Its counts
- *        are check_integrated's.
+ *        cost, tracking time, and the inputs it pairs them with; nullopt for an output out of range
+ *        or listed twice. Its counts are check_integrated's.
  */
-template<size_t NY, typename T, typename TQ, typename TI, size_t NL, typename TE>
-[[nodiscard]] constexpr auto integrators_of(const ::damp::design::IntegralAction<TQ, TI, NL, TE>& action) {
-    constexpr size_t        NI = ::damp::design::IntegralAction<TQ, TI, NL, TE>::NI;
+template<size_t NY, typename T, typename TQ, typename TI, size_t NL, typename TE, size_t NP>
+[[nodiscard]] constexpr auto integrators_of(const ::damp::design::IntegralAction<TQ, TI, NL, TE, NP>& action) {
+    constexpr size_t        NI = ::damp::design::IntegralAction<TQ, TI, NL, TE, NP>::NI;
     damp::array<size_t, NI> outputs{};
     for (size_t i = 0; i < NI; ++i) {
         if constexpr (NL == 0) {
@@ -161,12 +169,19 @@ template<size_t NY, typename T, typename TQ, typename TI, size_t NL, typename TE
     if (!Ci) {
         return damp::optional<Integrators<NI, NY, T>>{};
     }
-    return damp::optional<Integrators<NI, NY, T>>{Integrators<NI, NY, T>{
+    Integrators<NI, NY, T> integ{
         .Ci = *Ci,
         .Q = integral_weight<NI, T>(action.Q, action.integral_max),
         .tracking_time = static_cast<T>(action.tracking_time),
         .reference_weight = static_cast<T>(action.reference_weight),
-    }};
+    };
+    if constexpr (NP > 0) {
+        for (size_t i = 0; i < NI; ++i) {
+            integ.paired_inputs[i] = action.paired_inputs[i];
+        }
+        integ.paired = true;
+    }
+    return damp::optional<Integrators<NI, NY, T>>{integ};
 }
 
 /**

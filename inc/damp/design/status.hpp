@@ -37,7 +37,7 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
     not_detectable,      ///< (A, C) cannot be detected (estimator designs, through the dual), or a disturbance model's augmented [x; d] cannot
     not_converged,       ///< Iteration cap reached, the Schur form did not isolate the stable subspace, or the result overflowed the range of T (a discretization whose unstable mode grows past it within one period)
     singular,            ///< Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance, a target with no unique steady state
-    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, a state, input, or reference index out of range or listed twice, a model or noise entry that is not finite
+    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, a state, input, or reference index out of range or listed twice, an IntegralAction::paired_inputs entry whose integrator does not move its input, a model or noise entry that is not finite
     not_placeable,       ///< Pole placement cannot assign the requested spectrum
     invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
     invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping, or bandwidth; a limit that is not a box

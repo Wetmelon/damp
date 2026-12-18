@@ -51,19 +51,6 @@ struct ConstDemand {
     }
 };
 
-/** @brief Whether @p m has an entry that is not 0. */
-template<size_t R, size_t C, typename T>
-[[nodiscard]] constexpr bool holds_any(const Matrix<R, C, T>& m) {
-    for (size_t i = 0; i < R; ++i) {
-        for (size_t j = 0; j < C; ++j) {
-            if (m(i, j) != T{0}) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 /**
  * @brief A steady-state target folded for u = u_t − K·(x − x_t), whose input w = [d; y_ref] then costs
  *        one gain: u = N·w − K·(x − S·w), with S the entries of x_t that are w's own (exactly ±1)
@@ -191,6 +178,14 @@ struct LqMatrices {
             return Matrix<0, 0, T>{};
         }
     }(); ///< The integrators' directions no input sees, I − (∂u/∂ξ)⁺·∂u/∂ξ: all 0 where ∂u/∂ξ has full column rank
+    static constexpr auto kPairedMap = [] {
+        if constexpr (Design::kIntegral) {
+            return design.integral.paired;
+        } else {
+            return Matrix<0, 0, T>{};
+        }
+    }(); ///< The map of the integrators paired with inputs (IntegralAction::paired_inputs): all 0 without a pairing
+    static constexpr bool kPaired = holds_any(kPairedMap); ///< The design pairs its integrators with inputs
     static constexpr auto kTargetD = [] {
         if constexpr (Design::kTarget) {
             return design.target.target_d;
@@ -344,6 +339,7 @@ struct LqStore : LqMatrices<Res, T> {
     static constexpr bool actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
     static constexpr bool integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
     static constexpr bool disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
+    static constexpr bool pairing_held = false;                                ///< Whether the integrators are paired with inputs is the design's, Matrices::kPaired
 
     template<size_t, size_t, typename>
     using K = OnDesign<Matrices::kK, Constant>; ///< The gain
@@ -357,6 +353,8 @@ struct LqStore : LqMatrices<Res, T> {
     using Unwind = damp::conditional_t<Constant, ConstantMasked<Matrices::kUnwind>, Matrix<R, C, U>>; ///< What back-calculation moves the integrators by: dense as members, set_gains(K) recomputes it
     template<size_t, size_t, typename>
     using Unseen = OnDesign<Matrices::kUnseen, Constant>; ///< The integrators' directions no input sees: none at full column rank
+    template<size_t, size_t, typename>
+    using Paired = OnDesign<Matrices::kPairedMap, Constant>; ///< The map of the integrators paired with inputs: none without a pairing
     template<size_t, size_t, typename>
     using TargetD = OnDesign<Matrices::kTargetD, Constant>; ///< The target per unit d̂
     template<size_t, size_t, typename>

@@ -100,7 +100,7 @@ What the gain does not depend on is an option, not part of the cost.
 - An MPC's QP budget is a `QPIterations`.
 - An MPC's input target is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
 - An option carries its own numbers, so the cost is the same with or without it:
-  - `IntegralAction{.Q, .limits, .tracking_time, .reference_weight, .outputs}` carries the integrators' cost and limits, and the share of y_ref they leave to the feedforward.
+  - `IntegralAction{.Q, .limits, .tracking_time, .reference_weight, .outputs, .paired_inputs}` carries the integrators' cost and limits, the share of y_ref they leave to the feedforward, and the input each one holds against.
   - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
   - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
   - `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` carry the delays.

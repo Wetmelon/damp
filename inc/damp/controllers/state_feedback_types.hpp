@@ -155,6 +155,72 @@ template<size_t NI, size_t NU, size_t NK, typename T>
     return maps;
 }
 
+/** @brief Whether @p m has an entry that is not 0. */
+template<size_t R, size_t C, typename T>
+[[nodiscard]] constexpr bool holds_any(const Matrix<R, C, T>& m) {
+    for (size_t i = 0; i < R; ++i) {
+        for (size_t j = 0; j < C; ++j) {
+            if (m(i, j) != T{0}) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief The anti-windup map of integrators paired with inputs, from ∂u/∂ξ = −K on the integrators
+ *        (the last NI columns of @p K): 1/(∂u/∂ξ)ⱼᵢ at (i, j) for the input j = @p inputs[i] paired
+ *        with integrator i, 0 elsewhere; empty for an input out of range or paired twice, or one
+ *        its integrator does not move. design::state_feedback forms it for an IntegralAction with
+ *        .paired_inputs, and an LQ law's set_gains(K) for the K it takes, on the same pairing.
+ *
+ * An integrator moves its input when |(∂u/∂ξ)ⱼᵢ| > 4·eps·max|(∂u/∂ξ)ⱼₖ| over the integrators k, as
+ * a DemandLimit's gain is read (demand_gains): a gain at rounding of its row's largest is no gain.
+ */
+template<size_t NI, size_t NU, size_t NK, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NI, NU, T>> paired_map(const Matrix<NU, NK, T>& K, const damp::array<size_t, NI>& inputs) {
+    Matrix<NI, NU, T> map{};
+    for (size_t i = 0; i < NI; ++i) {
+        const size_t j = inputs[i];
+        bool         twice = false;
+        for (size_t k = 0; k < i; ++k) {
+            twice = twice || (inputs[k] == j);
+        }
+        if (j >= NU || twice) {
+            return damp::nullopt;
+        }
+        T row{0}; // the row's largest gain on the integrators
+        for (size_t k = 0; k < NI; ++k) {
+            row = damp::max(row, damp::abs(K(j, NK - NI + k)));
+        }
+        const T J = -K(j, NK - NI + i);
+        const T g = T{1} / J;
+        if (!(damp::abs(J) > T{4} * eps<T>() * row) || !damp::isfinite(g)) {
+            return damp::nullopt;
+        }
+        map(i, j) = g;
+    }
+    return map;
+}
+
+/**
+ * @brief The input each integrator is paired with, read off @p map, paired_map's: the column of
+ *        each row's nonzero (0 for a row with none)
+ */
+template<size_t NI, size_t NU, typename T>
+[[nodiscard]] constexpr damp::array<size_t, NI> pairing_of(const Matrix<NI, NU, T>& map) {
+    damp::array<size_t, NI> inputs{};
+    for (size_t i = 0; i < NI; ++i) {
+        for (size_t j = 0; j < NU; ++j) {
+            if (map(i, j) != T{0}) {
+                inputs[i] = j;
+            }
+        }
+    }
+    return inputs;
+}
+
 /**
  * @brief The share of a clamp's excess that back-calculation takes back per tick, min(@p h/@p tt, 1),
  *        for a tracking time @p tt > 0 at the integrators' step @p h; 0 for tt = 0 (conditional
@@ -244,6 +310,7 @@ namespace detail {
 
 using ::damp::detail::estimator_traits;
 using ::damp::detail::integrator_maps;
+using ::damp::detail::paired_map;
 using ::damp::detail::point_reference;
 using ::damp::detail::runtime_estimator_t;
 
@@ -254,10 +321,12 @@ using ::damp::detail::runtime_estimator_t;
  */
 template<size_t NI, size_t NY, typename T>
 struct Integrators {
-    Matrix<NI, NY, T> Ci{};                ///< The integrated outputs: e = y_ref − Ci·y
-    Matrix<NI, NI, T> Q{};                 ///< The cost on ξ ≈ ∫e dt (positive definite)
-    T                 tracking_time{};     ///< [s] Back-calculation tracking time (0: conditional integration)
-    T                 reference_weight{1}; ///< The share of y_ref's feedforward beside the integrators
+    Matrix<NI, NY, T>       Ci{};                ///< The integrated outputs: e = y_ref − Ci·y
+    Matrix<NI, NI, T>       Q{};                 ///< The cost on ξ ≈ ∫e dt (positive definite)
+    T                       tracking_time{};     ///< [s] Back-calculation tracking time (0: conditional integration)
+    T                       reference_weight{1}; ///< The share of y_ref's feedforward beside the integrators
+    damp::array<size_t, NI> paired_inputs{};     ///< The input paired with each integrator (where paired)
+    bool                    paired{false};       ///< IntegralAction::paired_inputs was given
 };
 
 } // namespace detail
@@ -368,7 +437,8 @@ template<typename Terms, typename... Opts>
  * constant (llvm/llvm-project#114870). `IntegralAction{.Q = 80.0}` is then an `IntegralAction<>`,
  * and the design does not compile. Name the type there, `IntegralAction<double>{.Q = 80.0}` or
  * `IntegralAction<Matrix<2, 2>>{…}`, and with a list its length too:
- * `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`. Other options deduced from their
+ * `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`, and a pairing's as the fifth,
+ * `IntegralAction<Matrix<2, 2>, double, 0, detail::Unset, 2>{…, .paired_inputs = {0, 1}}`. Other options deduced from their
  * fields have the same limitation (docs/known_limitations.md).
  *
  * `.Q` weights the Euler-integrated error @f$ \xi \approx \int e\,dt @f$, and means the same on a
@@ -416,6 +486,26 @@ template<typename Terms, typename... Opts>
  * channel, the gain's own coupling of the held channel's error: with two channels,
  * @f$ e_1 = -(J_{10}/J_{11})\, e_0 @f$ for @f$ J = \partial u / \partial \xi @f$. Back-calculation
  * leaves the same error.
+ *
+ * `.paired_inputs` pairs each integrator with one input, by zero-based index, each input at most
+ * once: `IntegralAction{.Q = Qi, .paired_inputs = {0, 1}}` pairs integrator 0 with input 0 and
+ * integrator 1 with input 1. A clamp on an input then holds its own integrator alone, as on a PID:
+ * conditional integration clips integrator `i`'s step @f$ T_s e_i @f$ by its input's excess over
+ * @f$ J_{ji} @f$, between 0 and the step, and back-calculation takes that share back from it alone.
+ * An integrator whose input is free takes its whole step, so a free channel settles with no error
+ * while another input stays on its limit with its reference out of reach. The pairing is the
+ * usual loop pairing of decentralized control: pair each integrator with the input that moves its
+ * output most (the relative gain array, or the plant's own channels). As on a PID, an integrator
+ * never moves against its error, so the other integrators' steps can leave a held input's command
+ * past its limit, by their share of it, which it has to come back through when the clamp lets go.
+ * A weak pairing, a small @f$ J_{ji} @f$, still holds its integrator whenever its input is cut,
+ * and leaves more of the command to the others. An input paired with no integrator holds none. A
+ * move limit's cut is an excess like the actuator's, taken off the same integrator. A handover
+ * (`track()`) still preloads the integrators through @f$ (\partial u / \partial \xi)^{+} @f$, which
+ * meets the command it takes over. Left out, the clamps go to every integrator through the
+ * pseudo-inverse, as above. An input out of range or listed twice, or one its integrator does not
+ * move (@f$ J_{ji} @f$ at rounding of its row's largest), is refused with
+ * `DesignStatus::bad_weights`.
  *
  * Back-calculation moves the integrators by
  * @f[
@@ -475,12 +565,14 @@ template<typename Terms, typename... Opts>
  * @tparam T  Scalar type for limits and tracking_time
  * @tparam NL Number of outputs listed in .outputs (NI, or 0 to integrate every tracked output)
  * @tparam TE Type of integral_max: a floating-point scalar for one integrator, or a ColVec of NI
+ * @tparam NP Number of inputs listed in .paired_inputs (NI, or 0 for no pairing)
  */
-template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0, typename TE = detail::Unset>
+template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0, typename TE = detail::Unset, size_t NP = 0>
 struct IntegralAction {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
     static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
     static constexpr size_t listed = NL;                           ///< Number of outputs listed in .outputs (0 = all tracked outputs)
+    static constexpr size_t paired = NP;                           ///< Number of inputs listed in .paired_inputs (0 = no pairing)
 
     TQ Q{};            ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite); this or .integral_max
     TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], by Bryson's rule Q = diag(1/integral_max²): a scalar for one, a ColVec for more; this or .Q
@@ -488,17 +580,53 @@ struct IntegralAction {
     damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
     damp::type_identity_t<T>                                           tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
     damp::type_identity_t<T>                                           reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
-    // An array, so bare braces give NL; last, as a CustomDisturbance's, so the other fields sit where
-    // the specialization without it has them.
-    size_t outputs[NL]{}; ///< Zero-based indices of the integrated outputs of y = C·x + D·u, one per integrator: some of a TrackedOutputs' beside it, else the tracked outputs themselves, y_ref in that order (left out: every tracked output)
+    // Arrays, so bare braces give NL and NP; last, as a CustomDisturbance's, so the other fields sit
+    // where the specializations without them have them.
+    size_t outputs[NL]{};       ///< Zero-based indices of the integrated outputs of y = C·x + D·u, one per integrator: some of a TrackedOutputs' beside it, else the tracked outputs themselves, y_ref in that order (left out: every tracked output)
+    size_t paired_inputs[NP]{}; ///< Zero-based index of the input paired with each integrator, each input at most once: a clamp on an input holds its own integrator alone (left out: each clamp is taken to every integrator through (∂u/∂ξ)⁺)
 };
 
-/** @brief Integral action on every tracked output, in order, one integrator each: no list. */
-template<typename TQ, typename T, typename TE>
-struct IntegralAction<TQ, T, 0, TE> {
+/** @brief Integral action on every tracked output, in order, one integrator each, paired with inputs. */
+template<typename TQ, typename T, typename TE, size_t NP>
+struct IntegralAction<TQ, T, 0, TE, NP> {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
     static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
-    static constexpr size_t listed = 0;                            ///< Number of listed outputs (0 = all tracked outputs)
+    static constexpr size_t listed = 0;                            ///< Number of outputs listed in .outputs (0 = all tracked outputs)
+    static constexpr size_t paired = NP;                           ///< Number of inputs listed in .paired_inputs (0 = no pairing)
+
+    TQ Q{};            ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite); this or .integral_max
+    TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], by Bryson's rule Q = diag(1/integral_max²): a scalar for one, a ColVec for more; this or .Q
+    // Sized from TQ and TE, not NI: clang's deduction cannot read a member of the primary through the specialization.
+    damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
+    damp::type_identity_t<T>                                           tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
+    damp::type_identity_t<T>                                           reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
+    size_t                                                             paired_inputs[NP]{}; ///< Zero-based index of the input paired with each integrator, each input at most once: a clamp on an input holds its own integrator alone (left out: each clamp is taken to every integrator through (∂u/∂ξ)⁺)
+};
+
+/** @brief Integral action on the outputs it lists, with no pairing. */
+template<typename TQ, typename T, size_t NL, typename TE>
+struct IntegralAction<TQ, T, NL, TE, 0> {
+    using option_kind = kind::IntegralAction;                      ///< Design option kind
+    static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
+    static constexpr size_t listed = NL;                           ///< Number of outputs listed in .outputs (0 = all tracked outputs)
+    static constexpr size_t paired = 0;                            ///< Number of inputs listed in .paired_inputs (0 = no pairing)
+
+    TQ Q{};            ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite); this or .integral_max
+    TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], by Bryson's rule Q = diag(1/integral_max²): a scalar for one, a ColVec for more; this or .Q
+    // Sized from TQ and TE, not NI: clang's deduction cannot read a member of the primary through the specialization.
+    damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
+    damp::type_identity_t<T>                                           tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
+    damp::type_identity_t<T>                                           reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
+    size_t                                                             outputs[NL]{};       ///< Zero-based indices of the integrated outputs of y = C·x + D·u, one per integrator: some of a TrackedOutputs' beside it, else the tracked outputs themselves, y_ref in that order (left out: every tracked output)
+};
+
+/** @brief Integral action on every tracked output, in order, one integrator each: no list and no pairing. */
+template<typename TQ, typename T, typename TE>
+struct IntegralAction<TQ, T, 0, TE, 0> {
+    using option_kind = kind::IntegralAction;                      ///< Design option kind
+    static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
+    static constexpr size_t listed = 0;                            ///< Number of outputs listed in .outputs (0 = all tracked outputs)
+    static constexpr size_t paired = 0;                            ///< Number of inputs listed in .paired_inputs (0 = no pairing)
 
     TQ Q{};            ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite); this or .integral_max
     TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], by Bryson's rule Q = diag(1/integral_max²): a scalar for one, a ColVec for more; this or .Q
@@ -518,6 +646,7 @@ struct IntegralDesign {
     T                 step{1};  ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt)
     Matrix<NI, NU, T> unwind{}; ///< (∂u/∂ξ)⁺, the pseudo-inverse of −K on the integrators: the move of ξ that back-calculation makes per unit of a clamp's excess, and conditional integration per unit of what the inputs keep
     Matrix<NI, NI, T> unseen{}; ///< I − (∂u/∂ξ)⁺·∂u/∂ξ, the projector on the directions of ξ no input sees, which conditional integration gives their whole step: exactly 0 where ∂u/∂ξ has full column rank
+    Matrix<NI, NU, T> paired{}; ///< With IntegralAction::paired_inputs, 1/(∂u/∂ξ)ⱼᵢ at (i, j) for the input j paired with integrator i, the map both anti-windups move ξ through in place of (∂u/∂ξ)⁺; all 0 without a pairing
 
     /** @brief The same integral action in the scalar U. */
     template<typename U>
