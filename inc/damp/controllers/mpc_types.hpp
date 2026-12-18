@@ -9,7 +9,7 @@
  * @file mpc_types.hpp
  * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits, and the terminal
  *        options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
- *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult)
+ *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
  *
  * The design is design::mpc and the runtime MPC (mpc.hpp), over detail/mpc_design.hpp and
  * detail/mpc_core.hpp. The QP's box rows, which the design writes and the runtime's set_limits
@@ -249,7 +249,7 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
 /**
  * @struct InvariantSet
  * @brief Ends an MPC's horizon with the DARE terminal cost, and keeps the last state in that cost's
- *        maximal invariant set with up to NT_max hard rows.
+ *        maximal invariant set with up to `NT_max` hard rows.
  *
  * It adds to `DareCost` the maximal positively invariant set of the terminal law `Δu′ = −K·z`, as
  * hard rows on the last state's `z`: `InvariantSet<64>{.target_margin = 0.05}`. The set is
@@ -658,8 +658,8 @@ struct [[nodiscard]] MPCResult {
     Limits                          limits{};                            ///< Initial runtime limits: actuator, actuator_rate, output, state, and disturbance in physical units (unbounded on a failed design)
     bool                            success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                    status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
-    [[no_unique_address]] Point     operating_point{};                   ///< Operating point around which the runtime operates in absolute units (present when NYP > 0)
-    [[no_unique_address]] PointMap  reference_map{};                     ///< Map from y to the outputs y_ref covers, which moves the target's offset with the operating point (present when NYP > 0 and NH > 0)
+    [[no_unique_address]] Point     operating_point{};                   ///< The plant's operating point, about which the runtime works in absolute units (on a design about an operating point)
+    [[no_unique_address]] PointMap  reference_map{};                     ///< Map from y to the outputs y_ref covers, which moves the target's offset with the operating point (on a design about an operating point that takes y_ref)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }

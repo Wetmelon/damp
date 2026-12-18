@@ -7,7 +7,7 @@
 
 /**
  * @file action_governor.hpp
- * @brief Projects a controller's command onto its limits, before the actuator
+ * @brief Projects a controller's command onto its limits, before the actuator.
  *
  * A layer between any controller and the actuator: given a desired command
  * @f$u_{\mathrm{des}}@f$, it returns the nearest @f$u@f$ that satisfies the stated
@@ -41,9 +41,8 @@
  * @endcode
  *
  * @see design::solve_qp
- * @see Ames et al., "Control Barrier Functions: Theory and Applications,"
- *      ECC 2019, https://doi.org/10.23919/ECC.2019.8796030
- * @see Gurriet et al., realizable command filters / action governors
+ * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
+ *      https://doi.org/10.23919/ECC.2019.8796030
  */
 
 
@@ -102,10 +101,11 @@ struct [[nodiscard]] CommandProjectionResult {
 namespace design {
 
 /**
- * @brief Finds the command nearest a desired one that meets a set of linear inequalities.
+ * @brief Projects a command onto linear inequalities: finds the nearest command that meets them.
  *
- * Finds the command nearest a desired one that meets a set of linear inequalities, for example limits
- * that couple several actuators or the row of a control barrier function.
+ * Projects a desired command onto a set of linear inequalities: the projection is the command nearest
+ * it that meets them all, for example limits that couple several actuators or the row of a control
+ * barrier function. It is the safety filter of `ActionGovernor` as one call.
  *
  * It solves
  * @f[
@@ -200,9 +200,10 @@ struct CBFConstraint {
  * @brief Builds the inequality on the command that keeps a system in its safe set.
  *
  * Builds the inequality on the command that keeps a system in its safe set, from a control barrier
- * function of relative degree one. For the system @f$ \dot x = f(x) + g(x) u @f$, the barrier
- * @f$ h(x) @f$ is a function you choose that is positive or zero exactly where the state is safe.
- * Relative degree one means that the command moves @f$ \dot h @f$ directly: @f$ L_g h @f$ is not zero.
+ * function (CBF) of relative degree one and its two Lie derivatives. For the system
+ * @f$ \dot x = f(x) + g(x) u @f$, the barrier @f$ h(x) @f$ is a function you choose that is positive
+ * or zero exactly where the state is safe. Relative degree one means that the command moves
+ * @f$ \dot h @f$ directly: @f$ L_g h @f$ is not zero.
  *
  * Evaluate h and its two Lie derivatives at the state on each tick, and give the row to an
  * `ActionGovernor` or to `design::project_affine`. Far inside the safe set the inequality leaves the
@@ -210,14 +211,17 @@ struct CBFConstraint {
  *
  * @code
  * // ẋ = u, kept at x ≤ 1: h = 1 − x, so L_f h = 0 and L_g h = −1
+ * ActionGovernor<1, 1, double> governor; // one input, one row: the barrier's, given on each call
+ *
+ * // each tick, x read and u_des the law's command:
  * const auto row = design::cbf_relative_degree_1(ColVec{-1.0}, 0.0, 1.0 - x, 2.0); // u ≤ 2·(1 − x)
- * const auto safe = governor.filter(ColVec{u_des}, row.A, row.b);                  // an ActionGovernor<1, 1, double>
+ * const auto safe = governor.filter(ColVec{u_des}, row.A, row.b);                  // safe.u(0) to the actuator
  * @endcode
  *
  * @param Lg_h   Derivative of h along the input, L_g h (NU): entry i is the gradient of h times column i of g(x).
  * @param Lf_h   Derivative of h along the drift, L_f h: the gradient of h times f(x) [units of h per second].
  * @param h      Value of the barrier h(x), ≥ 0 where the state is safe.
- * @param alpha  Rate α at which h may fall towards 0, relative to h [1/s], > 0 (default 1, not checked).
+ * @param alpha  Rate α at which h may fall towards 0, relative to h [1/s], > 0 (default 1). It is not checked: at 0, h may not fall at all.
  * @return The row (@ref CBFConstraint) as `A` (1 × NU) and `b`, the arguments of
  *         `design::project_affine`.
  *
@@ -254,8 +258,8 @@ template<size_t NU, typename T = double>
 } // namespace design
 
 /**
- * @brief Projects a controller's command onto linear limits, and holds the last safe command when it
- *        cannot.
+ * @brief Projects a controller's command onto linear limits, a safety filter before the actuator, and
+ *        holds the last safe command when the projection fails.
  *
  * It goes between any controller and the actuator. Each tick, `governor(u_des)` returns the command
  * nearest `u_des` that meets every row of @f$ A u \le b @f$. A command that already meets them passes
@@ -265,10 +269,22 @@ template<size_t NU, typename T = double>
  *
  * @code
  * // u₀ + u₁ ≤ 1 around a law with two inputs
- * static constinit ActionGovernor<2, 1> governor{Matrix{{1.0F, 1.0F}}, ColVec{1.0F}};
+ * static constinit ActionGovernor governor{Matrix{{1.0F, 1.0F}}, ColVec{1.0F}};
  *
  * const auto u = governor(law.step(x)); // each tick
  * law.back_calculate(u);                // the law's memory follows the command sent
+ * @endcode
+ *
+ * A control barrier function gives a row that moves with the state: form it on each tick with
+ * `design::cbf_relative_degree_1`, and give it to that call of `filter`.
+ *
+ * @code
+ * // ẋ = u kept at x ≤ 1: the barrier h = 1 − x gives the row u ≤ α·(1 − x)
+ * static constinit ActionGovernor<1, 1> barrier; // one input, one row, given on each call
+ *
+ * // each tick, x read and u_des the law's command:
+ * const auto  row = design::cbf_relative_degree_1(ColVec{-1.0F}, 0.0F, 1.0F - x, 2.0F);
+ * const float u = barrier.filter(ColVec{u_des}, row.A, row.b).u(0); // the last safe command if it fails
  * @endcode
  *
  * When the projection fails, for example because no command meets the rows or a number is not finite,
@@ -282,7 +298,7 @@ template<size_t NU, typename T = double>
  * @tparam NI Number of rows
  * @tparam T  Scalar type (default `float`)
  *
- * @see design::project_affine(), design::cbf_relative_degree_1()
+ * @see design::project_affine(), design::cbf_relative_degree_1(), project_box()
  * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
  *      https://doi.org/10.23919/ECC.2019.8796030
  */

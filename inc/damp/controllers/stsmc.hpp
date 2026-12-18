@@ -9,7 +9,7 @@
  * @file stsmc.hpp
  * @brief Super-twisting (second-order sliding-mode) control: design::stsmc(spec, Ts, opts...) →
  *        STSMCResult → STSMCController, continuous finite-time rejection of a Lipschitz matched
- *        disturbance
+ *        disturbance.
  */
 
 #include "damp/backend.hpp"
@@ -69,6 +69,9 @@ struct STSMCGains {
  * Passed to `design::stsmc`, which computes the gains by a standard sufficient choice (Levant;
  * Moreno and Osorio), @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, both multiplied by `gain_margin`:
  * `design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, Ts)`.
+ *
+ * The law has no input gain: it assumes @f$\dot s = u + d@f$. On a plant @f$\ddot y = f + b_0 u@f$,
+ * divide its command by @f$b_0@f$, and give `L` in units of @f$b_0 u@f$ per second.
  *
  * @tparam T Scalar type (deduced from disturbance_bound when the type is named)
  */
@@ -153,13 +156,17 @@ constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const 
 /**
  * @brief Designs a super-twisting controller from a bound on the matched disturbance's rate, deployed at Ts.
  *
- * Designs a super-twisting controller, a second-order sliding mode, for a sliding variable of
- * relative degree 1, @f$\dot s = u + d@f$. It rejects a matched disturbance of bounded rate,
- * @f$|\dot d| \le L@f$, with finite-time convergence and a continuous command. The discontinuity is
- * under an integrator, so the command has none of the boundary-layer chattering of a first-order
- * SMC. `step(r, y)` builds the sliding variable from `e = r - y` and `lambda`, and
+ * Designs a super-twisting controller, a sliding mode with a continuous command. It is a
+ * second-order sliding mode for a sliding variable of relative degree one, @f$\dot s = u + d@f$, and
+ * rejects a matched disturbance of bounded rate, @f$|\dot d| \le L@f$, with finite-time convergence.
+ * The discontinuity is under an integrator, so the command has none of the boundary-layer chattering
+ * of a first-order SMC. `step(r, y)` builds the sliding variable from `e = r - y` and `lambda`, and
  * `step_sliding(s)` takes one you form yourself. Deploy as `Law<kRes, T>` or construct an
  * `STSMCController` from the result.
+ *
+ * The law's input gain is 1: `step(r, y)` assumes the plant @f$\ddot y = u + d@f$. On a plant with
+ * an input gain, @f$\ddot y = f + b_0 u@f$, divide the command by @f$b_0@f$ before the plant, and
+ * give the limits in units of @f$b_0 u@f$, an acceleration, and `L` in those units per second.
  *
  * This overload takes the bound @f$L@f$ and sets @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, a
  * standard sufficient choice (Levant; Moreno and Osorio). It multiplies both by the spec's
@@ -255,9 +262,10 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * @brief Runs a super-twisting controller, a sliding mode with a continuous command.
  *
  * It drives a sliding variable s to 0 in finite time against a disturbance whose rate is bounded.
- * It is for a sliding variable of relative degree 1, `ṡ = u + d`. The switching term is integrated
- * into the state v, so the command is continuous and needs no boundary layer. The output is the
- * sliding-mode part alone: add a feedforward separately.
+ * It is for a sliding variable of relative degree 1, `ṡ = u + d`, with an input gain of 1: on a
+ * plant `ÿ = f + b0·u`, divide the command by `b0`. The switching term is integrated into the state
+ * v, so the command is continuous and needs no boundary layer. The output is the sliding-mode part
+ * alone: add a feedforward separately.
  *
  * @code
  * constexpr double kTs = 1e-3;

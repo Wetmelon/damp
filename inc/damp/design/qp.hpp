@@ -33,7 +33,7 @@
  * anything compares it with the sentinel: under -ffinite-math-only that comparison may read a
  * NaN as unbounded and drop its row.
  *
- * @note Compare with MATLAB®'s quadprog(H, f, A, b).
+ * @note Compare with MATLAB®'s `quadprog(H, f, A, b)`.
  * @see Goldfarb & Idnani, "A numerically stable dual method for solving
  *      strictly convex quadratic programs," Mathematical Programming 27, 1983,
  *      https://doi.org/10.1007/BF02591962
@@ -80,8 +80,9 @@ template<typename T>
 /**
  * @brief Solves a quadratic program under inequality constraints.
  *
- * Solves a small, dense quadratic program exactly, to the rounding of its scalar type. The Hessian must
- * be positive definite.
+ * Solves a small, dense quadratic program exactly, to the rounding of its scalar type, by the dual
+ * active-set method of Goldfarb and Idnani. The Hessian must be positive definite. It returns a
+ * `QPResult`: the minimizer, a multiplier per row, and a `QPStatus` that says how the solve ended.
  *
  * The problem is
  * @f[
@@ -116,7 +117,8 @@ template<typename T>
  * Use `x` only when `success` is true. The method reaches feasibility at the last step, so the `x` of a
  * solve that stopped early may violate the constraints: clamp it or reject it.
  *
- * @note Compare with MATLAB®'s quadprog(H, f, A, b) ('active-set' algorithm).
+ * @note Compare with MATLAB®'s `quadprog(H, f, A, b)` with the `'active-set'` algorithm, and
+ *       `mpcActiveSetSolver`.
  *
  * @param H               Hessian (NV × NV, symmetric positive definite).
  * @param f               Linear cost (NV).
@@ -175,7 +177,7 @@ constexpr QPResult<NV, NI, T> solve_qp(
  * `A`. The multiplier of equality `e` is `lambda(NI + e) − lambda(NI + NE + e)`, and may have either
  * sign.
  *
- * @note Compare with MATLAB®'s quadprog(H, f, A, b, Aeq, beq).
+ * @note Compare with MATLAB®'s `quadprog(H, f, A, b, Aeq, beq)`.
  *
  * @param H               Hessian (NV × NV, symmetric positive definite).
  * @param f               Linear cost (NV).
@@ -229,8 +231,9 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
 /**
  * @brief Solves a convex quadratic program to a set tolerance by ADMM.
  *
- * Solves a convex quadratic program to a set tolerance, also where its Hessian is only positive
- * semidefinite. An LP is the case of a zero Hessian.
+ * Solves a convex quadratic program to a set tolerance by ADMM, the operator splitting of OSQP, also
+ * where its Hessian is only positive semidefinite. With a zero Hessian it solves a linear program
+ * (LP).
  *
  * The problem is
  * @f[
@@ -304,8 +307,8 @@ constexpr QPResult<NV, NI, T> solve_qp_admm(
 /**
  * @brief Solves a quadratic program by an interior-point method.
  *
- * Solves a quadratic program in about the same number of steps however many constraints bind,
- * typically 10 to 30. The Hessian must be positive definite.
+ * Solves a quadratic program by a primal-dual interior-point method, in about the same number of steps
+ * however many constraints bind, typically 10 to 30. The Hessian must be positive definite.
  *
  * The problem is the one `design::solve_qp` solves,
  * @f[
@@ -327,8 +330,8 @@ constexpr QPResult<NV, NI, T> solve_qp_admm(
  * static_assert(kAnswer.success);
  * @endcode
  *
- * @note Compare with MATLAB®'s mpcInteriorPointSolver / quadprog
- *       'interior-point-convex'.
+ * @note Compare with MATLAB®'s `mpcInteriorPointSolver`, and `quadprog` with the
+ *       `'interior-point-convex'` algorithm.
  *
  * @param H               Hessian (NV × NV, symmetric positive definite).
  * @param f               Linear cost (NV).
@@ -377,8 +380,8 @@ constexpr QPResult<NV, NI, T> solve_qp_interior_point(
 /**
  * @brief Solves a quadratic program whose marked variables must be integers.
  *
- * Solves a quadratic program in which the variables you mark must be integers. The Hessian must be
- * positive definite.
+ * Solves a mixed-integer quadratic program (MIQP), in which the variables you mark must be integers,
+ * by branch and bound. The Hessian must be positive definite.
  *
  * The problem is
  * @f[
@@ -403,11 +406,13 @@ constexpr QPResult<NV, NI, T> solve_qp_interior_point(
  * const auto answer = design::solve_miqp(H, f, A, b, damp::array<bool, 2>{true, true});
  * @endcode
  *
- * For integer moves in an `MPC`, wrap this function in a solver of your own (`ActiveSetSolver` gives
- * the call shape) that marks the moves Δu. Keep the law's input scaling at 1, with unbounded limits on
- * `u` or a range of exactly 1, because a scaled move is no longer an integer.
+ * For integer moves in an `MPC`, wrap this function in a solver of your own that marks the moves Δu:
+ * the Solver section of `MPC` gives the call the law makes. The design scales each input by the range
+ * of its limits (the Algorithm of `design::mpc`), and a scaled move is no longer an integer: keep that
+ * scale at 1, with unbounded limits on `u` or a range of exactly 1.
  *
- * @note Compare with MATLAB®'s mpc integer MV support (BranchBound options).
+ * @note Compare with MATLAB®'s `mpc` with integer manipulated variables, and its `BranchBound`
+ *       options.
  *
  * @tparam MaxNodes   Room for the subproblems that wait their turn
  * @param H           Hessian (NV × NV, symmetric positive definite).
