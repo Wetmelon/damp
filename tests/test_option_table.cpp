@@ -137,8 +137,8 @@ static_assert(takes_exactly<detail::repetitive_options>);                       
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
-static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>);                                                                            // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
-static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>); // its primary's design::pid's, the InputDelay positional
+static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>);                                                                                                  // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
+static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint>); // its primary's design::pid's, the InputDelay positional
 
 // ---------------------------------------------------------------------------------------------
 // LQ and MPC

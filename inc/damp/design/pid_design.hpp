@@ -295,6 +295,82 @@ inline constexpr bool pid_handover = option_count<kind::Handover, Opts...> > 0;
 template<typename T, typename Point, typename... Opts>
 using pid_result_t = PIDResult<T, has_point<Point>, pid_handover<Opts...>>;
 
+/**
+ * @brief The point design::pid runs about on a step test's model (an FOPDT, an Ultimate, or a
+ *        TransferFunction), in its scalar @p T: the loop's input and output, where @p Opts take an
+ *        OperatingPoint; NoPoint where they do not
+ */
+template<typename T, typename... Opts>
+using pid_model_point_t = damp::conditional_t<(option_count<kind::OperatingPoint, Opts...> > 0), OperatingPoint<0, 1, 1, T>, NoPoint>;
+
+/**
+ * @brief The compile-time check of the point a step test's model takes: the loop's `.u` and `.y`,
+ *        `.y` given, and no `.x`, as the model has no states
+ * @tparam kPlant The model is a plant (a StateSpace), whose point check_point checks: nothing here
+ * @return It passes, or no point is given
+ */
+template<bool kPlant, typename... Opts>
+consteval bool check_model_point() {
+    if constexpr (kPlant || option_count<kind::OperatingPoint, Opts...> == 0) { // a plant's point: check_point's
+        return true;
+    } else {
+        using Given = option_t<kind::OperatingPoint, void, Opts...>;
+        constexpr bool kStateless = Given::states == 0;
+        constexpr bool kSiso = Given::inputs <= 1 && Given::outputs <= 1;
+        constexpr bool kReads = !kSiso || Given::outputs == 1;
+        static_assert(
+            kStateless,
+            "A step test's model (an FOPDT, an Ultimate, or a TransferFunction) has no states: its operating point is the loop's input and output where the test ran, OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}, its .x empty."
+        );
+        static_assert(kSiso, "The point is the loop's: a PID has one input and one output, .u one entry and .y one.");
+        static_assert(kReads, "A PID reads the point's y (the reading and the reference less y_op), which a deviation model does not say: give .y, OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}.");
+        return kStateless && kSiso && kReads;
+    }
+}
+
+/** @brief The point a step test's model runs about, among @p opts (check_model_point's), in @p T: `.u` left out is 0; NoPoint where none is given. */
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr pid_model_point_t<T, Opts...> pid_model_point(const Opts&... opts) {
+    if constexpr (option_count<kind::OperatingPoint, Opts...> == 0) {
+        (static_cast<void>(opts), ...);
+        return NoPoint{};
+    } else {
+        using Given = option_t<kind::OperatingPoint, void, Opts...>;
+        const Given                given = the<kind::OperatingPoint>(opts...);
+        OperatingPoint<0, 1, 1, T> out{};
+        if constexpr (Given::inputs == 1) {
+            out.u = given.u.template as<T>();
+        }
+        if constexpr (Given::outputs == 1) {
+            out.y = given.y.template as<T>();
+        }
+        return out;
+    }
+}
+
+/**
+ * @brief The design @p res about @p point, the loop's u_op and y_op where it is one, refused with
+ *        invalid_parameter for an entry that is not finite; @p res as it is about NoPoint
+ */
+template<typename T, bool HO, typename Point>
+[[nodiscard]] constexpr PIDResult<T, has_point<Point>, HO> pid_about(const PIDResult<T, false, HO>& res, const Point& point) {
+    if constexpr (!has_point<Point>) {
+        static_cast<void>(point);
+        return res;
+    } else {
+        using Result = PIDResult<T, true, HO>;
+        if (res.success && !point_finite(point)) {
+            return refused<Result>(DesignStatus::invalid_parameter);
+        }
+        Result out{.gains = res.gains, .limits = res.limits, .Ts = res.Ts, .success = res.success, .status = res.status};
+        out.operating_point = OperatingPoint<0, 1, 1, T>{.x = {}, .u = point.u.template as<T>(), .y = point.y.template as<T>()};
+        if constexpr (HO) {
+            out.fade_time = res.fade_time;
+        }
+        return out;
+    }
+}
+
 /** @brief A PID design's options as it reads them, in its scalar `T`: left out, their defaults. */
 template<typename T>
 struct PIDOptions {
@@ -354,7 +430,7 @@ consteval void check_pid_options() {
     constexpr bool kPointed = kGains && (option_count<kind::OperatingPoint, Opts...> > 0);
     static_assert(
         !kPointed,
-        "Gains you have are not tuned on a plant, so there is no plant's operating point to work about: give the plant as a StateSpace with the OperatingPoint, or its linearization, pid(lin, Ts, rule, opts...)."
+        "Gains you have are not tuned on a plant, so there is no plant's operating point to work about: give the model you tuned on with it, pid(model, Ts, rule, OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}) on an FOPDT or a TransferFunction, a StateSpace with the OperatingPoint, or its linearization."
     );
     static_assert(
         !kLate,
@@ -747,6 +823,22 @@ template<bool HO, typename T>
     return out;
 }
 
+/** @brief Gains you have in parallel form, as a rule would give them. */
+template<typename T>
+[[nodiscard]] constexpr PIDTuning<T> pid_gains_tuning(const Parallel<T>& gains) {
+    return tuned(PIDGains<T>{.Kp = gains.Kp, .Ki = gains.Ki, .Kd = gains.Kd});
+}
+
+/** @brief Gains you have in standard form, in parallel (Kᵢ = K_p/Tᵢ, 0 for Tᵢ = 0, and K_d = K_p·T_d); refused for a Tᵢ or a T_d that is negative, or a number not finite. */
+template<typename T>
+[[nodiscard]] constexpr PIDTuning<T> pid_gains_tuning(const Standard<T>& gains) {
+    if (!damp::finite_non_negative(gains.Ti) || !damp::finite_non_negative(gains.Td) || !damp::isfinite(gains.Kp)) {
+        return pid_invalid<T>();
+    }
+    const T Ki = (gains.Ti > T{0}) ? (gains.Kp / gains.Ti) : T{0};
+    return tuned(PIDGains<T>{.Kp = gains.Kp, .Ki = Ki, .Kd = gains.Kp * gains.Td});
+}
+
 /** @brief design::pid once its call compiles: Ts, the options, then the gains @p tune_at gives (from the options) deployed at Ts. */
 template<typename T, typename Tune, typename... Opts>
 [[nodiscard]] constexpr pid_result_t<T, NoPoint, Opts...> pid_with(T Ts, const Tune& tune_at, const Opts&... opts) {
@@ -765,13 +857,9 @@ template<typename T, typename Tune, typename... Opts>
 template<typename T, typename Model, typename Rule, typename... Opts>
 [[nodiscard]] constexpr pid_result_t<T, NoPoint, Opts...> pid_of(const Model& model, T Ts, const Rule& rule, const Opts&... opts) {
     check_pid_options<false, Opts...>();
-    constexpr bool kPlant = is_state_space_v<Model> || pid_model<Model>::sampled;
-    constexpr bool kPointed = !kPlant && (option_count<kind::OperatingPoint, Opts...> > 0);
-    static_assert(
-        !kPointed,
-        "An operating point is a plant's, and this model has no states to be about one: give the plant as a StateSpace with the OperatingPoint, or its linearization, pid(lin, Ts, rule, opts...)."
-    );
-    constexpr bool kFits = !kPointed && pid_rule_fits<Rule, Model>() && pid_options_fit<Rule, Opts...>() && pid_delay_fits<Rule, Model, Opts...>();
+    constexpr bool kPlant = is_state_space_v<Model> || pid_model<Model>::sampled; // its point checked by check_point
+    constexpr bool kPointFits = check_model_point<kPlant, Opts...>();
+    constexpr bool kFits = kPointFits && pid_rule_fits<Rule, Model>() && pid_options_fit<Rule, Opts...>() && pid_delay_fits<Rule, Model, Opts...>();
     if constexpr (!kFits) {
         static_cast<void>(model);
         static_cast<void>(rule);
@@ -815,15 +903,7 @@ template<PlantModel P, typename Design, typename... Opts>
         if (!point_finite(point)) {
             return refused<Result>(DesignStatus::invalid_parameter);
         }
-        const auto res = design(plant_of(plant));
-        if constexpr (Result::kPoint) {
-            Result out{.gains = res.gains, .limits = res.limits, .Ts = res.Ts, .success = res.success, .status = res.status};
-            out.operating_point = OperatingPoint<0, 1, 1, plant_scalar_t<P>>{.x = {}, .u = point.u, .y = point.y};
-            out.fade_time = res.fade_time;
-            return out;
-        } else {
-            return Result{res};
-        }
+        return pid_about(design(plant_of(plant)), point);
     }
 }
 
@@ -896,8 +976,11 @@ template<PlantModel P, typename Design, typename... Opts>
  *   `step(r, y)` takes r and y in y's units and returns u in u's, the limits are absolute, and the
  *   terms read `r − y_op` and `y − y_op`. At the point the command is `u_op`, so a P or a PD holds
  *   the plant there, and a PI or a PID starts from it with its integral at 0. Setpoint weights act
- *   on the deviation, `b·(r − y_op) − (y − y_op)`. An `FOPDT`, an `Ultimate`, a `TransferFunction`,
- *   and gains have no states to be about one, and refuse it at compile time.
+ *   on the deviation, `b·(r − y_op) − (y − y_op)`. An `FOPDT`, an `Ultimate`, or a
+ *   `TransferFunction` from a step or relay test is a deviation model with no states: it takes the
+ *   loop's point where the test ran, `OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}`, `.u` 0 where left
+ *   out, `.y` required, and an `.x` refused at compile time. Gains have no plant, and refuse a point
+ *   at compile time.
  * - `Handover`: after a `track(u, r, y)`, the first command is `u` clamped into the actuator
  *   limits, and the mismatch with the law's own decays by `exp(−Ts/fade_time)` each tick. A P or a
  *   PD has nothing else to hand over from; a PI or a PID preloads its integral first, and the fade
@@ -930,8 +1013,9 @@ template<PlantModel P, typename Design, typename... Opts>
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.6 (AMIGO PI)
  */
 template<typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr detail::pid_result_t<T, detail::NoPoint, Opts...> pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_of(model, Ts, rule, opts...);
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    return detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
 /**
@@ -976,8 +1060,9 @@ template<typename T, typename Rule, typename... Opts>
  *      (Åström & Hägglund, 1984), Automatica 20(5)
  */
 template<typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr detail::pid_result_t<T, detail::NoPoint, Opts...> pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_of(model, Ts, rule, opts...);
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    return detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
 /**
@@ -1142,8 +1227,9 @@ template<PlantModel P, typename Rule, typename... Opts>
  * - `invalid_parameter`: a transfer function whose leading denominator coefficient is 0.
  */
 template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr detail::pid_result_t<T, detail::NoPoint, Opts...> pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_of(tf, Ts, rule, opts...);
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    return detail::pid_about(detail::pid_of(tf, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
 /**
@@ -1172,7 +1258,7 @@ template<typename T, typename... Opts>
     detail::check_pid_options<true, Opts...>();
     return detail::pid_with(
         Ts,
-        [&](const detail::PIDOptions<T>& /*o*/) { return detail::tuned(PIDGains<T>{.Kp = gains.Kp, .Ki = gains.Ki, .Kd = gains.Kd}); },
+        [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(gains); },
         opts...
     );
 }
@@ -1203,13 +1289,7 @@ template<typename T, typename... Opts>
     detail::check_pid_options<true, Opts...>();
     return detail::pid_with(
         Ts,
-        [&](const detail::PIDOptions<T>& /*o*/) {
-        if (!damp::finite_non_negative(gains.Ti) || !damp::finite_non_negative(gains.Td) || !damp::isfinite(gains.Kp)) {
-            return detail::pid_invalid<T>();
-        }
-        const T Ki = (gains.Ti > T{0}) ? (gains.Kp / gains.Ti) : T{0};
-        return detail::tuned(PIDGains<T>{.Kp = gains.Kp, .Ki = Ki, .Kd = gains.Kp * gains.Td});
-    },
+        [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(gains); },
         opts...
     );
 }

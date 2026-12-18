@@ -21,7 +21,7 @@
  * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
  * | `holds_actuator_limit`, `holds_move_limit`, `actuator_move()` | Cascade and the composites, on a SISO law's limits |
- * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()` | SmithPredictor's converting constructor |
+ * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
  * Each is a forward, so reading through Access costs nothing.
  */
@@ -106,6 +106,12 @@ struct Access {
     template<typename P>
     [[nodiscard]] static constexpr auto ring_head(const P& p) {
         return p.ring_head();
+    }
+
+    /** @brief Returns a SmithPredictor's model outputs ŷ and ŷ_d as it holds them: from its operating point, on one about a point. */
+    template<typename P>
+    [[nodiscard]] static constexpr auto model_states(const P& p) {
+        return p.model_states();
     }
 };
 

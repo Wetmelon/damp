@@ -14,6 +14,8 @@ and [known limitations](docs/known_limitations.md)).
 - `design::pid` takes the loop's delay, `design::InputDelay<N>{θ}`: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits the loop behind it, exact, with no Padé term (#359).
 - `design::BrysonWeights{.x_max, .u_max}` (or `.y_max`) weighs an LQ design by the largest acceptable value of each state or output and input, the same design as the `LQRCost` it stands for, and `IntegralAction{.integral_max}` does the same for the integrators (#86).
 - `design::pid` on a plant takes an operating point, a linearization as the plant or an `OperatingPoint` option: `step(r, y)`, the limits, and `set_operating_point(op)` are in absolute units, and a P or a PD commands `u_op` at the point (#475).
+- `design::pid` on an `FOPDT`, an `Ultimate`, or a `TransferFunction` takes the point the step or relay test ran at, `OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}`, and gives the same absolute law as on a plant about a point (#524).
+- `design::smith_predictor` takes an `OperatingPoint{.x = {}, .u, .y}`: its models run in deviations inside, and `step(r, y)`, the limits, the model outputs, and `set_operating_point(op)` are absolute, at no cost without it (#525).
 - `design::pid` takes `design::Handover{.fade_time}`: after a `track()` a P or a PD starts from the input applied and fades to its own command, as an LQR does, at no cost without it (#475).
 - `design::pr` takes `design::Handover{.fade_time}`, so a constant input tracked comes back whole instead of about (ω₀·Ts)² short, and the lead-lag designs take it where the last section's pole is at z = 0, at no cost without it (#522, #523).
 

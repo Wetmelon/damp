@@ -35,6 +35,8 @@ constexpr auto kPidWeights = pid_of(SetpointWeights{.b = 0.5, .c = 0.0});
 constexpr auto kPidHandover = pid_of(Handover{.fade_time = 0.1});
 // About a point: a plant's, LoopShape's gains of the bare one's structure (K_p, K_i, K_d, b = c = 1, no filter).
 constexpr auto kPidPoint = pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.001, LoopShape{.wc = 20.0}, OperatingPoint{.x = {1.0}, .u = {1.0}, .y = {1.0}});
+// About a step test's point: an FOPDT's, SIMC's gains of the bare one's structure.
+constexpr auto kPidModelPoint = pid(FOPDT{.K = 2.0, .L = 0.01, .tau = 0.1}, 0.001, SIMC{.tau_c = 0.02, .mode = PIDMode::PID}, OperatingPoint{.x = {}, .u = {1.0}, .y = {1.0}});
 
 constexpr auto pr_of(const auto&... opts) {
     return pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, opts...);
@@ -88,11 +90,12 @@ constexpr auto kEscInput = esc_of(0.0, ActuatorLimits{.lower = {0.0}, .upper = {
 constexpr auto kEscOperating = esc_of(0.0, OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
 constexpr auto kEscLowPass = esc_of(2.0 * kPi * 8.0);
 
-constexpr auto smith_of(double delay) {
-    return smith_predictor(FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{delay}, SIMC{.tau_c = 1.0});
+constexpr auto smith_of(double delay, const auto&... opts) {
+    return smith_predictor(FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{delay}, SIMC{.tau_c = 1.0}, opts...);
 }
-constexpr auto kSmithBare = smith_of(1.0);   // whole samples: no gain on the command before the switch
-constexpr auto kSmithStale = smith_of(1.05); // half a sample more: the stale gain is a term
+constexpr auto kSmithBare = smith_of(1.0);                                         // whole samples: no gain on the command before the switch
+constexpr auto kSmithStale = smith_of(1.05);                                       // half a sample more: the stale gain is a term
+constexpr auto kSmithPoint = smith_of(1.0, OperatingPoint{.x = {}, .u = {1.0}, .y = {1.0}}); // about the step test's point
 
 constexpr StateSpace<2, 1, 1> kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
 constexpr LQRCost<2, 1>    kCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
@@ -252,6 +255,7 @@ PFU_SISO(pid, filter, kPidFilter)
 PFU_SISO(pid, weights, kPidWeights)
 PFU_SISO(pid, handover, kPidHandover)
 PFU_SISO(pid, point, kPidPoint)
+PFU_SISO(pid, model_point, kPidModelPoint)
 
 PFU_SISO(pr, bare, kPrBare)
 PFU_SISO(pr, input, kPrInput)
@@ -285,6 +289,7 @@ PFU_ESC(lowpass, kEscLowPass)
 
 PFU_SISO(smith, bare, kSmithBare)
 PFU_SISO(smith, stale, kSmithStale)
+PFU_SISO(smith, point, kSmithPoint)
 
 PFU_STATE(lqr, bare, kLqrBare)
 PFU_STATE(lqr, input, kLqrInput)

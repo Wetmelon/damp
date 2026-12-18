@@ -106,10 +106,10 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |
 | `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
-| `OperatingPoint` | ✓ |  |  |  |  |  |  |  |  |
+| `OperatingPoint` | ✓ |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
 
-- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument; its four-argument form forwards the rest to `design::pid`.
+- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too.
 - `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it.
 
 ### LQ and MPC
