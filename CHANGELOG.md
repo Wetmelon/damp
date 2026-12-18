@@ -47,6 +47,7 @@ and [known limitations](docs/known_limitations.md)).
 - A float `FirstOrderSection` far below its sample rate settles to its gain at DC, where it stalled up to 16% off at fs/10⁷ (#529): the tick feeds the rounding of its output into the next sample, which costs a few additions and one word of state.
 - A float `BiquadCascade` of odd order far below its sample rate settles to its gain at DC, where its first-order section held it only to 0.7% at fs/10⁶ (#531): a `Biquad` whose a2 is 0 feeds the rounding of its output back as `FirstOrderSection` does, and a section with a2 ≠ 0 on a `constexpr` design's `Law` costs nothing more.
 - `design::mhe(...).as<float>()` deploys a design whose window factor holds in float, such as one with a small Q/R on every channel, where it refused every design whose Hessian did not factor in float though the runtime never factors it; one whose factor keeps less than half of float's digits is still refused (#501).
+- Pole placement (`Poles`, `JordanPoles`, `ObserverPoles`, `matlab::place`) places a plant whose states' or inputs' units are far apart, where float refused up to a third of such requests or called a B of full rank singular (#510): it places on the plant rescaled by powers of two, so multi-input gains change.
 
 ## [0.6.1] — 2026-12-17
 

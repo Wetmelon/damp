@@ -827,14 +827,70 @@ template<typename E, size_t NX, size_t NU, typename T>
     return out;
 }
 
+/** @brief The binary exponent of each column's largest entry in @p B: input c in the unit 2^e[c] of its largest entry. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr damp::array<int, NU> input_exponents(const Matrix<NX, NU, T>& B) {
+    damp::array<int, NU> e{};
+    for (size_t c = 0; c < NU; ++c) {
+        T peak{0};
+        for (size_t i = 0; i < NX; ++i) {
+            peak = damp::max(peak, damp::abs(B(i, c)));
+        }
+        e[c] = mat::detail::binary_exponent(peak);
+    }
+    return e;
+}
+
+/** @brief The units a placement works in: x = D·x̃ and u = S·ũ, with D = diag(2^states) and S = diag(2^−inputs). */
+template<size_t NX, size_t NU>
+struct PlacementUnits {
+    damp::array<int, NX> states{}; ///< The exponents of D, as reach_scaled_pair's
+    damp::array<int, NU> inputs{}; ///< The exponents of S⁻¹, as input_exponents'
+};
+
+/** @brief (D⁻¹·A·D, D⁻¹·B·S): (A, B) in @p units, exact. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr stability::detail::BalancedPair<NX, NU, T> in_units(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacementUnits<NX, NU>& units) {
+    stability::detail::BalancedPair<NX, NU, T> out{.e = units.states, .A = mat::detail::balanced(A, units.states)};
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t c = 0; c < NU; ++c) {
+            out.B(i, c) = mat::detail::scale_by_pow2(B(i, c), -units.inputs[c] - units.states[i]);
+        }
+    }
+    return out;
+}
+
+/** @brief K = S·K̃·D⁻¹, the gain in the plant's units of @p scaled, placed in @p units. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NU, NX, T>> gain_in_plant_units(const damp::optional<Matrix<NU, NX, T>>& scaled, const PlacementUnits<NX, NU>& units) {
+    if (!scaled) {
+        return damp::nullopt;
+    }
+    Matrix<NU, NX, T> K{};
+    for (size_t r = 0; r < NU; ++r) {
+        for (size_t c = 0; c < NX; ++c) {
+            K(r, c) = mat::detail::scale_by_pow2((*scaled)(r, c), -units.inputs[r] - units.states[c]);
+        }
+    }
+    return K;
+}
+
 /**
  * @brief (A, B) with each state in the unit of the strongest path that reaches it from an input, and
  *        each input in the unit of its largest entry
  *
- * A path is the product of its links, a link counted relative to ‖A‖∞, so no loop makes one
- * stronger. The links that carry the inputs through the states are then all of the size of ‖A‖,
- * whatever units the states came in. Balancing A alone does not do that for a chain of integrators,
- * whose ends have no row or no column to balance against. The scaling is by powers of two, exact.
+ * A path is the product of its links, a link counted relative to ‖A − diag(A)‖∞, the largest
+ * coupling, so no loop makes one stronger. The links that carry the inputs through the states are
+ * then all of the size of the couplings, whatever units the states came in. Balancing A alone does
+ * not do that for a chain of integrators, whose ends have no row or no column to balance against.
+ * The diagonal reaches no other state, and on a sampled plant, A ≈ I + Ts·A_c, it would set the size
+ * at 1 and inflate each state a link further from the inputs by 1/Ts. The scaling is by powers of
+ * two, the radix, as in balancing, so it is exact.
+ *
+ * The placement decides the structure on this pair (admits_structure), and by default tests the
+ * rank of B and places on it too (place_gain), so the units do not decide whether a plant is placed.
+ *
+ * @see "Balancing a Matrix for Calculation of Eigenvalues and Eigenvectors" (Parlett & Reinsch, 1969)
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr stability::detail::BalancedPair<NX, NU, T> reach_scaled_pair(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
@@ -846,35 +902,40 @@ template<size_t NX, size_t NU, typename T>
             reached[i] = true;
         }
     };
+    const auto inputs = input_exponents(B);
     for (size_t c = 0; c < NU; ++c) {
-        T peak{0};
         for (size_t i = 0; i < NX; ++i) {
-            peak = damp::max(peak, damp::abs(B(i, c)));
-        }
-        for (size_t i = 0; i < NX; ++i) {
-            out.B(i, c) = mat::detail::scale_by_pow2(B(i, c), -mat::detail::binary_exponent(peak));
+            out.B(i, c) = mat::detail::scale_by_pow2(B(i, c), -inputs[c]);
             if (out.B(i, c) != T{0}) {
                 reach(i, mat::detail::binary_exponent(out.B(i, c)));
             }
         }
     }
-    const int size = mat::detail::binary_exponent(mat::infinity_norm(A));
+    T coupling{0}; // ‖A − diag(A)‖∞
+    for (size_t i = 0; i < NX; ++i) {
+        T row{0};
+        for (size_t j = 0; j < NX; ++j) {
+            row += (i == j) ? T{0} : damp::abs(A(i, j));
+        }
+        coupling = damp::max(coupling, row);
+    }
+    const int size = mat::detail::binary_exponent(coupling);
     for (size_t links = 1; links < NX; ++links) {
         for (size_t i = 0; i < NX; ++i) {
             for (size_t j = 0; j < NX; ++j) {
-                if (reached[j] && A(i, j) != T{0}) {
+                if (reached[j] && i != j && A(i, j) != T{0}) {
                     reach(i, out.e[j] + mat::detail::binary_exponent(A(i, j)) - size);
                 }
             }
         }
     }
-    out.A = mat::detail::balanced(A, out.e);
-    for (size_t i = 0; i < NX; ++i) {
-        for (size_t c = 0; c < NU; ++c) {
-            out.B(i, c) = mat::detail::scale_by_pow2(out.B(i, c), -out.e[i]);
-        }
-    }
-    return out;
+    return in_units(A, B, PlacementUnits<NX, NU>{.states = out.e, .inputs = inputs});
+}
+
+/** @brief The units of reach_scaled_pair(A, B), each state in the unit of the strongest path from an input, each input in its largest entry's. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr PlacementUnits<NX, NU> reach_units(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
+    return {.states = reach_scaled_pair(A, B).e, .inputs = input_exponents(B)};
 }
 
 /**
@@ -1197,18 +1258,42 @@ template<size_t NX, size_t NU, typename E>
  * R is ‖V‖²_F + ‖V⁻¹‖²_F, the Byers–Nash proxy of κ_F(V) (ConditionNumber), or the squared
  * departure from normality ‖A − B·K‖²_F − Σ|λᵢ|² (DepartureFromNormality), a closed form since the
  * closed-loop eigenvalues are the ones placed.
+ *
+ * The basis is placed on a scaled pair, x = D·x̃ and u = S·ũ with D = diag(2^states) and S =
+ * diag(2^−inputs), and f is measured in the plant's own units: on V = D·Ṽ, W = S·W̃, and V⁻¹ = Ṽ⁻¹·D⁻¹,
+ * whose gradients are D and S times those in the plant's units. Scaling by powers of two is exact.
  */
 template<size_t NX, size_t NU, typename E>
 struct SearchedObjective {
-    using T = scalar_type_t<E>;         ///< The real scalar
-    Matrix<NX, NX, E> A{};              ///< The plant's
-    Matrix<NX, NU, E> B{};              ///< The plant's
-    T                 weight{1};        ///< w
-    T                 lambda2{0};       ///< Σ|λᵢ|²
-    bool              condition{false}; ///< R is the condition number's proxy, else the departure
+    using T = scalar_type_t<E>;            ///< The real scalar
+    Matrix<NX, NX, E>    A{};              ///< The plant's, in its own units
+    Matrix<NX, NU, E>    B{};              ///< The plant's, in its own units
+    damp::array<int, NX> states{};         ///< The exponents of D
+    damp::array<int, NU> inputs{};         ///< The exponents of S⁻¹
+    T                    weight{1};        ///< w
+    T                    lambda2{0};       ///< Σ|λᵢ|²
+    bool                 condition{false}; ///< R is the condition number's proxy, else the departure
+
+    /** @brief @p b, placed on the scaled pair, in the plant's units. */
+    [[nodiscard]] constexpr PlacedBasis<NX, NU, E> in_plant_units(const PlacedBasis<NX, NU, E>& b) const {
+        PlacedBasis<NX, NU, E> out{};
+        for (size_t i = 0; i < NX; ++i) {
+            for (size_t j = 0; j < NX; ++j) {
+                out.V(i, j) = b.V(i, j) * mat::detail::scale_by_pow2(T{1}, states[i]);
+                out.P(i, j) = b.P(i, j) * mat::detail::scale_by_pow2(T{1}, -states[j]);
+            }
+        }
+        for (size_t r = 0; r < NU; ++r) {
+            for (size_t j = 0; j < NX; ++j) {
+                out.W(r, j) = b.W(r, j) * mat::detail::scale_by_pow2(T{1}, -inputs[r]);
+            }
+        }
+        return out;
+    }
 
     /** @brief f at @p b. */
-    [[nodiscard]] constexpr T value(const PlacedBasis<NX, NU, E>& b) const {
+    [[nodiscard]] constexpr T value(const PlacedBasis<NX, NU, E>& scaled) const {
+        const auto              b = in_plant_units(scaled);
         const Matrix<NU, NX, E> F = b.W * b.P; // −K
         const T                 robust = condition ? squared_norm(b.V) + squared_norm(b.P)
                                                    : damp::max(squared_norm(Matrix<NX, NX, E>(A + (B * F))) - lambda2, T{0});
@@ -1216,7 +1301,8 @@ struct SearchedObjective {
     }
 
     /** @brief f's gradients with respect to V and to W at @p b, by the adjoint. */
-    [[nodiscard]] constexpr damp::pair<Matrix<NX, NX, E>, Matrix<NU, NX, E>> gradients(const PlacedBasis<NX, NU, E>& b) const {
+    [[nodiscard]] constexpr damp::pair<Matrix<NX, NX, E>, Matrix<NU, NX, E>> gradients(const PlacedBasis<NX, NU, E>& scaled) const {
+        const auto              b = in_plant_units(scaled);
         const Matrix<NX, NX, E> Ph = b.P.conjugate_transpose();
         const Matrix<NU, NX, E> F = b.W * b.P;
         Matrix<NU, NX, E>       GF = F * E{T{2} * (T{1} - weight)}; // ∂f/∂F
@@ -1226,8 +1312,16 @@ struct SearchedObjective {
         } else {
             GF = GF + (B.conjugate_transpose() * Matrix<NX, NX, E>(A + (B * F)) * E{T{2} * weight});
         }
-        const Matrix<NU, NX, E> GW = GF * Ph;
+        Matrix<NU, NX, E> GW = GF * Ph;
         GV = GV - (F.conjugate_transpose() * GW);
+        for (size_t j = 0; j < NX; ++j) { // back to the scaled pair's: D·GV and S·GW
+            for (size_t i = 0; i < NX; ++i) {
+                GV(i, j) = GV(i, j) * mat::detail::scale_by_pow2(T{1}, states[i]);
+            }
+            for (size_t r = 0; r < NU; ++r) {
+                GW(r, j) = GW(r, j) * mat::detail::scale_by_pow2(T{1}, -inputs[r]);
+            }
+        }
         return {GV, GW};
     }
 };
@@ -1416,6 +1510,11 @@ constexpr void search_eigenvectors(const SearchedObjective<NX, NU, E>& objective
  * @brief The gain that places @p request on (A, B); nullopt for a
  *        structure that cannot be placed
  *
+ * Placed on (A, B) in @p units, x = D·x̃ and u = S·ũ, by default the reach_scaled_pair, and
+ * returned in the plant's units, K = S·K̃·D⁻¹, exact for powers of two. In the plant's units, float
+ * refused up to a third of the structures of random plants whose states' units were 10⁶ apart
+ * (#510). A searched objective is still measured in the plant's units (SearchedObjective).
+ *
  * The structure, refused where the pair does not admit the one given (admits_structure), and its
  * eigenvectors (choose_eigenstructure), or parameters drawn for it where those are dependent
  * (draw_parameters), turned apart (separate_eigenvectors), then searched for
@@ -1426,8 +1525,16 @@ constexpr void search_eigenvectors(const SearchedObjective<NX, NU, E>& objective
  * @tparam E T for a real spectrum, damp::complex<T> for one with pairs
  */
 template<typename E, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NU, NX, T>> place_eigenstructure(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request) {
-    auto s = choose_eigenstructure<E>(A, B, request);
+[[nodiscard]] constexpr damp::optional<Matrix<NU, NX, T>> place_eigenstructure(
+    const Matrix<NX, NX, T>&      plant_A,
+    const Matrix<NX, NU, T>&      plant_B,
+    const PlacedPoles<NX, T>&     request,
+    const PlacementUnits<NX, NU>& units
+) {
+    const auto  pair = in_units(plant_A, plant_B, units);
+    const auto& A = pair.A;
+    const auto& B = pair.B;
+    auto        s = choose_eigenstructure<E>(A, B, request);
     if (!s) {
         return damp::nullopt;
     }
@@ -1462,7 +1569,7 @@ template<typename E, size_t NX, size_t NU, typename T>
         return damp::nullopt;
     }
     if (request.objective != JordanObjective::Separated) {
-        SearchedObjective<NX, NU, E> objective{.A = A.template as<E>(), .B = B.template as<E>(), .weight = request.objective_weight, .condition = request.objective == JordanObjective::ConditionNumber};
+        SearchedObjective<NX, NU, E> objective{.A = plant_A.template as<E>(), .B = plant_B.template as<E>(), .states = units.states, .inputs = units.inputs, .weight = request.objective_weight, .condition = request.objective == JordanObjective::ConditionNumber};
         for (size_t i = 0; i < NX; ++i) {
             const T m = damp::abs(request.poles[i]);
             objective.lambda2 += m * m;
@@ -1484,7 +1591,7 @@ template<typename E, size_t NX, size_t NU, typename T>
             }
         }
     }
-    return K;
+    return gain_in_plant_units(damp::optional<Matrix<NU, NX, T>>(K), units);
 }
 
 /**
@@ -1495,12 +1602,17 @@ template<typename E, size_t NX, size_t NU, typename T>
  * the gain is unique, so free poles that form a cluster (same_cluster), repeats included, whose
  * eigenvectors are nearly parallel, take the Ackermann gain first: in float it is 3 to 20 times
  * closer than the chain's. Either way falls back on the other where it misses the request. The result
- * is certified against the request (matched_poles). Its status is invalid_parameter for a request
+ * is certified against the request on the plant as given (matched_poles). Its status is invalid_parameter for a request
  * that is none whatever the plant (a pole that is not finite, blocks that do not add up to the
  * poles, a weight outside [0, 1], or one with no search to weigh), singular for a rank-deficient B, not_placeable otherwise.
+ *
+ * Both ways place on (A, B) in @p units, and B's rank is read there, so a B of full rank does not
+ * read as singular for its units alone. The units are reach_units(A, B) but where the caller knows
+ * them better: the current-form filter places on (A, C·A), whose states are in the units C reads
+ * them in (with_innovation_gain), so a mode that A forgets is not taken for a state in a small unit.
  */
 template<size_t NX, size_t NU, typename T>
-constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request) {
+constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request, const PlacementUnits<NX, NU>& units) {
     static_assert(NU <= NX, "place requires NU <= NX (no more inputs than states)");
     using Result = PlaceResult<NX, NU, T>;
     const T    weight = request.objective_weight;
@@ -1508,7 +1620,10 @@ constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Ma
     if (!request.counted || !finite_poles(request.poles) || !weighted) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
-    if (mat::rank(B) < NU) {
+    //! B's rank in the units the eigenvectors are placed in (place_eigenstructure), so that the
+    //! units the plant came in do not make a B of full rank read as singular.
+    const auto pair = in_units(A, B, units);
+    if (mat::rank(pair.B) < NU) {
         return refused<Result>(DesignStatus::singular); // rank-deficient B (C for an observer)
     }
     bool given = false;
@@ -1516,7 +1631,7 @@ constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Ma
         given = given || request.chain[i] != 0;
     }
     const auto certified = [&](const damp::optional<Matrix<NU, NX, T>>& K) -> damp::optional<Result> {
-        const auto e = K ? matched_poles(A, B, *K, request.poles) : damp::nullopt;
+        const auto e = K ? matched_poles(A, B, *K, request.poles) : damp::nullopt; // on the plant as given
         if (!e) {
             return damp::nullopt;
         }
@@ -1524,12 +1639,12 @@ constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Ma
         return set_status(out, DesignStatus::ok);
     };
     const auto through_eigenvectors = [&] {
-        return certified(all_real_poles(request.poles) ? place_eigenstructure<T>(A, B, request) : place_eigenstructure<damp::complex<T>>(A, B, request));
+        return certified(all_real_poles(request.poles) ? place_eigenstructure<T>(A, B, request, units) : place_eigenstructure<damp::complex<T>>(A, B, request, units));
     };
     const auto through_polynomial = [&]() -> damp::optional<Result> {
         if constexpr (NU == 1) {
             if (!given) {
-                return certified(ackermann_gain(A, B, request.poles));
+                return certified(gain_in_plant_units(ackermann_gain(pair.A, pair.B, request.poles), units));
             }
         }
         return damp::nullopt;
@@ -1542,6 +1657,12 @@ constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Ma
         return *out;
     }
     return refused<Result>(DesignStatus::not_placeable);
+}
+
+/** @brief place_gain in the reach_units of (A, B). */
+template<size_t NX, size_t NU, typename T>
+constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request) {
+    return place_gain(A, B, request, reach_units(A, B));
 }
 
 /** @brief z = e^{s·Ts} for one complex pole. */

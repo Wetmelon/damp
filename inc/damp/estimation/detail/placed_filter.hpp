@@ -124,7 +124,8 @@ template<size_t NX, size_t NY, typename T>
     } else {
         //! A numerically singular: place M directly, never dividing by A. A's (near) null space
         //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
-        const auto        direct = place_gain(At, CAt, placed);
+        //! The states in the units C reads them in: A's forgetting in C A is dynamics, not a unit.
+        const auto        direct = place_gain(At, CAt, placed, reach_units(At, Matrix<NX, NY, T>(C.transpose())));
         Matrix<NY, NX, T> Mt = direct.K;
         DesignStatus      status = direct.status;
         out.e = direct.e;
