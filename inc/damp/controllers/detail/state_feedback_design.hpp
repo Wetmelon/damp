@@ -59,7 +59,7 @@ template<size_t NU, typename T>
     if (!mat::all_of(R, [](T v) { return damp::isfinite(v); })) {
         return false;
     }
-    return continuous_gain ? mat::cholesky(R).has_value() : damp::detail::is_psd(R);
+    return continuous_gain ? mat::cholesky(R).has_value() : is_psd(R); // damp::detail's, named in design::detail by riccati.hpp
 }
 
 /**
