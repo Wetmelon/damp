@@ -69,7 +69,7 @@ template<const auto& Res, typename Tick>
 }
 
 /// A loop at 10 kHz on a 50 Hz grid.
-inline constexpr design::PLLSpec kLoop{.frequency = 50.0, .bandwidth = 2.0 * kPi * 20.0, .damping = 0.7};
+inline constexpr design::PLLSpec kLoop{.frequency = 50.0, .natural_frequency = 2.0 * kPi * 20.0, .damping = 0.7};
 inline constexpr auto            kThree = design::pll(kLoop, 1e-4);
 inline constexpr auto            kSingle = design::pll(kLoop, 1e-4, design::SinglePhase{});
 inline constexpr auto            kSequence = design::pll(kLoop, 1e-4, design::PositiveSequence{}, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
@@ -77,7 +77,7 @@ inline constexpr auto            kSequence = design::pll(kLoop, 1e-4, design::Po
 inline constexpr auto kLeaky = design::pll(kLoop, 1e-4, design::SinglePhase{.integrator_leak = 5.0});
 inline constexpr auto kSoftSogi = design::pll(kLoop, 1e-4, design::PositiveSequence{.sogi_gain = 1.0});
 
-inline constexpr auto kTracker = design::encoder_tracker(design::EncoderTrackerSpec{.bandwidth = 500.0}, 1e-4);
+inline constexpr auto kTracker = design::encoder_tracker(design::EncoderTrackerSpec{.natural_frequency = 500.0}, 1e-4);
 
 inline constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3);
 inline constexpr auto kDobBoxed = design::dob({.bandwidth = 50.0}, 1e-3, design::DisturbanceLimits{.lower = {-0.2}, .upper = {0.2}});
@@ -144,10 +144,10 @@ TEST_SUITE("Estimator Laws") {
 
     TEST_CASE("a PLL's ::Tunable retunes its phase loop and its frequency limits") {
         static constinit Law<kSequence, float>::Tunable pll;
-        REQUIRE(pll.set_gains({.frequency = 50.0f, .bandwidth = 100.0f, .damping = 1.0f}));
+        REQUIRE(pll.set_gains({.frequency = 50.0f, .natural_frequency = 100.0f, .damping = 1.0f}));
         CHECK(pll.loop_filter().gains().Kp == doctest::Approx(200.0 / (2.0 * kPi)));
-        CHECK_FALSE(pll.set_gains({.frequency = 50.0f, .bandwidth = -1.0f}));
-        CHECK(pll.gains().bandwidth == 100.0f);
+        CHECK_FALSE(pll.set_gains({.frequency = 50.0f, .natural_frequency = -1.0f}));
+        CHECK(pll.gains().natural_frequency == 100.0f);
         CHECK(pll.set_limits({.lower = 49.0f, .upper = 51.0f}));
         CHECK(pll.limits().upper == 51.0f);
         for (int k = 0; k < 2000; ++k) {
@@ -184,10 +184,10 @@ TEST_SUITE("Estimator Laws") {
         CHECK_FALSE(pll.set_gains(leak(-1.0)));
         CHECK_FALSE(pll.set_gains(design::pll(kLoop, 2e-4, design::SinglePhase{}))); // another period
         CHECK(pll.input().integrator_leak == 0.0f);
-        REQUIRE(pll.set_gains(design::pll({.frequency = 60.0, .bandwidth = 100.0}, 1e-4, design::SinglePhase{.integrator_leak = 2.0})));
+        REQUIRE(pll.set_gains(design::pll({.frequency = 60.0, .natural_frequency = 100.0}, 1e-4, design::SinglePhase{.integrator_leak = 2.0})));
         CHECK(pll.input().integrator_leak == 2.0f);
         CHECK(pll.gains().frequency == 60.0f);
-        CHECK(pll.gains().bandwidth == 100.0f);
+        CHECK(pll.gains().natural_frequency == 100.0f);
         CHECK(pll.phase() == phase);
     }
 
@@ -201,9 +201,9 @@ TEST_SUITE("Estimator Laws") {
         };
         CHECK(widest_gap<kTracker>(3000, tick) < 1e-2f); // counts/s, at 500 counts/s
         static constinit Law<kTracker, float>::Tunable tracker;
-        CHECK(tracker.set_gains({.bandwidth = 1000.0f}));
-        CHECK_FALSE(tracker.set_gains({.bandwidth = 9000.0f})); // ω_bw·Ts = 0.9: the loop is unstable
-        CHECK(tracker.gains().bandwidth == 1000.0f);
+        CHECK(tracker.set_gains({.natural_frequency = 1000.0f}));
+        CHECK_FALSE(tracker.set_gains({.natural_frequency = 9000.0f})); // ω_n·Ts = 0.9: the loop is unstable
+        CHECK(tracker.gains().natural_frequency == 1000.0f);
     }
 
     TEST_CASE("a SOGI-FLL's Law, and ::Tunable's set_gains and set_limits") {
@@ -422,8 +422,8 @@ TEST_SUITE("Estimator Laws") {
         at_its_period(SOGIFLL<T>{kFll}, design::sogi_fll({.frequency = 50.0}, 2e-4));
         redesigns("differentiator", RobustExactDifferentiator<T>{kRate}, design::exact_differentiator({.second_derivative = 50.0}, 1e-3), design::exact_differentiator({.second_derivative = 0.0}, 1e-3));
         at_its_period(RobustExactDifferentiator<T>{kRate}, design::exact_differentiator({.second_derivative = 50.0}, 2e-3));
-        redesigns("encoder tracker", EncoderTracker<T>{kTracker}, design::encoder_tracker({.bandwidth = 900.0}, 1e-4, design::InterpolatePosition{}), design::encoder_tracker({.bandwidth = -1.0}, 1e-4));
-        at_its_period(EncoderTracker<T>{kTracker}, design::encoder_tracker({.bandwidth = 900.0}, 2e-4));
+        redesigns("encoder tracker", EncoderTracker<T>{kTracker}, design::encoder_tracker({.natural_frequency = 900.0}, 1e-4, design::InterpolatePosition{}), design::encoder_tracker({.natural_frequency = -1.0}, 1e-4));
+        at_its_period(EncoderTracker<T>{kTracker}, design::encoder_tracker({.natural_frequency = 900.0}, 2e-4));
         redesigns("DOB", DOB<T>{kDobBoxed}, design::dob({.bandwidth = 80.0, .leak_time = 1.0}, 1e-3), design::dob({.bandwidth = -1.0}, 1e-3));
         at_its_period(DOB<T>{kDob}, design::dob({.bandwidth = 80.0}, 2e-3));
         const auto classical = [](double w, double Ts) { return design::classical_dob<2>(plant_with(3.0), Ts, design::ClassicalDOBSpec{.q_bandwidth = w}); };

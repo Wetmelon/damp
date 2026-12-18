@@ -245,9 +245,9 @@ TEST_SUITE("NaN guards") {
         filter.update(ColVec{1.0f});
         CHECK(filter.state()[0] == 0.0f);
 
-        auto tracker = design::encoder_tracker({.bandwidth = 100.0}, 1e-4);
+        auto tracker = design::encoder_tracker({.natural_frequency = 100.0}, 1e-4);
         REQUIRE(EncoderTracker<float>{tracker.as<float>()}.valid());
-        tracker.gains.bandwidth = big;
+        tracker.gains.natural_frequency = big;
         CHECK_FALSE(EncoderTracker<float>{tracker}.valid());
         CHECK_FALSE(MadgwickFilter<float>{design::madgwick({.beta = big})}.valid());
         CHECK_FALSE(MahonyFilter<float>{design::mahony({.Kp = big, .Ki = 0.0})}.valid());
@@ -319,7 +319,7 @@ TEST_SUITE("NaN guards") {
         //! Each refusal follows a good sample, so a path that leaves the status as it was fails.
         const T                  ts{static_cast<T>(1e-4)};
         const T                  two_pi = T{2} * numbers::pi_v<T>;
-        const design::PLLSpec<T> loop{.frequency = T{50}, .bandwidth = T{100}, .damping = static_cast<T>(0.707)};
+        const design::PLLSpec<T> loop{.frequency = T{50}, .natural_frequency = T{100}, .damping = static_cast<T>(0.707)};
         const auto               wave = [&](int k, T shift) { return damp::cos((two_pi * T{50} * static_cast<T>(k) * ts) + shift); };
         const auto               coasted = [&](T theta, T f) { // θ̂ advanced at f̂ over the period: the prediction
             const T next = theta + (two_pi * f * ts);
@@ -1133,7 +1133,7 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("the encoder tracker, the error-state filter and the quadrature generators refuse a period that is not finite or is negative, and take 0 (#494)", T, float, double) {
         const T Ts = static_cast<T>(1e-3);
         for (const T bad : {-Ts, runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
-            EncoderTracker<T> tracker{design::encoder_tracker({.bandwidth = 100.0}, 1e-3)};
+            EncoderTracker<T> tracker{design::encoder_tracker({.natural_frequency = 100.0}, 1e-3)};
             for (int k = 0; k < 200; ++k) {
                 tracker.predict(Ts);
                 tracker.update(SplitReal<T>{static_cast<T>(2 * k)}, Ts);
@@ -1422,8 +1422,8 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(SmithPredictor<8, T>(PIController<T>{smith.pid}, by_hand).valid());
 
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).success);
-            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = bad}, ts).success);
-            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.natural_frequency = bad}, ts).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.natural_frequency = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
 
             CHECK(design::rls<1>({.memory = T{1}}, ts, design::ParameterLimits<1, T>{.lower = {T{0}}, .upper = {bad}}).status == DesignStatus::invalid_parameter);
             RLS<1, T>               rls{design::rls<1>({.memory = T{1}}, ts)};

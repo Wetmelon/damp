@@ -50,7 +50,7 @@ static constinit Law<kNotch, float> notch; // each sample: y = notch.step(x);
 - An estimator on its own takes `update(y)` with each reading, gives `state()`, and takes `predict(u)` with the input applied until the next reading. A law with an estimator does both in its `step`.
 - Deploy a `constexpr` design as `Law<kRes, float>`, whose gains are constants. Use `Law<kRes, float>::Tunable` to change gains or limits at run time, and `::Dense` for a redesign of the same shape.
 - A `constexpr` design that fails doesn't compile. For a design made at run time, check `res.success` before the first tick (`res.status` says why it failed), and build the runtime from the result, which deduces its type: `LQR law{res.as<float>()};`, `PIDController pid{res.as<float>()};`. Keep `design::` calls out of interrupts.
-- Units: filter cutoffs, centers, and the PLLs' nominal frequency are in Hz. Loop bandwidths, crossovers, and poles are in rad/s. Times are in seconds. Each page gives the unit of every field.
+- Units: filter cutoffs, centers, and the PLLs' nominal frequency are in Hz. Loop bandwidths, natural frequencies, crossovers, and poles are in rad/s. Times are in seconds. Each page gives the unit of every field.
 - There is no heap, and nothing throws. Use `damp::` math on the target, not `std::`.
 - The API changes between 0.x versions. Check a name on its page before using it, because code written for an older version may not compile. The [reference index]({site}reference-index.md) has every public name.
 

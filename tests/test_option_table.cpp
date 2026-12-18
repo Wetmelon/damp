@@ -346,7 +346,7 @@ constexpr bool specs_deduce_in_a_template() {
     constexpr ObserverJordanPoles filter_chain{.blocks = {JordanBlock{T{-1}, 2}}};
     constexpr ObserverGain        filter_gain{.M = kQ};
     constexpr ClassicalDOBSpec    q_filter{.q_bandwidth = T{200}};
-    constexpr PLLSpec             loop{.frequency = T{50}, .bandwidth = 60.0, .damping = 0.75};
+    constexpr PLLSpec             loop{.frequency = T{50}, .natural_frequency = 60.0, .damping = 0.75};
     constexpr TerminalCost        terminal{.Qy = kQ};
     return std::is_same_v<decltype(lq), const LQRCost<1, 1>> && std::is_same_v<decltype(lone), const LQRCost<2, 2, T>> && std::is_same_v<decltype(poles), const Poles<2, T>>
         && std::is_same_v<decltype(chained), const JordanPoles<2, T>> && std::is_same_v<decltype(filter_chain), const ObserverJordanPoles<1, T>>
