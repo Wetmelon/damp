@@ -1,0 +1,3 @@
+An estimator runs `predict` and `update` each tick, and `step` does both. `design::kalman` gives a constant gain from noise and `design::observer` one from poles, both running as a `FixedGainObserver`; `KalmanFilter` keeps the covariance; `ExtendedKalmanFilter` and `UnscentedKalmanFilter` follow a nonlinear model; and `MHE` solves a window of readings under limits. ESO and DOB estimate a disturbance to cancel it.
+
+Attitude and navigation has the complementary, Mahony, and Madgwick filters, the error-state Kalman filters for an IMU with or without a magnetometer, and an inertial navigator with position and heading aiding.

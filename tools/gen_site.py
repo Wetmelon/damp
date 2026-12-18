@@ -312,31 +312,6 @@ TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Embedded toolbox", ["Embedded toolbox"]),
 ]
 GROUP_OF = {t: g for g, ts in TOPIC_GROUPS for t in ts}
-# A group's overview on its page, under its note: how its topics fit together, a paragraph each (Markdown inline).
-GROUP_INTROS = {
-    "Linear algebra": [
-        "Every matrix in Damp has its size in its type: `Matrix<R, C, T>`, `ColVec<N, T>`, and `RowVec<N, T>`, on the stack, with no heap. A literal gives every entry and deduces the size and the scalar, `Matrix{{1.0, 2.0}, {3.0, 4.0}}`, and the same code runs in a `constexpr` design and in a tick on the target.",
-        "Parts of a matrix are views: `block`, `row`, `col`, `diagonal`, and `t()` read and write in place, with no copy. `diag`, `blkdiag`, `hcat`, and `vcat` assemble weights and augmented plants with their sizes deduced.",
-        "Solve, don't invert: `mat::solve(A, b)` factors A the way it suits (Cholesky where it is symmetric positive definite) and returns an empty optional where the system is singular. The eigenvalues, the SVD, `expm`, and the Riccati and Lyapunov solvers are what the designs call; call them yourself for analysis. Each solver returns a result or an optional that says whether it succeeded.",
-        "Scalar math (`damp::sin`, `damp::sqrt`, and the rest) runs at compile time and at run time, where it goes through the math backend your profile picks ([Configuration](configuration.html)). An angle that grows without bound goes in turns, `TurnPhase` and `MultiTurn`; an attitude in `Quaternion` or `DCM`.",
-    ],
-    "Control": [
-        "A law is designed by one call, `design::fn(plant, kTs, spec, options...)`, and deployed as `Law<kRes, T>`, which ticks with `step`. Its limits, integrators, delays, filter, and operating point are options of that call, and the law holds them: it clamps into its limits and its memory holds against the clamp.",
-        "Classical SISO laws (PID, PR, lead-lag, ADRC, Smith predictor, repetitive) run on one input and one reading, tuned by a rule (`SIMC`, `AMIGO`, `LoopShape`) or from gains you have. State feedback (MIMO) closes a loop on every state with an LQ or a placed gain, and adds tracking, a Kalman filter, and delays as options. MPC solves a QP each tick under limits on inputs, outputs, and states. Nonlinear has sliding mode, extremum seeking, and the safety filters that keep a command inside its constraints.",
-        "The [Guide](guide.html) covers what every law shares: limits and anti-windup, delays, who owns a law, and bumpless handover with `track`.",
-    ],
-    "Estimation": [
-        "An estimator runs `predict` and `update` each tick, and `step` does both. `design::kalman` gives a constant gain from noise and `design::observer` one from poles, both running as a `FixedGainObserver`; `KalmanFilter` keeps the covariance; `ExtendedKalmanFilter` and `UnscentedKalmanFilter` follow a nonlinear model; and `MHE` solves a window of readings under limits. ESO and DOB estimate a disturbance to cancel it.",
-        "Attitude and navigation has the complementary, Mahony, and Madgwick filters, the error-state Kalman filters for an IMU with or without a magnetometer, and an inertial navigator with position and heading aiding.",
-    ],
-    "Filters": [
-        "A filter is designed at its sample time, `design::notch({.center = 50.0, .Q = 5.0}, kTs)`, and runs with `step(x)`. First-order sections smooth or remove drift; biquads and their cascades give the second-order shapes and the higher orders, and hold their gain at DC in float far below the sample rate; FIR filters, moving averages, medians, and delays work on a window of samples.",
-        "PLLs and SOGI lock onto a sine: a grid's phase and frequency, or a motor's, from one phase or three.",
-    ],
-    "Identification": [
-        "Identification measures the plant. `RLS` and `FirstOrderPlantEstimator` estimate parameters online while the loop runs, and `ParameterDriftMonitor` says when they move. A relay test and the frequency-response estimator are experiments run on the plant, and `design::fit_friction` fits a friction model to steady-speed data. The test signals, from steps to chirps and binary sequences, excite it.",
-    ],
-}
 # Pages the published site had that the sidebar's groups replaced (#511): each a page that sends a reader on to its successor.
 REDIRECTS = {
     "topic.estimation.html": "group.estimation.html",
@@ -357,19 +332,6 @@ def redirect_page(target: str) -> str:
             f'<body><p>This page moved to <a href="{target}">{target}</a>.</p></body></html>\n')
 
 
-# A topic's overview on its page, under its note: what its pages are for and how they fit, a paragraph each (Markdown inline).
-TOPIC_INTROS: dict[str, list[str]] = {
-    "Matrices and matrix operations": [
-        "A design builds its matrices once, at compile time and in double; a tick multiplies by them each period, in float on most targets. The same `Matrix` serves both: `constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};` in a design, `const auto y = C * x;` in a tick, and `.as<float>()` between the two. Float and double do not mix in one operator.",
-        "The pages run in the order you meet them: `Matrix`, `ColVec`, and `RowVec`; assembling weights and augmented plants with `diag`, `blkdiag`, `hcat`, and `vcat`; reading and writing parts of a matrix in place; solving linear systems; eigenvalues and the SVD; matrix functions such as `expm`; and the Riccati and Lyapunov equations under the LQ designs. Sparse and constant matrices come last: a Jacobian whose zeros are known, as an ESKF's.",
-        "All of it runs in a `constexpr` design. The products, factorizations, and solves have a fixed cost and run on a tick too; the eigenvalue, SVD, and Riccati solvers iterate, and belong in a design.",
-    ],
-    "Scalar math and rotations": [
-        "`damp::sin`, `damp::sqrt`, and the rest run at compile time in a design, and at run time through the math backend your profile picks: `std::` by default, or Damp's own kernels, or a target's ([Configuration](configuration.html#math-backends)). Their domain guards are the same on both paths.",
-        "The scalar functions, the rotations, and the three-phase transforms take angles in radians. An angle a tick integrates from a speed is held in turns on an integer count instead, `TurnPhase` within one turn or `MultiTurn` across many, which does not lose resolution as it grows; `sincos_turns` reads it.",
-        "A `DCM` or a `Quaternion` (Hamilton product) is an active rotation, from the body frame to its parent, and `Euler` holds angles in an intrinsic order, `EulerZYX` for yaw, pitch, and roll. `clarke_transform` takes three phases to αβ and `park_transform` αβ to dq, each with its inverse, amplitude-invariant by default.",
-    ],
-}
 # A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
 GROUP_NOTES = {
     "Linear algebra": "The matrices every design and tick runs on, the linear algebra a design calls, and the scalar math and rotations a tick calls.",
@@ -2530,6 +2492,13 @@ def topic_cards() -> str:
     return "".join(f'<h3 id="{slug(group)}" class="grp"><a href="{group_file(group)}">{esc(group)}</a></h3>{cards_of(titles)}' for group, titles in TOPIC_GROUPS)
 
 
+def topic_intro(name: str) -> list[str]:
+    """A topic's or a group's overview on its page, under its note: the paragraphs of docs/topics/<slug>.md (Markdown inline), what
+    its pages are for and how they fit together."""
+    path = ROOT / "docs" / "topics" / f"{slug(name)}.md"
+    return [" ".join(p.split()) for p in path.read_text(encoding="utf-8").split("\n\n") if p.strip()] if path.exists() else []
+
+
 def topic_example(name: str) -> str:
     """A topic's or a group's own example, a walk across its pages that none of them shows: the lines between `// [example]` and
     `// [end]` of tests/test_topic_<name>.cpp, which the test runner compiles and checks."""
@@ -2541,7 +2510,7 @@ def topic_example(name: str) -> str:
 def group_page(group: str, designs: dict[str, "Design"], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
     """A group's page: its note, its overview, its topics' cards, its own example if it has one, and each topic's note."""
     body = [f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>']
-    body += [f"<p>{md_inline(text)}</p>" for text in GROUP_INTROS.get(group, [])]
+    body += [f"<p>{md_inline(text)}</p>" for text in topic_intro(group)]
     body.append(cards_of(dict(TOPIC_GROUPS)[group]))
     toc: list[tuple[str, str]] = []
     section("example", "Example", topic_example(group), toc, body)
@@ -2560,7 +2529,7 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
     """A topic's overview: a line on each of its main designs, its runtimes, its blocks, its other functions, and the types only its designs take."""
     cat, names = t.title, in_topic("design", t.title)
     body = [f'<h1 class="title">{esc(cat)}</h1>', f'<p class="lede">{esc(CATEGORY_NOTES[cat])}</p>']
-    body += [f"<p>{md_inline(text)}</p>" for text in TOPIC_INTROS.get(cat, [])]
+    body += [f"<p>{md_inline(text)}</p>" for text in topic_intro(cat)]
     toc: list[tuple[str, str]] = []
 
     def rows(ns: list[str]) -> list[list[str]]:
