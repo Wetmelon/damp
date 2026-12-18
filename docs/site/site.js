@@ -169,12 +169,12 @@
         const tree = document.getElementById("tree"), box = document.getElementById("qres");
         const all = (window.dampSearch || []).map(([href, name, where, about, more, known]) => ({
             href, name, where, about, known: known.split(" "), low: name.toLowerCase(), // What an entry's kind adds to its fit: a name with no page, only its header on GitHub, comes after every one with, and a helper's type after a design.
-            kind: href.includes("/blob/") ? 100 : where === "Spec" || where === "Example" || /^block\..*#/.test(href) ? 1.5 : 0,
+            kind: href.includes("/blob/") ? 100 : where === "Spec" || where === "Example" ? 1.5 : /^(block|runtime)\..*#/.test(href) ? 0.5 : 0, // a member after its page, before a page whose name only starts so
             parts: name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(), text: `${about} ${where} ${more}`.toLowerCase(),
         }));
         const starts = w => new RegExp("(?:^|[^\\p{L}\\p{N}])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "u"); // a word that starts so: imu is not in maximum
         // How well one word of the query fits an entry, 0 the best: its name here or elsewhere, the start of it, a word of it, the words about it, a part of its name. No fit: undefined.
-        const fit = (e, w, rx) => e.low === w || e.known.includes(w) ? 0 : e.low.startsWith(w) ? 1 : rx.test(e.parts) ? 2 : rx.test(e.text) ? 3 : e.low.includes(w) && w.length > 3 ? 4 : undefined;
+        const fit = (e, w, rx) => e.low === w ? 0 : e.known.includes(w) ? 0.25 : e.low.startsWith(w) ? 1 : rx.test(e.parts) ? 2 : rx.test(e.text) ? 3 : e.low.includes(w) && w.length > 3 ? 4 : undefined;
         const find = query => {
             const ws = query.toLowerCase().split(/\s+/).filter(Boolean), rx = ws.map(starts), hits = [];
             all.forEach((e, i) => {

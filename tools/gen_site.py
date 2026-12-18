@@ -124,7 +124,7 @@ BLOCKS: dict[str, list[str]] = {
     "Noise and quantization": ["simulation/noise.hpp", "simulation/quantize.hpp"],
     "Recording, export, and sweeps": ["simulation/recorder.hpp", "simulation/npy_export.hpp", "simulation/trace_export.hpp", "simulation/sweep.hpp", "simulation/smoother.hpp"],
     "Views and blocks": ["matrix/block.hpp", "matrix/views.hpp"],
-    "Assembly and arithmetic": ["matrix/concat.hpp", "matrix/core.hpp", "matrix/colvec.hpp", "matrix/rowvec.hpp"],
+    "Assembling matrices": ["matrix/concat.hpp"],  # the arithmetic of core.hpp, colvec.hpp, and rowvec.hpp is on their types' pages
     "Factorizations and linear solves": ["matrix/solve.hpp", "matrix/decomposition.hpp"],
     "Eigenvalues and singular values": ["matrix/eigen.hpp", "matrix/generalized_eigen.hpp", "matrix/svd.hpp"],
     "Matrix functions": ["matrix/functions.hpp"],
@@ -153,11 +153,12 @@ BUILDER_ROWS: dict[str, list[str]] = {
 FUNCTIONS_FIRST: dict[str, list[str]] = {
     "Factorizations and linear solves": ["solve", "cholesky_solve", "lu_solve", "inverse"],
     "Eigenvalues and singular values": [],
-    "Matrix functions": [],
+    "Matrix functions": ["expm", "sqrt", "log", "pow", "sin", "cos", "sincos", "sinh", "cosh", "det", "rank"],
+    "Riccati and Lyapunov equations": ["dare", "care", "lyap", "dlyap"],
 }
 MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: models, laws, and estimators"]
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
-MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Views and blocks", "Assembly and arithmetic", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
+MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 
 # The MATLAB® names page (matlab.html), grouped as python-control's MATLAB compatibility page is: each matlab:: name in
 # one group. A name matlab.hpp takes from another namespace with a using-declaration (bode, step) shows that function.
@@ -235,7 +236,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
-        ("Matrices and matrix equations", ["Views and blocks", "Assembly and arithmetic", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations"]),
+        ("Matrices and matrix equations", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
         ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
         ("Models", MODEL_BLOCKS + ["Stability tests"]),
         ("Attitude and navigation", ["Strapdown mechanization"]),
@@ -335,6 +336,28 @@ GROUP_INTROS = {
         "Identification measures the plant. `RLS` and `FirstOrderPlantEstimator` estimate parameters online while the loop runs, and `ParameterDriftMonitor` says when they move. A relay test and the frequency-response estimator are experiments run on the plant, and `design::fit_friction` fits a friction model to steady-speed data. The test signals, from steps to chirps and binary sequences, excite it.",
     ],
 }
+# Pages the published site had that the sidebar's groups replaced (#511): each a page that sends a reader on to its successor.
+REDIRECTS = {
+    "topic.estimation.html": "group.estimation.html",
+    "topic.filters.html": "group.filters.html",
+    "topic.identification.html": "group.identification.html",
+    "topic.pid-and-single-loop-control.html": "topic.classical-siso.html",
+    "topic.plls-and-signal-analysis.html": "topic.plls-and-sogi.html",
+    "topic.qp-solvers-and-safety-filters.html": "topic.mpc.html",
+    "topic.state-feedback-and-mpc.html": "group.control.html",
+    "topic.toolbox.html": "topic.embedded-toolbox.html",
+}
+
+
+def redirect_page(target: str) -> str:
+    """A page that sends its reader on to @p target, and tells search engines that is where it went."""
+    return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="{SITE_URL}{target}">'
+            f'<meta http-equiv="refresh" content="0; url={target}"><meta name="robots" content="noindex"></head>'
+            f'<body><p>This page moved to <a href="{target}">{target}</a>.</p></body></html>\n')
+
+
+# A topic's overview on its page, under its note: what its pages are for and how they fit, a paragraph each (Markdown inline).
+TOPIC_INTROS: dict[str, list[str]] = {}
 # A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
 GROUP_NOTES = {
     "Linear algebra": "The matrices every design and tick runs on, the linear algebra a design calls, and the scalar math and rotations a tick calls.",
@@ -487,6 +510,27 @@ def page_headers() -> list[Path]:
 # spans alike ("[s] back" becomes "[s]back"), and links "[u] (left)" to "left": cppalliance/mrdocs#1394
 # and #1395. Its copy of the headers carries this character there instead, which Corpus reads as a space.
 SPACE = ""
+LBRACKET = ""  # a "[" that no "]" closes on its line (a half-open interval), which MrDocs would close with a "]" at the line's end
+FILE_DOCS = "damp_file_docs"  # the namespace of the stand-ins that carry each header's @file comment through MrDocs, which drops a file's comment
+
+
+def mask_comment(line: str) -> str:
+    """A comment's line with each "] " masked, and each "[" that no "]" after it closes on the line, but a block of math's @f[ and LaTeX's \\[."""
+    line = line.replace("] ", "]" + SPACE)
+    return "".join(LBRACKET if ch == "[" and "]" not in line[i:] and line[max(i - 2, 0):i] != "@f" and line[i - 1:i] != "\\" else ch for i, ch in enumerate(line))
+
+
+def file_doc_name(header: str) -> str:
+    """The stand-in struct of @p header's @file comment: f_matrix_svd for matrix/svd.hpp."""
+    return "f_" + re.sub(r"\W", "_", header.removesuffix(".hpp"))
+
+
+def with_file_doc(text: str, header: str) -> str:
+    """@p text with its @file comment repeated on a stand-in struct after it, so that MrDocs parses its lists, math, code, and @see."""
+    m = re.search(r"/\*\*[ \t]*\n[ \t]*\*[ \t]*@file[^\n]*\n(.*?\*/)", text, re.S)
+    if not m:
+        return text
+    return text[:m.end()] + f"\nnamespace {FILE_DOCS} {{\n/**\n{m.group(1)}\nstruct {file_doc_name(header)} {{}};\n}}\n" + text[m.end():]
 
 
 def mask_brackets(text: str) -> str:
@@ -495,10 +539,10 @@ def mask_brackets(text: str) -> str:
     for line in text.splitlines(keepends=True):
         if in_block or line.lstrip().startswith("/*"):
             in_block = "*/" not in line
-            line = line.replace("] ", "]" + SPACE)
+            line = mask_comment(line)
         elif "//" in line:
             code, _, note = line.partition("//")
-            line = code + "//" + note.replace("] ", "]" + SPACE)
+            line = code + "//" + mask_comment(note)
         out.append(line)
     return "".join(out)
 
@@ -525,7 +569,7 @@ def mrdocs_key(mrdocs: Path) -> str:
     import inspect
 
     h = hashlib.sha256(str(mrdocs.resolve()).encode())
-    for f in (mask_brackets, code_tables, code_words, page_headers, run_mrdocs):
+    for f in (mask_comment, mask_brackets, with_file_doc, code_tables, code_words, page_headers, run_mrdocs):
         h.update(inspect.getsource(f).encode())
     h.update(repr((sorted(SKIP_DIRS), sorted(SKIP_FILES))).encode())
     for p in sorted(INC.rglob("*.hpp")):
@@ -542,7 +586,7 @@ def run_mrdocs(mrdocs: Path, work: Path) -> Path:
     for p in INC.rglob("*.hpp"):
         dst = inc / p.relative_to(INC)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(mask_brackets(code_tables(code_words(p.read_text(encoding="utf-8")))), encoding="utf-8")
+        dst.write_text(mask_brackets(code_tables(code_words(with_file_doc(p.read_text(encoding="utf-8"), p.relative_to(INC / "damp").as_posix())))), encoding="utf-8")
     tu = work / "tu.cpp"
     tu.write_text('#include "damp/control.hpp"\n')
     (work / "compile_commands.json").write_text(
@@ -580,7 +624,8 @@ class Corpus:
     """MrDocs' symbols by id, the option types by kind, and the pages that exist."""
 
     def __init__(self, xml: Path):
-        self.root = ET.fromstring(xml.read_text(encoding="utf-8").replace(SPACE, " "))
+        self.root = ET.fromstring(xml.read_text(encoding="utf-8").replace(SPACE, " ").replace(LBRACKET, "["))
+        join_split_notes(self.root)
         self.by_id: dict[str, ET.Element] = {}
         for e in self.root.iter():
             i = e.find("id")
@@ -593,6 +638,7 @@ class Corpus:
         for recs in self.records.values():
             recs.sort(key=lambda x: x.find("template/primary") is not None)
         self.typedefs = [t for t in self.root.iter("typedef") if self.scope(t) == "damp"]
+        self.file_docs = {r.findtext("name") or "": r for r in self.root.iter("record") if self.scope(r) == FILE_DOCS}  # each header's @file comment (with_file_doc)
         self.design_fns: dict[str, list[ET.Element]] = {}  # the public design:: functions by name
         for f in self.root.iter("function"):
             if f.find("loc/defLoc") is not None and self.scope(f) == "damp::design":
@@ -632,7 +678,7 @@ class Corpus:
             if e.find("template/primary") is not None:
                 continue
             parent = self.by_id.get(e.findtext("parent") or "", ET.Element("x"))
-            if parent.tag == "namespace" and not {"detail", "design"} & set(self.scope(e).split("::")):
+            if parent.tag == "namespace" and not {"detail", "design", FILE_DOCS} & set(self.scope(e).split("::")):
                 out.setdefault(header_of(e), []).append(e)
         return {h: sorted(es, key=line_of) for h, es in out.items()}
 
@@ -654,6 +700,31 @@ class Corpus:
 
     def functions(self, name: str) -> list[ET.Element]:
         return sorted(self.design_fns.get(name, []), key=line_of)
+
+
+def join_split_notes(root: ET.Element) -> None:
+    """MrDocs ends a @note at inline math and leaves the rest of its sentence as a paragraph after it: that paragraph is put back in the note."""
+    for parent in list(root.iter()):
+        kids = list(parent)
+        for a, b in zip(kids, kids[1:]):
+            inner = a.find("blocks") if a.tag == "admonition" else None
+            rest = b.find("children") if b.tag == "paragraph" else None
+            if inner is None or rest is None or not len(inner) or inner[-1].tag != "paragraph" or not len(rest) or rest[0].tag != "math":
+                continue
+            last = inner[-1].find("children")
+            if last is None or "".join(t.text or "" for t in last.iter("literal")).rstrip().endswith((".", "!", "?")):
+                continue
+            ET.SubElement(ET.SubElement(last, "text"), "literal").text = " "
+            for n in list(rest):
+                last.append(n)
+            parent.remove(b)
+
+
+def public_header(header: str) -> str:
+    """The header a user includes for @p header (damp/matrix/core.hpp): itself, or the one its IWYU pragma names (damp/matrix/matrix.hpp)."""
+    path = INC / header
+    m = re.search(r'IWYU pragma: private, include "([^"]+)"', path.read_text(encoding="utf-8")) if path.exists() else None
+    return m.group(1) if m else header
 
 
 def header_of(e: ET.Element) -> str:
@@ -759,8 +830,8 @@ def declaration(f: ET.Element, qualified: str) -> str:
         if req:
             head += f"    requires{req if req.startswith('(') else ' ' + req}\n"
     returns = "" if f.findtext("funcClass") == "constructor" else type_text(f.find("returnType")) + " "
-    pre = ("constexpr " if f.findtext("constexpr") else "") + returns + f"{qualified}("
-    ps = [f"{type_text(p.find('type'))} {p.findtext('name') or ''}".strip() + (f" = {p.findtext('default')}" if p.findtext("default") else "") for p in f.findall("params/param")]
+    pre = ("static " if f.findtext("storageClass") == "static" else "") + ("constexpr " if f.findtext("constexpr") else "") + returns + f"{qualified}("
+    ps = [param_text(p) + (f" = {p.findtext('default')}" if p.findtext("default") else "") for p in f.findall("params/param")]
     end = ") const;" if f.find("isConst") is not None else ");"
     one = pre + ", ".join(ps) + end
     if len(one) <= 100:
@@ -768,6 +839,13 @@ def declaration(f: ET.Element, qualified: str) -> str:
     if len(pre) > 48:  # a long return type: the parameters on lines of their own, indented
         return head + pre + "\n    " + ",\n    ".join(ps) + end
     return head + pre + (",\n" + " " * len(pre)).join(ps) + end
+
+
+def param_text(p: ET.Element) -> str:
+    """A parameter as declared, `const Matrix<N, N, T>& A`; a reference to an array as C++ spells it, `const T (&... rows)[Ns]`."""
+    t, n = type_text(p.find("type")), p.findtext("name") or ""
+    m = re.fullmatch(r"(.*)\[(\w+)\]&(\.\.\.)?", t)
+    return f"{m.group(1)} (&{m.group(3) or ''} {n})[{m.group(2)}]".replace("& ", "&") if m and n else f"{t} {n}".strip()
 
 
 def bare_type(p: ET.Element) -> str:
@@ -838,7 +916,7 @@ def block(b: ET.Element, c: Corpus) -> str:
         return f"<pre><code class=hl>{esc(b.findtext('literal'))}</code></pre>"
     if k == "admonition":
         kind = b.findtext("admonish") or "note"
-        return f'<div class="adm"><b>{esc(kind.capitalize())}</b>{blocks(b.find("blocks"), c)}</div>'
+        return f'<div class="adm {esc(kind)}"><b>{esc(kind.capitalize())}</b>{blocks(b.find("blocks"), c)}</div>'
     if k == "heading":
         return f"<h4>{inlines(b, c)}</h4>"
     return ""
@@ -1082,7 +1160,7 @@ def md_inline(s: str) -> str:
 
     def link(m: re.Match[str]) -> str:
         href = m.group(2)
-        return f'<a href="{doc_href(href, "README.md")}">{m.group(1)}</a>'
+        return f'<a href="{href if re.fullmatch(r"[\w.-]+\.html(?:#[\w-]*)?", href) else doc_href(href, "README.md")}">{m.group(1)}</a>'
 
     return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, out)
 
@@ -1139,6 +1217,7 @@ def to_markdown(body: str) -> str:
     t = re.sub(r"<table.*?</table>", grid, t, flags=re.S)
     t = re.sub(r"\\\((.*?)\\\)", r"$\1$", t, flags=re.S)
     t = re.sub(r"\\\[(.*?)\\\]", r"\n$$\n\1\n$$\n", t, flags=re.S)
+    t = re.sub(r"<a [^>]*>\s*<b>(.*?)</b>\s*<span>(.*?)</span>\s*(?:<small>(.*?)</small>)?\s*</a>", lambda m: f"\n- {m.group(1)}: {m.group(2)}" + (f" ({m.group(3)})" if m.group(3) else "") + "\n", t, flags=re.S)
     t = re.sub(r"<summary>(.*?)</summary>", lambda m: "\n\n- " + m.group(1).replace('<span class=s>', ": ") + "\n", t, flags=re.S)
     t = re.sub(r"<h([1-4])[^>]*>(.*?)</h\1>", lambda m: f"\n\n{'#' * int(m.group(1))} {m.group(2)}\n\n", t, flags=re.S)
     t = re.sub(r"<li[^>]*>(?:\s*<p[^>]*>)?", "\n- ", t)
@@ -1369,7 +1448,7 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
     tree = []
     for cat, names in CATEGORIES["design"]:
         main, more = functions([n for n in names if n not in MORE]), functions([n for n in names if n in MORE])
-        pages = [(page_file("block", n), n, ", ".join(e.findtext("name") or "" for e in block_symbols(n, c))) for n in in_topic("block", cat)]
+        pages = [(page_file("block", n), n, ", ".join(dict.fromkeys(m for e in block_symbols(n, c) if not (m := e.findtext("name") or "").startswith("operator")))) for n in in_topic("block", cat)]
         types = [(page_file("runtime", n), n, plain_text(brief(c.records[n][0], c))) for n in in_topic("runtime", cat) if n in CORE_TYPES]
         runtimes = [(page_file("runtime", n), n, plain_text(brief(c.records[n][0], c))) for n in in_topic("runtime", cat) if n not in CORE_TYPES]
         # Pages of blocks are what the Toolbox is for, and a detail of any topic with designs. A topic's core types lead it.
@@ -1966,21 +2045,52 @@ def callable_by_users(f: ET.Element, c: Corpus) -> bool:
 
 
 def one_of_each(fs: list[ET.Element]) -> list[ET.Element]:
-    """@p fs with a const and a non-const twin (data(), operator()) shown once: the first of each name and parameter list."""
-    seen: set[tuple[str, tuple[str, ...]]] = set()
-    out = []
+    """@p fs with a const and a non-const twin (data(), operator()) shown once, the writable one; overloads that differ in their
+    constraints alone (diag of a vector and of a matrix) each."""
+    at: dict[tuple[str, tuple[str, ...], str], int] = {}
+    out: list[ET.Element] = []
     for f in fs:
-        key = (f.findtext("name") or "", tuple(type_text(p.find("type")) for p in f.findall("params/param")))
-        if key not in seen:
-            seen.add(key)
+        key = (f.findtext("name") or "", tuple(type_text(p.find("type")) for p in f.findall("params/param")), (f.findtext("template/requires") or "").strip())
+        if key not in at:
+            at[key] = len(out)
             out.append(f)
+        elif out[at[key]].find("isConst") is not None and f.find("isConst") is None:
+            out[at[key]] = f
     return out
 
 
+def inherited_with_page(f: ET.Element, rec: ET.Element, c: Corpus) -> bool:
+    """Whether @p f is a member @p rec inherits from a type with a page of its own, which shows it: a Quaternion's block()."""
+    parent = c.by_id.get(f.findtext("parent") or "")
+    return f.findtext("parent") != rec.findtext("id") and parent is not None and (parent.findtext("name") or "") in c.type_pages
+
+
 def own_functions(rec: ET.Element, c: Corpus) -> list[ET.Element]:
-    """A type's public functions a caller uses: no constructor, destructor, or operator but the call operator, none that only refuses, no internal, and each const twin once."""
+    """A type's public functions a caller uses: its operators but assignment, and no constructor, destructor, conversion, one that only
+    refuses, an internal, or one it inherits from a type with a page of its own; each const twin once."""
     return one_of_each([f for f in c.members(rec, "functions") + c.members(rec, "staticFunctions") if f.findtext("funcClass") in (None, "normal") and not plain_text(brief(f, c)).startswith("Refuses")
-                        and (f.findtext("name") == "operator()" or not re.match(r"operator\b|~", f.findtext("name") or "")) and callable_by_users(f, c)])
+                        and not re.match(r"operator=$|~", f.findtext("name") or "") and callable_by_users(f, c) and not inherited_with_page(f, rec, c)])
+
+
+def inherits(rec: ET.Element, c: Corpus) -> str:
+    """A line naming the public bases of @p rec that have a page, whose members it has too."""
+    names = [n for b in rec.findall("bases/baseInfo") if b.findtext("access") in (None, "public") for n in re.findall(r"\w+", type_text(b.find("type"))) if n in c.type_pages]  # ColVec's base is detail::VectorEntries<Matrix<N, 1, T>, …>
+    links = " and ".join(f'<a href="{c.type_pages[n]}"><code>{esc(n)}</code></a>' for n in dict.fromkeys(names))
+    return f"<p>It has every member of {links} too.</p>" if names else ""
+
+
+def fn_anchor(f: ET.Element) -> str:
+    """The id of a function's row, unique on its page: its name and its line, f-solve-412."""
+    return f"f-{slug(f.findtext('name') or '') or 'f'}-{line_of(f)}"
+
+
+def call_name(f: ET.Element, c: Corpus) -> str:
+    """A function as a call spells it: a free function with its namespace below damp (mat::solve), and the template arguments its caller writes (block<R, C>)."""
+    name = f.findtext("name") or ""
+    parent = c.by_id.get(f.findtext("parent") or "")
+    ns = c.scope(f).removeprefix("damp").removeprefix("::") if parent is not None and parent.tag == "namespace" else ""
+    targs = [tp.findtext("name") or "" for tp in spelled_tparams(f)]
+    return (f"{ns}::" if ns else "") + name + (f"<{', '.join(targs)}>" if targs else "")
 
 
 def function_rows(fs: list[ET.Element], c: Corpus) -> str:
@@ -1988,7 +2098,7 @@ def function_rows(fs: list[ET.Element], c: Corpus) -> str:
     out = ""
     for f in fs:
         name = f.findtext("name") or ""
-        call = f"{name}({', '.join((p.findtext('name') or type_text(p.find('type'))) + ('...' if is_pack(p) else '') for p in f.findall('params/param'))})"  # an unnamed parameter by its type: Matrix(const Matrix&)
+        call = f"{call_name(f, c)}({', '.join((p.findtext('name') or type_text(p.find('type'))) + ('...' if is_pack(p) else '') for p in f.findall('params/param'))})"  # an unnamed parameter by its type: Matrix(const Matrix&)
         body, secs = split_sections(f.find("doc/document"))
         inner = f'<pre class="decl"><code class=hl>{esc(declaration(f, name))}</code></pre>' + blocks(body, c)
         docs = [(p.findtext("name") or "", stopped(inlines(p, c))) for p in f.findall("doc/params/param")]
@@ -1996,7 +2106,10 @@ def function_rows(fs: list[ET.Element], c: Corpus) -> str:
         ret = f.find("doc/returns/returns")
         inner += f"<p>Returns: {inlines(ret, c)}</p>" if ret is not None else ""
         inner += "".join(f"<h4>{t}</h4>{blocks(secs[t], c)}" for t in SECTIONS if t in secs)
-        out += details(f"<code class=hl>{esc(call)};</code><span class=s>{stopped(brief(f, c))}</span>", inner)
+        inner += "".join(block(a, c) for a in secs.get("MATLAB", []))
+        for title, entries in zip(("References", "See also"), sees([f], c)):
+            inner += f'<h4>{title}</h4><ul class="plain">' + "".join(f"<li>{r}</li>" for r in entries) + "</ul>" if entries else ""
+        out += details(f"<code class=hl>{esc(call)};</code><span class=s>{stopped(brief(f, c))}</span>", inner, id_=fn_anchor(f))
     return f'<div class="rows forms">{out}</div>' if out else ""
 
 
@@ -2020,7 +2133,7 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     rec = c.records[name][0]
     header = header_of(rec)
     body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
-            f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(header)}"><b>&lt;{esc(header)}&gt;</b></a></span><span>Category <b>{esc(cat)}</b></span></div>']
+            f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(public_header(header))}"><b>&lt;{esc(public_header(header))}&gt;</b></a></span><span>Category <b>{esc(cat)}</b></span></div>']
     toc: list[tuple[str, str]] = []
     text, secs = split_sections(rec.find("doc/document"))
     members = next((b for b in text if b.tag == "code" and (t := md_table(b)) and t[0][0] == "Member"), None)
@@ -2048,7 +2161,7 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     if mute := [n for n in mute if n not in told]:
         warn(f"{name}'s {', '.join(mute)}: no @brief and no row in its Member table ({header})")
     rows = "".join(titled(x, function_rows([f for f in own_functions(x, c) if brief(f, c)], c)) for x in forms)
-    section("functions", "Object functions", listed + (f"<h3>Declarations</h3>{rows}" if listed and rows else rows), toc, body)
+    section("functions", "Object functions", inherits(rec, c) + listed + (f"<h3>Declarations</h3>{rows}" if listed and rows else rows), toc, body)
     section("related", "Related functions", function_rows([f for f in c.symbols_of(header.removeprefix("damp/"), ("function",)) if brief(f, c)], c), toc, body)
     section("fields", "Fields", fields_table(rec, c), toc, body)
     section("tparams", "Template arguments", tparams_table(rec, c), toc, body)
@@ -2066,23 +2179,25 @@ def block_symbols(title: str, c: Corpus) -> list[ET.Element]:
 
 def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, str]]]:
     """A page of small blocks: each type of its headers with its fields and functions, then the enums and the free functions."""
-    heads = "".join(f'<span>Header <a href="{GITHUB}/blob/main/inc/damp/{h}"><b>&lt;damp/{h}&gt;</b></a></span>' for h in BLOCKS[title])
+    heads = "".join(f'<span>Header <a href="{GITHUB}/blob/main/inc/{h}"><b>&lt;{h}&gt;</b></a></span>' for h in dict.fromkeys(public_header(f"damp/{h}") for h in BLOCKS[title]))
     symbols = block_symbols(title, c)
     body = [f'<h1 class="title">{esc(title)}</h1>', f'<p class="lede">{md_inline(" ".join(file_brief(h) for h in BLOCKS[title]))}</p>',
             f'<div class="meta">{heads}<span>Category <b>{esc(cat)}</b></span></div>']
-    examples = "".join(file_examples(h) for h in BLOCKS[title])
+    files = [r for h in BLOCKS[title] if (r := c.file_docs.get(file_doc_name(h))) is not None]
     toc: list[tuple[str, str]] = []
-    section("example", "Example", examples, toc, body)
+    section("overview", "Overview", "".join(blocks(split_sections(r.find("doc/document"))[0], c) for r in files), toc, body)
     functions = one_of_each([e for e in symbols if e.tag == "function" and callable_by_users(e, c)])
     if title in FUNCTIONS_FIRST:
         lead = FUNCTIONS_FIRST[title]
-        functions.sort(key=lambda e: lead.index(e.findtext("name") or "") if (e.findtext("name") or "") in lead else len(lead))  # stable: the rest keep the header's order
+        triangular = lambda e: any("Triangle" in type_text(p.find("type")) for p in e.findall("params/param"))  # noqa: E731: solve(L, B) after solve(A, B)
+        functions.sort(key=lambda e: (lead.index(e.findtext("name") or "") if (e.findtext("name") or "") in lead else len(lead), triangular(e)))  # stable: the rest keep the header's order
         section("functions", "Functions", function_rows(functions, c), toc, body)
     for e in symbols:
         name = e.findtext("name") or ""
         if e.tag == "record" and brief(e, c):
-            text, _ = split_sections(e.find("doc/document"))
-            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c) + fields_table(e, c) + function_rows([f for f in constructors(e, c) + own_functions(e, c) if brief(f, c)], c), toc, body)
+            text, secs = split_sections(e.find("doc/document"))
+            matlab = "".join(block(a, c) for a in secs.get("MATLAB", []))
+            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c) + matlab + fields_table(e, c) + inherits(e, c) + function_rows([f for f in constructors(e, c) + own_functions(e, c) if brief(f, c)], c), toc, body)
         elif e.tag == "concept" and brief(e, c):
             text, _ = split_sections(e.find("doc/document"))
             section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c), toc, body)
@@ -2091,6 +2206,8 @@ def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, st
             section(name, name, f"<p>{stopped(brief(e, c))}</p>" + table(["Value", "Meaning"], [[f"<code>{esc(v.findtext('name'))}</code>", stopped(brief(v, c))] for v in consts]), toc, body)
     if title not in FUNCTIONS_FIRST:
         section("functions", "Functions", function_rows(functions, c), toc, body)
+    section("algorithm", "Algorithm", "".join(blocks(split_sections(r.find("doc/document"))[1].get("Algorithm", []), c) for r in files), toc, body)
+    see_sections(files, c, toc, body)
     return "\n".join(body), toc
 
 
@@ -2334,8 +2451,9 @@ INDEX_LINKS = '<p>Every public name is in the <a href="reference.html">reference
 
 
 def counted(cat: str) -> str:
-    """How many pages a topic has, by kind: 7 functions, 5 runtimes."""
-    ns = [(len(in_topic(k, cat)), what) for k, what in (("design", "function"), ("runtime", "runtime"), ("block", "page of blocks"))]
+    """How many pages a topic has, by kind: 3 types, 7 functions, 5 runtimes."""
+    types = [n for n in in_topic("runtime", cat) if n in CORE_TYPES]
+    ns = [(len(types), "type"), (len(in_topic("design", cat)), "function"), (len(in_topic("runtime", cat)) - len(types), "runtime"), (len(in_topic("block", cat)), "page of blocks")]
     return ", ".join(f"{n} {what.replace('page', 'pages') if n > 1 and ' ' in what else what + 's' * (n > 1)}" for n, what in ns if n)
 
 
@@ -2373,12 +2491,8 @@ def group_page(group: str, designs: dict[str, "Design"], c: Corpus) -> tuple[str
     body += [f"<p>{md_inline(text)}</p>" for text in GROUP_INTROS.get(group, [])]
     body.append(cards_of(dict(TOPIC_GROUPS)[group]))
     toc: list[tuple[str, str]] = []
-    for t in dict(TOPIC_GROUPS)[group]:
-        rows = [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", t) if n in CORE_TYPES]
-        rows += [[f'<a href="{page_file("design", n)}"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in in_topic("design", t) if n not in MORE and n in designs]
-        rows += [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", t) if n not in CORE_TYPES]
-        rows += [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in in_topic("block", t)]
-        inner = f'<p>{esc(CATEGORY_NOTES[t])} <a href="{topic_file(t)}">The topic</a>.</p>' + lead_example(t, designs, c) + (table(["Page", "What it does"], rows, "cat") if rows else "")
+    for t in dict(TOPIC_GROUPS)[group]:  # each topic's note and example; its pages are listed on its own page
+        inner = f"<p>{esc(CATEGORY_NOTES[t])}</p>" + lead_example(t, designs, c) + f'<p class="more">Every page of {esc(t)} is on <a href="{topic_file(t)}">its topic page</a>.</p>'
         section(slug(t), t, inner, toc, body)
     return "\n".join(body), toc
 
@@ -2392,6 +2506,7 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
     """A topic's overview: a line on each of its main designs, its runtimes, its blocks, its other functions, and the types only its designs take."""
     cat, names = t.title, in_topic("design", t.title)
     body = [f'<h1 class="title">{esc(cat)}</h1>', f'<p class="lede">{esc(CATEGORY_NOTES[cat])}</p>']
+    body += [f"<p>{md_inline(text)}</p>" for text in TOPIC_INTROS.get(cat, [])]
     toc: list[tuple[str, str]] = []
 
     def rows(ns: list[str]) -> list[list[str]]:
@@ -2424,7 +2539,7 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
         cells = [x.strip() for x in line.strip().strip("|").split("|")]
         if not line.startswith("|") or len(cells) < 2 or set(cells[0]) <= set("-: "):
             continue
-        for i, name in enumerate(dict.fromkeys(re.findall(r"`(?:design::)?(\w+)", cells[1]))):
+        for i, name in enumerate(dict.fromkeys(re.findall(r"`(?:\w+::)*(\w+)", cells[1]))):
             words.setdefault(name, []).append(cells[0].replace("`", ""))
             if len(cells) == 2 and i == 0:  # the table of names: the row's first answer is the tool for each of them
                 known.setdefault(name, []).extend(x.lower() for x in re.findall(r"`(\w+)`", cells[0]))
@@ -2435,7 +2550,16 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
         if len(initials := re.sub(r"[^A-Z]", "", n)) > 2 and initials != n:
             known[n].append(initials.lower())
 
+    # A name is also known by MATLAB®'s, which its note gives: wrap_pi by wraptopi.
+    for e in (e for tag in ("function", "record") for e in c.root.iter(tag)):
+        for a in e.findall("doc/document/admonition"):
+            text = "".join(t.text or "" for t in a.iter("literal"))
+            if "Compare with MATLAB" in text:
+                said = re.findall(r"MATLAB®?['’]s\s+([A-Za-z]\w*)", text) + re.findall(r"\b([a-z]\w*)\(", text)
+                known.setdefault(e.findtext("name") or "", []).extend(dict.fromkeys(w.lower() for w in said if w.lower() not in {"the", "a", "its", "function", "and"}))
+
     out: list[list[str]] = []
+    seen: set[tuple[str, str]] = set()
 
     def add(href: str, name: str, where: str, summary: str, more: str = "") -> None:
         out.append([href, name, where, plain_text(summary), " ".join([more, *words.get(name, [])]).strip(), " ".join(known.get(name, []))])
@@ -2466,10 +2590,30 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
     functions(more=True)
     for title in BLOCKS:
         add(page_file("block", title), title, next(c for c, ns in CATEGORIES["block"] if title in ns), " ".join(file_brief(h) for h in BLOCKS[title]))
+    def once(page: str, name: str) -> bool:  # an overloaded name once per page, at its first row
+        if (page, name) in seen:
+            return False
+        seen.add((page, name))
+        return True
+
+    def members(page: str, rec: ET.Element, owner: str) -> None:
+        for f in own_functions(rec, c):
+            if brief(f, c) and not (m := f.findtext("name") or "").startswith("operator") and once(page, f"{owner}::{m}"):
+                add(f"{page}#{fn_anchor(f)}", m, owner, brief(f, c))
+
+    # A tie goes to the earlier entry: a free function, then a member of the types every design and tick uses (transpose finds
+    # Matrix's), then a member of a type on a page of blocks (FixedStepSolver's solve after mat::solve).
     for title in BLOCKS:
         for e in block_symbols(title, c):
             n = e.findtext("name") or ""
-            add(f"{page_file('block', title)}#{'functions' if e.tag == 'function' else n}", n, title, brief(e, c))
+            if not n.startswith("operator") and once(page_file("block", title), n):
+                add(f"{page_file('block', title)}#{fn_anchor(e) if e.tag == 'function' else n}", n, title, brief(e, c))
+    for n in CORE_TYPES:
+        members(page_file("runtime", n), c.records[n][0], n)
+    for title in BLOCKS:
+        for e in block_symbols(title, c):
+            if e.tag == "record":
+                members(page_file("block", title), e, e.findtext("name") or "")
     for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
         m = re.search(r"@brief\s+(.*)", h.read_text(encoding="utf-8"))
         add(f"{GITHUB}/tree/main/{h.parent.relative_to(ROOT).as_posix()}", h.parent.name, "Example", esc(m.group(1).strip()) if m else "", h.parent.parent.name)
@@ -2642,7 +2786,11 @@ def main() -> int:
     rank = {f: i for i, f in enumerate(order)}
     write(ONE_PAGE, "All pages", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
     (BUILD / "search.js").write_text(search_data(tree, designs, c, option_recs, spec_recs, headings), encoding="utf-8", newline="\n")
-    urls = "".join(f"<url><loc>{SITE_URL}{'' if f == 'index.html' else f}</loc></url>\n" for f in sorted(p.name for p in BUILD.glob("*.html")) if f != ONE_PAGE)
+    for old, new in REDIRECTS.items():
+        if (BUILD / old).exists() or not (BUILD / new).exists():
+            sys.exit(f"gen_site: REDIRECTS: {old} is a page again, or {new} is no page")
+        (BUILD / old).write_text(redirect_page(new), encoding="utf-8", newline="\n")
+    urls = "".join(f"<url><loc>{SITE_URL}{'' if f == 'index.html' else f}</loc></url>\n" for f in sorted(p.name for p in BUILD.glob("*.html")) if f != ONE_PAGE and f not in REDIRECTS)
     (BUILD / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8", newline="\n")
     for f in ("style.css", "site.js", "icon.svg", "card.png"):
         shutil.copyfile(SITE / f, BUILD / f)

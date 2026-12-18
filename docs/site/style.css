@@ -216,6 +216,7 @@ ul.takers{list-style:none;padding-left:0}ul.takers>li{margin:0 0 16px}ul.takers 
 .adm{border-left:3px solid var(--rule);padding:2px 0 2px 14px;margin:12px 0}
 .adm>b{display:block;font-size:13px;color:var(--mute);font-weight:600}
 .adm p{margin:4px 0}
+.adm.warning{border-left-color:var(--red)}.adm.warning>b{color:var(--red)}
 
 /* On this page */
 nav.toc{position:sticky;top:57px;align-self:start;padding:34px 0;font-size:14px}
