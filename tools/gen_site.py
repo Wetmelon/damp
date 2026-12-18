@@ -217,7 +217,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Biquads and cascades", ["lowpass_2nd", "lowpass", "lowpass_sections", "highpass_2nd", "highpass_sections", "bandpass", "notch", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
         ("FIR and averages", ["fir"]),
         ("PLLs and SOGI", ["pll", "sogi_fll", "sogi", "mstogi", "exact_differentiator"]),
-        ("Identification and adaptation", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test", "frequency_response_estimator", "fit_friction", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
+        ("Identification and adaptation", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test", "frequency_response_estimator", "fit_fopdt", "fit_friction", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
         ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),

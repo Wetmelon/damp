@@ -68,6 +68,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/fopdt.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -321,6 +322,20 @@ public:
 
     /** @brief The pair {K, τ}, steady_state_gain() and time_constant(); zeros when not valid(). */
     constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{steady_state_gain(), time_constant()}; }
+
+    /**
+     * @brief The plant as the model design::pid tunes on, `FOPDT{.K, .L = 0, .tau}`; K = 0 when not valid(), which design::pid refuses.
+     *
+     * The estimate has no dead time, so `L` is 0: give `design::SIMC` a `.tau_c`, and the loop's delay as
+     * an `InputDelay`. Check confidence() before you tune on it.
+     *
+     * @code
+     * if (estimator.valid() && estimator.confidence() > 0.9f) {
+     *     const auto res = design::pid(estimator.model(), kTs, design::SIMC{.tau_c = 0.05f});
+     * }
+     * @endcode
+     */
+    [[nodiscard]] constexpr design::FOPDT<T> model() const { return {.K = steady_state_gain(), .L = T{0}, .tau = time_constant()}; }
 
     /**
      * @brief True when the estimate is physically plausible: the design succeeded, an update has run, and the pole a is inside (0, 1).
@@ -774,14 +789,14 @@ ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>&) -> Paramete
  * confidence or a threshold of the gate is not finite.
  *
  * @code
- * AdaptationGate<2, float> gate{0.8f, ColVec{0.5f, 0.1f}}; // confidence ≥ 0.8; steps of at most 0.5 in K and 0.1 s in τ
+ * AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}}; // AdaptationGate<2, float>: confidence ≥ 0.8; steps of at most 0.5 in K and 0.1 s in τ
  * // when an estimate is to be used:
  * const auto d = gate.evaluate(estimator.valid(), estimator.confidence(), estimator.parameters());
  * if (d.allow_update) { } // apply gate.accepted_parameters()
  * @endcode
  *
- * It has no design. One without arguments allows every set of a valid estimator, which is continuous
- * adaptation.
+ * It has no design. The number of parameters and the scalar come from `max_step`. One without arguments,
+ * `AdaptationGate<2, float>{}`, allows every set of a valid estimator, which is continuous adaptation.
  *
  * @tparam NPARAM Number of parameters
  * @tparam T      Scalar type (float for embedded deployment)
@@ -804,7 +819,7 @@ public:
      * @param min_confidence Least confidence a set needs, on the estimator's scale; 0 asks for none
      * @param max_step       Largest change of each parameter from the last set allowed, in its units, finite; numeric_limits max for no bound
      */
-    constexpr AdaptationGate(T min_confidence, const ColVec<NPARAM, T>& max_step)
+    constexpr AdaptationGate(damp::type_identity_t<T> min_confidence, const ColVec<NPARAM, T>& max_step)
         : min_confidence_(min_confidence), max_step_(max_step) {}
 
     /**

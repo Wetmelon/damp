@@ -5,11 +5,14 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/fopdt_fit.hpp"
 #include "damp/estimation/parameter_estimation.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
@@ -76,6 +79,15 @@ TEST_CASE("first-order gain and time constant are recovered from noiseless data"
     CHECK(estimator.parameters()(0) == doctest::Approx(estimator.steady_state_gain()));
     CHECK(estimator.parameters()(1) == doctest::Approx(estimator.time_constant()));
     CHECK(estimator.confidence() > confidence_early); // excitation shrinks the covariance
+
+    // The estimate as the model design::pid tunes on: no dead time, so SIMC takes a τc.
+    const auto model = estimator.model();
+    CHECK(model.K == estimator.steady_state_gain());
+    CHECK(model.L == 0.0);
+    CHECK(model.tau == estimator.time_constant());
+    CHECK(design::pid(model, Ts, design::SIMC{.tau_c = 0.2}).success);
+    CHECK(FirstOrderPlantEstimator<double>{}.model().K == 0.0); // not valid: K = 0, which design::pid refuses
+    CHECK(design::pid(FirstOrderPlantEstimator<double>{}.model(), Ts, design::SIMC{.tau_c = 0.2}).status == design::DesignStatus::invalid_parameter);
 }
 
 TEST_CASE("recovery holds within 10% under measurement noise") {
@@ -247,7 +259,10 @@ TEST_CASE("design::parameter_drift_monitor refuses a tuning that cannot run, and
 }
 
 TEST_CASE("adaptation gate blocks invalid, unconfident, and wild updates") {
-    AdaptationGate<2, double> gate{0.5, ColVec{0.5, 0.1}};
+    AdaptationGate gate{0.5, ColVec{0.5, 0.1}};
+    static_assert(std::is_same_v<decltype(gate), AdaptationGate<2, double>>); // the count and the scalar from max_step
+    AdaptationGate narrow{0.5, ColVec{0.5f, 0.1f, 1.0f}};
+    static_assert(std::is_same_v<decltype(narrow), AdaptationGate<3, float>>); // the confidence converts to it
 
     const ColVec nominal{2.0, 0.5};
 
@@ -330,4 +345,114 @@ TEST_CASE("design::first_order_plant_estimator is design::rls's pieces, and its 
     inert.update(1.0, 1.0);
     CHECK(inert.last_status() == UpdateStatus::refused);
     CHECK_FALSE(inert.valid());
+}
+
+namespace {
+
+/** @brief A step test on K·e^{−Ls}/(τs + 1) sampled with a ZOH at Ts, the input stepped from u0 to u1 at sample `at`, about y0, with a ± noise. */
+template<typename T, size_t N>
+struct StepRecord {
+    damp::array<T, N> t{};
+    damp::array<T, N> u{};
+    damp::array<T, N> y{};
+};
+
+template<typename T, size_t N>
+constexpr StepRecord<T, N> step_record(double K, double L, double tau, double Ts, size_t at, double noise = 0.0) {
+    StepRecord<T, N> r{};
+    const double     a = damp::exp(-Ts / tau);
+    const auto       delay = static_cast<size_t>((L / Ts) + 0.5);
+    const double     u0 = 1.0;
+    const double     u1 = 3.0;
+    double           x = 0.0; // the deviation of y from y0 = 5
+    std::uint32_t    seed = 12345U;
+    for (size_t k = 0; k < N; ++k) {
+        seed = (seed * 1664525U) + 1013904223U;
+        const double n = noise * ((static_cast<double>(seed >> 8) / static_cast<double>(1U << 24)) - 0.5) * 2.0;
+        r.t[k] = static_cast<T>(static_cast<double>(k) * Ts);
+        r.u[k] = static_cast<T>((k >= at) ? u1 : u0);
+        r.y[k] = static_cast<T>(5.0 + x + n);
+        const double u_late = (k >= at + delay) ? (u1 - u0) : 0.0;
+        x = (a * x) + ((1.0 - a) * K * u_late);
+    }
+    return r;
+}
+
+} // namespace
+
+TEST_SUITE("FOPDT fit") {
+    TEST_CASE_TEMPLATE("design::fit_fopdt recovers a sampled FOPDT, and its result feeds design::pid", T, float, double) {
+        constexpr double kTs = 0.01;
+        const auto       rec = step_record<T, 1200>(2.0, 0.5, 1.5, kTs, 100);
+        const auto       fit = design::fit_fopdt(rec.t, rec.u, rec.y);
+        REQUIRE(fit.success);
+        CHECK(fit.model.K == doctest::Approx(2.0).epsilon(5e-3));
+        CHECK(fit.model.tau == doctest::Approx(1.5).epsilon(0.02));
+        CHECK(fit.model.L == doctest::Approx(0.5).epsilon(0.05));
+        CHECK(fit.point.u(0) == T{1});
+        CHECK(fit.point.y(0) == T{5});
+        CHECK(fit.rms_residual < static_cast<T>(0.02)); // of a step of 4
+
+        // The law runs about the point the test started from: at it, a PI commands the input there.
+        const auto res = design::pid(fit.model, static_cast<T>(kTs), design::SIMC{}, fit.point);
+        REQUIRE(res.success);
+        PIController law{res};
+        CHECK(law.step(T{5}, T{5}) == doctest::Approx(1.0));
+
+        const auto as_float = fit.template as<float>();
+        CHECK(as_float.success);
+        CHECK(as_float.model.tau == static_cast<float>(fit.model.tau));
+    }
+
+    TEST_CASE("design::fit_fopdt averages the noise of a step test out") {
+        const auto rec = step_record<double, 1200>(2.0, 0.5, 1.5, 0.01, 100, 0.05); // ±0.05 on a step of 4
+        const auto fit = design::fit_fopdt(rec.t, rec.u, rec.y);
+        REQUIRE(fit.success);
+        CHECK(fit.model.K == doctest::Approx(2.0).epsilon(0.01));
+        CHECK(fit.model.tau == doctest::Approx(1.5).epsilon(0.05));
+        CHECK(fit.model.L == doctest::Approx(0.5).epsilon(0.1));
+    }
+
+    TEST_CASE("design::fit_fopdt is constexpr") {
+        constexpr auto fit = [] {
+            const auto rec = step_record<double, 200>(-0.5, 0.1, 0.2, 0.01, 20);
+            return design::fit_fopdt(rec.t, rec.u, rec.y);
+        }();
+        static_assert(fit.success && fit.model.K < -0.49 && fit.model.K > -0.51); // a reverse-acting plant
+        CHECK(fit.model.tau == doctest::Approx(0.2).epsilon(0.03));
+    }
+
+    TEST_CASE("design::fit_fopdt refuses a record that is not one step, or ends before the output settles") {
+        constexpr auto good = step_record<double, 1200>(2.0, 0.5, 1.5, 0.01, 100);
+        const auto     status = [](const auto& r) { return design::fit_fopdt(r.t, r.u, r.y).status; };
+        constexpr auto kRefused = design::DesignStatus::invalid_parameter;
+        REQUIRE(status(good) == design::DesignStatus::ok);
+
+        auto flat = good;
+        flat.u.fill(1.0);
+        CHECK(status(flat) == kRefused); // no step
+        auto pulse = good;
+        pulse.u[1199] = 1.0;
+        CHECK(status(pulse) == kRefused); // the input comes back: no step from first to last
+        auto twice = good;
+        for (size_t k = 600; k < 1200; ++k) {
+            twice.u[k] = 4.0;
+        }
+        CHECK(status(twice) == kRefused); // a second step
+        auto late = good;
+        late.u[0] = 3.0;
+        CHECK(status(late) == kRefused); // starts at the new level, then drops
+        auto still = good;
+        still.y.fill(5.0);
+        CHECK(status(still) == kRefused); // the output does not move
+        auto nan = good;
+        nan.y[500] = damp::test::runtime_nan<double>();
+        CHECK(status(nan) == kRefused);
+        auto back = good;
+        back.t[300] = back.t[299];
+        CHECK(status(back) == kRefused); // times that do not increase
+
+        const auto shorter = step_record<double, 400>(2.0, 0.5, 1.5, 0.01, 100); // 3 s after the step, before L + 4τ = 6.5 s
+        CHECK(status(shorter) == kRefused);
+    }
 }

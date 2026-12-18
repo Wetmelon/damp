@@ -49,6 +49,7 @@
 #include "damp/design/detail/pid_rules.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/fopdt.hpp"    // IWYU pragma: export
 #include "damp/design/handover.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
@@ -69,24 +70,6 @@ namespace design {
 // ============================================================================
 // Models
 // ============================================================================
-
-/**
- * @struct FOPDT
- * @brief Models a plant as first order plus dead time, K·exp(−Ls)/(τs + 1), which a step test fits and SIMC and AMIGO tune.
- *
- * Example: `FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}`. The scalar type is deduced from `K`, and the
- * other fields convert to it. A higher-order plant reduces to one by Skogestad's half rule, or by a
- * fit to its step response.
- *
- * @tparam T Scalar type (deduced from K)
- */
-template<typename T = double>
-struct FOPDT {
-    static_assert(damp::is_floating_point_v<T>, "FOPDT's numbers are floating-point: FOPDT{.K = 2.0, .L = 0.5, .tau = 3.0}.");
-    T                        K{};   ///< Static gain K, finite and nonzero (< 0 for a reverse-acting plant)
-    damp::type_identity_t<T> L{};   ///< Dead time L [s], ≥ 0 (AMIGO requires L > 0)
-    damp::type_identity_t<T> tau{}; ///< Time constant τ [s], > 0
-};
 
 /**
  * @struct Ultimate

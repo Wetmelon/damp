@@ -68,6 +68,7 @@
 #include "damp/design/anti_windup.hpp"     // IWYU pragma: export
 #include "damp/design/bryson_weights.hpp"  // IWYU pragma: export
 #include "damp/design/close_loop.hpp"      // IWYU pragma: export
+#include "damp/design/fopdt.hpp"           // IWYU pragma: export
 #include "damp/design/handover.hpp"        // IWYU pragma: export
 #include "damp/design/invariant_set.hpp"   // IWYU pragma: export
 #include "damp/design/linearization.hpp"   // IWYU pragma: export
@@ -130,6 +131,7 @@
 
 // --- Identification on target (excitation, experiments, grey-box fits) ------
 #include "damp/estimation/excitation.hpp"              // IWYU pragma: export
+#include "damp/estimation/fopdt_fit.hpp"               // IWYU pragma: export
 #include "damp/estimation/frequency_response.hpp"      // IWYU pragma: export
 #include "damp/estimation/friction_identification.hpp" // IWYU pragma: export
 #include "damp/estimation/parameter_estimation.hpp"    // IWYU pragma: export

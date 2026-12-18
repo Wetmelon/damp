@@ -40,6 +40,9 @@ and [known limitations](docs/known_limitations.md)).
 - `DCM::to_euler()` defaults to `ZYX`, yaw, pitch, and roll, as `Quaternion::to_euler()` does (#544).
 - `design::frequency_response_estimator(spec, kTs)` designs a `FrequencyResponseEstimator` from a stepped sine's or a multi-sine's own spec, so its points are the generator's frequencies, its size is deduced, and it moves through the table in step with the `SteppedSine`; `SteppedSineSpec` gains `settle_cycles` and `blocks` (#553).
 - `Impulse` runs a design in another scalar and deduces its scalar from the result, as the other test signals do (#553).
+- `design::fit_fopdt(t, u, y)` fits a first-order-plus-dead-time model to a recorded step test by the area method, refusing a record that is not one step, and its `.model` and `.point` go to `design::pid` as they are (#553).
+- `FirstOrderPlantEstimator::model()` gives its estimate as the `design::FOPDT` that `design::pid` tunes on (#553).
+- `AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}}` deduces its count and scalar from the largest steps (#553).
 
 ### Changed
 
