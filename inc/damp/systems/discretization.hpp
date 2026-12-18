@@ -7,7 +7,7 @@
 
 /**
  * @file discretization.hpp
- * @brief Discretizes a plant (c2d) or resamples a discrete one (d2d), with input and output delays as delay states and Tustin pre-warping. */
+ * @brief Discretizes a plant (c2d), resamples a discrete one (d2d), or converts one back to continuous time (d2c), with input and output delays as delay states and Tustin pre-warping. */
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
@@ -36,7 +36,7 @@ enum class DiscretizationMethod {
 };
 
 /**
- * @brief A discretized or resampled model with its success / status, read like an optional
+ * @brief A discretized, resampled, or undiscretized model with its success / status, read like an optional
  *
  * `*r`, `r->A`, `r.value()`, `r.has_value()`, and `if (r)` read it as they read a
  * @c damp::optional, so code that needs only the model is unchanged; @c status names the cause
@@ -55,7 +55,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 struct [[nodiscard]] DiscretizationResult {
     using value_type = StateSpace<NX, NU, NY, T, NW, NV>; ///< The model type, as std::optional::value_type
 
-    value_type           sys{};                                       ///< The discrete model (zero when refused)
+    value_type           sys{};                                       ///< The model (zero when refused)
     bool                 success{false};                              ///< status == DesignStatus::ok
     design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, or why the model was refused
 
@@ -213,6 +213,26 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 }
 
 /**
+ * @brief The period the bilinear map runs its formulas on: @p sampling_time, or 2·tan(ω₀Ts/2)/ω₀
+ *        pre-warped at @p prewarp_frequency ω₀ > 0.
+ * @return The period, or nullopt for ω₀ negative or not finite, or ω₀Ts ≥ π, where tan has no finite value
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<T> tustin_period(T sampling_time, T prewarp_frequency) {
+    if (!damp::finite_non_negative(prewarp_frequency)) {
+        return damp::nullopt;
+    }
+    if (prewarp_frequency == T{0}) {
+        return sampling_time;
+    }
+    const T half_angle = prewarp_frequency * sampling_time / T{2};
+    if (!(half_angle < damp::numbers::pi_v<T> / T{2})) {
+        return damp::nullopt; // at or past Nyquist
+    }
+    return T{2} * damp::tan(half_angle) / prewarp_frequency;
+}
+
+/**
  * @brief Discretize a continuous-time state-space system using Tustin method
  *
  * Tustin (Bilinear Transform) implementation
@@ -253,17 +273,11 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
     T                                        prewarp_frequency = T{0}
 ) {
     using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
-    T ts_eff = sampling_time;
-    if (!damp::isfinite(prewarp_frequency) || prewarp_frequency < T{0}) {
+    const auto period = tustin_period(sampling_time, prewarp_frequency);
+    if (!period) {
         return refused<Result>(design::DesignStatus::invalid_parameter);
     }
-    if (prewarp_frequency > T{0}) {
-        const T half_angle = prewarp_frequency * sampling_time / T{2};
-        if (!(half_angle < damp::numbers::pi_v<T> / T{2})) {
-            return refused<Result>(design::DesignStatus::invalid_parameter); // at or past Nyquist: tan has no finite value
-        }
-        ts_eff = T{2} * damp::tan(half_angle) / prewarp_frequency;
-    }
+    const T      ts_eff = *period;
     const T      ts_half = ts_eff / T{2};
     const Matrix I = Matrix<NX, NX, T>::identity();
     const Matrix L = I - sys.A * ts_half;
@@ -446,6 +460,170 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> resample(
         .H = sys.H,
         .Ts = sampling_time,
     });
+}
+
+// ---- Back to continuous time ------------------------------------------------
+
+namespace detail {
+
+/** @brief The continuous model whose forward Euler step at sys.Ts is @p sys: A = (A_d − I)/Ts, B = B_d/Ts, G = G_d/Ts. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr StateSpace<NX, NU, NY, T, NW, NV> undiscretize_forward_euler_impl(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    const T rate = T{1} / sys.Ts;
+    return StateSpace{
+        .A = (sys.A - Matrix<NX, NX, T>::identity()) * rate,
+        .B = sys.B * rate,
+        .C = sys.C,
+        .D = sys.D,
+        .G = sys.G * rate,
+        .H = sys.H,
+        .Ts = T{0},
+    };
+}
+
+/**
+ * @brief The continuous model whose ZOH discretization at sys.Ts is @p sys: the principal logarithm of
+ *        [A_d B_d G_d; 0 I 0; 0 0 I], divided by Ts, holds A, B, and G in its first rows.
+ * @return The model, or nullopt when the logarithm fails (an eigenvalue of A_d on the closed negative
+ *         real axis, which has no real logarithm, or a Schur form that does not converge)
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::optional<StateSpace<NX, NU, NY, T, NW, NV>> undiscretize_zoh_impl(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    constexpr size_t N = NX + NU + NW;
+    Matrix<N, N, T>  M = Matrix<N, N, T>::identity();
+    M.template block<NX, NX>(0, 0) = sys.A;
+    M.template block<NX, NU>(0, NX) = sys.B;
+    M.template block<NX, NW>(0, NX + NU) = sys.G;
+    const auto L = mat::log(M);
+    if (!L) {
+        return damp::nullopt;
+    }
+    const T rate = T{1} / sys.Ts;
+    return StateSpace{
+        .A = leading_rows_block<NX, NX>(*L, 0) * rate,
+        .B = leading_rows_block<NX, NU>(*L, NX) * rate,
+        .C = sys.C,
+        .D = sys.D,
+        .G = leading_rows_block<NX, NW>(*L, NX + NU) * rate,
+        .H = sys.H,
+        .Ts = T{0},
+    };
+}
+
+/**
+ * @brief The continuous model whose Tustin discretization at sys.Ts (pre-warped at @p prewarp_frequency)
+ *        is @p sys: the bilinear map inverted, with P = I + A_d and h half the map's period.
+ *
+ *     A = P⁻¹(A_d − I)/h,  B = P⁻¹B_d/h,  C = 2·C_d·P⁻¹,  D = D_d − C_d·P⁻¹B_d,  G = P⁻¹G_d/h
+ *
+ * Each P⁻¹ is a solve against one LU factorization of P (Pᵀ for C).
+ *
+ * @return The model; refused with singular when P is (A_d has an eigenvalue at z = −1, which the
+ *         bilinear map sends to infinity), invalid_parameter for a pre-warp frequency it refuses
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize_tustin_impl(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T prewarp_frequency) {
+    using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
+    const auto period = tustin_period(sys.Ts, prewarp_frequency);
+    if (!period) {
+        return refused<Result>(design::DesignStatus::invalid_parameter);
+    }
+    const T      h = *period / T{2};
+    const Matrix I = Matrix<NX, NX, T>::identity();
+    const Matrix P = I + sys.A;
+    const auto   P_lu = mat::lu_decomposition(P);
+    if (!P_lu) {
+        return refused<Result>(design::DesignStatus::singular);
+    }
+    const auto A_h = mat::detail::lu_solved(*P_lu, Matrix<NX, NX, T>(sys.A - I)); // P⁻¹(A_d − I) = h·A
+    const auto B_h = mat::detail::lu_solved(*P_lu, sys.B);                        // P⁻¹B_d = h·B
+    const auto G_h = mat::detail::lu_solved(*P_lu, sys.G);
+    const auto C_t = mat::lu_solve(P.transpose(), sys.C.transpose()); // (C_d·P⁻¹)ᵀ
+    if (!A_h || !B_h || !G_h || !C_t) {
+        return refused<Result>(design::DesignStatus::singular);
+    }
+    const T rate = T{1} / h;
+    return discretized(StateSpace{
+        .A = *A_h * rate,
+        .B = *B_h * rate,
+        .C = Matrix<NY, NX, T>(C_t->transpose()) * T{2},
+        .D = sys.D - (sys.C * *B_h),
+        .G = *G_h * rate,
+        .H = sys.H,
+        .Ts = T{0},
+    });
+}
+
+} // namespace detail
+
+/**
+ * @brief Converts a discrete model back to the continuous one it samples.
+ *
+ * The inverse of `discretize`: the continuous model (Ts = 0) whose discretization at `sys.Ts` by
+ * @p method is @p sys. ZOH, the default, takes the principal matrix logarithm of the sampled model.
+ * It exists when no eigenvalue of A is on the closed negative real axis: a mode at z ≤ 0 has no
+ * continuous parent. Tustin inverts the bilinear map, pre-warped at the same frequency as the
+ * discretization, which needs no eigenvalue of A at z = −1. ForwardEuler takes (A − I)/Ts. The
+ * noise input G maps as B does; C, D, and H carry over, but for Tustin, which maps C and D back too.
+ *
+ * @code
+ * constexpr StateSpace kPlant{.A = {{0.0, 1.0}, {-4.0, -0.4}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+ * constexpr auto       kSampled = discretize(kPlant, kTs);
+ * const auto           back = undiscretize(*kSampled); // kPlant, to rounding
+ * @endcode
+ *
+ * Statuses: DesignStatus::invalid_sample_time when @p sys is not discrete (its Ts not finite and
+ * positive); DesignStatus::non_finite_model for an entry of the model that is not finite;
+ * DesignStatus::not_converged when the ZOH logarithm fails (an eigenvalue of A at z ≤ 0, or a Schur
+ * form that does not converge) or the continuous model overflows; DesignStatus::singular when
+ * I + A is singular for Tustin; DesignStatus::invalid_parameter when ω₀ is negative or not finite,
+ * or ω₀Ts ≥ π.
+ *
+ * @note Compare with MATLAB®'s d2c(sysd, method) and d2cOptions('PrewarpFrequency', w0);
+ *       matlab::d2c is the alias.
+ * @see "Functions of Matrices: Theory and Computation" (Higham, 2008), §11 (logarithm)
+ * @see "Feedback Control of Dynamic Systems" (Franklin et al., 2015), Chapter 8
+ *
+ * @param sys               Discrete model, Ts finite and positive
+ * @param method            The discretization to invert: ZOH (default), ForwardEuler, or Tustin
+ * @param prewarp_frequency [rad/s] Tustin pre-warp frequency the model was discretized with; 0 (default) for none
+ * @return Continuous model and status; reads like an optional (`*r`, `r->A`, `if (r)`)
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    DiscretizationMethod                     method = DiscretizationMethod::ZOH,
+    damp::type_identity_t<T>                 prewarp_frequency = T{0}
+) {
+    using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
+    using design::DesignStatus;
+    if (!damp::finite_positive(sys.Ts)) {
+        return detail::refused<Result>(DesignStatus::invalid_sample_time); // a continuous model, or no time domain
+    }
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    if (!detail::finite_dynamics(sys) || !mat::all_of(sys.C, finite) || !mat::all_of(sys.D, finite) || !mat::all_of(sys.H, finite)) {
+        return detail::refused<Result>(DesignStatus::non_finite_model);
+    }
+    const auto checked = [](const Result& r) {
+        if (r && !detail::finite_dynamics(*r)) {
+            return detail::refused<Result>(DesignStatus::not_converged); // overflowed
+        }
+        return r;
+    };
+    switch (method) {
+        case DiscretizationMethod::ForwardEuler:
+            return checked(detail::discretized(detail::undiscretize_forward_euler_impl(sys)));
+        case DiscretizationMethod::ZOH: {
+            const auto c = detail::undiscretize_zoh_impl(sys);
+            if (!c) {
+                return detail::refused<Result>(DesignStatus::not_converged); // no real logarithm
+            }
+            return checked(detail::discretized(*c));
+        }
+        case DiscretizationMethod::Tustin:
+            return checked(detail::undiscretize_tustin_impl(sys, prewarp_frequency));
+    }
+    return detail::refused<Result>(DesignStatus::invalid_parameter); // not a DiscretizationMethod
 }
 
 /**

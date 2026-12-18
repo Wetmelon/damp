@@ -16,7 +16,7 @@
  * | MATLAB® | Damp |
  * | ------- | ---- |
  * | `ss`, `tf`, `zpk` | `matlab::ss` / `tf` / `zpk` → `StateSpace`, `TransferFunction`, `ZPK` |
- * | `c2d`, `d2d` | `matlab::c2d` / `d2d` → `discretize`; `c2d` of a PID's gains → `design::pid` |
+ * | `c2d`, `d2c`, `d2d` | `matlab::c2d` / `d2c` / `d2d` → `discretize` / `undiscretize` / `resample`; `c2d` of a PID's gains → `design::pid` |
  * | `lqr`, `dlqr`, `lqrd`, `lqi`, `lqg` | `matlab::lqr` … → `design::state_feedback` |
  * | `place`, `acker` | `matlab::place` / `acker` → the placement kernel, `design::detail::place` |
  * | `pid`, `pidstd`, `pidtune` | `matlab::pid` / `pidstd` / `pidtune` → continuous `design::PIDGains`, deployed by `c2d` |
@@ -524,6 +524,20 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2d(
     std::type_identity_t<T>                  sampling_time
 ) {
     return resample(sys, sampling_time);
+}
+
+/**
+ * @brief MATLAB® d2c: the continuous model a discrete one samples
+ * @note Forwards to damp::undiscretize. Compare with MATLAB®'s d2c(sysd, method) and
+ *       d2cOptions('PrewarpFrequency', w0).
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2c(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    DiscretizationMethod                     method = DiscretizationMethod::ZOH,
+    std::type_identity_t<T>                  prewarp_frequency = T{0}
+) {
+    return undiscretize(sys, method, prewarp_frequency);
 }
 
 /**

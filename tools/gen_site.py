@@ -165,7 +165,7 @@ MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Sparse and 
 # one group. A name matlab.hpp takes from another namespace with a using-declaration (bode, step) shows that function.
 MATLAB_GROUPS: dict[str, list[str]] = {
     "Creating models": ["tf", "ss", "zpk", "pid", "pidstd", "pidstd2", "make1DOF", "make2DOF"],
-    "Model conversion": ["ss2tf", "tf2zpk", "zpk2tf", "ss2zpk", "tf2sos", "zp2sos", "ss2ss", "canon", "ssbal", "prescale", "c2d", "d2d", "upsample", "pade", "thiran"],
+    "Model conversion": ["ss2tf", "tf2zpk", "zpk2tf", "ss2zpk", "tf2sos", "zp2sos", "ss2ss", "canon", "ssbal", "prescale", "c2d", "d2c", "d2d", "upsample", "pade", "thiran"],
     "Model simplification": ["minreal", "balreal", "balred", "modred", "hankelsv"],
     "System gain and dynamics": ["pole", "tzero", "eig", "dcgain", "norm", "hinfnorm", "bandwidth", "isstable", "damp", "pzmap"],
     "Time-domain analysis": ["step", "impulse", "initial", "lsim", "stepinfo", "lsiminfo"],

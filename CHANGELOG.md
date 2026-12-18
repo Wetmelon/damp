@@ -50,6 +50,7 @@ and [known limitations](docs/known_limitations.md)).
 - `RepetitiveController` reads and sets its gains with `gains()` and `set_gains(g)`, and follows a drifting grid frequency with `set_frequency(w0)` as `PRController` does, within its buffer; a `constexpr` design that names `MaxPeriod` gives its `Law` that room (#546).
 - `design::adrc(plant, kTs, ADRCGains{.wc, .wo})` and `design::eso(plant, kTs, ESOGains{.wo})` deduce the order from the plant (a `StateSpace`'s states, a `TransferFunction`'s relative degree) and take its high-frequency gain as `b0` where it is left out; the ADRC also certifies the loop as it runs (#546).
 - `ZPK{.zeros = {-2.0}, .poles = {-1.0, -3.0}, .gain = 5.0}` deduces its sizes and scalar from its braces, a real root written as it is and a complex one as a `damp::complex`, so a model no longer spells `ZPK<1, 2>` (#545).
+- `undiscretize(sys)` (`matlab::d2c`) gives the continuous model a discrete one samples, inverting ZOH by the matrix logarithm, Tustin with its pre-warp frequency, or forward Euler, so a model identified or given in discrete time can go back to a continuous design (#545).
 
 ### Changed
 
