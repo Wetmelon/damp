@@ -1204,7 +1204,7 @@ TEST_SUITE("Section sums against their taps") {
     }
 
     TEST_CASE("a BiquadResult filled member by member runs its taps' sums") {
-        const auto              d = design::lowpass_2nd({.cutoff = 10.0F}, 1e-3F);
+        const auto                  d = design::lowpass_2nd({.cutoff = 10.0F}, 1e-3F);
         design::BiquadResult<float> r{};
         r.b0 = d.b0;
         r.b1 = d.b1;
@@ -1240,5 +1240,28 @@ TEST_SUITE("Section sums against their taps") {
         FirstOrderSection<float> h{r};
         REQUIRE(h.valid());
         CHECK(settled(h) == doctest::Approx(1.0).epsilon(1e-3));
+    }
+
+    TEST_CASE("a numerator changed without its b_dc keeps the design's a_dc") {
+        //! The two sums are decided apart: the taps' denominator at fc·Ts = 2e-4 would lose the gain at DC.
+        const auto d = design::notch({.center = 0.2F, .Q = 2.0F}, 1e-3F);
+        REQUIRE(d.success);
+        Biquad<float> f{d};
+        auto          g = f.gains();
+        g.b0 += 1e-3F;
+        REQUIRE(f.set_gains(g));
+        CHECK(f.gains().a_dc == d.a_dc);
+        CHECK(f.gains().b_dc == doctest::Approx((g.b0 + g.b1) + g.b2).epsilon(1e-6));
+    }
+
+    TEST_CASE("a section with a pole at z = 1 runs a numerator changed without its b_dc") {
+        //! a_dc = 0: the gain at DC is not finite, so the numerator is compared alone.
+        FirstOrderSection<float> f{design::FirstOrderSectionResult<float>{.b0 = 1e-3F, .b1 = 0.0F, .a1 = -1.0F, .Ts = 1e-3F}};
+        REQUIRE(f.valid());
+        auto g = f.gains();
+        g.b0 = 2e-3F;
+        REQUIRE(f.set_gains(g));
+        CHECK(f.gains().b_dc == doctest::Approx(g.b0 + g.b1).epsilon(1e-6));
+        CHECK(f.gains().a_dc == 0.0F);
     }
 } // TEST_SUITE

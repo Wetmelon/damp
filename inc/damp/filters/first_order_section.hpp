@@ -198,8 +198,9 @@ namespace detail {
  * sums that are not theirs, and the filter would keep a gain at DC its taps do not have. The tolerance is 16 ε
  * of the taps' magnitudes, far past what rounding a design's taps leaves and far below any change a user
  * makes to them; the numerator's at the scale of the gain at DC too, as a low-pass forms its numerator's taps
- * from its denominator's. Scaling the numerator of a section far below the sample rate stays within it:
- * scale b_dc with them.
+ * from its denominator's, and alone at a pole at z = 1, whose gain at DC is not finite. Each sum is kept or
+ * taken from its taps on its own: a numerator changed without its b_dc keeps the design's a_dc. Scaling the
+ * numerator of a section far below the sample rate stays within the numerator's tolerance: scale b_dc with them.
  *
  * @param d A BiquadResult or a FirstOrderSectionResult
  * @return The two sums, b and a, in the result's scalar
@@ -219,15 +220,18 @@ template<typename R>
     }
     const U tol = U{16} * damp::numeric_limits<U>::epsilon();
     // The numerator's taps may be formed from the denominator's (a low-pass's b0 = b1 = (1 + a1)/2): their sum then
-    // carries the denominator's rounding at the gain's scale, b_dc/a_dc. Compared multiplied through by a_dc: no
-    // division, and a pole at z = 1 (a_dc = 0) compares the numerator alone.
-    const U    gain_scale = damp::abs(d.b_dc) * na;
-    const bool kept = damp::abs(d.a_dc - a) <= tol * na && damp::abs(d.b_dc - b) * damp::abs(d.a_dc) <= tol * ((nb * damp::abs(d.a_dc)) + gain_scale);
+    // carries the denominator's rounding at the gain's scale, b_dc/a_dc. Compared multiplied through by a_dc, no
+    // division; at a pole at z = 1 (a_dc = 0) that scale is not finite and no low-pass forms its taps so, and the
+    // numerator is compared alone.
+    const U    a_dc = damp::abs(d.a_dc);
+    const U    off_b = damp::abs(d.b_dc - b);
+    const bool kept_a = damp::abs(d.a_dc - a) <= tol * na;
+    const bool kept_b = (a_dc == U{0}) ? off_b <= tol * nb : off_b * a_dc <= tol * ((nb * a_dc) + (damp::abs(d.b_dc) * na));
     struct Sums {
         U b; ///< b0 + b1 (+ b2)
         U a; ///< 1 + a1 (+ a2)
     };
-    return kept ? Sums{d.b_dc, d.a_dc} : Sums{b, a};
+    return Sums{kept_b ? d.b_dc : b, kept_a ? d.a_dc : a};
 }
 
 /**
