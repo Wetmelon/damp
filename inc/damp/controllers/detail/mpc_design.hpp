@@ -14,7 +14,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/actuator_limits.hpp"
@@ -31,11 +30,13 @@
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/delay_split.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"

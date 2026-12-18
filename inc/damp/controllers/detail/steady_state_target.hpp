@@ -16,10 +16,10 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/matrix/matrix.hpp"
 

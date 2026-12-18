@@ -13,11 +13,11 @@
 
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/filters/detail/ring.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/systems/state_space.hpp"

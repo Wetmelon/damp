@@ -13,7 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_eskf.hpp"

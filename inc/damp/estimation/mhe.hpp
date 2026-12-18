@@ -100,8 +100,6 @@
 
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
@@ -111,9 +109,11 @@
 #include "damp/design/state_limits.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // IWYU pragma: export
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -121,6 +121,7 @@
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/delay_split.hpp" // DelaySplit, channel_delay_splits
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp" // IWYU pragma: export
 

@@ -13,12 +13,12 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/detail/sliding_mode.hpp"
-#include "damp/controllers/law.hpp"        // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"

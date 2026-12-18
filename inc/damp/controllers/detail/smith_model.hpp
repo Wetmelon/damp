@@ -14,8 +14,8 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/detail/delay_split.hpp" // split_delay
 

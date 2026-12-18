@@ -34,7 +34,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -42,6 +41,7 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
@@ -50,6 +50,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/delay_split.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"

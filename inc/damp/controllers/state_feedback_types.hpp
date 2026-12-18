@@ -19,8 +19,8 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/config.hpp"
 #include "damp/design/lqr_cost.hpp" // IWYU pragma: export
@@ -30,6 +30,7 @@
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/law.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/svd.hpp"

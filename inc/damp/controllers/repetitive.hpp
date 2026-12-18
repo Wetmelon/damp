@@ -54,12 +54,12 @@
 
 #include "damp/backend.hpp" // damp::array
 #include "damp/controllers/detail/repetitive_gains.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/repetitive_rules.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/filters/detail/ring.hpp"
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"                  // damp::finite_positive
 #include "damp/matrix/matrix_traits.hpp"       // scalar_type_t
 #include "damp/systems/detail/delay_split.hpp" // nearest_samples

@@ -36,14 +36,15 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp"        // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp" // box_of
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/detail/estimate_box.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"

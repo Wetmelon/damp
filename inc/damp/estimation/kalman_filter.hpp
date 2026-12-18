@@ -15,17 +15,18 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/law_block.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 

@@ -4,23 +4,20 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #pragma once
-// IWYU pragma: private, include "damp/controllers/law.hpp"
+// IWYU pragma: private, include "damp/law.hpp"
 
 /**
- * @file law_detail.hpp
- * @brief The parts the laws, their designs and estimators share: the applied-input record and the
- *        constant Law. Law<kRes, T> itself is controllers/law.hpp, and the discrete model a design
- *        is on design/detail/sampled_model.hpp.
+ * @file law.hpp
+ * @brief What Law<kRes, T> is built from, for every family: the optional members (maybe, Off), the
+ *        validity flag, the design a Law runs (design_t, design_for), and the Law on constants, on
+ *        members, and of a design made at start-up. Law itself is damp/law.hpp.
  */
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/matrix.hpp"
-#include "damp/systems/operating_point.hpp"
 
 namespace damp {
-
 namespace detail {
 
 /**
@@ -126,56 +123,6 @@ struct Off {};
  */
 template<bool present, typename Feature, OffSlot slot>
 using maybe = damp::conditional_t<present, Feature, Off<slot>>;
-
-/**
- * @brief A law's memory of the input applied this period: what its time update predicts with, and
- *        the base of its next move.
- *
- * The command is the input applied until a back_calculate says otherwise: each command writes it,
- * and a back_calculate after it overwrites it, so the time update takes it with no flag to test.
- * Back-calculation in the sense of anti-windup: the law learns the input that actually went out
- * (after the actuator's clamp, with any feedforward added outside it); its integrators compare it
- * with what they asked for, which they hold themselves with the feedforward added
- * (IntegralAction::asked), so the record keeps the feedforward only where a move limit's base, the
- * law's share u_sat − u_ff, reads it. The command itself is not kept: no tick reads it once the
- * applied input has replaced it. A command is once a period: a second one moves from the first.
- *
- * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
- * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
- *      applied input
- *
- * @tparam NU Inputs
- * @tparam T  Scalar
- * @tparam Feedforward Whether the law reads the feedforward back (its move's base): kept only then, and reset by each command
- */
-template<size_t NU, typename T, bool Feedforward = true>
-struct AppliedRecord {
-    using HeldFeedforward = maybe<Feedforward, ColVec<NU, T>, OffSlot::applied_feedforward>; ///< u_ff, where the law reads it
-
-    ColVec<NU, T>                         applied{};     ///< The input applied this period: the last command, or what back_calculate recorded after it
-    [[no_unique_address]] HeldFeedforward feedforward{}; ///< The feedforward added outside the law with it (0 after a command)
-
-    /** @brief The command @p u went out: the input applied, with no feedforward, until a back_calculate. */
-    constexpr void emit(const ColVec<NU, T>& u) {
-        applied = u;
-        if constexpr (Feedforward) {
-            feedforward = ColVec<NU, T>{};
-        }
-    }
-
-    /** @brief Record the input that went out and the feedforward added to the command. */
-    constexpr void record(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff) {
-        applied = u_sat;
-        if constexpr (Feedforward) {
-            feedforward = u_ff;
-        } else {
-            static_cast<void>(u_ff);
-        }
-    }
-};
-
-/** @brief The applied-input record of a law that keeps none (no filter or integrators to feed): an empty type. */
-struct NoAppliedRecord {};
 
 /**
  * @brief Whether a law runs, as its tick tests it: a flag the runtime sets from its design, or,
@@ -317,213 +264,6 @@ template<size_t N, size_t M, typename T>
     put_entries<0, N>(x, z);
     return x;
 }
-
-/**
- * @brief A reference point (@p x_ref, @p u_ref) on a law's model: x*, then u* in each of its NID
- *        delay states per input, the input that holds the point. Shared by the LQ and MPC runtimes.
- */
-template<size_t NID, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr ColVec<NX + (NID * NU), T> on_law_model(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
-    if constexpr (NID == 0) {
-        static_cast<void>(u_ref);
-        return x_ref;
-    } else {
-        ColVec<NX + (NID * NU), T> out{};
-        for (size_t i = 0; i < NX; ++i) {
-            out(i) = x_ref(i);
-        }
-        for (size_t i = NX; i < NX + (NID * NU); ++i) {
-            out(i) = u_ref((i - NX) % NU);
-        }
-        return out;
-    }
-}
-
-/**
- * @brief The plant behind a filter's model, for a filter about an operating point: what places the
- *        plant's point on the model (filter_point) and sizes the point the filter reports.
- *
- * A filter's sizes are its model's, which holds more than the plant with an input delay, a late
- * reading or a measured disturbance. So a filter about a point names its plant in its type: the
- * last parameter of design::ObserverResult, and of the stores HeldObserver and HeldKalman, is the
- * PointPlant of a design about a point and `false` for one about none (about_point, plant_about).
- */
-struct PointPlant {
-    size_t states{0};       ///< The plant's states
-    size_t inputs{0};       ///< The plant's inputs, before a measured disturbance's
-    size_t input_delays{0}; ///< Input delay states per input
-
-    /** @brief Whether two points are of the same plant. */
-    [[nodiscard]] friend constexpr bool operator==(const PointPlant&, const PointPlant&) = default;
-};
-
-/** @brief Whether @p About, the point parameter of a filter design or of a filter's store, names a plant: the PointPlant of a design about an operating point, `false` for one about none. */
-template<auto About>
-inline constexpr bool about_point = damp::is_same_v<damp::remove_cvref_t<decltype(About)>, PointPlant>;
-
-/** @brief Whether @p About is a point parameter at all: `false`, or a PointPlant. */
-template<auto About>
-[[nodiscard]] consteval bool point_parameter() {
-    if constexpr (about_point<About>) {
-        return true;
-    } else if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(About)>, bool>) {
-        return !About;
-    } else {
-        return false;
-    }
-}
-
-/** @brief The plant the point parameter @p About names; no plant (zeros) for a design about no point. */
-template<auto About>
-[[nodiscard]] consteval PointPlant plant_about() {
-    if constexpr (about_point<About>) {
-        return About;
-    } else {
-        return PointPlant{};
-    }
-}
-
-/** @brief Whether the point parameters @p A and @p B agree: both about no point, or about a point of the same plant. */
-template<auto A, auto B>
-[[nodiscard]] consteval bool same_about() {
-    if constexpr (about_point<A> && about_point<B>) {
-        return A == B;
-    } else {
-        return !about_point<A> && !about_point<B>;
-    }
-}
-
-/** @brief The point parameter of a filter about a point of the plant of these sizes where @p Point, of one about none (`false`) otherwise. */
-template<bool Point, size_t NX, size_t NU, size_t NID>
-inline constexpr auto about_plant = false;
-
-/** @brief About a point: the plant's sizes. */
-template<size_t NX, size_t NU, size_t NID>
-inline constexpr PointPlant about_plant<true, NX, NU, NID> = PointPlant{.states = NX, .inputs = NU, .input_delays = NID};
-
-/**
- * @brief A plant's operating point @p op on a filter's model of @p NXE states before its
- *        disturbance and @p NUK inputs, the plant @p plant: x, then the point's u in each of its
- *        delay states per input, then its y in each delay state of a late reading, which holds a
- *        reading already taken; the inputs u, then 0 for a measured disturbance's after them. An
- *        @p op without .x or without .u (@p GX or @p GU of 0) reads 0 there.
- */
-template<size_t NXE, size_t NUK, size_t GX, size_t GU, size_t NY, typename T>
-[[nodiscard]] constexpr design::OperatingPoint<NXE, NUK, NY, T> filter_point(const design::OperatingPoint<GX, GU, NY, T>& op, const PointPlant& plant) {
-    const size_t                            nxl = plant.states + (plant.input_delays * plant.inputs);
-    design::OperatingPoint<NXE, NUK, NY, T> out{};
-    for (size_t i = 0; i < NXE; ++i) {
-        if (i < plant.states) {
-            if constexpr (GX > 0) {
-                out.x(i) = (i < GX) ? op.x(i) : T{0};
-            }
-        } else if (i < nxl) {
-            if constexpr (GU > 0) {
-                out.x(i) = op.u((i - plant.states) % GU);
-            }
-        } else if constexpr (NY > 0) {
-            out.x(i) = op.y((i - nxl) % NY);
-        }
-    }
-    if constexpr (GU > 0) {
-        for (size_t j = 0; j < GU && j < NUK; ++j) {
-            out.u(j) = op.u(j);
-        }
-    }
-    out.y = op.y;
-    return out;
-}
-
-/**
- * @brief The plant's own point of the point @p on_model on a filter's model: its first @p NX
- *        states, its first @p NU inputs and its y, what filter_point placed there. What a filter
- *        about a point reports as its operating_point().
- */
-template<size_t NX, size_t NU, size_t NXE, size_t NUK, size_t NY, typename T>
-[[nodiscard]] constexpr design::OperatingPoint<NX, NU, NY, T> plant_point(const design::OperatingPoint<NXE, NUK, NY, T>& on_model) {
-    static_assert(NX <= NXE && NU <= NUK, "The filter's model holds the plant's states and inputs first.");
-    design::OperatingPoint<NX, NU, NY, T> out{};
-    for (size_t i = 0; i < NX; ++i) {
-        out.x(i) = on_model.x(i);
-    }
-    for (size_t j = 0; j < NU; ++j) {
-        out.u(j) = on_model.u(j);
-    }
-    out.y = on_model.y;
-    return out;
-}
-
-/**
- * @brief A plant's operating point @p op on a filter's model of @p NXE states before its
- *        disturbance and @p NUK inputs, @p NID delay states per input (filter_point on the
- *        PointPlant of these sizes). design::observer's and design::state_feedback's, and
- *        set_operating_point's at run time.
- */
-template<size_t NXE, size_t NUK, size_t NID, size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr design::OperatingPoint<NXE, NUK, NY, T> filter_point(const design::OperatingPoint<NX, NU, NY, T>& op) {
-    constexpr size_t NXL = NX + (NID * NU);
-    static_assert(NXE >= NXL && NUK >= NU && (NXE - NXL) % (NY > 0 ? NY : 1) == 0, "The filter's model holds the plant's, its input delay states, then its late readings'.");
-    return filter_point<NXE, NUK>(op, PointPlant{.states = NX, .inputs = NU, .input_delays = NID});
-}
-
-/**
- * @brief The offset of a steady-state target about the operating point @p op: [x_t; u_t] at d = 0
- *        and y_ref at the point, @p map·y_op, which makes target_d·d + target_y_ref·y_ref + offset absolute with y_ref
- *        in y's units. The point on the target's model (filter_point, @p NID input delay states per
- *        input) less @p target_y_ref·map·y_op, @p map the outputs y_ref holds (none: the point itself).
- *        design::detail::steady_state_target's and design::state_feedback's, and set_operating_point's at
- *        run time.
- */
-template<size_t NID, size_t NS, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr ColVec<NS, T> target_offset(const Matrix<NS, NZ, T>& target_y_ref, const Matrix<NZ, NY, T>& map, const design::OperatingPoint<NX, NU, NY, T>& op) {
-    static_assert(NS >= NU, "The target is [x_t; u_t].");
-    const auto    on_model = filter_point<NS - NU, NU, NID>(op);
-    ColVec<NS, T> offset = stacked(on_model.x, on_model.u);
-    if constexpr (NZ > 0) {
-        offset -= target_y_ref * ColVec<NZ, T>(map * op.y);
-    } else {
-        static_cast<void>(target_y_ref);
-        static_cast<void>(map);
-    }
-    return offset;
-}
-
-/** @brief A reference point @p ref on a filter's model of N states: the law's, then 0 on the delay states of late readings, which the law does not read. */
-template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr ColVec<N, T> on_filter_model(const ColVec<M, T>& ref) {
-    static_assert(M <= N, "The filter's model holds the law's.");
-    if constexpr (N == M) {
-        return ref;
-    } else {
-        ColVec<N, T> out{};
-        for (size_t i = 0; i < M; ++i) {
-            out(i) = ref(i);
-        }
-        return out;
-    }
-}
-
-} // namespace detail
-
-namespace design {
-namespace detail {
-
-/** @brief A design result holds an optional feature as a runtime does: maybe<present, Feature, OffSlot::…>. */
-using ::damp::detail::about_plant;
-using ::damp::detail::about_point;
-using ::damp::detail::filter_point;
-using ::damp::detail::maybe;
-using ::damp::detail::OffSlot;
-using ::damp::detail::plant_about;
-using ::damp::detail::point_parameter;
-using ::damp::detail::PointPlant;
-using ::damp::detail::stacked;
-using ::damp::detail::target_offset;
-
-} // namespace detail
-} // namespace design
-
-namespace detail {
 
 /** @brief The design of type @p D known by its type alone, as an object to name where a family takes a design: what a design made at start-up gives, whose values no type can hold. */
 template<typename D>
@@ -740,4 +480,14 @@ struct TunableLaw : Base, Extras {
 
 } // namespace detail
 
+namespace design {
+namespace detail {
+
+/** @brief A design result holds an optional feature as a runtime does: maybe<present, Feature, OffSlot::…>. */
+using ::damp::detail::maybe;
+using ::damp::detail::OffSlot;
+using ::damp::detail::stacked;
+
+} // namespace detail
+} // namespace design
 } // namespace damp

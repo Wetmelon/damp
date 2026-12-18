@@ -29,10 +29,10 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/law_family.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/law_family.hpp"
 
 namespace damp {
 namespace detail {

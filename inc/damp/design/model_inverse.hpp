@@ -40,10 +40,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
@@ -52,7 +49,10 @@
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
@@ -62,6 +62,7 @@
 #include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp {

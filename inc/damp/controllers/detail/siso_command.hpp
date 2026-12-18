@@ -15,7 +15,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {

@@ -13,7 +13,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/detail/masked_gains.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"

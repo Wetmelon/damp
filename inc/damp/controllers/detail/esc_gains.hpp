@@ -15,7 +15,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
-#include "damp/controllers/law.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {

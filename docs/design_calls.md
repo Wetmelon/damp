@@ -78,7 +78,7 @@ u = law.step(r, y);                                            // the tick
 - `Law<kRes, T>::Dense` is the family's runtime on dense members, which any design of the same shape fits.
 - A design made at start-up deploys as `Law<kRes, T>::Dense law{kRes.as<T>()};`, and its `Law` is refused, with a message that names `::Dense`.
 - An MPC and an MHE keep their QP data and limits in members on every spelling. Their `Law` has the QP's rows for the limits its design gave: without an `ActuatorLimits` an MPC's has none for u, and without a `DisturbanceLimits` an MHE's has none for d̂, and its `set_limits` refuses to add one ([#227](https://github.com/Wetmelon/damp/issues/227)).
-- [controllers/law.hpp](../inc/damp/controllers/law.hpp) lists each family's structure, and each runtime's header documents its own `Law`.
+- [law.hpp](../inc/damp/law.hpp) lists each family's structure, and each runtime's header documents its own `Law`.
 
 ## Option matrices
 

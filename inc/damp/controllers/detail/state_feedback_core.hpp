@@ -18,12 +18,13 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

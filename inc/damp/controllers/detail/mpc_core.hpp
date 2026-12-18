@@ -16,9 +16,9 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/controllers/qp_solvers.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
@@ -27,10 +27,12 @@
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/toolbox/bounds.hpp"
 

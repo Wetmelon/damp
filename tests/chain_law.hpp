@@ -13,8 +13,8 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/composite.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 

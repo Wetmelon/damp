@@ -19,11 +19,12 @@
 #include "damp/controllers/detail/lq_law.hpp" // IWYU pragma: export
 #include "damp/controllers/detail/state_feedback_core.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
-#include "damp/controllers/law.hpp"                  // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
 #include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 
 namespace damp {
 

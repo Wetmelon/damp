@@ -1,0 +1,73 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+// IWYU pragma: private
+
+/**
+ * @file estimate_box.hpp
+ * @brief The gain set of a scalar estimator whose gains are the design's (PlainGainSet), and the box
+ *        an estimator holds on its estimate where its design gives one.
+ */
+
+#include "damp/backend.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/matrix/colvec.hpp"
+#include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief A gain set that is a design's gains @p G and nothing else (a Madgwick filter's β). */
+template<typename G, bool Checked = false>
+struct PlainGainSet {
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+
+    G gains{}; ///< The gains
+};
+
+/** @brief The box an estimator's gain set holds on its estimate: none where a `constexpr` design bounds nothing (@p Held false). */
+template<size_t N, typename T, bool Held>
+using estimate_box_t = maybe<Held, Bounds<N, T>, OffSlot::estimate_limit>;
+
+/** @brief The box @p held, unbounded where it is none. */
+template<size_t N, typename T, typename Box>
+[[nodiscard]] constexpr Bounds<N, T> estimate_box(const Box& held) {
+    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
+        return held;
+    } else {
+        static_cast<void>(held);
+        return {};
+    }
+}
+
+/** @brief @p v clamped into the box @p held, itself where it is none. */
+template<size_t N, typename T, typename Box>
+[[nodiscard]] constexpr ColVec<N, T> clamp_estimate(const Box& held, const ColVec<N, T>& v) {
+    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
+        return held.saturate(v);
+    } else {
+        static_cast<void>(held);
+        return v;
+    }
+}
+
+/** @brief Set the box @p held to @p box: false, nothing changed, for one that is not a box, or that bounds something where none is held. */
+template<size_t N, typename T, typename Box>
+[[nodiscard]] constexpr bool take_estimate_box(Box& held, const Bounds<N, T>& box) {
+    if (!box.valid()) {
+        return false;
+    }
+    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
+        held = box;
+        return true;
+    } else {
+        static_cast<void>(held);
+        return !bounds_anything(box);
+    }
+}
+
+} // namespace detail
+} // namespace damp

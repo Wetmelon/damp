@@ -16,7 +16,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/controllers/pid.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/anti_windup.hpp"
@@ -27,6 +26,7 @@
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
 #include "damp/matrix/colvec.hpp"

@@ -6,11 +6,11 @@
 
 // MHE about an operating point (#336): checked against the same design on deviations by hand.
 
-#include "damp/controllers/law.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/state_limits.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"

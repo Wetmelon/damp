@@ -9,13 +9,13 @@
 /// member, and never forms the braces that would instantiate KalmanNoise's required initializers.
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/repetitive.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/filters/fir.hpp"
 #include "damp/math/complex.hpp"

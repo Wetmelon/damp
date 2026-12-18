@@ -181,7 +181,6 @@
 #include "damp/controllers/detail/mpc_core.hpp"
 #include "damp/controllers/detail/mpc_design.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
-#include "damp/controllers/law.hpp"                  // IWYU pragma: export
 #include "damp/controllers/mpc_types.hpp"            // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"           // IWYU pragma: export
@@ -195,6 +194,7 @@
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"   // IWYU pragma: export
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
+#include "damp/law.hpp"                 // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/eigen.hpp"

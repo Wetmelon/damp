@@ -14,7 +14,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/adrc.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqgi.hpp"
 #include "damp/controllers/lqi.hpp"
@@ -24,6 +23,7 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/tracked_outputs.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"

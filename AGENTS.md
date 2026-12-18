@@ -128,7 +128,7 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 - A move limit is multiplied by the period where the limit or the period is set, never on a fixed-rate tick.
 - An option a design leaves out costs its `Law` no code and no RAM: `checks/pay_for_use.cpp` fails `make` where it costs code, and the tests, comparing sizes as relations and never byte counts, where it costs RAM (#274).
 - Every product with a matrix of a `constexpr` design's `Law` goes through `detail::sparse_mul`. A new runtime with a matrix gets the three stores through it: dense members, and one `Store<Res, T, Constant>` template whose matrices are `detail::OnDesign<kM, Constant>` (the nonzeros as members or as constants of the type).
-- `Law` is written once, in `controllers/law.hpp`. A family registers its result with a `detail::law_family` specialization and writes no `Law` of its own (`controllers/detail/law_family.hpp`):
+- `Law` is written once, in `damp/law.hpp`. A family registers its result with a `detail::law_family` specialization and writes no `Law` of its own (`detail/law_family.hpp`):
   - a family of matrices names its runtime on each store, `dense`, `tunable`, and `constant`;
   - a family of scalar gains derives from `detail::gain_set_family` and gives `runtime<Res, T, Gains>` and the checked `gain_set<Res, T>()` on the design's structure, which its runtime reads through the store, `k_->Kp`.
 
@@ -194,7 +194,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - A lower layer's `detail` may be called from the layers above it, never from beside or below, and `design::detail` never from a runtime.
   - `make` checks it, and `tools/detail_namespace_check.py` spells out every rule and the layers' order.
 - **Headers:** a name users spell is in a public header, and `detail/` holds `detail::` only.
-  - A public header exports (`// IWYU pragma: export`) what its users name to call and deploy it: `Law` (`controllers/law.hpp`, through the header that registers the design), its configs and results, and the option types only its designs take (`KalmanNoise`, the disturbance models).
+  - A public header exports (`// IWYU pragma: export`) what its users name to call and deploy it: `Law` (`law.hpp`, through the header that registers the design), its configs and results, and the option types only its designs take (`KalmanNoise`, the disturbance models).
   - Vocabulary types (`Matrix`, `StateSpace`, `Bounds`, `InputDelay`) are the user's own includes, or come with `control.hpp`, which exports every public header, `backend.hpp`, and `math/math.hpp`.
   - A part of an umbrella (`matrix/core.hpp`, …) says `// IWYU pragma: private, include "damp/matrix/matrix.hpp"`, and every `detail/` header says `// IWYU pragma: private`.
   - `matrix/matrix.hpp` is the matrix type: its nine parts (`core`, `colvec`, `rowvec`, `block`, `views`, `concat`, `const_matrix`, `pattern_matrix`, `matrix_traits`) are private to it. The linear algebra is six public modules (`decomposition`, `solve`, `eigen`, `svd`, `functions`, `generalized_eigen`), which `matrix/linalg.hpp` exports with `matrix.hpp`. A library header that calls linear algebra includes the module it calls, not `linalg.hpp`, which only `control.hpp` exports: a runtime header that needs a solve then reaches no eigensolver.

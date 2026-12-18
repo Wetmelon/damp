@@ -11,7 +11,7 @@
  * @brief What a family of designs registers to deploy as Law<kRes, T> (detail::law_family), and the
  *        stores its runtime reads its gains through
  *
- * Law<kRes, T> is written once, in controllers/law.hpp, for every family. A family says which
+ * Law<kRes, T> is written once, in damp/law.hpp, for every family. A family says which
  * runtime its design runs as on each spelling, by specializing law_family for its result:
  *
  * | Member | What it is |
@@ -37,10 +37,8 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
-#include "damp/matrix/colvec.hpp"
-#include "damp/toolbox/bounds.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
 
 namespace damp {
 namespace detail {
@@ -174,55 +172,6 @@ struct law_runtime<Res, T, Constant> {
 /** @brief A runtime's gain store from its template parameter: void, the default, for every term held as members, @p Full; else the store given. */
 template<typename Gains, typename Full>
 using gain_store_t = damp::conditional_t<damp::is_same_v<Gains, void>, MemberGainSet<Full>, Gains>;
-
-/** @brief A gain set that is a design's gains @p G and nothing else (a Madgwick filter's β). */
-template<typename G, bool Checked = false>
-struct PlainGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
-
-    G gains{}; ///< The gains
-};
-
-/** @brief The box an estimator's gain set holds on its estimate: none where a `constexpr` design bounds nothing (@p Held false). */
-template<size_t N, typename T, bool Held>
-using estimate_box_t = maybe<Held, Bounds<N, T>, OffSlot::estimate_limit>;
-
-/** @brief The box @p held, unbounded where it is none. */
-template<size_t N, typename T, typename Box>
-[[nodiscard]] constexpr Bounds<N, T> estimate_box(const Box& held) {
-    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
-        return held;
-    } else {
-        static_cast<void>(held);
-        return {};
-    }
-}
-
-/** @brief @p v clamped into the box @p held, itself where it is none. */
-template<size_t N, typename T, typename Box>
-[[nodiscard]] constexpr ColVec<N, T> clamp_estimate(const Box& held, const ColVec<N, T>& v) {
-    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
-        return held.saturate(v);
-    } else {
-        static_cast<void>(held);
-        return v;
-    }
-}
-
-/** @brief Set the box @p held to @p box: false, nothing changed, for one that is not a box, or that bounds something where none is held. */
-template<size_t N, typename T, typename Box>
-[[nodiscard]] constexpr bool take_estimate_box(Box& held, const Bounds<N, T>& box) {
-    if (!box.valid()) {
-        return false;
-    }
-    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
-        held = box;
-        return true;
-    } else {
-        static_cast<void>(held);
-        return !bounds_anything(box);
-    }
-}
 
 /** @brief No names beside the runtime's: a family without `extras`. */
 struct NoLawExtras {};

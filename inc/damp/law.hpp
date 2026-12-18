@@ -13,8 +13,8 @@
  * (detail::law_family, detail/law_family.hpp) and exports this header.
  */
 
-#include "damp/controllers/detail/law_detail.hpp" // IWYU pragma: export
-#include "damp/controllers/detail/law_family.hpp" // IWYU pragma: export
+#include "damp/detail/law.hpp"        // IWYU pragma: export
+#include "damp/detail/law_family.hpp" // IWYU pragma: export
 
 // A product with a matrix of a constexpr design goes through detail::sparse_mul (matrix/pattern_matrix.hpp),
 // expanded at compile time over the entries that are not exactly 0. A design made at start-up is
