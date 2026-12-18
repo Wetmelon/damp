@@ -350,6 +350,30 @@ concept AnalyticDynamics = Dynamics<F, NX, NU, T> && requires(const F& f, const 
 
 namespace detail {
 
+/** @brief A model that says it is discrete: a member sample_time(), the period of one step xₖ₊₁ = f(xₖ, uₖ). */
+template<typename F>
+concept declares_sample_time = requires(const F& f) { f.sample_time(); };
+
+} // namespace detail
+
+/**
+ * @brief Discrete-time nonlinear dynamics xₖ₊₁ = f(xₖ, uₖ): a Dynamics whose member sample_time() gives
+ *        the period of one step.
+ *
+ * The call is that of a Dynamics, and the member says which the model is. ExtendedKalmanFilter and
+ * UnscentedKalmanFilter take such a model as it is, one evaluation per `predict`, with the period it gives
+ * and a process noise that is a covariance per step. Its jacobian(x, u), if it has one, returns
+ * DynamicsJacobian {A = ∂f/∂x, B = ∂f/∂u} of the step. design::linearize, design::trim, and the
+ * sim::simulate* plants take a continuous model only, and refuse a discrete one at compile time. A lambda
+ * gets the member from DiscreteModel: `DiscreteModel{f, kTs}`.
+ */
+template<typename F, size_t NX, size_t NU, typename T>
+concept DiscreteDynamics = Dynamics<F, NX, NU, T> && requires(const F& f) {
+    { f.sample_time() } -> damp::convertible_to<T>;
+};
+
+namespace detail {
+
 /** @brief An R × C PatternMatrix of scalar T: what PatternMeasurement's jacobian(x, u) returns. */
 template<typename M, size_t R, size_t C, typename T>
 concept pattern_matrix_of = is_pattern_matrix<M> && damp::is_same_v<typename M::Scalar, T> && (M::NR == R) && (M::NC == C);

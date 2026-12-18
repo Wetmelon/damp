@@ -92,6 +92,10 @@ namespace detail {
  */
 template<size_t NX, size_t NU, typename T, typename Plant>
 [[nodiscard]] constexpr auto timed_plant(Plant& plant) {
+    static_assert(
+        !DiscreteDynamics<std::remove_cvref_t<Plant>, NX, NU, T>,
+        "The sim's plant is continuous, ẋ = f(x, u): this one is a discrete step xₖ₊₁ = f(xₖ, uₖ), as its sample_time() says."
+    );
     return [&plant]([[maybe_unused]] T t, const ColVec<NX, T>& x, const ColVec<NU, T>& u) -> ColVec<NX, T> {
         if constexpr (Dynamics<std::remove_cvref_t<Plant>, NX, NU, T>) {
             return plant(x, u);

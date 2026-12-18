@@ -575,9 +575,11 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
         using T = Sizes::scalar;
         constexpr bool kDynamics = Dynamics<F, NX, NU, T>;
         static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
+        constexpr bool kContinuous = !DiscreteDynamics<F, NX, NU, T>;
+        static_assert(kContinuous, "design::linearize takes a continuous model ẋ = f(x, u): this one is a discrete step xₖ₊₁ = f(xₖ, uₖ), as its sample_time() says.");
         constexpr bool kOutput = kStateOutput || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };
         static_assert(kOutput, "The second argument is the measurement y = h(x, u), a function or callable that takes x and u as ColVecs, or the first option.");
-        if constexpr (!kDynamics || !kOutput) {
+        if constexpr (!kDynamics || !kContinuous || !kOutput) {
             return LinearizationResult<NX, NU, 1, T>{}; // refused at compile time above
         } else if constexpr (kStateOutput) {
             static_cast<void>(output);

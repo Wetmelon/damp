@@ -18,7 +18,9 @@
  * built with its sample time and its process noise, a design::KalmanNoise whose density the
  * filter integrates over each step: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}}`. Each
  * reading comes with its Measurement y = h(x, u) and R; each sigma point is carried over the
- * sample time by one RK4 step of f. The unscented transform is accurate to at least
+ * sample time by one RK4 step of f. A discrete model xₖ₊₁ = f(xₖ, uₖ), marked by its
+ * sample_time() (DiscreteDynamics, DiscreteModel), carries each point by one evaluation:
+ * `UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}}`. The unscented transform is accurate to at least
  * second order for any nonlinearity (third order for Gaussian priors),
  * which is why the UKF typically outperforms the EKF on strongly nonlinear
  * problems where first-order linearization is poor.
@@ -30,8 +32,8 @@
  * scaled unscented transform.
  *
  * @note Compare with MATLAB®'s unscentedKalmanFilter, whose state transition is discrete and
- *       whose ProcessNoise is a covariance per step; here the model is continuous and the noise
- *       a density.
+ *       whose ProcessNoise is a covariance per step, as here on a discrete model; on a continuous
+ *       one the noise is a density.
  * @see "Unscented Filtering and Nonlinear Estimation" (Julier & Uhlmann, 2004)
  * @see "The Unscented Kalman Filter for Nonlinear Estimation" (Wan & van der Merwe, 2000)
  * @see "The square-root unscented Kalman filter for state and parameter-estimation" (van der Merwe
@@ -108,6 +110,13 @@ struct UnscentedParams {
  * continuous plant, so the same Q means the same at any sample time. It has no R, as each reading brings its
  * own: the covariance of that reading as the firmware gets it.
  *
+ * @par Discrete model
+ * A model xₖ₊₁ = f(xₖ, uₖ) that is discrete to begin with says so with a member `sample_time()`
+ * (DiscreteDynamics), or is wrapped as `DiscreteModel{f, kTs}`. The filter is then built without a sample time,
+ * as the model gives it, and `predict` carries each sigma point by one evaluation of f:
+ * @f$P \leftarrow \mathrm{UT}_f(\hat x, P) + Q_d@f$. Q is then a covariance per step, as `design::kalman`
+ * takes one on a discrete plant, and `process_noise_covariance()` returns it.
+ *
  * @par Sigma points
  * The constructor's last argument, an `UnscentedParams`, sets where the points lie and how they are weighted.
  * `alpha` is their spread about the estimate, 0.5 by default in float and 10⁻³ in double. Such a small spread
@@ -127,7 +136,8 @@ struct UnscentedParams {
  * update is refused, until a `reset(x0, P0)`.
  *
  * @par Cost
- * `predict` evaluates f 4·(2·NX + 1) times, one RK4 step per sigma point, and an update evaluates h 2·NX + 1
+ * `predict` evaluates f 4·(2·NX + 1) times, one RK4 step per sigma point, or 2·NX + 1 times on a discrete
+ * model, and an update evaluates h 2·NX + 1
  * times. The counts are fixed, so the worst-case time is bounded.
  *
  * @par Algorithm
@@ -181,17 +191,19 @@ struct UnscentedParams {
  * @note Compare with MATLAB®'s unscentedKalmanFilter, whose state transition is discrete and whose
  *       ProcessNoise is a covariance per step. Here the model is continuous and the noise a density.
  *
- * @tparam Model The model ẋ = f(x, u): a struct with a call operator, or a lambda's type.
+ * @tparam Model The model ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ) with a sample_time(): a struct with a call
+ *               operator, or a lambda's type.
  * @tparam T     Scalar type (default: the model's).
  */
 template<typename Model, typename T = detail::model_shape<Model>::scalar>
     requires detail::shaped_model<Model> && Dynamics<Model, detail::model_shape<Model>::states, detail::model_shape<Model>::inputs, T>
 struct UnscentedKalmanFilter {
-    static constexpr size_t NX = detail::model_shape<Model>::states; ///< States
-    static constexpr size_t NU = detail::model_shape<Model>::inputs; ///< Inputs
-    static constexpr size_t NSP = (2 * NX) + 1;                      ///< Number of sigma points (not NSIG, a signal.h macro)
+    static constexpr size_t NX = detail::model_shape<Model>::states;        ///< States
+    static constexpr size_t NU = detail::model_shape<Model>::inputs;        ///< Inputs
+    static constexpr size_t NSP = (2 * NX) + 1;                             ///< Number of sigma points (not NSIG, a signal.h macro)
+    static constexpr bool   discrete = detail::declares_sample_time<Model>; ///< Whether the model is a step xₖ₊₁ = f(xₖ, uₖ) (DiscreteDynamics)
 
-    using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise: a density on ẋ, NX × NX; no measurement (each reading brings its R)
+    using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise, NX × NX: a density on ẋ, or a covariance per step on a discrete model; no measurement (each reading brings its R)
 
     /** @brief Constructs a filter with no model, which is not `valid()` until it is assigned one. */
     constexpr UnscentedKalmanFilter() { compute_weights(); }
@@ -217,6 +229,7 @@ struct UnscentedKalmanFilter {
         const Matrix<NX, NX, T>&  P0 = Matrix<NX, NX, T>::identity(),
         const UnscentedParams<T>& unscented = UnscentedParams<T>{}
     )
+        requires(!discrete)
         : model_(model),
           x_(x0),
           Qc_(noise.Q),
@@ -228,6 +241,49 @@ struct UnscentedKalmanFilter {
         }
         start_covariance(P0);
         compute_weights();
+    }
+
+    /**
+     * @brief Constructs the filter from a discrete model, its process noise, and the initial estimate.
+     *
+     * The sample time is the model's `sample_time()`. One that is not finite and positive, or a Q or a P0 that is
+     * not positive semidefinite and finite, does not compile when constant-evaluated. At run time `valid()` is
+     * false and the filter changes nothing.
+     *
+     * @param model     The model xₖ₊₁ = f(xₖ, uₖ), a callable with a member sample_time().
+     * @param noise     The process noise, a KalmanNoise with Q alone: a covariance per step, NX × NX, positive semidefinite.
+     * @param x0        Initial estimate (default: 0).
+     * @param P0        Initial covariance, positive semidefinite (default: the identity).
+     * @param unscented Spread and weights of the sigma points, α, β, and κ (see Sigma points).
+     */
+    constexpr UnscentedKalmanFilter(
+        const Model&              model,
+        const Noise&              noise,
+        const ColVec<NX, T>&      x0 = ColVec<NX, T>{},
+        const Matrix<NX, NX, T>&  P0 = Matrix<NX, NX, T>::identity(),
+        const UnscentedParams<T>& unscented = UnscentedParams<T>{}
+    )
+        requires discrete
+        : model_(model),
+          x_(x0),
+          Qc_(noise.Q),
+          Ts_(damp::finite_positive(static_cast<T>(model.sample_time())) ? static_cast<T>(model.sample_time()) : T{0}),
+          p_(unscented),
+          model_valid_(detail::continuous_filter_usable(static_cast<T>(model.sample_time()), noise.Q)) {
+        if (model_valid_) {
+            Gamma_ = detail::process_noise_factor(Matrix<NX, NX, T>::identity(), noise.Q);
+        }
+        start_covariance(P0);
+        compute_weights();
+    }
+
+    /**
+     * @brief Refuses a sample time beside a discrete model, which gives its own.
+     */
+    template<typename... Rest>
+        requires discrete
+    constexpr UnscentedKalmanFilter(const Model& /*model*/, T /*Ts*/, const Noise& /*noise*/, const Rest&... /*rest*/) {
+        static_assert(!discrete, "A discrete model gives its own sample time: UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}}, without Ts.");
     }
 
     /**
@@ -243,8 +299,16 @@ struct UnscentedKalmanFilter {
             return;
         }
         Matrix<NX, NX, T> drawn = S_;
-        detail::sqrt_add_noise(drawn, Gamma_); // P + Q_c·Ts/2: the half carried through the step
-        const auto step = [&](const ColVec<NX, T>& x) { return detail::rk4_step<NX, NU, T>(model_, x, u, Ts_); };
+        if constexpr (!discrete) {
+            detail::sqrt_add_noise(drawn, Gamma_); // P + Q_c·Ts/2: the half carried through the step
+        }
+        const auto step = [&](const ColVec<NX, T>& x) {
+            if constexpr (discrete) {
+                return ColVec<NX, T>(model_(x, u)); // the model is its own step, and Q_d all comes after it
+            } else {
+                return detail::rk4_step<NX, NU, T>(model_, x, u, Ts_);
+            }
+        };
         Images<NX> images{detail::unfilled};
         if (!spread(step, x_, drawn, images)) {
             covariance_valid_ = false; // f is not finite at a sigma point: nothing to carry
@@ -255,7 +319,7 @@ struct UnscentedKalmanFilter {
         for (size_t i = 0; i < NX; ++i) {
             for (size_t j = 0; j < NX; ++j) {
                 E(i, j) = images.second(i, j);
-                E(i, NX + 1 + j) = Gamma_(i, j); // the half added after the step
+                E(i, NX + 1 + j) = Gamma_(i, j); // the half added after the step, or all of Q_d on a discrete model
             }
         }
         if (!center_term(S, E, images.offset)) {
@@ -323,8 +387,18 @@ struct UnscentedKalmanFilter {
     /** @brief Returns the factor S of the covariance, P = S·Sᵀ, lower triangular. */
     [[nodiscard]] constexpr const Matrix<NX, NX, T>& covariance_factor() const { return S_; }
     /** @brief Returns the process-noise density on ẋ, as given. */
-    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_density() const { return Qc_; }
-    /** @brief Returns the model ẋ = f(x, u). */
+    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_density() const
+        requires(!discrete)
+    {
+        return Qc_;
+    }
+    /** @brief Returns the process-noise covariance per step of a discrete model, as given. */
+    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_covariance() const
+        requires discrete
+    {
+        return Qc_;
+    }
+    /** @brief Returns the model ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ). */
     [[nodiscard]] constexpr const Model& model() const { return model_; }
     /** @brief Returns the spread and the weights of the sigma points, as given. */
     [[nodiscard]] constexpr const UnscentedParams<T>& params() const { return p_; }
@@ -478,11 +552,11 @@ private:
         center_root_ = damp::sqrt(damp::abs(center_weight_));
     }
 
-    Model              model_{};                       ///< Continuous dynamics ẋ = f(x, u)
+    Model              model_{};                       ///< Dynamics ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ)
     ColVec<NX, T>      x_{};                           ///< Estimate
     Matrix<NX, NX, T>  S_{};                           ///< Lower-triangular factor of the estimate covariance, P = S Sᵀ
-    Matrix<NX, NX, T>  Qc_{};                          ///< Process-noise density on ẋ
-    Matrix<NX, NX, T>  Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, lower triangular, factored once
+    Matrix<NX, NX, T>  Qc_{};                          ///< Process-noise density on ẋ, or covariance per step on a discrete model
+    Matrix<NX, NX, T>  Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, or Q_d on a discrete model, lower triangular, factored once
     T                  Ts_{};                          ///< Sample time [s]
     UnscentedParams<T> p_{};                           ///< Unscented transform tuning
     ColVec<NU, T>      u_{};                           ///< The input the last predict held, for the readings' h
@@ -527,6 +601,42 @@ template<typename Model>
 UnscentedKalmanFilter(
     const Model&,
     typename detail::model_shape<Model>::scalar,
+    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<UnscentedParams<typename detail::model_shape<Model>::scalar>>&
+) -> UnscentedKalmanFilter<Model>;
+
+/** @brief Deduce the filter from a discrete model, which gives its sample time: `UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}}`. */
+template<typename Model>
+    requires detail::declares_sample_time<Model>
+UnscentedKalmanFilter(const Model&, const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&)
+    -> UnscentedKalmanFilter<Model>;
+
+/** @brief Deduce the filter from a discrete model, with the initial estimate: `UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}, x0}`. */
+template<typename Model>
+    requires detail::declares_sample_time<Model>
+UnscentedKalmanFilter(
+    const Model&,
+    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
+) -> UnscentedKalmanFilter<Model>;
+
+/** @brief Deduce the filter from a discrete model, with the initial estimate and covariance: `UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}, x0, P0}`. */
+template<typename Model>
+    requires detail::declares_sample_time<Model>
+UnscentedKalmanFilter(
+    const Model&,
+    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
+) -> UnscentedKalmanFilter<Model>;
+
+/** @brief Deduce the filter from a discrete model, with the initial estimate, covariance, and transform tuning. */
+template<typename Model>
+    requires detail::declares_sample_time<Model>
+UnscentedKalmanFilter(
+    const Model&,
     const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,

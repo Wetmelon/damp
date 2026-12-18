@@ -18,6 +18,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::smith_predictor` takes an `OperatingPoint{.x = {}, .u, .y}`: its models run in deviations inside, and `step(r, y)`, the limits, the model outputs, and `set_operating_point(op)` are absolute, at no cost without it (#525).
 - `design::pid` takes `design::Handover{.fade_time}`: after a `track()` a P or a PD starts from the input applied and fades to its own command, as an LQR does, at no cost without it (#475).
 - `design::pr` takes `design::Handover{.fade_time}`, so a constant input tracked comes back whole instead of about (ω₀·Ts)² short, and the lead-lag designs take it where the last section's pole is at z = 0, at no cost without it (#522, #523).
+- `ExtendedKalmanFilter` and `UnscentedKalmanFilter` take a discrete model xₖ₊₁ = f(xₖ, uₖ), one with a `sample_time()` or a lambda in `DiscreteModel{f, kTs}`: `predict` evaluates it once, with no RK4 step, and `.Q` is a covariance per step (#527).
 
 ### Changed
 

@@ -15,7 +15,9 @@
  * filter integrates over each step: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}}`. Each
  * reading comes with its Measurement y = h(x, u) and its R. The filter integrates f over its
  * sample time with one RK4 step and linearizes f and h with the jacobian(x, u) the model
- * provides, or by central differences when it has none.
+ * provides, or by central differences when it has none. A discrete model xₖ₊₁ = f(xₖ, uₖ),
+ * marked by its sample_time() (DiscreteDynamics, DiscreteModel), is stepped as it is:
+ * `ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}}`.
  *
  * @see "Optimal State Estimation" (Simon, 2006), §13.2.3
  */
@@ -83,6 +85,14 @@ namespace damp {
  * continuous plant, so the same Q means the same at any sample time. It has no R, as each reading brings its
  * own: the covariance of that reading as the firmware gets it.
  *
+ * @par Discrete model
+ * A model xₖ₊₁ = f(xₖ, uₖ) that is discrete to begin with, such as a strapdown update on delta angles or
+ * a model identified in discrete time, says so with a member `sample_time()` (DiscreteDynamics), or is wrapped
+ * as `DiscreteModel{f, kTs}`. The filter is then built without a sample time, as the model gives it, and
+ * `predict` evaluates f once: @f$\hat x \leftarrow f(\hat x, u)@f$ and @f$P \leftarrow F P F^\top + Q_d@f$, with
+ * @f$F = \partial f/\partial x@f$ from the model's jacobian(x, u) or central differences. Q is then a covariance
+ * per step, as `design::kalman` takes one on a discrete plant, and `process_noise_covariance()` returns it.
+ *
  * @par Refusals
  * An update is refused, with the estimate and the covariance unchanged, for a reading or an h that is not
  * finite, an R that is not positive semidefinite, or a singular innovation covariance. `last_status()` says
@@ -94,7 +104,8 @@ namespace damp {
  * changes nothing, and every update is refused, until a `reset(x0, P0)`.
  *
  * @par Cost
- * `predict` evaluates f 4 times and its Jacobian once, or f 2·NX more times without one. An update evaluates h
+ * `predict` evaluates f 4 times and its Jacobian once, or f 2·NX more times without one. On a discrete model,
+ * it evaluates f once. An update evaluates h
  * once and its Jacobian once, or h 2·NX more times. The counts are fixed, so the worst-case time is bounded.
  *
  * @par Algorithm
@@ -126,16 +137,18 @@ namespace damp {
  * @see "Solving Ordinary Differential Equations II" (Hairer & Wanner, 1996), §IV.2 (RK4 stability function)
  * @see "Fast triangular formulation of the square root filter" (Carlson, 1973), AIAA Journal 11(9)
  *
- * @tparam Model The model ẋ = f(x, u): a struct with a call operator, or a lambda's type.
+ * @tparam Model The model ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ) with a sample_time(): a struct with a call
+ *               operator, or a lambda's type.
  * @tparam T     Scalar type (default: the model's).
  */
 template<typename Model, typename T = detail::model_shape<Model>::scalar>
     requires detail::shaped_model<Model> && Dynamics<Model, detail::model_shape<Model>::states, detail::model_shape<Model>::inputs, T>
 struct ExtendedKalmanFilter {
-    static constexpr size_t NX = detail::model_shape<Model>::states; ///< States
-    static constexpr size_t NU = detail::model_shape<Model>::inputs; ///< Inputs
+    static constexpr size_t NX = detail::model_shape<Model>::states;        ///< States
+    static constexpr size_t NU = detail::model_shape<Model>::inputs;        ///< Inputs
+    static constexpr bool   discrete = detail::declares_sample_time<Model>; ///< Whether the model is a step xₖ₊₁ = f(xₖ, uₖ) (DiscreteDynamics)
 
-    using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise: a density on ẋ, NX × NX; no measurement (each reading brings its R)
+    using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise, NX × NX: a density on ẋ, or a covariance per step on a discrete model; no measurement (each reading brings its R)
 
     /** @brief Constructs a filter with no model, which is not `valid()` until it is assigned one. */
     constexpr ExtendedKalmanFilter() = default;
@@ -159,6 +172,7 @@ struct ExtendedKalmanFilter {
         const ColVec<NX, T>&     x0 = ColVec<NX, T>{},
         const Matrix<NX, NX, T>& P0 = Matrix<NX, NX, T>::identity()
     )
+        requires(!discrete)
         : model_(model),
           x_(x0),
           Qc_(noise.Q),
@@ -168,6 +182,45 @@ struct ExtendedKalmanFilter {
             Gamma_ = detail::half_step_noise_factor(noise.Q, Ts);
         }
         start_covariance(P0);
+    }
+
+    /**
+     * @brief Constructs the filter from a discrete model, its process noise, and the initial estimate.
+     *
+     * The sample time is the model's `sample_time()`. One that is not finite and positive, or a Q or a P0 that is
+     * not positive semidefinite and finite, does not compile when constant-evaluated. At run time `valid()` is
+     * false and the filter changes nothing.
+     *
+     * @param model The model xₖ₊₁ = f(xₖ, uₖ), a callable with a member sample_time().
+     * @param noise The process noise, a KalmanNoise with Q alone: a covariance per step, NX × NX, positive semidefinite.
+     * @param x0    Initial estimate (default: 0).
+     * @param P0    Initial covariance, positive semidefinite (default: the identity).
+     */
+    constexpr ExtendedKalmanFilter(
+        const Model&             model,
+        const Noise&             noise,
+        const ColVec<NX, T>&     x0 = ColVec<NX, T>{},
+        const Matrix<NX, NX, T>& P0 = Matrix<NX, NX, T>::identity()
+    )
+        requires discrete
+        : model_(model),
+          x_(x0),
+          Qc_(noise.Q),
+          Ts_(damp::finite_positive(static_cast<T>(model.sample_time())) ? static_cast<T>(model.sample_time()) : T{0}),
+          model_valid_(detail::continuous_filter_usable(static_cast<T>(model.sample_time()), noise.Q)) {
+        if (model_valid_) {
+            Gamma_ = detail::process_noise_factor(Matrix<NX, NX, T>::identity(), noise.Q);
+        }
+        start_covariance(P0);
+    }
+
+    /**
+     * @brief Refuses a sample time beside a discrete model, which gives its own.
+     */
+    template<typename... Rest>
+        requires discrete
+    constexpr ExtendedKalmanFilter(const Model& /*model*/, T /*Ts*/, const Noise& /*noise*/, const Rest&... /*rest*/) {
+        static_assert(!discrete, "A discrete model gives its own sample time: ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}}, without Ts.");
     }
 
     /**
@@ -186,18 +239,33 @@ struct ExtendedKalmanFilter {
         // term as the whole one, and the stage-by-stage RK4 Jacobian would keep it at four evaluations per
         // tick. S ← the factor of [S, Γ], then of [Φ S, Γ], Γ Γᵀ = Q_c·Ts/2: the trapezoidal rule, where a
         // matrix exponential per tick would cost more than the rest of the update for an error far inside any
-        // density's uncertainty.
+        // density's uncertainty. A discrete model is its own step: Φ = ∂f/∂x, and S ← the factor of [Φ S, Γ],
+        // Γ Γᵀ = Q_d.
         const Matrix<NX, NX, T> A = detail::dynamics_state_jacobian<NX, NU, T>(model_, x_, u, detail::default_jacobian_step<T>());
-        const Matrix<NX, NX, T> Phi = detail::rk4_transition(A, Ts_);
-        const ColVec<NX, T>     x_next = detail::rk4_step<NX, NU, T>(model_, x_, u, Ts_);
-        const auto              finite = [](T v) { return damp::isfinite(v); };
+        const Matrix<NX, NX, T> Phi = [&] {
+            if constexpr (discrete) {
+                return A;
+            } else {
+                return detail::rk4_transition(A, Ts_);
+            }
+        }();
+        const ColVec<NX, T> x_next = [&] {
+            if constexpr (discrete) {
+                return ColVec<NX, T>(model_(x_, u));
+            } else {
+                return detail::rk4_step<NX, NU, T>(model_, x_, u, Ts_);
+            }
+        }();
+        const auto finite = [](T v) { return damp::isfinite(v); };
         if (!mat::all_of(Phi, finite) || !mat::all_of(x_next, finite)) {
             covariance_valid_ = false; // f or its Jacobian is not finite here: nothing to carry
             return;
         }
         x_ = x_next;
         u_ = u;
-        detail::sqrt_add_noise(S_, Gamma_);
+        if constexpr (!discrete) {
+            detail::sqrt_add_noise(S_, Gamma_);
+        }
         detail::sqrt_time_update<true>(S_, Phi, Gamma_);
     }
 
@@ -244,10 +312,20 @@ struct ExtendedKalmanFilter {
     /** @brief Returns the factor S of the covariance, P = S·Sᵀ, lower triangular. */
     [[nodiscard]] constexpr const Matrix<NX, NX, T>& covariance_factor() const { return S_; }
     /** @brief Returns the process-noise density on ẋ, as given. */
-    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_density() const { return Qc_; }
-    /** @brief Returns the model ẋ = f(x, u). */
+    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_density() const
+        requires(!discrete)
+    {
+        return Qc_;
+    }
+    /** @brief Returns the process-noise covariance per step of a discrete model, as given. */
+    [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_covariance() const
+        requires discrete
+    {
+        return Qc_;
+    }
+    /** @brief Returns the model ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ). */
     [[nodiscard]] constexpr const Model& model() const { return model_; }
-    /** @brief Returns the sample time that `predict` integrates over [s], or 0 when the one given was not finite and positive. */
+    /** @brief Returns the sample time that `predict` steps over [s], or 0 when the one given was not finite and positive. */
     [[nodiscard]] constexpr T sample_time() const { return Ts_; }
 
     /**
@@ -292,11 +370,11 @@ private:
     /** @brief Keep an update's outcome for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    Model             model_{};                       ///< Continuous dynamics ẋ = f(x, u)
+    Model             model_{};                       ///< Dynamics ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ)
     ColVec<NX, T>     x_{};                           ///< Estimate
     Matrix<NX, NX, T> S_{};                           ///< Lower-triangular factor of the estimate covariance, P = S Sᵀ
-    Matrix<NX, NX, T> Qc_{};                          ///< Process-noise density on ẋ
-    Matrix<NX, NX, T> Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, lower triangular, factored once
+    Matrix<NX, NX, T> Qc_{};                          ///< Process-noise density on ẋ, or covariance per step on a discrete model
+    Matrix<NX, NX, T> Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, or Q_d on a discrete model, lower triangular, factored once
     T                 Ts_{};                          ///< Sample time [s]
     UpdateStatus      last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     ColVec<NU, T>     u_{};                           ///< The input the last predict held, for the readings' h
@@ -323,6 +401,31 @@ template<typename Model>
 ExtendedKalmanFilter(
     const Model&,
     typename detail::model_shape<Model>::scalar,
+    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
+) -> ExtendedKalmanFilter<Model>;
+
+/** @brief Deduce the filter from a discrete model, which gives its sample time: `ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}}`. */
+template<typename Model>
+    requires detail::declares_sample_time<Model>
+ExtendedKalmanFilter(const Model&, const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&)
+    -> ExtendedKalmanFilter<Model>;
+
+/** @brief Deduce the filter from a discrete model, with the initial estimate: `ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}, x0}`. */
+template<typename Model>
+    requires detail::declares_sample_time<Model>
+ExtendedKalmanFilter(
+    const Model&,
+    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
+    const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
+) -> ExtendedKalmanFilter<Model>;
+
+/** @brief Deduce the filter from a discrete model, with the initial estimate and covariance: `ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}, x0, P0}`. */
+template<typename Model>
+    requires detail::declares_sample_time<Model>
+ExtendedKalmanFilter(
+    const Model&,
     const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&

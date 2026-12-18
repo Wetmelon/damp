@@ -12,7 +12,8 @@
  * The shared machinery behind design::linearize, ExtendedKalmanFilter, and
  * UnscentedKalmanFilter; the model concepts are in concepts.hpp. A Jacobian comes from the
  * model's own jacobian(x, u) when it has one, else from central differences. The step over a
- * sample time is one classical RK4 step with the input held.
+ * sample time is one classical RK4 step with the input held. DiscreteModel marks a model as discrete,
+ * xₖ₊₁ = f(xₖ, uₖ), which the filters then step as it is.
  */
 
 #include "damp/backend.hpp"
@@ -220,6 +221,51 @@ constexpr Matrix<NX, NX, T> rk4_transition(const Matrix<NX, NX, T>& A, T Ts) {
 }
 
 } // namespace detail
+
+/**
+ * @brief Marks a model as discrete, xₖ₊₁ = f(xₖ, uₖ), with the period of one step.
+ *
+ * A model is discrete when it has a member `sample_time()` (DiscreteDynamics). A struct can declare one
+ * itself; DiscreteModel gives it to a lambda, or to a struct that does not hold its period, and passes the
+ * model's jacobian(x, u) through when it has one.
+ *
+ * @code
+ * // a model identified in discrete time, at 1 kHz
+ * constexpr auto f = [](const ColVec<2, float>& x, const ColVec<1, float>& u) {
+ *     return ColVec{x[0] + (kTs * x[1]), (0.98F * x[1]) + (0.02F * u[0])};
+ * };
+ * static constinit ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}, x0, P0};
+ * @endcode
+ *
+ * @tparam F The step xₖ₊₁ = f(xₖ, uₖ): a struct with a call operator, or a lambda's type.
+ */
+template<typename F>
+    requires detail::shaped_model<F>
+struct DiscreteModel {
+    static constexpr size_t NX = detail::model_shape<F>::states; ///< States
+    static constexpr size_t NU = detail::model_shape<F>::inputs; ///< Inputs
+    using T = detail::model_shape<F>::scalar;                    ///< Scalar type
+
+    F model{}; ///< The step xₖ₊₁ = f(xₖ, uₖ)
+    T Ts{};    ///< The period of one step [s], > 0
+
+    /** @brief Returns the state one step on, f(x, u). */
+    [[nodiscard]] constexpr ColVec<NX, T> operator()(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const { return model(x, u); }
+
+    /** @brief Returns the model's own Jacobians of the step, A = ∂f/∂x and B = ∂f/∂u. */
+    [[nodiscard]] constexpr DynamicsJacobian<NX, NU, T> jacobian(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const
+        requires AnalyticDynamics<F, NX, NU, T>
+    {
+        return model.jacobian(x, u);
+    }
+
+    /** @brief Returns the period of one step [s]. */
+    [[nodiscard]] constexpr T sample_time() const { return Ts; }
+};
+
+/** @brief Deduce the model from the step and its period: `DiscreteModel{f, kTs}`. */
+template<typename F>
+DiscreteModel(const F&, typename detail::model_shape<F>::scalar) -> DiscreteModel<F>;
 
 /**
  * @brief The Jacobians under the designs' own detail: design::linearize differentiates a model as
