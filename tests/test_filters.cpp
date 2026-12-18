@@ -185,6 +185,14 @@ TEST_SUITE("Filter Design") {
         CHECK(static_cast<double>(first.tf.den[1]) == doctest::Approx(-2.0 / 3.0).epsilon(1e-5));
     }
 
+    TEST_CASE("Padé delays default to double with Ts as without it") {
+        //! Braces in both slots leave nothing to deduce the scalar from: it is the default, double, as every design's.
+        static_assert(damp::is_same_v<decltype(design::pade_delay_1st({.delay = 0.01}, {0.001})), design::TransferFunctionResult<2, 2, double>>);
+        static_assert(damp::is_same_v<decltype(design::pade_delay_2nd({.delay = 0.01}, {0.001})), design::TransferFunctionResult<3, 3, double>>);
+        static_assert(damp::is_same_v<decltype(design::pade_delay_1st({.delay = 0.01})), design::TransferFunctionResult<2, 2, double>>);
+        CHECK(design::pade_delay_1st({.delay = 0.01}, {0.001}).success);
+    }
+
     TEST_CASE("Continuous first-order low-pass TF is 1/(τs+1)") {
         constexpr double fc = 10.0;
         constexpr auto   tf = design::lowpass_1st<double>(design::CutoffSpec{.cutoff = fc}).tf;

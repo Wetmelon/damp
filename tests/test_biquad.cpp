@@ -270,9 +270,9 @@ std::array<double, K> cascade_impulse(const design::SecondOrderSectionsResult<NS
 }
 
 // A 5th-order filter in z with complex and real poles and zeros, from its factors.
-constexpr ZPK<5, 5, double> kZpk{
-    .zeros = {damp::complex<double>{-1.0, 0.0}, damp::complex<double>{0.3, 0.8}, damp::complex<double>{0.3, -0.8}, damp::complex<double>{-0.5, 0.0}, damp::complex<double>{0.9, 0.0}},
-    .poles = {damp::complex<double>{0.95, 0.2}, damp::complex<double>{0.95, -0.2}, damp::complex<double>{0.6, 0.0}, damp::complex<double>{-0.4, 0.5}, damp::complex<double>{-0.4, -0.5}},
+constexpr ZPK kZpk{
+    .zeros = {damp::complex{-1.0, 0.0}, damp::complex{0.3, 0.8}, damp::complex{0.3, -0.8}, damp::complex{-0.5, 0.0}, damp::complex{0.9, 0.0}},
+    .poles = {damp::complex{0.95, 0.2}, damp::complex{0.95, -0.2}, damp::complex{0.6, 0.0}, damp::complex{-0.4, 0.5}, damp::complex{-0.4, -0.5}},
     .gain = 0.25,
 };
 
@@ -412,21 +412,16 @@ TEST_SUITE("Second-order sections") {
         for (size_t n = 0; n < 40; ++n) {
             CHECK(got[n] == doctest::Approx(want[n]).epsilon(1e-12).scale(1.0));
         }
-        const auto from_zpk = design::second_order_sections(ZPK<1, 1, double>{
-                                                                .zeros = {damp::complex<double>{0.5, 0.0}},
-                                                                .poles = {damp::complex<double>{0.9, 0.0}},
-                                                                .gain = 1.0,
-                                                            },
-                                                            Ts);
+        const auto from_zpk = design::second_order_sections(ZPK{.zeros = {0.5}, .poles = {0.9}, .gain = 1.0}, Ts);
         REQUIRE(from_zpk.success);
         CHECK(from_zpk.sections[0].a1 == doctest::Approx(-0.9));
         CHECK(from_zpk.sections[0].b1 / from_zpk.sections[0].b0 == doctest::Approx(-0.5));
     }
 
     TEST_CASE("an odd order puts one first-order section first") {
-        const ZPK<3, 3, double> zpk{
-            .zeros = {damp::complex<double>{-1.0, 0.0}, damp::complex<double>{-1.0, 0.0}, damp::complex<double>{-1.0, 0.0}},
-            .poles = {damp::complex<double>{0.2, 0.0}, damp::complex<double>{0.7, 0.4}, damp::complex<double>{0.7, -0.4}},
+        const ZPK zpk{
+            .zeros = {-1.0, -1.0, -1.0},
+            .poles = {damp::complex{0.2, 0.0}, damp::complex{0.7, 0.4}, damp::complex{0.7, -0.4}},
             .gain = 0.1,
         };
         const auto sos = design::second_order_sections(zpk.to_transfer_function(), Ts);

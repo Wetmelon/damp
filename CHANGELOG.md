@@ -49,6 +49,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::lead`, `lag`, and `lead_lag` take the plant, `lead(plant, kTs, LeadSpec{…})` or a discrete plant without `Ts`, and set the gain so the loop crosses at `wc`, behind an `InputDelay` where one is given, certifying the loop as it runs as `LoopShape` does for `pid` (#546).
 - `RepetitiveController` reads and sets its gains with `gains()` and `set_gains(g)`, and follows a drifting grid frequency with `set_frequency(w0)` as `PRController` does, within its buffer; a `constexpr` design that names `MaxPeriod` gives its `Law` that room (#546).
 - `design::adrc(plant, kTs, ADRCGains{.wc, .wo})` and `design::eso(plant, kTs, ESOGains{.wo})` deduce the order from the plant (a `StateSpace`'s states, a `TransferFunction`'s relative degree) and take its high-frequency gain as `b0` where it is left out; the ADRC also certifies the loop as it runs (#546).
+- `ZPK{.zeros = {-2.0}, .poles = {-1.0, -3.0}, .gain = 5.0}` deduces its sizes and scalar from its braces, a real root written as it is and a complex one as a `damp::complex`, so a model no longer spells `ZPK<1, 2>` (#545).
 
 ### Changed
 
@@ -77,6 +78,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `design::lead_lag_direct` is `design::lead_lag(LeadLagGains{.K, .z, .p}, Ts)`, an overload of `lead_lag` as `pid(Parallel{…}, Ts)` is of `pid` (#546).
 - Breaking: `LagSpec`'s fields are `.wc`, `.dc_gain_boost`, `.margin_factor`, in the order `LeadLagSpec` has them, so `lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs)` is now `lag({.wc = 20.0, .dc_gain_boost = 10.0}, kTs)` (#546).
 - Breaking: `design::repetitive_binomial<M>(spec, Ts)` is `design::repetitive(spec, Ts, design::BinomialFilter{.half_width = M})`, its half-width a field; `RepetitiveConfig` is `RepetitiveGains`, and the result's `.config` and the runtime's `config()` are `.gains` and `gains()` (#546).
+- `design::pade_delay_1st` and `design::pade_delay_2nd` with `Ts` default their scalar to double, as without it and as every design, where they defaulted to float (#545).
 
 ### Fixed
 

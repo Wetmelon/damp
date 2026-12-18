@@ -173,6 +173,14 @@ constexpr void mul_linear(Poly& poly, size_t degree, C root) {
  * A real model has its zeros and its poles each closed under conjugation; the conversions to
  * TF and SS assume it.
  *
+ * The braces give the sizes and the scalar: a real root is written as it is, a complex one as a
+ * `damp::complex`, and a model without zeros leaves `.zeros` out.
+ *
+ * @code
+ * constexpr ZPK lead{.zeros = {-2.0}, .poles = {-10.0}, .gain = 5.0};                     // ZPK<1, 1>
+ * constexpr ZPK pair{.poles = {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}};    // ZPK<0, 2>
+ * @endcode
+ *
  * MATLAB® equivalent: `zpk(z, p, k)`.
  *
  * @tparam Nz   Number of zeros
@@ -392,6 +400,45 @@ struct ZPK {
         return cancel_matching(tol).zpk;
     }
 };
+
+namespace detail {
+
+/** @brief The scalar of a root as a ZPK's braces write it: a damp::complex's parts, a real's own type, double for an integer. */
+template<typename R>
+using zpk_root_scalar_t = literal_scalar_t<scalar_type_t<R>>;
+
+/** @brief The scalar of a ZPK from the roots of its zeros and of its poles. */
+template<typename Z, typename P>
+using zpk_scalar_t = damp::common_type_t<zpk_root_scalar_t<Z>, zpk_root_scalar_t<P>>;
+
+} // namespace detail
+
+/** @brief Sizes and scalar from the braces of the zeros and the poles: `ZPK{.zeros = {-2.0}, .poles = {-1.0, -3.0}}`. */
+template<typename Z, size_t Nz, typename P, size_t Np>
+ZPK(const Z (&)[Nz], const P (&)[Np]) -> ZPK<Nz, Np, detail::zpk_scalar_t<Z, P>>;
+
+/** @brief Sizes and scalar from the braces of the zeros and the poles, and the gain: `ZPK{.zeros = {-2.0}, .poles = {-1.0, -3.0}, .gain = 5.0}`. */
+template<typename Z, size_t Nz, typename P, size_t Np>
+ZPK(const Z (&)[Nz], const P (&)[Np], damp::type_identity_t<detail::zpk_scalar_t<Z, P>>) -> ZPK<Nz, Np, detail::zpk_scalar_t<Z, P>>;
+
+/** @brief No zeros, the poles' size and scalar from their braces: `ZPK{.poles = {-1.0, -3.0}}`. */
+template<typename P, size_t Np>
+ZPK(const P (&)[Np]) -> ZPK<0, Np, detail::zpk_root_scalar_t<P>>;
+
+/** @brief No zeros, the poles' size and scalar from their braces, and the gain: `ZPK{.poles = {-1.0, -3.0}, .gain = 2.0}`. */
+template<typename P, size_t Np>
+ZPK(const P (&)[Np], damp::type_identity_t<detail::zpk_root_scalar_t<P>>) -> ZPK<0, Np, detail::zpk_root_scalar_t<P>>;
+
+// From roots already sized: `ZPK{.zeros = other.zeros, .poles = other.poles}`. A user-declared guide
+// switches off the implicit aggregate deduction, so these restate it.
+
+/** @brief Sizes and scalar from arrays of roots (zeros, poles). */
+template<size_t Nz, size_t Np, typename T>
+ZPK(damp::array<damp::complex<T>, Nz>, damp::array<damp::complex<T>, Np>) -> ZPK<Nz, Np, T>;
+
+/** @brief Sizes and scalar from arrays of roots (zeros, poles), and the gain. */
+template<size_t Nz, size_t Np, typename T>
+ZPK(damp::array<damp::complex<T>, Nz>, damp::array<damp::complex<T>, Np>, damp::type_identity_t<T>) -> ZPK<Nz, Np, T>;
 
 // ============================================================================
 // TF → ZPK

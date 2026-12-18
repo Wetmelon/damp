@@ -125,6 +125,26 @@ TEST_SUITE("ZPK first-class LTI") {
         CHECK(*dc == doctest::Approx(0.2));
     }
 
+    TEST_CASE("ZPK deduces its sizes and scalar from its braces") {
+        constexpr ZPK lead{.zeros = {-2.0}, .poles = {-10.0, -20.0}, .gain = 5};
+        static_assert(damp::is_same_v<decltype(lead), const ZPK<1, 2, double>>);
+        static_assert(lead.gain == 5.0 && lead.zeros[0].real() == -2.0 && lead.poles[1].real() == -20.0);
+
+        constexpr ZPK pair{.poles = {damp::complex{-1.0F, 2.0F}, damp::complex{-1.0F, -2.0F}}};
+        static_assert(damp::is_same_v<decltype(pair), const ZPK<0, 2, float>>);
+        static_assert(pair.gain == 1.0F && pair.poles[1].imag() == -2.0F);
+
+        constexpr ZPK no_zeros{.poles = {-1.0}, .gain = 2.0};
+        static_assert(damp::is_same_v<decltype(no_zeros), const ZPK<0, 1, double>>);
+
+        constexpr ZPK mixed{.zeros = {-1}, .poles = {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}};
+        static_assert(damp::is_same_v<decltype(mixed), const ZPK<1, 2, double>>); // an integer root reads as double
+
+        constexpr ZPK copied{.zeros = lead.zeros, .poles = lead.poles, .gain = 3.0};
+        static_assert(damp::is_same_v<decltype(copied), const ZPK<1, 2, double>>);
+        CHECK(*copied.dcgain() == doctest::Approx(3.0 * 2.0 / 200.0));
+    }
+
     TEST_CASE("ZPK cancel_matching / minreal") {
         // (s+1)(s+2) / (s+1)(s+3) with explicit factors
         ZPK<2, 2, double> sys{
@@ -210,11 +230,7 @@ TEST_SUITE("ZPK first-class LTI") {
 
     TEST_CASE("dcgain_discrete at z=1") {
         // H(z) = 0.5 (z+1)/(z-0.5) → H(1) = 0.5 * 2 / 0.5 = 2
-        ZPK<1, 1, double> hz{
-            .zeros = {damp::complex<double>{-1.0, 0.0}},
-            .poles = {damp::complex<double>{0.5, 0.0}},
-            .gain = 0.5
-        };
+        ZPK  hz{.zeros = {-1.0}, .poles = {0.5}, .gain = 0.5};
         auto dc = hz.dcgain_discrete();
         REQUIRE(dc.has_value());
         CHECK(*dc == doctest::Approx(2.0));
@@ -253,8 +269,8 @@ TEST_SUITE("ZPK first-class LTI") {
 
     TEST_CASE("ZPK dcgain is defined for a slow but nonzero pole") {
         // H = 1/(s + 1e-13): DC gain 1e13
-        const ZPK<0, 1> sys{.poles = {damp::complex<double>{-1e-13, 0.0}}, .gain = 1.0};
-        const auto      dc = sys.dcgain();
+        const ZPK  sys{.poles = {-1e-13}, .gain = 1.0};
+        const auto dc = sys.dcgain();
         REQUIRE(dc.has_value());
         CHECK(*dc == doctest::Approx(1e13));
     }
