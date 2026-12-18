@@ -288,6 +288,70 @@ TEST_SUITE("Cascade and SwitchedController") {
         Cascade<PI, P, double> broken{PI{outer_gains}, P{design::PIDResult<double>{}}};
         CHECK_FALSE(broken.valid());
     }
+
+    TEST_CASE("Cascade with InnerTicks runs the outer law on one tick in N, on the inner law's count (#546)") {
+        //! A Cascade ran both laws at one rate, so an outer law designed on design::close_loop with
+        //! InnerTicks{N} ran N times faster than its design. The outer law now runs on ticks 0, N, 2N, …
+        //! and the inner law on every tick, on the outer command held in between.
+        Cascade<GainController<double>, GainController<double>, double> cas{GainController<double>{2.0}, GainController<double>{1.0}, design::InnerTicks{4}};
+        CHECK(cas.inner_ticks() == 4);
+        CHECK(cas.valid()); // neither law reports a period
+        for (int k = 0; k < 12; ++k) {
+            const double y_outer = 0.1 * k;
+            static_cast<void>(cas.step(1.0, y_outer, 0.0));
+            const int at = k - (k % 4); // the outer law's last tick
+            CHECK(cas.inner().last_r == doctest::Approx(2.0 * (1.0 - (0.1 * at))));
+            CHECK(cas.outer().last_y == doctest::Approx(0.1 * at));
+        }
+        static_cast<void>(cas.step(1.0, 7.0, 0.0)); // tick 12: the outer law's
+        static_cast<void>(cas.step(1.0, 9.0, 0.0)); // tick 13: not the outer law's
+        CHECK(cas.outer().last_y == 7.0);
+        cas.reset(); // the next step is the outer law's
+        static_cast<void>(cas.step(1.0, 0.5, 0.0));
+        CHECK(cas.outer().last_y == 0.5);
+
+        Cascade<GainController<double>, GainController<double>, double> once{GainController<double>{2.0}, GainController<double>{1.0}, design::InnerTicks{1}};
+        static_cast<void>(once.step(1.0, 0.25, 0.0));
+        static_cast<void>(once.step(1.0, 0.5, 0.0));
+        CHECK(once.outer().last_y == 0.5); // InnerTicks{1}: both laws on every tick, as without it
+        CHECK_FALSE((Cascade<GainController<double>, GainController<double>, double>{GainController<double>{}, GainController<double>{}, design::InnerTicks{0}}.valid()));
+    }
+
+    TEST_CASE("Cascade with InnerTicks: the outer law's period is N times the inner law's, and a clamp holds it once per outer tick") {
+        using PI = PIController<double>;
+        const auto outer_at = [](double Ts) { return PI{design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, Ts, design::AntiWindup{.tracking_time = 0.05})}; };
+        const auto inner = PI{design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}})};
+        CHECK((Cascade<PI, PI, double>{outer_at(0.04), inner, design::InnerTicks{4}}.valid()));
+        CHECK_FALSE((Cascade<PI, PI, double>{outer_at(0.04), inner, design::InnerTicks{3}}.valid()));
+        CHECK_FALSE((Cascade<PI, PI, double>{outer_at(0.04), inner}.valid())); // InnerTicks{1}: the outer law's period is not the inner law's
+
+        //! Held with a tracking time, the outer law unwinds by min(h/T_t, 1) of the excess: once for
+        //! its tick, not once for each of the N inner ticks the clamp lasts.
+        Cascade<PI, PI, double> slow{outer_at(0.04), inner, design::InnerTicks{4}};
+        PI                      alone = outer_at(0.04);
+        for (int k = 0; k < 8; ++k) {
+            CHECK(slow.step(5.0, 0.0, 0.0) == 1.0); // the inner loop sits on its limit
+        }
+        for (int k = 0; k < 2; ++k) { // the outer law alone, held at the first reference, 0, once per tick
+            static_cast<void>(alone.step(5.0, 0.0));
+            alone.back_calculate(0.0);
+        }
+        CHECK(alone.i_term() != 0.0);
+        CHECK(slow.outer().i_term() == doctest::Approx(alone.i_term()).epsilon(1e-12));
+    }
+
+    TEST_CASE("Cascade with InnerTicks of two Laws: constinit, the periods in the ratio") {
+        static constexpr auto                                            kOuter = design::pid(design::Parallel{.Kp = 4.0, .Ki = 2.0}, 1e-3);
+        static constexpr auto                                            kInner = design::pid(design::Parallel{.Kp = 1.0, .Ki = 50.0}, 1e-4);
+        static constinit Cascade<Law<kOuter, float>, Law<kInner, float>> cascade{design::InnerTicks{10}};
+        CHECK(cascade.valid());
+        float u = 0.0f;
+        for (int k = 0; k < 20; ++k) {
+            u = cascade.step(1.0f, 0.0f, 0.0f);
+        }
+        CHECK(u > 0.0f);
+        CHECK(cascade.outer().last_command() == doctest::Approx(4.0f + (2.0f * 2.0f * 1e-3f)));
+    }
 }
 
 // =============================================================================================

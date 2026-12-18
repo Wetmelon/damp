@@ -467,6 +467,7 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
   - `DrivenReferences` names the inner references the outer command drives, `MeasuredOutputs` the plant outputs the outer law reads, and `InnerTicks` how many inner ticks an outer one takes.
   - `TrackedOutputs` names the output a single-loop inner law reads and holds at its r.
   - The resampling is exact for a command held over the inner ticks, Φ = Aᴺ and Γ = Σ Aᵏ B.
+  - A `Cascade` built with the same `InnerTicks` runs its outer law on one inner tick in N, the timing the model has, and checks that the outer law's period is N times the inner law's.
 - The inner loop has to be stable on the part of the plant its law reads. A mode it does not read, the position outside a speed loop, stays for the outer law. `design::pid` on the model certifies the modes its own reading shows, and refuses one it does not show only where it grows.
 - A reading is taken before the tick's command, so a feedthrough is of the command before it. `close_loop` refuses one on an output either law reads, and `design::pid` on a discrete plant counts it one tick late.
 - About an operating point the model's point has the inner references' values as its `.u`, so an outer LQ law or MPC commands absolute references.

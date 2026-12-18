@@ -203,7 +203,7 @@ The tables below list what each runtime measures, the references and limits it t
 
 | Runtime | Tick | Limits | Saturation & `back_calculate` |
 |---|---|---|---|
-| `Cascade` | `step(r, y_outer, y_inner)` | The inner law's (`limits()`, `set_limits()`); the outer law's are its own | `back_calculate()`; the outer law holds while the inner command is on its actuator limit or its move limit; `track(u, r, y_outer, y_inner)` |
+| `Cascade` | `step(r, y_outer, y_inner)`, at the inner law's rate; the outer law on one tick in N with `design::InnerTicks{N}` | The inner law's (`limits()`, `set_limits()`); the outer law's are its own | `back_calculate()`; the outer law holds while the inner command is on its actuator limit or its move limit; `track(u, r, y_outer, y_inner)` |
 | `SwitchedController` | `set_mode()`, `step(r, y)`, `inject(u)` | `actuator`: the active law's, and `set_limits()` sets it on every law | `back_calculate()` goes to the active law. A law switched in tracks the last applied command, and its first step returns that command where the law has the memory to (a PID's integral, a super-twisting law's `v`); `track(u, r, y)` |
 | `ActionGovernor` | `filter(u_des)` | `A·u ≤ b` (box, affine, or CBF rows); `set_limits(b)` each tick | If the projection fails, it sends the last safe `u` |
 

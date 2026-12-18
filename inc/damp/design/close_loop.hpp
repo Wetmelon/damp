@@ -17,6 +17,7 @@
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/shown_modes.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
+#include "damp/design/inner_ticks.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
@@ -91,18 +92,6 @@ MeasuredOutputs(I, Rest...) -> MeasuredOutputs<1 + sizeof...(Rest)>;
 /** @brief MeasuredOutputs{{0, 2}} and MeasuredOutputs{.outputs = {0, 2}}: deduces N from braces. */
 template<size_t N>
 MeasuredOutputs(size_t (&&)[N]) -> MeasuredOutputs<N>;
-
-/**
- * @brief Sets the number of inner-loop ticks per outer-loop tick, as in `InnerTicks{10}`.
- *
- * This is a count, not a time. The closed-loop model is at that many inner periods, with the outer
- * command held over those inner ticks. The two loops do the same at run time, so the model is
- * exact. Without this option, the outer loop runs at the inner period.
- */
-struct InnerTicks {
-    using option_kind = kind::InnerTicks; ///< Design option kind
-    size_t per_outer_tick{1};             ///< Inner-loop ticks per outer-loop tick, at least 1 (default 1); 0 is refused with invalid_parameter
-};
 
 /**
  * @brief Holds a closed inner loop as the plant of an outer design: a discrete model from the
