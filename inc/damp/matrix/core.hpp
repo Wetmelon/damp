@@ -462,10 +462,12 @@ template<typename T>
 
 /**
  * @ingroup linear_algebra
- * @brief Fixed-size, stack-allocated matrix for linear algebra operations
+ * @brief Holds a fixed-size matrix on the stack, with its arithmetic, in constant expressions or at run time.
  *
- * Provides efficient matrix arithmetic, multiplication, transposition, trace, and inversion.
- * Supports constexpr evaluation for compile-time matrix computations.
+ * A literal gives every entry and deduces the size and the scalar: `Matrix{{1.0, 2.0}, {3.0, 4.0}}`.
+ * The class has the entries, the products, the transpose, the trace, blocks and views; the linear
+ * algebra is in its modules (`solve`, the factorizations, `eigen`, `svd`, the matrix functions),
+ * which solve where you might invert: `mat::solve(A, b)`, not an inverse times b.
  *
  * @tparam Rows Number of rows
  * @tparam Cols Number of columns
@@ -1624,6 +1626,7 @@ template<MatrixLike A>
 // MatrixLike + Scalar
 template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Adds a scalar to every entry. */
 [[nodiscard]] constexpr auto operator+(const A& a, Scalar scalar) {
     using T = A::value_type;
     return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) + s; });
@@ -1632,6 +1635,7 @@ template<MatrixLike A, typename Scalar>
 // MatrixLike - Scalar
 template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Subtracts a scalar from every entry. */
 [[nodiscard]] constexpr auto operator-(const A& a, Scalar scalar) {
     using T = A::value_type;
     return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) - s; });
@@ -1640,6 +1644,7 @@ template<MatrixLike A, typename Scalar>
 // Scalar - MatrixLike
 template<typename Scalar, MatrixLike A>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Subtracts every entry from a scalar. */
 [[nodiscard]] constexpr auto operator-(Scalar scalar, const A& a) {
     using T = A::value_type;
     return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return s - static_cast<T>(x); });
@@ -1648,6 +1653,7 @@ template<typename Scalar, MatrixLike A>
 // MatrixLike * Scalar
 template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Multiplies every entry by a scalar. */
 [[nodiscard]] constexpr auto operator*(const A& a, Scalar scalar) {
     using T = A::value_type;
     return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) * s; });
@@ -1656,6 +1662,7 @@ template<MatrixLike A, typename Scalar>
 // Scalar * MatrixLike
 template<typename Scalar, MatrixLike A>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Multiplies every entry by a scalar. */
 [[nodiscard]] constexpr auto operator*(Scalar scalar, const A& a) {
     return a * scalar;
 }
@@ -1663,6 +1670,7 @@ template<typename Scalar, MatrixLike A>
 // MatrixLike / Scalar
 template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Divides every entry by a scalar. */
 [[nodiscard]] constexpr auto operator/(const A& a, Scalar scalar) {
     using T = A::value_type;
     return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) / s; });

@@ -247,6 +247,7 @@ template<typename TNum, size_t Nnum, typename TDen, size_t Nden>
 TransferFunction(const TNum (&)[Nnum], const TDen (&)[Nden])
     -> TransferFunction<Nnum, Nden, transfer_function_scalar_t<TNum, TDen>>;
 
+/** @brief Connects two transfer functions in series, G1·G2. */
 template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
 [[nodiscard]] constexpr auto operator*(
     const TransferFunction<Nnum1, Nden1, T>& tf1,
@@ -261,6 +262,7 @@ template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
     };
 }
 
+/** @brief Connects two transfer functions in parallel, G1 + G2. */
 template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
 [[nodiscard]] constexpr auto operator+(
     const TransferFunction<Nnum1, Nden1, T>& tf1,
@@ -282,6 +284,7 @@ template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
     return TransferFunction<Nnum_res, Nden_res, T>{num, den};
 }
 
+/** @brief Subtracts one transfer function from another, G1 − G2. */
 template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
 [[nodiscard]] constexpr auto operator-(
     const TransferFunction<Nnum1, Nden1, T>& tf1,
@@ -303,6 +306,7 @@ template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
     return TransferFunction<Nnum_res, Nden_res, T>{num, den};
 }
 
+/** @brief Connects two transfer functions in series, G1·G2, as MATLAB®'s series does. */
 template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
 [[nodiscard]] constexpr auto series(
     const TransferFunction<Nnum1, Nden1, T>& tf1,
@@ -311,6 +315,7 @@ template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
     return tf1 * tf2;
 }
 
+/** @brief Connects two transfer functions in parallel, G1 + G2, as MATLAB®'s parallel does. */
 template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
 [[nodiscard]] constexpr auto parallel(
     const TransferFunction<Nnum1, Nden1, T>& tf1,
@@ -319,6 +324,7 @@ template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
     return tf1 + tf2;
 }
 
+/** @brief Subtracts one transfer function from another, G1 − G2. */
 template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
 [[nodiscard]] constexpr auto subtract(
     const TransferFunction<Nnum1, Nden1, T>& tf1,

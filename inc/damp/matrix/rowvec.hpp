@@ -211,6 +211,7 @@ struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, d
 // RowVec * Matrix of the same precision returns RowVec
 template<size_t N, size_t Cols, typename T, typename U>
     requires SamePrecision<T, U>
+/** @brief Multiplies a row vector by a matrix, giving a row vector. */
 [[nodiscard]] constexpr auto operator*(const RowVec<N, T>& vec, const Matrix<N, Cols, U>& mat) {
     using R = detail::common_element_t<T, U>;
     RowVec<Cols, R> result{detail::unfilled};

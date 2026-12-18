@@ -72,15 +72,19 @@ struct TurnStep {
 
     [[nodiscard]] constexpr TurnStep operator-() const { return from_count(static_cast<int64_t>(uint64_t{0} - static_cast<uint64_t>(count))); }
 
+    /** @brief Adds two steps, wrapping as the count does. */
     [[nodiscard]] friend constexpr TurnStep operator+(TurnStep a, TurnStep b) { return from_count(static_cast<int64_t>(static_cast<uint64_t>(a.count) + static_cast<uint64_t>(b.count))); }
+    /** @brief Subtracts a step, wrapping as the count does. */
     [[nodiscard]] friend constexpr TurnStep operator-(TurnStep a, TurnStep b) { return a + -b; }
 
     /** @brief @p n steps, exact: a ratio that is not whole scales the turns the step is formed from. */
+    /** @brief Multiplies a step by a whole number of ticks. */
     template<typename I>
         requires damp::is_integral_v<I>
     [[nodiscard]] friend constexpr TurnStep operator*(TurnStep step, I n) {
         return from_count(static_cast<int64_t>(static_cast<uint64_t>(step.count) * static_cast<uint64_t>(n)));
     }
+    /** @brief Multiplies a step by a whole number of ticks. */
     template<typename I>
         requires damp::is_integral_v<I>
     [[nodiscard]] friend constexpr TurnStep operator*(I n, TurnStep step) {
@@ -94,6 +98,7 @@ struct TurnStep {
         return step;
     }
 
+    /** @brief Compares two steps exactly, count for count. */
     [[nodiscard]] friend constexpr bool operator==(const TurnStep&, const TurnStep&) = default;
 };
 
@@ -140,12 +145,15 @@ struct TurnPhase {
     }
     constexpr TurnPhase& operator-=(TurnStep step) { return *this += -step; }
 
+    /** @brief Advances a phase by a step, wrapping at one turn. */
     [[nodiscard]] friend constexpr TurnPhase operator+(TurnPhase phase, TurnStep step) { return phase += step; }
+    /** @brief Moves a phase back by a step, wrapping at one turn. */
     [[nodiscard]] friend constexpr TurnPhase operator-(TurnPhase phase, TurnStep step) { return phase -= step; }
 
     /** @brief The signed difference @p a − @p b the short way round, in turns, in [−½, ½) as turns(). */
     [[nodiscard]] friend constexpr T operator-(TurnPhase a, TurnPhase b) { return from_count(a.count - b.count).turns(); }
 
+    /** @brief Compares two phases exactly, count for count. */
     [[nodiscard]] friend constexpr bool operator==(const TurnPhase&, const TurnPhase&) = default;
 };
 
@@ -231,7 +239,9 @@ struct MultiTurn {
     }
     constexpr MultiTurn& operator-=(TurnStep step) { return *this += -step; }
 
+    /** @brief Advances an angle by a step, carrying whole turns. */
     [[nodiscard]] friend constexpr MultiTurn operator+(MultiTurn angle, TurnStep step) { return angle += step; }
+    /** @brief Moves an angle back by a step, carrying whole turns. */
     [[nodiscard]] friend constexpr MultiTurn operator-(MultiTurn angle, TurnStep step) { return angle -= step; }
 
     /** @brief The difference @p a − @p b in turns: exact before the one rounding to @p T. */
@@ -239,6 +249,7 @@ struct MultiTurn {
         return from_count(static_cast<int64_t>(static_cast<uint64_t>(a.count) - static_cast<uint64_t>(b.count))).turns();
     }
 
+    /** @brief Compares two angles exactly, turns and count. */
     [[nodiscard]] friend constexpr bool operator==(const MultiTurn&, const MultiTurn&) = default;
 };
 

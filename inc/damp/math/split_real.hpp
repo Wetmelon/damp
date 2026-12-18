@@ -65,7 +65,9 @@ struct SplitReal {
     }
     constexpr SplitReal& operator-=(T step) { return *this += -step; }
 
+    /** @brief Adds a step, carrying whole units into the integer part. */
     [[nodiscard]] friend constexpr SplitReal operator+(SplitReal r, T step) { return r += step; }
+    /** @brief Subtracts a step, borrowing whole units from the integer part. */
     [[nodiscard]] friend constexpr SplitReal operator-(SplitReal r, T step) { return r -= step; }
 
     /** @brief Difference @p a − @p b as a plain number. */
@@ -75,6 +77,7 @@ struct SplitReal {
         return static_cast<T>(dw) + (a.frac - b.frac);
     }
 
+    /** @brief Compares two values exactly, part for part. */
     [[nodiscard]] friend constexpr bool operator==(const SplitReal&, const SplitReal&) = default;
 
     template<typename U>

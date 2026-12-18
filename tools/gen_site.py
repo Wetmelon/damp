@@ -120,7 +120,7 @@ BLOCKS: dict[str, list[str]] = {
     "Noise and quantization": ["simulation/noise.hpp", "simulation/quantize.hpp"],
     "Recording, export, and sweeps": ["simulation/recorder.hpp", "simulation/npy_export.hpp", "simulation/trace_export.hpp", "simulation/sweep.hpp", "simulation/smoother.hpp"],
     "Matrices and vectors": ["matrix/core.hpp", "matrix/colvec.hpp", "matrix/rowvec.hpp", "matrix/block.hpp", "matrix/views.hpp", "matrix/concat.hpp"],
-    "Factorizations and linear solves": ["matrix/decomposition.hpp", "matrix/solve.hpp"],
+    "Factorizations and linear solves": ["matrix/solve.hpp", "matrix/decomposition.hpp"],
     "Eigenvalues and singular values": ["matrix/eigen.hpp", "matrix/generalized_eigen.hpp", "matrix/svd.hpp"],
     "Matrix functions": ["matrix/functions.hpp"],
     "Sparse and constant matrices": ["matrix/pattern_matrix.hpp", "matrix/const_matrix.hpp"],
@@ -142,6 +142,13 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Input": ["PLLInput"],
     "Estimate": ["ComplementaryEstimate"],
     "More": [],
+}
+# Block pages whose functions are what a reader came for: the functions first, those named here leading, then the
+# result types they return.
+FUNCTIONS_FIRST: dict[str, list[str]] = {
+    "Factorizations and linear solves": ["solve", "cholesky_solve", "lu_solve", "inverse"],
+    "Eigenvalues and singular values": [],
+    "Matrix functions": [],
 }
 MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: models, laws, and estimators"]
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
@@ -1822,13 +1829,43 @@ def builds(takes: list[tuple[str, list[str]]], f: ET.Element, result: ET.Element
 
 
 def constructors(rec: ET.Element, c: Corpus) -> list[ET.Element]:
-    return [f for f in c.members(rec, "functions") if f.findtext("funcClass") == "constructor"]
+    name = rec.findtext("name") or ""
+    copies = {f"const {name}&", f"{name}&&"}  # the copy and the move, which every value type has
+
+    def copy_or_move(f: ET.Element) -> bool:
+        ps = f.findall("params/param")
+        return len(ps) == 1 and not ps[0].findtext("name") and type_text(ps[0].find("type")) in copies
+
+    return [f for f in c.members(rec, "functions") if f.findtext("funcClass") == "constructor" and callable_by_users(f, c) and not copy_or_move(f)]
+
+
+# Public members a caller has no use for, which internals and other members call (alias checks). A member whose
+# brief says "Not API", or that takes a detail:: type (detail::Unfilled), is left out too (callable_by_users).
+INTERNAL_MEMBERS = {"storage_first", "storage_last", "aliases"}
+
+
+def callable_by_users(f: ET.Element, c: Corpus) -> bool:
+    """Whether a page shows @p f: not an internal (INTERNAL_MEMBERS, "Not API" in its brief, or a detail:: parameter)."""
+    return (f.findtext("name") not in INTERNAL_MEMBERS and "Not API" not in plain_text(brief(f, c))
+            and not any("detail::" in type_text(p.find("type")) for p in f.findall("params/param")))
+
+
+def one_of_each(fs: list[ET.Element]) -> list[ET.Element]:
+    """@p fs with a const and a non-const twin (data(), operator()) shown once: the first of each name and parameter list."""
+    seen: set[tuple[str, tuple[str, ...]]] = set()
+    out = []
+    for f in fs:
+        key = (f.findtext("name") or "", tuple(type_text(p.find("type")) for p in f.findall("params/param")))
+        if key not in seen:
+            seen.add(key)
+            out.append(f)
+    return out
 
 
 def own_functions(rec: ET.Element, c: Corpus) -> list[ET.Element]:
-    """A type's public functions a caller uses: no constructor, destructor, or operator but the call operator, and none that only refuses."""
-    return [f for f in c.members(rec, "functions") + c.members(rec, "staticFunctions") if f.findtext("funcClass") in (None, "normal") and not plain_text(brief(f, c)).startswith("Refuses")
-            and (f.findtext("name") == "operator()" or not re.match(r"operator\b|~", f.findtext("name") or ""))]
+    """A type's public functions a caller uses: no constructor, destructor, or operator but the call operator, none that only refuses, no internal, and each const twin once."""
+    return one_of_each([f for f in c.members(rec, "functions") + c.members(rec, "staticFunctions") if f.findtext("funcClass") in (None, "normal") and not plain_text(brief(f, c)).startswith("Refuses")
+                        and (f.findtext("name") == "operator()" or not re.match(r"operator\b|~", f.findtext("name") or "")) and callable_by_users(f, c)])
 
 
 def function_rows(fs: list[ET.Element], c: Corpus) -> str:
@@ -1836,7 +1873,7 @@ def function_rows(fs: list[ET.Element], c: Corpus) -> str:
     out = ""
     for f in fs:
         name = f.findtext("name") or ""
-        call = f"{name}({', '.join((p.findtext('name') or '') + ('...' if is_pack(p) else '') for p in f.findall('params/param'))})"
+        call = f"{name}({', '.join((p.findtext('name') or type_text(p.find('type'))) + ('...' if is_pack(p) else '') for p in f.findall('params/param'))})"  # an unnamed parameter by its type: Matrix(const Matrix&)
         body, secs = split_sections(f.find("doc/document"))
         inner = f'<pre class="decl"><code class=hl>{esc(declaration(f, name))}</code></pre>' + blocks(body, c)
         docs = [(p.findtext("name") or "", stopped(inlines(p, c))) for p in f.findall("doc/params/param")]
@@ -1919,6 +1956,11 @@ def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, st
     body = [f'<h1 class="title">{esc(title)}</h1>', f'<p class="lede">{md_inline(" ".join(file_brief(h) for h in BLOCKS[title]))}</p>',
             f'<div class="meta">{heads}<span>Category <b>{esc(cat)}</b></span></div>']
     toc: list[tuple[str, str]] = []
+    functions = one_of_each([e for e in symbols if e.tag == "function" and callable_by_users(e, c)])
+    if title in FUNCTIONS_FIRST:
+        lead = FUNCTIONS_FIRST[title]
+        functions.sort(key=lambda e: lead.index(e.findtext("name") or "") if (e.findtext("name") or "") in lead else len(lead))  # stable: the rest keep the header's order
+        section("functions", "Functions", function_rows(functions, c), toc, body)
     for e in symbols:
         name = e.findtext("name") or ""
         if e.tag == "record" and brief(e, c):
@@ -1930,7 +1972,8 @@ def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, st
         elif e.tag == "enum":
             consts = [c.by_id[i] for i in (e.findtext("constants") or "").split() if i in c.by_id]
             section(name, name, f"<p>{stopped(brief(e, c))}</p>" + table(["Value", "Meaning"], [[f"<code>{esc(v.findtext('name'))}</code>", stopped(brief(v, c))] for v in consts]), toc, body)
-    section("functions", "Functions", function_rows([e for e in symbols if e.tag == "function"], c), toc, body)
+    if title not in FUNCTIONS_FIRST:
+        section("functions", "Functions", function_rows(functions, c), toc, body)
     return "\n".join(body), toc
 
 

@@ -374,27 +374,32 @@ constexpr T arg(const complex<T>& z) {
     return atan2(z.imag(), z.real());
 }
 
+/** @brief Returns a real number as its own conjugate. */
 template<typename T>
 constexpr T conj(const T& value) {
     return value;
 }
 
+/** @brief Returns the complex conjugate. */
 template<typename T>
 constexpr complex<T> conj(const complex<T>& z) {
     return complex<T>{z.real(), -z.imag()};
 }
 
+/** @brief Returns the real part. */
 template<typename T>
 constexpr T real(const complex<T>& z) {
     return z.real();
 }
 
+/** @brief Returns 0, the imaginary part of a real number. */
 template<typename T>
 constexpr T imag(const T& value) {
     (void)value; // Suppress unused parameter warning
     return T{0};
 }
 
+/** @brief Returns the imaginary part. */
 template<typename T>
 constexpr T imag(const complex<T>& z) {
     return z.imag();
