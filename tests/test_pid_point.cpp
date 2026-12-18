@@ -76,7 +76,7 @@ static_assert(sizeof(design::PIDResult<double>) == sizeof(design::PIDResult<doub
 static_assert(std::is_same_v<decltype(PIDController{kPiHand.as<float>()}), PIDController<float>>);
 static_assert(sizeof(Law<kPiFar, float>) == sizeof(Law<kPiHand, float>)); // the point a constant of the type
 static_assert(sizeof(Law<kPiFar, float>::Tunable) == sizeof(Law<kPiHand, float>::Tunable) + (2 * sizeof(float)));
-static_assert(sizeof(PIDController<float, PIDMode::PID, void, true>) == sizeof(PIDController<float>) + (2 * sizeof(float)));
+static_assert(sizeof(PIDController<float, PIDMode::PID, void, true>) == sizeof(PIDController<float>) + (4 * sizeof(float))); // the point, and the integral's limits less u_op
 static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, true, true>, float>);
 static_assert(SisoLaw<PController<float, true, true>, float>);
 
@@ -163,6 +163,19 @@ TEST_SUITE("PID about an operating point") {
             REQUIRE(law.set_operating_point(design::OperatingPoint{.x = {4000.0f}, .u = {4000.0f}, .y = {4000.0f}}));
             CHECK(law.limits().integral.lower(0) == 4091.0f);
             CHECK(law.limits().integral.upper(0) == 4099.0f);
+        }
+        SUBCASE("limits that no point holds exactly stay as set, however often the point moves") {
+            PIDController law{kPiClampedFar.as<float>()};
+            auto          lim = law.limits();
+            lim.integral = Bounds<1, float>{.lower = {handed_over(4090.3f)}, .upper = {handed_over(4097.7f)}};
+            REQUIRE(law.set_limits(lim));
+            CHECK(law.limits().integral.upper(0) == lim.integral.upper(0));
+            for (int i = 0; i < 1000; ++i) {
+                const float u_op = handed_over(static_cast<float>(i) * 7.3f); // formed from the box less the last point, the limits walked off by an ulp
+                REQUIRE(law.set_operating_point(design::OperatingPoint{.x = {u_op}, .u = {u_op}, .y = {u_op}}));
+            }
+            CHECK(law.limits().integral.lower(0) == lim.integral.lower(0));
+            CHECK(law.limits().integral.upper(0) == lim.integral.upper(0));
         }
     }
 
