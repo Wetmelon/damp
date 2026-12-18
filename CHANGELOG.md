@@ -26,6 +26,7 @@ and [known limitations](docs/known_limitations.md)).
 - The sampled simulations take a `design::OperatingPoint`, whose `.u` the plant holds until the first command arrives, so a SIL started at the point its law's design took has no kick from an `InputDelay` or a `TickJitter` (#483).
 - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` report each reading's `nis()` and `log_likelihood()`, take an `InnovationGate{.max_nis}` after a reading's `R` that rejects an outlier with nothing changed (`UpdateStatus::rejected`), and take a new process noise with `set_process_noise(Q)`; the EKF and UKF also take `predict(u, dt)` for a step of their own (#532).
 - `ExtendedKalmanFilter` and `UnscentedKalmanFilter` form a reading's innovation with its `Measurement`'s `residual(y, y_hat)` when it has one, so a heading or a bearing near ±π updates the short way round, and `step(h, y, R, u)` predicts and updates in one call (#536).
+- `design::state_feedback` takes `design::DemandLimits{DemandLimit{…}, DemandLimit{…}}`, nested caps on what the gain's terms ask of one state, so a balancer's integral can be held to a share of its lean cap without designing twice; a single cap keeps its type and tick (#254).
 
 ### Changed
 

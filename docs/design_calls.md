@@ -120,7 +120,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ActuatorLimits` | ✓ | ✓ |
 | `ActuatorRateLimits` | ✓ | ✓ |
 | `DisturbanceLimits` | ✓ | ✓ |
-| `DemandLimit` | ✓ |  |
+| `DemandLimit` or `DemandLimits` | ✓ |  |
 | `IntegralAction` | ✓ |  |
 | `TrackedOutputs` | ✓ | ✓ |
 | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ |

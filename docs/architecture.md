@@ -92,7 +92,7 @@ What the gain does not depend on is an option, not part of the cost.
 - The limits on u and on its rate (per second) are `ActuatorLimits{.lower, .upper}` and `ActuatorRateLimits{.lower, .upper}` in both families.
   - An LQ law clamps its command and its move.
   - An MPC's QP carries rows for each, and the Δu rows only with an `ActuatorRateLimits`.
-- An LQ design bounds what its outer terms ask of a state with a `DemandLimit{.state, .outer, .lower, .upper}`.
+- An LQ design bounds what its outer terms ask of a state with a `DemandLimit{.state, .outer, .lower, .upper}`, and nests several caps on that state with `DemandLimits{DemandLimit{…}, …}`, still one option of its kind.
 - An MPC's output and state limits are `OutputLimits{.outputs, .lower, .upper}` and `StateLimits{.states, .lower, .upper}`.
 - An MPC's terminal ingredient is an `InvariantSet` or a `TerminalCost{.Qy}`.
   - With none, it is the DARE terminal cost, which `DareCost` spells.

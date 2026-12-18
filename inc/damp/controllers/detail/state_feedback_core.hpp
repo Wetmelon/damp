@@ -167,6 +167,17 @@ struct HeldGains {
     using PointMap = Matrix<R, C, T>; ///< The reference's map of y, for set_operating_point
 };
 
+/** @brief HeldGains for a design whose demand limit nests @p NC caps (DemandLimits): the limit holds them all. */
+template<size_t NC>
+struct HeldDemandCaps : HeldGains {
+    template<size_t N, typename T>
+    using Demand = detail::DemandTerms<N, T, NC>; ///< The caps on what the outer terms ask of a state
+};
+
+/** @brief The dense store of a design whose demand limit has @p NC caps: HeldGains for one or none. */
+template<size_t NC>
+using held_gains_t = damp::conditional_t<(NC > 1), HeldDemandCaps<NC>, HeldGains>;
+
 /**
  * @brief The operating point as a law holds it: x_op on a measured state (a filter holds its own),
  *        u_op, y_ref at the point where the reference reads an offset there (point_reference), and the
@@ -404,10 +415,11 @@ struct StateFeedbackCore {
     using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::LqSlot::actuator_rate>;  ///< The move limit, where held as a member
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::LqSlot::held_command>;              ///< The base of the move limit where no record keeps it
     using Demand = Store::template Demand<NX + NI, T>;                                                                  ///< The demand limit as the store holds it: a member, or constants of the type
+    static constexpr size_t NC = Demand::count;                                                                         ///< Its caps: 1 for a DemandLimit or none, more for nested DemandLimits
     using HeldDemandGains = detail::maybe<!Demand::constant, detail::DemandGains<NU, T>, detail::LqSlot::demand_gains>; ///< What a demand limit held as a member takes of K (detail::DemandGains), formed where K or the limit is set
-    using DemandBox = detail::maybe<(NYP > 0 && !Demand::constant), Bounds<1, T>, detail::LqSlot::demand_box>;          ///< A demand limit held as a member, less the operating point's x on its state: what the tick clamps into about a point, formed where the limit or the point is set
+    using DemandBox = detail::maybe<(NYP > 0 && !Demand::constant), Bounds<NC, T>, detail::LqSlot::demand_box>;         ///< A demand limit held as a member, less the operating point's x on its state: what the tick clamps into about a point, formed where the limit or the point is set
     using Fade = detail::maybe<HO, LqHandoverFade<NU, T, !Store::constant>, detail::LqSlot::handover>;
-    using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>;                            ///< What limits() returns and set_limits() takes
+    using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU, NC>;                        ///< What limits() returns and set_limits() takes
     static constexpr bool kPoint = NYP > 0;                                                        ///< The law runs about an operating point
     static constexpr bool kPointState = kPoint && !kEstimated;                                     ///< It holds x_op itself: a measured state (a filter holds its own)
     static constexpr bool kPointReference = kPoint && NR > 0 && (NZT > 0 || !kEstimated);          ///< y_ref reads an offset at the point: a target's (its offset), or integrators on the measured state
@@ -456,9 +468,9 @@ public:
      * limit that is not a box does not compile when constant-evaluated; at run time the first two
      * leave the law invalid.
      */
-    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Observer, size_t NZR, size_t NIDR, size_t NMR, size_t NDR, bool HOR, size_t NYPR>
-    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Observer, NZR, NIDR, NMR, NDR, HOR, NYPR>& result) { // NOLINT
-        constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NIDR == NID && NMR == NMD && NDR == NDU && HOR == HO && NYPR == NYP
+    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Observer, size_t NZR, size_t NIDR, size_t NMR, size_t NDR, bool HOR, size_t NYPR, size_t NCR>
+    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Observer, NZR, NIDR, NMR, NDR, HOR, NYPR, NCR>& result) { // NOLINT
+        constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NIDR == NID && NMR == NMD && NDR == NDU && HOR == HO && NYPR == NYP && NCR == NC
                            && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>;
         constexpr bool refused = requires { Store::lq_kind_refused; }; // an alias's law of a design of another kind: its store said so (LQKindRefused)
         static_assert(same || refused, "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), or Law<res, T> for a member.");
@@ -862,7 +874,7 @@ public:
      */
     template<typename U, typename Observer>
         requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>)
-    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NMD, NDU, HO, NYP>& result) {
+    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NMD, NDU, HO, NYP, NC>& result) {
         if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
             return false;
         }
@@ -1280,7 +1292,7 @@ private:
     }
 
     /** @brief The demand limit as limits() reports it: the member, or a `constexpr` design's constant. */
-    [[nodiscard]] constexpr detail::DemandTerms<NX + NI, T> held_demand() const {
+    [[nodiscard]] constexpr detail::DemandTerms<NX + NI, T, NC> held_demand() const {
         if constexpr (Demand::constant) {
             return demand_lim_.terms();
         } else {
@@ -1589,7 +1601,7 @@ private:
     }
 
     /** @brief The box the tick clamps a demand into, for a limit held as a member: the limit's own, or about an operating point the one less x_op (demand_box_). */
-    [[nodiscard]] constexpr const Bounds<1, T>& demand_box() const
+    [[nodiscard]] constexpr const Bounds<NC, T>& demand_box() const
         requires(!Demand::constant)
     {
         if constexpr (kPoint) {
@@ -1618,9 +1630,37 @@ private:
     /** @brief A demand limit that is a constant of the type: the columns of its outer terms (none where it is off), and the others. */
     static constexpr damp::array<bool, NK> kOuterColumns = [] {
         damp::array<bool, NK> c{};
+        if constexpr (Demand::constant && NC == 1) {
+            for (size_t j = 0; j < NX + NI && Demand::state < NX; ++j) {
+                c[term_column(j)] = Demand::own(0, j);
+            }
+        }
+        return c;
+    }();
+
+    /** @brief A demand limit of nested caps that is a constant of the type: the columns of cap @p Cap's own terms, innermost first. */
+    template<size_t Cap>
+    static constexpr damp::array<bool, NK> kOwnColumns = [] {
+        damp::array<bool, NK> c{};
         if constexpr (Demand::constant) {
             for (size_t j = 0; j < NX + NI && Demand::state < NX; ++j) {
-                c[term_column(j)] = Demand::outer(j);
+                c[term_column(j)] = Demand::own(Cap, j);
+            }
+        }
+        return c;
+    }();
+
+    /** @brief The columns no cap of a demand limit that is a constant of the type takes as its own. */
+    static constexpr damp::array<bool, NK> kFreeColumns = [] {
+        damp::array<bool, NK> c{};
+        for (size_t j = 0; j < NK; ++j) {
+            c[j] = true;
+        }
+        if constexpr (Demand::constant) {
+            for (size_t k = 0; k < NC; ++k) {
+                for (size_t j = 0; j < NX + NI && Demand::state < NX; ++j) {
+                    c[term_column(j)] = c[term_column(j)] && !Demand::own(k, j);
+                }
             }
         }
         return c;
@@ -1775,6 +1815,54 @@ private:
         }
     };
 
+    /** @brief The entries of z (@p Z, read in place) at cap @p cap's own terms of a demand limit held as a member, 0 at its other terms: a choice made at run time. */
+    template<typename Z>
+    struct OwnTerms {
+        const Z*      z{};      ///< z
+        const Demand* demand{}; ///< The limit, whose cap's own terms are the ones read
+        size_t        cap{};    ///< The cap, innermost first
+
+        /** @brief z's entry @p C where it is the cap's own term, else 0. */
+        template<size_t C>
+        [[nodiscard]] constexpr T at() const {
+            static_assert(C < NX || C >= NXL, "A delay state is none of a demand limit's terms.");
+            constexpr size_t j = (C < NX) ? C : (NX + (C - NXL));
+            return demand->own(cap, j) ? static_cast<T>(detail::column_entry<C>(*z)) : T{0};
+        }
+    };
+
+    /** @brief Row @p I of K over each cap's own columns times @p z, into @p own: the caps of a `constexpr` design's Law, each at the columns of the type. */
+    template<size_t I, typename Z, size_t... Cap>
+    constexpr void own_rows(ColVec<NC, T>& own, const Z& z, damp::index_sequence<Cap...> /*caps*/) const {
+        ((own(Cap) = detail::store_row_times<I, kOwnColumns<Cap>>(K, z)), ...);
+    }
+
+    /**
+     * @brief What nested caps move one input's demand on s by: each cap's sum, @p demand its own
+     *        terms' share and then the clamped sums of the caps inside it, clamped into its box in
+     *        @p box, innermost first, less the same sums unclamped, over the outermost caps
+     *
+     * A cap's parent (@p caps, DemandTerms or ConstDemand) is after it, so its sum is whole when
+     * the loop reaches it. Slot NC gathers the outermost caps. Where no cap binds, each clamp hands
+     * its sum through and the two gathers are the same sums in the same order: the excess is 0
+     * exactly, as k_s·(clamp(d) − d) is for one cap.
+     */
+    template<typename Caps>
+    [[nodiscard]] static constexpr T nested_excess(const ColVec<NC, T>& demand, const Bounds<NC, T>& box, const Caps& caps) {
+        damp::array<T, NC + 1> clamped{};
+        damp::array<T, NC + 1> whole{};
+        for (size_t c = 0; c < NC; ++c) {
+            clamped[c] = demand(c);
+            whole[c] = demand(c);
+        }
+        for (size_t c = 0; c < NC; ++c) {
+            const size_t p = caps.parent(c);
+            clamped[p] += damp::clamp(clamped[c], box.lower(c), box.upper(c));
+            whole[p] += whole[c];
+        }
+        return clamped[NC] - whole[NC];
+    }
+
     /**
      * @brief The command u = u_a − K·z, z read through @p z, then the outer terms' demand on the demand
      *        limit's state clamped: the command record() takes, and what it asked before that clamp.
@@ -1793,6 +1881,11 @@ private:
      *
      * About a folded target (TargetFold) @p u_a has the target's gain on [d; y_ref] in it, and
      * @p target_outer is what of it the outer terms ask (no entries where they ask none).
+     *
+     * Nested caps (DemandLimits, NC > 1) ask per cap: each cap's own terms make its share of d,
+     * the clamped sums of the caps inside it add to it, and the command moves by k_s times what
+     * the outermost clamps took off (nested_excess). On a `constexpr` design's Law each cap's own
+     * columns are a masked product and @p target_outer holds a share per cap, rows c·NU + i.
      */
     template<bool AboutPoint, size_t NA, typename Z, size_t NO>
     constexpr ColVec<NU, T> command(const ColVec<NA, T>& u_a, const Z& z, const ColVec<NO, T>& target_outer) {
@@ -1825,7 +1918,14 @@ private:
         if constexpr (kPoint && AboutPoint) {
             u_a = detail::more_column_entry<I>(u_a_dev, point_.u); // u_op + δu
         }
-        if constexpr (!Demand::constant) {
+        if constexpr (!Demand::constant && NC > 1) {
+            asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
+            ColVec<NC, T> demand{};
+            for (size_t c = 0; c < NC; ++c) {
+                demand(c) = -detail::store_row_times<I, kTermColumns>(K, OwnTerms<Z>{&z, &demand_lim_, c}) * demand_gains_.inv_k_s(I);
+            }
+            u(I) = asked(I) + (demand_gains_.k_s(I) * nested_excess(demand, demand_box(), demand_lim_));
+        } else if constexpr (!Demand::constant) {
             const T outer = detail::store_row_times<I, kTermColumns>(K, OuterTerms<Z>{&z, &demand_lim_});
             asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
             const T demand = -outer * demand_gains_.inv_k_s(I);
@@ -1833,6 +1933,23 @@ private:
         } else if constexpr (Store::kDemandGains.inv_k_s(I) == T{0}) {
             asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z); // no limit, or this input does not act on its state
             u(I) = asked(I);
+        } else if constexpr (NC > 1) {
+            ColVec<NC, T> own{};
+            own_rows<I>(own, z, damp::make_index_sequence<NC>{});
+            T capped = own(0);
+            for (size_t c = 1; c < NC; ++c) {
+                capped += own(c);
+            }
+            asked(I) = u_a - (detail::store_row_times<I, kFreeColumns>(K, z) + capped);
+            ColVec<NC, T> demand{};
+            for (size_t c = 0; c < NC; ++c) {
+                T asks = -own(c);
+                if constexpr (NO > 0) {
+                    asks += target_outer((c * NU) + I); // −K_own·(z − x_t)
+                }
+                demand(c) = asks * Store::kDemandGains.inv_k_s(I);
+            }
+            u(I) = asked(I) + (Store::kDemandGains.k_s(I) * nested_excess(demand, Demand::lim, Demand{}));
         } else {
             const T outer = detail::store_row_times<I, kOuterColumns>(K, z);
             asked(I) = u_a - (detail::store_row_times<I, kInnerColumns>(K, z) + outer);

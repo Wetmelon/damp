@@ -158,25 +158,27 @@ struct DisturbanceLimits {
  * not have is empty. Changing a limit leaves the gain, the filter, and the target as designed. To
  * change one, read the limits, edit them, and set them back, as on an MPC (`MPCLimits`):
  * `auto l = law.limits(); l.actuator.upper(0) = ...; law.set_limits(l);`. Set the demand limit with
- * `l.demand = design::DemandLimit{...}`, and turn it off with `l.demand = {}`.
+ * `l.demand = design::DemandLimit{...}` (`design::DemandLimits{...}` with as many caps where the
+ * design nested some), and turn it off with `l.demand = {}`.
  * `StateFeedbackResult::limits` holds the limits the law starts with.
  *
  * @tparam NX  Plant states (the demand limit's terms are these, then the integrators)
  * @tparam NI  Integrators (0 if none; `integral` is empty)
  * @tparam ND  Filter disturbance states (0 if none; `disturbance` is empty)
  * @tparam NDU Rate-limited inputs: NU with an `ActuatorRateLimits` among the design's options (0 if none; `actuator_rate` is empty)
+ * @tparam NC  The demand limit's caps: 1 for a `DemandLimit` or none, more for nested `DemandLimits`
  */
-template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t ND = 0, size_t NDU = 0>
+template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t ND = 0, size_t NDU = 0, size_t NC = 1>
 struct StateFeedbackLimits {
-    Bounds<NU, T>                   actuator{};      ///< Command bounds (from ActuatorLimits)
-    Bounds<NDU, T>                  actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; NDU > 0)
-    Bounds<NI, T>                   integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; NI > 0)
-    detail::DemandTerms<NX + NI, T> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit; off by default)
-    Bounds<ND, T>                   disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; ND > 0)
+    Bounds<NU, T>                       actuator{};      ///< Command bounds (from ActuatorLimits)
+    Bounds<NDU, T>                      actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; NDU > 0)
+    Bounds<NI, T>                       integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; NI > 0)
+    detail::DemandTerms<NX + NI, T, NC> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit or DemandLimits; off by default)
+    Bounds<ND, T>                       disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; ND > 0)
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
-    [[nodiscard]] constexpr StateFeedbackLimits<NX, NU, U, NI, ND, NDU> as() const {
+    [[nodiscard]] constexpr StateFeedbackLimits<NX, NU, U, NI, ND, NDU, NC> as() const {
         return detail::convert<T, U>(*this);
     }
 };

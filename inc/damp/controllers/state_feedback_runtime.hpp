@@ -113,7 +113,8 @@ namespace damp {
  *
  * @par Limits
  * The command is clamped into the `ActuatorLimits`, and its move into the `ActuatorRateLimits`. A
- * `DemandLimit` bounds what the outer terms ask of one state. The integrators are clamped into
+ * `DemandLimit` bounds what the outer terms ask of one state, and `DemandLimits` nests several caps
+ * on it. The integrators are clamped into
  * `IntegralAction::limits`, and d̂ into the `DisturbanceLimits`. A limit the design leaves out is
  * unbounded. `limits()` reads them, and `set_limits()` changes them at run time.
  *
@@ -286,9 +287,9 @@ private:
 };
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter, and target of design::state_feedback's result. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
-StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP>&)
-    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Observer, T>, NZ, detail::HeldGains, NID, NM, NDU, HO, NYP>;
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP, size_t NC>
+StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP, NC>&)
+    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Observer, T>, NZ, detail::held_gains_t<NC>, NID, NM, NDU, HO, NYP>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
@@ -306,12 +307,12 @@ concept runs_filter = estimator_traits<Est>::present;
  *        installs a redesign of the same shape, each refused (false, nothing changed) when it needs
  *        a nonzero where the design has an exact 0.
  */
-template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
-struct law_family<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP>> {
+template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP, size_t NC>
+struct law_family<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP, NC>> {
     template<typename T, typename Est, typename Store>
     using with = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>; ///< StateFeedback with the filter @p Est on the store @p Store
     template<const auto& Res, typename T>
-    using dense = with<T, runtime_estimator_t<Observer, T>, HeldGains>; ///< On dense members
+    using dense = with<T, runtime_estimator_t<Observer, T>, held_gains_t<NC>>; ///< On dense members
     template<const auto& Res, typename T>
     using tunable = with<T, typename filter_on_design<Res, T, Observer, false>::type, LqStore<Res, T, false>>; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
@@ -331,8 +332,8 @@ template<typename R>
 struct lq_design_of {};
 
 /** @brief Those of design::state_feedback's result. */
-template<size_t NX_, size_t NU_, typename U, size_t NI_, size_t NY_, typename Observer, size_t NZ_, size_t NID_, size_t NM_, size_t NDU_, bool HO_, size_t NYP_>
-struct lq_design_of<design::StateFeedbackResult<NX_, NU_, U, NI_, NY_, Observer, NZ_, NID_, NM_, NDU_, HO_, NYP_>> {
+template<size_t NX_, size_t NU_, typename U, size_t NI_, size_t NY_, typename Observer, size_t NZ_, size_t NID_, size_t NM_, size_t NDU_, bool HO_, size_t NYP_, size_t NC_>
+struct lq_design_of<design::StateFeedbackResult<NX_, NU_, U, NI_, NY_, Observer, NZ_, NID_, NM_, NDU_, HO_, NYP_, NC_>> {
     using Scalar = U;                                                                                                                  ///< The design's scalar
     using Est = runtime_estimator_t<Observer, U>;                                                                                      ///< The filter its law runs, NoEstimator for none
     static constexpr size_t NX = NX_;                                                                                                  ///< Plant states

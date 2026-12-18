@@ -135,7 +135,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
     "Disturbance model": ["Disturbance"],
     "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
-    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
+    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "MeasuredOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
@@ -221,7 +221,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Toolbox", [b for b in BLOCKS if b != "Strapdown mechanization" and b not in MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS]),
     ],
     "option": [
-        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "FrequencyLimits"]),
+        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
         ("Estimators", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "RecursiveArrival"]),

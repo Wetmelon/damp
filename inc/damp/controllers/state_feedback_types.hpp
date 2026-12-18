@@ -252,8 +252,8 @@ struct DemandGains {
  *        and the integrators, for @p demand, whose N = NX + NI terms are the plant's states and the
  *        integrators
  */
-template<size_t NXL, size_t NU, size_t NK, size_t N, typename T>
-[[nodiscard]] constexpr DemandGains<NU, T> demand_gains(const Matrix<NU, NK, T>& K, const DemandTerms<N, T>& demand) {
+template<size_t NXL, size_t NU, size_t NK, size_t N, typename T, size_t C>
+[[nodiscard]] constexpr DemandGains<NU, T> demand_gains(const Matrix<NU, NK, T>& K, const DemandTerms<N, T, C>& demand) {
     static_assert(NK >= NXL && N + NXL >= NK, "K is on the law's model and the integrators, the limit's terms on the plant's states and the integrators.");
     constexpr size_t   NX = N - (NK - NXL);
     DemandGains<NU, T> g{};
@@ -406,6 +406,17 @@ namespace detail {
 
 /** @brief The gain of a design is the LQ one, from its cost. */
 struct LQGain {};
+
+/** @brief The caps of the demand limit among @p opts: a DemandLimits' count, else 1 (a DemandLimit, or none). */
+template<typename... Opts>
+[[nodiscard]] consteval size_t demand_cap_count() {
+    using Demand = option_t<kind::DemandLimit, Unset, Opts...>;
+    if constexpr (requires { Demand::count; }) {
+        return Demand::count;
+    } else {
+        return 1;
+    }
+}
 
 /** @brief The demand limit among @p opts on the gain's terms (@p Terms, a DemandTerms), or off without one. */
 template<typename Terms, typename... Opts>
@@ -686,10 +697,11 @@ struct IntegralDesign {
  * @tparam NDU    Inputs with a move limit: NU with an ActuatorRateLimits (0: none)
  * @tparam HO     Whether the law fades the mismatch after a track (a Handover among the options; false: none)
  * @tparam NYP    The operating point's outputs, the plant's NY, for a design about one (0: none)
+ * @tparam NC     The demand limit's caps: 1 for a DemandLimit or none, more for nested DemandLimits
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §4 and §8
  */
-template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Observer = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
+template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Observer = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0, size_t NC = 1>
 struct [[nodiscard]] StateFeedbackResult {
     using Filter = detail::estimator_traits<detail::runtime_estimator_t<Observer, T>>;
     static constexpr bool   kEstimated = Filter::present;         ///< A filter estimates the state
@@ -715,20 +727,20 @@ struct [[nodiscard]] StateFeedbackResult {
     using PointMap = detail::maybe<kPointReference, Matrix<kReferences, NYP, T>, detail::LqSlot::design_point_map>;
     using Integrated = detail::maybe<kSelected, damp::array<size_t, NI>, detail::LqSlot::design_integrated>;
 
-    Matrix<NU, NK, T>                           K{};                                 ///< Feedback gain u = −K·[x; v; ξ] (plant states, delay states, then integrators; optimal for LQRCost, placed for Poles, or user-supplied for Gain)
-    Matrix<NK, NK, T>                           S{};                                 ///< Riccati solution, positive semidefinite (zero for Poles or a Gain)
-    damp::array<damp::complex<T>, NK>           e{};                                 ///< Closed-loop poles of the controller model (z-plane when Ts > 0, s-plane when Ts = 0)
-    bool                                        success{false};                      ///< True when status is DesignStatus::ok
-    DesignStatus                                status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the first failure encountered (gain, limits, observer, or target)
-    T                                           Ts{0};                               ///< Sample period [s]: 0 for continuous-time analysis (e in s-plane), > 0 for discrete-time
-    [[no_unique_address]] Observer              observer{};                          ///< Observer design result (ObserverResult) when KalmanNoise, ObserverPoles, or ObserverGain is provided, else empty NoEstimator
-    [[no_unique_address]] Integral              integral{};                          ///< Integral-action matrices (Ci, Ci·C, Ci·D, step, anti-windup maps) when NI > 0
-    [[no_unique_address]] Target                target{};                            ///< Steady-state target maps from y_ref and d to [x_t; u_t] when NZ > 0 or NM > 0 (absolute around an operating point)
-    StateFeedbackLimits<NX, NU, T, NI, ND, NDU> limits{};                            ///< Initial runtime limits (actuator, actuator_rate, integral, demand, disturbance; default unbounded, demand limit off)
-    [[no_unique_address]] TrackingTime          tracking_time{};                     ///< Back-calculation tracking time of the integrators [s], from IntegralAction::tracking_time (NI > 0; default 0)
-    [[no_unique_address]] FadeTime              fade_time{};                         ///< Handover fade time constant [s] from Handover::fade_time (when Handover is provided)
-    [[no_unique_address]] Point                 operating_point{};                   ///< Operating point (x, u, y) when NYP > 0 (y defaults to C·x + D·u if omitted); the runtime operates in absolute units around it
-    [[no_unique_address]] PointMap              reference_map{};                     ///< Map from y to the outputs y_ref covers, which gives y_ref's value at the operating point: the target's outputs, or the integrated ones on a measured state (present when NYP > 0 and the law takes y_ref)
+    Matrix<NU, NK, T>                               K{};                                 ///< Feedback gain u = −K·[x; v; ξ] (plant states, delay states, then integrators; optimal for LQRCost, placed for Poles, or user-supplied for Gain)
+    Matrix<NK, NK, T>                               S{};                                 ///< Riccati solution, positive semidefinite (zero for Poles or a Gain)
+    damp::array<damp::complex<T>, NK>               e{};                                 ///< Closed-loop poles of the controller model (z-plane when Ts > 0, s-plane when Ts = 0)
+    bool                                            success{false};                      ///< True when status is DesignStatus::ok
+    DesignStatus                                    status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the first failure encountered (gain, limits, observer, or target)
+    T                                               Ts{0};                               ///< Sample period [s]: 0 for continuous-time analysis (e in s-plane), > 0 for discrete-time
+    [[no_unique_address]] Observer                  observer{};                          ///< Observer design result (ObserverResult) when KalmanNoise, ObserverPoles, or ObserverGain is provided, else empty NoEstimator
+    [[no_unique_address]] Integral                  integral{};                          ///< Integral-action matrices (Ci, Ci·C, Ci·D, step, anti-windup maps) when NI > 0
+    [[no_unique_address]] Target                    target{};                            ///< Steady-state target maps from y_ref and d to [x_t; u_t] when NZ > 0 or NM > 0 (absolute around an operating point)
+    StateFeedbackLimits<NX, NU, T, NI, ND, NDU, NC> limits{};                            ///< Initial runtime limits (actuator, actuator_rate, integral, demand, disturbance; default unbounded, demand limit off)
+    [[no_unique_address]] TrackingTime              tracking_time{};                     ///< Back-calculation tracking time of the integrators [s], from IntegralAction::tracking_time (NI > 0; default 0)
+    [[no_unique_address]] FadeTime                  fade_time{};                         ///< Handover fade time constant [s] from Handover::fade_time (when Handover is provided)
+    [[no_unique_address]] Point                     operating_point{};                   ///< Operating point (x, u, y) when NYP > 0 (y defaults to C·x + D·u if omitted); the runtime operates in absolute units around it
+    [[no_unique_address]] PointMap                  reference_map{};                     ///< Map from y to the outputs y_ref covers, which gives y_ref's value at the operating point: the target's outputs, or the integrated ones on a measured state (present when NYP > 0 and the law takes y_ref)
 
     [[no_unique_address]] Integrated integrated_entries{}; ///< Index into y_ref read by each integrator in order (present when IntegralAction covers a strict subset of tracked outputs)
 
@@ -768,7 +780,7 @@ struct [[nodiscard]] StateFeedbackResult {
 
     /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
-    constexpr StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO, NYP> as() const {
+    constexpr StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO, NYP, NC> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -980,8 +992,8 @@ template<typename R>
 struct is_state_feedback_result : damp::false_type {};
 
 /** @brief A StateFeedbackResult. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
-struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP>> : damp::true_type {};
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP, size_t NC>
+struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP, NC>> : damp::true_type {};
 
 /**
  * @brief A StateFeedbackResult of any sizes: what StateFeedback's constructor takes, so a parameter

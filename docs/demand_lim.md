@@ -71,6 +71,27 @@ flowchart LR
 
 A position error that asks for a lean of 0.5 rad gets 0.26. The robot drives back at the lean it can hold; the lean loop, $`k_\theta`$ and $`k_\omega`$, stays as stiff as the design made it.
 
+## Nested caps on one state
+
+Some laws need a second cap on the same state from part of the outer terms, most often the integrator's share alone. A balancing robot lets position, speed, and the integral ask for a lean of 15° together, and the integral alone 8° of it, so that the integral cannot hold the whole lean against a wall. `DemandLimits` takes the caps in place of the single `DemandLimit`, each on the same state:
+
+```cpp
+design::DemandLimits{design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26},
+                     design::DemandLimit{.state = 2, .outer = {4}, .lower = -0.14, .upper = 0.14}}
+```
+
+Any two lists are nested, one inside the other, or share no term. The smallest is clamped first, and each clamped share counts in the sum of the cap around it in place of its terms:
+
+```math
+\theta_c = \operatorname{sat}_{0.26}\!\left(\frac{-(k_p p + k_v \dot p)}{k_\theta} + \operatorname{sat}_{0.14}\!\left(\frac{-k_\xi \xi}{k_\theta}\right)\right).
+```
+
+These are Teel's nested saturations (Teel, 1992), read out of the one finished gain. Per input, each cap's own terms (its list less those of the caps inside it) make its share of the demand, and the command moves by $`K_{is}`$ times what the outermost clamps took off, an exact 0 where none binds. On a `constexpr` design's `Law` each cap's own columns are a masked product, and a target folded into the gain on y_ref is split per cap the same way.
+
+An inner cap that binds is a clamp like any other: the law records the command before it, and the integrators hold while integrating would push further into it. Against the alternative, a box on ξ in its own units, $`|\xi| \le |k_\theta| \cdot 0.14 / |k_\xi|`$, which reads the gain and has to be designed twice, the cap states the intent and moves with the weights. The two are not the same tick for tick: the box clamps ξ itself, where the cap clamps ξ's share and holds ξ, which can pass the box's value by a step before it holds.
+
+The design refuses, with `invalid_parameter`, lists that overlap in part, and caps on two states: p asking for v while v asks for θ is a chain of cascades, a larger question. `limits().demand` holds the caps innermost first, and `set_limits` replaces them whole. A single cap is the `DemandLimit` itself, the same law of the same type, and a design with none pays nothing.
+
 ## On the tick
 
 The runtime splits each row of K at the outer terms ([`command`](../inc/damp/controllers/detail/state_feedback_core.hpp)): per input i, $`u_i = u^*_i - (K_{\text{in}} z)_i - o_i`$, with $`o_i = \sum_{j \in O} K_{ij} z_j`$ the outer terms' share, each term of the row once. They ask $`z_{c,i} = -o_i / K_{is}`$ of s, and the command moves by $`K_{is}\,(\operatorname{sat}(z_{c,i}) - z_{c,i})`$, which is 0 where the clamp leaves the setpoint as it is. K itself never changes. An input whose gain on s is rounding, $`|K_{is}| \le 4\varepsilon`$ times its row's largest gain on the limit's terms, is left as it is. Then the command is clamped into its actuator limits.

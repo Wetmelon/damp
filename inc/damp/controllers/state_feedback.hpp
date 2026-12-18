@@ -257,6 +257,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
     constexpr size_t NI = integrator_count<Opts...>();
     constexpr size_t NDU = rate_limited_inputs<NU, Opts...>;
+    constexpr size_t NC = demand_cap_count<Opts...>();
     const auto       filter = [&] {
         if constexpr (kFilter) {
             return filter_spec_of<NX, NU, NY, T, NW, NV>(opts...);
@@ -264,15 +265,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             return Unset{};
         }
     }();
-    const auto                                 offset_free = option<kind::Disturbance>(detail::Absent{}, opts...);
-    const auto                                 track = option<kind::TrackedOutputs>(detail::Absent{}, opts...);
-    const auto                                 measured = measured_of<NX, T>(opts...);
-    const auto                                 delay = delays_of(opts...);
-    const auto                                 handover = option<kind::Handover>(Unset{}, opts...);
-    const auto                                 disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
-    StateFeedbackLimits<NX, NU, T, NI, 0, NDU> limits{
+    const auto                                     offset_free = option<kind::Disturbance>(detail::Absent{}, opts...);
+    const auto                                     track = option<kind::TrackedOutputs>(detail::Absent{}, opts...);
+    const auto                                     measured = measured_of<NX, T>(opts...);
+    const auto                                     delay = delays_of(opts...);
+    const auto                                     handover = option<kind::Handover>(Unset{}, opts...);
+    const auto                                     disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
+    StateFeedbackLimits<NX, NU, T, NI, 0, NDU, NC> limits{
         .actuator = actuator_limits_of<NU, T>(opts...),
-        .demand = demand_terms_of<DemandTerms<NX + NI, T>>(opts...), // its outer terms may be the integrators
+        .demand = demand_terms_of<DemandTerms<NX + NI, T, NC>>(opts...), // its outer terms may be the integrators
     };
     if constexpr (NDU > 0) {
         limits.actuator_rate = actuator_rate_limits_of<NU, T>(opts...);
@@ -515,6 +516,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * - `DemandLimit`: limits what the outer terms ask of one state. `.outer` lists those terms by
  *   index, the plant states and then the integrators. The ends are values of that state, absolute
  *   about an operating point as the `ActuatorLimits` are. The gain is the same without it.
+ *   `DemandLimits` in its place nests several caps on one state, the smallest clamped first.
  * - `IntegralAction`: adds an integrator on each output it lists, `ξ += Ts·(y_ref − Ci·y)` with
  *   `y = C·x + D·u`. The law is then an LQI, or an LQGI with a filter. Its list is some of the
  *   tracked outputs, or every one when left out. Without a `TrackedOutputs` or a disturbance model,

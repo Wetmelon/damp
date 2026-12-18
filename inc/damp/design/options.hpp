@@ -61,7 +61,7 @@ struct ActuatorLimits {};        ///< ActuatorLimits: bounds on the control comm
 struct ActuatorRateLimits {};    ///< ActuatorRateLimits: bounds on the command's rate
 struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
 struct OperatingPointLimits {};  ///< OperatingPointLimits: bounds on an extremum-seeking controller's operating point
-struct DemandLimit {};           ///< DemandLimit: bounds on what an LQ gain's outer terms ask of one state
+struct DemandLimit {};           ///< DemandLimit or DemandLimits: bounds on what an LQ gain's outer terms ask of one state, one cap or nested caps
 struct IntegralAction {};        ///< IntegralAction: integral states on y_ref − y
 struct TrackedOutputs {};        ///< TrackedOutputs: the outputs held at y_ref
 struct Disturbance {};           ///< InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance: a model of an unmeasured disturbance
@@ -296,6 +296,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One DrivenReferences lists every inner reference the outer command drives: DrivenReferences{i, ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::MeasuredOutputs>) {
         static_assert(N <= 1, "One MeasuredOutputs lists every plant output the outer law reads: MeasuredOutputs{j, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::DemandLimit>) {
+        static_assert(N <= 1, "One demand limit per design: nest several caps on one state as DemandLimits{DemandLimit{...}, DemandLimit{...}}.");
     } else {
         static_assert(N <= 1, "An option given twice: each kind of option is given at most once.");
     }

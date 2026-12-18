@@ -332,8 +332,8 @@ constexpr SteadyStateTargetResult<NXF, NU, ND, NZ, T> integrators_share(
  *         bad_weights for a pairing with an input out of range or listed twice, or one its
  *         integrator does not move (paired_map); else @p law, a failed one as it is
  */
-template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t NDU, typename Fade, size_t NY = 0>
-[[nodiscard]] constexpr Result with_limits(Result law, const StateFeedbackLimits<NX, NU, T, NI, 0, NDU>& limits, T tracking_time, const Fade& handover, const Integrators<NI, NY, T>& pairing = {}) {
+template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t NDU, size_t NC, typename Fade, size_t NY = 0>
+[[nodiscard]] constexpr Result with_limits(Result law, const StateFeedbackLimits<NX, NU, T, NI, 0, NDU, NC>& limits, T tracking_time, const Fade& handover, const Integrators<NI, NY, T>& pairing = {}) {
     if (!law.success) {
         return law;
     }
@@ -391,24 +391,24 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  *         then invalid_parameter for a point with an entry that is not finite
  */
 template<
-    Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, typename Filter, typename OffsetFree, typename Track, size_t NM,
+    Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, size_t NC, typename Filter, typename OffsetFree, typename Track, size_t NM,
     typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share>
 [[nodiscard]] constexpr auto designed(
-    const StateSpace<NX, NU, NY, T, NW, NV>&          sys,
-    T                                                 Ts,
-    const LQRCost<NX, NU, T>&                         w,
-    const Integrators<NI, NY, T>&                     integ,
-    const StateFeedbackLimits<NX, NU, T, NI, 0, NDU>& limits,
-    const Filter&                                     filter,
-    const OffsetFree&                                 offset_free,
-    const Track&                                      track,
-    const MeasuredDisturbance<NX, NM, T>&             measured,
-    const Delay&                                      delay,
-    const LawGain&                                    gain,
-    const Fade&                                       handover,
-    const DisturbanceBox&                             disturbance_limits,
-    const Point&                                      point,
-    const Share&                                      share
+    const StateSpace<NX, NU, NY, T, NW, NV>&              sys,
+    T                                                     Ts,
+    const LQRCost<NX, NU, T>&                             w,
+    const Integrators<NI, NY, T>&                         integ,
+    const StateFeedbackLimits<NX, NU, T, NI, 0, NDU, NC>& limits,
+    const Filter&                                         filter,
+    const OffsetFree&                                     offset_free,
+    const Track&                                          track,
+    const MeasuredDisturbance<NX, NM, T>&                 measured,
+    const Delay&                                          delay,
+    const LawGain&                                        gain,
+    const Fade&                                           handover,
+    const DisturbanceBox&                                 disturbance_limits,
+    const Point&                                          point,
+    const Share&                                          share
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;
     constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // y_ref is the target's
@@ -431,7 +431,7 @@ template<
     }();
     constexpr size_t NZ = kHeld ? target_outputs<damp::remove_cvref_t<decltype(spec)>, NY> : 0;
     constexpr size_t NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
-    using Result = StateFeedbackResult<NX, NU, T, NI, NYL, damp::remove_cvref_t<decltype(estimator)>, NZ, input_delay_states<Delay>, NM, NDU, !is_unset<Fade>, point_outputs<Point>>;
+    using Result = StateFeedbackResult<NX, NU, T, NI, NYL, damp::remove_cvref_t<decltype(estimator)>, NZ, input_delay_states<Delay>, NM, NDU, !is_unset<Fade>, point_outputs<Point>, NC>;
 
     Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain, m), limits, integ.tracking_time, handover, integ);
     DesignStatus status = out.status;

@@ -259,6 +259,7 @@ A limit on a **state** or an **output** needs a prediction:
 A `DemandLimit` among an LQ design's options is not one of these:
 
 - It bounds what the gain's outer terms ask of a state, with the gain read as a cascade. An example is the lean that a balancing robot's position and integral terms ask for.
+- `DemandLimits` nests several caps on that state, the integral's share of the lean inside the whole for example.
 - The integrators hold against it as against the `ActuatorLimits`, or unwind with a `tracking_time`.
 - It is a heuristic on the gain: nothing certifies the loop while this clamp is active.
 - [demand_lim.md](demand_lim.md) derives it, with its limits and the published work nearest to it.

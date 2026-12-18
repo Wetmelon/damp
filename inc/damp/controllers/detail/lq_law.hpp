@@ -37,13 +37,26 @@ template<const auto& D, const auto& Box>
 struct ConstDemand {
     static constexpr bool   constant = true; ///< A constant of the type: set_limits takes only it
     static constexpr size_t state = D.state; ///< The state asked for (none: off)
+    static constexpr size_t count = D.count; ///< Its caps: 1 for a DemandLimit, innermost first for DemandLimits
 
-    /** @brief Whether term @p j asks. */
-    [[nodiscard]] static constexpr bool outer(size_t j) {
+    /** @brief Whether term @p j asks (one cap). */
+    [[nodiscard]] static constexpr bool outer(size_t j)
+        requires(count == 1)
+    {
         return D.outer(j);
     }
 
-    static constexpr auto lim = Box; ///< The most they may ask, as the tick clamps into it: a deviation from the operating point about one
+    /** @brief Whether term @p j is cap @p c's own. */
+    [[nodiscard]] static constexpr bool own(size_t c, size_t j) {
+        return D.own(c, j);
+    }
+
+    /** @brief The cap whose sum cap @p c's clamped share counts in, count for none. */
+    [[nodiscard]] static constexpr size_t parent(size_t c) {
+        return D.parent(c);
+    }
+
+    static constexpr auto lim = Box; ///< The most each cap's terms may ask, as the tick clamps into it: a deviation from the operating point about one
 
     /** @brief The limit as a runtime that holds its matrices holds it, absolute: what limits() reports. */
     [[nodiscard]] static constexpr auto terms() {
@@ -61,19 +74,19 @@ struct ConstDemand {
  * addition N's entry would. Any other entry of x_t is a product that rounds at K·x_t's
  * resolution either way.
  */
-template<size_t NX, size_t NU, size_t NW, typename T>
+template<size_t NX, size_t NU, size_t NW, typename T, size_t C = 1>
 struct TargetFold {
-    Matrix<NX, NW, T> own{};   ///< S: x_t's entries on the plant's states that are w's own
-    Matrix<NU, NW, T> gain{};  ///< N = T_u + K·(T_x − S)
-    Matrix<NU, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a demand limit's outer terms: what of N they ask
+    Matrix<NX, NW, T>     own{};   ///< S: x_t's entries on the plant's states that are w's own
+    Matrix<NU, NW, T>     gain{};  ///< N = T_u + K·(T_x − S)
+    Matrix<NU * C, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a demand limit's outer terms: what of N they ask, per cap (rows c·NU …) of its own terms
 };
 
-/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with @p demand's outer terms. */
-template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t ND, typename T>
-[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<ND, T>& demand) {
+/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with each of @p demand's caps' own outer terms. */
+template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t ND, typename T, size_t C>
+[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<ND, T, C>& demand) {
     static_assert(NT >= NXL + NU, "The target is on the law's model, then u.");
-    constexpr size_t               NX = ND - (NK - NXL); // K's columns past the terms' are the delay states
-    TargetFold<NX, NU, NM + NZ, T> f{};
+    constexpr size_t                  NX = ND - (NK - NXL); // K's columns past the terms' are the delay states
+    TargetFold<NX, NU, NM + NZ, T, C> f{};
     for (size_t w = 0; w < NM + NZ; ++w) {
         const auto entry = [&](size_t i) { return (w < NM) ? Td(i, w) : Tr(i, w - NM); };
         for (size_t j = 0; j < NU; ++j) {
@@ -87,8 +100,10 @@ template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size
             }
             for (size_t j = 0; j < NU; ++j) {
                 f.gain(j, w) += K(j, i) * x_t;
-                if (i < NX && demand.state < ND && demand.outer(i)) {
-                    f.outer(j, w) += K(j, i) * x_t;
+                for (size_t c = 0; c < C; ++c) {
+                    if (i < NX && demand.state < ND && demand.own(c, i)) {
+                        f.outer((c * NU) + j, w) += K(j, i) * x_t;
+                    }
                 }
             }
         }
@@ -370,7 +385,7 @@ struct LqStore : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using TargetOffset = damp::conditional_t<Constant, TargetPointStore, ColVec<N, U>>; ///< The target's offset about the point, and on constants its y_ref there: a member set_operating_point moves
     template<size_t N, typename U>
-    using Demand = damp::conditional_t<Constant || Matrices::kDemand.state == DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand, Matrices::kDemandBox>, DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member on ::Tunable where the design gives one, else a constant (off)
+    using Demand = damp::conditional_t<Constant || Matrices::kDemand.state == DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand, Matrices::kDemandBox>, DemandTerms<N, U, Matrices::kDemand.count>>; ///< The limit on what the outer terms ask of a state: a member on ::Tunable where the design gives one, else a constant (off)
     template<size_t N, typename U>
     using PointX = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointX>, ColVec<N, U>>; ///< The operating point's x: constants, an entry at 0 no code, or a member set_operating_point moves
     template<size_t N, typename U>
