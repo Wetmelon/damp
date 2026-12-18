@@ -29,6 +29,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -42,6 +43,7 @@
 #include "damp/systems/detail/law_block.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/systems/transfer_function.hpp"
 
 namespace damp {
 namespace design {
@@ -51,14 +53,16 @@ namespace design {
  * @brief Tunes an extended-state observer by its bandwidth ωo and the plant's gain b₀.
  *
  * It is the input of `design::eso`, as in `design::eso<2>({.wo = 40.0, .b0 = 20.0}, Ts)`, and the
- * observer half of the gains `design::adrc` takes (ADRCGains).
+ * observer half of the gains `design::adrc` takes (ADRCGains). On a plant,
+ * `design::eso(plant, Ts, ESOGains{.wo = 40.0})`, the order and a `b0` left at 0 are the plant's.
  *
  * @tparam T Scalar type (deduced from wo when the type is named)
  */
 template<typename T = double>
 struct ESOGains {
-    T                        wo{}; ///< Observer bandwidth ωo [rad/s], > 0: every observer pole is at −ωo
-    damp::type_identity_t<T> b0{}; ///< Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite (< 0 for a reverse-acting plant; 0 for a plain differentiator)
+    using option_kind = kind::ESOGains; ///< The spec of design::eso on a plant, the argument after the plant and Ts, never an option
+    T                        wo{};      ///< Observer bandwidth ωo [rad/s], > 0: every observer pole is at −ωo
+    damp::type_identity_t<T> b0{};      ///< Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite (< 0 for a reverse-acting plant; 0 for a plain differentiator); on a plant, left at 0 it is the plant's
 };
 
 /**
@@ -180,6 +184,115 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
 /** @brief The options design::eso takes: none. */
 using eso_options = option_set<>;
 
+/** @brief The spec design::eso takes after a plant and Ts. */
+using eso_spec = spec_set<kind::ESOGains>;
+
+/**
+ * @brief What an ESO or an ADRC reads of its plant @p P, the chain y⁽ⁿ⁾ = f + b₀u it is taken as:
+ *        its scalar and its order n, a StateSpace's states or a TransferFunction's relative degree
+ */
+template<typename P>
+struct chain_plant {};
+/** @brief A continuous SISO StateSpace: n its states. */
+template<size_t NX, typename T, size_t NW, size_t NV>
+struct chain_plant<StateSpace<NX, 1, 1, T, NW, NV>> {
+    using scalar = T;                   ///< The plant's scalar
+    static constexpr size_t order = NX; ///< n
+};
+/** @brief A TransferFunction: n its relative degree, the denominator's degree less the numerator's. */
+template<size_t NN, size_t ND, typename T>
+struct chain_plant<TransferFunction<NN, ND, T>> {
+    using scalar = T;                                        ///< The plant's scalar
+    static constexpr size_t order = (ND > NN) ? ND - NN : 0; ///< n
+};
+
+/** @brief A plant an ESO or an ADRC takes (chain_plant). */
+template<typename P>
+concept ChainPlant = requires { typename chain_plant<P>::scalar; };
+
+/** @brief The scalar of the plant @p P of an ESO or an ADRC. */
+template<typename P>
+using chain_plant_scalar_t = chain_plant<P>::scalar;
+
+/** @brief The order of the plant @p P, 1 or 2; another does not compile. */
+template<typename P>
+consteval bool chain_order_fits() {
+    constexpr size_t n = chain_plant<P>::order;
+    static_assert(
+        n == 1 || n == 2,
+        "An ESO's or an ADRC's order is its plant's, 1 or 2: a StateSpace of one or two states, or a TransferFunction whose denominator's degree is one or two above its numerator's, "
+        "y⁽ⁿ⁾ = f + b₀u with the rest of the plant in f. Reduce a plant of higher order to the chain it acts as at the bandwidth."
+    );
+    return n == 1 || n == 2;
+}
+
+/**
+ * @brief The plant's high-frequency gain b₀ = C·Aⁿ⁻¹·B, or 0 where its relative degree is below its
+ *        n states: a D that is not 0, or a Markov parameter C·Aᵏ·B, k < n − 1, above its operands'
+ *        roundoff
+ */
+template<size_t NX, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr T chain_gain(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+    if (sys.D(0, 0) != T{0}) {
+        return T{0};
+    }
+    Matrix<NX, 1, T> v = sys.B; // Aᵏ·B
+    for (size_t k = 0; k + 1 < NX; ++k) {
+        T m = T{0};
+        T scale = T{0};
+        for (size_t i = 0; i < NX; ++i) {
+            m += sys.C(0, i) * v(i, 0);
+            scale += damp::abs(sys.C(0, i) * v(i, 0));
+        }
+        if (damp::abs(m) > static_cast<T>(64 * NX) * eps<T>() * scale) {
+            return T{0};
+        }
+        v = sys.A * v;
+    }
+    return (sys.C * v)(0, 0);
+}
+
+/** @brief b₀ of a TransferFunction, num[0]/den[0], or 0 where den[0] is. */
+template<size_t NN, size_t ND, typename T>
+[[nodiscard]] constexpr T chain_gain(const TransferFunction<NN, ND, T>& tf) {
+    return (tf.den[0] != T{0}) ? (tf.num[0] / tf.den[0]) : T{0};
+}
+
+/** @brief The plant @p P's realization as a StateSpace: itself, or a TransferFunction's controllable form (nullopt where den[0] = 0). */
+template<size_t NX, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, 1, T, NW, NV>> chain_realization(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+    return sys;
+}
+/** @brief A TransferFunction's. */
+template<size_t NN, size_t ND, typename T>
+[[nodiscard]] constexpr auto chain_realization(const TransferFunction<NN, ND, T>& tf) {
+    return tf.to_state_space();
+}
+
+/**
+ * @brief Readies the gains @p g of an ESO or an ADRC on @p plant at @p Ts: its `b0` the plant's
+ *        where left at 0
+ * @return plant_status's for the plant's realization at Ts (invalid_sample_time for a discrete one
+ *         or a Ts that is not finite and positive, bad_weights for an entry that is not finite);
+ *         invalid_parameter for a TransferFunction with den[0] = 0, or a plant whose relative degree
+ *         is not its order, so that no b₀ is the plant's; else ok
+ */
+template<typename P, typename Gains>
+[[nodiscard]] constexpr DesignStatus chain_gains(const P& plant, chain_plant_scalar_t<P> Ts, Gains& g) {
+    using T = chain_plant_scalar_t<P>;
+    const auto sys = chain_realization(plant);
+    if (!sys) {
+        return DesignStatus::invalid_parameter; // den[0] = 0
+    }
+    if (const DesignStatus st = plant_status(*sys, Ts, Domain::sampled); st != DesignStatus::ok) {
+        return st;
+    }
+    if (g.b0 == T{0}) {
+        g.b0 = chain_gain(plant);
+    }
+    return (damp::isfinite(g.b0) && g.b0 != T{0}) ? DesignStatus::ok : DesignStatus::invalid_parameter;
+}
+
 } // namespace detail
 
 /**
@@ -194,7 +307,8 @@ using eso_options = option_set<>;
  * with the measurement, and `step` does both.
  *
  * The estimate is [ŷ, f̂] for NX = 1 and [ŷ, ẏ, f̂] for NX = 2, with every observer pole at
- * @f$-\omega_o@f$. The continuous design's gains β (binomial) are in the result for analysis. Only plant
+ * @f$-\omega_o@f$. On a plant, `eso(plant, Ts, ESOGains{…})`, the order and @f$b_0@f$ are the
+ * plant's. The continuous design's gains β (binomial) are in the result for analysis. Only plant
  * orders NX = 1 and NX = 2 are supported, as in linear ADRC. The observer never divides by b₀. A negative
  * b₀ is a reverse-acting plant, which `design::adrc` takes too, and b₀ = 0 with u = 0 is a plain
  * differentiator of y.
@@ -293,6 +407,59 @@ constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... op
         return detail::refused<ESOResult<NX, T>>(out.status);
     }
     return out;
+}
+
+/**
+ * @brief Designs an extended-state observer of a continuous plant, its order and b₀ the plant's,
+ *        deployed at Ts.
+ *
+ * The plant is the chain @f$y^{(n)} = f + b_0 u@f$ it acts as: a `StateSpace` of n states, its
+ * @f$b_0 = C A^{n-1} B@f$, or a `TransferFunction` of relative degree n, its @f$b_0@f$ the ratio of
+ * the leading coefficients. So the order is deduced, and a `b0` left at 0 in the gains is the
+ * plant's; one given is used as given, a deliberate mismatch included. The rest of the plant's
+ * dynamics is the disturbance the observer estimates. A plant of another order does not compile.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}}; // 20/(s(0.05s + 1)): n = 2, b₀ = 400
+ * constexpr auto res = design::eso(kMotor, kTs, design::ESOGains{.wo = 40.0});
+ * static constinit ESO obs{res.as<float>()};
+ * @endcode
+ *
+ * @param plant Continuous SISO plant, a `StateSpace` of 1 or 2 states or a `TransferFunction` of relative degree 1 or 2.
+ * @param Ts The runtime's sample period [s], finite and positive.
+ * @param gains `ESOGains`, its type named: the bandwidth ωo, and `b0` left at 0 for the plant's.
+ * @param opts None: an option does not compile.
+ * @return The design, an @ref ESOResult of the plant's order, with β, Φ, Γ, L, and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive, or the plant is discrete.
+ * - `bad_weights`: an entry of the plant is not finite.
+ * - `invalid_parameter`: as without a plant, and for a `TransferFunction` with `den[0] = 0`, or a `StateSpace` whose relative degree is
+ *   below its states (a feedthrough, or @f$C A^k B
+eq 0@f$ for @f$k < n - 1@f$), so that it gives
+ *   no @f$b_0@f$.
+ */
+template<typename P, typename Spec = detail::Unspelled, typename... Opts>
+    requires detail::ChainPlant<P>
+[[nodiscard]] constexpr auto eso(const P& plant, damp::type_identity_t<detail::chain_plant_scalar_t<P>> Ts, const Spec& gains = Spec{}, const Opts&... opts) {
+    using T = detail::chain_plant_scalar_t<P>;
+    constexpr bool kFits = detail::eso_spec::check<Spec>() && detail::chain_order_fits<P>();
+    using Result = ESOResult<kFits ? detail::chain_plant<P>::order : 1, T>;
+    if constexpr (!kFits) {
+        static_cast<void>(plant);
+        static_cast<void>(Ts);
+        static_cast<void>(gains);
+        (static_cast<void>(opts), ...);
+        return Result{}; // the message says why: nothing further
+    } else {
+        ESOGains<T> g{.wo = static_cast<T>(gains.wo), .b0 = static_cast<T>(gains.b0)};
+        if (const DesignStatus st = detail::chain_gains(plant, Ts, g); st != DesignStatus::ok) {
+            detail::eso_options::check<Opts...>();
+            return detail::refused<Result>(st);
+        }
+        return eso<detail::chain_plant<P>::order>(g, Ts, opts...);
+    }
 }
 
 } // namespace design

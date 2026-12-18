@@ -78,6 +78,8 @@ struct ClassicalDOBSpec {};      ///< ClassicalDOBSpec: design::classical_dob's 
 struct LeadSpec {};              ///< LeadSpec: design::lead's spec, the argument after the plant (and Ts), never an option
 struct LagSpec {};               ///< LagSpec: design::lag's spec, the argument after the plant (and Ts), never an option
 struct LeadLagSpec {};           ///< LeadLagSpec: design::lead_lag's spec, the argument after the plant (and Ts), never an option
+struct ADRCGains {};             ///< ADRCGains: design::adrc's gains, the argument after the plant and Ts, never an option
+struct ESOGains {};              ///< ESOGains: design::eso's gains, the argument after the plant and Ts, never an option
 struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
 struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states
 struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
@@ -553,6 +555,8 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "ClassicalDOBSpec is design::classical_dob's spec, the argument after the plant and its Ts, never an option: design::classical_dob(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::LeadSpec> || damp::is_same_v<K, kind::LagSpec> || damp::is_same_v<K, kind::LeadLagSpec>) {
         static_assert(option_of_kinds<Given, Kinds...>, "LeadSpec, LagSpec and LeadLagSpec are the lead-lag designs' specs, the argument after the plant and its Ts, or before Ts without a plant, never an option: design::lead(plant, kTs, LeadSpec{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
+    } else if constexpr (damp::is_same_v<K, kind::ADRCGains> || damp::is_same_v<K, kind::ESOGains>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "ADRCGains and ESOGains are design::adrc's and design::eso's gains, the argument after the plant and its Ts, or before Ts without a plant, never an option: design::adrc(plant, kTs, ADRCGains{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::Rule>) {
         static_assert(option_of_kinds<Given, Kinds...>, "SIMC, AMIGO, LoopShape and PolePlacement are a PID's rule, the argument after the model and its Ts, never an option: design::pid(model, kTs, rule, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, void>) {
@@ -708,7 +712,8 @@ struct AnyField {
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
  * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, ClassicalDOBSpec's
- * q_bandwidth, the lead-lag specs' phase_max, wc, dc_gain_boost, and margin_factor), each a value, a list, or a
+ * q_bandwidth, the lead-lag specs' phase_max, wc, dc_gain_boost, and margin_factor, ADRCGains' and
+ * ESOGains' wo and b0), each a value, a list, or a
  * matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 10 entries (a list
  * of poles, in one pair of braces or two), reach that refusal rather than "no matching function".
  * It is never designed with.
@@ -728,6 +733,8 @@ struct Unspelled {
     AnyField wc{};            ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{}; ///< LagSpec's and LeadLagSpec's
     AnyField margin_factor{}; ///< LagSpec's and LeadLagSpec's
+    AnyField wo{};            ///< ADRCGains' and ESOGains'
+    AnyField b0{};            ///< ADRCGains' and ESOGains'
 };
 
 /**
@@ -779,6 +786,12 @@ struct spec_set {
                 takes<Spec>,
                 "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_max = ..., .wc = ...}), lag(plant, kTs, LagSpec{.wc = ..., .dc_gain_boost = ...}), "
                 "lead_lag(plant, kTs, LeadLagSpec{...}). Bare braces name none (option_of_kinds<the argument given, kind::...>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ADRCGains>> || damp::is_same_v<spec_set, spec_set<kind::ESOGains>>) {
+            static_assert(
+                takes<Spec>,
+                "The gains, after the plant and Ts, name their type: design::adrc(plant, kTs, ADRCGains{.wc = ..., .wo = ...}), design::eso(plant, kTs, ESOGains{.wo = ...}), "
+                "b0 left out for the plant's. Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ClassicalDOBSpec>>) {
             static_assert(

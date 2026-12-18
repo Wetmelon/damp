@@ -312,6 +312,9 @@ static_assert(std::is_same_v<detail::lead_spec, detail::spec_set<kind::LeadSpec>
 static_assert(detail::lead_spec::takes<LeadSpec<>> && detail::lag_spec::takes<LagSpec<>> && detail::lead_lag_spec::takes<LeadLagSpec<>>);
 static_assert(!detail::lead_spec::takes<LagSpec<>> && !detail::lag_spec::takes<LeadLagSpec<>> && !detail::lead_lag_spec::takes<LeadSpec<>> && !detail::lead_spec::takes<detail::Unspelled>);
 static_assert(!detail::lead_lag_options::takes<kind::LeadSpec> && !detail::lead_lag_options::takes<kind::LagSpec> && !detail::lead_lag_options::takes<kind::LeadLagSpec>);
+static_assert(std::is_same_v<detail::adrc_spec, detail::spec_set<kind::ADRCGains>> && std::is_same_v<detail::eso_spec, detail::spec_set<kind::ESOGains>>); // on a plant
+static_assert(detail::adrc_spec::takes<ADRCGains<>> && detail::eso_spec::takes<ESOGains<>> && !detail::adrc_spec::takes<ESOGains<>> && !detail::eso_spec::takes<detail::Unspelled>);
+static_assert(!detail::adrc_options::takes<kind::ADRCGains> && !detail::eso_options::takes<kind::ESOGains>);
 static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<BrysonWeights<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
 static_assert(detail::observer_spec::takes<KalmanNoise<2, 1>> && detail::observer_spec::takes<ObserverPoles<2>> && detail::observer_spec::takes<ObserverGain<2, 1>>);
 static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::classical_dob_spec::takes<ClassicalDOBSpec<>>);

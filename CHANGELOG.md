@@ -48,6 +48,7 @@ and [known limitations](docs/known_limitations.md)).
 - `Cascade` takes `design::InnerTicks{N}` and runs its outer law on one tick in N, the timing `design::close_loop` models with the same option, and refuses an outer law whose period is not N times the inner law's (#546).
 - `design::lead`, `lag`, and `lead_lag` take the plant, `lead(plant, kTs, LeadSpec{…})` or a discrete plant without `Ts`, and set the gain so the loop crosses at `wc`, behind an `InputDelay` where one is given, certifying the loop as it runs as `LoopShape` does for `pid` (#546).
 - `RepetitiveController` reads and sets its gains with `gains()` and `set_gains(g)`, and follows a drifting grid frequency with `set_frequency(w0)` as `PRController` does, within its buffer; a `constexpr` design that names `MaxPeriod` gives its `Law` that room (#546).
+- `design::adrc(plant, kTs, ADRCGains{.wc, .wo})` and `design::eso(plant, kTs, ESOGains{.wo})` deduce the order from the plant (a `StateSpace`'s states, a `TransferFunction`'s relative degree) and take its high-frequency gain as `b0` where it is left out; the ADRC also certifies the loop as it runs (#546).
 
 ### Changed
 
