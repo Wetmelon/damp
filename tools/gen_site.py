@@ -839,10 +839,10 @@ def tparam_default(tp: ET.Element) -> str:
 
 
 def spelled_tparams(f: ET.Element) -> list[ET.Element]:
-    """The template parameters a caller spells: those in no function parameter's type, and the ones before them."""
+    """The template parameters a caller spells: those in no function parameter's type and without a default, and the ones before them."""
     used = {w for p in f.findall("params/param") for e in p.find("type").iter() for w in re.findall(r"\w+", e.text or "")}
     tps = f.findall("template/params/*")
-    spelled = [i for i, tp in enumerate(tps) if tp.findtext("name") not in used]
+    spelled = [i for i, tp in enumerate(tps) if tp.findtext("name") not in used and not tparam_default(tp)]  # a defaulted one (simulate's NY) is not spelled
     return tps[:spelled[-1] + 1] if spelled else []
 
 
@@ -894,8 +894,12 @@ def esc(s: str | None) -> str:
 
 def inline_nodes(nodes: list[ET.Element], c: Corpus) -> str:
     out = []
-    for n in nodes:
+    said = ""  # @ref X "text": MrDocs leaves "text" in the next node, which names the link
+    for i, n in enumerate(nodes):
         k = n.tag
+        if said and k == "text":
+            n = ET.Element("text")
+            ET.SubElement(n, "literal").text, said = said, ""
         if k == "text":
             out.append(esc(n.findtext("literal")))
         elif k == "code":
@@ -907,6 +911,9 @@ def inline_nodes(nodes: list[ET.Element], c: Corpus) -> str:
         elif k == "reference":
             page = c.pages.get(n.findtext("id") or "")
             txt = esc(n.findtext("literal"))
+            nxt = nodes[i + 1] if i + 1 < len(nodes) else None
+            if nxt is not None and nxt.tag == "text" and (m := re.match(r'\s*"([^"]+)"', nxt.findtext("literal") or "")):
+                txt, said = esc(m.group(1)), (nxt.findtext("literal") or "")[m.end():]
             out.append(f'<a href="{page}"><code>{txt}</code></a>' if page else f"<code>{txt}</code>")
         elif k in ("emph", "strong"):
             tag = "em" if k == "emph" else "strong"
@@ -2086,14 +2093,14 @@ def constructors(rec: ET.Element, c: Corpus) -> list[ET.Element]:
 
 
 # Public members a caller has no use for, which internals and other members call (alias checks). A member whose
-# brief says "Not API", or that takes a detail:: type (detail::Unfilled), is left out too (callable_by_users).
+# brief says "Not API", or that takes a detail:: type (detail::Unfilled) but an alias of the user's own (detail::run_scalar_t), is left out too (callable_by_users).
 INTERNAL_MEMBERS = {"storage_first", "storage_last", "aliases"}
 
 
 def callable_by_users(f: ET.Element, c: Corpus) -> bool:
     """Whether a page shows @p f: not an internal (INTERNAL_MEMBERS, "Not API" in its brief, or a detail:: parameter)."""
     return (f.findtext("name") not in INTERNAL_MEMBERS and "Not API" not in plain_text(brief(f, c))
-            and not any("detail::" in type_text(p.find("type")) for p in f.findall("params/param")))
+            and not any("detail::" in re.sub(r"detail::\w+_t\b", "", type_text(p.find("type"))) for p in f.findall("params/param")))  # detail::run_scalar_t<Run> is the user's own type
 
 
 def one_of_each(fs: list[ET.Element]) -> list[ET.Element]:
@@ -2227,7 +2234,9 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
 def block_symbols(title: str, c: Corpus) -> list[ET.Element]:
     """The concepts, the types, then the enums and the functions, of a BLOCKS entry's headers; a runtime with a page of its own is left out."""
     placed = {n for _, ns in CATEGORIES["runtime"] for n in ns}
-    return [e for tag in ("concept", "record", "enum", "function") for h in BLOCKS[title] for e in c.symbols_of(h, (tag,)) if e.findtext("name") not in placed]
+    found = [e for tag in ("concept", "record", "enum", "function") for h in BLOCKS[title] for e in c.symbols_of(h, (tag,)) if e.findtext("name") not in placed]
+    once: dict[tuple[str, str], ET.Element] = {}  # a type with a deduction guide comes twice (DiscreteModel); a function's overloads each stay
+    return [e for e in found if e.tag == "function" or once.setdefault((e.tag, e.findtext("name") or ""), e) is e]
 
 
 def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, str]]]:
@@ -2592,7 +2601,8 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
         cells = [x.strip() for x in line.strip().strip("|").split("|")]
         if not line.startswith("|") or len(cells) < 2 or set(cells[0]) <= set("-: "):
             continue
-        for i, name in enumerate(dict.fromkeys(re.findall(r"`(?:\w+::)*(\w+)", cells[1]))):
+        spans = [m.group(1) for x in re.findall(r"`([^`]+)`", cells[1]) if "/" not in x and (m := re.match(r"(?:\w+::)*(\w+)", x))]  # not a header, `damp/workbench.hpp`
+        for i, name in enumerate(dict.fromkeys(spans)):
             words.setdefault(name, []).append(cells[0].replace("`", ""))
             if len(cells) == 2 and i == 0:  # the table of names: the row's first answer is the tool for each of them
                 known.setdefault(name, []).extend(x.lower() for x in re.findall(r"`(\w+)`", cells[0]))
@@ -2624,6 +2634,10 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
             add(group_file(group), group, "Topic", GROUP_NOTES[group])
     for t in tree:
         add(topic_file(t.title), t.title, "Topic", CATEGORY_NOTES[t.title])
+    for kind in ("option", "spec"):  # the indexes of options and specs, and each of their categories
+        add(SECTION_HOME[kind], SECTION_TITLES[kind], "Full list", INDEX_LEDES[kind])
+        for cat, _ in CATEGORIES[kind]:
+            add(f"{SECTION_HOME[kind]}#{slug(cat)}", cat, SECTION_TITLES[kind], CATEGORY_NOTES[cat])
 
     def functions(more: bool) -> None:
         for cat, names in CATEGORIES["design"]:
