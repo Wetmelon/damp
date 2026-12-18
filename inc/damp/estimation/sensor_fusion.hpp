@@ -1194,7 +1194,7 @@ inline constexpr auto kAttitudeVectorPattern = SparsityPattern<3, 6>{}.values_of
 /**
  * Gyro predict + error covariance for 6-state attitude ESKF, over a dt its caller checked (period_usable).
  * F uses first-order body-rate kinematics: δθ⁺ ≈ (I − [ω]×dt) δθ − dt δb_g
- * (same structure as @ref ins_error_jacobian attitude block).
+ * (same structure as the attitude block of `detail::ins_error_jacobian`).
  */
 template<typename T>
 constexpr void eskf_attitude_predict(

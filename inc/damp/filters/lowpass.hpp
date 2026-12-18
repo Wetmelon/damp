@@ -7,8 +7,7 @@
 
 /**
  * @file lowpass.hpp
- * @brief Runs a low-pass as one difference equation: LowPass, the design result it runs, and the exact step
- *        of a continuous first-order low-pass
+ * @brief Runs a low-pass as one difference equation: LowPass and the design result it runs
  *
  * The design is design::lowpass, in filters/iir_design.hpp.
  */
@@ -23,6 +22,9 @@
 #include "damp/systems/transfer_function.hpp" // detail::schur_stable
 
 namespace damp {
+
+namespace detail {
+
 /**
  * @brief Steps a continuous first-order low-pass exactly over a segment with its input held.
  *
@@ -46,6 +48,8 @@ template<typename T = double>
     }
     return u + ((y - u) * damp::exp(-omega_c * h));
 }
+
+} // namespace detail
 
 namespace design {
 

@@ -100,7 +100,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         const auto   r = design::ins_eskf({.accel_density = sa, .accel_bias_walk = sba, .initial_attitude_std = 0.0, .initial_velocity_std = 0.0, .initial_position_std = 0.0, .initial_gyro_bias_std = 0.0, .initial_accel_bias_std = 0.0});
         REQUIRE(r.success);
         ErrorStateKalmanFilter<kInsErrorDim, double> eskf{r};
-        eskf.predict(ins_error_jacobian(Quaternion<double>::identity(), Vec3<double>{}, Vec3<double>{}, dt), dt);
+        eskf.predict(detail::ins_error_jacobian(Quaternion<double>::identity(), Vec3<double>{}, Vec3<double>{}, dt), dt);
         const auto& P = eskf.covariance();
         CHECK(P(ins_err::dv, ins_err::dv) == doctest::Approx((qa * dt) + (sba * sba * dt * dt * dt / 2.0)).epsilon(1e-12));
         CHECK(P(ins_err::dp, ins_err::dv) == doctest::Approx(qa * dt * dt / 2.0).epsilon(1e-12));
@@ -112,7 +112,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         InsState<double>             x{};
         ColVec<kInsErrorDim, double> dx{};
         dx[0] = 0.2; // large-ish δθ_x
-        const auto G = ins_inject(x, dx);
+        const auto G = detail::ins_inject(x, dx);
         // δθ=(0.2,0,0): [δθ]×_{23}=−0.2, [δθ]×_{32}=+0.2 → G=I−½S
         CHECK(G(1, 2) == doctest::Approx(0.5 * 0.2));
         CHECK(G(2, 1) == doctest::Approx(-0.5 * 0.2));
@@ -121,7 +121,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
 
     TEST_CASE("predict on the sparse transition matches dense F (P + Qc dt/2) F^T + Qc dt/2") {
         const double dt = 0.01;
-        const auto   F = ins_error_jacobian(
+        const auto   F = detail::ins_error_jacobian(
             Quaternion<double>::identity(),
             Vec3<double>{0.1, -0.05, 0.02},
             Vec3<double>{0.0, 0.0, 9.8},
@@ -151,7 +151,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
     }
 
     TEST_CASE("ins_error_jacobian is identity at dt=0") {
-        const auto F = ins_error_jacobian(
+        const auto F = detail::ins_error_jacobian(
             Quaternion<double>::identity(),
             Vec3<double>{0.1, 0.0, 0.0},
             Vec3<double>{0.0, 0.0, -g0},
@@ -169,7 +169,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         constexpr double   dt = 0.01;
         const Vec3<double> omega{0.0, 0.0, 0.5};
         const Vec3<double> a_b{1.0, 0.0, -g0};
-        const auto         F = ins_error_jacobian(Quaternion<double>::identity(), omega, a_b, dt);
+        const auto         F = detail::ins_error_jacobian(Quaternion<double>::identity(), omega, a_b, dt);
 
         // F_θ,bg = -dt I
         CHECK(F(ins_err::dtheta, ins_err::dbg) == doctest::Approx(-dt));
@@ -201,7 +201,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         dx[9] = 0.001;
         dx[13] = 0.003;
 
-        (void)ins_inject(x, dx);
+        (void)detail::ins_inject(x, dx);
 
         CHECK(x.v[0] == doctest::Approx(1.5));
         CHECK(x.p[0] == doctest::Approx(5.0));

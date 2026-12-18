@@ -23,6 +23,7 @@
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/detail/estimate.hpp"
@@ -1408,7 +1409,7 @@ private:
      */
     [[nodiscard]] constexpr const auto& law_x() const {
         if constexpr (kEstimated) {
-            return estimator.at_command();
+            return detail::Access::at_command(estimator);
         } else {
             return x_;
         }
@@ -2028,13 +2029,13 @@ private:
     {
         if constexpr (NI > 0) {
             const ColVec<NI, T> fed(integral.Ci_u * applied_.applied); // the input y was read under: before the command replaces it
-            const auto&         x = estimator.at_command();
+            const auto&         x = detail::Access::at_command(estimator);
             const ColVec<NU, T> u = command<false>(estimator.anchor_input(), AnchoredDeviation<damp::remove_cvref_t<decltype(x)>>{&x, &integral.xi}, ColVec<0, T>{});
             hold_error(integrated_reference(y_ref), integral.y, fed);
             return u;
         } else {
             static_cast<void>(y_ref);
-            return command<false>(estimator.anchor_input(), estimator.at_command(), ColVec<0, T>{});
+            return command<false>(estimator.anchor_input(), detail::Access::at_command(estimator), ColVec<0, T>{});
         }
     }
 

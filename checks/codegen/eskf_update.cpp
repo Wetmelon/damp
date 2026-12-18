@@ -14,7 +14,7 @@
 extern "C" bool tick__eskf_update(const float* innovation, const float* lever_block) {
     static constinit damp::ErrorStateKalmanFilter<damp::kInsErrorDim, float> eskf{damp::ErrorStateKalmanFilterConfig<damp::kInsErrorDim, float>{}};
     const auto                                                              R = damp::Matrix<3, 3, float>::identity() * 0.25f;
-    damp::PatternMatrix<damp::kInsPositionPattern, float>                  H{};
+    damp::PatternMatrix<damp::detail::kInsPositionPattern, float>                  H{};
     H.template set_block<0, damp::ins_err::dtheta>(damp::Matrix<3, 3, float>{
         {lever_block[0], lever_block[1], lever_block[2]},
         {lever_block[3], lever_block[4], lever_block[5]},

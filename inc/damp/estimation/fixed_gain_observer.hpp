@@ -57,6 +57,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman_filter.hpp"   // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
@@ -383,39 +384,6 @@ public:
     }
 
     /**
-     * @brief Moves the anchor as `anchor` does, given its difference from the operating point.
-     *
-     * A steady-state target about the same point has this difference already, and it is taken with no
-     * rounding. Without an operating point it is the same as `anchor`.
-     *
-     * @param x_move State of the anchor less the point's.
-     * @param u_move Input of the anchor less the point's.
-     * @param x_ref  State of the reference point, a difference from the target (default: 0, a setpoint).
-     * @param u_ref  Input of the reference point, a difference from the target (default: 0).
-     */
-    constexpr void anchor_from_point(
-        const ColVec<NXE, T>& x_move,
-        const ColVec<NU, T>&  u_move,
-        const ColVec<NXE, T>& x_ref = ColVec<NXE, T>{},
-        const ColVec<NU, T>&  u_ref = ColVec<NU, T>{}
-    )
-        requires(ND > 0)
-    {
-        move_anchor(x_move); // the deviation by the anchor's change, in one pass
-        anchor_.u = u_move;
-        anchor_.drift = ColVec<NXE, T>((detail::leading_times<NXE, NXE>(sys_.A, x_ref) + detail::leading_times<NXE, NU>(sys_.B, u_ref)) - x_ref);
-    }
-
-    /**
-     * @brief Returns the estimate as the observer stores it, a deviation from the operating point and from the
-     *        anchor where it has them.
-     *
-     * It is for a law that runs on the deviation. Read `state()`, `state_estimate()`, or
-     * `disturbance_estimate()` instead, which are absolute.
-     */
-    [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x_; }
-
-    /**
      * @brief Returns the estimate of the observer's states, the ND disturbance states last, in absolute units.
      *
      * With an operating point or a disturbance model it is formed on the call and returned by value.
@@ -665,6 +633,42 @@ public:
 private:
     template<size_t, size_t, size_t, typename, size_t, typename>
     friend class FixedGainObserver;
+
+    friend struct detail::Access; // a law reads the stored deviation, and a target anchors on its move from the point
+
+    /**
+     * @brief Moves the anchor as `anchor` does, given its difference from the operating point.
+     *
+     * A steady-state target about the same point has this difference already, and it is taken with no
+     * rounding. Without an operating point it is the same as `anchor`.
+     *
+     * @param x_move State of the anchor less the point's.
+     * @param u_move Input of the anchor less the point's.
+     * @param x_ref  State of the reference point, a difference from the target (default: 0, a setpoint).
+     * @param u_ref  Input of the reference point, a difference from the target (default: 0).
+     */
+    constexpr void anchor_from_point(
+        const ColVec<NXE, T>& x_move,
+        const ColVec<NU, T>&  u_move,
+        const ColVec<NXE, T>& x_ref = ColVec<NXE, T>{},
+        const ColVec<NU, T>&  u_ref = ColVec<NU, T>{}
+    )
+        requires(ND > 0)
+    {
+        move_anchor(x_move); // the deviation by the anchor's change, in one pass
+        anchor_.u = u_move;
+        anchor_.drift = ColVec<NXE, T>((detail::leading_times<NXE, NXE>(sys_.A, x_ref) + detail::leading_times<NXE, NU>(sys_.B, u_ref)) - x_ref);
+    }
+
+    /**
+     * @brief Returns the estimate as the observer stores it, a deviation from the operating point and from the
+     *        anchor where it has them.
+     *
+     * It is for a law that runs on the deviation. Read `state()`, `state_estimate()`, or
+     * `disturbance_estimate()` instead, which are absolute.
+     */
+    [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x_; }
+
 
     using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::ObserverSlot::observer_input>; ///< The input the plant holds, where D reads it
 

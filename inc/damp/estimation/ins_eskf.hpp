@@ -99,6 +99,8 @@ inline constexpr size_t dbg = 9;    ///< gyro bias error δb_g [rad/s] (3)
 inline constexpr size_t dba = 12;   ///< accel bias error δb_a [m/s²] (3)
 } // namespace ins_err
 
+namespace detail {
+
 /**
  * @brief The shape of the 15-state INS transition: δθ⁺ = (I − [ω]× dt) δθ − dt δb_g,
  *        δv⁺ = δv − R[a]× dt δθ − R dt δb_a, δp⁺ = δp + dt δv, biases held
@@ -125,7 +127,6 @@ inline constexpr auto kInsOrientationPattern = SparsityPattern<kInsMeasDim, kIns
 /** @brief The shape of a heading reading: one row, a runtime block on δθ. */
 inline constexpr auto kInsHeadingPattern = SparsityPattern<1, kInsErrorDim>{}.values(0, ins_err::dtheta, 1, 3);
 
-namespace detail {
 
 /**
  * Horizontal heading from a nav-frame direction.
@@ -283,6 +284,8 @@ template<typename T = double>
 
 } // namespace design
 
+namespace detail {
+
 /**
  * @brief Computes the transition of the 15-state error over one IMU step, on its sparsity pattern
  *
@@ -360,7 +363,6 @@ ins_inject(InsState<T>& x, const ColVec<kInsErrorDim, T>& dx) {
     return G;
 }
 
-namespace detail {
 
 /** @brief Whether an INS can predict on an IMU sample over @p dt: every entry finite and dt not negative. One that is not would stay in the state and the covariance. */
 template<typename T>
@@ -397,10 +399,12 @@ constexpr void ins_predict(
     const Vec3<T> omega = imu.gyro - x.b_g;
     const Vec3<T> a_b = imu.accel - x.b_a;
     // Jacobian at pre-step orientation (standard first-order practice)
-    const auto F = ins_error_jacobian(x.q, omega, a_b, dt);
+    const auto F = detail::ins_error_jacobian(x.q, omega, a_b, dt);
     x = mechanize_step_from_corrected(x, omega, a_b, dt, frame, g);
     eskf.predict(F, dt);
 }
+
+namespace detail {
 
 /**
  * @brief Adds the filter's correction to @p x and resets the error state
@@ -413,6 +417,8 @@ constexpr void ins_apply_correction(
     const auto G = ins_inject(x, eskf.error_state());
     eskf.reset_error_state(G);
 }
+
+} // namespace detail
 
 /**
  * @brief Predicts the position of an antenna or a marker at a lever arm in the body frame
@@ -486,13 +492,13 @@ constexpr void ins_update_position(
         };
 
         // H_p = I on δp; H_θ = −R[ℓ]× for right-multiplicative attitude error
-        PatternMatrix<kInsPositionPattern, T> H{};
-        const Mat3<T>                         R = xhat.q.to_dcm().matrix();
+        PatternMatrix<detail::kInsPositionPattern, T> H{};
+        const Mat3<T>                                 R = xhat.q.to_dcm().matrix();
         H.template set_block<0, ins_err::dtheta>(Mat3<T>((R * detail::skew_sym(lever_body)) * (-T{1})));
 
         eskf.update_innovation(innov, H, R_pos);
         if (eskf.last_status() == UpdateStatus::ok) {
-            ins_apply_correction(eskf, xhat);
+            detail::ins_apply_correction(eskf, xhat);
         }
     });
 }
@@ -510,11 +516,11 @@ constexpr void ins_update_velocity(
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel
 ) {
     detail::correct_estimate(x, [&eskf, v_meas, &R_vel](InsState<T>& xhat) {
-        ColVec<kInsMeasDim, T>                      innov{v_meas[0] - xhat.v[0], v_meas[1] - xhat.v[1], v_meas[2] - xhat.v[2]};
-        const PatternMatrix<kInsVelocityPattern, T> H{};
+        ColVec<kInsMeasDim, T>                              innov{v_meas[0] - xhat.v[0], v_meas[1] - xhat.v[1], v_meas[2] - xhat.v[2]};
+        const PatternMatrix<detail::kInsVelocityPattern, T> H{};
         eskf.update_innovation(innov, H, R_vel);
         if (eskf.last_status() == UpdateStatus::ok) {
-            ins_apply_correction(eskf, xhat);
+            detail::ins_apply_correction(eskf, xhat);
         }
     });
 }
@@ -564,16 +570,16 @@ constexpr void ins_update_heading(
         ColVec<1, T>  innov{damp::wrap_pi(psi_meas - psi_pred)};
 
         // ∂f/∂δθ = −R [e]×  (right mult); H_θ = (∂ψ/∂f)(∂f/∂δθ)
-        const Mat3<T>                        R = xhat.q.to_dcm().matrix();
-        const Mat3<T>                        dfdth = (R * detail::skew_sym(body_axis)) * (-T{1});
-        const auto                           dpsidf = detail::dheading_dforward(f, frame);
-        PatternMatrix<kInsHeadingPattern, T> H{};
-        const Matrix<1, 3, T>                H_th = dpsidf * dfdth;
+        const Mat3<T>                                R = xhat.q.to_dcm().matrix();
+        const Mat3<T>                                dfdth = (R * detail::skew_sym(body_axis)) * (-T{1});
+        const auto                                   dpsidf = detail::dheading_dforward(f, frame);
+        PatternMatrix<detail::kInsHeadingPattern, T> H{};
+        const Matrix<1, 3, T>                        H_th = dpsidf * dfdth;
         H.template set_block<0, ins_err::dtheta>(H_th);
 
         eskf.update_innovation(innov, H, R_psi);
         if (eskf.last_status() == UpdateStatus::ok) {
-            ins_apply_correction(eskf, xhat);
+            detail::ins_apply_correction(eskf, xhat);
         }
     });
 }
@@ -602,14 +608,14 @@ constexpr void ins_update_orientation(
         return;
     }
     detail::correct_estimate(x, [&eskf, q_meas, &R_att](InsState<T>& xhat) {
-        const Quaternion<T>                            dq = (xhat.q.conjugate() * q_meas).normalized();
-        const Vec3<T>                                  dth = dq.log();
-        ColVec<3, T>                                   innov{dth[0], dth[1], dth[2]};
-        const PatternMatrix<kInsOrientationPattern, T> H{};
+        const Quaternion<T>                                    dq = (xhat.q.conjugate() * q_meas).normalized();
+        const Vec3<T>                                          dth = dq.log();
+        ColVec<3, T>                                           innov{dth[0], dth[1], dth[2]};
+        const PatternMatrix<detail::kInsOrientationPattern, T> H{};
 
         eskf.update_innovation(innov, H, R_att);
         if (eskf.last_status() == UpdateStatus::ok) {
-            ins_apply_correction(eskf, xhat);
+            detail::ins_apply_correction(eskf, xhat);
         }
     });
 }

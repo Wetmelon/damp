@@ -18,6 +18,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/masked_gains.hpp"
@@ -228,7 +229,7 @@ struct SteadyStateTarget {
         SteadyTargetPoint<NX, NU, T> p = shift(y_ref_move, estimator.disturbance_estimate());
         p.x += x_ref;
         p.u += u_ref;
-        estimator.anchor_from_point(p.x, p.u, x_ref, u_ref);
+        detail::Access::anchor_from_point(estimator, p.x, p.u, x_ref, u_ref);
         return p;
     }
 
@@ -239,7 +240,7 @@ struct SteadyStateTarget {
         SteadyTargetPoint<NX, NU, T> p = shift(y_ref_move, stacked(estimator.disturbance_estimate(), d));
         p.x += x_ref;
         p.u += u_ref;
-        estimator.anchor_from_point(p.x, stacked(p.u, d), x_ref, stacked(u_ref, ColVec<NM, T>{}));
+        detail::Access::anchor_from_point(estimator, p.x, stacked(p.u, d), x_ref, stacked(u_ref, ColVec<NM, T>{}));
         return p;
     }
 

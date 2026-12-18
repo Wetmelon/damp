@@ -478,8 +478,8 @@ TEST_SUITE("Smith Predictor") {
         SmithPredictor<16, float> dst(src);
         REQUIRE(dst.valid());
         CHECK(static_cast<double>(dst.model_output()) == doctest::Approx(src.model_output()).epsilon(1e-6));
-        CHECK(static_cast<double>(dst.model_gains().stale) == doctest::Approx(src.model_gains().stale).epsilon(1e-6));
-        CHECK(dst.delay_samples() == src.delay_samples());
+        CHECK(static_cast<double>(detail::Access::model_gains(dst).stale) == doctest::Approx(detail::Access::model_gains(src).stale).epsilon(1e-6));
+        CHECK(detail::Access::delay_samples(dst) == detail::Access::delay_samples(src));
         CHECK(static_cast<double>(dst.step(1.0f, 0.0f)) == doctest::Approx(src.step(1.0, 0.0)).epsilon(1e-5));
     }
 
@@ -556,8 +556,8 @@ TEST_SUITE("Smith Predictor") {
             told.back_calculate(u_t);
             if (asked > rail) {
                 ++cut;
-                CHECK(told.last_command() == asked);                        // the command, not the input reported
-                CHECK(told.commands_in_flight()[told.ring_head()] == rail); // which the models run on
+                CHECK(told.last_command() == asked);                                                      // the command, not the input reported
+                CHECK(detail::Access::commands_in_flight(told)[detail::Access::ring_head(told)] == rail); // which the models run on
             }
             const double u_u = damp::min(untold.step(r, y_u), rail);
             y_t = plant_t.step(u_t);
@@ -697,7 +697,7 @@ TEST_SUITE("Smith Law") {
         CHECK(copied.model_output() == law.model_output());
         CHECK(copied.delayed_model_output() == law.delayed_model_output());
         CHECK(copied.primary().i_term() == law.primary().i_term());
-        CHECK(copied.delay_samples() == law.delay_samples());
+        CHECK(detail::Access::delay_samples(copied) == detail::Access::delay_samples(law));
         for (int k = 0; k < 50; ++k) {
             const auto a = copied.step(0.3f, 0.2f);
             const auto b = law.step(0.3f, 0.2f);

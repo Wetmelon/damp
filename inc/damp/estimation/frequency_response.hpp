@@ -132,7 +132,7 @@ struct FrfLockIn {
  * const size_t block = frf.coherent_block_size(f, 10);
  * if (frf.begin_bin(i, f, block, 2, settle)) { } // false: refused
  * // each tick, until it returns true: frf.push(u, y);
- * // with the table full: const auto modes = design::extract_modes<8, 2>(frf.table());
+ * // with the table full: const auto modes = design::extract_modes<2>(frf.table());
  * @endcode
  *
  * A block must hold a whole number of cycles of its frequency. `coherent_block_size(freq_hz, cycles)`
@@ -744,16 +744,16 @@ template<size_t NFreq, size_t MaxModes, typename T>
  *
  * @code
  * // frf is a FrequencyResponseEstimator<41> whose table is measured
- * const auto modes = design::extract_modes<41, 2>(frf.table(), {.min_prominence = 0.1f}); // at most 2 of 41 points
+ * const auto modes = design::extract_modes<2>(frf.table(), {.min_prominence = 0.1f}); // at most 2 of 41 points
  * // if (modes.success): modes.modes[0].frequency_hz, .zeta and .peak_gain are the strongest resonance's
  * @endcode
  *
  * A resonance is a point whose |G| is above its left neighbor's and not below its right one's. Its
  * frequency is the point's own, so space the table's points closely around a resonance.
  *
- * @tparam NFreq    Number of points in the table, given before MaxModes
- * @tparam MaxModes Most resonances to keep. The call gives the table's length first: `extract_modes<NFreq, MaxModes>(table)`.
- * @tparam T        Scalar type
+ * @tparam MaxModes Most resonances to keep: `extract_modes<2>(table)`
+ * @tparam T        Scalar type, from the table
+ * @tparam NFreq    Number of points in the table, from the table
  * @param table The measured points, in ascending order of frequency, at least 3.
  * @param cfg   Which peaks are kept; left out, every one whose bandwidth the table shows.
  * @return The resonances (@ref ModeExtractorResult), the highest |G| first. `success` is false when there is none.
@@ -766,7 +766,7 @@ template<size_t NFreq, size_t MaxModes, typename T>
  *
  * @see "Vibration Testing: Theory and Practice" (McConnell, 1995)
  */
-template<size_t NFreq, size_t MaxModes, typename T = float>
+template<size_t MaxModes, typename T = float, size_t NFreq>
 [[nodiscard]] constexpr ModeExtractorResult<MaxModes, T> extract_modes(
     const damp::array<FrfPoint<T>, NFreq>& table,
     const ModeExtractorConfig<T>&          cfg = {}
@@ -784,16 +784,16 @@ template<size_t NFreq, size_t MaxModes, typename T = float>
  *
  * @code
  * // frf is a FrequencyResponseEstimator<41> whose table is measured
- * const auto valleys = design::extract_valleys<41, 2>(frf.table(), {.max_valley_gain = 0.2f}); // at most 2 of 41 points
+ * const auto valleys = design::extract_valleys<2>(frf.table(), {.max_valley_gain = 0.2f}); // at most 2 of 41 points
  * // if (valleys.success): valleys.modes[0].frequency_hz, .zeta and .peak_gain are the deepest one's
  * @endcode
  *
  * An anti-resonance is a point whose |G| is below its left neighbor's and not above its right one's. Its
  * frequency is the point's own, so space the table's points closely around it.
  *
- * @tparam NFreq    Number of points in the table, given before MaxModes
- * @tparam MaxModes Most anti-resonances to keep. The call gives the table's length first: `extract_valleys<NFreq, MaxModes>(table)`.
- * @tparam T        Scalar type
+ * @tparam MaxModes Most anti-resonances to keep: `extract_valleys<2>(table)`
+ * @tparam T        Scalar type, from the table
+ * @tparam NFreq    Number of points in the table, from the table
  * @param table The measured points, in ascending order of frequency, at least 3.
  * @param cfg   Which valleys are kept; left out, every one whose bandwidth the table shows.
  * @return The anti-resonances (@ref ModeExtractorResult), the lowest |G| first. `success` is false when there is none.
@@ -803,7 +803,7 @@ template<size_t NFreq, size_t MaxModes, typename T = float>
  * @f$\zeta \approx \Delta f / (2 f_n)@f$, with @f$\Delta f@f$ the width of the valley where
  * @f$|G| = \sqrt{2}\,|G|_{min}@f$, interpolated linearly between the points.
  */
-template<size_t NFreq, size_t MaxModes, typename T = float>
+template<size_t MaxModes, typename T = float, size_t NFreq>
 [[nodiscard]] constexpr ModeExtractorResult<MaxModes, T> extract_valleys(
     const damp::array<FrfPoint<T>, NFreq>& table,
     const ModeExtractorConfig<T>&          cfg = {}
@@ -820,26 +820,26 @@ template<size_t NFreq, size_t MaxModes, typename T = float>
  *
  * @code
  * // frf is a FrequencyResponseEstimator<41> whose table is measured
- * const auto features = design::extract_frf_features<41, 2, 2>(frf.table());
+ * const auto features = design::extract_frf_features<2, 2>(frf.table());
  * // features.peaks[i] for i < features.peak_count, features.valleys[i] for i < features.valley_count
  * @endcode
  *
- * @tparam NFreq      Number of points in the table, given first
- * @tparam MaxPeaks   Most resonances to keep. The call gives the table's length first: `extract_frf_features<NFreq, MaxPeaks, MaxValleys>(table)`.
+ * @tparam MaxPeaks   Most resonances to keep: `extract_frf_features<2, 2>(table)`
  * @tparam MaxValleys Most anti-resonances to keep
- * @tparam T          Scalar type
+ * @tparam T          Scalar type, from the table
+ * @tparam NFreq      Number of points in the table, from the table
  * @param table The measured points, in ascending order of frequency, at least 3.
  * @param cfg   Which peaks and valleys are kept; left out, every one whose bandwidth the table shows.
  * @return Both lists (@ref FrfFeatureResult). `success` is false when both are empty.
  */
-template<size_t NFreq, size_t MaxPeaks, size_t MaxValleys, typename T = float>
+template<size_t MaxPeaks, size_t MaxValleys, typename T = float, size_t NFreq>
 [[nodiscard]] constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
     const damp::array<FrfPoint<T>, NFreq>& table,
     const ModeExtractorConfig<T>&          cfg = {}
 ) {
     FrfFeatureResult<MaxPeaks, MaxValleys, T> out{};
-    const auto                                peaks = extract_modes<NFreq, MaxPeaks, T>(table, cfg);
-    const auto                                valleys = extract_valleys<NFreq, MaxValleys, T>(table, cfg);
+    const auto                                peaks = extract_modes<MaxPeaks, T>(table, cfg);
+    const auto                                valleys = extract_valleys<MaxValleys, T>(table, cfg);
     out.peaks = peaks.modes;
     out.valleys = valleys.modes;
     out.peak_count = peaks.count;

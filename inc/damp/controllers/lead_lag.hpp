@@ -57,6 +57,7 @@
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
@@ -490,7 +491,6 @@ template<typename T = double, typename... Opts>
  * | back_calculate(u_sat, u_ff) | records the output that went out, where a stage after the compensator clamped it |
  * | gains(), set_gains(g) | each section's K, z, and p (`design::LeadLagGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the output and its move (`design::LeadLagLimits`); changes them at run time |
- * | actuator_move() | the limits on one tick's move |
  * | last_command(), sample_time() | the last output; the sample period |
  * | valid(), reset() | whether the compensator runs; clears the sections and the last output |
  *
@@ -698,6 +698,9 @@ public:
         return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
     }
 
+private:
+    friend struct detail::Access; // the hooks Cascade and the composites read
+
     /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
     static constexpr bool holds_actuator_limit = Command::holds_actuator;
 
@@ -707,6 +710,7 @@ public:
     /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 
+public:
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 

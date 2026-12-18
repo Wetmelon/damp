@@ -264,8 +264,8 @@ TEST_SUITE("NaN guards") {
             CHECK(design::fir<16, T>({.taps = 9, .cutoff = T{100}}, bad).status == DesignStatus::invalid_sample_time);
             CHECK(comb_notch_window(bad, static_cast<T>(1e-3)) == 0);
             CHECK(comb_notch_window(T{50}, bad) == 0);
-            CHECK(continuous_lpf_exact_step(T{1}, T{3}, bad, static_cast<T>(0.01)) == T{1});
-            CHECK(continuous_lpf_exact_step(T{1}, T{3}, T{10}, bad) == T{1});
+            CHECK(detail::continuous_lpf_exact_step(T{1}, T{3}, bad, static_cast<T>(0.01)) == T{1});
+            CHECK(detail::continuous_lpf_exact_step(T{1}, T{3}, T{10}, bad) == T{1});
         }
         CHECK(design::fir<16, T>({.taps = 9, .cutoff = T{200}}, static_cast<T>(1e-3)).success);
         CHECK(comb_notch_window(T{50}, static_cast<T>(1e-3)) == 20);
@@ -912,7 +912,7 @@ TEST_SUITE("NaN guards") {
             const InsState<T> y = mechanize_step_from_corrected(x, omega, a_b, bad, NavFrame::NED);
             CHECK(bits_of(y.v[0]) == bits_of(x.v[0]));
             CHECK(bits_of(y.p[2]) == bits_of(x.p[2]));
-            const auto F = ins_error_jacobian(x.q, omega, a_b, bad);
+            const auto F = detail::ins_error_jacobian(x.q, omega, a_b, bad);
             CHECK(F(0, 0) == T{1}); // the identity
             CHECK(F(3, 6) == T{0});
 

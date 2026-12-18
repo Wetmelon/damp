@@ -31,6 +31,7 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
 
@@ -393,11 +394,18 @@ public:
         return part<Output>().sample_time();
     }
 
+protected:
+    /** @brief The operator's data: members, or constants of a `constexpr` design's Law. */
+    [[nodiscard]] constexpr const typename Store::Set& data() const { return *k_.operator->(); }
+
+private:
+    friend struct Access; // the hooks Cascade and the composites read
+
     /** @brief The output part's limits on one tick's move, formed where the limit was set. */
     [[nodiscard]] constexpr auto actuator_move() const
-        requires(kOutput && requires(const OutputPart& law) { law.actuator_move(); })
+        requires(kOutput && Access::has_actuator_move<OutputPart>)
     {
-        return part<Output>().actuator_move();
+        return Access::actuator_move(part<Output>());
     }
 
     /** @brief Whether the composite holds a limit on its command: its output part's, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (detail::holds_actuator_limit_v). */
@@ -406,11 +414,6 @@ public:
     /** @brief Whether the composite holds a limit on its command's move: its output part's, or with none true, as for a law that does not say: an operator whose own clamp can be left out says it itself (detail::holds_move_limit_v). */
     static constexpr bool holds_move_limit = !kOutput || detail::holds_move_limit_v<OutputPart>;
 
-protected:
-    /** @brief The operator's data: members, or constants of a `constexpr` design's Law. */
-    [[nodiscard]] constexpr const typename Store::Set& data() const { return *k_.operator->(); }
-
-private:
     /** @brief retune_part of the @p J-th part from @p result's. */
     template<size_t J, typename R>
     [[nodiscard]] constexpr bool retune(const R& result) {

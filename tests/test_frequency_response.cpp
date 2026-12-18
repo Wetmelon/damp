@@ -324,7 +324,7 @@ TEST_SUITE("Mode extractor") {
             table[i] = FrfPoint<double>{f, mag, ph, 1.0, true};
         }
 
-        const auto modes = design::extract_modes<Nf, 2>(table);
+        const auto modes = design::extract_modes<2>(table);
         REQUIRE(modes.success);
         REQUIRE(modes.count >= 1);
         CHECK(modes.modes[0].frequency_hz == doctest::Approx(fn).epsilon(0.08));
@@ -345,7 +345,7 @@ TEST_SUITE("Mode extractor") {
             table[4] = {50.0, 0.5, 0.0, 1.0, true};
             ModeExtractorConfig<double> cfg{};
             cfg.require_valid_zeta = false; // coarse 5-point table
-            const auto modes = design::extract_modes<5, 1>(table, cfg);
+            const auto modes = design::extract_modes<1>(table, cfg);
             return modes.success && modes.modes[0].frequency_hz == 30.0
                 && modes.modes[0].kind == FrfFeatureKind::Peak;
         }();
@@ -364,7 +364,7 @@ TEST_SUITE("Mode extractor") {
         ModeExtractorConfig<double> cfg{};
         cfg.require_valid_zeta = false;
         cfg.min_prominence = 0.05;
-        const auto valleys = design::extract_valleys<7, 2>(table, cfg);
+        const auto valleys = design::extract_valleys<2>(table, cfg);
         REQUIRE(valleys.success);
         CHECK(valleys.modes[0].frequency_hz == doctest::Approx(40.0));
         CHECK(valleys.modes[0].kind == FrfFeatureKind::Valley);

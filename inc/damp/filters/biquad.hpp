@@ -380,8 +380,6 @@ public:
 
     /** @brief Returns the last output, y[n−1] of the delay line. */
     [[nodiscard]] constexpr T last_output() const { return y1_; }
-    /** @brief Overwrites the last output, y[n−1] of the delay line, for example to unwind a resonant section against a clamp. */
-    constexpr void set_last_output(T y1) { y1_ = y1; }
 
 private:
     template<typename, typename>

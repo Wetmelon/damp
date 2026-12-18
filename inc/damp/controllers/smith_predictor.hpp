@@ -75,6 +75,7 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/filters/detail/ring.hpp"
@@ -431,11 +432,8 @@ template<typename T, size_t N, typename S>
  * | track(u, r, y) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command: the models and the primary take it |
  * | limits(), set_limits(lim) | the primary's limits; changes them at run time |
- * | actuator_move() | the primary's limits on one tick's move |
  * | primary() | the primary controller |
  * | model_output(), delayed_model_output() | ŷ, the model's output without the delay; ŷ_d, with it |
- * | model_pole(), model_gain(), model_gains(), delay_samples() | the model: its pole a, its gain b, its gains with the delay, and the delay in whole samples |
- * | commands_in_flight(), ring_head() | the last `N + 1` commands; the slot of the newest |
  * | last_command(), sample_time() | the last command; the primary's sample period |
  * | valid(), reset() | whether the design and the primary run; clears the models, the commands, and the primary |
  *
@@ -544,21 +542,21 @@ public:
      * @tparam PrimaryU  Source primary type, which @p Primary can be built from
      * @tparam G         Where the source's model lives
      */
-    // Through the public accessors: a constrained friend redeclares this class without its requires clause.
+    // Through detail::Access, which every specialization befriends: a constrained friend would redeclare this class without its requires clause.
     template<typename U, typename PrimaryU, typename G>
     constexpr explicit SmithPredictor(const SmithPredictor<N, U, PrimaryU, G>& other)
         requires(damp::constructible_from<Primary, const PrimaryU&> && kHeld)
         : primary_(other.primary()),
-          head_(other.ring_head()),
+          head_(detail::Access::ring_head(other)),
           y_hat_(static_cast<T>(other.model_output())),
           y_delayed_(static_cast<T>(other.delayed_model_output())),
           u_cmd_(static_cast<T>(other.last_command())) {
         for (size_t i = 0; i < N + 1; ++i) {
-            ring_[i] = static_cast<T>(other.commands_in_flight()[i]);
+            ring_[i] = static_cast<T>(detail::Access::commands_in_flight(other)[i]);
         }
-        const auto held = other.model_gains();
+        const auto held = detail::Access::model_gains(other);
         valid_ = other.valid()
-              && take(static_cast<T>(other.model_pole()), static_cast<T>(other.model_gain()), static_cast<T>(held.fresh), static_cast<T>(held.stale), other.delay_samples());
+              && take(static_cast<T>(detail::Access::model_pole(other)), static_cast<T>(detail::Access::model_gain(other)), static_cast<T>(held.fresh), static_cast<T>(held.stale), detail::Access::delay_samples(other));
     }
 
     /**
@@ -640,19 +638,6 @@ public:
         return primary_.sample_time();
     }
 
-    /** @brief Whether the predictor holds a limit on its command: its primary's (detail::holds_actuator_limit_v). */
-    static constexpr bool holds_actuator_limit = detail::holds_actuator_limit_v<Primary>;
-
-    /** @brief Whether the predictor holds a limit on its command's move: its primary's (detail::holds_move_limit_v). */
-    static constexpr bool holds_move_limit = detail::holds_move_limit_v<Primary>;
-
-    /** @brief Returns the primary's limits on one tick's move, `limits().actuator_rate` times Ts. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const
-        requires requires(const Primary& p) { p.actuator_move(); }
-    {
-        return primary_.actuator_move();
-    }
-
     /**
      * @brief Changes the primary's limits, from the next tick on.
      *
@@ -689,6 +674,27 @@ public:
     [[nodiscard]] constexpr T model_output() const { return y_hat_; }
     /** @brief Returns ŷ_d, the output of the model with the delay: the measurement itself where the model is exact. */
     [[nodiscard]] constexpr T delayed_model_output() const { return y_delayed_; }
+    /** @brief Returns the primary controller, to retune it or to read its state. */
+    [[nodiscard]] constexpr Primary& primary() { return primary_; }
+    /** @brief Returns the primary controller, to retune it or to read its state. */
+    [[nodiscard]] constexpr const Primary& primary() const { return primary_; }
+
+private:
+    friend struct detail::Access; // the hooks Cascade reads, and the model and the commands a converting constructor copies
+
+    /** @brief Whether the predictor holds a limit on its command: its primary's (detail::holds_actuator_limit_v). */
+    static constexpr bool holds_actuator_limit = detail::holds_actuator_limit_v<Primary>;
+
+    /** @brief Whether the predictor holds a limit on its command's move: its primary's (detail::holds_move_limit_v). */
+    static constexpr bool holds_move_limit = detail::holds_move_limit_v<Primary>;
+
+    /** @brief Returns the primary's limits on one tick's move, `limits().actuator_rate` times Ts. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const
+        requires detail::Access::has_actuator_move<Primary>
+    {
+        return detail::Access::actuator_move(primary_);
+    }
+
     /** @brief Returns the model's discrete pole a. */
     [[nodiscard]] constexpr T model_pole() const { return k_->a; }
     /** @brief Returns the gain of the model without the delay, b = K(1 − a). */
@@ -714,10 +720,6 @@ public:
     [[nodiscard]] constexpr const damp::array<T, N + 1>& commands_in_flight() const { return ring_; }
     /** @brief Returns the slot of the newest command in `commands_in_flight()`. */
     [[nodiscard]] constexpr size_t ring_head() const { return head_; }
-    /** @brief Returns the primary controller, to retune it or to read its state. */
-    [[nodiscard]] constexpr Primary& primary() { return primary_; }
-    /** @brief Returns the primary controller, to retune it or to read its state. */
-    [[nodiscard]] constexpr const Primary& primary() const { return primary_; }
 };
 
 /** @brief Deduce the runtime from its design: its delay states and scalar, a PIController primary. */

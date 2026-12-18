@@ -26,6 +26,7 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
@@ -122,9 +123,9 @@ public:
                 }
             }
         }
-        if constexpr (requires { inner_.actuator_move(); }) {
+        if constexpr (detail::Access::has_actuator_move<Inner>) {
             if constexpr (detail::holds_move_limit_v<Inner>) { // the move a tick, formed where the limit was set; none without an ActuatorRateLimits
-                if (!cut_ && on_move_limit(inner_.actuator_move(), from)) {
+                if (!cut_ && on_move_limit(detail::Access::actuator_move(inner_), from)) {
                     hold_outer(); // the inner command's move is on its limit
                 }
             }

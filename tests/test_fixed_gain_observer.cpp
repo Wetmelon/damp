@@ -481,7 +481,7 @@ TEST_SUITE("FixedGainObserver") {
         FixedGainObserver obs{res.template as<T>()};
         static_assert(std::is_same_v<decltype(obs.step(ColVec<1, T>{}, ColVec<1, T>{})), ColVec<3, T>>); // the stored state is a deviation from the anchor: the estimate is formed on the call
         static_assert(std::is_same_v<decltype(obs.state()), ColVec<3, T>>);
-        static_assert(std::is_same_v<decltype(obs.at_command()), const ColVec<3, T>&>); // the stored deviation, in place: the laws' name for it
+        static_assert(std::is_same_v<decltype(damp::detail::Access::at_command(obs)), const ColVec<3, T>&>); // the stored deviation, in place: the laws' name for it
         for (int k = 0; k < 40; ++k) {
             const ColVec<3, T> x = obs.step(ColVec{static_cast<T>(0.5)}, ColVec{static_cast<T>(0.2)});
             CHECK(within_ulps(x, obs.state(), T{8}, T{1}));
@@ -489,7 +489,7 @@ TEST_SUITE("FixedGainObserver") {
             CHECK(within_ulps(x(2), obs.disturbance_estimate()(0), T{8}, T{1}));
             obs.anchor(ColVec{static_cast<T>(0.4), T{0}}, ColVec{static_cast<T>(0.1) * static_cast<T>(k % 3)}); // where a law's target puts it
             CHECK(within_ulps(obs.state(), x, T{64}, T{1}));                                                    // the anchor moved, the estimate did not
-            CHECK(obs.at_command()(2) == T{0});                                                                 // the anchor took d: its stored deviation is 0, written and read back
+            CHECK(damp::detail::Access::at_command(obs)(2) == T{0});                                            // the anchor took d: its stored deviation is 0, written and read back
         }
         obs.set_state(ColVec{static_cast<T>(0.6), static_cast<T>(-0.1), static_cast<T>(0.3)});
         CHECK(within_ulps(obs.state_estimate(), ColVec{static_cast<T>(0.6), static_cast<T>(-0.1)}, T{64}, T{1}));

@@ -24,6 +24,7 @@
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
@@ -393,7 +394,7 @@ public:
             return record(anchored_impl(y_ref, d));
         } else if constexpr (NDE > 0) {
             target_.anchor(estimator, first_of(y_ref));
-            const auto x_dev = detail::leading<NXM>(estimator.at_command());
+            const auto x_dev = detail::leading<NXM>(detail::Access::at_command(estimator));
             const auto x_a = detail::leading<NXM>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
             return record(control_impl(y_ref, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
@@ -442,7 +443,7 @@ public:
             return record(anchored_impl(ahead, d));
         } else if constexpr (NDE > 0) {
             target_.anchor(estimator, first_of(y_ref), detail::on_filter_model<NXE>(ref), u_ref);
-            const auto x_dev = detail::leading<NXM>(estimator.at_command());
+            const auto x_dev = detail::leading<NXM>(detail::Access::at_command(estimator));
             const auto x_a = detail::leading<NXM>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
             return record(control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
@@ -855,7 +856,7 @@ private:
     constexpr ColVec<NU, T> anchored_impl(const Ref& ahead, const ColVec<ND, T>& d)
         requires(NDE > 0 && ND > 0)
     {
-        const auto x_dev = detail::leading<NXM>(estimator.at_command());
+        const auto x_dev = detail::leading<NXM>(detail::Access::at_command(estimator));
         const auto x_a = detail::leading<NXM>(estimator.anchor_state());
         const auto dq = detail::stacked(estimator.anchor_disturbance(), d);
         return control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), dq, ColVec<NDE + ND, T>{}, x_a, detail::leading<NU>(estimator.anchor_input()), x_dev);
@@ -877,7 +878,7 @@ private:
         requires(NDE > 0 && OP)
     {
         const auto            t = anchor_about_point(r0, x_ref, u_ref, d);
-        const auto            x_dev = detail::leading<NXM>(estimator.at_command());
+        const auto            x_dev = detail::leading<NXM>(detail::Access::at_command(estimator));
         const auto            x_t = detail::leading<NXM>(t.x);
         ColVec<NDE + ND, T>   dq{};
         const ColVec<NDE, T>& d_a = estimator.anchor_disturbance();
@@ -1172,7 +1173,7 @@ private:
      */
     [[nodiscard]] constexpr ColVec<NXM, T> law_state() const {
         if constexpr (estimated && OP) {
-            return detail::leading<NXM>(estimator.at_command()); // no disturbance model on this path: no anchor, the stored deviation from the point
+            return detail::leading<NXM>(detail::Access::at_command(estimator)); // no disturbance model on this path: no anchor, the stored deviation from the point
         } else if constexpr (estimated) {
             return detail::leading<NXM>(estimator.state_estimate()); // no disturbance model on this path: no anchor, the stored state
         } else if constexpr (OP) {

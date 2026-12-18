@@ -15,6 +15,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -75,25 +76,13 @@ template<typename L>
     }
 }
 
-/** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say. */
+/** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say (detail::Access). */
 template<typename L>
-inline constexpr bool holds_actuator_limit_v = [] {
-    if constexpr (requires { L::holds_actuator_limit; }) {
-        return static_cast<bool>(L::holds_actuator_limit);
-    } else {
-        return true;
-    }
-}();
+inline constexpr bool holds_actuator_limit_v = Access::holds_actuator_limit<L>;
 
-/** @brief Whether the law @p L holds a limit on its command's move: its holds_move_limit, or true for a law that does not say. */
+/** @brief Whether the law @p L holds a limit on its command's move: its holds_move_limit, or true for a law that does not say (detail::Access). */
 template<typename L>
-inline constexpr bool holds_move_limit_v = [] {
-    if constexpr (requires { L::holds_move_limit; }) {
-        return static_cast<bool>(L::holds_move_limit);
-    } else {
-        return true;
-    }
-}();
+inline constexpr bool holds_move_limit_v = Access::holds_move_limit<L>;
 
 /**
  * @brief A `constexpr` SISO design's limits as constants of the type: what its Law<kRes, T>

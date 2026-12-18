@@ -1,0 +1,112 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+// IWYU pragma: private
+
+/**
+ * @file access.hpp
+ * @brief The one door to a runtime's internals: the members another part of the library reads,
+ *        which a user has no use for
+ *
+ * A runtime keeps such a member private and names detail::Access a friend; the library's internals
+ * and the tests read it through Access, and nothing else does. Access names no runtime, so a
+ * runtime of every scalar, store, and size befriends it with one declaration, a converting
+ * constructor reading another specialization included.
+ *
+ * | Member | Who reads it |
+ * | --- | --- |
+ * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
+ * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
+ * | `holds_actuator_limit`, `holds_move_limit`, `actuator_move()` | Cascade and the composites, on a SISO law's limits |
+ * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()` | SmithPredictor's converting constructor |
+ *
+ * Each is a forward, so reading through Access costs nothing.
+ */
+
+namespace damp::detail {
+
+/** @brief Reads the members a runtime keeps private for the library's internals (detail::Access is its friend). */
+struct Access {
+    /** @brief Returns the deviation a filter stores, in place. */
+    template<typename F>
+    [[nodiscard]] static constexpr decltype(auto) at_command(const F& filter) {
+        return filter.at_command();
+    }
+
+    /** @brief Anchors a filter's disturbance on its move from the point (FixedGainObserver::anchor_from_point). */
+    template<typename F, typename... A>
+    static constexpr void anchor_from_point(F& filter, const A&... args) {
+        filter.anchor_from_point(args...);
+    }
+
+    /** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say. */
+    template<typename L>
+    static constexpr bool holds_actuator_limit = [] {
+        if constexpr (requires { L::holds_actuator_limit; }) {
+            return static_cast<bool>(L::holds_actuator_limit);
+        } else {
+            return true;
+        }
+    }();
+
+    /** @brief Whether the law @p L holds a limit on its command's move: its holds_move_limit, or true for a law that does not say. */
+    template<typename L>
+    static constexpr bool holds_move_limit = [] {
+        if constexpr (requires { L::holds_move_limit; }) {
+            return static_cast<bool>(L::holds_move_limit);
+        } else {
+            return true;
+        }
+    }();
+
+    /** @brief Whether the law @p L gives the box on one tick's move, actuator_move(). */
+    template<typename L>
+    static constexpr bool has_actuator_move = requires(const L& law) { law.actuator_move(); };
+
+    /** @brief Returns the box on one tick's move of a law that has one (has_actuator_move). */
+    template<typename L>
+    [[nodiscard]] static constexpr auto actuator_move(const L& law) {
+        return law.actuator_move();
+    }
+
+    /** @brief Returns a SmithPredictor's model pole a. */
+    template<typename P>
+    [[nodiscard]] static constexpr auto model_pole(const P& p) {
+        return p.model_pole();
+    }
+
+    /** @brief Returns a SmithPredictor's model gain b. */
+    template<typename P>
+    [[nodiscard]] static constexpr auto model_gain(const P& p) {
+        return p.model_gain();
+    }
+
+    /** @brief Returns a SmithPredictor's model gains with the delay, fresh and stale. */
+    template<typename P>
+    [[nodiscard]] static constexpr auto model_gains(const P& p) {
+        return p.model_gains();
+    }
+
+    /** @brief Returns a SmithPredictor's delay in whole samples. */
+    template<typename P>
+    [[nodiscard]] static constexpr auto delay_samples(const P& p) {
+        return p.delay_samples();
+    }
+
+    /** @brief Returns a SmithPredictor's last `N + 1` commands, in place. */
+    template<typename P>
+    [[nodiscard]] static constexpr decltype(auto) commands_in_flight(const P& p) {
+        return p.commands_in_flight();
+    }
+
+    /** @brief Returns the slot of a SmithPredictor's newest command. */
+    template<typename P>
+    [[nodiscard]] static constexpr auto ring_head(const P& p) {
+        return p.ring_head();
+    }
+};
+
+} // namespace damp::detail

@@ -17,6 +17,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/masked_gains.hpp"
@@ -893,14 +894,6 @@ struct KalmanFilter {
      */
     [[nodiscard]] constexpr Estimate state() const { return absolute(x); }
 
-    /**
-     * @brief Returns the estimate as the filter stores it, a deviation from the operating point about one.
-     *
-     * It is for a law that runs on the deviation. Read `state()` or `state_estimate()` instead, which are
-     * absolute.
-     */
-    [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x; }
-
     /** @brief Returns the estimate of the model's states, without the ND disturbance states, absolute about an operating point. */
     [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const {
         if constexpr (Store::point) {
@@ -1054,6 +1047,17 @@ struct KalmanFilter {
 private:
     template<size_t, size_t, size_t, typename, size_t, size_t, size_t, typename>
     friend struct KalmanFilter;
+
+    friend struct detail::Access; // a law reads the stored deviation
+
+    /**
+     * @brief Returns the estimate as the filter stores it, a deviation from the operating point about one.
+     *
+     * It is for a law that runs on the deviation. Read `state()` or `state_estimate()` instead, which are
+     * absolute.
+     */
+    [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x; }
+
 
     static constexpr bool kTriangularNoise = detail::noise_factor_is_triangular<NX, NW>; ///< Whether Γ is lower triangular (NW ≥ NX) or the dense G Q½
 
