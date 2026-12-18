@@ -14,7 +14,7 @@ For a table of tasks and a map from MATLAB® names, see [Find a tool](../docs/fi
 | Classical pendulum / PID / LQR | `control/` | [`control/cart_pole/`](control/cart_pole/) |
 | IMU / INS / ESKF | `estimation/` | [`estimation/eskf/`](estimation/eskf/) |
 
-Also useful: [`control/pid/`](control/pid/), [`control/pendulum/`](control/pendulum/) (an LQR redesigned at startup), [`control/adrc/`](control/adrc/) (a SIL of ADRC against a PI-D), and [`estimation/ins_navigator/`](estimation/ins_navigator/).
+Also useful: [`control/pid/`](control/pid/), [`control/pendulum/`](control/pendulum/) (an LQR redesigned at startup), [`control/adrc/`](control/adrc/) (a SIL of ADRC against a PI-D), [`estimation/ins_navigator/`](estimation/ins_navigator/), and [`estimation/joint_inertia/`](estimation/joint_inertia/) (an EKF that estimates a motor's inertia and load with its state).
 
 [`motor/foc/`](motor/foc/) is a PMSM's current loop on `damp/motor/` (outside `control.hpp`). Demos of the power and full motion packs are not in this public tree.
 
@@ -62,7 +62,7 @@ Reference layout: `control/cart_pole/`.
 | Folder | Contents |
 | ------ | -------- |
 | `control/` | Classic control examples (`cart_pole/`, `pid/`, …) |
-| `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/` |
+| `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/`, `joint_inertia/` |
 | `motor/` | `foc/` |
 | *(root)* | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
 
