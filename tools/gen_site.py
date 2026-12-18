@@ -310,6 +310,31 @@ TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Embedded toolbox", ["Embedded toolbox"]),
 ]
 GROUP_OF = {t: g for g, ts in TOPIC_GROUPS for t in ts}
+# A group's overview on its page, under its note: how its topics fit together, a paragraph each (Markdown inline).
+GROUP_INTROS = {
+    "Linear algebra": [
+        "Every matrix in Damp has its size in its type: `Matrix<R, C, T>`, `ColVec<N, T>`, and `RowVec<N, T>`, on the stack, with no heap. A literal gives every entry and deduces both, `Matrix{{1.0, 2.0}, {3.0, 4.0}}`, and the same code runs in a `constexpr` design and in a tick on the target.",
+        "Parts of a matrix are views: `block`, `row`, `col`, `diagonal`, and `t()` read and write in place, with no copy. `diag`, `blkdiag`, `hcat`, and `vcat` assemble weights and augmented plants with their sizes deduced.",
+        "Solve, don't invert: `mat::solve(A, b)` factors A the way it suits (Cholesky where it is symmetric positive definite) and returns an empty optional where the system is singular. The eigenvalues, the SVD, `expm`, and the Riccati and Lyapunov solvers are what the designs call; call them yourself for analysis. Each returns a result that says whether it succeeded.",
+        "Scalar math (`damp::sin`, `damp::sqrt`, and the rest) runs at compile time and at run time, where it goes through the math backend your profile picks ([Configuration](configuration.html)). An angle that grows without bound goes in turns, `TurnPhase` and `MultiTurn`; an attitude in `Quaternion` or `DCM`.",
+    ],
+    "Control": [
+        "A law is designed by one call, `design::fn(plant, kTs, spec, options...)`, and deployed as `Law<kRes, T>`, which ticks with `step`. Its limits, integrators, delays, filter, and operating point are options of that call, and the law holds them: it clamps into its limits and its memory holds against the clamp.",
+        "Classical SISO laws (PID, PR, lead-lag, ADRC, Smith predictor, repetitive) run on one input and one reading, tuned by a rule (`SIMC`, `AMIGO`, `LoopShape`) or from gains you have. State feedback (MIMO) closes a loop on every state with an LQ or a placed gain, and adds tracking, a Kalman filter, and delays as options. MPC solves a QP each tick under limits on inputs, outputs, and states. Nonlinear has sliding mode, extremum seeking, and the safety filters that keep a command inside its constraints.",
+        "The [Guide](guide.html) covers what every law shares: limits and anti-windup, delays, who owns a law, and bumpless handover with `track`.",
+    ],
+    "Estimation": [
+        "An estimator runs `predict` and `update` each tick, and `step` does both. `design::kalman` gives a constant gain from noise and `design::observer` one from poles, both running as a `FixedGainObserver`; `KalmanFilter` keeps the covariance; `ExtendedKalmanFilter` and `UnscentedKalmanFilter` follow a nonlinear model; and `MHE` solves a window of readings under limits. ESO and DOB estimate a disturbance to cancel it.",
+        "Attitude and navigation has the complementary, Mahony, and Madgwick filters, the error-state Kalman filters for an IMU with or without a magnetometer, and an inertial navigator with position and heading aiding.",
+    ],
+    "Filters": [
+        "A filter is designed at its sample time, `design::notch({.center = 50.0, .Q = 5.0}, kTs)`, and runs with `step(x)`. First-order sections smooth or remove drift; biquads and their cascades give the second-order shapes and the higher orders, and hold their gain at DC in float far below the sample rate; FIR filters, moving averages, medians, and delays work on a window of samples.",
+        "PLLs and SOGI lock onto a sine: a grid's phase and frequency, or a motor's, from one phase or three.",
+    ],
+    "Identification": [
+        "Identification measures the plant. `RLS` and `FirstOrderPlantEstimator` estimate parameters online while the loop runs, and `ParameterDriftMonitor` says when they move. A relay test and the frequency-response estimator are experiments run on the plant, and `design::fit_friction` fits a friction model to steady-speed data. The test signals, from steps to chirps and binary sequences, excite it.",
+    ],
+}
 # A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
 GROUP_NOTES = {
     "Linear algebra": "The matrices every design and tick runs on, the linear algebra a design calls, and the scalar math and rotations a tick calls.",
@@ -2324,9 +2349,38 @@ def topic_cards() -> str:
     return "".join(f'<h3 id="{slug(group)}" class="grp"><a href="{group_file(group)}">{esc(group)}</a></h3>{cards_of(titles)}' for group, titles in TOPIC_GROUPS)
 
 
-def group_page(group: str) -> tuple[str, list[tuple[str, str]]]:
-    """A group's page: its note and its topics' cards."""
-    return "\n".join([f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>', cards_of(dict(TOPIC_GROUPS)[group])]), []
+def lead_example(cat: str, designs: dict[str, "Design"], c: Corpus) -> str:
+    """A topic's first example: its first core type's, else its first main design's, else its first block's (file_examples), from the headers."""
+    def code_of(doc: ET.Element | None) -> str:
+        text, _ = split_sections(doc)
+        return next((blocks([b], c) for b in text if b.tag == "code" and not md_table(b)), "")
+
+    for n in in_topic("runtime", cat):
+        if n in CORE_TYPES and (ex := code_of(c.records[n][0].find("doc/document"))):
+            return ex
+    for n in in_topic("design", cat):
+        if n not in MORE and n in designs and (ex := next((code_of(f.find("doc/document")) for f in designs[n].fs if code_of(f.find("doc/document"))), "")):
+            return ex
+    for n in in_topic("block", cat):
+        if ex := "".join(file_examples(h) for h in BLOCKS[n]):
+            return ex[: ex.index("</pre>") + len("</pre>")]
+    return ""
+
+
+def group_page(group: str, designs: dict[str, "Design"], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+    """A group's page: its note, its topics' cards, and an example from each topic that has one."""
+    body = [f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>']
+    body += [f"<p>{md_inline(text)}</p>" for text in GROUP_INTROS.get(group, [])]
+    body.append(cards_of(dict(TOPIC_GROUPS)[group]))
+    toc: list[tuple[str, str]] = []
+    for t in dict(TOPIC_GROUPS)[group]:
+        rows = [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", t) if n in CORE_TYPES]
+        rows += [[f'<a href="{page_file("design", n)}"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in in_topic("design", t) if n not in MORE and n in designs]
+        rows += [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", t) if n not in CORE_TYPES]
+        rows += [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in in_topic("block", t)]
+        inner = f'<p>{esc(CATEGORY_NOTES[t])} <a href="{topic_file(t)}">The topic</a>.</p>' + lead_example(t, designs, c) + (table(["Page", "What it does"], rows, "cat") if rows else "")
+        section(slug(t), t, inner, toc, body)
+    return "\n".join(body), toc
 
 
 def topics_index() -> tuple[str, list[tuple[str, str]]]:
@@ -2347,6 +2401,7 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
         section(id_, title, table([head, "What it does"], rs, "cat") if rs else "", toc, body)
 
     blocks_ = [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in in_topic("block", cat)]
+    section("example", "Example", lead_example(cat, designs, c), toc, body)
     listed("types", "Types", "Type", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat) if n in CORE_TYPES])
     listed("designs", "Designs", "Design", rows([n for n in names if n not in MORE]))
     listed("runtimes", "Runtimes", "Runtime", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat) if n not in CORE_TYPES])
@@ -2565,7 +2620,7 @@ def main() -> int:
     write("designs.html", "Topics", "", topics_index(), "design")
     for group, titles in TOPIC_GROUPS:
         if len(titles) > 1:
-            write(group_file(group), group, '<a href="designs.html">Topics</a>', group_page(group), "design")
+            write(group_file(group), group, '<a href="designs.html">Topics</a>', group_page(group, designs, c), "design")
     for t in tree:
         group = GROUP_OF[t.title]
         via = f' › <a href="{group_file(group)}">{esc(group)}</a>' if group != t.title else ""
