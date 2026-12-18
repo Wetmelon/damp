@@ -39,11 +39,20 @@ namespace damp {
  * state.
  *
  * @code
- * constexpr double kTs = 0.01;
- * static constexpr auto kRes = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::IntegralAction{.Q = 80.0});
+ * // A DC motor: x = [angle, speed], u = voltage, y = angle
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * static constexpr auto kRes = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1}, design::IntegralAction{.Q = 1000.0});
  * static constinit StateFeedback law{kRes.as<float>()};
- * // each tick:
- * u = law.step(y_ref, x);
+ *
+ * // Each tick: the angle held at angle_ref, from the measured angle and speed
+ * float motor_tick(float angle_ref, const ColVec<2, float>& x) {
+ *     return law.step(angle_ref, x);
+ * }
  * @endcode
  *
  * @par Kinds
@@ -67,7 +76,8 @@ namespace damp {
  *
  * @par Tick order
  * `step()` is one tick: `predict()`, then `update(m)`, then `control()`. To write the command as
- * soon as it is computed, call the parts yourself, with the next sample's `predict()` last:
+ * soon as it is computed, call the parts yourself, with the next sample's `predict()` last
+ * (docs/guide.md, "Tick"):
  * @code
  * law.update(m);              // the state x, or the reading y with an estimator
  * u = law.control(y_ref);
@@ -116,7 +126,20 @@ namespace damp {
  * `DemandLimit` bounds what the outer terms ask of one state, and `DemandLimits` nests several caps
  * on it. The integrators are clamped into
  * `IntegralAction::limits`, and d̂ into the `DisturbanceLimits`. A limit the design leaves out is
- * unbounded. `limits()` reads them, and `set_limits()` changes them at run time.
+ * unbounded. `limits()` reads them, and `set_limits()` changes them at run time (docs/guide.md,
+ * "Limits and anti-windup"). They are a `design::StateFeedbackLimits`, whose fields a law that
+ * lacks the feature leaves empty:
+ *
+ * | Field | Bounds | From the design's option |
+ * | --- | --- | --- |
+ * | `actuator` | the command u, per input | `ActuatorLimits` |
+ * | `actuator_rate` | the command's move, per input, in u's units per second | `ActuatorRateLimits` |
+ * | `integral` | the integrators ξ, in the error's units times seconds | `IntegralAction::limits` |
+ * | `demand` | what the outer terms ask of one state; `{}` turns it off | `DemandLimit` or `DemandLimits` |
+ * | `disturbance` | the disturbance estimate d̂, in d's units | `DisturbanceLimits` |
+ *
+ * To change one, read them, edit them, and set them back:
+ * `auto lim = law.limits(); lim.actuator.upper(0) = 12.0f; law.set_limits(lim);`.
  *
  * `predict()` holds the integrators against the clamps on the command: by conditional integration,
  * or by back-calculation where the design gives a tracking time. It moves the estimator and the
@@ -135,7 +158,7 @@ namespace damp {
  * `update()`, then sets the memory that starts the next command from u. The integrators of an LQI
  * or an LQGI are preloaded, and an estimator predicts with u. A law with nothing to preload hands
  * over with its own command, unless its design took a `design::Handover`, which fades the
- * difference.
+ * difference (docs/guide.md, "Bumpless transfer").
  *
  * @par A design that failed
  * A failed design, or a continuous one, does not compile when it is constant-evaluated, and the
@@ -147,36 +170,36 @@ namespace damp {
  * | Member | What it is | Present |
  * | --- | --- | --- |
  * | `update(m)` | the measurement update: holds the state x, or corrects the estimate with the reading y | Always |
- * | `control(…)`, `step(…)` | the command u; one whole tick, which takes the measurement m last | in the forms below |
- * | `control()`, `step(m)` | the regulator | no `y_ref` and no measured d |
- * | `control(x_ref, u_ref)`, `step(x_ref, u_ref, m)` | the regulator about a planned trajectory, absolute about an operating point | no `y_ref` and no measured d |
- * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref` | tracked outputs (`NZ > 0`) |
- * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | tracked outputs |
- * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | a `MeasuredDisturbance` (`NM > 0`), in place of the forms without d |
- * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
+ * | `control(…)`, `step(…)` | the command u; one whole tick, which takes the measurement m last | In the forms below |
+ * | `control()`, `step(m)` | the regulator | No `y_ref` and no measured d |
+ * | `control(x_ref, u_ref)`, `step(x_ref, u_ref, m)` | the regulator about a planned trajectory, absolute about an operating point | No `y_ref` and no measured d |
+ * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref` | Tracked outputs |
+ * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | Tracked outputs |
+ * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | A `MeasuredDisturbance`, in place of the forms without d |
+ * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | Beside each `step` |
  * | `predict()` | the time update with the input applied: the integrators, the estimator, and the delay states | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
- * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | a law that keeps it: with integrators, an estimator, or delay states |
+ * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | A law that keeps it: with integrators, an estimator, or delay states |
  * | `limits()`, `set_limits(lim)` | the limits in force (`design::StateFeedbackLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold, and on a `::Tunable` for a limit its design left out | `limits()` always, `set_limits` except on a `Law<kRes, T>` |
  * | `gains()` | the gain K in force, dense, by value | Always |
- * | `set_gains(K)` | retunes K alone, and recomputes the integrators' anti-windup maps from it. Refused for an entry that is not finite, a K whose maps cannot be formed, on a `::Tunable` for a nonzero where the design has an exact 0, and on a law that is not `valid()` unless K is all it runs on | except on a `Law<kRes, T>` |
- * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target, and the tracking time. The limits and the memory stay. Refused for a failed or continuous result, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | except on a `Law<kRes, T>` |
- * | `operating_point()` | the plant's point the law runs about: .x and .u, and .y with an estimator | a design about a point |
- * | `set_operating_point(op)` | moves that point and keeps the gain, the absolute limits, and the memory. Refused for an entry that is not finite | a design about a point, except on a `Law<kRes, T>` |
- * | `state_estimate()` | the estimate x̂ of the plant's state | an estimator |
- * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
- * | `tracking_time()` | the integrators' back-calculation tracking time [s], 0 for conditional integration | integrators (`NI > 0`) |
+ * | `set_gains(K)` | retunes K alone, and recomputes the integrators' anti-windup maps from it. Refused for an entry that is not finite, a K whose maps cannot be formed, on a `::Tunable` for a nonzero where the design has an exact 0, and on a law that is not `valid()` unless K is all it runs on | Except on a `Law<kRes, T>` |
+ * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target, and the tracking time. The limits and the memory stay. Refused for a failed or continuous result, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | Except on a `Law<kRes, T>` |
+ * | `operating_point()` | the plant's point the law runs about: .x and .u, and .y with an estimator | A design about a point |
+ * | `set_operating_point(op)` | moves that point and keeps the gain, the absolute limits, and the memory. Refused for an entry that is not finite | A design about a point, except on a `Law<kRes, T>` |
+ * | `state_estimate()` | the estimate x̂ of the plant's state | An estimator |
+ * | `disturbance_estimate()` | the estimate d̂ of the disturbance | A disturbance model |
+ * | `tracking_time()` | the integrators' back-calculation tracking time [s], 0 for conditional integration | Integrators |
  * | `reset()` | clears the integrators and the memory of the input applied. The estimate stays: restart it with `estimator.reset(x0)` | Always |
  * | `valid()` | whether the law has a design it runs | Always |
  * | `K` | the gain on [x; ξ]: a `Matrix`, or on a `constexpr` design's `Law` its nonzeros, read as `K(i, j)` | Always |
- * | `integral` | the integrators, their state in `integral.xi` | integrators |
- * | `estimator` | the `FixedGainObserver` that estimates the state | an estimator |
- * | `target` | the steady-state target: `target.equilibrium(y_ref)` is the state and the input it holds | `NZ > 0` or `NM > 0`, except on a `constexpr` design's `Law` whose `.reference_weight` is 0 |
+ * | `integral` | the integrators, their state in `integral.xi` | Integrators |
+ * | `estimator` | the `FixedGainObserver` that estimates the state | An estimator |
+ * | `target` | the steady-state target: `target.equilibrium(y_ref)` is the state and the input it holds | Tracked outputs or a `MeasuredDisturbance`, except on a `constexpr` design's `Law` whose `.reference_weight` is 0 |
  *
- * @note Compare with MATLAB®'s lqr / lqrd, lqi, lqg, and lqgtrack.
- * @note Compare with Drake's LinearQuadraticRegulator(system, context, Q, R), u = u₀ − K(x − x₀)
- *       about the context, and python-control's create_statefbk_iosystem, u = u_d − K(x − x_d): the
- *       same law about the point.
+ * @note Compare with MATLAB®'s `lqr`, `lqrd`, `lqi`, `lqg`, and `lqgtrack`.
+ * @note Compare with Drake's `LinearQuadraticRegulator(system, context, Q, R)`, u = u₀ − K(x − x₀)
+ *       about the context, and python-control's `create_statefbk_iosystem`, u = u_d − K(x − x_d):
+ *       the same law about the point.
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs

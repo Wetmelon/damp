@@ -33,7 +33,10 @@ namespace design {
  * with or without a filter.
  *
  * The law holds the listed outputs through the model's steady-state target, `x* = Nₓ·y_ref` and
- * `u* = Nᵤ·y_ref`. A model error or a constant disturbance leaves an offset. An `IntegralAction`
+ * `u* = Nᵤ·y_ref`, the reference input of a textbook state-space design: the law
+ * `u = u* − K·(x − x*)` is MATLAB® users' precompensator `Nbar = Nᵤ + K·Nₓ` on `y_ref`, formed
+ * from the model (`StateFeedbackResult::reference_gain()`). A model error or a constant
+ * disturbance leaves an offset. An `IntegralAction`
  * (LQI, LQGI) or a disturbance model (LQG, MPC) removes it, on every tracked output or on the ones
  * its own `.outputs` lists. In a design with both, each lists its own outputs and no output is in
  * both lists. An output that neither acts on is tracked in feedforward alone. An MPC's QP still
@@ -45,8 +48,8 @@ namespace design {
  *
  * `NZ` is deduced from the list, `TrackedOutputs{0, 2}` or `TrackedOutputs{{0, 2}}`.
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), the reference
- *      input of state-space design (N_x, N_u)
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), the
+ *      reference input of state-space design (N_x, N_u)
  *
  * @tparam NZ Number of outputs held at y_ref (0: every measured output)
  */

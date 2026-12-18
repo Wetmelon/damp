@@ -58,8 +58,8 @@ template<typename T, size_t N, typename U>
  * entry. Spell the type out: bare braces in the spec's slot do not compile.
  *
  * The design places on the plant with its states and inputs rescaled by powers of two, which is
- * exact, and returns the gain in the plant's units. A plant whose states' or inputs' units are far
- * apart, 10⁶ or more, is placed in float too.
+ * exact, and returns the gain in the plant's units. So a design in float places a plant whose
+ * states or inputs differ in scale by 10⁶ or more, as one in double does.
  *
  * @tparam N Number of listed poles
  * @tparam T Scalar type (converted to the plant's scalar if needed)
@@ -139,6 +139,10 @@ enum class JordanObjective : uint8_t {
  * @f$w@f$ is `.objective_weight`. A weight below 1 trades the objective for a smaller gain, and 0
  * gives the smallest gain the search finds. `Separated` has no search to weight, so it takes a
  * weight of 1 only. Both terms are measured in the plant's own units.
+ *
+ * Each `JordanBlock` gives a pole, `.eigenvalue`, and the length of its chain, `.size` (1 by
+ * default). `.objective` is a `JordanObjective`: `Separated` (the default), `ConditionNumber`, or
+ * `DepartureFromNormality`.
  *
  * A search stops at a local minimum or after 200 steps. `DepartureFromNormality` with six states or
  * more often takes all 200, and then ends short of its minimum, typically by a few percent. The

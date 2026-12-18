@@ -7,7 +7,7 @@
 
 /**
  * @file law.hpp
- * @brief Gives the runtime a design deploys as, from the design's result: Law<kRes, T>.
+ * @brief Names the runtime a design deploys as, from the design's result: Law<kRes, T>.
  *
  * Law is written once, here. Each runtime's header registers the results it runs
  * (detail::law_family, detail/law_family.hpp) and exports this header.
@@ -24,22 +24,23 @@
 namespace damp {
 
 /**
- * @brief Gives the runtime a design deploys as, from the design's result: `Law<kRes, float> law;`.
+ * @brief Names the runtime a design deploys as: `Law<kRes, float> law;`.
  *
  * `kRes` is a design result with a name and static storage: at namespace scope, or a `static`
  * member or local. The type is named by the design instead of its sizes, so it can be written where
- * C++ deduces no type, such as a struct member.
+ * C++ deduces no type, such as a struct member. Every law and filter design deploys this way, from
+ * a PID to an MPC, and getting started shows a first one (docs/getting_started.md, "A first law").
  *
  * @code
- * constexpr double kTs = 0.01;
- * static constexpr auto kRes = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = Rn});
+ * constexpr double kTs = 0.01; // [s]
+ * // A PI from gains you have, its command inside 0 to 100 %
+ * static constexpr auto kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
  *
- * static constinit Law<kRes, float> law; // the design's law, in float
- * // each tick: u = law.step(y);
+ * static constinit Law<kPi, float> law; // the design's law, in float: each tick, u = law.step(r, y);
  *
  * struct Axis {
- *     Law<kRes, float> law; // as a member
- *     float            offset{0.0f};
+ *     Law<kPi, float> law; // as a member, where C++ deduces no type
+ *     float           offset{0.0f};
  * };
  * @endcode
  *
@@ -58,8 +59,8 @@ namespace damp {
  *
  * @par Structure
  * The structure of a design is which terms it has, its sizes, which limits it gives, and which
- * entries of each matrix are exactly 0. `Law<kRes, T>` and `::Tunable` keep it, so a term, a limit
- *, or an entry that the design does not have costs no code and no RAM.
+ * entries of each matrix are exactly 0. `Law<kRes, T>` and `::Tunable` keep it, so a term, a
+ * limit, or an entry that the design does not have costs no code and no RAM.
  *
  * `::Tunable` refuses a gain that needs a term or a nonzero the design does not have, and a limit
  * the design left out: the setter returns false and nothing changes. A limit left out reads back
@@ -95,7 +96,8 @@ namespace damp {
  * @par Where the design and the law go
  * Put the design and its law in the file that ticks them, both `static`, as above, and let other
  * files call that file's functions. A design that several files must name goes in a header as
- * `inline constexpr`, and one file defines the law, `constinit Law<kRes, T> law;`.
+ * `inline constexpr`, and one file defines the law, `constinit Law<kRes, T> law;` (docs/guide.md,
+ * "Sharing a design between files").
  *
  * Do not share a plain `constexpr` design through a header. It has internal linkage, so each file
  * has its own `kRes` and its own `Law` type. GCC links such a law. Clang warns that it is not

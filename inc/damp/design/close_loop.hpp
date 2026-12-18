@@ -67,6 +67,9 @@ DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
  *
  * Lists zero-based indices of the plant's outputs, each once. They become the outputs of the
  * closed-loop model, in the listed order. Without this option, the outer law reads every output.
+ * It is the outer loop's reading in a cascade, and only `design::close_loop` takes it: a filter's
+ * readings are the plant's `C`, and an input you measure but don't command is a
+ * `MeasuredDisturbance`.
  * Listing more indices than the plant has outputs does not compile. An index that is out of range
  * or listed twice is refused with `DesignStatus::bad_output_lists`. The count is deduced from
  * `MeasuredOutputs{1, 2}` or `MeasuredOutputs{.outputs = {1, 2}}`.
@@ -123,8 +126,10 @@ template<typename Plant, typename Inner, size_t NX, size_t NU, size_t NY, typena
 struct [[nodiscard]] ClosedLoopModel {
     static constexpr bool about_point = detail::has_point<Point>; ///< Whether a design on it runs about its point
 
-    Plant                     plant{};                             ///< The plant, as given. No outer design reads it: it is kept for design::cascade (#88), which reaches the innermost of three loops through it
-    Inner                     inner{};                             ///< The inner law's result, as given. No outer design reads it: it is kept for design::cascade (#88), which runs it under the outer law
+    // No outer design reads plant or inner: they are kept for design::cascade (#88), which reaches the
+    // innermost of three loops through the plant and runs the inner law under the outer one.
+    Plant                     plant{};                             ///< The plant, as given
+    Inner                     inner{};                             ///< The inner law's result, as given
     StateSpace<NX, NU, NY, T> loop{};                              ///< The closed inner loop at the outer period, in deviations from the point where there is one
     damp::array<size_t, NU>   references{};                        ///< Inner reference indices driven by the outer command (DrivenReferences)
     damp::array<size_t, NY>   outputs{};                           ///< Plant output indices measured by the outer law (MeasuredOutputs)
@@ -442,10 +447,20 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * status.
  *
  * @code
- * constexpr double kTs = 1e-4;
- * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
- * constexpr auto kInner = design::close_loop(motor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10}); // i_ref to speed, at 1 ms
- * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * // A DC motor: x = y = [current, speed], u = voltage
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{-1000.0, -50.0}, {500.0, -0.1}},
+ *     .B = Matrix{{1000.0}, {0.0}},
+ *     .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+ * };
+ * // Its winding alone, the back-EMF left out: the current loop's model
+ * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
+ *
+ * constexpr double kTs = 1e-4; // [s] the current loop's period
+ * static constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * // The current loop closed on the motor: from i_ref to the speed, at the speed loop's 1 ms
+ * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
  * @param plant Plant the inner law drives: a `StateSpace`, continuous or discrete at the inner law's period, or a linearization carrying its operating point.
@@ -493,6 +508,7 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * delay more than the model.
  *
  * @note Compare with MATLAB®'s `d2d(feedback(G * C, 1), N * Ts)`.
+ * @see Cascade, which runs a SISO outer law around a SISO inner one, both at one period
  */
 template<PlantModel P, typename Inner, typename... Opts>
 [[nodiscard]] constexpr auto close_loop(const P& plant, const Inner& inner, const Opts&... opts) {

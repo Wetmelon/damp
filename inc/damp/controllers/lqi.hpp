@@ -74,7 +74,7 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, NI, NID>;
  * command to u with fewer. ξ is then clamped into its own limits. A `design::Handover` fades what
  * the preload leaves.
  *
- * @note Compare with MATLAB®'s lqi.
+ * @note Compare with MATLAB®'s `lqi`.
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs

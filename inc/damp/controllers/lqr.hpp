@@ -61,7 +61,7 @@ namespace damp {
  * law's own command, within the move limit about u. With a `design::Handover` that command is u,
  * and the difference from the law's own decays by `exp(−Ts/fade_time)` each tick.
  *
- * @note Compare with MATLAB®'s lqr / lqrd.
+ * @note Compare with MATLAB®'s `lqr` and `lqrd`.
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs

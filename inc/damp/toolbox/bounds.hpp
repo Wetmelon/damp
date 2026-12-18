@@ -250,7 +250,7 @@ namespace design {
  * The ends are scalars, and one left out is unbounded. The design refuses, with
  * `DesignStatus::invalid_parameter`, a `state` that is not a plant state, an `outer` index that is
  * out of range or listed twice, the state among its own outer terms, an end that is NaN or ±Inf,
- *, and a lower end above the upper one.
+ * and a lower end above the upper one.
  *
  * The ends are values of @f$x_s@f$, in the units the law reads `x` in. About an operating point
  * they are absolute, as the law's other limits are: for a speed whose point is 0.3,
@@ -358,7 +358,7 @@ struct DemandLimits {
         T      upper{damp::numeric_limits<T>::max()};  ///< Highest value they may ask of x_s [units of x_s]
     };
 
-    Cap caps[K]{}; ///< The caps, in the order given
+    Cap caps[K]{}; ///< The caps, in the order given, each a DemandLimit's state, outer list, and ends
 
     /** @brief The caps @p d, each a DemandLimit. */
     template<size_t... Ms, typename... U>

@@ -76,8 +76,8 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * the design took a `design::Handover`: that command is then u, and the difference from the law's
  * own decays by `exp(−Ts/fade_time)` each tick.
  *
- * @note Compare with MATLAB®'s lqg; with a disturbance model, lqg with an integrated-white-noise
- *       disturbance model (setoutdist / setindist).
+ * @note Compare with MATLAB®'s `lqg`; with a disturbance model, `lqg` with an integrated-white-noise
+ *       disturbance model (`setoutdist`, `setindist`).
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs

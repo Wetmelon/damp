@@ -451,13 +451,40 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * @brief Designs a state-feedback law in the plant's own time domain, its gain from an LQ cost,
  *        placed at poles, or given.
  *
- * Designs a linear state-feedback law, `u = u* − K·(x − x*)`, about zero or about a steady state
- * that holds `y_ref`. The options pick its kind: an LQR on the measured state, an LQI with an
- * `IntegralAction`, an LQG or LQGI with a filter (`KalmanNoise`, `ObserverPoles`, or
- * `ObserverGain`), and an LQG with a filter and a disturbance model, which holds `y_ref` without
- * offset. Every kind deploys as `StateFeedback`: `Law<kRes, T>` or `StateFeedback law{res}`. The
- * aliases `LQR`, `LQI`, `LQG`, and `LQGI` each take only their own kind's design, as in
- * `LQI law{res}`.
+ * Designs an LQR, LQI, LQG, or LQGI, or a state-feedback law whose gain is placed or given, that
+ * regulates the plant to zero or holds its outputs at `y_ref`. The law is `u = u* − K·(x − x*)`,
+ * where `(x*, u*)` is zero for a regulator, and the steady state that holds `y_ref` otherwise. The
+ * options pick its kind:
+ * an LQR on the measured state, an LQI with an `IntegralAction`, an LQG or LQGI with a filter
+ * (`KalmanNoise`, `ObserverPoles`, or `ObserverGain`), and an LQG with a filter and a disturbance
+ * model, which holds `y_ref` without offset. Every kind deploys as `StateFeedback`:
+ * `Law<kRes, T>` or `StateFeedback law{res}`. The aliases `LQR`, `LQI`, `LQG`, and `LQGI` each take
+ * only their own kind's design, as in `LQI law{res}`. The guide compares the ways to hold `y_ref`
+ * (docs/guide.md, "LQR with TrackedOutputs, or LQI").
+ *
+ * @code
+ * // A DC motor: x = [angle, speed], u = voltage, y = angle
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * constexpr auto cost = design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1};
+ *
+ * // One call per kind of law, from the continuous plant at kTs: the options pick the kind
+ * static constexpr auto kLqr = design::state_feedback(motor, kTs, cost, design::TrackedOutputs{{0}});
+ * static constexpr auto kLqi = design::state_feedback(motor, kTs, cost, design::IntegralAction{.Q = 1000.0}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * static constexpr auto kLqg = design::state_feedback(motor, kTs, cost, design::KalmanNoise{.Q = diag(0.0, 10.0), .R = 1e-6}, design::InputDisturbance{.walk = 1.0});
+ * static constexpr auto kPlaced = design::state_feedback(motor, kTs, design::Poles{-30.0, -40.0}, design::TrackedOutputs{{0}});
+ *
+ * // The LQI in float: each tick, the angle held at angle_ref, the voltage inside ±12 V
+ * static constinit Law<kLqi, float> law;
+ * float motor_tick(float angle_ref, const ColVec<2, float>& x) {
+ *     return law.step(angle_ref, x);
+ * }
+ * // The LQG reads the angle alone: law.step(angle_ref, angle)
+ * @endcode
  *
  * This form takes the plant as it is. On a discrete plant an `LQRCost` is a cost per sample,
  * @f$ \sum_k x_k^\top Q x_k + u_k^\top R u_k + 2 x_k^\top N u_k @f$, and the gain solves the DARE
@@ -492,14 +519,12 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * is refused with its own status.
  *
  * @code
- * constexpr double kTs = 0.01;
- * constexpr auto kLqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::IntegralAction{.Q = 80.0}, design::InputDelay<3>{0.022});
- * constexpr auto kLqg = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = 0.01}, design::OutputDelay<2>{0.015});
- * constexpr auto kLqgLoad = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = 0.01}, design::InputDisturbance{.walk = 0.25});
- * constexpr auto kPlaced = design::state_feedback(discrete_plant, design::Poles{0.9, 0.95});
- * constexpr auto kGiven = design::state_feedback(discrete_plant, design::Gain{.K = Matrix{{12.5, 4.2}}}, design::TrackedOutputs{{0}});
- * static constinit Law<kLqi, float> law;
- * // each tick: law.update(x); u = law.control(y_ref); write(sat(u)); law.back_calculate(sat(u)); law.predict();
+ * // The motor of the first example, sampled at kTs: this form takes it as it is, its poles in the z-plane
+ * constexpr auto sampled = discretize(motor, kTs).value();
+ * static constexpr auto kPlacedZ = design::state_feedback(sampled, design::Poles{0.97, 0.96});
+ * static constexpr auto kGiven = design::state_feedback(sampled, design::Gain{.K = Matrix{{12.5, 0.4}}}, design::TrackedOutputs{{0}});
+ * // On the continuous plant: the CARE gain alone, for analysis
+ * constexpr auto kAnalysis = design::state_feedback(motor, cost);
  * @endcode
  *
  * @param sys Discrete plant, or a continuous one for the gain alone: a `StateSpace`, or a linearization, which carries its operating point.
@@ -510,7 +535,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * @par Options
  * - `ActuatorLimits`: clamps the command `control()` returns, per input. The integrators hold
  *   against that clamp, and the filter and the delay states run on the clamped command. The gain is
- *   the same without it.
+ *   the same without it (docs/guide.md, "Limits and anti-windup").
  * - `ActuatorRateLimits`: clamps the command's move from `u_prev`, the law's share of the input
  *   applied last tick. That is `u_sat − u_ff` from `back_calculate()`, else the last command.
  * - `DemandLimit`: limits what the outer terms ask of one state. `.outer` lists those terms by
@@ -522,9 +547,11 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   tracked outputs, or every one when left out. Without a `TrackedOutputs` or a disturbance model,
  *   its list is itself the tracked outputs, with `y_ref` in that order (every output when left
  *   out). A tracked output that it leaves out gets no integrator, and settles at `y_ref` at any
- *   `.reference_weight` when there is no load. It carries the integrators' cost `.Q` (`NI × NI`, or
- *   a scalar for one), their limits, and their tracking time, so the `LQRCost` is the same with or
- *   without it. With `Poles` or a `Gain`, `.Q` is not read: it only sizes the integrators.
+ *   `.reference_weight` when there is no load. It carries the integrators' cost `.Q` (a matrix with a
+ *   row and a column per integrator, or a scalar for one), their limits, and their tracking time, so the `LQRCost` is the same with or
+ *   without it. With `Poles` or a `Gain`, `.Q` is not read: it only sizes the integrators. The
+ *   guide says when to use it in place of a `TrackedOutputs` alone (docs/guide.md, "LQR with
+ *   TrackedOutputs, or LQI").
  * - `TrackedOutputs`: holds the listed outputs at `y_ref` through the model's steady-state target
  *   (`x* = Nₓ·y_ref`, `u* = Nᵤ·y_ref`), ticked as `step(y_ref, x)`. More tracked outputs than
  *   inputs do not compile, since no steady state holds them all. An `IntegralAction` or a
@@ -533,8 +560,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   it.
  * - `KalmanNoise`: runs the law on a steady-state Kalman filter's estimate of the state, as
  *   `design::kalman` designs it. The law is an LQG, or an LQGI with an `IntegralAction`. The noise
- *   is sized to the plant: `Q` is `NX × NX`, or `NW × NW` when the plant names `G`, and `R` is
- *   `NY × NY`, or `NV × NV` when it names `H`. Another size does not compile.
+ *   is sized to the plant: `Q` has a row and a column per state, or per column of `G` when the
+ *   plant names one, and `R` per reading, or per column of `H`. Another size does not compile.
  * - `ObserverPoles`, `ObserverJordanPoles`: in place of a `KalmanNoise`, the same filter on the
  *   same model with its gain placed. The poles are those of its error dynamics `(I − M·C)·A`, the
  *   same as those of `A − L·C` with `L = A·M`. List one per plant state and per disturbance state.
@@ -544,8 +571,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   delay states, the disturbance's) and one column per reading.
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a
  *   filter, which it needs, the law is an LQG whose filter estimates `[x; d]`. It holds `y_ref` at
- *   the target under `d̂`, `u = u_t − K·(x̂ − x_t)`, with the same gain (see Algorithm). `ND > NY`
- *   does not compile, and neither do more held outputs than inputs (a model that lists none, on a
+ *   the target under `d̂`, `u = u_t − K·(x̂ − x_t)`, with the same gain (see Algorithm). More
+ *   disturbance states than readings do not compile, and neither do more held outputs than inputs (a model that lists none, on a
  *   plant with more outputs than inputs). Beside a `TrackedOutputs`, `d̂` takes the offset off the
  *   outputs the model lists, or off every tracked one when it lists none. Beside an
  *   `IntegralAction`, each lists its own outputs, with none in both: the integrators take the
@@ -557,7 +584,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   steady state under `d`. An LQI or LQGI takes the steady state under `d` that holds its
  *   integrated outputs, so `d` is fed forward and the integrators take up what the model leaves.
  * - `InputDelay`: the cost is discretized exactly on the delayed model. A law on the measured state
- *   holds the commands still on their way. A filter carries them in its model.
+ *   holds the commands still on their way. A filter carries them in its model (docs/guide.md,
+ *   "Delays").
  * - `OutputDelay`: the filter is that of
  *   `design::observer(plant, Ts, spec, …, design::OutputDelay<M>{θ})`. The gain is the plant's (the
  *   input-delayed plant's with an `InputDelay` too) and reads none of the late readings' delay
@@ -566,6 +594,10 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   transient.
  * - `OperatingPoint`: the law runs about the point in absolute units, as about a linearization's,
  *   and the result carries it (`StateFeedbackResult::operating_point`).
+ * - `Handover`: fades the difference between the input given to `track()` and the law's own
+ *   command, after the integrators of an LQI or LQGI have taken what they can. An LQR, or an LQG
+ *   without a disturbance model, has nothing to preload, and starts from the input applied this way
+ *   alone (docs/guide.md, "Bumpless transfer").
  *
  * @par Errors
  * - `bad_weights`: `R` has an entry that is not finite or is not positive semidefinite, `Q` or the
@@ -584,7 +616,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   `(I − M·C)·A` of an `ObserverGain` are not Schur stable.
  * - `not_converged`: the Riccati solve or a target's least-squares solve does not converge.
  * - `singular`: `R + BᵀSB` is not positive definite (the discrete LQ gain), the target's steady
- *   state is not unique (`NZ = NU`), or none holds every `y_ref` (`NZ < NU`). Also a rank-deficient
+ *   state is not unique (as many tracked outputs as inputs), or none holds every `y_ref` (fewer
+ *   tracked outputs than inputs). Also a rank-deficient
  *   `B` under `Poles`, and a rank-deficient `C` under `ObserverPoles`.
  * - `not_detectable`: the readings do not detect the disturbance model's augmented states, with a
  *   `KalmanNoise`.
@@ -643,8 +676,8 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
 }
 
 /**
- * @brief Designs a sampled-data state-feedback law at Ts from a continuous plant, a continuous cost
- *,        and noise densities.
+ * @brief Designs a sampled-data state-feedback law at Ts from a continuous plant, a continuous cost,
+ *        and noise densities.
  *
  * The plant is discretized with a zero-order hold, and the cost and the process noise with Van
  * Loan's method, so the LQ gain is the exact sampled-data LQ gain at `Ts`. Here an `LQRCost`
@@ -658,12 +691,15 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * states than inputs.
  *
  * @code
- * constexpr double kTs = 0.01;
- * constexpr double kTsFast = 0.001;
- * constexpr auto lqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::IntegralAction{.Q = 80.0}, design::InputDelay<2>{0.015});
- * constexpr auto same = design::state_feedback(plant, kTs, design::Gain{.K = lqi.K}, design::IntegralAction{.Q = 80.0}, design::InputDelay<2>{0.015});
- * constexpr auto placed = design::state_feedback(plant, kTs, design::Poles{-8.0, -12.0, -4.0}, design::IntegralAction{.Q = 80.0});
- * constexpr auto adrc_like = design::state_feedback(chain, kTsFast, design::Poles{-8.0, -8.0}, design::ObserverPoles{-40.0, -40.0, -40.0}, design::InputDisturbance{});
+ * // motor, cost, and kTs as in the first example
+ * // An LQI on the motor whose voltage arrives 2.5 ms late, held as 3 delay states
+ * static constexpr auto kLate = design::state_feedback(motor, kTs, cost, design::IntegralAction{.Q = 1000.0}, design::InputDelay<3>{0.0025});
+ * // The same law from its gain, as from another tool: K's columns are the states, the delay states, then the integrator
+ * static constexpr auto kSame = design::state_feedback(motor, kTs, design::Gain{.K = kLate.K}, design::IntegralAction{.Q = 1000.0}, design::InputDelay<3>{0.0025});
+ * // Poles in the s-plane [rad/s]: one per plant state, then one per integrator
+ * static constexpr auto kPlacedI = design::state_feedback(motor, kTs, design::Poles{-30.0, -40.0, -20.0}, design::IntegralAction{.Q = 1000.0});
+ * // As an ADRC does: a placed filter on the angle alone, which estimates the load and takes it off
+ * static constexpr auto kAdrcLike = design::state_feedback(motor, kTs, design::Poles{-30.0, -40.0}, design::ObserverPoles{-200.0, -200.0, -200.0}, design::InputDisturbance{});
  * @endcode
  *
  * @param sys Continuous plant: a `StateSpace`, or a linearization, which carries its operating point.

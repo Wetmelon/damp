@@ -72,7 +72,7 @@ struct ObserverGain {};          ///< ObserverGain: a filter's gain, given
 struct InputDelay {};            ///< InputDelay: input transport delay
 struct OutputDelay {};           ///< OutputDelay: measurement transport delay
 struct Handover {};              ///< Handover: the fade of a law's command after track()
-struct GainSpec {};              ///< LQRCost, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
+struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
 struct ClassicalDOBSpec {};      ///< ClassicalDOBSpec: design::classical_dob's Q filter, the argument after the plant (and Ts), never an option
 struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs

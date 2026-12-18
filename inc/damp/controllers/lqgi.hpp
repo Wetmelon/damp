@@ -71,7 +71,7 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * `track(u, …)` keeps the estimate current and preloads ξ on it, as an `LQI` does. A
  * `design::Handover` fades what the preload leaves.
  *
- * @note Compare with MATLAB®'s lqgtrack.
+ * @note Compare with MATLAB®'s `lqgtrack`.
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs

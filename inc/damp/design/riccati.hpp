@@ -1710,7 +1710,7 @@ struct [[nodiscard]] LQRResult {
  * static_assert(kStep.has_value()); // kStep->Q, kStep->R and kStep->N, the weights per step
  * @endcode
  *
- * @note Compare with MATLAB®'s lqrd(A, B, Q, R, Ts), which discretizes its cost in this way.
+ * @note Compare with MATLAB®'s `lqrd(A, B, Q, R, Ts)`, which discretizes its cost in this way.
  *
  * @param A   Continuous state matrix (NX × NX).
  * @param B   Continuous input matrix (NX × NU).
