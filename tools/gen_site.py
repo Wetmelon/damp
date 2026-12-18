@@ -56,6 +56,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
@@ -201,7 +202,7 @@ LIBRARY = f"{LATEST}/download/damp-library"  # .zip or .tar.gz: make release-lib
 # design or an option type missing here, or a name here with no page, stops the run.
 CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
-        ("Matrices and matrix equations", []),
+        ("Matrices and matrix operations", []),
         ("Scalar math and rotations", []),
         ("Models", ["linearize", "trim", "minreal", "minreal_zpk", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
         ("Classical SISO", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
@@ -220,7 +221,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
     ],
     "runtime": [
-        ("Matrices and matrix equations", ["Matrix", "ColVec", "RowVec"]),
+        ("Matrices and matrix operations", ["Matrix", "ColVec", "RowVec"]),
         ("Models", ["StateSpace", "TransferFunction", "ZPK"]),
         ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "ADRCController", "SmithPredictor", "RepetitiveController", "Cascade", "SwitchedController"]),
         ("State feedback (MIMO)", ["Law", "StateFeedback", "StateFeedforward", "OutputInverse"]),
@@ -236,7 +237,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
-        ("Matrices and matrix equations", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
+        ("Matrices and matrix operations", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
         ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
         ("Models", MODEL_BLOCKS + ["Stability tests"]),
         ("Attitude and navigation", ["Strapdown mechanization"]),
@@ -301,7 +302,7 @@ SLOT_TYPES = {
 # The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
-    ("Linear algebra", ["Matrices and matrix equations", "Scalar math and rotations"]),
+    ("Linear algebra", ["Matrices and matrix operations", "Scalar math and rotations"]),
     ("Models", ["Models"]),
     ("Control", ["Classical SISO", "State feedback (MIMO)", "MPC", "Nonlinear"]),
     ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
@@ -358,7 +359,7 @@ def redirect_page(target: str) -> str:
 
 # A topic's overview on its page, under its note: what its pages are for and how they fit, a paragraph each (Markdown inline).
 TOPIC_INTROS: dict[str, list[str]] = {
-    "Matrices and matrix equations": [
+    "Matrices and matrix operations": [
         "A design builds its matrices once, at compile time and in double; a tick multiplies by them each period, in float on most targets. The same `Matrix` serves both: `constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};` in a design, `const auto y = C * x;` in a tick, and `.as<float>()` between the two. Float and double do not mix in one operator.",
         "The pages run in the order you meet them: `Matrix`, `ColVec`, and `RowVec`; assembling weights and augmented plants with `diag`, `blkdiag`, `hcat`, and `vcat`; reading and writing parts of a matrix in place; solving linear systems; eigenvalues and the SVD; matrix functions such as `expm`; and the Riccati and Lyapunov equations under the LQ designs. Sparse and constant matrices come last: a Jacobian whose zeros are known, as an ESKF's.",
         "All of it runs in a `constexpr` design. The products, factorizations, and solves have a fixed cost and run on a tick too; the eigenvalue, SVD, and Riccati solvers iterate, and belong in a design.",
@@ -379,7 +380,7 @@ GROUP_NOTES = {
 }
 # What each category holds, one line: its card on the front page and its lede on designs.html and options.html.
 CATEGORY_NOTES = {
-    "Matrices and matrix equations": "Fixed-size matrices and vectors, linear solves and the factorizations under them, eigenvalues and singular values, matrix functions, the Riccati and Lyapunov equations, and sparse and constant matrices. The ODE solvers of a simulation are under Analysis and simulation.",
+    "Matrices and matrix operations": "Fixed-size matrices and vectors, linear solves and the factorizations under them, eigenvalues and singular values, matrix functions, the Riccati and Lyapunov equations, and sparse and constant matrices. The ODE solvers of a simulation are under Analysis and simulation.",
     "Scalar math and rotations": "Scalar math in designs and ticks, complex numbers, angles in turns, 3D rotations, and the three-phase transforms.",
     "Models": "State-space, transfer-function, and zero-pole-gain models, discretization, the shapes a model takes, linearization at an operating point, equilibrium (trim) finding, model reduction, stability tests, and Padé delays.",
     "Classical SISO": "PID and PR controllers, lead-lag compensators, ADRC, Smith predictors, repetitive control, and cascades of them.",
@@ -2529,32 +2530,23 @@ def topic_cards() -> str:
     return "".join(f'<h3 id="{slug(group)}" class="grp"><a href="{group_file(group)}">{esc(group)}</a></h3>{cards_of(titles)}' for group, titles in TOPIC_GROUPS)
 
 
-def lead_example(cat: str, designs: dict[str, "Design"], c: Corpus) -> str:
-    """A topic's first example: its first core type's, else its first main design's, else its first block's (file_examples), from the headers."""
-    def code_of(doc: ET.Element | None) -> str:
-        text, _ = split_sections(doc)
-        return next((blocks([b], c) for b in text if b.tag == "code" and not md_table(b)), "")
-
-    for n in in_topic("runtime", cat):
-        if n in CORE_TYPES and (ex := code_of(c.records[n][0].find("doc/document"))):
-            return ex
-    for n in in_topic("design", cat):
-        if n not in MORE and n in designs and (ex := next((code_of(f.find("doc/document")) for f in designs[n].fs if code_of(f.find("doc/document"))), "")):
-            return ex
-    for n in in_topic("block", cat):
-        if ex := "".join(file_examples(h) for h in BLOCKS[n]):
-            return ex[: ex.index("</pre>") + len("</pre>")]
-    return ""
+def topic_example(name: str) -> str:
+    """A topic's or a group's own example, a walk across its pages that none of them shows: the lines between `// [example]` and
+    `// [end]` of tests/test_topic_<name>.cpp, which the test runner compiles and checks."""
+    path = ROOT / "tests" / f"test_topic_{slug(name).replace('-', '_')}.cpp"
+    m = re.search(r"^[ \t]*// \[example\]\n(.*?)^[ \t]*// \[end\]", path.read_text(encoding="utf-8"), re.S | re.M) if path.exists() else None
+    return f"<pre><code class=hl>{esc(textwrap.dedent(m.group(1)).strip())}</code></pre>" if m else ""
 
 
 def group_page(group: str, designs: dict[str, "Design"], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
-    """A group's page: its note, its topics' cards, and an example from each topic that has one."""
+    """A group's page: its note, its overview, its topics' cards, its own example if it has one, and each topic's note."""
     body = [f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>']
     body += [f"<p>{md_inline(text)}</p>" for text in GROUP_INTROS.get(group, [])]
     body.append(cards_of(dict(TOPIC_GROUPS)[group]))
     toc: list[tuple[str, str]] = []
-    for t in dict(TOPIC_GROUPS)[group]:  # each topic's note and example; its pages are listed on its own page
-        inner = f"<p>{esc(CATEGORY_NOTES[t])}</p>" + lead_example(t, designs, c) + f'<p class="more">Every page of {esc(t)} is on <a href="{topic_file(t)}">its topic page</a>.</p>'
+    section("example", "Example", topic_example(group), toc, body)
+    for t in dict(TOPIC_GROUPS)[group]:  # each topic's note; its example and its pages are on its own page
+        inner = f"<p>{esc(CATEGORY_NOTES[t])}</p>" + f'<p class="more">Its example and every page of {esc(t)} are on <a href="{topic_file(t)}">its topic page</a>.</p>'
         section(slug(t), t, inner, toc, body)
     return "\n".join(body), toc
 
@@ -2578,7 +2570,9 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
         section(id_, title, table([head, "What it does"], rs, "cat") if rs else "", toc, body)
 
     blocks_ = [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in in_topic("block", cat)]
-    section("example", "Example", lead_example(cat, designs, c), toc, body)
+    if not (example := topic_example(cat)):
+        warn(f"{cat}: no example of its own (tests/test_topic_{slug(cat).replace('-', '_')}.cpp)")
+    section("example", "Example", example, toc, body)
     listed("types", "Types", "Type", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat) if n in CORE_TYPES])
     listed("designs", "Designs", "Design", rows([n for n in names if n not in MORE]))
     listed("runtimes", "Runtimes", "Runtime", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat) if n not in CORE_TYPES])
