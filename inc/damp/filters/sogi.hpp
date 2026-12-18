@@ -172,7 +172,7 @@ constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec) {
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `singular`: the discretization failed.
  */
-template<typename T = float>
+template<typename T = double>
 constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec, T Ts) {
     return detail::sampled(sogi(spec), Ts);
 }
@@ -265,7 +265,7 @@ constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec) {
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `singular`: the discretization failed.
  */
-template<typename T = float>
+template<typename T = double>
 constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec, T Ts) {
     return detail::sampled(mstogi(spec), Ts);
 }

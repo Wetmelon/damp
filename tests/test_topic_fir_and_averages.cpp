@@ -24,13 +24,8 @@ constexpr auto kFir = design::fir<64>({.taps = 41, .cutoff = 500.0}, kTs);
 
 constinit MedianFilter<3>    despike;                                    // a glitch of one sample never passes; delays by 1 sample
 constinit Law<kFir, float>   lowpass;                                    // the taps are constants of the type
-constinit Delay<32>          align;                                      // the reference, delayed as the chain delays the current
+constinit Delay<32>          align{1 + ((kFir.n_taps - 1) / 2)};         // the reference, delayed as the chain delays the current: 1 + 20 samples
 constinit MovingAverage<128> mean_square{comb_notch_window(100.0, kTs)}; // i² ripples at 100 Hz: 100 samples null it
-
-// At start-up: the median's delay and the FIR's, 1 + 20 samples
-bool start() {
-    return align.set_delay(1 + ((kFir.n_taps - 1) / 2));
-}
 
 struct Filtered {
     float current;   // [A] despiked and low-passed
@@ -50,7 +45,6 @@ Filtered tick(float i, float r) {
 TEST_CASE("Topic example: FIR and averages") {
     static_assert(kFir.success && kFir.n_taps == 41);
     CHECK(mean_square.window() == 100);
-    REQUIRE(start());
     CHECK(align.delay_samples() == 21);
 
     constexpr double kPi = 3.141592653589793;

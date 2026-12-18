@@ -33,6 +33,7 @@ and [known limitations](docs/known_limitations.md)).
 - `ExtendedKalmanFilter` and `UnscentedKalmanFilter` form a reading's innovation with its `Measurement`'s `residual(y, y_hat)` when it has one, so a heading or a bearing near ±π updates the short way round, and `step(h, y, R, u)` predicts and updates in one call (#536).
 - `design::state_feedback` takes `design::DemandLimits{DemandLimit{…}, DemandLimit{…}}`, nested caps on what the gain's terms ask of one state, so a balancer's integral can be held to a share of its lean cap without designing twice; a single cap keeps its type and tick (#254).
 - `FirstOrderSection`, `LowPass`, and `BiquadCascade` return their last output with `last_output()`, as `Biquad` does (#551).
+- `Delay` takes its delay when constructed, in samples or as a time and the sample time, `static constinit Delay<16> d{3};`, and a delay it cannot hold does not compile there (#552).
 - `hadamard(A, B)` multiplies two matrices entry by entry and `kron(A, B)` forms their Kronecker product, MATLAB®'s `.*` and `kron`, also as `matlab::times` and `matlab::kron` (#544).
 - The Park transforms take the angle as a `TurnPhase`, reduced exactly by `sincos_turns`, or as a `SinCos` already taken, so an FOC tick takes one sine and cosine for both its rotations (#544, #340).
 - `TurnPhase` and `MultiTurn` read out in radians with `radians()` and are made from radians with `from_radians(rad)`, as a `TurnStep` is with `TurnStep::from_radians(w * Ts)`, so no 2π is written by hand (#544).
@@ -89,6 +90,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `PLLSpec::bandwidth` and `EncoderTrackerSpec::bandwidth` are `natural_frequency`, the loop's ωn, which is what both held: `design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs)` (#552).
 - Breaking: `HarmonicAnalyzer::rms()` is the RMS of the K harmonics together, the signal's but for its DC level, and the fundamental's alone, which `rms()` gave, is `fundamental_rms()` (#552).
 - Breaking: `RobustExactDifferentiator` is `ExactDifferentiator`, the name of its design, `design::exact_differentiator` (#552).
+- `design::sogi` and `design::mstogi` default their scalar to double in the form with `Ts`, as without it and as every design does, where it was float (#552).
 
 ### Fixed
 

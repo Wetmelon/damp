@@ -16,17 +16,33 @@
 #include "damp/systems/detail/delay_split.hpp" // split_delay
 
 namespace damp {
+
+namespace detail {
+
+/**
+ * @brief A Delay constructed with a delay it cannot hold: past MaxDelay − 1 samples, or a time that is not
+ *        a whole number of them. Not constexpr, so a constant-evaluated construction becomes ill-formed;
+ *        at run time it does nothing, and the delay stays as set_delay leaves it.
+ */
+inline void refuse_delay() noexcept {
+    refuse_failed_design();
+}
+
+} // namespace detail
+
 /**
  * @brief Delays a signal by a whole number of samples.
  *
  * Call `step(x)` once per sample period. It returns the input of delay_samples() ticks ago, and 0 until
- * that many have passed. The delay is 1 sample, or 0 with a MaxDelay of 1, until set_delay changes it.
+ * that many have passed. Give the delay to the constructor, in samples or as a time and the sample
+ * time, or later to set_delay. Left out, it is 1 sample, or 0 with a MaxDelay of 1.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * Delay<16> line;                      // up to 15 samples
- * if (!line.set_delay(3e-3, kTs)) { }  // 3 samples; refused past 15: nothing changed
- * float delayed = line.step(x);        // once per sample
+ * static constinit Delay<16> line{3};        // up to 15 samples, 3 here; past 15 does not compile
+ * static constinit Delay<16> same{3e-3, kTs}; // the same 3 samples, as a time
+ * float delayed = line.step(x);               // once per sample
+ * if (!line.set_delay(5)) { }                 // at run time: refused past 15, nothing changed
  * @endcode
  *
  * The longest delay is MaxDelay − 1 samples, because the buffer also holds the newest one. Make MaxDelay
@@ -48,6 +64,40 @@ private:
     size_t                   delay_samples_{MaxDelay > 1 ? 1 : 0}; ///< Number of samples to delay (≤ MaxDelay−1)
 
 public:
+    /** @brief Constructs a delay of 1 sample, or of 0 with a MaxDelay of 1. */
+    constexpr Delay() = default;
+
+    /**
+     * @brief Constructs a delay of the given number of samples.
+     *
+     * A delay past MaxDelay − 1 samples does not compile where the constructor is constant-evaluated
+     * (`constinit`). At run time it is refused as set_delay refuses it, and the delay is the default one.
+     *
+     * @param samples The delay, 0 to MaxDelay − 1 samples.
+     */
+    constexpr explicit Delay(size_t samples) {
+        if (!set_delay(samples)) {
+            detail::refuse_delay();
+        }
+    }
+
+    /**
+     * @brief Constructs a delay from a time, which must be a whole number of samples.
+     *
+     * A delay set_delay(seconds, Ts) refuses does not compile where the constructor is constant-evaluated
+     * (`constinit`). At run time the delay is then the default one.
+     *
+     * @param seconds The delay [s].
+     * @param Ts      The sample time [s], finite and positive.
+     */
+    template<typename S>
+        requires damp::floating_point<S>
+    constexpr Delay(S seconds, S Ts) {
+        if (!set_delay(seconds, Ts)) {
+            detail::refuse_delay();
+        }
+    }
+
     /**
      * @brief Sets the delay in samples.
      *

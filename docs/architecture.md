@@ -308,7 +308,7 @@ No design can check the kind of a number given to it.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
   - `PRController::set_frequency(w0)` moves the resonance alone, to a PLL's frequency for example, and `gains()` reads it back;
   - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace a reading's noise, its gate, and the error covariance. A covariance that is not one leaves the filter not `valid()`.
-- A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. `set_delay(…)` sets a `Delay`, `set_window(n)` a window. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
+- A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. A `Delay` takes its delay and a window its length when constructed, `Delay<16> d{3}`, or later from `set_delay(…)` and `set_window(n)`. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
 - `Cascade` and `SmithPredictor` forward to the law they hold, and `SwitchedController` sets every law's.
 
 ### The limits structs

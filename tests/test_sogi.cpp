@@ -63,6 +63,16 @@ TEST_CASE("SOGI / MSTOGI designs refuse invalid inputs") {
     CHECK(design::mstogi<double>({.frequency = 50.0, .gain = 1.414}, 1e-4).success);
 }
 
+TEST_CASE("design::sogi and design::mstogi default their scalar to double, with Ts and without") {
+    // Neither argument deduces the scalar here, so the default does
+    static_assert(damp::is_same_v<decltype(design::sogi({.frequency = 50.0})), design::StateSpaceResult<2, 1, 2, double>>);
+    static_assert(damp::is_same_v<decltype(design::sogi({.frequency = 50.0}, {1e-4})), design::StateSpaceResult<2, 1, 2, double>>);
+    static_assert(damp::is_same_v<decltype(design::mstogi({.frequency = 50.0})), design::StateSpaceResult<3, 1, 2, double>>);
+    static_assert(damp::is_same_v<decltype(design::mstogi({.frequency = 50.0}, {1e-4})), design::StateSpaceResult<3, 1, 2, double>>);
+    // A float Ts gives a float model
+    static_assert(damp::is_same_v<decltype(design::sogi({.frequency = 50.0f}, 1e-4f)), design::StateSpaceResult<2, 1, 2, float>>);
+}
+
 TEST_CASE("SOGI discrete design is the ZOH of the continuous SOGI and band-passes at w0") {
     constexpr double w0 = 2 * std::numbers::pi * 50.0;
     constexpr double alpha = 1.414;

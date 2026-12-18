@@ -570,6 +570,30 @@ TEST_SUITE("Runtime Filters") {
         CHECK(d.delay_samples() == 3); // nothing changed
     }
 
+    TEST_CASE("Delay takes its delay at construction, in samples or as a time") {
+        static constinit Delay<16, float> line{3};
+        static constinit Delay<16, float> same{3e-3, 1e-3};
+        static_assert(Delay<16, double>{15}.delay_samples() == 15);
+        static_assert(Delay<4, double>{0}.delay_samples() == 0);
+        static_assert(Delay<16, float>{4.5e-3f, 0.5e-3f}.delay_samples() == 9); // float: 9 samples
+        CHECK(line.delay_samples() == 3);
+        CHECK(same.delay_samples() == 3);
+        CHECK(line.step(1.0f) == 0.0f);
+        CHECK(line.step(0.0f) == 0.0f);
+        CHECK(line.step(0.0f) == 0.0f);
+        CHECK(line.step(0.0f) == 1.0f);
+
+        // At run time a delay it cannot hold is refused as set_delay refuses it: the default stays
+        volatile size_t        too_long = 16;
+        const Delay<16, float> past{static_cast<size_t>(too_long)};
+        CHECK(past.delay_samples() == 1);
+        volatile double         half = 3.5e-3;
+        const Delay<16, double> fraction{static_cast<double>(half), 1e-3};
+        CHECK(fraction.delay_samples() == 1);
+        const Delay<1, double> none{static_cast<size_t>(too_long)};
+        CHECK(none.delay_samples() == 0);
+    }
+
     TEST_CASE("Delay keeps its samples when the delay changes") {
         Delay<5, double> d;
         CHECK(d.set_delay(1));
