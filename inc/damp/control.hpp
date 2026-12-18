@@ -66,6 +66,7 @@
 // --- Design / CST synthesis (init / offline) --------------------------------
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/anti_windup.hpp"     // IWYU pragma: export
+#include "damp/design/bryson_weights.hpp"  // IWYU pragma: export
 #include "damp/design/close_loop.hpp"      // IWYU pragma: export
 #include "damp/design/invariant_set.hpp"   // IWYU pragma: export
 #include "damp/design/linearization.hpp"   // IWYU pragma: export

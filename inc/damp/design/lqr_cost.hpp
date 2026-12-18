@@ -118,4 +118,18 @@ template<typename Q>
     requires damp::is_arithmetic_v<Q>
 LQRCost(Q, detail::literal_scalar_t<Q>, damp::type_identity_t<Matrix<1, 1, detail::literal_scalar_t<Q>>>) -> LQRCost<1, 1, detail::literal_scalar_t<Q>>;
 
+namespace detail {
+
+/**
+ * @brief The LQRCost of the output weight @p Qy and the input weight @p R on y = C·x + D·u, as
+ *        MATLAB®'s lqry forms it: Q = Cᵀ·Qy·C, N = Cᵀ·Qy·D, and R + Dᵀ·Qy·D (matlab::lqry,
+ *        BrysonWeights::y_max).
+ */
+template<size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr LQRCost<NX, NU, T> output_weighted_cost(const Matrix<NY, NX, T>& C, const Matrix<NY, NU, T>& D, const Matrix<NY, NY, T>& Qy, const Matrix<NU, NU, T>& R) {
+    return {C.transpose() * Qy * C, R + (D.transpose() * Qy * D), C.transpose() * Qy * D};
+}
+
+} // namespace detail
+
 } // namespace damp::design

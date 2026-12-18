@@ -186,7 +186,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Complementary filters", ["OrientationEstimate", "ScalarEstimate"]),
     ],
     "spec": [
-        ("LQ and MPC specs", ["LQRCost", "Poles", "JordanPoles", "Gain", "MPCCost"]),
+        ("LQ and MPC specs", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain", "MPCCost"]),
         ("PID rules, gains and models", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate"]),
         ("Single-loop specs", ["PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "SMCGains", "STSMCSpec", "STSMCGains", "ADRCGains", "RepetitiveSpec", "ESCSpec"]),
         ("Estimator specs", ["ESOGains", "DOBSpec", "ClassicalDOBSpec", "EncoderTrackerSpec", "StateVariableFilterSpec"]),

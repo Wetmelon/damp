@@ -301,12 +301,12 @@ static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, ActuatorLimi
 // option refused. The spec is never an option.
 // ---------------------------------------------------------------------------------------------
 
-static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind::GainSpec>>); // LQRCost, Poles, Gain
+static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind::GainSpec>>); // LQRCost, BrysonWeights, Poles, Gain
 static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>);
 static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
 static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);
 static_assert(std::is_same_v<detail::classical_dob_spec, detail::spec_set<kind::ClassicalDOBSpec>>);
-static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
+static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<BrysonWeights<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
 static_assert(detail::observer_spec::takes<KalmanNoise<2, 1>> && detail::observer_spec::takes<ObserverPoles<2>> && detail::observer_spec::takes<ObserverGain<2, 1>>);
 static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::classical_dob_spec::takes<ClassicalDOBSpec<>>);
 static_assert(!detail::state_feedback_spec::takes<detail::Unspelled> && !detail::observer_spec::takes<detail::Unspelled> && !detail::kalman_spec::takes<detail::Unspelled>);

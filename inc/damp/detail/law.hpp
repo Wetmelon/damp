@@ -229,7 +229,7 @@ template<bool Success, design::DesignStatus Status, bool Discrete = true>
     } else if constexpr (Status == singular) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::singular: B, R + B'SB or an innovation covariance is rank-deficient, or the target has no unique steady state.");
     } else if constexpr (Status == bad_weights) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q is not positive semidefinite or R positive definite, or a model or noise entry is not finite.");
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q is not positive semidefinite or R positive definite, a model or noise entry is not finite, or a BrysonWeights or IntegralAction tolerance is not finite and positive.");
     } else if constexpr (Status == not_placeable) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_placeable: pole placement cannot assign the poles given.");
     } else if constexpr (Status == invalid_sample_time) {

@@ -1166,10 +1166,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double>
     const Matrix<NY, NY, T>& Qy,
     const Matrix<NU, NU, T>& R
 ) {
-    const Matrix<NX, NX, T> Qx = C.transpose() * Qy * C;
-    const Matrix<NX, NU, T> N = C.transpose() * Qy * D;
-    const Matrix<NU, NU, T> Ru = R + (D.transpose() * Qy * D);
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::LQRCost{Qx, Ru, N}), false);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::detail::output_weighted_cost(C, D, Qy, R)), false);
 }
 
 /**
@@ -1188,10 +1185,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const Matrix<NY, NY, T>&                 Qy,
     const Matrix<NU, NU, T>&                 R
 ) {
-    const Matrix<NX, NX, T> Qx = sys.C.transpose() * Qy * sys.C;
-    const Matrix<NX, NU, T> N = sys.C.transpose() * Qy * sys.D;
-    const Matrix<NU, NU, T> Ru = R + (sys.D.transpose() * Qy * sys.D);
-    return design::state_feedback(sys, design::LQRCost{Qx, Ru, N});
+    return design::state_feedback(sys, design::detail::output_weighted_cost(sys.C, sys.D, Qy, R));
 }
 
 /**

@@ -959,12 +959,28 @@ constexpr bool isfinite(T x) {
     }
 }
 
+/**
+ * @brief Whether @p x is +∞, by its bits, as isfinite tests them: correct under
+ *        `-ffinite-math-only`, where a comparison with +∞ may fold either way.
+ */
+template<typename T>
+constexpr bool is_plus_infinity(T x) {
+    if constexpr (damp::is_same_v<T, float>) {
+        return opaque_bits(damp::bit_cast<uint32_t>(x)) == 0x7f800000u;
+    } else if constexpr (damp::is_same_v<T, double>) {
+        return opaque_bits(damp::bit_cast<uint64_t>(x)) == 0x7ff0000000000000ull;
+    } else {
+        return !isfinite(x) && (x > T{0}); // long double / extended: best-effort, as isfinite
+    }
+}
+
 } // namespace damp::detail
 
-/** @brief The designs fence a coefficient they write to two places (design::allpass). */
+/** @brief The designs fence a coefficient they write to two places (design::allpass), and read a tolerance of +∞ as none (design::BrysonWeights). */
 namespace damp::design::detail {
 
 using ::damp::detail::assoc_barrier;
+using ::damp::detail::is_plus_infinity;
 
 } // namespace damp::design::detail
 

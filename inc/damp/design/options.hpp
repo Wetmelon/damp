@@ -24,7 +24,7 @@
  * (its spec or its rule given among the options) is not listed: the design refuses it first
  * and checks the rest only without it, one error per misuse.
  *
- * The spec before the options (state_feedback's LQRCost, Poles, or Gain, observer's KalmanNoise,
+ * The spec before the options (state_feedback's LQRCost, BrysonWeights, Poles, or Gain, observer's KalmanNoise,
  * ObserverPoles, or ObserverGain, mpc's MPCCost) is recognized by its kind too: each design lists
  * the kinds its spec's slot takes, `using fn_spec = spec_set<Kinds...>;`, and
  * spec_set<Kinds...>::check<Spec>() refuses an argument of no listed kind there with a message
@@ -537,7 +537,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::DrivenReferences> || damp::is_same_v<K, kind::MeasuredOutputs> || damp::is_same_v<K, kind::InnerTicks>) {
         static_assert(option_of_kinds<Given, Kinds...>, "DrivenReferences, MeasuredOutputs and InnerTicks are options of design::close_loop, not of this design: they say what the closed inner loop is to the outer design, which takes the model close_loop returns as its plant (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::GainSpec>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "LQRCost, Poles and Gain are design::state_feedback's spec, the argument after the plant and its Ts, never an option: design::state_feedback(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "LQRCost, BrysonWeights, Poles and Gain are design::state_feedback's spec, the argument after the plant and its Ts, never an option: design::state_feedback(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::MPCCost>) {
         static_assert(option_of_kinds<Given, Kinds...>, "MPCCost is design::mpc's cost, the argument after the plant and its Ts, never an option: design::mpc<NP, NC>(plant, kTs, MPCCost{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::ClassicalDOBSpec>) {
@@ -737,7 +737,7 @@ struct spec_set {
         if constexpr (damp::is_same_v<spec_set, spec_set<kind::GainSpec>>) {
             static_assert(
                 takes<Spec>,
-                "design::state_feedback's spec, after the plant (and Ts), names its type: LQRCost{.Q = ..., .R = ...} for the LQ gain, "
+                "design::state_feedback's spec, after the plant (and Ts), names its type: LQRCost{.Q = ..., .R = ...} for the LQ gain (BrysonWeights{.x_max = {...}, .u_max = {...}} with its weights from tolerances), "
                 "Poles{p, ...} for a gain placed there (JordanPoles{.blocks = {...}} with its structure), or Gain{.K = ...} for a gain given; a filter's KalmanNoise, ObserverPoles or ObserverGain goes among the options after it. "
                 "Bare braces name none (option_of_kinds<the argument given, kind::GainSpec>)."
             );

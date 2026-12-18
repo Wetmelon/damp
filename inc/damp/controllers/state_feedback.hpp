@@ -67,12 +67,13 @@ namespace detail {
  * @brief @p action on the outputs @p track lists (a TrackedOutputs, or Absent): itself where it
  *        lists its own or @p track none
  */
-template<typename TQ, typename TI, size_t NL, typename Track>
-[[nodiscard]] constexpr auto integrating(const ::damp::design::IntegralAction<TQ, TI, NL>& action, const Track& track) {
+template<typename TQ, typename TI, size_t NL, typename TE, typename Track>
+[[nodiscard]] constexpr auto integrating(const ::damp::design::IntegralAction<TQ, TI, NL, TE>& action, const Track& track) {
     constexpr size_t NZ = outputs_listed<Track>;
     if constexpr (NL == 0 && NZ > 0) {
-        ::damp::design::IntegralAction<TQ, TI, NZ> out{};
+        ::damp::design::IntegralAction<TQ, TI, NZ, TE> out{};
         out.Q = action.Q;
+        out.integral_max = action.integral_max;
         out.limits = action.limits;
         out.tracking_time = action.tracking_time;
         out.reference_weight = action.reference_weight;
@@ -101,19 +102,28 @@ consteval bool check_integrated() {
         constexpr size_t NI = Action::NI;
         constexpr size_t NL = Action::listed;
         constexpr size_t NT = outputs_listed<option_t<kind::TrackedOutputs, Absent, Opts...>>; // the outputs a TrackedOutputs beside it lists
-        constexpr bool   square = NI == 0 || SquareWeight<damp::remove_cvref_t<decltype(Action{}.Q)>, NI>;
-        constexpr bool   counted = NI == 0 || !square || NI <= NY;
-        constexpr bool   sized = NI == 0 || !square || !counted;
-        constexpr bool   listed = sized || NL == 0 || NL == NI;
-        constexpr bool   tracked = sized || NL > 0 || NT == 0 || NI == NT;
-        constexpr bool   every = sized || NL > 0 || NT > 0 || NI == NY;
+        using Weight = damp::remove_cvref_t<decltype(Action{}.Q)>;
+        using Tolerance = damp::remove_cvref_t<decltype(Action{}.integral_max)>;
+        constexpr bool one = is_unset<Weight> || is_unset<Tolerance>;
+        constexpr bool square = NI == 0 || !one || (is_unset<Weight> ? IntegralTolerance<Tolerance, NI> : SquareWeight<Weight, NI>);
+        constexpr bool counted = NI == 0 || !square || NI <= NY;
+        constexpr bool sized = NI == 0 || !square || !counted;
+        constexpr bool listed = sized || NL == 0 || NL == NI;
+        constexpr bool tracked = sized || NL > 0 || NT == 0 || NI == NT;
+        constexpr bool every = sized || NL > 0 || NT > 0 || NI == NY;
+        static_assert(one, "IntegralAction weighs its integrators by .Q or by .integral_max, Bryson's rule: give one, not both.");
         static_assert(
-            NI > 0,
-            "IntegralAction::Q is the cost on the integrators: IntegralAction{.Q = ...}, a scalar for one, an NI x NI Matrix for more. "
+            NI > 0 || !one,
+            "IntegralAction::Q is the cost on the integrators: IntegralAction{.Q = ...}, a scalar for one, an NI x NI Matrix for more, "
+            "or IntegralAction{.integral_max = ...}, the largest acceptable integral of each error, a scalar for one, a ColVec for more. "
             "Given one inside a template? There clang deduces nothing from a .Q set to a literal or a constant (llvm/llvm-project#114870): "
             "name the type, IntegralAction<double>{.Q = ...}."
         );
-        static_assert(square, "IntegralAction::Q is NI x NI, one integrator per integrated output: a Matrix, or a scalar for one.");
+        static_assert(
+            square,
+            "IntegralAction::Q is NI x NI, one integrator per integrated output: a Matrix, or a scalar for one. "
+            "IntegralAction::integral_max has one floating-point entry per integrator: a ColVec, or a scalar for one."
+        );
         static_assert(counted, "IntegralAction::Q has one integrator per integrated output: at most one per measured output.");
         static_assert(listed, "IntegralAction::outputs lists one output per integrator: as many as Q's NI.");
         static_assert(
@@ -126,7 +136,7 @@ consteval bool check_integrated() {
             "An IntegralAction that lists no outputs integrates every one, an integrator each, so its Q is NY x NY. "
             "To integrate fewer, list them, one per integrator: IntegralAction{.Q = ..., .outputs = {i, ...}}."
         );
-        return NI > 0 && square && counted && listed && tracked && every;
+        return one && NI > 0 && square && counted && listed && tracked && every;
     }
 }
 
@@ -136,9 +146,9 @@ consteval bool check_integrated() {
  *        cost, and tracking time; nullopt for an output out of range or listed twice. Its counts
  *        are check_integrated's.
  */
-template<size_t NY, typename T, typename TQ, typename TI, size_t NL>
-[[nodiscard]] constexpr auto integrators_of(const ::damp::design::IntegralAction<TQ, TI, NL>& action) {
-    constexpr size_t        NI = ::damp::design::IntegralAction<TQ, TI, NL>::NI;
+template<size_t NY, typename T, typename TQ, typename TI, size_t NL, typename TE>
+[[nodiscard]] constexpr auto integrators_of(const ::damp::design::IntegralAction<TQ, TI, NL, TE>& action) {
+    constexpr size_t        NI = ::damp::design::IntegralAction<TQ, TI, NL, TE>::NI;
     damp::array<size_t, NI> outputs{};
     for (size_t i = 0; i < NI; ++i) {
         if constexpr (NL == 0) {
@@ -153,7 +163,7 @@ template<size_t NY, typename T, typename TQ, typename TI, size_t NL>
     }
     return damp::optional<Integrators<NI, NY, T>>{Integrators<NI, NY, T>{
         .Ci = *Ci,
-        .Q = square_matrix<NI, T>(action.Q, Matrix<NI, NI, T>{}),
+        .Q = integral_weight<NI, T>(action.Q, action.integral_max),
         .tracking_time = static_cast<T>(action.tracking_time),
         .reference_weight = static_cast<T>(action.reference_weight),
     }};
@@ -300,7 +310,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     constexpr bool kSpecTwice = (GainSpec<Opts> || ...);
     static_assert(
         !kSpecTwice,
-        "The spec given twice: LQRCost{...}, Poles{...} or Gain{.K = ...} is the one argument after the plant (and Ts), state_feedback(plant, [Ts,] spec, opts...), never an option."
+        "The spec given twice: LQRCost{...}, BrysonWeights{...}, Poles{...} or Gain{.K = ...} is the one argument after the plant (and Ts), state_feedback(plant, [Ts,] spec, opts...), never an option."
     );
     if constexpr (!kSpecTwice) {
         state_feedback_options::check<Opts...>(); // the rest, once the spec is refused with its own message: one filter
@@ -337,7 +347,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     }
 }
 
-/** @brief The kinds design::state_feedback's spec takes: LQRCost, Poles, or Gain, by its type. */
+/** @brief The kinds design::state_feedback's spec takes: LQRCost, BrysonWeights, Poles, or Gain, by its type. */
 using state_feedback_spec = spec_set<kind::GainSpec>;
 
 /**
@@ -353,6 +363,24 @@ consteval bool lq_cost_size() {
         "give both, or name the type, LQRCost<NX, NU>{...}."
     );
     return kStatesExpected == kStatesGiven && kInputsExpected == kInputsGiven;
+}
+
+/**
+ * @brief BrysonWeights sized to the plant: a tolerance per state (or per output) and per input. A
+ *        compile error otherwise, the sizes its template arguments.
+ */
+template<size_t kStates, size_t kInputs, size_t kOutputs, size_t kStatesGiven, size_t kInputsGiven, size_t kOutputsGiven>
+consteval bool bryson_size() {
+    if constexpr (kStatesGiven == 0 && kOutputsGiven == 0) {
+        return false; // neither .x_max nor .y_max: BrysonWeights' own message says so
+    } else {
+        constexpr bool states = kOutputsGiven > 0 || kStatesGiven == kStates;
+        constexpr bool outputs = kOutputsGiven == 0 || kOutputsGiven == kOutputs;
+        static_assert(states, "BrysonWeights::x_max lists one tolerance per state of the plant (the comparison: the plant's states == the entries given).");
+        static_assert(outputs, "BrysonWeights::y_max lists one tolerance per output of the plant (the comparison: the plant's outputs == the entries given).");
+        static_assert(kInputsGiven == kInputs, "BrysonWeights::u_max lists one tolerance per input of the plant (the comparison: the plant's inputs == the entries given).");
+        return states && outputs && kInputsGiven == kInputs;
+    }
 }
 
 /**
@@ -380,6 +408,21 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
             return StateFeedbackResult<NX, NU, T>{}; // the message says why: nothing further
         } else {
             return state_feedback_design_of<D>(sys, Ts, spec.template as<T>(), LQGain{}, opts...);
+        }
+    } else if constexpr (is_bryson<Spec>) {
+        if constexpr (!bryson_floating<Spec> || !bryson_size<NX, NU, plant_outputs<P>, Spec::states, Spec::inputs, Spec::outputs>()) {
+            static_cast<void>(sys);
+            static_cast<void>(Ts);
+            (static_cast<void>(opts), ...);
+            return StateFeedbackResult<NX, NU, T>{}; // the message says why: nothing further
+        } else {
+            const auto& plant = plant_of(sys);
+            const auto  lq = bryson_cost<NX, NU>(spec, plant.C, plant.D);
+            auto        out = state_feedback_design_of<D>(sys, Ts, lq.cost, LQGain{}, opts...);
+            if (!lq.valid) {
+                out = refused<decltype(out)>(DesignStatus::bad_weights); // a tolerance NaN, −∞, or not positive
+            }
+            return out;
         }
     } else {
         return state_feedback_design_of<D>(sys, Ts, LQRCost<NX, NU, T>{}, spec, opts...);
@@ -410,6 +453,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * The spec is the argument after the plant, recognized by its type:
  * - `LQRCost`: the LQ gain of that cost. The cost is the same with or without integral action,
  *   which brings its own.
+ * - `BrysonWeights`: the LQ gain of the cost its tolerances stand for, the same design as that
+ *   `LQRCost`'s.
  * - `Poles`: the gain that places `eig(A − B·K)` at the listed poles. List one per plant state,
  *   then one per integrator of an `IntegralAction`. A wrong count does not compile. A disturbance
  *   model's states take none, since the target cancels them.
@@ -442,7 +487,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * @endcode
  *
  * @param sys Discrete plant, or a continuous one for the gain alone: a `StateSpace`, or a linearization, which carries its operating point.
- * @param spec Gain spec, in the plant's time domain: an `LQRCost` (per sample on a discrete plant), `Poles` or `JordanPoles` (in the z-plane on a discrete plant), or a `Gain`.
+ * @param spec Gain spec, in the plant's time domain: an `LQRCost` or `BrysonWeights` (per sample on a discrete plant), `Poles` or `JordanPoles` (in the z-plane on a discrete plant), or a `Gain`.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return A @ref StateFeedbackResult with the gain, the closed-loop poles, the status, and the filter, integrators, and target its options add.
  *
@@ -603,7 +648,7 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @param sys Continuous plant: a `StateSpace`, or a linearization, which carries its operating point.
  * @param Ts Sample period of the law [s], finite and positive.
- * @param spec Gain spec: an `LQRCost` (the weights of the continuous integral), `Poles` or `JordanPoles` in the s-plane [rad/s], or a `Gain`, the sampled law's gain at Ts.
+ * @param spec Gain spec: an `LQRCost` or `BrysonWeights` (the weights of the continuous integral), `Poles` or `JordanPoles` in the s-plane [rad/s], or a `Gain`, the sampled law's gain at Ts.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return A @ref StateFeedbackResult at Ts, with S zero for Poles or a Gain.
  *

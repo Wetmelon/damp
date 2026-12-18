@@ -7,7 +7,7 @@
 
 /**
  * @file state_feedback_types.hpp
- * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction;
+ * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction; BrysonWeights in design/bryson_weights.hpp,
  *        ActuatorLimits and ActuatorRateLimits in design/actuator_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
  *        and what it hands its runtime
  *        (StateFeedbackResult, NoEstimator; the limits it takes at run time, StateFeedbackLimits, in
@@ -22,6 +22,7 @@
 #include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/bryson_weights.hpp"  // IWYU pragma: export
 #include "damp/design/detail/config.hpp"
 #include "damp/design/lqr_cost.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
@@ -377,6 +378,14 @@ template<typename Terms, typename... Opts>
  * `DesignStatus::bad_weights`, and an output out of range or listed twice with
  * `DesignStatus::bad_output_lists`.
  *
+ * `.integral_max` gives the same weight by Bryson's rule, as `BrysonWeights` does for the plant:
+ * the largest acceptable @f$ \xi @f$ of each integrator, in the error's units times seconds, and
+ * @f$ Q = \mathrm{diag}(1/\xi_{max}^2) @f$. It is a floating-point scalar for one integrator, or a
+ * `ColVec` for several: `IntegralAction{.integral_max = 0.004}`. The design is the one of that
+ * `.Q`, bit for bit. Give `.Q` or `.integral_max`: both does not compile. A tolerance that is not
+ * finite and positive, +∞ included, leaves its integrator unweighted, refused with
+ * `DesignStatus::bad_weights`.
+ *
  * The integrators hold against the `ActuatorLimits` and the `ActuatorRateLimits` with no call to
  * `back_calculate()`. `.limits` bounds `ξ` itself, in the units of @f$ \int e\,dt @f$ (the error's
  * units times seconds). Integrator `i` moves input `j` by `−integral_gain()(j, i)·ξᵢ`. Limits that
@@ -464,35 +473,38 @@ template<typename Terms, typename... Opts>
  * @tparam TQ Type of Q: a floating-point scalar for one integrator, or an NI × NI Matrix
  * @tparam T  Scalar type for limits and tracking_time
  * @tparam NL Number of outputs listed in .outputs (NI, or 0 to integrate every tracked output)
+ * @tparam TE Type of integral_max: a floating-point scalar for one integrator, or a ColVec of NI
  */
-template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0>
+template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0, typename TE = detail::Unset>
 struct IntegralAction {
-    using option_kind = kind::IntegralAction;               ///< Design option kind
-    static constexpr size_t NI = detail::weight_size<TQ>(); ///< Number of integrators
-    static constexpr size_t listed = NL;                    ///< Number of outputs listed in .outputs (0 = all tracked outputs)
+    using option_kind = kind::IntegralAction;                      ///< Design option kind
+    static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
+    static constexpr size_t listed = NL;                           ///< Number of outputs listed in .outputs (0 = all tracked outputs)
 
-    TQ Q{}; ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite; required)
-    // Sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization.
-    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
-    damp::type_identity_t<T>                                    tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
-    damp::type_identity_t<T>                                    reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
+    TQ Q{};            ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite); this or .integral_max
+    TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], by Bryson's rule Q = diag(1/integral_max²): a scalar for one, a ColVec for more; this or .Q
+    // Sized from TQ and TE, not NI: clang's deduction cannot read a member of the primary through the specialization.
+    damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
+    damp::type_identity_t<T>                                           tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
+    damp::type_identity_t<T>                                           reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
     // An array, so bare braces give NL; last, as a CustomDisturbance's, so the other fields sit where
     // the specialization without it has them.
     size_t outputs[NL]{}; ///< Zero-based indices of the integrated outputs of y = C·x + D·u, one per integrator: some of a TrackedOutputs' beside it, else the tracked outputs themselves, y_ref in that order (left out: every tracked output)
 };
 
 /** @brief Integral action on every tracked output, in order, one integrator each: no list. */
-template<typename TQ, typename T>
-struct IntegralAction<TQ, T, 0> {
-    using option_kind = kind::IntegralAction;               ///< Design option kind
-    static constexpr size_t NI = detail::weight_size<TQ>(); ///< Number of integrators
-    static constexpr size_t listed = 0;                     ///< Number of listed outputs (0 = all tracked outputs)
+template<typename TQ, typename T, typename TE>
+struct IntegralAction<TQ, T, 0, TE> {
+    using option_kind = kind::IntegralAction;                      ///< Design option kind
+    static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators
+    static constexpr size_t listed = 0;                            ///< Number of listed outputs (0 = all tracked outputs)
 
-    TQ Q{}; ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite; required)
-    // Sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization.
-    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
-    damp::type_identity_t<T>                                    tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
-    damp::type_identity_t<T>                                    reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
+    TQ Q{};            ///< Cost weight on discrete integral state ξ ≈ ∫(y_ref − y) dt (NI × NI, positive definite); this or .integral_max
+    TE integral_max{}; ///< Largest acceptable ξ of each integrator [units of y·s], by Bryson's rule Q = diag(1/integral_max²): a scalar for one, a ColVec for more; this or .Q
+    // Sized from TQ and TE, not NI: clang's deduction cannot read a member of the primary through the specialization.
+    damp::type_identity_t<Bounds<detail::integral_count<TQ, TE>(), T>> limits{};            ///< Per-integrator bounds on ξ in units of ∫e dt (default: unbounded)
+    damp::type_identity_t<T>                                           tracking_time{};     ///< Back-calculation tracking time T_t [s], ≥ 0 (default 0: conditional integration)
+    damp::type_identity_t<T>                                           reference_weight{1}; ///< Share of y_ref's steady-state feedforward in the command, finite: 1 (default) all of it, 0 none, the integrators alone (as MATLAB®'s lqi); like a PID's setpoint weight b
 };
 
 /**

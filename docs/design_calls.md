@@ -31,7 +31,7 @@ u = law.step(r, y);                                            // the tick
 
 - What every call needs is positional: the plant or model, `Ts` for a continuous one, and the spec: a cost, a gain spec, or a rule.
 - The spec after a plant (and `Ts`) names its type, from the kinds its slot takes, with no default:
-  - `state_feedback`: `LQRCost{.Q, .R}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
+  - `state_feedback`: `LQRCost{.Q, .R}`, `BrysonWeights{.x_max or .y_max, .u_max}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
   - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}`, or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
   - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults.
   - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `classical_dob`: `ClassicalDOBSpec`.

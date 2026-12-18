@@ -59,6 +59,16 @@ template<typename V>
     }
 }
 
+/** @brief The integrators an IntegralAction's weight @p TQ, or its tolerance @p TE where the weight is left out, gives. */
+template<typename TQ, typename TE>
+[[nodiscard]] consteval size_t integral_count() {
+    if constexpr (is_unset<TQ>) {
+        return weight_size<TE>();
+    } else {
+        return weight_size<TQ>();
+    }
+}
+
 /** @brief The scalar of a weight's value; double left out. */
 template<typename V>
 struct scalar_of {
