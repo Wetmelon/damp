@@ -231,7 +231,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Attitude and navigation", ["ComplementaryFilter", "MadgwickFilter", "MahonyFilter", "ESKFOrientationFilter", "InsNavigator"]),
         ("First order", ["FirstOrderSection"]),
         ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
-        ("FIR and averages", ["FirFilter", "NlmsFilter", "MovingAverage", "MedianFilter", "Delay"]),
+        ("FIR and averages", ["FirFilter", "MovingAverage", "MedianFilter", "Delay", "NlmsFilter"]),
         ("PLLs and SOGI", ["PLL", "ThreePhasePLL", "SinglePhasePLL", "DSOGIPLL", "SOGIFLL", "SOGI", "MSTOGI", "RobustExactDifferentiator", "Goertzel", "HarmonicAnalyzer"]),
         ("Identification and adaptation", ["RLS", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate", "RelayAutotuner", "FrequencyResponseEstimator", "LuGre"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
