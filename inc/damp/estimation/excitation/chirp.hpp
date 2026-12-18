@@ -27,7 +27,7 @@ enum class ChirpMode : uint8_t {
 };
 
 /**
- * @struct ChirpConfig
+ * @struct ChirpSpec
  * @brief Sets a chirp's amplitude, the two frequencies it sweeps between, its duration, and its sweep law.
  *
  * An end frequency below the start sweeps down. With `ChirpMode::Linear` the frequency changes by the
@@ -37,11 +37,11 @@ enum class ChirpMode : uint8_t {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct ChirpConfig {
+struct ChirpSpec {
     T         amplitude{T{1}};         ///< Peak of the sine [units of u], finite and > 0 (default 1)
     T         f_start_hz{T{1}};        ///< Frequency at time 0 [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 1)
-    T         f_end_hz{T{10}};         ///< Frequency at duration_s [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 10)
-    T         duration_s{T{1}};        ///< Time the sweep takes [s], finite and > 0 (default 1)
+    T         f_end_hz{T{10}};         ///< Frequency at duration [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 10)
+    T         duration{T{1}};          ///< Time the sweep takes [s], finite and > 0 (default 1)
     ChirpMode mode{ChirpMode::Linear}; ///< Sweep law: ChirpMode::Linear (default) or ChirpMode::Log
 
     /** @brief True when every field is in its range. */
@@ -49,7 +49,7 @@ struct ChirpConfig {
         if (!damp::finite_positive(amplitude)) {
             return false;
         }
-        if (!damp::finite_positive(duration_s)) {
+        if (!damp::finite_positive(duration)) {
             return false;
         }
         if (!damp::finite_non_negative(f_start_hz)) {
@@ -66,25 +66,25 @@ struct ChirpConfig {
         return true;
     }
 
-    /** @brief The same configuration in another scalar. */
+    /** @brief The same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ChirpConfig<U> as() const {
+    [[nodiscard]] constexpr ChirpSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
  * @struct ChirpResult
- * @brief Design result for a chirp: its configuration, its period, and whether and why it failed. Chirp runs it.
+ * @brief Design result for a chirp: its spec, its period, and whether and why it failed. Chirp runs it.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] ChirpResult {
-    ChirpConfig<T> config{};                                ///< The configuration, as given
-    bool           success{false};                          ///< True when status == DesignStatus::ok
-    T              Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
-    DesignStatus   status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    ChirpSpec<T> spec{};                                  ///< The spec, as given
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    T            Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -106,18 +106,18 @@ struct [[nodiscard]] ChirpResult {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration_s = 10.0}, kTs);
+ * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration = 10.0}, kTs);
  * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
  *
- * @param config Amplitude, start and end frequencies, duration, and sweep law.
+ * @param spec Amplitude, start and end frequencies, duration, and sweep law.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref ChirpResult) holding the configuration, Ts, and the status.
+ * @return Design result (@ref ChirpResult) holding the spec, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.
- * - `invalid_parameter`: `amplitude` or `duration_s` is not finite and positive, or a frequency is
+ * - `invalid_parameter`: `amplitude` or `duration` is not finite and positive, or a frequency is
  *   negative or not finite, is 0 with `ChirpMode::Log`, or, when `Ts` is above 0, is not below the
  *   Nyquist frequency 1/(2·Ts).
  *
@@ -135,10 +135,10 @@ struct [[nodiscard]] ChirpResult {
  */
 template<typename T = double>
 constexpr ChirpResult<T>
-chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
-    const bool     below_nyquist = (T{2} * config.f_start_hz * Ts < T{1}) && (T{2} * config.f_end_hz * Ts < T{1});
-    ChirpResult<T> result{.config = config, .Ts = Ts};
-    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid() && below_nyquist));
+chirp(const ChirpSpec<T>& spec, T Ts = T{0}) {
+    const bool     below_nyquist = (T{2} * spec.f_start_hz * Ts < T{1}) && (T{2} * spec.f_end_hz * Ts < T{1});
+    ChirpResult<T> result{.spec = spec, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), spec.valid() && below_nyquist));
 }
 
 } // namespace design
@@ -153,7 +153,7 @@ chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration_s = 10.0}, kTs);
+ * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration = 10.0}, kTs);
  * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
@@ -174,19 +174,19 @@ public:
 
     /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr Chirp(const design::ChirpResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : amplitude_(design.config.amplitude), duration_(design.config.duration_s), Ts_(design.Ts), valid_(design.success) {
+        : amplitude_(design.spec.amplitude), duration_(design.spec.duration), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (valid_) {
-            sweep(design.config);
+            sweep(design.spec);
         }
     }
 
     /**
      * @brief Returns the chirp's value at the time @p t, and does not move the internal time.
      * @param t Time [s]; a negative one reads as 0
-     * @return The chirp's value, or 0 from duration_s on
+     * @return The chirp's value, or 0 from duration on
      */
     [[nodiscard]] constexpr T step(T t) const {
         if (!valid_ || done(t)) {
@@ -207,7 +207,7 @@ public:
         return out;
     }
 
-    /** @brief True when the sweep is over at the time @p t [s], t ≥ duration_s, and for a failed design. */
+    /** @brief True when the sweep is over at the time @p t [s], t ≥ duration, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
@@ -232,7 +232,7 @@ public:
 
 private:
     /**
-     * @brief The phase's coefficients for @p config, formed once
+     * @brief The phase's coefficients for @p spec, formed once
      *
      * Linear: φ(t) = 2π(f₀t + ½kt²), k = (f₁ − f₀)/T, held as t·(rate + curve·t) with rate = 2πf₀
      * and curve = πk. Log: f(t) = f₀e^{βt}, β = ln(f₁/f₀)/T, so φ(t) = 2πf₀(e^{βt} − 1)/β, held as
@@ -240,20 +240,20 @@ private:
      * (not β, which carries 1/s): within round-off of 0 the sweep is a constant tone, the linear form
      * with curve = 0.
      */
-    constexpr void sweep(const design::ChirpConfig<T>& config) {
+    constexpr void sweep(const design::ChirpSpec<T>& spec) {
         const T two_pi = T{2} * damp::numbers::pi_v<T>;
-        if (config.mode == design::ChirpMode::Linear) {
-            rate_ = two_pi * config.f_start_hz;
-            curve_ = damp::numbers::pi_v<T> * ((config.f_end_hz - config.f_start_hz) / config.duration_s);
+        if (spec.mode == design::ChirpMode::Linear) {
+            rate_ = two_pi * spec.f_start_hz;
+            curve_ = damp::numbers::pi_v<T> * ((spec.f_end_hz - spec.f_start_hz) / spec.duration);
             return;
         }
-        const T log_ratio = damp::log(config.f_end_hz / config.f_start_hz);
+        const T log_ratio = damp::log(spec.f_end_hz / spec.f_start_hz);
         if (damp::abs(log_ratio) <= eps<T>()) {
-            rate_ = two_pi * config.f_start_hz;
+            rate_ = two_pi * spec.f_start_hz;
             return;
         }
-        const T beta = log_ratio / config.duration_s;
-        rate_ = two_pi * (config.f_start_hz / beta);
+        const T beta = log_ratio / spec.duration;
+        rate_ = two_pi * (spec.f_start_hz / beta);
         curve_ = beta;
         log_ = true;
     }

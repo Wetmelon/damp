@@ -68,7 +68,7 @@ namespace detail {
 
 namespace design {
 
-/** @brief The LFSR's masks under the designs' own detail: PRBSConfig checks a seed against them as the generator runs it. */
+/** @brief The LFSR's masks under the designs' own detail: PRBSSpec checks a seed against them as the generator runs it. */
 namespace detail {
 
 using ::damp::detail::prbs_bit_mask;
@@ -77,30 +77,30 @@ using ::damp::detail::prbs_feedback_mask;
 } // namespace detail
 
 /**
- * @struct PRBSConfig
+ * @struct PRBSSpec
  * @brief Sets a pseudo-random binary sequence's two levels, its length, the time each chip lasts, and its seed.
  *
- * The command is `+amplitude` or `-amplitude` for each chip, one `clock_period_s` long. An order `n`
- * gives a sequence of @f$2^n - 1@f$ chips, so the test lasts @f$(2^n - 1)@f$ times `clock_period_s`.
+ * The command is `+amplitude` or `-amplitude` for each chip, one `clock_period` long. An order `n`
+ * gives a sequence of @f$2^n - 1@f$ chips, so the test lasts @f$(2^n - 1)@f$ times `clock_period`.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct PRBSConfig {
+struct PRBSSpec {
     static constexpr size_t kMinOrder = 2;  ///< Smallest lfsr_order
     static constexpr size_t kMaxOrder = 16; ///< Largest lfsr_order
 
-    T        amplitude{T{1}};                       ///< Level A of the command, which is +A or −A [units of u], finite and > 0 (default 1)
-    size_t   lfsr_order{10};                        ///< Order n of the shift register, from 2 to 16 (default 10): 2ⁿ − 1 chips
-    T        clock_period_s{static_cast<T>(0.001)}; ///< Time each chip lasts [s], finite and > 0 (default 1e-3)
-    uint32_t seed{1u};                              ///< Start state of the shift register, its lfsr_order low bits not all 0 (default 1): another seed starts the same sequence elsewhere
+    T        amplitude{T{1}};                     ///< Level A of the command, which is +A or −A [units of u], finite and > 0 (default 1)
+    size_t   lfsr_order{10};                      ///< Order n of the shift register, from 2 to 16 (default 10): 2ⁿ − 1 chips
+    T        clock_period{static_cast<T>(0.001)}; ///< Time each chip lasts [s], finite and > 0 (default 1e-3)
+    uint32_t seed{1u};                            ///< Start state of the shift register, its lfsr_order low bits not all 0 (default 1): another seed starts the same sequence elsewhere
 
     /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
         }
-        if (!damp::finite_positive(clock_period_s)) {
+        if (!damp::finite_positive(clock_period)) {
             return false;
         }
         if (lfsr_order < kMinOrder || lfsr_order > kMaxOrder) {
@@ -116,27 +116,27 @@ struct PRBSConfig {
         return true;
     }
 
-    /** @brief The same configuration in another scalar. */
+    /** @brief The same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PRBSConfig<U> as() const {
+    [[nodiscard]] constexpr PRBSSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
  * @struct PRBSResult
- * @brief Design result for a PRBS: its configuration, its length in chips, its period, and whether and
+ * @brief Design result for a PRBS: its spec, its length in chips, its period, and whether and
  *        why it failed. PRBS runs it.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] PRBSResult {
-    PRBSConfig<T> config{};                                ///< The configuration, as given
-    size_t        period_bits{0};                          ///< Length of the sequence in chips, 2ⁿ − 1; 0 for a failed design
-    bool          success{false};                          ///< True when status == DesignStatus::ok
-    T             Ts{0};                                   ///< Sample period of step() [s]
-    DesignStatus  status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    PRBSSpec<T>  spec{};                                  ///< The spec, as given
+    size_t       period_bits{0};                          ///< Length of the sequence in chips, 2ⁿ − 1; 0 for a failed design
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    T            Ts{0};                                   ///< Sample period of step() [s]
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -157,23 +157,23 @@ struct [[nodiscard]] PRBSResult {
  * call `step()` once per tick until `done()`.
  *
  * The sequence is of maximal length: an order `n` gives @f$2^n - 1@f$ chips before it repeats. The
- * level can change only every `clock_period_s`, one chip.
+ * level can change only every `clock_period`, one chip.
  *
  * @code
  * constexpr double kTs = 1e-2;
- * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period_s = 0.1}, kTs); // 127 chips, 12.7 s
+ * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period = 0.1}, kTs); // 127 chips, 12.7 s
  * static constinit PRBS excitation{kPrbs.as<float>()}; // PRBS<float>
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
  *
- * @param config Level, order, chip period, and seed.
- * @param Ts     Sample period of `step()` [s], finite, positive, and at most `clock_period_s`.
- * @return Design result (@ref PRBSResult) holding the configuration, the length in chips, Ts, and the status.
+ * @param spec Level, order, chip period, and seed.
+ * @param Ts     Sample period of `step()` [s], finite, positive, and at most `clock_period`.
+ * @return Design result (@ref PRBSResult) holding the spec, the length in chips, Ts, and the status.
  *
  * @par Errors
- * - `invalid_sample_time`: `Ts` is not finite and positive, or is above `clock_period_s`, where
+ * - `invalid_sample_time`: `Ts` is not finite and positive, or is above `clock_period`, where
  *   `step()` would skip chips.
- * - `invalid_parameter`: `amplitude` or `clock_period_s` is not finite and positive, `lfsr_order` is
+ * - `invalid_parameter`: `amplitude` or `clock_period` is not finite and positive, `lfsr_order` is
  *   not from 2 to 16, or the `lfsr_order` low bits of `seed` are all 0.
  *
  * @par Algorithm
@@ -184,10 +184,10 @@ struct [[nodiscard]] PRBSResult {
  */
 template<typename T = double>
 constexpr PRBSResult<T>
-prbs(const PRBSConfig<T>& config, T Ts) {
-    const bool    valid = config.valid() && damp::finite_positive(Ts) && (Ts <= config.clock_period_s);
-    PRBSResult<T> result{.config = config, .period_bits = valid ? ((size_t{1} << config.lfsr_order) - size_t{1}) : size_t{0}, .Ts = Ts};
-    return detail::set_status(result, detail::checked_status(damp::finite_positive(Ts) && (!config.valid() || Ts <= config.clock_period_s), config.valid()));
+prbs(const PRBSSpec<T>& spec, T Ts) {
+    const bool    valid = spec.valid() && damp::finite_positive(Ts) && (Ts <= spec.clock_period);
+    PRBSResult<T> result{.spec = spec, .period_bits = valid ? ((size_t{1} << spec.lfsr_order) - size_t{1}) : size_t{0}, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_positive(Ts) && (!spec.valid() || Ts <= spec.clock_period), spec.valid()));
 }
 
 } // namespace design
@@ -203,7 +203,7 @@ prbs(const PRBSConfig<T>& config, T Ts) {
  *
  * @code
  * constexpr double kTs = 1e-2;
- * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period_s = 0.1}, kTs); // 127 chips, 12.7 s
+ * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period = 0.1}, kTs); // 127 chips, 12.7 s
  * static constinit PRBS excitation{kPrbs.as<float>()}; // PRBS<float>
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
@@ -224,7 +224,7 @@ public:
 
     /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), inv_clock_(inverse_clock(design.config)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
+        : spec_(design.spec), inv_clock_(inverse_clock(design.spec)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -234,7 +234,7 @@ public:
     /**
      * @brief Returns the sequence's level at the time @p t, and does not move the internal state.
      * @param t Time [s]; a negative one reads as 0
-     * @return `+amplitude` or `-amplitude` for the chip ⌊t / clock_period_s⌋, the sequence repeated past one period
+     * @return `+amplitude` or `-amplitude` for the chip ⌊t / clock_period⌋, the sequence repeated past one period
      */
     [[nodiscard]] constexpr T step(T t) const {
         if (!valid_) {
@@ -253,7 +253,7 @@ public:
 
         uint32_t state = seeded_state();
         for (size_t i = 0; i < chips; ++i) {
-            state = detail::prbs_advance(state, config_.lfsr_order);
+            state = detail::prbs_advance(state, spec_.lfsr_order);
         }
 
         return output_from_state(state);
@@ -268,21 +268,21 @@ public:
         const T out = output_from_state(state_);
         elapsed_chip_time_ += Ts_;
 
-        while (elapsed_chip_time_ >= config_.clock_period_s && !done()) {
-            elapsed_chip_time_ -= config_.clock_period_s;
-            state_ = detail::prbs_advance(state_, config_.lfsr_order);
+        while (elapsed_chip_time_ >= spec_.clock_period && !done()) {
+            elapsed_chip_time_ -= spec_.clock_period;
+            state_ = detail::prbs_advance(state_, spec_.lfsr_order);
             ++chips_generated_;
         }
 
         return out;
     }
 
-    /** @brief True when one period of the sequence is over at the time @p t [s], t ≥ period_bits()·clock_period_s. */
+    /** @brief True when one period of the sequence is over at the time @p t [s], t ≥ period_bits()·clock_period. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
         }
-        const T period_duration = static_cast<T>(period_bits()) * config_.clock_period_s;
+        const T period_duration = static_cast<T>(period_bits()) * spec_.clock_period;
         return t >= period_duration;
     }
 
@@ -298,12 +298,12 @@ public:
         elapsed_chip_time_ = T{0};
     }
 
-    /** @brief The length of the sequence in chips, 2ⁿ − 1 at order n; 0 for a configuration out of its range. */
+    /** @brief The length of the sequence in chips, 2ⁿ − 1 at order n; 0 for a spec out of its range. */
     [[nodiscard]] constexpr size_t period_bits() const {
-        if (!config_.valid()) {
+        if (!spec_.valid()) {
             return 0;
         }
-        return (size_t{1} << config_.lfsr_order) - size_t{1};
+        return (size_t{1} << spec_.lfsr_order) - size_t{1};
     }
 
     /** @brief The shift register's state, whose lowest bit selects the next level. */
@@ -312,17 +312,17 @@ public:
     }
 
 private:
-    /** @brief 1/clock_period_s of @p config, formed once for step(t): 0 for a configuration that is not valid (step(t) then returns 0) or a clock too short to invert. */
-    [[nodiscard]] static constexpr T inverse_clock(const design::PRBSConfig<T>& config) {
-        if (!config.valid()) {
+    /** @brief 1/clock_period of @p spec, formed once for step(t): 0 for a spec that is not valid (step(t) then returns 0) or a clock too short to invert. */
+    [[nodiscard]] static constexpr T inverse_clock(const design::PRBSSpec<T>& spec) {
+        if (!spec.valid()) {
             return T{0};
         }
-        return detail::invertible(config.clock_period_s) ? (T{1} / config.clock_period_s) : T{0};
+        return detail::invertible(spec.clock_period) ? (T{1} / spec.clock_period) : T{0};
     }
 
     [[nodiscard]] constexpr uint32_t seeded_state() const {
-        const uint32_t mask = detail::prbs_bit_mask(config_.lfsr_order);
-        const uint32_t seeded = config_.seed & mask;
+        const uint32_t mask = detail::prbs_bit_mask(spec_.lfsr_order);
+        const uint32_t seeded = spec_.seed & mask;
         if (seeded == 0u) {
             return 1u;
         }
@@ -330,16 +330,16 @@ private:
     }
 
     [[nodiscard]] constexpr T output_from_state(uint32_t state) const {
-        return ((state & uint32_t{1u}) != 0u) ? config_.amplitude : -config_.amplitude;
+        return ((state & uint32_t{1u}) != 0u) ? spec_.amplitude : -spec_.amplitude;
     }
 
-    design::PRBSConfig<T> config_{};
-    T                     inv_clock_{inverse_clock(design::PRBSConfig<T>{})}; ///< 1/clock_period_s, formed at construction
-    T                     Ts_{T{0}};
-    T                     elapsed_chip_time_{T{0}};
-    size_t                chips_generated_{0};
-    uint32_t              state_{1u};
-    bool                  valid_{false};
+    design::PRBSSpec<T> spec_{};
+    T                   inv_clock_{inverse_clock(design::PRBSSpec<T>{})}; ///< 1/clock_period, formed at construction
+    T                   Ts_{T{0}};
+    T                   elapsed_chip_time_{T{0}};
+    size_t              chips_generated_{0};
+    uint32_t            state_{1u};
+    bool                valid_{false};
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

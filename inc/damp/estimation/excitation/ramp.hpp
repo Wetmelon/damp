@@ -21,7 +21,7 @@ namespace damp {
 namespace design {
 
 /**
- * @struct RampConfig
+ * @struct RampSpec
  * @brief Sets a ramp's target, its rate and how long the target is held.
  *
  * The command starts at 0 and reaches `target` after `|target| / rate`.
@@ -29,10 +29,10 @@ namespace design {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct RampConfig {
-    T target{T{1}};        ///< Value the ramp ends at [units of u], finite, of either sign (default 1)
-    T rate{T{1}};          ///< Magnitude of the slope [units of u per s], finite and > 0 (default 1)
-    T hold_at_end_s{T{0}}; ///< Time at the target before done() is true [s], finite and ≥ 0 (default 0)
+struct RampSpec {
+    T target{T{1}};      ///< Value the ramp ends at [units of u], finite, of either sign (default 1)
+    T rate{T{1}};        ///< Magnitude of the slope [units of u per s], finite and > 0 (default 1)
+    T hold_at_end{T{0}}; ///< Time at the target before done() is true [s], finite and ≥ 0 (default 0)
 
     /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
@@ -42,31 +42,31 @@ struct RampConfig {
         if (!damp::finite_positive(rate)) {
             return false;
         }
-        if (!damp::finite_non_negative(hold_at_end_s)) {
+        if (!damp::finite_non_negative(hold_at_end)) {
             return false;
         }
         return true;
     }
 
-    /** @brief The same configuration in another scalar. */
+    /** @brief The same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr RampConfig<U> as() const {
+    [[nodiscard]] constexpr RampSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
  * @struct RampResult
- * @brief Design result for a ramp: its configuration, its period, and whether and why it failed. Ramp runs it.
+ * @brief Design result for a ramp: its spec, its period, and whether and why it failed. Ramp runs it.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] RampResult {
-    RampConfig<T> config{};                                ///< The configuration, as given
-    bool          success{false};                          ///< True when status == DesignStatus::ok
-    T             Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
-    DesignStatus  status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    RampSpec<T>  spec{};                                  ///< The spec, as given
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    T            Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -88,25 +88,25 @@ struct [[nodiscard]] RampResult {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kRamp = design::ramp({.target = -2.0, .rate = 4.0, .hold_at_end_s = 0.5}, kTs); // -2 after 0.5 s
+ * constexpr auto kRamp = design::ramp({.target = -2.0, .rate = 4.0, .hold_at_end = 0.5}, kTs); // -2 after 0.5 s
  * static constinit Ramp excitation{kRamp.as<float>()}; // Ramp<float>
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
  *
- * @param config Target, rate, and hold time.
+ * @param spec Target, rate, and hold time.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref RampResult) holding the configuration, Ts, and the status.
+ * @return Design result (@ref RampResult) holding the spec, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.
  * - `invalid_parameter`: `target` is not finite, `rate` is not finite and positive, or
- *   `hold_at_end_s` is negative or not finite.
+ *   `hold_at_end` is negative or not finite.
  */
 template<typename T = double>
 constexpr RampResult<T>
-ramp(const RampConfig<T>& config, T Ts = T{0}) {
-    RampResult<T> result{.config = config, .Ts = Ts};
-    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid()));
+ramp(const RampSpec<T>& spec, T Ts = T{0}) {
+    RampResult<T> result{.spec = spec, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), spec.valid()));
 }
 
 } // namespace design
@@ -116,12 +116,12 @@ ramp(const RampConfig<T>& config, T Ts = T{0}) {
  * @brief Generates a ramp, which moves a command from 0 to a target at a constant rate and holds it there.
  *
  * Call `step()` once per tick: it returns the ramp's value, then the target. `done()` is true once the
- * target has been held for `hold_at_end_s`, and `step()` goes on returning the target after that.
+ * target has been held for `hold_at_end`, and `step()` goes on returning the target after that.
  * `step(t)` evaluates the signal at a time you give and does not move the internal time.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kRamp = design::ramp({.target = -2.0, .rate = 4.0, .hold_at_end_s = 0.5}, kTs); // -2 after 0.5 s
+ * constexpr auto kRamp = design::ramp({.target = -2.0, .rate = 4.0, .hold_at_end = 0.5}, kTs); // -2 after 0.5 s
  * static constinit Ramp excitation{kRamp.as<float>()}; // Ramp<float>
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
@@ -142,7 +142,7 @@ public:
 
     /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr Ramp(const design::RampResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), ramp_s_(design.success ? (damp::abs(design.config.target) / design.config.rate) : T{0}), Ts_(design.Ts), valid_(design.success) {
+        : spec_(design.spec), ramp_s_(design.success ? (damp::abs(design.spec.target) / design.spec.rate) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -161,10 +161,10 @@ public:
         const T tc = damp::max(t, T{0});
         const T tr = ramp_duration();
         if (tc >= tr) {
-            return config_.target;
+            return spec_.target;
         }
 
-        const T slope = damp::copysign(config_.rate, config_.target);
+        const T slope = damp::copysign(spec_.rate, spec_.target);
         return slope * tc;
     }
 
@@ -177,12 +177,12 @@ public:
         return out;
     }
 
-    /** @brief True when the ramp and its hold are over at the time @p t [s], t ≥ ramp_duration() + hold_at_end_s, and for a failed design. */
+    /** @brief True when the ramp and its hold are over at the time @p t [s], t ≥ ramp_duration() + hold_at_end, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
         }
-        return t >= (ramp_duration() + config_.hold_at_end_s);
+        return t >= (ramp_duration() + spec_.hold_at_end);
     }
 
     /** @brief True when the ramp and its hold are over at the internal time, and for a failed design. */
@@ -202,11 +202,11 @@ private:
     /** @brief Internal time k·Ts (a sample count, not a running sum of Ts). */
     [[nodiscard]] constexpr T elapsed() const { return static_cast<T>(k_) * Ts_; }
 
-    design::RampConfig<T> config_{};
-    T                     ramp_s_{T{0}}; ///< [s] |target|/rate, formed at construction (0 for a failed design)
-    T                     Ts_{T{0}};
-    size_t                k_{0}; ///< Samples emitted by step()
-    bool                  valid_{false};
+    design::RampSpec<T> spec_{};
+    T                   ramp_s_{T{0}}; ///< [s] |target|/rate, formed at construction (0 for a failed design)
+    T                   Ts_{T{0}};
+    size_t              k_{0}; ///< Samples emitted by step()
+    bool                valid_{false};
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

@@ -38,6 +38,8 @@ and [known limitations](docs/known_limitations.md)).
 - `TurnPhase` and `MultiTurn` read out in radians with `radians()` and are made from radians with `from_radians(rad)`, as a `TurnStep` is with `TurnStep::from_radians(w * Ts)`, so no 2π is written by hand (#544).
 - `RowVec` has `ColVec`'s `size()`, `head<L>()`, `tail<L>()`, and constructors from an array, and its `as<U>()` returns a `RowVec` (#544).
 - `DCM::to_euler()` defaults to `ZYX`, yaw, pitch, and roll, as `Quaternion::to_euler()` does (#544).
+- `design::frequency_response_estimator(spec, kTs)` designs a `FrequencyResponseEstimator` from a stepped sine's or a multi-sine's own spec, so its points are the generator's frequencies, its size is deduced, and it moves through the table in step with the `SteppedSine`; `SteppedSineSpec` gains `settle_cycles` and `blocks` (#553).
+- `Impulse` runs a design in another scalar and deduces its scalar from the result, as the other test signals do (#553).
 
 ### Changed
 
@@ -58,6 +60,10 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `blkdiag`, `hcat`, `vcat`, and `diag` refuse a float and a double together, as the operators do, where they silently gave double: convert one with `.as<U>()` (#544).
 - Breaking: `ConstMatrix<kA>` is the store a `Law` holds its matrices in, a `PatternMatrix` of constants: a 1 needs no multiply, it multiplies a `Matrix` and goes where a filter takes a `PatternMatrix`, and `to_matrix()` replaces its conversion to the matrix (#544).
 - Breaking: `complex<T>`'s parts are private, read with `real()` and `imag()`, and 0 unless given (#544).
+- Breaking: the test signals' and `first_order_plant_estimator`'s settings are `*Spec` (`StepSpec`, `ChirpSpec`, `PRBSSpec`, `SteppedSineSpec`, `FirstOrderPlantEstimatorSpec`, and the others), each result holds its `.spec`, and their times drop the `_s` suffix (`duration`, `width`, `clock_period`, `hold`, `hold_at_end`, `min_hold`, `max_hold`, and `confirm_time`, which was `settle_confirm_s`), as the library's other times are named (#553).
+- Breaking: `FrequencyResponseEstimator` runs a `design::frequency_response_estimator` and takes every sample with `push(u, y)`: `begin_bin`, `configure_bin`, `push_bank`, `coherent_block_size`, and the sample-rate constructor are gone (#553).
+- Breaking: `SteppedSineSpec::frequencies_hz` and `MultiSineSpec::tones` are C arrays, so `design::SteppedSineSpec{.frequencies_hz = {10.0, 20.0}}` deduces its size, and a multi-sine's tones take one pair of braces fewer (#553).
+- Breaking: `ModeExtractorSpec` (was `ModeExtractorConfig`), `ModeExtractorResult`, and `FrfFeatureResult` are in `design::`, and `ResonantMode::peak_gain` is `gain`, which is a valley's depth too (#553).
 
 ### Fixed
 

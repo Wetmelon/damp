@@ -669,10 +669,10 @@ TEST_SUITE("NaN guards") {
         const T w = T{2} * damp::numbers::pi_v<T> / T{20}; // 50 Hz at 1 kHz: 20 samples per cycle
         for (const T bad : non_finite<T>()) {
             for (const bool input : {false, true}) {
-                FrequencyResponseEstimator<1, T> sequential{T{1000}};
-                FrequencyResponseEstimator<1, T> bank{T{1000}};
-                REQUIRE(sequential.begin_bin(0, T{50}, 20, 3));
-                REQUIRE(bank.configure_bin(0, T{50}, 20));
+                const T                          Ts = static_cast<T>(1e-3);
+                FrequencyResponseEstimator<1, T> sequential{design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{50}}, .cycles_per_freq = 3, .blocks = 3}, Ts)};
+                FrequencyResponseEstimator<1, T> bank{design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{50}}}}, Ts)};
+                REQUIRE(sequential.size() == 1);
                 for (int k = 0; k < 60; ++k) {
                     const T    s = damp::sin(w * static_cast<T>(k));
                     const bool hit = k == 25; // in the second block of three
@@ -680,7 +680,7 @@ TEST_SUITE("NaN guards") {
                     const T    y = (hit && !input) ? bad : T{2} * s;
                     const bool done = sequential.push(u, y);
                     CHECK(done == (k == 59));
-                    if (bank.push_bank(u, y)) {
+                    if (bank.push(u, y)) {
                         CHECK(bank.point(0).valid == (k != 39)); // only its own block is lost
                     }
                 }
@@ -902,18 +902,16 @@ TEST_SUITE("NaN guards") {
         }
     }
 
-    TEST_CASE_TEMPLATE("frequency-response bins refuse a non-finite frequency or sample rate", T, float, double) {
+    TEST_CASE_TEMPLATE("a frequency-response estimator refuses a non-finite frequency or sample time", T, float, double) {
+        const T Ts = static_cast<T>(1e-3);
         for (const T bad : non_finite<T>()) {
-            CHECK(FrequencyResponseEstimator<4, T>::coherent_block_size(bad, T{1000}, 10) == 1);
-            CHECK(FrequencyResponseEstimator<4, T>::coherent_block_size(T{50}, bad, 10) == 1);
-            FrequencyResponseEstimator<4, T> fre{T{1000}};
-            CHECK_FALSE(fre.configure_bin(0, bad, 100));
-            CHECK_FALSE(fre.begin_bin(0, bad, 100));
-            FrequencyResponseEstimator<4, T> no_rate{bad};
-            CHECK_FALSE(no_rate.configure_bin(0, T{10}, 100));
+            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<2, T>{.frequencies_hz = {T{10}, bad}}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{10}}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = bad}}}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{10}}}}, bad).status == DesignStatus::invalid_sample_time);
         }
-        FrequencyResponseEstimator<4, T> fre{T{1000}};
-        CHECK(fre.configure_bin(0, T{10}, 100));
+        CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{10}}}, Ts).success);
+        CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{10}}}}, Ts).success);
     }
 
     TEST_CASE_TEMPLATE("INS and attitude steps hold on a non-finite dt", T, float, double) {
@@ -1199,9 +1197,9 @@ TEST_SUITE("NaN guards") {
             CHECK(design::rls<1>({.memory = T{1}}, bad).status == DesignStatus::invalid_sample_time);
 
             CHECK(design::first_order_plant_estimator({.memory = T{1}}, bad).status == DesignStatus::invalid_sample_time);
-            for (T design::FirstOrderPlantEstimatorConfig<T>::* field :
-                 {&design::FirstOrderPlantEstimatorConfig<T>::memory, &design::FirstOrderPlantEstimatorConfig<T>::p0, &design::FirstOrderPlantEstimatorConfig<T>::confidence_scale}) {
-                design::FirstOrderPlantEstimatorConfig<T> cfg{.memory = T{1}};
+            for (T design::FirstOrderPlantEstimatorSpec<T>::* field :
+                 {&design::FirstOrderPlantEstimatorSpec<T>::memory, &design::FirstOrderPlantEstimatorSpec<T>::p0, &design::FirstOrderPlantEstimatorSpec<T>::confidence_scale}) {
+                design::FirstOrderPlantEstimatorSpec<T> cfg{.memory = T{1}};
                 REQUIRE(design::first_order_plant_estimator(cfg, ts).success);
                 cfg.*field = bad;
                 CHECK(design::first_order_plant_estimator(cfg, ts).status == DesignStatus::invalid_parameter);
@@ -1241,8 +1239,8 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(design::state_variable_filter({.corner = bad}, static_cast<T>(0.01)).success);
             CHECK_FALSE(design::state_variable_filter({.corner = T{10}}, bad).success);
 
-            const design::PRBSConfig<T> cfg{.amplitude = T{1}, .lfsr_order = 5, .clock_period_s = static_cast<T>(0.1), .seed = 0x1u};
-            auto                        prbs = design::prbs(cfg, static_cast<T>(0.1));
+            const design::PRBSSpec<T> cfg{.amplitude = T{1}, .lfsr_order = 5, .clock_period = static_cast<T>(0.1), .seed = 0x1u};
+            auto                      prbs = design::prbs(cfg, static_cast<T>(0.1));
             REQUIRE(prbs.success);
             prbs.Ts = bad;
             PRBS<T> seq{prbs};

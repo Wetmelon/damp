@@ -42,7 +42,7 @@ inline constexpr std::size_t kPrbsOrder = 7;  // 2⁷ − 1 = 127 levels, 12.7 s
 inline constexpr auto kEst = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, kTs);
 
 /** @brief The excitation: a maximal-length PRBS of ±kTorque, one level every kChipTime, one period */
-inline constexpr auto kPrbs = design::prbs({.amplitude = kTorque, .lfsr_order = kPrbsOrder, .clock_period_s = kChipTime}, kTs);
+inline constexpr auto kPrbs = design::prbs({.amplitude = kTorque, .lfsr_order = kPrbsOrder, .clock_period = kChipTime}, kTs);
 
 /** @brief The axis's inertia and viscous friction, and whether the estimate gives them */
 struct MechanicalParams {

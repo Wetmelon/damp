@@ -83,7 +83,7 @@ namespace damp {
 namespace design {
 
 /**
- * @struct FirstOrderPlantEstimatorConfig
+ * @struct FirstOrderPlantEstimatorSpec
  * @brief Specifies the RLS memory, prior covariance, and confidence scaling for a first-order
  *        plant estimator; Ts is passed separately.
  *
@@ -92,7 +92,7 @@ namespace design {
  * @tparam T Scalar type (deduced from memory when the type is named)
  */
 template<typename T = double>
-struct FirstOrderPlantEstimatorConfig {
+struct FirstOrderPlantEstimatorSpec {
     T                        memory{damp::numeric_limits<T>::max()}; ///< RLS memory time constant τ [s], > 0: each update weights the past by exp(−Ts/τ) (default max(): no forgetting)
     damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< RLS initial covariance scale in P₀ = p₀·I, > 0 (large = weak prior; default 100)
     damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() equals 0.5, > 0 (default 1e-3)
@@ -178,7 +178,7 @@ using first_order_plant_estimator_options = rls_options;
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const FirstOrderPlantEstimatorConfig<T>& config, T Ts, const Opts&... opts) {
+constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const FirstOrderPlantEstimatorSpec<T>& config, T Ts, const Opts&... opts) {
     using Result = FirstOrderPlantEstimatorResult<T>;
     detail::first_order_plant_estimator_options::check<Opts...>();
     const auto rls = detail::rls_design<2>(RLSGains<T>{config.memory, config.p0}, Ts, opts...);

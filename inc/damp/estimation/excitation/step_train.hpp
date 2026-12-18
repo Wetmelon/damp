@@ -20,26 +20,26 @@ namespace damp {
 namespace design {
 
 /**
- * @struct StepTrainConfig
+ * @struct StepTrainSpec
  * @brief Sets a step train's two levels, how long each is held, and how many cycles it runs.
  *
- * One cycle is `+amplitude` for `hold_s`, then `-amplitude` for `hold_s`. The train lasts
- * `2 * cycles * hold_s`.
+ * One cycle is `+amplitude` for `hold`, then `-amplitude` for `hold`. The train lasts
+ * `2 * cycles * hold`.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct StepTrainConfig {
-    T      amplitude{T{1}};             ///< Level A of the command, which alternates between +A and −A [units of u], finite and > 0 (default 1)
-    T      hold_s{static_cast<T>(0.1)}; ///< Time each level is held [s], finite and > 0 (default 0.1)
-    size_t cycles{1};                   ///< Number of cycles, each one +A then −A, ≥ 1 (default 1)
+struct StepTrainSpec {
+    T      amplitude{T{1}};           ///< Level A of the command, which alternates between +A and −A [units of u], finite and > 0 (default 1)
+    T      hold{static_cast<T>(0.1)}; ///< Time each level is held [s], finite and > 0 (default 0.1)
+    size_t cycles{1};                 ///< Number of cycles, each one +A then −A, ≥ 1 (default 1)
 
     /** @brief True when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
         }
-        if (!damp::finite_positive(hold_s)) {
+        if (!damp::finite_positive(hold)) {
             return false;
         }
         if (cycles == 0) {
@@ -48,25 +48,25 @@ struct StepTrainConfig {
         return true;
     }
 
-    /** @brief The same configuration in another scalar. */
+    /** @brief The same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr StepTrainConfig<U> as() const {
+    [[nodiscard]] constexpr StepTrainSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
  * @struct StepTrainResult
- * @brief Design result for a step train: its configuration, its period, and whether and why it failed. StepTrain runs it.
+ * @brief Design result for a step train: its spec, its period, and whether and why it failed. StepTrain runs it.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] StepTrainResult {
-    StepTrainConfig<T> config{};                                ///< The configuration, as given
-    bool               success{false};                          ///< True when status == DesignStatus::ok
-    T                  Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
-    DesignStatus       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    StepTrainSpec<T> spec{};                                  ///< The spec, as given
+    bool             success{false};                          ///< True when status == DesignStatus::ok
+    T                Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus     status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -87,24 +87,24 @@ struct [[nodiscard]] StepTrainResult {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold_s = 0.2, .cycles = 4}, kTs);
+ * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold = 0.2, .cycles = 4}, kTs);
  * static constinit StepTrain excitation{kTrain.as<float>()}; // StepTrain<float>
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
  *
- * @param config Level, hold time, and number of cycles.
+ * @param spec Level, hold time, and number of cycles.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref StepTrainResult) holding the configuration, Ts, and the status.
+ * @return Design result (@ref StepTrainResult) holding the spec, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.
- * - `invalid_parameter`: `amplitude` or `hold_s` is not finite and positive, or `cycles` is 0.
+ * - `invalid_parameter`: `amplitude` or `hold` is not finite and positive, or `cycles` is 0.
  */
 template<typename T = double>
 constexpr StepTrainResult<T>
-step_train(const StepTrainConfig<T>& config, T Ts = T{0}) {
-    StepTrainResult<T> result{.config = config, .Ts = Ts};
-    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid()));
+step_train(const StepTrainSpec<T>& spec, T Ts = T{0}) {
+    StepTrainResult<T> result{.spec = spec, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), spec.valid()));
 }
 
 } // namespace design
@@ -118,7 +118,7 @@ step_train(const StepTrainConfig<T>& config, T Ts = T{0}) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold_s = 0.2, .cycles = 4}, kTs);
+ * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold = 0.2, .cycles = 4}, kTs);
  * static constinit StepTrain excitation{kTrain.as<float>()}; // StepTrain<float>
  * // each tick, until excitation.done(): u = excitation.step();
  * @endcode
@@ -139,7 +139,7 @@ public:
 
     /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
     constexpr StepTrain(const design::StepTrainResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), inv_hold_((design.success && detail::invertible(design.config.hold_s)) ? (T{1} / design.config.hold_s) : T{0}), Ts_(design.Ts), valid_(design.success) {
+        : spec_(design.spec), inv_hold_((design.success && detail::invertible(design.spec.hold)) ? (T{1} / design.spec.hold) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -160,8 +160,8 @@ public:
             return T{0};
         }
 
-        const auto segment = static_cast<size_t>(damp::floor(tc * inv_hold_)); // t/hold_s, by 1/hold_s formed at construction
-        return (segment % 2u == 0u) ? config_.amplitude : -config_.amplitude;
+        const auto segment = static_cast<size_t>(damp::floor(tc * inv_hold_)); // t/hold, by 1/hold formed at construction
+        return (segment % 2u == 0u) ? spec_.amplitude : -spec_.amplitude;
     }
 
     /** @brief Returns the step train's value at the internal time, and advances that time by Ts. */
@@ -173,12 +173,12 @@ public:
         return out;
     }
 
-    /** @brief True when the cycles are complete at the time @p t [s], t ≥ 2·cycles·hold_s, and for a failed design. */
+    /** @brief True when the cycles are complete at the time @p t [s], t ≥ 2·cycles·hold, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
         }
-        const T total = static_cast<T>(2u * config_.cycles) * config_.hold_s;
+        const T total = static_cast<T>(2u * spec_.cycles) * spec_.hold;
         return t >= total;
     }
 
@@ -196,11 +196,11 @@ private:
     /** @brief Internal time k·Ts (a sample count, not a running sum of Ts). */
     [[nodiscard]] constexpr T elapsed() const { return static_cast<T>(k_) * Ts_; }
 
-    design::StepTrainConfig<T> config_{};
-    T                          inv_hold_{T{0}}; ///< 1/hold_s, formed at construction
-    T                          Ts_{T{0}};
-    size_t                     k_{0}; ///< Samples emitted by step()
-    bool                       valid_{false};
+    design::StepTrainSpec<T> spec_{};
+    T                        inv_hold_{T{0}}; ///< 1/hold, formed at construction
+    T                        Ts_{T{0}};
+    size_t                   k_{0}; ///< Samples emitted by step()
+    bool                     valid_{false};
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
