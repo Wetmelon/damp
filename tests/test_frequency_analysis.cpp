@@ -96,6 +96,24 @@ TEST_SUITE("Analysis - Controllability and Observability") {
         CHECK(stability::is_controllable(A, B));
     }
 
+    TEST_CASE_TEMPLATE("is_controllable and is_observable take a StateSpace, in either time domain", T, float, double) {
+        //! Two decoupled modes: the input drives the first only, the output reads the second only
+        const StateSpace sys{
+            .A = Matrix<2, 2, T>{{T{-1}, T{0}}, {T{0}, T{-2}}},
+            .B = Matrix<2, 1, T>{{T{1}}, {T{0}}},
+            .C = Matrix<1, 2, T>{{T{0}, T{1}}},
+        };
+        CHECK_FALSE(stability::is_controllable(sys));
+        CHECK_FALSE(stability::is_observable(sys));
+        CHECK(stability::is_controllable(sys) == stability::is_controllable(sys.A, sys.B));
+
+        StateSpace coupled = sys;
+        coupled.A(1, 0) = T{1};           // the first mode now drives the second, which the output reads
+        coupled.Ts = static_cast<T>(0.1); // the test is the same in discrete time
+        CHECK(stability::is_controllable(coupled));
+        CHECK(stability::is_observable(coupled));
+    }
+
     TEST_CASE("Matrix rank computation") {
         // Full rank 3x3
         Matrix M1{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};

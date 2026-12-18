@@ -64,7 +64,8 @@ namespace detail {
 /** @brief The error poles of a filter on @p sys with the innovation gain `M`: eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ); zero when the eigenvalues do not converge. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::array<damp::complex<T>, NX> filter_error_poles(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NY, T>& M) {
-    return stability::closed_loop_poles(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(Matrix<NY, NX, T>(sys.C * sys.A).transpose()), Matrix<NY, NX, T>(M.transpose()));
+    const auto e = stability::closed_loop_poles(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(Matrix<NY, NX, T>(sys.C * sys.A).transpose()), Matrix<NY, NX, T>(M.transpose()));
+    return e ? *e : damp::array<damp::complex<T>, NX>{};
 }
 
 /** @brief True when every entry of the model (A, B, C, D, G, H) is finite. */

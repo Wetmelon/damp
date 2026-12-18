@@ -389,60 +389,61 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
 } // namespace detail
 
 /**
- * @brief Continuous/discrete controllability Gramian W_c.
+ * @brief Computes the controllability Gramian W_c of a model, in its time domain.
  *
- * Solves the Lyapunov equation whose solution measures how strongly each state
- * direction is excited by the input:
- * - continuous: @f$ A W_c + W_c A^\top + B B^\top = 0 @f$
- * - discrete:   @f$ A W_c A^\top - W_c + B B^\top = 0 @f$
+ * Solves the Lyapunov equation that measures how strongly each state direction is excited by the
+ * input, continuous or discrete as `sys.Ts` says:
+ * - continuous (Ts = 0): @f$ A W_c + W_c A^\top + B B^\top = 0 @f$
+ * - discrete (Ts > 0):   @f$ A W_c A^\top - W_c + B B^\top = 0 @f$
  *
- * @f$ W_c \succ 0 @f$ iff @f$ (A,B) @f$ is controllable. The Gramian is finite only
- * for a stable @f$ A @f$ (Hurwitz / Schur); an unstable @f$ A @f$ returns
- * damp::nullopt even when the Lyapunov equation itself is solvable.
+ * @f$ W_c \succ 0 @f$ iff @f$ (A,B) @f$ is controllable. The Gramian is finite only for a stable
+ * @f$ A @f$ (Hurwitz / Schur); an unstable @f$ A @f$ returns damp::nullopt even when the Lyapunov
+ * equation itself is solvable. Only A, B, and Ts are read.
+ *
+ * @code
+ * constexpr StateSpace sys{.A = {{-1.0, 0.0}, {0.0, -2.0}}, .B = {{1.0}, {1.0}}, .C = {{1.0, 0.0}}};
+ * constexpr auto       Wc = stability::controllability_gramian(sys); // continuous: Ts = 0
+ * @endcode
  *
  * @note Compare with MATLAB®'s @c gram(sys,'c').
  * @see observability_gramian(), damp::lyap(), damp::dlyap().
  *
- * @param A        State matrix (NX × NX).
- * @param B        Input matrix (NX × NU).
- * @param discrete false → continuous-time, true → discrete-time.
- * @return W_c (NX × NX), or damp::nullopt if A is not stable or the solve is singular.
+ * @param sys Model, continuous or discrete.
+ * @return W_c (NX × NX), or damp::nullopt if A is not stable, the solve is singular, or Ts gives no
+ *         time domain (negative or not finite).
  */
-template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> controllability_gramian(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NU, T>& B,
-    bool                     discrete = false
-) {
-    return detail::gramian_lyapunov(A, Matrix<NX, NX, T>{B * B.transpose()}, discrete);
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> controllability_gramian(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    if (!sys.is_discrete() && !sys.is_continuous()) {
+        return damp::nullopt; // no time domain
+    }
+    return detail::gramian_lyapunov(sys.A, Matrix<NX, NX, T>{sys.B * sys.B.transpose()}, sys.is_discrete());
 }
 
 /**
- * @brief Continuous/discrete observability Gramian W_o.
+ * @brief Computes the observability Gramian W_o of a model, in its time domain.
  *
- * Solves the dual Lyapunov equation measuring how strongly each state direction
- * shows up in the output:
- * - continuous: @f$ A^\top W_o + W_o A + C^\top C = 0 @f$
- * - discrete:   @f$ A^\top W_o A - W_o + C^\top C = 0 @f$
+ * Solves the dual Lyapunov equation that measures how strongly each state direction shows up in the
+ * output, continuous or discrete as `sys.Ts` says:
+ * - continuous (Ts = 0): @f$ A^\top W_o + W_o A + C^\top C = 0 @f$
+ * - discrete (Ts > 0):   @f$ A^\top W_o A - W_o + C^\top C = 0 @f$
  *
- * @f$ W_o \succ 0 @f$ iff @f$ (A,C) @f$ is observable. The Gramian is finite only
- * for a stable @f$ A @f$; an unstable @f$ A @f$ returns damp::nullopt.
+ * @f$ W_o \succ 0 @f$ iff @f$ (A,C) @f$ is observable. The Gramian is finite only for a stable
+ * @f$ A @f$; an unstable @f$ A @f$ returns damp::nullopt. Only A, C, and Ts are read.
  *
  * @note Compare with MATLAB®'s @c gram(sys,'o').
  * @see controllability_gramian(), damp::lyap(), damp::dlyap().
  *
- * @param A        State matrix (NX × NX).
- * @param C        Output matrix (NY × NX).
- * @param discrete false → continuous-time, true → discrete-time.
- * @return W_o (NX × NX), or damp::nullopt if A is not stable or the solve is singular.
+ * @param sys Model, continuous or discrete.
+ * @return W_o (NX × NX), or damp::nullopt if A is not stable, the solve is singular, or Ts gives no
+ *         time domain (negative or not finite).
  */
-template<size_t NX, size_t NY, typename T = double>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> observability_gramian(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NY, NX, T>& C,
-    bool                     discrete = false
-) {
-    return detail::gramian_lyapunov(A.transpose(), Matrix<NX, NX, T>{C.transpose() * C}, discrete);
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> observability_gramian(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    if (!sys.is_discrete() && !sys.is_continuous()) {
+        return damp::nullopt; // no time domain
+    }
+    return detail::gramian_lyapunov(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NX, T>{sys.C.transpose() * sys.C}, sys.is_discrete());
 }
 
 /**
@@ -490,6 +491,32 @@ template<size_t NX, size_t NU, typename T = double>
 template<size_t NX, size_t NY, typename T = double>
 [[nodiscard]] constexpr bool is_observable(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C) {
     return detail::controllable_subspace(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), static_cast<T>(NX) * T{64} * eps<T>()).dim == NX;
+}
+
+/**
+ * @brief Check if the pair (A, B) of @p sys is controllable
+ *
+ * As is_controllable(A, B): controllability does not depend on the time domain, so Ts is not read.
+ *
+ * @param sys State-space model; only A and B are used
+ * @return true if (A, B) is controllable
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr bool is_controllable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    return is_controllable(sys.A, sys.B);
+}
+
+/**
+ * @brief Check if the pair (A, C) of @p sys is observable
+ *
+ * As is_observable(A, C): observability does not depend on the time domain, so Ts is not read.
+ *
+ * @param sys State-space model; only A and C are used
+ * @return true if (A, C) is observable
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr bool is_observable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    return is_observable(sys.A, sys.C);
 }
 
 /**
@@ -582,11 +609,6 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * Computes the eigenvalues of the closed-loop state matrix A_cl = A - B*K.
  * These poles determine the closed-loop system dynamics.
  *
- * If the eigen solver does not converge, returns all zeros rather than
- * uninitialized/garbage pole locations. Callers that set design @c success from
- * the Riccati/gain path alone (e.g. LQR) keep @c success true when K is valid;
- * an all-zero pole list signals that pole reporting failed independently of K.
- *
  * @tparam NX  Number of states
  * @tparam NU  Number of inputs
  * @tparam T   Numeric type (default: double)
@@ -594,18 +616,18 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param B    Control input matrix
  * @param K    State feedback gain matrix (u = -K*x)
  *
- * @return The closed-loop pole locations (eigenvalues as complex numbers);
- *         all zeros if eigenvalue computation does not converge
+ * @return The closed-loop pole locations (eigenvalues as complex numbers), or damp::nullopt when the
+ *         eigenvalue computation does not converge
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr damp::array<damp::complex<T>, NX> closed_loop_poles(
+[[nodiscard]] constexpr damp::optional<damp::array<damp::complex<T>, NX>> closed_loop_poles(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NU, NX, T>& K
 ) {
     const auto eigen = mat::compute_eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
     if (!eigen.success) {
-        return damp::array<damp::complex<T>, NX>{};
+        return damp::nullopt;
     }
     return eigen.values;
 }

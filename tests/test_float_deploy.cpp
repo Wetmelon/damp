@@ -164,7 +164,7 @@ TEST_SUITE("Float deploy") {
         CHECK(cart_lqr_f.success);
         CHECK(cart_lqr_f.is_stable());
 
-        const auto poles = stability::closed_loop_poles(cart_Ad_f, cart_Bd_f, cart_lqr_f.K);
+        const auto poles = stability::closed_loop_poles(cart_Ad_f, cart_Bd_f, cart_lqr_f.K).value();
         CHECK(strictly_schur(cart_Ad_f - (cart_Bd_f * cart_lqr_f.K)));
         for (size_t i = 0; i < 4; ++i) {
             CHECK(poles[i].abs() < 1.0f);
@@ -182,7 +182,7 @@ TEST_SUITE("Float deploy") {
         CHECK(pend_lqr_f.success);
         CHECK(pend_lqr_f.is_stable());
 
-        const auto poles = stability::closed_loop_poles(pend_Ad_f, pend_Bd_f, pend_lqr_f.K);
+        const auto poles = stability::closed_loop_poles(pend_Ad_f, pend_Bd_f, pend_lqr_f.K).value();
         CHECK(strictly_schur(pend_Ad_f - (pend_Bd_f * pend_lqr_f.K)));
         for (size_t i = 0; i < 2; ++i) {
             CHECK(poles[i].abs() < 1.0f);
@@ -201,7 +201,7 @@ TEST_SUITE("Float deploy") {
         const auto Acl = kf_f.sys.A - (kf_f.L * kf_f.sys.C);
         CHECK(strictly_schur(Acl));
         // Dual closed-loop poles of (Aᵀ − Cᵀ Lᵀ) = eig(A − LC).
-        const auto poles = stability::closed_loop_poles(kf_At_f, kf_Ct_f, kf_f.L.transpose());
+        const auto poles = stability::closed_loop_poles(kf_At_f, kf_Ct_f, kf_f.L.transpose()).value();
         for (size_t i = 0; i < 2; ++i) {
             CHECK(poles[i].abs() < 1.0f);
         }

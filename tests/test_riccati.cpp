@@ -1482,17 +1482,17 @@ TEST_SUITE("the poles a design reports are its closed loop's") {
 
         const auto c = design::detail::continuous_lqr(A, B, Q, R);
         REQUIRE(c.success);
-        check_poles(c.e, stability::closed_loop_poles(A, B, c.K), Matrix<4, 4, T>(A - (B * c.K)).norm());
+        check_poles(c.e, stability::closed_loop_poles(A, B, c.K).value(), Matrix<4, 4, T>(A - (B * c.K)).norm());
 
         const StateSpace plant{.A = A, .B = B, .C = Matrix<1, 4, T>{{T{1}, T{0}, T{0}, T{0}}}};
         const auto       sampled = discretize(plant, static_cast<T>(0.02)).value();
         const auto       d = design::detail::discrete_lqr(sampled.A, sampled.B, Q, R);
         REQUIRE(d.success);
-        check_poles(d.e, stability::closed_loop_poles(sampled.A, sampled.B, d.K), Matrix<4, 4, T>(sampled.A - (sampled.B * d.K)).norm());
+        check_poles(d.e, stability::closed_loop_poles(sampled.A, sampled.B, d.K).value(), Matrix<4, 4, T>(sampled.A - (sampled.B * d.K)).norm());
 
         const auto p = design::detail::place(plant, {T{-2}, T{-3}, T{-4}, T{-5}});
         REQUIRE(p.success);
-        check_poles(p.e, stability::closed_loop_poles(A, B, p.K), Matrix<4, 4, T>(A - (B * p.K)).norm());
+        check_poles(p.e, stability::closed_loop_poles(A, B, p.K).value(), Matrix<4, 4, T>(A - (B * p.K)).norm());
     }
 
     TEST_CASE_TEMPLATE("a filter's late reading leaves its delay states' poles at 0 to roundoff", T, float, double) {

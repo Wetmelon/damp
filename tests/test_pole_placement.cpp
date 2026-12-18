@@ -331,7 +331,7 @@ TEST_SUITE("pole_placement") {
         CHECK(assigned.K(0, 1) == doctest::Approx(static_cast<float>(gain.K(0, 1))));
         static_assert(!std::is_constructible_v<LQR<2, 1, float>, design::PlaceResult<2, 1>>); // the bare gain runs on no runtime
 
-        const auto e = stability::closed_loop_poles(A, B, res.K);
+        const auto e = stability::closed_loop_poles(A, B, res.K).value();
         CHECK(std::min(e[0].real(), e[1].real()) == doctest::Approx(0.9).epsilon(1e-9));
     }
 

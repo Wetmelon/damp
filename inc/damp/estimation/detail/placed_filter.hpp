@@ -120,7 +120,9 @@ template<size_t NX, size_t NY, typename T>
     }
     if (M) {
         out.M = *M;
-        out.e = stability::closed_loop_poles(At, CAt, Matrix<NY, NX, T>(M->transpose())); // the runtime's error poles
+        if (const auto e = stability::closed_loop_poles(At, CAt, Matrix<NY, NX, T>(M->transpose()))) {
+            out.e = *e; // the runtime's error poles; zero when the eigenvalues do not converge
+        }
     } else {
         //! A numerically singular: place M directly, never dividing by A. A's (near) null space
         //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
