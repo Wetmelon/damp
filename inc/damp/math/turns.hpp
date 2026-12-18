@@ -77,8 +77,7 @@ struct TurnStep {
     /** @brief Subtracts a step, wrapping as the count does. */
     [[nodiscard]] friend constexpr TurnStep operator-(TurnStep a, TurnStep b) { return a + -b; }
 
-    /** @brief @p n steps, exact: a ratio that is not whole scales the turns the step is formed from. */
-    /** @brief Multiplies a step by a whole number of ticks. */
+    /** @brief Multiplies a step by a whole number @p n, exactly: a ratio that is not whole scales the turns the step is formed from. */
     template<typename I>
         requires damp::is_integral_v<I>
     [[nodiscard]] friend constexpr TurnStep operator*(TurnStep step, I n) {
