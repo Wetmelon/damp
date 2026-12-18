@@ -44,6 +44,7 @@ and [known limitations](docs/known_limitations.md)).
 - `FirstOrderPlantEstimator::model()` gives its estimate as the `design::FOPDT` that `design::pid` tunes on (#553).
 - `AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}}` deduces its count and scalar from the largest steps (#553).
 - `PIDController::set_gains(res)` installs another `design::pid` result, such as the one on a relay test's `Ultimate`, with its point and handover, keeping the integral and the limits, as `RLS::set_gains(res)` does (#553).
+- Two examples, each with a SIL that runs the sketch's ticks: `examples/control/relay_autotune/`, a relay test whose PID is installed in the running loop, and `examples/estimation/resonance_notch/`, a resonance measured with a stepped sine and notched out (#553).
 
 ### Changed
 

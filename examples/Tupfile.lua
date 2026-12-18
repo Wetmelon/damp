@@ -36,11 +36,13 @@ local product_dirs = {
     'control/adrc',
     'control/heater_mpc',
     'control/heater_lqg',
+    'control/relay_autotune',
     'estimation/eskf',
     'estimation/ins_navigator',
     'estimation/encoder_velocity',
     'estimation/fo_plant_inertia',
     'estimation/joint_inertia',
+    'estimation/resonance_notch',
     'motor/foc',
 }
 for _, dir in ipairs(product_dirs) do
