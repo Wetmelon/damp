@@ -10,14 +10,14 @@
  * @brief Evaluates a nonlinear Dynamics or Measurement model: its Jacobians, and one RK4 step over a sample time.
  *
  * The shared machinery behind design::linearize, ExtendedKalmanFilter, and
- * UnscentedKalmanFilter; the model concepts are in concepts.hpp. A Jacobian comes from the
+ * UnscentedKalmanFilter; the model concepts are in model_concepts.hpp. A Jacobian comes from the
  * model's own jacobian(x, u) when it has one, else from central differences. The step over a
  * sample time is one classical RK4 step with the input held. DiscreteModel marks a model as discrete,
  * xₖ₊₁ = f(xₖ, uₖ), which the filters then step as it is.
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 

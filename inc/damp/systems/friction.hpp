@@ -31,7 +31,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"

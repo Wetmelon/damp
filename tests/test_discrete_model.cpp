@@ -14,13 +14,13 @@
 #include <vector>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/ukf.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/simulation/smoother.hpp"
 #include "damp/systems/dynamics.hpp"
+#include "damp/systems/model_concepts.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"

@@ -21,7 +21,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/design/linearization.hpp" // IWYU pragma: export (JacobianStep, and the linearization a trim feeds)
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"

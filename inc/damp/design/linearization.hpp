@@ -12,7 +12,7 @@
  * @defgroup linearization Nonlinear Model Linearization
  * @brief Jacobian linearization of a Dynamics / Measurement model to continuous A/B/C/D at an operating point
  *
- * Linearizes the continuous model of concepts.hpp,
+ * Linearizes the continuous model of model_concepts.hpp,
  *
  *   ẋ = f(x, u)   (Dynamics)
  *   y = h(x, u)   (Measurement)
@@ -38,7 +38,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"

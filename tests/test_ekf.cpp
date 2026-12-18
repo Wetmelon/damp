@@ -8,13 +8,13 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
+#include "damp/systems/model_concepts.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"

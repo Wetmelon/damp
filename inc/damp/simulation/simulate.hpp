@@ -70,7 +70,7 @@
 #include <vector>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -86,7 +86,7 @@ namespace damp::sim {
 namespace detail {
 
 /**
- * @brief A continuous plant as f(t, x, u): a Dynamics f(x, u) (concepts.hpp) gains an ignored
+ * @brief A continuous plant as f(t, x, u): a Dynamics f(x, u) (model_concepts.hpp) gains an ignored
  *        time argument, a time-varying f(t, x, u) passes through.
  *
  * So the one model object that design::linearize and the EKF / UKF take is also the SIL plant.
@@ -510,7 +510,7 @@ std::size_t run_sampled(
 /**
  * @brief Simulate a nonlinear plant with a controller in closed loop
  *
- * The plant dynamics are dx/dt = plant(x, u) (a Dynamics, concepts.hpp) or
+ * The plant dynamics are dx/dt = plant(x, u) (a Dynamics, model_concepts.hpp) or
  * plant(t, x, u), the output is y = output(x), and the controller computes
  * u = controller(y). At each solver step, the controller output is computed
  * from the current output, then held constant for the duration of the

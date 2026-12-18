@@ -113,8 +113,8 @@ BLOCKS: dict[str, list[str]] = {
     "LTI models": ["systems/state_space.hpp", "systems/transfer_function.hpp", "systems/zpk.hpp"],
     "Discretization": ["systems/discretization.hpp"],
     "Realizations and zeros": ["systems/realization.hpp", "systems/zeros.hpp"],
-    "Nonlinear models": ["systems/dynamics.hpp", "systems/friction.hpp"],
-    "Concepts: models, laws, and estimators": ["concepts.hpp"],
+    "Nonlinear models": ["systems/model_concepts.hpp", "systems/dynamics.hpp", "systems/friction.hpp"],
+    "Concepts: laws and estimators": ["concepts.hpp"],
     "Riccati and Lyapunov equations": ["design/riccati.hpp", "design/lyapunov.hpp"],
     "Stability tests": ["design/stability.hpp"],
     "Frequency response and margins": ["analysis/frequency.hpp", "analysis/disk_margin.hpp", "analysis/sensitivity.hpp", "analysis/norms.hpp", "analysis/poles.hpp"],
@@ -157,7 +157,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
     "Riccati and Lyapunov equations": ["dare", "care", "lyap", "dlyap"],
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
-MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: models, laws, and estimators"]
+MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: laws and estimators"]
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 

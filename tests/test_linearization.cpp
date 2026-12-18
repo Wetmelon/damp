@@ -6,13 +6,13 @@
 #include <cmath>
 #include <type_traits>
 
-#include "damp/concepts.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matlab.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

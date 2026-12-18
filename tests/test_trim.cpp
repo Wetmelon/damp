@@ -12,12 +12,12 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/trim.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/operating_point.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

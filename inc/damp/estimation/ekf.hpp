@@ -9,7 +9,7 @@
  * @file ekf.hpp
  * @brief Extended Kalman filter on a continuous nonlinear model
  *
- * The model is the continuous Dynamics ẋ = f(x, u) of concepts.hpp, a struct or a captureless
+ * The model is the continuous Dynamics ẋ = f(x, u) of model_concepts.hpp, a struct or a captureless
  * lambda: the same object design::linearize and the sim::simulate* plants take. The filter is
  * built from it, its sample time, and its process noise, a design::KalmanNoise whose density the
  * filter integrates over each step: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}}`. Each
@@ -23,7 +23,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export

@@ -12,7 +12,6 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
@@ -24,6 +23,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 #include "damp/systems/dynamics.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
 

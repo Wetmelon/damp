@@ -85,6 +85,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: pole-zero cancellation has one spelling, `design::minreal(zpk)`, as on a `StateSpace`: it returns a `MinimalZPKResult` whose `extract<NzR, NpR>()` gives the reduced `ZPK`, and refuses one that is not finite. `ZPK::cancel_matching`, `ZPK::minreal`, and `design::minreal_zpk` are gone (#545).
 - Breaking: `stability::controllability_gramian` and `observability_gramian` take a `StateSpace` and read its time domain from `Ts`, where they took (A, B) or (A, C) and a `bool discrete`, and `is_controllable` and `is_observable` take a `StateSpace` too, as `is_stable` and `is_stabilizable` do (#545).
 - Breaking: `stability::closed_loop_poles` returns an optional, empty when the eigenvalues do not converge, where it returned all zeros (#545).
+- Breaking: the nonlinear models' concepts (`Dynamics`, `Measurement`, their Jacobian types, `AnalyticDynamics`, `DiscreteDynamics`, `PatternMeasurement`, `AnalyticMeasurement`, and `ResidualMeasurement`) are in `damp/systems/model_concepts.hpp`, not `damp/concepts.hpp`, which keeps the laws' and estimators'; `control.hpp` brings both (#545).
 
 ### Fixed
 

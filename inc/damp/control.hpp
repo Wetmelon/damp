@@ -56,6 +56,7 @@
 #include "damp/systems/discretization.hpp"    // IWYU pragma: export
 #include "damp/systems/dynamics.hpp"          // IWYU pragma: export
 #include "damp/systems/friction.hpp"          // IWYU pragma: export
+#include "damp/systems/model_concepts.hpp"    // IWYU pragma: export
 #include "damp/systems/operating_point.hpp"   // IWYU pragma: export
 #include "damp/systems/realization.hpp"       // IWYU pragma: export
 #include "damp/systems/state_space.hpp"       // IWYU pragma: export
