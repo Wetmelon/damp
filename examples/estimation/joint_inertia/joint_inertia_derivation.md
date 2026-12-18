@@ -102,7 +102,7 @@ The SIL holds the current still from 8 s to 12 s. $`P_{\gamma\gamma}`$ grows the
 
 ## Floating point
 
-The angle grows without bound on a joint that turns. In float, at $`10^3`$ rad an ulp is $`6\cdot10^{-5}`$ rad, a sixth of a count. A joint that spins for hours keeps $`\hat\theta`$ near 0: subtract whole turns from the multi-turn count's origin and from $`\hat\theta`$ (`set_state`) together, when $`\lvert\hat\theta\rvert`$ passes a few hundred radians. The SIL's joint stays within 100 rad.
+The angle grows without bound on a joint that turns. In float, at $`10^3`$ rad an ulp is $`6\cdot10^{-5}`$ rad, a sixth of a count, and at $`10^4`$ rad it is $`10^{-3}`$ rad, more than two counts. A joint that spins for hours keeps $`\hat\theta`$ near 0. The firmware keeps the encoder's count as an unsigned integer and an origin beside it, and `encoder_angle(count, origin)` gives the reading from their difference, taken in counts, so the counter's wrap and the origin cost float nothing. `rebase_turns(ekf, origin)`, between updates as the bound on $`\gamma`$, takes whole turns off $`\hat\theta`$ (`set_state`) and as many turns of counts off the origin once $`\lvert\hat\theta\rvert`$ passes `kRebaseAngle`, 64 turns, where an ulp is a twelfth of a count. The covariance does not change: a shift of the frame moves no uncertainty. The SIL spins the joint past $`10^4`$ rad and checks that $`\hat\theta`$ stays within a count of the angle in its frame.
 
 ## Its cost, and the two-time-scale alternative
 
@@ -128,7 +128,7 @@ The model is linear in the state with $`i_q`$ known: only $`A`$ changes, and it 
 
 ## SIL: a joint with friction, a load step, and a payload
 
-The SIL integrates the joint in double with RK4 at a quarter of $`T_s`$, quantizes its angle to the encoder's counts, and ticks the sketch's filter, in float, on them: the update, the clamp, and the prediction with the current commanded for the next period. The current loop adds its 5 mA of white noise, and the winding warms from 25 °C to 85 °C over the 20 s ($`s`$ from 1 to 0.928).
+The SIL integrates the joint in double with RK4 at a quarter of $`T_s`$, quantizes its angle to the encoder's counts, and ticks the sketch's filter, in float, on them: the update, the clamp, and the prediction with the current commanded for the next period. The current loop adds its 5 mA of white noise, and the winding warms from 25 °C to 85 °C over the first 20 s ($`s`$ from 1 to 0.928), then holds.
 
 | Time | The current | The joint |
 | ---- | ----------- | --------- |
@@ -137,8 +137,9 @@ The SIL integrates the joint in double with RK4 at a quarter of $`T_s`$, quantiz
 | 5.5–8 s | the square wave about 0.1 A, which holds the load | |
 | 8–12 s | 0.2 A, constant | spins up to about 7 rad/s |
 | 12–20 s | the square wave about 0.1 A | the payload: $`J = 3\cdot10^{-4}`$ |
+| 20–100 s | the square wave about 2 A | spins at about 170 rad/s, $`1.4\cdot10^4`$ rad in all |
 
-A second filter ticks beside it, told $`s = 1`$ always.
+A second filter ticks beside it, told $`s = 1`$ always. The SIL writes `plots/estimation/joint_inertia.html`: $`\hat J`$ of both filters against $`J`$, the load estimate $`-\hat J\,\hat a_d`$ against the load and the friction, and $`\hat\theta`$, re-based.
 
 ### What the SIL checks
 
@@ -149,7 +150,10 @@ A second filter ticks beside it, told $`s = 1`$ always.
 | $`\hat J`$ from 13 s on | 5 % of the payload's $`J`$ | The walk of $`\gamma`$ follows a 50 % change of inertia in under half a second |
 | The load's step in $`-\hat J\,\hat a_d`$ | 10 % of $`\tau_L`$ | Averaged over the second before the step and the second before 8 s |
 | The forecast, 25 ms ahead from 4 s | 3σ of its own covariance, on $`\theta`$ and $`\omega`$; the running filter untouched | The copy predicts as the filter would |
-| The filter told $`s = 1`$ | ends more than 4 % off | The scenario has to test the input: $`K_t`$ falls 7 % |
+| The filter told $`s = 1`$ | ends more than 4 % off at 20 s | The scenario has to test the input: $`K_t`$ falls 7 % |
+| The spin, 20 s to 100 s | past $`10^4`$ rad, $`\hat\theta`$ re-based and within half a turn past `kRebaseAngle` | The re-base runs |
+| $`\hat\theta`$, predicted to each sample, from 21 s on | 2 counts of the angle in its frame | About 0.8 counts: float keeps its resolution |
+| $`\hat J`$ from 21 s on | 5 % of $`J`$ | About 3 % on this run, the square wave still exciting $`\gamma`$ |
 
 ```text
 Forecast from 4.0 s, 25 ms ahead: θ off by -7.4e-04 rad (1σ 4.2e-03), ω by +9.2e-02 rad/s (1σ 3.4e-01); the running filter untouched
@@ -158,7 +162,8 @@ Forecast from 4.0 s, 25 ms ahead: θ off by -7.4e-04 rad (1σ 4.2e-03), ω by +9
 The load step: τ̂_L +0.0000 N·m before, +0.0098 after, a step of 0.0098 (truth 0.0100)
 At constant current, from 8 s to 12 s: γ̂ moves by at most 0.56 %
 With the payload: Ĵ within 5 % of J 0.40 s after it, off by at most 2.4 % from 13 s on; at the end 3.031e-04 kg·m² (truth 3.0e-04)
-Told K_t holds at its nameplate, the same filter ends at 3.262e-04 kg·m², 8.7 % off (the winding at 85 °C: s = 0.928)
+Told K_t holds at its nameplate, the same filter ends at 3.263e-04 kg·m², 8.8 % off (the winding at 85 °C: s = 0.928)
+The spin, from 20 s to 100 s: 1.39e+04 rad in all, θ̂ re-based 34 times and never past 402 rad; θ̂ off by at most 0.83 counts, Ĵ by at most 3.0 %
 ```
 
 ---
@@ -168,7 +173,7 @@ Told K_t holds at its nameplate, the same filter ends at 3.262e-04 kg·m², 8.7 
 | File | Role |
 | ---- | ---- |
 | [`joint_inertia_derivation.md`](joint_inertia_derivation.md) | This derivation |
-| [`joint_inertia_estimator.hpp`](joint_inertia_estimator.hpp) | Nameplate, the model and the encoder's reading, the noise, the start, the bound on $`\gamma`$, the forecast |
+| [`joint_inertia_estimator.hpp`](joint_inertia_estimator.hpp) | Nameplate, the model and the encoder's reading, the noise, the start, the bound on $`\gamma`$, the re-base by whole turns, the forecast |
 | [`joint_inertia_sketch.cpp`](joint_inertia_sketch.cpp) | Flashable sketch: the encoder, the temperature, and the current in; $`J`$ and the load out |
 | [`joint_inertia_sil.cpp`](joint_inertia_sil.cpp) | The joint under the sketch's filter, checked |
 | `inc/damp/estimation/ekf.hpp` | `ExtendedKalmanFilter` |

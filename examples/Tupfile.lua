@@ -90,6 +90,7 @@ local plot_outputs = {
     },
     eskf_sil = {'plots/estimation/eskf_3d.html'},
     ins_navigator_sil = {'plots/estimation/ins_navigator_3d.html'},
+    joint_inertia_sil = {'plots/estimation/joint_inertia.html'},
     cart_pole_sil = {
         'plots/control/cart_pole_lqg.html',
     },

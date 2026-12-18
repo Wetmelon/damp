@@ -13,14 +13,24 @@
  * ticks at kTs on the encoder's counts. The SIL checks that Ĵ finds the inertia, holds through the
  * load step and the stretch at constant torque, and follows the payload, and that a forecast of
  * the state holds within its own covariance. A second filter, told K_t does not change with
- * temperature, shows what the input s buys.
+ * temperature, shows what the input s buys. Then the joint spins past 1e4 rad, and the SIL checks
+ * that θ̂, re-based by whole turns, keeps its resolution. It plots Ĵ against J and the load estimate.
  * Host only. Flashable path: joint_inertia_sketch.cpp + joint_inertia_estimator.hpp.
  */
 
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "damp/simulation/plot_plotly.hpp"
 #include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
 #include "joint_inertia_estimator.hpp"
+#include "plotlypp/figure.hpp"
+#include "plotlypp/layout/layout.hpp"
+#include "plotlypp/traces/scatter.hpp"
 
 using namespace damp;
 using namespace damp::examples_joint_inertia;
@@ -41,7 +51,8 @@ constexpr double kHoldLoadTime = 5.5; // the drive's current centres on the one 
 constexpr double kSteadyStart = 8.0;  // constant current from here...
 constexpr double kSteadyEnd = 12.0;   // ...to here
 constexpr double kPayloadTime = 12.0;
-constexpr double kEnd = 20.0;
+constexpr double kEnd = 20.0;         // the end of the checks above, and of the warming
+constexpr double kSpinEnd = 100.0;    // the joint spins from kEnd to here, past 1e4 rad
 constexpr double kForecastTime = 4.0; // a square wave's edge: the current holds for the next 100 ms
 constexpr int    kForecastTicks = 25;
 
@@ -50,38 +61,86 @@ constexpr double kSquareAmplitude = 0.4; // [A]
 constexpr double kSquareHz = 5.0;
 constexpr double kHoldCurrent = 0.1;   // [A]
 constexpr double kSteadyCurrent = 0.2; // [A]
+constexpr double kSpinCurrent = 2.0;   // the square wave's centre from kEnd on, about 170 rad/s [A]
 
 [[nodiscard]] double current_command(double t) {
     if (t >= kSteadyStart && t < kSteadyEnd) {
         return kSteadyCurrent;
     }
-    const double centre = t >= kHoldLoadTime ? kHoldCurrent : 0.0;
+    const double centre = t >= kEnd ? kSpinCurrent : (t >= kHoldLoadTime ? kHoldCurrent : 0.0);
     const bool   high = damp::fmod(t * 2.0 * kSquareHz, 2.0) < 1.0;
     return centre + (high ? kSquareAmplitude : -kSquareAmplitude);
 }
 
 [[nodiscard]] double winding_temperature(double t) {
-    return 25.0 + (60.0 * t / kEnd); // [°C], a hard duty cycle
+    return 25.0 + (60.0 * damp::min(t, kEnd) / kEnd); // [°C], a hard duty cycle, then held
 }
 
 [[nodiscard]] double true_inertia(double t) { return t >= kPayloadTime ? kJPayload : kJLoaded; }
 
-// The joint, x = (θ, ω): J ω̇ = K_t(T) i_q − b ω − τ_c ω/√(ω² + ω_s²) − τ_L
+// The friction torque at speed ω: b ω + τ_c ω/√(ω² + ω_s²) [N·m]
+[[nodiscard]] double friction(double w) {
+    return (kViscous * w) + (kCoulomb * w / damp::sqrt((w * w) + (kStribeck * kStribeck)));
+}
+
+// The joint, x = (θ, ω): J ω̇ = K_t(T) i_q − friction(ω) − τ_L
 struct Joint {
     double                  J{};
     double                  torque{}; // K_t(T) i_q − τ_L, held over the period [N·m]
-    [[nodiscard]] ColVec<2> operator()(double /*t*/, const ColVec<2>& x) const {
-        const double friction = (kViscous * x[1]) + (kCoulomb * x[1] / damp::sqrt((x[1] * x[1]) + (kStribeck * kStribeck)));
-        return ColVec{x[1], (torque - friction) / J};
-    }
+    [[nodiscard]] ColVec<2> operator()(double /*t*/, const ColVec<2>& x) const { return ColVec{x[1], (torque - friction(x[1])) / J}; }
 };
 
-// The same tick as the sketch's loop(): the reading, the bound on γ, and the prediction
+// The same tick as the sketch's loop(): the reading from the encoder's count, the bound on γ, θ̂
+// kept near 0, and the prediction
 template<typename Filter>
-void tick(Filter& filter, float angle, float i_q, float s) {
-    filter.update(Encoder<float>{}, ColVec{angle}, static_cast<float>(kAngleVariance));
+void tick(Filter& filter, std::uint32_t& origin, std::uint32_t count, float i_q, float s) {
+    filter.update(Encoder<float>{}, ColVec{encoder_angle<float>(count, origin)}, static_cast<float>(kAngleVariance));
     hold_gamma_bounds(filter);
+    rebase_turns(filter, origin);
     filter.predict(ColVec{i_q, s});
+}
+
+// The plot's samples, every kPlotEvery ticks
+constexpr int kPlotEvery = 20;
+struct Trace {
+    std::vector<double> t, J, J_hat, J_cold, load, load_hat, theta_hat;
+};
+
+void write_plot(const Trace& tr) {
+    using namespace plotlypp;
+    Figure     fig;
+    const auto line = [&](const std::vector<double>& y, const char* name, int row, std::size_t color, bool dashed) {
+        const std::string n = std::to_string(row);
+        fig.addTrace(Scatter().x(tr.t).y(y).mode({Scatter::Mode::Lines}).name(name).xaxis(row == 1 ? "x" : "x" + n).yaxis(row == 1 ? "y" : "y" + n).legend(plot::panel_legend_id(row)).line([&](auto& ln) {
+            ln.color(plot::panel_color(color));
+            if (dashed) {
+                ln.dash("dash");
+            }
+        }));
+    };
+    line(tr.J, "J", 1, 0, true);
+    line(tr.J_hat, "Ĵ", 1, 1, false);
+    line(tr.J_cold, "Ĵ, told s = 1", 1, 2, false);
+    line(tr.load, "τ_L + friction", 2, 0, true);
+    line(tr.load_hat, "τ̂ = −Ĵ â_d", 2, 1, false);
+    line(tr.theta_hat, "θ̂, re-based", 3, 0, false);
+
+    const auto xd = plot::panel_x_domain();
+    auto       layout = Layout()
+                            .title([](auto& t) { t.text("A joint's inertia and load, online"); })
+                            .xaxis(Layout::Xaxis().domain(xd).showticklabels(false).anchor("y"))
+                            .yaxis(Layout::Yaxis().title([](auto& t) { t.text("Inertia (kg·m²)"); }).domain({0.70, 1.0}))
+                            .xaxis(2, Layout::Xaxis().domain(xd).matches("x").showticklabels(false).anchor("y2"))
+                            .yaxis(2, Layout::Yaxis().title([](auto& t) { t.text("Load (N·m)"); }).domain({0.37, 0.63}))
+                            .xaxis(3, Layout::Xaxis().domain(xd).matches("x").title([](auto& t) { t.text("Time (s)"); }).anchor("y3"))
+                            .yaxis(3, Layout::Yaxis().title([](auto& t) { t.text("Angle (rad)"); }).domain({0.0, 0.30}))
+                            .legend(plot::panel_legend(1.0))
+                            .legend(2, plot::panel_legend(0.63))
+                            .legend(3, plot::panel_legend(0.30))
+                            .height(900);
+    fig.setLayout(damp::move(layout));
+    plot::write_html(fig, "plots/estimation/joint_inertia.html");
+    fmt::print("Plot written to plots/estimation/joint_inertia.html\n\n");
 }
 
 } // namespace
@@ -92,7 +151,8 @@ static constinit ExtendedKalmanFilter ekf{JointModel<float>{}, static_cast<float
 static constinit ExtendedKalmanFilter ekf_cold{JointModel<float>{}, static_cast<float>(kTs), {.Q = kQc.as<float>()}, kX0.as<float>(), kP0.as<float>()};
 
 int main() {
-    constexpr int    n = static_cast<int>((kEnd / kTs) + 0.5);
+    constexpr int    n = static_cast<int>((kSpinEnd / kTs) + 0.5);
+    constexpr int    n_end = static_cast<int>((kEnd / kTs) + 0.5);
     constexpr int    substeps = 4;
     constexpr double h = kTs / substeps;
 
@@ -118,16 +178,40 @@ int main() {
     Forecast<float> fc{};
     constexpr int   forecast_tick = static_cast<int>((kForecastTime / kTs) + 0.5);
 
+    // The spin, past 1e4 rad: θ̂ re-based by whole turns, against the truth in the same frame
+    std::uint32_t origin = 0;           // the encoder's origin, which rebase_turns moves
+    std::uint32_t origin_cold = 0;      // the second filter's
+    int           rebases = 0;          // how often rebase_turns moved the origin
+    double        theta_hat_most = 0.0; // the largest |θ̂| after a tick
+    double        theta_err_spin = 0.0; // the largest |θ̂ − θ| before a tick, from 1 s into the spin [counts]
+    double        j_err_spin = 0.0;     // the largest |Ĵ/J − 1| from 1 s into the spin
+    double        J_end = 0.0;          // Ĵ at kEnd
+    double        J_cold = 0.0;         // the second filter's Ĵ there
+    Trace         trace{};
+
     for (int k = 0; k < n; ++k) {
         const double t = static_cast<double>(k) * kTs;
         const double J = true_inertia(t);
         const double i_cmd = current_command(t);
         const double s = kt_scale(winding_temperature(t));
 
-        // The encoder's counts, as the angle; the tick of both filters
-        const auto angle = static_cast<float>(sim::quantize(x[0], kEncoderLsb, -1e6, 1e6));
-        tick(ekf, angle, static_cast<float>(i_cmd), static_cast<float>(s));
-        tick(ekf_cold, angle, static_cast<float>(i_cmd), 1.0f);
+        // θ̂, predicted to this sample, against the truth in its frame: the counts off the origin
+        const auto count = static_cast<std::uint32_t>(static_cast<std::int64_t>(damp::floor((x[0] / kEncoderLsb) + 0.5)));
+        if (t >= kEnd + 1.0) {
+            const double theta_counts = (x[0] / kEncoderLsb) - static_cast<double>(static_cast<std::int32_t>(origin));
+            theta_err_spin = damp::max(theta_err_spin, damp::abs((static_cast<double>(ekf.state()[kTheta]) / kEncoderLsb) - theta_counts));
+        }
+
+        // The encoder's count; the tick of both filters
+        const std::uint32_t origin_before = origin;
+        tick(ekf, origin, count, static_cast<float>(i_cmd), static_cast<float>(s));
+        tick(ekf_cold, origin_cold, count, static_cast<float>(i_cmd), 1.0f);
+        rebases += origin != origin_before ? 1 : 0;
+        theta_hat_most = damp::max(theta_hat_most, damp::abs(static_cast<double>(ekf.state()[kTheta])));
+        if (k == n_end - 1) {
+            J_end = static_cast<double>(inertia(ekf));
+            J_cold = static_cast<double>(inertia(ekf_cold));
+        }
         filters_ran = filters_ran && ekf.valid() && ekf_cold.valid() && ekf.last_status() == UpdateStatus::ok;
 
         // The forecast: the state kForecastTicks ahead under the current applied now, from the
@@ -157,11 +241,14 @@ int main() {
         if (t >= kLoadTime + 1.0 && t < kSteadyStart) {
             j_err_after_load = damp::max(j_err_after_load, j_err);
         }
-        if (t >= kPayloadTime && j_err > 0.05) {
+        if (t >= kPayloadTime && t < kEnd && j_err > 0.05) {
             payload_settle = t + kTs - kPayloadTime;
         }
-        if (t >= kPayloadTime + 1.0) {
+        if (t >= kPayloadTime + 1.0 && t < kEnd) {
             j_err_payload = damp::max(j_err_payload, j_err);
+        }
+        if (t >= kEnd + 1.0) {
+            j_err_spin = damp::max(j_err_spin, j_err);
         }
         if (k == static_cast<int>((kSteadyStart / kTs) + 0.5)) {
             gamma_steady_start = gamma_hat;
@@ -176,6 +263,16 @@ int main() {
             load_after += static_cast<double>(load_torque(ekf)) * kTs;
         }
 
+        if (k % kPlotEvery == 0) {
+            trace.t.push_back(t);
+            trace.J.push_back(J);
+            trace.J_hat.push_back(J_hat);
+            trace.J_cold.push_back(static_cast<double>(inertia(ekf_cold)));
+            trace.load.push_back((t >= kLoadTime ? kLoadTorque : 0.0) + friction(x[1]));
+            trace.load_hat.push_back(static_cast<double>(load_torque(ekf)));
+            trace.theta_hat.push_back(static_cast<double>(ekf.state()[kTheta]));
+        }
+
         // The joint over the period, with the current the loop applies: the command and its noise
         const double i_q = i_cmd + rng.normal(kCurrentNoise);
         const Joint  joint{.J = J, .torque = (kKt * s * i_q) - (t >= kLoadTime ? kLoadTorque : 0.0)};
@@ -184,8 +281,6 @@ int main() {
         }
     }
 
-    const double J_end = static_cast<double>(inertia(ekf));
-    const double J_cold = static_cast<double>(inertia(ekf_cold));
     const double cold_err = damp::abs((J_cold / kJPayload) - 1.0);
     const double load_step = load_after - load_before;
 
@@ -194,6 +289,10 @@ int main() {
     fmt::print("At constant current, from {:.0f} s to {:.0f} s: γ̂ moves by at most {:.2f} %\n", kSteadyStart, kSteadyEnd, 100.0 * gamma_drift);
     fmt::print("With the payload: Ĵ within 5 % of J {:.2f} s after it, off by at most {:.1f} % from {:.0f} s on; at the end {:.3e} kg·m² (truth {:.1e})\n", payload_settle, 100.0 * j_err_payload, kPayloadTime + 1.0, J_end, kJPayload);
     fmt::print("Told K_t holds at its nameplate, the same filter ends at {:.3e} kg·m², {:.1f} % off (the winding at {:.0f} °C: s = {:.3f})\n", J_cold, 100.0 * cold_err, winding_temperature(kEnd), kt_scale(winding_temperature(kEnd)));
+    fmt::print("The spin, from {:.0f} s to {:.0f} s: {:.3g} rad in all, θ̂ re-based {} times and never past {:.0f} rad; θ̂ off by at most {:.2f} counts, Ĵ by at most {:.1f} %\n", kEnd, kSpinEnd, x[0], rebases, theta_hat_most, theta_err_spin, 100.0 * j_err_spin);
+
+    fmt::print("\n");
+    write_plot(trace);
 
     // The bands (joint_inertia_derivation.md, "What the SIL checks"):
     // - Ĵ within 5 % of J once the square wave has run 3 s, and through the load step: about 2 % on
@@ -203,6 +302,8 @@ int main() {
     // - The load step's τ̂_L within 10 % of the step.
     // - The forecast's error within 3σ of its own covariance, and the running filter untouched.
     // - The scenario has to test the input s: the filter without it ends more than 4 % off.
+    // - The spin passes 1e4 rad, θ̂ stays within half a turn past kRebaseAngle, the prediction
+    //   within 2 counts of the angle, and Ĵ within 5 % of J.
     bool ok = true;
     if (!filters_ran) {
         fmt::print("FAIL: a filter stopped running or refused a reading\n");
@@ -226,6 +327,14 @@ int main() {
     }
     if (forecast_worst_sigma > 3.0 || !filter_untouched) {
         fmt::print("FAIL: the forecast's error exceeds 3σ of its covariance, or the running filter changed\n");
+        ok = false;
+    }
+    if (x[0] < 1e4 || rebases == 0 || theta_hat_most > kRebaseAngle + kPi) {
+        fmt::print("FAIL: the spin does not pass 1e4 rad, or θ̂ is not re-based\n");
+        ok = false;
+    }
+    if (theta_err_spin > 2.0 || j_err_spin > 0.05) {
+        fmt::print("FAIL: through the spin, θ̂ leaves 2 counts of the angle or Ĵ leaves 5 % of J\n");
         ok = false;
     }
     if (cold_err < 0.04) {

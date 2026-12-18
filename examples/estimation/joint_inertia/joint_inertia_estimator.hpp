@@ -14,7 +14,7 @@
  *
  * Folder layout (Arduino-style example):
  *
- *   joint_inertia_estimator.hpp  — this file (nameplate, the model, the noise, the bound on γ, the forecast)
+ *   joint_inertia_estimator.hpp  — this file (nameplate, the model, the noise, the bound on γ, the re-base by whole turns, the forecast)
  *   joint_inertia_sketch.cpp     — the firmware loop: the encoder and the temperature in, J and the load out (float deploy)
  *   joint_inertia_sil.cpp        — host SIL: a joint with friction, a load step, and a payload, under the sketch's filter, checked
  *   joint_inertia_derivation.md  — the model, the noise densities, the excitation, and the two-time-scale alternative
@@ -25,6 +25,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 #include "damp/control.hpp"
 
@@ -143,6 +144,42 @@ template<typename Filter>
 template<typename Filter>
 [[nodiscard]] constexpr auto load_torque(const Filter& ekf) {
     return -inertia(ekf) * ekf.state()[kLoad];
+}
+
+/** @brief θ̂ past which rebase_turns takes whole turns off it: 64 turns, about 400 rad, where float's ulp is a twelfth of a count */
+inline constexpr double kRebaseAngle = 64.0 * 2.0 * kPi;
+
+/**
+ * @brief The encoder's angle from its count and the origin rebase_turns moves [rad]: the
+ *        difference is taken in counts, modular, so neither the counter's wrap nor the origin
+ *        costs float any resolution
+ */
+template<typename T>
+[[nodiscard]] constexpr T encoder_angle(std::uint32_t count, std::uint32_t origin) {
+    return static_cast<T>(static_cast<std::int32_t>(count - origin)) * static_cast<T>(kEncoderLsb);
+}
+
+/**
+ * @brief Takes whole turns off θ̂ and the encoder's origin together once |θ̂| passes
+ *        kRebaseAngle, so float keeps its resolution on a joint that spins for hours
+ *
+ * θ̂ goes back to within half a turn of 0, its covariance unchanged, and @p origin moves by as many
+ * turns of counts, so the next reading (encoder_angle) is in the same frame. Between updates, as
+ * hold_gamma_bounds. A θ̂ that is not finite is left alone.
+ */
+template<typename Filter>
+constexpr void rebase_turns(Filter& ekf, std::uint32_t& origin) {
+    using T = damp::remove_cvref_t<decltype(ekf.state()[0])>;
+    auto x = ekf.state();
+    if (!damp::isfinite(x[kTheta]) || damp::abs(x[kTheta]) < static_cast<T>(kRebaseAngle)) {
+        return;
+    }
+    constexpr T kTurn = static_cast<T>(2.0 * kPi);
+    constexpr T kMostTurns = static_cast<T>(1048576L); // 2²⁰ turns, which keeps the cast in range: 6.6e6 rad, past float's use
+    const T     turns = damp::clamp(damp::floor((x[kTheta] / kTurn) + T{0.5}), -kMostTurns, kMostTurns);
+    x[kTheta] -= turns * kTurn;
+    ekf.set_state(x);
+    origin += static_cast<std::uint32_t>(static_cast<std::int32_t>(turns)) * static_cast<std::uint32_t>(kCountsPerTurn);
 }
 
 /** @brief The state and its covariance K ticks ahead */

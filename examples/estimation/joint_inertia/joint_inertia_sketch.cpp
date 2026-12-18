@@ -12,6 +12,8 @@
  * same filter, same tick).
  */
 
+#include <cstdint>
+
 #include "damp/control.hpp"
 #include "joint_inertia_estimator.hpp"
 
@@ -28,8 +30,8 @@ using namespace damp::examples_joint_inertia;
 static constinit ExtendedKalmanFilter ekf{JointModel<float>{}, static_cast<float>(kTs), {.Q = kQc.as<float>()}, kX0.as<float>(), kP0.as<float>()};
 
 // Mock sensors (replace with the drivers' reads)
-static float read_encoder() {
-    return 0.0f; // the multi-turn angle [rad]
+static std::uint32_t read_encoder() {
+    return 0; // the multi-turn count, wrapping at 2³²
 }
 
 static float read_winding_temperature() {
@@ -40,15 +42,17 @@ static float current_command() {
     return 0.0f; // the i_q the current loop holds over the next period [A]
 }
 
-static float joint_inertia = static_cast<float>(kJNameplate); // [kg·m²], for the tuning or the log
-static float joint_load = 0.0f;                               // [N·m], the load and the friction
+static std::uint32_t encoder_origin = 0;                              // the count θ̂ = 0 stands for, moved by whole turns
+static float         joint_inertia = static_cast<float>(kJNameplate); // [kg·m²], for the tuning or the log
+static float         joint_load = 0.0f;                               // [N·m], the load and the friction
 
 void setup() {}
 
 void loop() {
-    // The reading, then the bound on γ before the next prediction uses it
-    ekf.update(Encoder<float>{}, ColVec{read_encoder()}, static_cast<float>(kAngleVariance));
+    // The reading, then the bound on γ before the next prediction uses it, and θ̂ kept near 0
+    ekf.update(Encoder<float>{}, ColVec{encoder_angle<float>(read_encoder(), encoder_origin)}, static_cast<float>(kAngleVariance));
     hold_gamma_bounds(ekf);
+    rebase_turns(ekf, encoder_origin);
     joint_inertia = inertia(ekf);
     joint_load = load_torque(ekf);
 
