@@ -233,14 +233,14 @@ struct ExtendedKalmanFilter {
     /** @brief Returns the estimate of the state. */
     [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x_; }
     /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`), with the estimate and the covariance unchanged. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
     /**
      * @brief Returns true when the filter runs: its sample time and its covariances are usable, and every
      *        `predict` since the last reset gave a finite state.
      */
     [[nodiscard]] constexpr bool valid() const { return model_valid_ && covariance_valid_; }
     /** @brief Returns the covariance P of the estimate's error, formed from its factor on each call. */
-    [[nodiscard]] constexpr Matrix<NX, NX, T> covariance() const { return detail::covariance_of_factor(S_); }
+    constexpr Matrix<NX, NX, T> covariance() const { return detail::covariance_of_factor(S_); }
     /** @brief Returns the factor S of the covariance, P = S·Sᵀ, lower triangular. */
     [[nodiscard]] constexpr const Matrix<NX, NX, T>& covariance_factor() const { return S_; }
     /** @brief Returns the process-noise density on ẋ, as given. */

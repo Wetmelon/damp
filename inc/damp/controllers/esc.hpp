@@ -189,7 +189,7 @@ struct [[nodiscard]] ESCResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ESCResult<damp::remove_const_t<U>> as() const {
+    constexpr ESCResult<damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -305,7 +305,7 @@ consteval void check_esc_options() {
  *      scheme without them
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_esc_options<Opts...>();
     const ESCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .operating_point = detail::siso_box_of<kind::OperatingPointLimits, T>(opts...)};
     if (!damp::finite_positive(Ts)) {
@@ -362,7 +362,7 @@ template<typename T, typename... Opts>
  *   dither has fewer than 8 samples per period, or a coefficient overflows at `Ts`.
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     ESCSpec<T> mppt = spec;
     mppt.type = ExtremumType::Maximize;
     if (damp::isfinite(mppt.lp_omega) && mppt.lp_omega == T{0}) {

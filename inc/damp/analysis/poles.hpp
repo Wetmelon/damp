@@ -285,7 +285,7 @@ template<typename T>
  * @note Compare with MATLAB®'s r = rlocus(sys, k).
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] RootLocusResult<T> rlocus(
+RootLocusResult<T> rlocus(
     const StateSpace<NX, 1, 1, T, NW, NV>& sys,
     const std::vector<T>&                  gains
 ) {
@@ -355,7 +355,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  * @note Compare with MATLAB®'s r = rlocus(sys, k).
  */
 template<size_t Nnum, size_t Nden, typename T>
-[[nodiscard]] RootLocusResult<T> rlocus(
+RootLocusResult<T> rlocus(
     const TransferFunction<Nnum, Nden, T>& tf,
     const std::vector<T>&                  gains
 ) {

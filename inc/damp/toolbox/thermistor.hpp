@@ -50,7 +50,7 @@ struct [[nodiscard]] ThermistorResult {
 
     /** @brief Converts the coefficients to scalar type U. */
     template<typename U>
-    [[nodiscard]] constexpr ThermistorResult<U> as() const {
+    constexpr ThermistorResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -85,7 +85,7 @@ struct [[nodiscard]] ThermistorResult {
  * @endcode
  */
 template<typename T = float>
-[[nodiscard]] constexpr ThermistorResult<T> thermistor_beta(T r0, T t0_K, T beta) {
+constexpr ThermistorResult<T> thermistor_beta(T r0, T t0_K, T beta) {
     if (!(r0 > T{0}) || !(t0_K > T{0}) || !(beta > T{0}) || !damp::isfinite(r0 + t0_K + beta)) {
         return ThermistorResult<T>{};
     }
@@ -139,7 +139,7 @@ template<typename T = float>
  * @endcode
  */
 template<typename T = float>
-[[nodiscard]] constexpr ThermistorResult<T>
+constexpr ThermistorResult<T>
 steinhart_hart(damp::pair<T, T> p1, damp::pair<T, T> p2, damp::pair<T, T> p3) {
     for (const auto& p : {p1, p2, p3}) {
         if (!(p.first > T{0}) || !(p.second > T{0}) || !damp::isfinite(p.first + p.second)) {

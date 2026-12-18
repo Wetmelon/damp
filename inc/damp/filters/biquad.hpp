@@ -91,7 +91,7 @@ struct [[nodiscard]] BiquadResult {
      * @return The same design in U
      */
     template<typename U>
-    [[nodiscard]] constexpr BiquadResult<U> as() const {
+    constexpr BiquadResult<U> as() const {
         return (success && !detail::keeps_poles<U>(a1, a2)) ? detail::refused<BiquadResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
     }
 
@@ -135,7 +135,7 @@ struct [[nodiscard]] SecondOrderSectionsResult {
 
     /** @brief The same sections in scalar U; refused where U loses the poles of one (BiquadResult::as). */
     template<typename U>
-    [[nodiscard]] constexpr SecondOrderSectionsResult<NS, U> as() const {
+    constexpr SecondOrderSectionsResult<NS, U> as() const {
         const SecondOrderSectionsResult<NS, U> out = detail::convert<T, U>(*this);
         for (const auto& section : out.sections) {
             if (success && !section.success) {
@@ -365,7 +365,7 @@ public:
      * b1 and a1 are formed from the sums at z = 1 the filter holds, each within an ulp of the one installed.
      * Its `success` is false while the filter is not valid().
      */
-    [[nodiscard]] constexpr design::BiquadResult<T> gains() const {
+    constexpr design::BiquadResult<T> gains() const {
         const T                 b1 = detail::assoc_barrier(k_->b_dc - k_->b0) - k_->b2;
         const T                 a1 = detail::assoc_barrier(k_->a_dc - T{1}) - k_->a2;
         design::BiquadResult<T> out{.b0 = k_->b0, .b1 = b1, .b2 = k_->b2, .a1 = a1, .a2 = k_->a2, .b_dc = k_->b_dc, .a_dc = k_->a_dc, .Ts = k_->Ts};
@@ -570,7 +570,7 @@ public:
      *
      * Its `success` is false while the cascade is not valid().
      */
-    [[nodiscard]] constexpr design::SecondOrderSectionsResult<NSections, T> gains() const {
+    constexpr design::SecondOrderSectionsResult<NSections, T> gains() const {
         design::SecondOrderSectionsResult<NSections, T> out{.sections = section_gains(damp::make_index_sequence<NSections>{}), .Ts = sample_time()};
         return detail::set_status(out, valid() ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }

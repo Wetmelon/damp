@@ -196,7 +196,7 @@ template<typename T>
  *        difference as a delay, b = {0, …}.
  */
 template<typename T>
-[[nodiscard]] constexpr BiquadResult<T> section_of(const SectionRoots<T>& poles, const SectionRoots<T>& zeros, T Ts) {
+constexpr BiquadResult<T> section_of(const SectionRoots<T>& poles, const SectionRoots<T>& zeros, T Ts) {
     const auto        a = monic(poles);
     const auto        q = monic(zeros);
     damp::array<T, 3> b{};
@@ -214,7 +214,7 @@ template<typename T>
  * from the poles farthest from the unit circle to the closest, and the gain is in the first.
  */
 template<size_t NS, size_t MZ, size_t MP, typename T>
-[[nodiscard]] constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
+constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
     const damp::array<damp::complex<T>, MZ>& zeros,
     size_t                                   nz,
     const damp::array<damp::complex<T>, MP>& poles,
@@ -345,7 +345,7 @@ template<size_t NS, size_t MZ, size_t MP, typename T>
  */
 template<size_t Nnum, size_t Nden, typename T>
     requires(Nnum >= 1 && Nnum <= Nden && Nden >= 2)
-[[nodiscard]] constexpr SecondOrderSectionsResult<Nden / 2, T> second_order_sections(const TransferFunction<Nnum, Nden, T>& tf, damp::type_identity_t<T> Ts) {
+constexpr SecondOrderSectionsResult<Nden / 2, T> second_order_sections(const TransferFunction<Nnum, Nden, T>& tf, damp::type_identity_t<T> Ts) {
     constexpr size_t NS = Nden / 2;
     using Result = SecondOrderSectionsResult<NS, T>;
     if (!damp::finite_positive(Ts)) {
@@ -391,7 +391,7 @@ template<size_t Nnum, size_t Nden, typename T>
  */
 template<size_t Nz, size_t Np, typename T>
     requires(Nz <= Np && Np >= 1)
-[[nodiscard]] constexpr SecondOrderSectionsResult<(Np + 1) / 2, T> second_order_sections(const ZPK<Nz, Np, T>& sys, damp::type_identity_t<T> Ts) {
+constexpr SecondOrderSectionsResult<(Np + 1) / 2, T> second_order_sections(const ZPK<Nz, Np, T>& sys, damp::type_identity_t<T> Ts) {
     constexpr size_t NS = (Np + 1) / 2;
     using Result = SecondOrderSectionsResult<NS, T>;
     if (!damp::finite_positive(Ts)) {

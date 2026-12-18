@@ -959,7 +959,7 @@ private:
     // trajectory. Without one the move is control(y_ref, d)'s, which forms no feedforward.
 
     template<bool FF, typename R>
-    [[nodiscard]] constexpr ColVec<NU, T> tick_control(const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
+    constexpr ColVec<NU, T> tick_control(const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
         if constexpr (FF) {
             return Core::control(Core::reference_of(y_ref), x_ref, u_ref, d);
         } else {
@@ -968,7 +968,7 @@ private:
     }
 
     template<bool FF, typename R>
-    [[nodiscard]] constexpr ColVec<NU, T> tick_step(const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m) {
+    constexpr ColVec<NU, T> tick_step(const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m) {
         if constexpr (FF) {
             return Core::step(Core::reference_of(y_ref), x_ref, u_ref, d, m);
         } else {

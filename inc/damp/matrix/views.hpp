@@ -90,7 +90,7 @@ public:
     }
     [[nodiscard]] static constexpr size_t size() { return N; }
     // Convert to ColVec
-    [[nodiscard]] constexpr ColVec<N, damp::remove_const_t<T>> to_vector() const {
+    constexpr ColVec<N, damp::remove_const_t<T>> to_vector() const {
         ColVec<N, damp::remove_const_t<T>> result;
         for (size_t i = 0; i < N; ++i) {
             result(i) = (*this)(i);
@@ -265,7 +265,7 @@ public:
     [[nodiscard]] static constexpr size_t cols() { return Cols; }
 
     /** @brief Owning @c RowVec copy of this row */
-    [[nodiscard]] constexpr RowVec<Cols, value_type> to_vector() const {
+    constexpr RowVec<Cols, value_type> to_vector() const {
         RowVec<Cols, value_type> result;
         for (size_t i = 0; i < Cols; ++i) {
             result(i) = (*this)(i);
@@ -274,7 +274,7 @@ public:
     }
 
     /** @brief Owning column of the same length (for matvec that want N×1) */
-    [[nodiscard]] constexpr ColVec<Cols, value_type> to_col_vector() const {
+    constexpr ColVec<Cols, value_type> to_col_vector() const {
         ColVec<Cols, value_type> result;
         for (size_t i = 0; i < Cols; ++i) {
             result[i] = (*this)(i);
@@ -283,7 +283,7 @@ public:
     }
 
     /** @brief Owning 1×Cols matrix copy */
-    [[nodiscard]] constexpr Matrix<1, Cols, value_type> to_matrix() const {
+    constexpr Matrix<1, Cols, value_type> to_matrix() const {
         Matrix<1, Cols, value_type> result;
         for (size_t i = 0; i < Cols; ++i) {
             result(0, i) = (*this)(i);
@@ -392,7 +392,7 @@ public:
     }
 
     /** @brief Owning @c ColVec copy of this column */
-    [[nodiscard]] constexpr ColVec<Rows, value_type> to_vector() const {
+    constexpr ColVec<Rows, value_type> to_vector() const {
         ColVec<Rows, value_type> result;
         for (size_t i = 0; i < Rows; ++i) {
             result(i) = (*this)(i);
@@ -401,7 +401,7 @@ public:
     }
 
     /** @brief Owning Rows×1 matrix copy */
-    [[nodiscard]] constexpr Matrix<Rows, 1, value_type> to_matrix() const {
+    constexpr Matrix<Rows, 1, value_type> to_matrix() const {
         Matrix<Rows, 1, value_type> result;
         for (size_t i = 0; i < Rows; ++i) {
             result(i, 0) = (*this)(i);
@@ -496,7 +496,7 @@ public:
     }
 
     /** @brief Convert to owning transposed Matrix */
-    [[nodiscard]] constexpr Matrix<Cols, Rows, value_type> to_matrix() const {
+    constexpr Matrix<Cols, Rows, value_type> to_matrix() const {
         Matrix<Cols, Rows, value_type> result;
         for (size_t r = 0; r < Cols; ++r) {
             for (size_t c = 0; c < Rows; ++c) {

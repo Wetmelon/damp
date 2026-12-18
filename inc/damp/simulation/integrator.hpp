@@ -68,7 +68,7 @@ namespace detail {
 
 /** @brief The step that failed: the start state, success false. */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr IntegrationResult<NX, T> failed_step(const ColVec<NX, T>& x) {
+constexpr IntegrationResult<NX, T> failed_step(const ColVec<NX, T>& x) {
     return IntegrationResult<NX, T>{x, {}, false};
 }
 
@@ -81,7 +81,7 @@ template<size_t NX, typename T>
  * which measures cancellation against the entries it is given, not the terms that formed them.
  */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> identity_minus(T s, const Matrix<NX, NX, T>& A) {
+constexpr Matrix<NX, NX, T> identity_minus(T s, const Matrix<NX, NX, T>& A) {
     Matrix<NX, NX, T> M = -(s * A);
     for (size_t i = 0; i < NX; ++i) {
         const T sa = s * A(i, i);
@@ -95,7 +95,7 @@ template<size_t NX, typename T>
 
 /** @brief The implicit step from a fixed-point solve, or a failed step when it does not converge. */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr IntegrationResult<NX, T> implicit_step(const damp::optional<ColVec<NX, T>>& y, const ColVec<NX, T>& x) {
+constexpr IntegrationResult<NX, T> implicit_step(const damp::optional<ColVec<NX, T>>& y, const ColVec<NX, T>& x) {
     return y ? IntegrationResult<NX, T>{*y, {}} : failed_step(x);
 }
 
@@ -632,7 +632,7 @@ struct TRBDF2 {
 
 private:
     /** @brief Hosea–Shampine embedded 3rd-order companion: e = β − b on stages {0, γ, 1}. */
-    [[nodiscard]] static constexpr ColVec<NX, T> embedded_error(T h, T g, T c_g, const ColVec<NX, T>& f0, const ColVec<NX, T>& fg, const ColVec<NX, T>& f1) {
+    static constexpr ColVec<NX, T> embedded_error(T h, T g, T c_g, const ColVec<NX, T>& f0, const ColVec<NX, T>& fg, const ColVec<NX, T>& f1) {
         // Order conditions Σb=1, Σb c=1/2, Σb c²=1/3 at c ∈ {0, γ, 1}.
         const T b2 = (T{-1} / T{6}) / (g * (g - T{1}));
         const T b3 = static_cast<T>(0.5) - b2 * g;

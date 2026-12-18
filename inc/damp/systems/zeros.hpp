@@ -64,7 +64,7 @@ struct [[nodiscard]] TransmissionZerosResult {
 
     /** @brief The same zeros in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr TransmissionZerosResult<NX, U> as() const {
+    constexpr TransmissionZerosResult<NX, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -396,7 +396,7 @@ constexpr void transpose_system(SystemPencil<K, T>& P) {
  * @return TransmissionZerosResult: zeros[0 .. n_zeros), success, and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr TransmissionZerosResult<NX, T> transmission_zeros(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr TransmissionZerosResult<NX, T> transmission_zeros(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     using Result = TransmissionZerosResult<NX, T>;
     const auto finite_entry = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(sys.A, finite_entry) || !mat::all_of(sys.B, finite_entry) || !mat::all_of(sys.C, finite_entry)

@@ -412,7 +412,7 @@ struct [[nodiscard]] PIDGains {
 
     /** @brief The same gains in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PIDGains<U> as() const {
+    constexpr PIDGains<U> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -570,7 +570,7 @@ struct [[nodiscard]] PIDResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PIDResult<U, About, HO> as() const {
+    constexpr PIDResult<U, About, HO> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -1087,7 +1087,7 @@ public:
      * P or a PD, and `Kd = 0`, `Tf = 0`, and `c = 1` on a P or a PI. A term a `Law<kRes, T>` leaves
      * out reads at the value its design gave it.
      */
-    [[nodiscard]] constexpr design::PIDGains<T> gains() const {
+    constexpr design::PIDGains<T> gains() const {
         design::PIDGains<T> g{};
         if constexpr (kS.proportional) {
             g.Kp = k_->Kp;

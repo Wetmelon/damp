@@ -98,7 +98,7 @@ struct [[nodiscard]] PolyRootsResult {
 
     /** @brief The same roots in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr PolyRootsResult<N, U> as() const {
+    constexpr PolyRootsResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -111,7 +111,7 @@ struct [[nodiscard]] PolyRootsResult {
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr PolyRootsResult<N, T> poly_roots(const damp::array<T, N>& c) {
+constexpr PolyRootsResult<N, T> poly_roots(const damp::array<T, N>& c) {
     if constexpr (N <= 1) {
         return PolyRootsResult<N, T>{.success = true};
     } else if constexpr (N == 2) {
@@ -324,7 +324,7 @@ struct ZPK {
      *            that spread (∛eps or more), at the risk of cancelling distinct roots as close
      * @return @ref CancelResult
      */
-    [[nodiscard]] constexpr CancelResult cancel_matching(T tol = damp::sqrt(eps<T>())) const {
+    constexpr CancelResult cancel_matching(T tol = damp::sqrt(eps<T>())) const {
         CancelResult out{};
         out.zpk.gain = gain;
 
@@ -416,7 +416,7 @@ struct [[nodiscard]] ZPKResult {
 
     /** @brief The same model in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr ZPKResult<Nz, Np, U> as() const {
+    constexpr ZPKResult<Nz, Np, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -443,7 +443,7 @@ struct [[nodiscard]] ZPKResult {
  */
 template<size_t Nnum, size_t Nden, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr ZPKResult<(Nnum > 0 ? Nnum - 1 : 0), (Nden > 0 ? Nden - 1 : 0), T>
+constexpr ZPKResult<(Nnum > 0 ? Nnum - 1 : 0), (Nden > 0 ? Nden - 1 : 0), T>
 to_zpk(const TransferFunction<Nnum, Nden, T>& tf) {
     constexpr size_t     Nz = (Nnum > 0 ? Nnum - 1 : 0);
     constexpr size_t     Np = (Nden > 0 ? Nden - 1 : 0);
@@ -499,7 +499,7 @@ struct [[nodiscard]] LeverrierResult {
 };
 
 template<size_t NX, typename T>
-[[nodiscard]] constexpr LeverrierResult<NX, T> leverrier(const Matrix<NX, NX, T>& A) {
+constexpr LeverrierResult<NX, T> leverrier(const Matrix<NX, NX, T>& A) {
     if constexpr (NX == 0) {
         return LeverrierResult<NX, T>{.den = {T{1}}};
     } else {
@@ -656,7 +656,7 @@ struct [[nodiscard]] StateSpaceZPKResult {
 
     /** @brief The same model in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr StateSpaceZPKResult<NX, U> as() const {
+    constexpr StateSpaceZPKResult<NX, U> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -699,7 +699,7 @@ struct [[nodiscard]] StateSpaceZPKResult {
  */
 template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr StateSpaceZPKResult<NX, T> to_zpk(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+constexpr StateSpaceZPKResult<NX, T> to_zpk(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
     StateSpaceZPKResult<NX, T> art{};
 
     if constexpr (NX == 0) {
@@ -842,7 +842,7 @@ using damp::to_zpk;
  * @see design::minreal()
  */
 template<size_t Nz, size_t Np, typename T = double>
-[[nodiscard]] constexpr ZPK<Nz, Np, T>::CancelResult
+constexpr ZPK<Nz, Np, T>::CancelResult
 minreal_zpk(const ZPK<Nz, Np, T>& sys, T tol = damp::sqrt(eps<T>())) {
     return sys.cancel_matching(tol);
 }

@@ -84,7 +84,7 @@ struct [[nodiscard]] SteppedSineResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr SteppedSineResult<NFreq, U> as() const {
+    constexpr SteppedSineResult<NFreq, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -123,7 +123,7 @@ struct [[nodiscard]] SteppedSineResult {
  * sample with @f$f_i t@f$ at or above `cycles_per_freq`.
  */
 template<size_t NFreq, typename T = double>
-[[nodiscard]] constexpr SteppedSineResult<NFreq, T>
+constexpr SteppedSineResult<NFreq, T>
 stepped_sine(const SteppedSineConfig<NFreq, T>& config, T Ts) {
     bool below_nyquist = true;
     for (size_t i = 0; i < NFreq; ++i) {

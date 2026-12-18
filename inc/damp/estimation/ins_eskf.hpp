@@ -147,7 +147,7 @@ template<typename T>
  * below √ε·‖f‖ and ψ carries no information.
  */
 template<typename T>
-[[nodiscard]] constexpr Matrix<1, 3, T> dheading_dforward(const Vec3<T>& f, NavFrame frame) {
+constexpr Matrix<1, 3, T> dheading_dforward(const Vec3<T>& f, NavFrame frame) {
     Matrix<1, 3, T> J = Matrix<1, 3, T>::zeros();
     // ψ = atan2(E, N); NED stores (N, E, ·), ENU stores (E, N, ·).
     const bool ned = (frame == NavFrame::NED);
@@ -250,7 +250,7 @@ struct InsNoise {
  * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013)
  */
 template<typename T = double>
-[[nodiscard]] constexpr ESKFResult<kInsErrorDim, kInsMeasDim, T> ins_eskf(const InsNoise<T>& noise) {
+constexpr ESKFResult<kInsErrorDim, kInsMeasDim, T> ins_eskf(const InsNoise<T>& noise) {
     using Result = ESKFResult<kInsErrorDim, kInsMeasDim, T>;
     const bool finite = detail::nonneg_finite(noise.gyro_density) && detail::nonneg_finite(noise.accel_density) && detail::nonneg_finite(noise.gyro_bias_walk)
                      && detail::nonneg_finite(noise.accel_bias_walk) && detail::nonneg_finite(noise.initial_attitude_std)
@@ -426,7 +426,7 @@ constexpr void ins_apply_correction(
  * @f$ p_{\mathrm{aid}} = p + R(q)\, \ell_{\mathrm{body}} @f$
  */
 template<typename T = double>
-[[nodiscard]] constexpr Vec3<T> ins_aid_position(
+constexpr Vec3<T> ins_aid_position(
     const InsState<T>& x,
     const Vec3<T>&     lever_body = Vec3<T>{}
 ) {
@@ -825,7 +825,7 @@ public:
      *
      * A `predict` that is refused sets `refused` too, until the next aiding reading.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /**
      * @brief Corrects the state with a position reading, with the design's covariance.

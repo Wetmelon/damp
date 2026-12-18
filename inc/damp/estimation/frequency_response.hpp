@@ -484,7 +484,7 @@ struct [[nodiscard]] ModeExtractorResult {
 
     /** @brief The same modes in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ModeExtractorResult<MaxModes, U> as() const {
+    constexpr ModeExtractorResult<MaxModes, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -509,7 +509,7 @@ struct [[nodiscard]] FrfFeatureResult {
 
     /** @brief The same features in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr FrfFeatureResult<MaxPeaks, MaxValleys, U> as() const {
+    constexpr FrfFeatureResult<MaxPeaks, MaxValleys, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -664,7 +664,7 @@ template<size_t NFreq, typename T>
 }
 
 template<size_t NFreq, size_t MaxModes, typename T>
-[[nodiscard]] constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
+constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
     const damp::array<FrfPoint<T>, NFreq>& table,
     const ModeExtractorConfig<T>&          cfg,
     FrfFeatureKind                         kind
@@ -767,7 +767,7 @@ template<size_t NFreq, size_t MaxModes, typename T>
  * @see "Vibration Testing: Theory and Practice" (McConnell, 1995)
  */
 template<size_t MaxModes, typename T = float, size_t NFreq>
-[[nodiscard]] constexpr ModeExtractorResult<MaxModes, T> extract_modes(
+constexpr ModeExtractorResult<MaxModes, T> extract_modes(
     const damp::array<FrfPoint<T>, NFreq>& table,
     const ModeExtractorConfig<T>&          cfg = {}
 ) {
@@ -804,7 +804,7 @@ template<size_t MaxModes, typename T = float, size_t NFreq>
  * @f$|G| = \sqrt{2}\,|G|_{min}@f$, interpolated linearly between the points.
  */
 template<size_t MaxModes, typename T = float, size_t NFreq>
-[[nodiscard]] constexpr ModeExtractorResult<MaxModes, T> extract_valleys(
+constexpr ModeExtractorResult<MaxModes, T> extract_valleys(
     const damp::array<FrfPoint<T>, NFreq>& table,
     const ModeExtractorConfig<T>&          cfg = {}
 ) {
@@ -833,7 +833,7 @@ template<size_t MaxModes, typename T = float, size_t NFreq>
  * @return Both lists (@ref FrfFeatureResult). `success` is false when both are empty.
  */
 template<size_t MaxPeaks, size_t MaxValleys, typename T = float, size_t NFreq>
-[[nodiscard]] constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
+constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
     const damp::array<FrfPoint<T>, NFreq>& table,
     const ModeExtractorConfig<T>&          cfg = {}
 ) {

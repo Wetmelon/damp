@@ -113,7 +113,7 @@ struct CachedZoh {
      *
      * @note Uses @ref Discrete (no integration — pure discrete map).
      */
-    [[nodiscard]] ColVec<NX, T> step(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
+    ColVec<NX, T> step(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
         return Discrete<NX, T>{}.evolve(Ad, Bd, x, u).x;
     }
 
@@ -143,7 +143,7 @@ namespace detail {
 
 /** @brief The result of a run that could not step: the sample at @p t0 alone, success false. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] SimulationResult<NX, NU, NY, T>
+SimulationResult<NX, NU, NY, T>
 initial_sample_only(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const ColVec<NX, T>& x0, const ColVec<NU, T>& u, T t0) {
     SimulationResult<NX, NU, NY, T> sim;
     sim.t.push_back(t0);
@@ -174,7 +174,7 @@ initial_sample_only(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const ColVec<N
  *         plant whose exponential fails)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_cached_zoh(
+SimulationResult<NX, NU, NY, T> simulate_cached_zoh(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const ColVec<NX, T>&                     x0,
     const ColVec<NU, T>&                     u,
@@ -222,7 +222,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *         a span that is not finite and positive
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_cached_zoh(
+SimulationResult<NX, NU, NY, T> simulate_cached_zoh(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const ColVec<NX, T>&                     x0,
     const ColVec<NU, T>&                     u,
@@ -255,7 +255,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *         when the maps fail (CachedZoh::success)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_cached_zoh_multirate(
+SimulationResult<NX, NU, NY, T> simulate_cached_zoh_multirate(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const ColVec<NX, T>&                     x0,
     const std::vector<ColVec<NU, T>>&        u_ctrl,

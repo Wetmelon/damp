@@ -78,7 +78,7 @@ namespace stability {
  * @return Matrix<NX, NX*NU, T> controllability matrix
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr Matrix<NX, NX * NU, T>
+constexpr Matrix<NX, NX * NU, T>
 controllability_matrix(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) noexcept {
     Matrix<NX, NX * NU, T> Co{};
     Matrix<NX, NU, T>      AB = B;
@@ -108,7 +108,7 @@ controllability_matrix(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) n
  * @return Matrix<NX*NY, NX, T> observability matrix
  */
 template<size_t NX, size_t NY, typename T = double>
-[[nodiscard]] constexpr Matrix<NX * NY, NX, T>
+constexpr Matrix<NX * NY, NX, T>
 observability_matrix(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C) noexcept {
     Matrix<NX * NY, NX, T> Ob{};
     Matrix<NY, NX, T>      CA = C;

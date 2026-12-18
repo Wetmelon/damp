@@ -49,7 +49,7 @@ inline constexpr double pole_lsb = 2.0 * numbers::pi_v<double> / 4096.0; // the 
  *   \ddot\theta = \frac{g s - \ddot p\,c}{\ell}
  * @f]
  */
-[[nodiscard]] constexpr ColVec<4, double> cart_pole(const ColVec<4, double>& x, const ColVec<1, double>& u) {
+constexpr ColVec<4, double> cart_pole(const ColVec<4, double>& x, const ColVec<1, double>& u) {
     const double p_dot = x(1);
     const double theta_dot = x(3);
     const auto   sc = damp::sincos(x(2));
@@ -62,7 +62,7 @@ inline constexpr double pole_lsb = 2.0 * numbers::pi_v<double> / 4096.0; // the 
 }
 
 /** @brief What the firmware reads, y = [p, θ]: the cart's encoder and the pivot's; no velocity is measured */
-[[nodiscard]] constexpr ColVec<2, double> encoders(const ColVec<4, double>& x, const ColVec<1, double>& /*u*/) {
+constexpr ColVec<2, double> encoders(const ColVec<4, double>& x, const ColVec<1, double>& /*u*/) {
     return ColVec{x(0), x(2)};
 }
 

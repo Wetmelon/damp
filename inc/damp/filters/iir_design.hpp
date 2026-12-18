@@ -189,7 +189,7 @@ template<typename Section>
  * @note Compare with MATLAB®'s `[b, a] = tfdata(c2d(sys, Ts, 'tustin'), 'v')`.
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const StateSpace<1, 1, 1, T>& sys, T Ts = T{0}) {
+constexpr FirstOrderSectionResult<T> to_coeffs(const StateSpace<1, 1, 1, T>& sys, T Ts = T{0}) {
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_sample_time); // no time domain
     }
@@ -224,7 +224,7 @@ template<typename T = float>
  * @return The coefficients of the section and its sample time (@ref FirstOrderSectionResult).
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const TransferFunction<1, 2, T>& tf, T Ts) {
+constexpr FirstOrderSectionResult<T> to_coeffs(const TransferFunction<1, 2, T>& tf, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_sample_time);
     }
@@ -249,7 +249,7 @@ template<typename T = float>
  * @return The coefficients of the section and its sample time (@ref FirstOrderSectionResult).
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderSectionResult<T> to_coeffs(const TransferFunction<2, 2, T>& tf, T Ts) {
+constexpr FirstOrderSectionResult<T> to_coeffs(const TransferFunction<2, 2, T>& tf, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_sample_time);
     }
@@ -281,7 +281,7 @@ template<typename T = float>
  * and its numerator is the full expansion of @f$D \det(z I - A) + C\,\mathrm{adj}(z I - A)\,B@f$.
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> to_coeffs(const StateSpace<2, 1, 1, T>& sys, T Ts = T{0}) {
+constexpr BiquadResult<T> to_coeffs(const StateSpace<2, 1, 1, T>& sys, T Ts = T{0}) {
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return detail::refused<BiquadResult<T>>(DesignStatus::invalid_sample_time); // no time domain
     }
@@ -334,7 +334,7 @@ template<typename T = float>
  * @return The coefficients of the section and its sample time (@ref BiquadResult).
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> to_coeffs(const TransferFunction<3, 3, T>& tf, T Ts) {
+constexpr BiquadResult<T> to_coeffs(const TransferFunction<3, 3, T>& tf, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return detail::refused<BiquadResult<T>>(DesignStatus::invalid_sample_time);
     }
@@ -364,7 +364,7 @@ template<typename T>
 
 /** @brief Why a discrete design was refused: invalid_sample_time if @p Ts is the cause, else invalid_parameter. */
 template<typename T>
-[[nodiscard]] constexpr DesignStatus cutoff_status(T Ts) {
+constexpr DesignStatus cutoff_status(T Ts) {
     return ((Ts > T{0}) && damp::isfinite(Ts)) ? DesignStatus::invalid_parameter : DesignStatus::invalid_sample_time;
 }
 
@@ -449,7 +449,7 @@ template<typename T>
  * of the three margins is off by half or more, which a pole on or outside the circle always is (#513).
  */
 template<typename T>
-[[nodiscard]] constexpr BiquadResult<T> bilinear_section(const BilinearPolynomial<T>& num, const BilinearPolynomial<T>& den, T Ts) {
+constexpr BiquadResult<T> bilinear_section(const BilinearPolynomial<T>& num, const BilinearPolynomial<T>& den, T Ts) {
     const T a0 = den.low + den.mid + den.high;
     if (!damp::finite_positive(a0)) {
         return refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
@@ -512,7 +512,7 @@ template<typename T>
  * @note Compare with MATLAB®'s `butter(1, 2 * pi * fc, 's')`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> lowpass_1st(const CutoffSpec<T>& spec) {
+constexpr TransferFunctionResult<2, 2, T> lowpass_1st(const CutoffSpec<T>& spec) {
     const T fc = spec.cutoff;
     if (!damp::finite_positive(fc)) {
         return detail::invalid<TransferFunctionResult<2, 2, T>>();
@@ -554,7 +554,7 @@ template<typename T = double>
  * @note Compare with MATLAB®'s `butter(1, 2 * fc * Ts)`.
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderSectionResult<T> lowpass_1st(const CutoffSpec<T>& spec, T Ts) {
+constexpr FirstOrderSectionResult<T> lowpass_1st(const CutoffSpec<T>& spec, T Ts) {
     const T fc = spec.cutoff;
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
@@ -600,7 +600,7 @@ template<typename T = float>
  * @note Compare with MATLAB®'s `butter(1, 2 * pi * fc, 'high', 's')`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> highpass_1st(const CutoffSpec<T>& spec) {
+constexpr TransferFunctionResult<2, 2, T> highpass_1st(const CutoffSpec<T>& spec) {
     const T fc = spec.cutoff;
     if (!damp::finite_positive(fc)) {
         return detail::invalid<TransferFunctionResult<2, 2, T>>();
@@ -641,7 +641,7 @@ template<typename T = double>
  * @note Compare with MATLAB®'s `butter(1, 2 * fc * Ts, 'high')`.
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderSectionResult<T> highpass_1st(const CutoffSpec<T>& spec, T Ts) {
+constexpr FirstOrderSectionResult<T> highpass_1st(const CutoffSpec<T>& spec, T Ts) {
     const T fc = spec.cutoff;
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
@@ -689,7 +689,7 @@ template<typename T = float>
  * @note Compare with MATLAB®'s `butter(2, 2 * pi * fc, 's')`, at Q = 1/√2.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> lowpass_2nd(const SecondOrderSpec<T>& spec) {
+constexpr TransferFunctionResult<3, 3, T> lowpass_2nd(const SecondOrderSpec<T>& spec) {
     const T fc = spec.cutoff;
     const T Q = spec.Q;
     if (!damp::finite_positive(fc) || !detail::valid_Q(Q)) {
@@ -744,7 +744,7 @@ template<typename T = double>
  * @note Compare with MATLAB®'s `butter(2, 2 * fc * Ts)`, at Q = 1/√2.
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> lowpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
+constexpr BiquadResult<T> lowpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
     const T fc = spec.cutoff;
     const T Q = spec.Q;
     if (!detail::valid_cutoff(fc, Ts) || !detail::valid_Q(Q)) {
@@ -791,7 +791,7 @@ template<typename T = float>
  * @note Compare with MATLAB®'s `butter(2, 2 * pi * fc, 'high', 's')`, at Q = 1/√2.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> highpass_2nd(const SecondOrderSpec<T>& spec) {
+constexpr TransferFunctionResult<3, 3, T> highpass_2nd(const SecondOrderSpec<T>& spec) {
     const T fc = spec.cutoff;
     const T Q = spec.Q;
     if (!damp::finite_positive(fc) || !detail::valid_Q(Q)) {
@@ -842,7 +842,7 @@ template<typename T = double>
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> highpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
+constexpr BiquadResult<T> highpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
     const T fc = spec.cutoff;
     const T Q = spec.Q;
     if (!detail::valid_cutoff(fc, Ts) || !detail::valid_Q(Q)) {
@@ -878,7 +878,7 @@ template<typename T = float>
  * @note Compare with MATLAB®'s `tf([w0/Q 0], [1 w0/Q w0^2])`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> bandpass(const ResonanceSpec<T>& spec) {
+constexpr TransferFunctionResult<3, 3, T> bandpass(const ResonanceSpec<T>& spec) {
     const T f0 = spec.center;
     const T Q = spec.Q;
     if (!damp::finite_positive(f0) || !detail::valid_Q(Q)) {
@@ -929,7 +929,7 @@ template<typename T = double>
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> bandpass(const ResonanceSpec<T>& spec, T Ts) {
+constexpr BiquadResult<T> bandpass(const ResonanceSpec<T>& spec, T Ts) {
     const auto alpha = detail::resonance_alpha(spec, Ts);
     if (!alpha) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
@@ -965,7 +965,7 @@ template<typename T = float>
  * @note Compare with MATLAB®'s `tf([1 0 w0^2], [1 w0/Q w0^2])`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> notch(const ResonanceSpec<T>& spec) {
+constexpr TransferFunctionResult<3, 3, T> notch(const ResonanceSpec<T>& spec) {
     const T f0 = spec.center;
     const T Q = spec.Q;
     if (!damp::finite_positive(f0) || !detail::valid_Q(Q)) {
@@ -1016,7 +1016,7 @@ template<typename T = double>
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> notch(const ResonanceSpec<T>& spec, T Ts) {
+constexpr BiquadResult<T> notch(const ResonanceSpec<T>& spec, T Ts) {
     const auto alpha = detail::resonance_alpha(spec, Ts);
     if (!alpha) {
         return detail::refused<BiquadResult<T>>(detail::cutoff_status(Ts));
@@ -1052,7 +1052,7 @@ template<typename T = float>
  * @note Compare with MATLAB®'s `tf([1 -w0/Q w0^2], [1 w0/Q w0^2])`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> allpass(const ResonanceSpec<T>& spec) {
+constexpr TransferFunctionResult<3, 3, T> allpass(const ResonanceSpec<T>& spec) {
     const T f0 = spec.center;
     const T Q = spec.Q;
     if (!damp::finite_positive(f0) || !detail::valid_Q(Q)) {
@@ -1101,7 +1101,7 @@ template<typename T = double>
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> allpass(const ResonanceSpec<T>& spec, T Ts) {
+constexpr BiquadResult<T> allpass(const ResonanceSpec<T>& spec, T Ts) {
     const T f0 = spec.center;
     const T Q = spec.Q;
     if (!detail::valid_cutoff(f0, Ts) || !detail::valid_Q(Q)) {
@@ -1130,7 +1130,7 @@ template<typename T>
 
 /** @brief A first-order section as a BiquadResult, b₂ = a₂ = 0. */
 template<typename T>
-[[nodiscard]] constexpr BiquadResult<T> first_order_section(const FirstOrderSectionResult<T>& c) {
+constexpr BiquadResult<T> first_order_section(const FirstOrderSectionResult<T>& c) {
     return BiquadResult<T>{.b0 = c.b0, .b1 = c.b1, .b2 = T{0}, .a1 = c.a1, .a2 = T{0}, .b_dc = c.b_dc, .a_dc = c.a_dc, .Ts = c.Ts, .success = c.success, .status = c.status};
 }
 
@@ -1178,7 +1178,7 @@ template<typename T>
  */
 template<size_t N, typename T = double>
     requires(N >= 1)
-[[nodiscard]] constexpr SecondOrderSectionsResult<(N + 1) / 2, T> lowpass_sections(const CutoffSpec<T>& spec, T Ts) {
+constexpr SecondOrderSectionsResult<(N + 1) / 2, T> lowpass_sections(const CutoffSpec<T>& spec, T Ts) {
     const T fc = spec.cutoff;
     using Result = SecondOrderSectionsResult<(N + 1) / 2, T>;
     if (!detail::valid_cutoff(fc, Ts)) {
@@ -1238,7 +1238,7 @@ template<size_t N, typename T = double>
  */
 template<size_t N, typename T = double>
     requires(N >= 1)
-[[nodiscard]] constexpr SecondOrderSectionsResult<(N + 1) / 2, T> highpass_sections(const CutoffSpec<T>& spec, T Ts) {
+constexpr SecondOrderSectionsResult<(N + 1) / 2, T> highpass_sections(const CutoffSpec<T>& spec, T Ts) {
     const T fc = spec.cutoff;
     using Result = SecondOrderSectionsResult<(N + 1) / 2, T>;
     if (!detail::valid_cutoff(fc, Ts)) {
@@ -1301,7 +1301,7 @@ constexpr void multiply_section(damp::array<T, N>& p, T c1, T c2) {
  */
 template<size_t N, typename T = double>
     requires(N >= 1 && N <= 4)
-[[nodiscard]] constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& spec) {
+constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& spec) {
     if (!damp::finite_positive(spec.cutoff)) {
         return detail::invalid<TransferFunctionResult<N + 1, N + 1, T>>();
     }
@@ -1355,7 +1355,7 @@ template<size_t N, typename T = double>
  */
 template<size_t N, typename T = double>
     requires(N >= 1 && N <= 4)
-[[nodiscard]] constexpr LowPassResult<N, T> lowpass(const CutoffSpec<T>& spec, T Ts) {
+constexpr LowPassResult<N, T> lowpass(const CutoffSpec<T>& spec, T Ts) {
     using Result = LowPassResult<N, T>;
     const auto sos = lowpass_sections<N>(spec, Ts);
     if (!sos.success) {
@@ -1425,7 +1425,7 @@ template<size_t N, typename T = double>
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> peaking(const EqualizerSpec<T>& spec, T Ts) {
+constexpr BiquadResult<T> peaking(const EqualizerSpec<T>& spec, T Ts) {
     const T f0 = spec.frequency;
     const T Q = spec.Q;
     const T gain_db = spec.gain_db;
@@ -1475,7 +1475,7 @@ template<typename T = float>
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> lowshelf(const EqualizerSpec<T>& spec, T Ts) {
+constexpr BiquadResult<T> lowshelf(const EqualizerSpec<T>& spec, T Ts) {
     const T fc = spec.frequency;
     const T gain_db = spec.gain_db;
     const T Q = spec.Q;
@@ -1525,7 +1525,7 @@ template<typename T = float>
  * @see "Cookbook formulae for audio EQ biquad filter coefficients" (Bristow-Johnson)
  */
 template<typename T = float>
-[[nodiscard]] constexpr BiquadResult<T> highshelf(const EqualizerSpec<T>& spec, T Ts) {
+constexpr BiquadResult<T> highshelf(const EqualizerSpec<T>& spec, T Ts) {
     const T fc = spec.frequency;
     const T gain_db = spec.gain_db;
     const T Q = spec.Q;

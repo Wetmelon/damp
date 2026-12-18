@@ -171,7 +171,7 @@ struct [[nodiscard]] StateFeedforwardResult {
 
     /** @brief The same feedforward in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr StateFeedforwardResult<NX, NU, U, OP> as() const {
+    constexpr StateFeedforwardResult<NX, NU, U, OP> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -214,7 +214,7 @@ template<size_t R, size_t C, typename T>
  * @return refused with DesignStatus::singular when B loses rank or nearly does (well_conditioned_columns)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateFeedforwardResult<NX, NU, T> feedforward_on(const StateSpace<NX, NU, NY, T, NW, NV>& model) {
+constexpr StateFeedforwardResult<NX, NU, T> feedforward_on(const StateSpace<NX, NU, NY, T, NW, NV>& model) {
     using Result = StateFeedforwardResult<NX, NU, T>;
     if (!well_conditioned_columns(model.B)) {
         return refused<Result>(DesignStatus::singular); // an input does nothing, or almost nothing, the others cannot
@@ -435,7 +435,7 @@ struct [[nodiscard]] OutputInverseResult {
 
     /** @brief The same inverse in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr OutputInverseResult<NX, NU, NP, U, OP> as() const {
+    constexpr OutputInverseResult<NX, NU, NP, U, OP> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -444,7 +444,7 @@ namespace detail {
 
 /** @brief |M| entry by entry: the size of each term a product of absolute values bounds. */
 template<size_t R, size_t C, typename T>
-[[nodiscard]] constexpr Matrix<R, C, T> entrywise_abs(const Matrix<R, C, T>& M) {
+constexpr Matrix<R, C, T> entrywise_abs(const Matrix<R, C, T>& M) {
     Matrix<R, C, T> out{};
     for (size_t i = 0; i < R; ++i) {
         for (size_t j = 0; j < C; ++j) {
@@ -456,7 +456,7 @@ template<size_t R, size_t C, typename T>
 
 /** @brief A·M summed over the inner indices [@p j0, @p j1) only, for an M whose other rows are zero. */
 template<size_t R, size_t K, size_t C, typename T>
-[[nodiscard]] constexpr Matrix<R, C, T> partial_product(const Matrix<R, K, T>& A, const Matrix<K, C, T>& M, size_t j0, size_t j1) {
+constexpr Matrix<R, C, T> partial_product(const Matrix<R, K, T>& A, const Matrix<K, C, T>& M, size_t j0, size_t j1) {
     Matrix<R, C, T> out{};
     for (size_t i = 0; i < R; ++i) {
         for (size_t c = 0; c < C; ++c) {
@@ -560,7 +560,7 @@ struct DiskSchur {
     DesignStatus         status{DesignStatus::not_converged}; ///< ok, singular (an eigenvalue on the unit circle), or not_converged
 
     /** @brief V = D·Z: Schur coordinates to the model's, column j the model-coordinate image of ζⱼ. */
-    [[nodiscard]] constexpr Matrix<NX, NX, T> basis() const {
+    constexpr Matrix<NX, NX, T> basis() const {
         Matrix<NX, NX, T> out{};
         for (size_t i = 0; i < NX; ++i) {
             for (size_t j = 0; j < NX; ++j) {
@@ -571,7 +571,7 @@ struct DiskSchur {
     }
 
     /** @brief V⁻¹ = Zᵀ·D⁻¹, exact: Z is orthogonal and D a diagonal of powers of two. */
-    [[nodiscard]] constexpr Matrix<NX, NX, T> inverse_basis() const {
+    constexpr Matrix<NX, NX, T> inverse_basis() const {
         Matrix<NX, NX, T> out{};
         for (size_t i = 0; i < NX; ++i) {
             for (size_t j = 0; j < NX; ++j) {
@@ -583,7 +583,7 @@ struct DiskSchur {
 
     /** @brief V⁻¹·M = Zᵀ·D⁻¹·M: from the model's coordinates to Schur coordinates. */
     template<size_t NC>
-    [[nodiscard]] constexpr Matrix<NX, NC, T> to_schur(const Matrix<NX, NC, T>& M) const {
+    constexpr Matrix<NX, NC, T> to_schur(const Matrix<NX, NC, T>& M) const {
         Matrix<NX, NC, T> scaled = M;
         for (size_t i = 0; i < NX; ++i) {
             for (size_t c = 0; c < NC; ++c) {
@@ -853,7 +853,7 @@ template<size_t NX, size_t NU, typename T>
  * Σ = (I − S)⁻¹·Σₗ Sₗ, leaves a state driven by the steps y*ₖ₊ₗ − y*ₖ alone.
  */
 template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
+constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
     const StateSpace<NX, NU, NY, T, NW, NV>&  sys,
     const Matrix<NU, NX, T>&                  Cz,
     const Matrix<NU, NU, T>&                  Dz,
@@ -941,7 +941,7 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  *        for the controlled outputs @p rows (checked: in range, each once)
  */
 template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr OutputInverseResult<NX, NU, NP, T> inverse_on(const StateSpace<NX, NU, NY, T, NW, NV>& model, const damp::array<size_t, NU>& rows) {
+constexpr OutputInverseResult<NX, NU, NP, T> inverse_on(const StateSpace<NX, NU, NY, T, NW, NV>& model, const damp::array<size_t, NU>& rows) {
     using Result = OutputInverseResult<NX, NU, NP, T>;
     Matrix<NU, NX, T> Cz{};
     Matrix<NU, NU, T> Dz{};

@@ -181,7 +181,7 @@ template<size_t N, typename T>
 
 /** @brief A weight on a physical signal as the QP reads it on the scaled one, s′ = s/@p scale: S·W·S, so s′ᵀ·(S·W·S)·s′ = sᵀ·W·s. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> on_scaled_signal(const Matrix<N, N, T>& W, const ColVec<N, T>& scale) {
+constexpr Matrix<N, N, T> on_scaled_signal(const Matrix<N, N, T>& W, const ColVec<N, T>& scale) {
     Matrix<N, N, T> out{};
     for (size_t r = 0; r < N; ++r) {
         for (size_t c = 0; c < N; ++c) {
@@ -329,7 +329,7 @@ template<size_t NX, size_t NU, typename T>
  * stage cost, and K the terminal move law Δu′ = −K·z. Needs R_Δu + R_u positive definite.
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr DesignStatus mpc_dare_lqr(
+constexpr DesignStatus mpc_dare_lqr(
     const Matrix<NX, NX, T>&      A,
     const Matrix<NX, NU, T>&      Bs,
     const MpcMoveCost<NX, NU, T>& cost,
@@ -845,7 +845,7 @@ template<size_t NP, size_t NXA, size_t NU, size_t NY, typename T>
  * (singular).
  */
 template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU>
-[[nodiscard]] constexpr DesignStatus mpc_unconstrained_loop(
+constexpr DesignStatus mpc_unconstrained_loop(
     const MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art,
     const Matrix<NX, NX, T>&                                              A,
     const Matrix<NX, NU, T>&                                              Bs,
@@ -867,7 +867,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typen
 }
 
 template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXP, size_t NYC, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU> mpc_impl(
+constexpr MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU> mpc_impl(
     const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
     const Matrix<NX, ND, T>&                      Bd,
     const Matrix<NY, ND, T>&                      Cd,
@@ -1212,7 +1212,7 @@ inline constexpr bool mpc_estimated = (FilterSpec<Opts> || ...);
 
 /** @brief The first status that is not ok among @p statuses, else ok. */
 template<typename... S>
-[[nodiscard]] constexpr DesignStatus first_failure(S... statuses) {
+constexpr DesignStatus first_failure(S... statuses) {
     DesignStatus out = DesignStatus::ok;
     ((out = (out == DesignStatus::ok) ? statuses : out), ...);
     return out;
@@ -1321,7 +1321,7 @@ constexpr void place_at_point(Result& out, const Point& point, const Matrix<NH, 
 
 /** @brief y_ref's map of y for the outputs a target under @p Aim holds (held_selector), none for a regulator. */
 template<size_t NY, typename T, typename Aim>
-[[nodiscard]] constexpr Matrix<reference_outputs<Aim, NY>, NY, T> held_map_of(const Aim& aim) {
+constexpr Matrix<reference_outputs<Aim, NY>, NY, T> held_map_of(const Aim& aim) {
     if constexpr (reference_outputs<Aim, NY> > 0) {
         return held_selector<NY, T>(aim);
     } else {

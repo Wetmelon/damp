@@ -135,7 +135,7 @@ struct NoAppliedRecord {};
  *        delay states per input, the input that holds the point. Shared by the LQ and MPC runtimes.
  */
 template<size_t NID, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr ColVec<NX + (NID * NU), T> on_law_model(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
+constexpr ColVec<NX + (NID * NU), T> on_law_model(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
     if constexpr (NID == 0) {
         static_cast<void>(u_ref);
         return x_ref;
@@ -160,7 +160,7 @@ template<size_t NID, size_t NX, size_t NU, typename T>
  *        run time.
  */
 template<size_t NID, size_t NS, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr ColVec<NS, T> target_offset(const Matrix<NS, NZ, T>& target_y_ref, const Matrix<NZ, NY, T>& map, const design::OperatingPoint<NX, NU, NY, T>& op) {
+constexpr ColVec<NS, T> target_offset(const Matrix<NS, NZ, T>& target_y_ref, const Matrix<NZ, NY, T>& map, const design::OperatingPoint<NX, NU, NY, T>& op) {
     static_assert(NS >= NU, "The target is [x_t; u_t].");
     const auto    on_model = filter_point<NS - NU, NU, NID>(op);
     ColVec<NS, T> offset = stacked(on_model.x, on_model.u);
@@ -175,7 +175,7 @@ template<size_t NID, size_t NS, size_t NZ, size_t NX, size_t NU, size_t NY, type
 
 /** @brief A reference point @p ref on a filter's model of N states: the law's, then 0 on the delay states of late readings, which the law does not read. */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr ColVec<N, T> on_filter_model(const ColVec<M, T>& ref) {
+constexpr ColVec<N, T> on_filter_model(const ColVec<M, T>& ref) {
     static_assert(M <= N, "The filter's model holds the law's.");
     if constexpr (N == M) {
         return ref;

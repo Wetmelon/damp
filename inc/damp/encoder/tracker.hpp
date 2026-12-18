@@ -88,7 +88,7 @@ struct [[nodiscard]] EncoderTrackerResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr EncoderTrackerResult<U> as() const {
+    constexpr EncoderTrackerResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -201,7 +201,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr EncoderTrackerResult<T> encoder_tracker(const EncoderTrackerSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr EncoderTrackerResult<T> encoder_tracker(const EncoderTrackerSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::encoder_tracker_options::check<Opts...>();
     using Result = EncoderTrackerResult<T>;
     using Given = detail::option_t<kind::InitialEstimate, InitialEstimate<2, T>, Opts...>;
@@ -419,7 +419,7 @@ public:
      *
      * A `predict` that refuses its dt sets `refused` too, until the next update.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
     /** @brief Keep an update's outcome, or a predict's refusal, for last_status(). */

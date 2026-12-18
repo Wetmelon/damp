@@ -331,7 +331,7 @@ struct [[nodiscard]] LDLT {
     /** @brief The same factors in the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr LDLT<N, U> as() const {
+    constexpr LDLT<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -853,7 +853,7 @@ struct [[nodiscard]] QRDecomposition {
     /** @brief The same factors in the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr QRDecomposition<U, N, M> as() const {
+    constexpr QRDecomposition<U, N, M> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -893,7 +893,7 @@ struct [[nodiscard]] QRDecomposition {
  * @return Thin QR factors
  */
 template<typename T, size_t N, size_t M>
-[[nodiscard]] constexpr QRDecomposition<T, N, M> qr_decompose(
+constexpr QRDecomposition<T, N, M> qr_decompose(
     const Matrix<N, M, T>& A,
     scalar_type_t<T>       rel_tol = static_cast<scalar_type_t<T>>(N) * scalar_type_t<T>{64} * eps<T>()
 ) {
@@ -971,7 +971,7 @@ struct [[nodiscard]] FullQR {
     /** @brief The same factors in the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr FullQR<U, N, M> as() const {
+    constexpr FullQR<U, N, M> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -989,7 +989,7 @@ struct [[nodiscard]] FullQR {
  *      (complex Householder)
  */
 template<typename T, size_t N, size_t M>
-[[nodiscard]] constexpr FullQR<T, N, M> full_qr(const Matrix<N, M, T>& A) {
+constexpr FullQR<T, N, M> full_qr(const Matrix<N, M, T>& A) {
     using real_t = scalar_type_t<T>;
     FullQR<T, N, M> out;
     out.Q = Matrix<N, N, T>::identity();

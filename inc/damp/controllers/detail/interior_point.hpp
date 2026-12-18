@@ -27,7 +27,7 @@ namespace detail {
 
 /** @brief The solve of design::solve_qp_interior_point, which has the method and its limits. */
 template<size_t NV, size_t NI, typename T>
-[[nodiscard]] constexpr design::QPResult<NV, NI, T> interior_point(
+constexpr design::QPResult<NV, NI, T> interior_point(
     const Matrix<NV, NV, T>& H,
     const ColVec<NV, T>&     f,
     const Matrix<NI, NV, T>& A,

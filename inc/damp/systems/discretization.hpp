@@ -60,7 +60,7 @@ struct [[nodiscard]] DiscretizationResult {
     design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, or why the model was refused
 
     template<typename U>
-    [[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, U, NW, NV> as() const {
+    constexpr DiscretizationResult<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -103,7 +103,7 @@ namespace detail {
 
 /** @brief A successful DiscretizationResult holding @p sys. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretized(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretized(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return DiscretizationResult<NX, NU, NY, T, NW, NV>{sys, true, design::DesignStatus::ok};
 }
 
@@ -148,7 +148,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 
 /** @brief Copy the NX × NC block of M starting at column c0 (rows 0 … NX−1). */
 template<size_t NX, size_t NC, size_t N, typename T>
-[[nodiscard]] constexpr Matrix<NX, NC, T> leading_rows_block(const Matrix<N, N, T>& M, size_t c0) {
+constexpr Matrix<NX, NC, T> leading_rows_block(const Matrix<N, N, T>& M, size_t c0) {
     Matrix<NX, NC, T> out{};
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < NC; ++j) {
@@ -247,7 +247,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  *         DesignStatus::invalid_parameter if ω₀ is negative or not finite, or ω₀Ts ≥ π
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     T                                        prewarp_frequency = T{0}
@@ -336,7 +336,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @return Discrete system and status; reads like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     DiscretizationMethod                     method = DiscretizationMethod::ZOH,
@@ -407,7 +407,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @return The model at the new rate and status; reads like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> resample(
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> resample(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     damp::type_identity_t<T>                 sampling_time
 ) {
@@ -858,7 +858,7 @@ template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, si
  * besides the plant's own.
  */
 template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_delayed(
+constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_delayed(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     const damp::array<DelaySplit<T>, NU>&    inputs,
@@ -927,7 +927,7 @@ template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, si
 
 /** @brief discretize_delayed from the delays as InputDelay and OutputDelay hold them: invalid_parameter if one is refused. */
 template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename SI, typename SO>
-[[nodiscard]] constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_with_delays(
+constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_with_delays(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     const SI&                                input_seconds,
@@ -1024,7 +1024,7 @@ using ::damp::detail::DelaySplit;
  * @return The model and status; reads like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t N = 1, typename S = T>
-[[nodiscard]] constexpr DiscretizationResult<NX + (N * NU), NU, NY, T, NW, NV> discretize(
+constexpr DiscretizationResult<NX + (N * NU), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     design::InputDelay<N, S>                 delay, // any scalar: design::InputDelay<N>{θ} is double, on a float plant too
@@ -1073,7 +1073,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @return The model and status; reads like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t N = 1, typename S = T>
-[[nodiscard]] constexpr DiscretizationResult<NX + (N * NY), NU, NY, T, NW, NV> discretize(
+constexpr DiscretizationResult<NX + (N * NY), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     design::OutputDelay<N, S>                delay,
@@ -1099,7 +1099,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @return The model and status; reads like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t NI = 1, typename SI = T, size_t NO = 1, typename SO = T>
-[[nodiscard]] constexpr DiscretizationResult<NX + (NI * NU) + (NO * NY), NU, NY, T, NW, NV> discretize(
+constexpr DiscretizationResult<NX + (NI * NU) + (NO * NY), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     design::InputDelay<NI, SI>               input_delay,

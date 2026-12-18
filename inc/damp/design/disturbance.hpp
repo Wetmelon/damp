@@ -530,7 +530,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /** @brief @p left then @p right, side by side: the channels of an estimated disturbance, then a measured one's. */
 template<size_t R, size_t CL, size_t CR, typename T>
-[[nodiscard]] constexpr Matrix<R, CL + CR, T> side_by_side(const Matrix<R, CL, T>& left, const Matrix<R, CR, T>& right) {
+constexpr Matrix<R, CL + CR, T> side_by_side(const Matrix<R, CL, T>& left, const Matrix<R, CR, T>& right) {
     Matrix<R, CL + CR, T> out{};
     if constexpr (CL > 0) {
         out.template block<R, CL>(0, 0) = left;

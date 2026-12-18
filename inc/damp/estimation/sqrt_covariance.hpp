@@ -51,7 +51,7 @@ namespace damp {
  * @brief What an estimator's last update did, its last_status(): taken, or
  *        refused with the estimate (and a filter's covariance) unchanged.
  */
-enum class UpdateStatus : uint8_t {
+enum class [[nodiscard]] UpdateStatus : uint8_t {
     ok,      ///< The reading was taken (or no update has run since the filter was built or reset)
     refused, ///< The filter not valid(), R not positive semidefinite, C P Cᵀ + R singular or past the scalar's range, or the reading not finite
 };
@@ -69,7 +69,7 @@ namespace damp::detail {
  * @return P = S Sᵀ
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> covariance_of_factor(const Matrix<N, N, T>& S) {
+constexpr Matrix<N, N, T> covariance_of_factor(const Matrix<N, N, T>& S) {
     Matrix<N, N, T> P{detail::unfilled};
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j <= i; ++j) {
@@ -182,7 +182,7 @@ template<size_t N, typename T>
  * constant-evaluated, and at run time the filter starts from P = I.
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P) {
+constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P) {
     Matrix<N, N, T> S{};
     if (semidefinite_factor(P, S)) {
         return S;
@@ -393,7 +393,7 @@ inline constexpr bool noise_factor_is_triangular = (NW >= NX);
  * @return Γ: NX × noise_factor_columns<NX, NW>
  */
 template<size_t NX, size_t NW, typename T>
-[[nodiscard]] constexpr Matrix<NX, noise_factor_columns<NX, NW>, T> process_noise_factor(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q) {
+constexpr Matrix<NX, noise_factor_columns<NX, NW>, T> process_noise_factor(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q) {
     Matrix<NW, NW, T> Lq{};
     const bool        finite_G = mat::all_of(G, [](T v) { return damp::isfinite(v); });
     if (!finite_G || !semidefinite_factor(Q, Lq)) {
@@ -626,7 +626,7 @@ struct [[nodiscard]] ReadingNoiseFactor {
 
     /** @brief The same factor in another scalar, its reciprocals taken in that scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ReadingNoiseFactor<NY, U> as() const {
+    constexpr ReadingNoiseFactor<NY, U> as() const {
         static_assert(detail::member_count<ReadingNoiseFactor> == 3, "ReadingNoiseFactor: a member added here needs a line in as<U>()");
         const Matrix<NY, NY, U> Lu = L.template as<U>();
         return {Lu, reading_noise_scale(Lu), valid};
@@ -635,7 +635,7 @@ struct [[nodiscard]] ReadingNoiseFactor {
 
 /** @brief The factor of a reading's noise covariance R (positive semidefinite; only its lower triangle is read), or an invalid one when R is indefinite or not finite. */
 template<size_t NY, typename T>
-[[nodiscard]] constexpr ReadingNoiseFactor<NY, T> reading_noise_factor(const Matrix<NY, NY, T>& R) {
+constexpr ReadingNoiseFactor<NY, T> reading_noise_factor(const Matrix<NY, NY, T>& R) {
     ReadingNoiseFactor<NY, T> out{.L = Matrix<NY, NY, T>(unfilled)};
     out.valid = semidefinite_factor(R, out.L, out.scale.inv_pivot); // the reciprocals the factorization took
     if (out.valid) {                                                // L is written then, and only then

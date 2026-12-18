@@ -280,7 +280,7 @@ struct [[nodiscard]] PRResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PRResult<U, NH, HO> as() const {
+    constexpr PRResult<U, NH, HO> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -454,7 +454,7 @@ template<size_t NH, typename... Opts>
  *      2003. DOI: 10.1109/TPEL.2003.810852
  */
 template<typename T = double, typename... Opts>
-[[nodiscard]] constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::pr_handover<Opts...>> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::pr_handover<Opts...>> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::pr_options, Opts...>();
     using Result = PRResult<T, detail::pr_resonators<Opts...>, detail::pr_handover<Opts...>>;
     if (!damp::finite_positive(Ts)) {

@@ -150,7 +150,7 @@ using plant_scalar_t = plant_shape<plant_t<P>>::T;
  * (reads_zero()): its law reads y as it is, and would take that offset for a deviation.
  */
 template<PlantModel P>
-[[nodiscard]] constexpr DesignStatus model_status(const P& plant) {
+constexpr DesignStatus model_status(const P& plant) {
     if constexpr (detail::is_state_space_v<P>) {
         static_cast<void>(plant);
         return DesignStatus::ok;

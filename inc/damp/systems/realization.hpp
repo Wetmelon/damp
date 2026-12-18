@@ -45,7 +45,7 @@ struct [[nodiscard]] StateScaling {
     damp::array<int, NX>              exponent{}; ///< x_i = 2^exponent_i · x̃_i (0: state unscaled)
 
     /** @brief The scale factors 2^exponent: x = diag(scale)·x̃, so MATLAB®'s T (x̃ = T x) is diag(1 / scale). */
-    [[nodiscard]] constexpr ColVec<NX, T> scale() const {
+    constexpr ColVec<NX, T> scale() const {
         ColVec<NX, T> s{};
         for (size_t i = 0; i < NX; ++i) {
             s[i] = mat::detail::scale_by_pow2(T{1}, exponent[i]);
@@ -54,7 +54,7 @@ struct [[nodiscard]] StateScaling {
     }
 
     template<typename U>
-    [[nodiscard]] constexpr StateScaling<NX, NU, NY, U, NW, NV> as() const {
+    constexpr StateScaling<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -84,7 +84,7 @@ struct [[nodiscard]] StateScaling {
  * @return The balanced model and its scaling exponents
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateScaling<NX, NU, NY, T, NW, NV> balance_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StateScaling<NX, NU, NY, T, NW, NV> balance_states(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     //! [|A| ‖B row‖; ‖C column‖ 0], the I/O folded into one fixed index (NX): its row and
     //! column norms are those of each state's full row and column.
     Matrix<NX + 1, NX + 1, T> mag{};
@@ -136,7 +136,7 @@ struct [[nodiscard]] StateTransformResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     template<typename U>
-    [[nodiscard]] constexpr StateTransformResult<NX, NU, NY, U, NW, NV> as() const {
+    constexpr StateTransformResult<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -288,7 +288,7 @@ template<size_t N, typename T>
  * @return The modal model, the transform z = transform·x, and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     using Status = design::DesignStatus;
     StateTransformResult<NX, NU, NY, T, NW, NV> out{};
 
@@ -376,7 +376,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return The model in z, the transform, and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
+constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
 similarity_transform(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& transform) {
     StateTransformResult<NX, NU, NY, T, NW, NV> out{};
     const Matrix<NX, NX, T>                     Tt = transform.transpose();
@@ -406,7 +406,7 @@ namespace detail {
 
 /** @brief [b, A·b, …, Aⁿ⁻¹·b] for one column b, and Aⁿ·b in @p next. */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> krylov(const Matrix<NX, NX, T>& A, const ColVec<NX, T>& b, ColVec<NX, T>& next) {
+constexpr Matrix<NX, NX, T> krylov(const Matrix<NX, NX, T>& A, const ColVec<NX, T>& b, ColVec<NX, T>& next) {
     Matrix<NX, NX, T> K{};
     ColVec<NX, T>     v = b;
     for (size_t j = 0; j < NX; ++j) {
@@ -421,7 +421,7 @@ template<size_t NX, typename T>
 
 /** @brief The controllable canonical A of sⁿ + Σ αⱼ·sʲ: ones on the superdiagonal, −α in the last row. */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> phase_variable_A(const Matrix<NX, 1, T>& alpha) {
+constexpr Matrix<NX, NX, T> phase_variable_A(const Matrix<NX, 1, T>& alpha) {
     Matrix<NX, NX, T> A{};
     for (size_t i = 0; i + 1 < NX; ++i) {
         A(i, i + 1) = T{1};
@@ -434,7 +434,7 @@ template<size_t NX, typename T>
 
 /** @brief eₖ as an NX × 1 column. */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, 1, T> unit_column(size_t k) {
+constexpr Matrix<NX, 1, T> unit_column(size_t k) {
     Matrix<NX, 1, T> e{};
     e(k, 0) = T{1};
     return e;
@@ -525,7 +525,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * @return The canonical model, the transform z = transform·x, and status
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateTransformResult<NX, 1, 1, T, NW, NV> controllable_canonical_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+constexpr StateTransformResult<NX, 1, 1, T, NW, NV> controllable_canonical_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
     StateTransformResult<NX, 1, 1, T, NW, NV> out{};
     ColVec<NX, T>                             Anb{};
     const Matrix<NX, NX, T>                   Wc = detail::krylov(sys.A, ColVec<NX, T>(sys.B.col(0)), Anb);
@@ -575,7 +575,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * @return The canonical model, the transform z = transform·x, and status
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateTransformResult<NX, 1, 1, T, NW, NV> observable_canonical_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+constexpr StateTransformResult<NX, 1, 1, T, NW, NV> observable_canonical_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
     StateTransformResult<NX, 1, 1, T, NW, NV> out{};
     ColVec<NX, T>                             cAn{};
     const Matrix<NX, NX, T>                   WoT = detail::krylov(Matrix<NX, NX, T>(sys.A.transpose()), ColVec<NX, T>(sys.C.transpose().col(0)), cAn);
@@ -623,7 +623,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  * @return The companion model, the transform z = transform·x, and status
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateTransformResult<NX, 1, 1, T, NW, NV> companion_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+constexpr StateTransformResult<NX, 1, 1, T, NW, NV> companion_form(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
     StateTransformResult<NX, 1, 1, T, NW, NV> out{};
     ColVec<NX, T>                             Anb{};
     const Matrix<NX, NX, T>                   Wc = detail::krylov(sys.A, ColVec<NX, T>(sys.B.col(0)), Anb);
@@ -667,7 +667,7 @@ struct [[nodiscard]] StaircaseFormResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     template<typename U>
-    [[nodiscard]] constexpr StaircaseFormResult<NX, NU, NY, U, NW, NV> as() const {
+    constexpr StaircaseFormResult<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -802,7 +802,7 @@ constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Ma
  * @return The staircase model, the orthogonal transform z = transform·x, the controllable rank, and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> controllability_staircase(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> controllability_staircase(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     StaircaseFormResult<NX, NU, NY, T, NW, NV> out{};
     const T                                    norm_a = sys.A.norm();
     const T                                    norm_b = sys.B.norm();
@@ -861,7 +861,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return The staircase model, the orthogonal transform z = transform·x, the observable rank, and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> observability_staircase(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> observability_staircase(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     const StateSpace<NX, NY, NU, T, NW, NV> dual{
         .A = sys.A.transpose(),
         .B = sys.C.transpose(),

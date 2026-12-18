@@ -70,7 +70,7 @@ struct [[nodiscard]] GeneralizedEigenResult {
 
     /** @brief The same eigenvalues in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr GeneralizedEigenResult<N, U> as() const {
+    constexpr GeneralizedEigenResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -904,7 +904,7 @@ constexpr size_t order_inside_unit_circle(GeneralizedSchur<N, T>& f) {
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real QZ: real A and B only
-[[nodiscard]] constexpr GeneralizedEigenResult<N, T> generalized_eigenvalues(const Matrix<N, N, T>& A, const Matrix<N, N, T>& B) {
+constexpr GeneralizedEigenResult<N, T> generalized_eigenvalues(const Matrix<N, N, T>& A, const Matrix<N, N, T>& B) {
     GeneralizedEigenResult<N, T> out{};
     const auto                   finite_entry = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(A, finite_entry) || !mat::all_of(B, finite_entry)) {

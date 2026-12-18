@@ -163,7 +163,7 @@ struct [[nodiscard]] ComplementaryResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ComplementaryResult<U, Estimate> as() const {
+    constexpr ComplementaryResult<U, Estimate> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -254,7 +254,7 @@ struct [[nodiscard]] MadgwickResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr MadgwickResult<U> as() const {
+    constexpr MadgwickResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -299,7 +299,7 @@ struct [[nodiscard]] MadgwickResult {
  *      (Madgwick, 2010)
  */
 template<typename T = double>
-[[nodiscard]] constexpr MadgwickResult<T> madgwick(const MadgwickGains<T>& gains) {
+constexpr MadgwickResult<T> madgwick(const MadgwickGains<T>& gains) {
     MadgwickResult<T> out{.gains = gains};
     return detail::set_status(out, damp::finite_positive(gains.beta) ? DesignStatus::ok : DesignStatus::invalid_parameter);
 }
@@ -323,7 +323,7 @@ template<typename T = double>
  * - `invalid_parameter`: `gyro_error` is not finite and positive.
  */
 template<typename T = double>
-[[nodiscard]] constexpr MadgwickResult<T> madgwick(const MadgwickSpec<T>& spec) {
+constexpr MadgwickResult<T> madgwick(const MadgwickSpec<T>& spec) {
     return madgwick(MadgwickGains<T>{.beta = damp::sqrt(static_cast<T>(0.75)) * spec.gyro_error});
 }
 
@@ -375,7 +375,7 @@ struct [[nodiscard]] MahonyResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr MahonyResult<U> as() const {
+    constexpr MahonyResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -423,7 +423,7 @@ struct [[nodiscard]] MahonyResult {
  *      Pflimlin, 2008), IEEE TAC 53(5)
  */
 template<typename T = double>
-[[nodiscard]] constexpr MahonyResult<T> mahony(const MahonyGains<T>& gains) {
+constexpr MahonyResult<T> mahony(const MahonyGains<T>& gains) {
     MahonyResult<T> out{.gains = gains};
     const bool      in_domain = damp::finite_positive(gains.Kp) && damp::finite_non_negative(gains.Ki);
     return detail::set_status(out, in_domain ? DesignStatus::ok : DesignStatus::invalid_parameter);
@@ -622,7 +622,7 @@ public:
      * @return `ok` when the accelerometer's tilt was blended in. `refused` when the accelerometer's reading was 0 or
      *         not finite, so the gyroscope alone moved the estimate, or when the whole step was refused.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns the estimate to the identity; the next usable accelerometer reading sets the tilt. */
     constexpr void reset() {
@@ -748,7 +748,7 @@ public:
      * @return `ok` when the measurement was blended in. `refused` when it was not finite, so the rate alone moved
      *         the estimate, or when the whole step was refused.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns the estimate to 0; the next finite measurement sets it. */
     constexpr void reset() {
@@ -782,7 +782,7 @@ namespace detail {
  * a_norm or m_norm drops its term.
  */
 template<typename T>
-[[nodiscard]] constexpr Vec3<T> attitude_field_error(const Quaternion<T>& q, const Vec3<T>& a_norm, const Vec3<T>& m_norm) {
+constexpr Vec3<T> attitude_field_error(const Quaternion<T>& q, const Vec3<T>& a_norm, const Vec3<T>& m_norm) {
     const Vec3<T>& up_meas = a_norm;
     const Vec3<T>  up_est = q.conjugate().rotate(Vec3<T>{T{0}, T{0}, T{1}});
     const Vec3<T>  h = q.rotate(m_norm);
@@ -810,7 +810,7 @@ template<typename T>
 
 /** @brief A field-aided orientation step's status: ok when both readings were used, refused when one was left out. */
 template<typename T>
-[[nodiscard]] constexpr UpdateStatus field_readings_status(const FieldDirection<T>& a, const FieldDirection<T>& m) {
+constexpr UpdateStatus field_readings_status(const FieldDirection<T>& a, const FieldDirection<T>& m) {
     return (a.usable && m.usable) ? UpdateStatus::ok : UpdateStatus::refused;
 }
 
@@ -959,7 +959,7 @@ public:
      * @return `ok` when the accelerometer and the magnetometer both corrected the estimate. `refused` when one of
      *         them was 0 or not finite and was left out, or when the whole step was refused.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns the estimate to the identity, with the gain kept. */
     constexpr void reset() {
@@ -1124,7 +1124,7 @@ public:
      * @return `ok` when the accelerometer and the magnetometer both corrected the estimate. `refused` when one of
      *         them was 0 or not finite and was left out, or when the whole step was refused.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns the estimate to the identity and clears the integral, with the gains kept. */
     constexpr void reset() {
@@ -1419,7 +1419,7 @@ public:
      *         accelerometer's reading was not finite, or when the whole step was refused. A reading that the
      *         accelerometer gate skips leaves the result of the update before it.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
     /** @brief Returns the covariance of the error state: the orientation's error [rad], then the bias's [rad/s]. */
     [[nodiscard]] constexpr const Matrix<kNdx, kNdx, T>& covariance() const {
         return eskf_.covariance();

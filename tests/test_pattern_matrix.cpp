@@ -431,14 +431,14 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
 
     // A pendulum and a decaying cart: x = [θ, ω, p, v].
     struct PendulumCart {
-        [[nodiscard]] ColVec<4> operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ColVec<4>{x[1], -std::sin(x[0]) + u[0], x[3], -0.5 * x[3]}; }
+        ColVec<4> operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ColVec<4>{x[1], -std::sin(x[0]) + u[0], x[3], -0.5 * x[3]}; }
     };
 
     // y = [θ; p cos θ]: C = [[1, 0, 0, 0], [−p sin θ, 0, cos θ, 0]].
     inline constexpr auto kAngleAndProjection = SparsityPattern<2, 4>{}.unit_diagonal(0, 0, 1).values(1, 0, 1, 1).values(1, 2, 1, 1);
 
     struct ReadingOnPattern {
-        [[nodiscard]] ColVec<2>                                  operator()(const ColVec<4>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[0], x[2] * std::cos(x[0])}; }
+        ColVec<2>                                  operator()(const ColVec<4>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[0], x[2] * std::cos(x[0])}; }
         [[nodiscard]] PatternMatrix<kAngleAndProjection, double> jacobian(const ColVec<4>& x, const ColVec<1>& /*u*/) const {
             PatternMatrix<kAngleAndProjection, double> C{};
             C.at<1, 0>() = -x[2] * std::sin(x[0]);
@@ -448,7 +448,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     };
 
     struct ReadingDense {
-        [[nodiscard]] ColVec<2>                    operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ReadingOnPattern{}(x, u); }
+        ColVec<2>                    operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ReadingOnPattern{}(x, u); }
         [[nodiscard]] MeasurementJacobian<4, 1, 2> jacobian(const ColVec<4>& x, const ColVec<1>& u) const { return {.C = ReadingOnPattern{}.jacobian(x, u).to_matrix()}; }
     };
 

@@ -69,7 +69,7 @@ template<detail::diag_scalar... Ts>
  */
 template<size_t N, typename T>
     requires is_matrix_element_v<T>
-[[nodiscard]] constexpr Matrix<N, N, T> diag(const damp::array<T, N>& d) noexcept {
+constexpr Matrix<N, N, T> diag(const damp::array<T, N>& d) noexcept {
     return Matrix<N, N, T>::diagonal(d);
 }
 

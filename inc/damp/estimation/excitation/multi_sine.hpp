@@ -104,7 +104,7 @@ struct [[nodiscard]] MultiSineResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr MultiSineResult<NTones, U> as() const {
+    constexpr MultiSineResult<NTones, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -144,7 +144,7 @@ struct [[nodiscard]] MultiSineResult {
  * @f]
  */
 template<size_t NTones, typename T = double>
-[[nodiscard]] constexpr MultiSineResult<NTones, T>
+constexpr MultiSineResult<NTones, T>
 multi_sine(const MultiSineConfig<NTones, T>& config, T Ts = T{0}) {
     bool below_nyquist = true;
     for (size_t i = 0; i < NTones; ++i) {
@@ -230,7 +230,7 @@ with_schroeder_phases(MultiSineConfig<NTones, T> config) {
  *      (Schroeder, 1970), IEEE Trans. Inf. Theory
  */
 template<size_t NTones, typename T = double>
-[[nodiscard]] constexpr MultiSineResult<NTones, T>
+constexpr MultiSineResult<NTones, T>
 schroeder_multi_sine(const MultiSineConfig<NTones, T>& config, T Ts = T{0}) {
     return multi_sine(with_schroeder_phases(config), Ts);
 }

@@ -116,7 +116,7 @@ struct [[nodiscard]] TwoRateSimulationResult : SimulationResult<NX, NU, NY, T> {
 template<
     size_t NX, typename T, typename Plant, typename Output, typename ControlStep, typename Solver, size_t NY = detail::result_rows<Output, ColVec<NX, T>>(),
     size_t NU = detail::tick_rows<T, ControlStep, std::size_t, T, ColVec<NY, T>>, typename... Opts>
-[[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_multirate(
+SimulationResult<NX, NU, NY, T> simulate_multirate(
     Plant&&                 plant,
     Output&&                output,
     ControlStep&&           control_step,
@@ -141,7 +141,7 @@ namespace detail {
 
 /** @brief simulate_two_rate with its sizes known, for an output map g(x) or g(x, u). */
 template<size_t NU, size_t NY, size_t NR, size_t NX, typename T, typename Plant, typename Output, typename Outer, typename Inner, typename Solver, typename... Opts>
-[[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> run_two_rate(
+TwoRateSimulationResult<NX, NU, NY, NR, T> run_two_rate(
     Plant&                  plant,
     Output&                 output,
     Outer&                  outer,
@@ -211,7 +211,7 @@ template<size_t NU, size_t NY, size_t NR, size_t NX, typename T, typename Plant,
 template<
     size_t NX, typename T, typename Plant, typename Output, typename Outer, typename Inner, typename Solver, size_t NY = detail::result_rows<Output, ColVec<NX, T>>(),
     size_t NR = detail::tick_rows<T, Outer, T, ColVec<NY, T>>, size_t NU = detail::tick_rows<T, Inner, T, ColVec<NR, T>, ColVec<NY, T>>, typename... Opts>
-[[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate(
+TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate(
     Plant&&                 plant,
     Output&&                output,
     Outer&&                 outer,
@@ -238,7 +238,7 @@ template<
 template<
     size_t NX, size_t NU, size_t NY, size_t NW, size_t NV, typename T, typename Outer, typename Inner, typename Solver,
     size_t NR = detail::tick_rows<T, Outer, T, ColVec<NY, T>>, typename... Opts>
-[[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate_lti(
+TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate_lti(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     Outer&&                                  outer,
     std::size_t                              outer_div,

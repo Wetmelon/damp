@@ -89,7 +89,7 @@ struct [[nodiscard]] LowPassResult {
      * @return The same design in U
      */
     template<typename U>
-    [[nodiscard]] constexpr LowPassResult<N, U> as() const {
+    constexpr LowPassResult<N, U> as() const {
         LowPassResult<N, U> out = detail::convert<T, U>(*this);
         if constexpr (static_cast<double>(eps<U>()) > static_cast<double>(eps<T>())) {
             damp::array<U, N + 1> den{U{1}};
@@ -225,7 +225,7 @@ public:
      *
      * Its `success` is false while the filter is not valid().
      */
-    [[nodiscard]] constexpr design::LowPassResult<N, T> gains() const {
+    constexpr design::LowPassResult<N, T> gains() const {
         design::LowPassResult<N, T> out{.b = k_->b, .a = k_->a, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }

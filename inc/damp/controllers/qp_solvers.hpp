@@ -57,7 +57,7 @@ namespace damp {
 struct ActiveSetSolver {
     /** @brief Solves the QP of H, f, A, and b, and returns its `design::QPResult`. */
     template<size_t NV, size_t NI, typename T>
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -149,7 +149,7 @@ public:
     constexpr On() = default;
 
     /** @brief Solves on rows aᵀx ≤ b, and returns a multiplier per row (the policies' call shape). */
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -166,7 +166,7 @@ public:
      * Side i is the upper one of row i and NI + i its lower one (dense<2 * NI>() gives a multiplier per
      * side). The sides with a positive multiplier start the next call.
      */
-    [[nodiscard]] constexpr design::ActiveSetResult<NV, KMAX, T> solve_active_set(
+    constexpr design::ActiveSetResult<NV, KMAX, T> solve_active_set(
         const Matrix<NV, NV, T>&               H,
         const ColVec<NV, T>&                   f,
         const design::TwoSidedRows<NV, NI, T>& rows,
@@ -193,7 +193,7 @@ public:
 private:
     /** @brief The solve on @p sides from the caches and the last solve's active set, which its own replaces. */
     template<bool Two>
-    [[nodiscard]] constexpr design::ActiveSetResult<NV, KMAX, T> solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const detail::QPSides<NV, NI, T, Two>& sides, size_t max_iterations) {
+    constexpr design::ActiveSetResult<NV, KMAX, T> solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const detail::QPSides<NV, NI, T, Two>& sides, size_t max_iterations) {
         if (!prepare(H, sides)) {
             design::ActiveSetResult<NV, KMAX, T> failed{};
             failed.status = detail::factor_failure(H);
@@ -387,7 +387,7 @@ public:
     }
 
     /** @brief Solves on rows aᵀx ≤ b from the last solution, and returns a multiplier per row (the policies' call shape). */
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -553,7 +553,7 @@ public:
 
 private:
     /** @brief The factor of K = H + σI + ρAᵀA at @p rho, which it then runs on; not Success, and nothing changed, where K has none. */
-    [[nodiscard]] constexpr design::QPStatus factor(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T rho) {
+    constexpr design::QPStatus factor(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T rho) {
         // Sentinel rows included: harmless regularization, and it keeps the factorization
         // independent of which bounds are active.
         Matrix<NV, NV, T> K = H;
@@ -732,7 +732,7 @@ private:
 struct InteriorPointSolver {
     /** @brief Solves the QP of H, f, A, and b in at most 50 Newton steps, and returns its `design::QPResult`. */
     template<size_t NV, size_t NI, typename T>
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,

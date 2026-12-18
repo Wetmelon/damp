@@ -193,7 +193,7 @@ struct [[nodiscard]] LeadLagResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr LeadLagResult<U, NS, HO> as() const {
+    constexpr LeadLagResult<U, NS, HO> as() const {
         return detail::convert<T, U>(*this);
     }
 

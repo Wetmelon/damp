@@ -86,7 +86,7 @@ struct [[nodiscard]] StepResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr StepResult<U> as() const {
+    constexpr StepResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -122,7 +122,7 @@ struct [[nodiscard]] StepResult {
  * quiet samples, counted from `min_hold_s` on, add up to `settle_confirm_s`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr StepResult<T>
+constexpr StepResult<T>
 step(const StepConfig<T>& config, T Ts) {
     StepResult<T> result{.config = config, .Ts = Ts};
     return detail::set_status(result, detail::checked_status(damp::finite_positive(Ts), config.valid()));

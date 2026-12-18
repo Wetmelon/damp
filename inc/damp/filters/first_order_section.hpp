@@ -165,7 +165,7 @@ struct [[nodiscard]] FirstOrderSectionResult {
      * @return The same design in U
      */
     template<typename U>
-    [[nodiscard]] constexpr FirstOrderSectionResult<U> as() const {
+    constexpr FirstOrderSectionResult<U> as() const {
         return (success && !detail::keeps_poles<U>(a1, T{0})) ? detail::refused<FirstOrderSectionResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
     }
 
@@ -312,7 +312,7 @@ public:
      *
      * Its `success` is false while the filter is not valid().
      */
-    [[nodiscard]] constexpr design::FirstOrderSectionResult<T> gains() const {
+    constexpr design::FirstOrderSectionResult<T> gains() const {
         const T                            b1 = k_->b_dc - k_->b0;
         const T                            a1 = k_->a_dc - T{1};
         design::FirstOrderSectionResult<T> out{.b0 = k_->b0, .b1 = b1, .a1 = a1, .b_dc = k_->b_dc, .a_dc = k_->a_dc, .Ts = k_->Ts};

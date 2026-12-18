@@ -473,10 +473,10 @@ struct CompliantDrive {
         Cd_load(1, 0) = 1.0 / m;
     }
 
-    [[nodiscard]] ColVec<3> measure(const ColVec<4>& x, double load_force) const {
+    ColVec<3> measure(const ColVec<4>& x, double load_force) const {
         return (sys.C * x) + (Cd_load * ColVec<1>{load_force});
     }
-    [[nodiscard]] ColVec<4> step(const ColVec<4>& x, double u, double load_force) const {
+    ColVec<4> step(const ColVec<4>& x, double u, double load_force) const {
         return (sys.A * x) + (sys.B * ColVec<1>{u}) + (G_load * ColVec<1>{load_force});
     }
 };

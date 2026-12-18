@@ -129,12 +129,12 @@ struct [[nodiscard]] ADRCResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ADRCResult<NX, U> as() const {
+    constexpr ADRCResult<NX, U> as() const {
         return detail::convert<T, U>(*this);
     }
 
     /** @brief The observer this law ticks: @ref design::eso of the same ωo, b₀, and T_s. */
-    [[nodiscard]] constexpr ESOResult<NX, T> as_eso() const {
+    constexpr ESOResult<NX, T> as_eso() const {
         return {
             .wo = gains.wo,
             .b0 = gains.b0,
@@ -313,7 +313,7 @@ using adrc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
  *      (Miklosovic, Radke & Gao, 2006), ACC: the current discrete ESO and its gains
  */
 template<size_t NX, typename T, typename... Opts>
-[[nodiscard]] constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
     detail::check_siso_options<detail::adrc_options, Opts...>();
     const ADRCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};

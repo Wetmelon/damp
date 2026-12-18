@@ -111,7 +111,7 @@ template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size
 
 /** @brief The entries @p E lists of a reference @p m, or those rows of a map to it, in E's order, each at a constant index. */
 template<const auto& E, size_t R, size_t C, typename T, size_t... I>
-[[nodiscard]] constexpr Matrix<E.size(), C, T> listed_rows(const Matrix<R, C, T>& m, damp::index_sequence<I...> /*entries*/) {
+constexpr Matrix<E.size(), C, T> listed_rows(const Matrix<R, C, T>& m, damp::index_sequence<I...> /*entries*/) {
     Matrix<E.size(), C, T> out{};
     for (size_t j = 0; j < C; ++j) {
         ((out(I, j) = m(damp::integral_constant<size_t, E[I]>::value, j)), ...);

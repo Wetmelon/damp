@@ -127,7 +127,7 @@ struct [[nodiscard]] DOBResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr DOBResult<U> as() const {
+    constexpr DOBResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -253,7 +253,7 @@ template<typename T, typename... Opts>
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr DOBResult<T> dob(const DOBSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr DOBResult<T> dob(const DOBSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::dob_options::check<Opts...>();
     using Result = DOBResult<T>;
     if (!damp::finite_positive(Ts)) {
@@ -419,7 +419,7 @@ struct [[nodiscard]] ClassicalDOBResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, damp::remove_const_t<U>> as() const {
+    constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -449,7 +449,7 @@ namespace detail {
  * Schur-stable (every zero of Bn becomes a pole of Fy).
  */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
-[[nodiscard]] constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T> classical_dob_from(
+constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T> classical_dob_from(
     const damp::array<T, NBn>& Bn,
     const damp::array<T, NAn>& An,
     const damp::array<T, NQn>& Qn,
@@ -481,7 +481,7 @@ template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
 
 /** @brief classical_dob_from of a Q whose step is read from its first section's pole: 1 − p, p = −Qd[1]/NQ. */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
-[[nodiscard]] constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T>
+constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T>
 classical_dob_from(const damp::array<T, NBn>& Bn, const damp::array<T, NAn>& An, const damp::array<T, NQn>& Qn, const damp::array<T, NQd>& Qd) {
     return classical_dob_from(Bn, An, Qn, Qd, T{1} + (Qd[1] / static_cast<T>(NQd - 1)));
 }
@@ -505,7 +505,7 @@ template<size_t N, typename T>
  *        polynomials with the one-sample delay removed, the Q filter of NQ sections, then the kernel
  */
 template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T>
+constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T>
 classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const ClassicalDOBSpec<T>& spec, const Opts&... opts) {
     classical_dob_options::check<Opts...>();
     using Result = ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T>;
@@ -548,7 +548,7 @@ using classical_dob_spec = spec_set<kind::ClassicalDOBSpec>;
  *        plant's scalar. Anything else there, bare braces included, does not compile.
  */
 template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
-[[nodiscard]] constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T> classical_dob_spec_of(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
+constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T> classical_dob_spec_of(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
     if constexpr (!classical_dob_spec::check<Spec>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
@@ -945,7 +945,7 @@ public:
     /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
     /** @brief Returns whether the last update was taken (`ok`) or refused, with the estimate unchanged (`refused`). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
     /** @brief Keep an update's outcome for last_status(). */
@@ -1175,7 +1175,7 @@ public:
     /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
     /** @brief Returns whether the last step took its reading (`ok`) or refused it (`refused`). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears the filters, the estimate, the last input, and the last status. */
     constexpr void reset() {

@@ -412,7 +412,7 @@ template<size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
 
 /** @brief A filter design with the channel @p Bm of NM > 0 measured inputs after u (with_measured_inputs): B and D widened, the gain kept. */
 template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec>
-[[nodiscard]] constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> widened(
+constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> widened(
     const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
     const damp::optional<Matrix<NXE, NM, T>>&              Bm
 ) {
@@ -438,7 +438,7 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
  * With none (NM = 0) the design is returned as it is.
  */
 template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec>
-[[nodiscard]] constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> with_measured_inputs(
+constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> with_measured_inputs(
     const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
     const damp::optional<Matrix<NXE, NM, T>>&              Bm
 ) {
@@ -457,7 +457,7 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
  *        carrying it, its type naming the plant the point is of
  */
 template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, size_t NXP, size_t NUP>
-[[nodiscard]] constexpr ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<true, NXP, NUP, NID>> with_operating_point(
+constexpr ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<true, NXP, NUP, NID>> with_operating_point(
     const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
     const OperatingPoint<NXP, NUP, NY, T>&                 point
 ) {

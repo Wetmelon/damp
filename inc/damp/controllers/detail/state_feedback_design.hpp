@@ -274,7 +274,7 @@ template<size_t NXF, size_t NU, size_t NY, typename T, size_t NW, size_t NV, siz
  *         singular for a loop the integrators bring to no steady state
  */
 template<size_t NXF, size_t NU, size_t ND, size_t NZ, typename T, size_t NY, size_t NW, size_t NV, size_t NK, size_t NI>
-[[nodiscard]] constexpr SteadyStateTargetResult<NXF, NU, ND, NZ, T> integrators_share(
+constexpr SteadyStateTargetResult<NXF, NU, ND, NZ, T> integrators_share(
     SteadyStateTargetResult<NXF, NU, ND, NZ, T> target,
     const damp::array<size_t, NI>&              integrated,
     T                                           weight,

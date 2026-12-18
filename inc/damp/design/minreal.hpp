@@ -97,7 +97,7 @@ struct [[nodiscard]] MinimalRealizationResult {
 
     /** @brief The same reduced model in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr MinimalRealizationResult<NX, NU, NY, U, NW, NV> as() const {
+    constexpr MinimalRealizationResult<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -151,7 +151,7 @@ namespace detail {
 
 /** @brief Y = M(:, 0:ncols)' * X  (left-multiply by basis columns transpose). */
 template<size_t N, size_t C, typename T>
-[[nodiscard]] constexpr Matrix<N, C, T> mul_basis_cols_t(
+constexpr Matrix<N, C, T> mul_basis_cols_t(
     const Matrix<N, N, T>& basis,
     size_t                 ncols,
     const Matrix<N, C, T>& X
@@ -172,7 +172,7 @@ template<size_t N, size_t C, typename T>
 
 /** @brief S = T(:,0:n)' * A * T(:,0:n) stored in the leading n×n of an N×N matrix. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> restrict_A(
+constexpr Matrix<N, N, T> restrict_A(
     const Matrix<N, N, T>& A,
     const Matrix<N, N, T>& Tbasis,
     size_t                 n
@@ -210,7 +210,7 @@ template<size_t N, typename T>
  *        controllable staircase runs on. Scaling a block leaves its range unchanged.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr Matrix<NX, NU + NW, T> input_blocks(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr Matrix<NX, NU + NW, T> input_blocks(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     if constexpr (NW == 0) {
         return sys.B;
     } else {
@@ -233,7 +233,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
 /** @brief C_r = C * T(:,0:n) stored in the leading columns of NY×N. */
 template<size_t NY, size_t N, typename T>
-[[nodiscard]] constexpr Matrix<NY, N, T> restrict_C(
+constexpr Matrix<NY, N, T> restrict_C(
     const Matrix<NY, N, T>& C,
     const Matrix<N, N, T>&  Tbasis,
     size_t                  n
@@ -320,7 +320,7 @@ template<size_t NY, size_t N, typename T>
  * @see "Linear System Theory and Design" (Chen, 3rd ed.), §6.4–6.5
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV>
+constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV>
 minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>())) {
     using Result = MinimalRealizationResult<NX, NU, NY, T, NW, NV>;
     if constexpr (NX == 0) {

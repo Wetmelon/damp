@@ -162,7 +162,7 @@ constexpr void add_entries(ColVec<NOut, T>& out, const ColVec<NIn, T>& in) {
 
 /** @brief The law's state [x; xi] from the state @p x and the integrators @p tail. */
 template<size_t NX, size_t NI, typename T>
-[[nodiscard]] constexpr ColVec<NX + NI, T> stacked(const ColVec<NX, T>& x, const ColVec<NI, T>& tail) {
+constexpr ColVec<NX + NI, T> stacked(const ColVec<NX, T>& x, const ColVec<NI, T>& tail) {
     ColVec<NX + NI, T> z{};
     put_entries<0, NX>(z, x);
     put_entries<NX, NI>(z, tail);
@@ -171,7 +171,7 @@ template<size_t NX, size_t NI, typename T>
 
 /** @brief The leading N entries of `z`: the plant part of a law's or a filter's state. */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr ColVec<N, T> leading(const ColVec<M, T>& z) {
+constexpr ColVec<N, T> leading(const ColVec<M, T>& z) {
     static_assert(N <= M, "The leading part is at most the whole vector.");
     ColVec<N, T> x{};
     put_entries<0, N>(x, z);

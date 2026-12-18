@@ -132,7 +132,7 @@ constexpr void store_rows_times(ColVec<NOut, T>& out, const S& m, const X& x, da
  *        its two pieces)
  */
 template<const auto& P, typename T, typename V, typename X>
-[[nodiscard]] constexpr ColVec<PatternMatrix<P, T, V>::NR, T> store_times(const PatternMatrix<P, T, V>& m, const X& x) {
+constexpr ColVec<PatternMatrix<P, T, V>::NR, T> store_times(const PatternMatrix<P, T, V>& m, const X& x) {
     ColVec<PatternMatrix<P, T, V>::NR, T> out{};
     store_rows_times<PatternMatrix<P, T, V>::NC>(out, m, x, damp::make_index_sequence<PatternMatrix<P, T, V>::NR>{});
     return out;
@@ -140,7 +140,7 @@ template<const auto& P, typename T, typename V, typename X>
 
 /** @brief store_times of a dense matrix: every entry a term. */
 template<size_t NR, size_t NC, typename T, typename X>
-[[nodiscard]] constexpr ColVec<NR, T> store_times(const Matrix<NR, NC, T>& m, const X& x) {
+constexpr ColVec<NR, T> store_times(const Matrix<NR, NC, T>& m, const X& x) {
     ColVec<NR, T> out{};
     store_rows_times<NC>(out, m, x, damp::make_index_sequence<NR>{});
     return out;
@@ -257,7 +257,7 @@ constexpr void add_column_entries(ColVec<N, T>& v, const S& p, damp::index_seque
  *        kConstantIndexEntries (core.hpp) on a dense column, a loop past it.
  */
 template<typename S, size_t N, typename T>
-[[nodiscard]] constexpr ColVec<N, T> minus_column(ColVec<N, T> v, const S& p) {
+constexpr ColVec<N, T> minus_column(ColVec<N, T> v, const S& p) {
     if constexpr (!is_pattern_matrix<S> && N > kConstantIndexEntries) {
         for (size_t i = 0; i < N; ++i) {
             v(i) -= p(i, 0);
@@ -270,7 +270,7 @@ template<typename S, size_t N, typename T>
 
 /** @brief @p v + @p p, @p p a column store, as minus_column. */
 template<typename S, size_t N, typename T>
-[[nodiscard]] constexpr ColVec<N, T> plus_column(ColVec<N, T> v, const S& p) {
+constexpr ColVec<N, T> plus_column(ColVec<N, T> v, const S& p) {
     if constexpr (!is_pattern_matrix<S> && N > kConstantIndexEntries) {
         for (size_t i = 0; i < N; ++i) {
             v(i) += p(i, 0);
@@ -305,13 +305,13 @@ template<typename S, size_t R, size_t C, typename T>
 
 /** @brief The leading @p R × @p C block of a dense @p m times @p x. */
 template<size_t R, size_t C, size_t NR, size_t NC, typename T>
-[[nodiscard]] constexpr ColVec<R, T> leading_times(const Matrix<NR, NC, T>& m, const ColVec<C, T>& x) {
+constexpr ColVec<R, T> leading_times(const Matrix<NR, NC, T>& m, const ColVec<C, T>& x) {
     return ColVec<R, T>(m.template block<R, C>(0, 0) * x);
 }
 
 /** @brief The leading @p R × @p C block of a store on a pattern times @p x, over its nonzero entries (sparse_mul_leading). */
 template<size_t R, size_t C, const auto& P, typename T, typename V>
-[[nodiscard]] constexpr ColVec<R, T> leading_times(const PatternMatrix<P, T, V>& m, const ColVec<C, T>& x) {
+constexpr ColVec<R, T> leading_times(const PatternMatrix<P, T, V>& m, const ColVec<C, T>& x) {
     return sparse_mul_leading<R, C>(m, x);
 }
 

@@ -147,7 +147,7 @@ struct [[nodiscard]] TrimResult {
 
     /** @brief The same result in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr TrimResult<NX, NU, NY, U> as() const {
+    constexpr TrimResult<NX, NU, NY, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -228,7 +228,7 @@ struct TrimSystem {
     [[nodiscard]] static constexpr T entry(const ColVec<NX, T>& x, const ColVec<NU, T>& u, size_t i) { return i < NX ? x[i] : u[i - NX]; }
 
     /** @brief r(x, u): f − ẋ, then the tracked outputs less their targets. */
-    [[nodiscard]] constexpr ColVec<NE, T> residual(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
+    constexpr ColVec<NE, T> residual(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
         ColVec<NE, T>       r{};
         const ColVec<NX, T> xdot = f(x, u);
         for (size_t i = 0; i < NX; ++i) {
@@ -247,7 +247,7 @@ struct TrimSystem {
      * @brief ∂r/∂v over all of v (NE × (NX + NU)), from the model's jacobian(x, u) or central
      *        differences, as design::linearize takes them
      */
-    [[nodiscard]] constexpr Matrix<NE, NX + NU, T> jacobian(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
+    constexpr Matrix<NE, NX + NU, T> jacobian(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
         Matrix<NE, NX + NU, T>            J{};
         const DynamicsJacobian<NX, NU, T> fj = dynamics_jacobian<NX, NU, T>(f, x, u, problem.epsilon);
         for (size_t i = 0; i < NX; ++i) {
@@ -271,7 +271,7 @@ struct TrimSystem {
      * @brief The size of the terms that form each equation: Σ |∂rᵢ/∂vⱼ|·max(|vⱼ|, 1) over all of v
      *        (term_sizes), and the target's magnitude, in the equation's units
      */
-    [[nodiscard]] constexpr ColVec<NE, T> scale(const Matrix<NE, NX + NU, T>& J, const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
+    constexpr ColVec<NE, T> scale(const Matrix<NE, NX + NU, T>& J, const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
         ColVec<NE, T> s = term_sizes<NE, NX, NU, T>(J, x, u);
         for (size_t i = 0; i < NE; ++i) {
             s[i] += (i < NX) ? damp::abs(problem.xdot[i]) : damp::abs(problem.y[problem.tracked[i - NX]]);
@@ -413,7 +413,7 @@ template<size_t NE, typename T>
  * See design::trim for the method and its limits.
  */
 template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typename H>
-[[nodiscard]] constexpr TrimResult<NX, NU, NY, T> trim_solve(const F& f, const H& h, const TrimProblem<NX, NU, NY, NZ, T>& problem) {
+constexpr TrimResult<NX, NU, NY, T> trim_solve(const F& f, const H& h, const TrimProblem<NX, NU, NY, NZ, T>& problem) {
     using Result = TrimResult<NX, NU, NY, T>;
     using System = TrimSystem<NX, NU, NY, NZ, T, F, H>;
     constexpr size_t NE = System::NE;

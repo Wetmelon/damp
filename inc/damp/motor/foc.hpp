@@ -62,7 +62,7 @@ namespace damp::motor {
  *         invalid_sample_time for a Ts
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr design::PIDResult<T>
+constexpr design::PIDResult<T>
 current_loop_pi(T L, damp::type_identity_t<T> R, damp::type_identity_t<T> omega_c, damp::type_identity_t<T> Ts, const Opts&... opts) {
     return design::pid(design::Parallel<T>{.Kp = omega_c * L, .Ki = omega_c * R}, Ts, opts...);
 }

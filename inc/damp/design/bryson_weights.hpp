@@ -174,7 +174,7 @@ concept IntegralTolerance = (MatrixLikeOf<V, N, 1> && damp::is_floating_point_v<
  *        unweighted integrator (DesignStatus::bad_weights).
  */
 template<size_t N, typename T, typename TQ, typename TE>
-[[nodiscard]] constexpr Matrix<N, N, T> integral_weight(const TQ& weight, const TE& tolerance) {
+constexpr Matrix<N, N, T> integral_weight(const TQ& weight, const TE& tolerance) {
     if constexpr (is_unset<TQ> && !is_unset<TE>) {
         Matrix<N, N, T> out{};
         for (size_t i = 0; i < N; ++i) {

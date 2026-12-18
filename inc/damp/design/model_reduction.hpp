@@ -88,7 +88,7 @@ struct [[nodiscard]] BalancedRealizationResult {
 
     /** @brief The same realization in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr BalancedRealizationResult<NX, NU, NY, U, NW, NV> as() const {
+    constexpr BalancedRealizationResult<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -114,7 +114,7 @@ struct [[nodiscard]] BalancedReductionResult {
 
     /** @brief The same reduced model in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr BalancedReductionResult<NR, NU, NY, U, NW, NV> as() const {
+    constexpr BalancedReductionResult<NR, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -123,7 +123,7 @@ namespace detail {
 
 /** @brief Copy a fixed-size block out of a parent matrix into an owning Matrix. */
 template<size_t BR, size_t BC, size_t R, size_t C, typename T>
-[[nodiscard]] constexpr Matrix<BR, BC, T>
+constexpr Matrix<BR, BC, T>
 take_block(const Matrix<R, C, T>& M, size_t r0, size_t c0) {
     Matrix<BR, BC, T> out{};
     if constexpr (BR > 0 && BC > 0) {
@@ -493,7 +493,7 @@ template<size_t NX, typename T>
  * @see "Computation of system balancing transformations" (Laub et al., 1987), IEEE TAC 32(2)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr BalancedRealizationResult<NX, NU, NY, T, NW, NV>
+constexpr BalancedRealizationResult<NX, NU, NY, T, NW, NV>
 balanced_realization(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     using Result = BalancedRealizationResult<NX, NU, NY, T, NW, NV>;
     const auto factors = detail::square_root_balance_factors(sys);
@@ -614,7 +614,7 @@ template<
     size_t NW = 0,
     size_t NV = 0,
     typename T = double>
-[[nodiscard]] constexpr BalancedReductionResult<NR, NU, NY, T, NW, NV> balanced_reduction(
+constexpr BalancedReductionResult<NR, NU, NY, T, NW, NV> balanced_reduction(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     ModelReductionMethod                     method = ModelReductionMethod::Truncate
 ) {

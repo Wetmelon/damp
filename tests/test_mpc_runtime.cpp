@@ -243,7 +243,7 @@ struct CountingSolver {
     size_t calls = 0;
 
     template<size_t NV, size_t NI, typename T>
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr design::QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,

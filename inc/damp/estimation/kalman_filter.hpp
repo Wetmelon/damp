@@ -895,7 +895,7 @@ struct KalmanFilter {
     [[nodiscard]] constexpr Estimate state() const { return absolute(x); }
 
     /** @brief Returns the estimate of the model's states, without the ND disturbance states, absolute about an operating point. */
-    [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const {
+    constexpr ColVec<NXE, T> state_estimate() const {
         if constexpr (Store::point) {
             return detail::plus_column(detail::leading<NXE>(x), point_.x);
         } else {
@@ -952,7 +952,7 @@ struct KalmanFilter {
     }
 
     /** @brief Returns the estimate of the disturbance, the last ND states, with no entries when ND = 0. */
-    [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const {
+    constexpr ColVec<ND, T> disturbance_estimate() const {
         ColVec<ND, T> d{};
         for (size_t i = 0; i < ND; ++i) {
             d[i] = x[NXE + i];
@@ -961,7 +961,7 @@ struct KalmanFilter {
     }
 
     /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`), with the estimate and the covariance unchanged. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /**
      * @brief Returns the innovation y − C·x̂ − D·u of the last `update(y)` that was taken.
@@ -977,7 +977,7 @@ struct KalmanFilter {
     [[nodiscard]] constexpr bool valid() const { return model_valid_ && covariance_valid_; }
 
     /** @brief Returns the covariance P of the estimate's error, formed from its factor on each call. */
-    [[nodiscard]] constexpr Matrix<NX, NX, T> covariance() const { return detail::covariance_of_factor(S_); }
+    constexpr Matrix<NX, NX, T> covariance() const { return detail::covariance_of_factor(S_); }
 
     /** @brief Returns the factor S of the covariance, P = S·Sᵀ, lower triangular, with a zero row for a state known exactly. */
     [[nodiscard]] constexpr const Matrix<NX, NX, T>& covariance_factor() const { return S_; }
@@ -1099,7 +1099,7 @@ private:
      * rounding of that product: half an ulp of the reading or so, the same on every tick.
      */
     template<size_t NY2, typename CMatrix>
-    [[nodiscard]] constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C) const {
+    constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C) const {
         if constexpr (Store::point) {
             return detail::formed(ColVec<NY2, T>(y - (C * absolute(ColVec<NX, T>{}))));
         } else {
@@ -1110,7 +1110,7 @@ private:
 
     /** @brief A reading @p y of another C and D, y = C·x + D·u + v in absolute units, in the model's units: less C·x_op + D·u_op about an operating point, as reading_of(y, C). */
     template<size_t NY2, typename CMatrix>
-    [[nodiscard]] constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D) const {
+    constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D) const {
         if constexpr (Store::point) {
             return detail::formed(ColVec<NY2, T>(y - ((C * absolute(ColVec<NX, T>{})) + (D * start_input()))));
         } else {
@@ -1134,7 +1134,7 @@ private:
     }
 
     /** @brief An absolute state @p x_abs as the filter stores it: less the point's x on the model before d, itself without a point. */
-    [[nodiscard]] constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
+    constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
         ColVec<NX, T> out = x_abs;
         if constexpr (Store::point) {
             for (size_t i = 0; i < NXE; ++i) {
@@ -1145,7 +1145,7 @@ private:
     }
 
     /** @brief The input held before any predict: the operating point's u about one, so its deviation is 0. */
-    [[nodiscard]] constexpr ColVec<NU, T> start_input() const {
+    constexpr ColVec<NU, T> start_input() const {
         if constexpr (Store::point) {
             return detail::plus_column(ColVec<NU, T>{}, point_.u);
         } else {
@@ -1154,7 +1154,7 @@ private:
     }
 
     /** @brief start_input() of a constant store, the held input's initializer. */
-    [[nodiscard]] static constexpr ColVec<NU, T> initial_input() {
+    static constexpr ColVec<NU, T> initial_input() {
         if constexpr (Store::point && Store::constant) {
             return detail::plus_column(ColVec<NU, T>{}, typename Store::PointU{});
         } else {
@@ -1172,7 +1172,7 @@ private:
     }
 
     /** @brief The factor at construction: of the design's steady state on constants, else zeros until a constructor sets it. */
-    [[nodiscard]] static constexpr Matrix<NX, NX, T> initial_factor() {
+    static constexpr Matrix<NX, NX, T> initial_factor() {
         if constexpr (Store::constant) {
             return Store::initial_factor;
         } else {

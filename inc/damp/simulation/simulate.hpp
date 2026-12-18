@@ -170,7 +170,7 @@ inline constexpr size_t tick_rows = rows_of<decltype(call_tick<T>(damp::declval<
 
 /** @brief A law's command, a number or a column of either precision, in the simulation's scalar. */
 template<size_t NU, typename T, typename U>
-[[nodiscard]] constexpr ColVec<NU, T> to_command(const U& u) {
+constexpr ColVec<NU, T> to_command(const U& u) {
     if constexpr (MatrixLike<U>) {
         return ColVec<NU, T>(u);
     } else {
@@ -340,13 +340,13 @@ struct SisoReferenceAdapter {
     T  r{T{0}};
     T  Ts{T{0}}; ///< Controller sample period (ZOH interval); not passed to step()
 
-    [[nodiscard]] ColVec<1, T> operator()(const ColVec<1, T>& y) const {
+    ColVec<1, T> operator()(const ColVec<1, T>& y) const {
         using U = damp::remove_cvref_t<decltype(c->step(r, y[0]))>; // the law's scalar
         static_assert(damp::is_arithmetic_v<U>, "A SISO law's step(r, y) returns a number.");
         return ColVec<1, T>{static_cast<T>(c->step(static_cast<U>(r), static_cast<U>(y[0])))};
     }
 
-    [[nodiscard]] ColVec<1, T> operator()(T /*t*/, const ColVec<1, T>& y) const {
+    ColVec<1, T> operator()(T /*t*/, const ColVec<1, T>& y) const {
         return (*this)(y);
     }
 };
@@ -771,7 +771,7 @@ SimulationResult<NX, NU, NY, T> simulate_lti(
  * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter and design::LogStride
  */
 template<size_t NX, size_t NW, size_t NV, typename T, typename Controller, typename Solver, typename... Opts>
-[[nodiscard]] SimulationResult<NX, 1, 1, T> simulate_lti_siso(
+SimulationResult<NX, 1, 1, T> simulate_lti_siso(
     const StateSpace<NX, 1, 1, T, NW, NV>& sys,
     Controller&                            controller,
     T                                      r,

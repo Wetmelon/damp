@@ -289,10 +289,10 @@ static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<La
 namespace {
 
 struct Cart { // ẋ = [v, u]: the nonlinear filters' model
-    [[nodiscard]] ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const { return ColVec<2, float>{x[1], u[0]}; }
+    ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const { return ColVec<2, float>{x[1], u[0]}; }
 };
 struct CartPosition { // y = p
-    [[nodiscard]] ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
+    ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
 };
 
 using KF = KalmanFilter<2, 1, 1, float>;

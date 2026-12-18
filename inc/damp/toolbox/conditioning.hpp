@@ -319,7 +319,7 @@ private:
  * It follows NAMUR NE43 signal-range monitoring: the live-zero margins of a
  * ratiometric (0.5–4.5 V) or 4–20 mA sensor tell a genuine reading from a wire fault.
  */
-enum class SignalStatus : uint8_t {
+enum class [[nodiscard]] SignalStatus : uint8_t {
     Valid,      ///< The reading is within the nominal measuring span.
     UnderRange, ///< The reading is below the span but not a wire fault (saturated low).
     OverRange,  ///< The reading is above the span but not a wire fault (saturated high).
@@ -369,7 +369,7 @@ struct SignalRange {
  * @endcode
  */
 template<typename T>
-[[nodiscard]] constexpr SignalStatus classify_range(T x, const SignalRange<T>& range) {
+constexpr SignalStatus classify_range(T x, const SignalRange<T>& range) {
     if (x < range.fault.lower(0)) {
         return SignalStatus::FaultLow;
     }
@@ -450,7 +450,7 @@ public:
     constexpr bool faulted(T x) { return is_fault((*this)(x)); }
 
     /** @brief Returns the status of the last sample. */
-    [[nodiscard]] constexpr SignalStatus value() const { return status_; }
+    constexpr SignalStatus value() const { return status_; }
     /** @brief Sets the status back to Valid. */
     constexpr void reset() { status_ = SignalStatus::Valid; }
 
@@ -479,7 +479,7 @@ enum class AnalogCrossMode : uint8_t {
 /**
  * @brief Names the outcome of comparing two redundant analog channels.
  */
-enum class AnalogCrossStatus : uint8_t {
+enum class [[nodiscard]] AnalogCrossStatus : uint8_t {
     Agree,        ///< Both channels are usable and within tolerance.
     Disagree,     ///< Both channels are usable but disagree, so no value is given.
     ChannelAOnly, ///< Only A is usable, and the value is A's (degraded).
@@ -549,7 +549,7 @@ struct [[nodiscard]] AnalogCrossResult {
  * @endcode
  */
 template<typename T>
-[[nodiscard]] constexpr AnalogCrossResult<T> cross_check_analog(
+constexpr AnalogCrossResult<T> cross_check_analog(
     T               eng_a,
     SignalStatus    status_a,
     T               eng_b,

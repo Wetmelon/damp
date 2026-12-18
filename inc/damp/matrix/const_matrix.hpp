@@ -107,7 +107,7 @@ struct ConstMatrix {
     constexpr operator const Stored&() const { return M; } // NOLINT(google-explicit-constructor): reads as the matrix it is
 
     /** @brief The nonzero terms of each row, and nothing else. Each store has a constant index, so a small result stays in registers. */
-    [[nodiscard]] constexpr ColVec<Stored::rows(), Scalar> operator*(const ColVec<Stored::cols(), Scalar>& x) const {
+    constexpr ColVec<Stored::rows(), Scalar> operator*(const ColVec<Stored::cols(), Scalar>& x) const {
         ColVec<Stored::rows(), Scalar> out{};
         detail::const_rows_times<M>(out, x, damp::make_index_sequence<Stored::rows()>{});
         return out;

@@ -220,7 +220,7 @@ template<size_t NXL, size_t NU, size_t NK, size_t N, typename T>
  * is set (the design, set_gains(res), set_operating_point). NI = 0: a target's, map·y_op alone.
  */
 template<size_t NID, size_t NR, size_t NYP, size_t NX, size_t NU, size_t NI, size_t NXL, typename T>
-[[nodiscard]] constexpr ColVec<NR, T> point_reference(const Matrix<NR, NYP, T>& map, const design::OperatingPoint<NX, NU, NYP, T>& op, const Matrix<NI, NXL, T>& Ci_x, const Matrix<NI, NU, T>& Ci_u) {
+constexpr ColVec<NR, T> point_reference(const Matrix<NR, NYP, T>& map, const design::OperatingPoint<NX, NU, NYP, T>& op, const Matrix<NI, NXL, T>& Ci_x, const Matrix<NI, NU, T>& Ci_u) {
     ColVec<NR, T> y_ref = map * op.y;
     if constexpr (NI > 0) {
         static_assert(NI == NR && NXL == NX + (NID * NU), "The integrators' reference is theirs, on the law's model.");
@@ -607,27 +607,27 @@ struct [[nodiscard]] StateFeedbackResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief K's columns on the plant's states x (NU × NX): u = −state_gain()·x − … */
-    [[nodiscard]] constexpr Matrix<NU, NX, T> state_gain() const { return K.template block<NU, NX>(0, 0).to_matrix(); }
+    constexpr Matrix<NU, NX, T> state_gain() const { return K.template block<NU, NX>(0, 0).to_matrix(); }
 
     /**
      * @brief K's columns on the delay states v(k−1) … v(k−NID) of a plant whose input arrives late
      *        (an InputDelay): the commands sent that have not reached it yet (NU × NID·NU; NID > 0).
      */
-    [[nodiscard]] constexpr Matrix<NU, NID * NU, T> delay_gain() const
+    constexpr Matrix<NU, NID * NU, T> delay_gain() const
         requires(NID > 0)
     {
         return K.template block<NU, NID * NU>(0, NX).to_matrix();
     }
 
     /** @brief K's columns on the integrators ξ (NU × NI; NI > 0). */
-    [[nodiscard]] constexpr Matrix<NU, NI, T> integral_gain() const
+    constexpr Matrix<NU, NI, T> integral_gain() const
         requires(NI > 0)
     {
         return K.template block<NU, NI>(0, NXL).to_matrix();
     }
 
     /** @brief The gain on y_ref the target gives, F = T_ur + K·T_xr (no column where the target holds no y_ref). */
-    [[nodiscard]] constexpr Matrix<NU, NZ, T> reference_gain() const {
+    constexpr Matrix<NU, NZ, T> reference_gain() const {
         if constexpr (NZ == 0) {
             return {};
         } else {
@@ -639,7 +639,7 @@ struct [[nodiscard]] StateFeedbackResult {
 
     /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
-    [[nodiscard]] constexpr StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO, NYP> as() const {
+    constexpr StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO, NYP> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -738,7 +738,7 @@ private:
     }
 
     /** @brief The integrators' references as a map of y_ref: a 1 per row at its entry (integrated_entries), or y_ref itself, one integrator per reference. */
-    [[nodiscard]] constexpr Matrix<NI, kReferences, T> integrated_map() const {
+    constexpr Matrix<NI, kReferences, T> integrated_map() const {
         if constexpr (kSelected) {
             Matrix<NI, kReferences, T> map{};
             for (size_t i = 0; i < NI; ++i) {
@@ -754,7 +754,7 @@ private:
      * @brief The gain on the filter's state [x̂; ŵ; d̂]: K on the law's model, none on the late readings'
      *        delay states ŵ, and with a disturbance model −(T_u + K T_x) on d̂, the target's at y_ref = 0 folded in.
      */
-    [[nodiscard]] constexpr Matrix<NU, NXF + ND, T> filter_gain() const {
+    constexpr Matrix<NU, NXF + ND, T> filter_gain() const {
         if constexpr (NXF == NXL && ND == 0 && NI == 0) {
             return K;
         } else {
@@ -771,7 +771,7 @@ private:
     }
 
     /** @brief The static law on a measured state, [F, −K]. */
-    [[nodiscard]] constexpr Matrix<NU, NZ + NXL, T> law_gain() const {
+    constexpr Matrix<NU, NZ + NXL, T> law_gain() const {
         if constexpr (NZ == 0) {
             return -K;
         } else {

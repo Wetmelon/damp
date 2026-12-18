@@ -23,7 +23,7 @@ namespace damp {
  * @tparam T Element type
  */
 template<size_t N, typename T = double>
-struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_index_sequence<N>> {
+struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_index_sequence<N>> {
     using Base = detail::VectorEntries<Matrix<1, N, T>, T, damp::make_index_sequence<N>>; ///< Its Matrix, with the constructor from every entry
     using Base::Base;
     /**
@@ -119,7 +119,7 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
      * @param other The other 3D row vector
      * @return 3D cross product result
      */
-    [[nodiscard]] constexpr RowVec<3, T> cross(const RowVec<3, T>& other) const
+    constexpr RowVec<3, T> cross(const RowVec<3, T>& other) const
         requires(D == 3)
     {
         return RowVec<3, T>{
@@ -135,7 +135,7 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
      *        (detail::normalized_vector)
      * @return Normalized vector
      */
-    [[nodiscard]] constexpr RowVec normalized() const { return detail::normalized_vector(*this); }
+    constexpr RowVec normalized() const { return detail::normalized_vector(*this); }
 
     /**
      * @brief Contiguous subvector view (Eigen-style segment)
@@ -168,7 +168,7 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
 
     /** @brief Owning copy. An rvalue's view would dangle at the end of the full expression. */
     template<size_t Len>
-    [[nodiscard]] constexpr RowVec<Len, T> segment(size_t start) const&& {
+    constexpr RowVec<Len, T> segment(size_t start) const&& {
         return RowVec<Len, T>{static_cast<const RowVec&>(*this).template segment<Len>(start)};
     }
 

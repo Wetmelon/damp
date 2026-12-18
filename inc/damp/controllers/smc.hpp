@@ -106,7 +106,7 @@ struct [[nodiscard]] SMCResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr SMCResult<U> as() const {
+    constexpr SMCResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -190,7 +190,7 @@ struct [[nodiscard]] SMCResult {
  *      textbook treatment of the surface and boundary-layer design
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::smc_options, Opts...>();
     const SMCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {

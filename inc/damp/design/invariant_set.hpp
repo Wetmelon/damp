@@ -75,7 +75,7 @@ template<size_t NX, typename T>
 }
 
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> ridge_hessian() {
+constexpr Matrix<N, N, T> ridge_hessian() {
     Matrix<N, N, T> H{};
     const T         w = ridge_weight<N, T>();
     for (size_t i = 0; i < N; ++i) {
@@ -101,7 +101,7 @@ template<size_t NX, typename T>
 }
 
 template<size_t NR, size_t NX, typename T>
-[[nodiscard]] constexpr ColVec<NX, T> matrix_row(const Matrix<NR, NX, T>& G, size_t i) {
+constexpr ColVec<NX, T> matrix_row(const Matrix<NR, NX, T>& G, size_t i) {
     ColVec<NX, T> a{};
     for (size_t j = 0; j < NX; ++j) {
         a(j) = G(i, j);
@@ -282,7 +282,7 @@ template<size_t NT_max, size_t NX, typename T>
  *      Application of Maximal Output Admissible Sets" (Gilbert & Tan, 1991)
  */
 template<size_t NT_max, size_t K_max = 32, size_t NX, size_t NG, typename T>
-[[nodiscard]] constexpr InvariantSetResult<NT_max, NX, NG, T, K_max>
+constexpr InvariantSetResult<NT_max, NX, NG, T, K_max>
 maximal_invariant_set(const Matrix<NX, NX, T>& A, const Matrix<NG, NX, T>& G0, const ColVec<NG, T>& h0) {
     using Result = InvariantSetResult<NT_max, NX, NG, T, K_max>;
     Result out{};

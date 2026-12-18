@@ -659,9 +659,9 @@ struct TextbookLaw {
         return ColVec<NU>(p.u + u_ref - (K * ColVec<NX>(state_estimate() - p.x - x_ref)));
     }
 
-    [[nodiscard]] ColVec<NX> state_estimate() const { return lead<NX>(kf.state()); }
+    ColVec<NX> state_estimate() const { return lead<NX>(kf.state()); }
 
-    [[nodiscard]] ColVec<ND> disturbance_estimate() const {
+    ColVec<ND> disturbance_estimate() const {
         ColVec<ND> d{};
         for (size_t i = 0; i < ND; ++i) {
             d(i) = kf.state()(NX + i);
@@ -694,7 +694,7 @@ template<size_t N>
 struct Truth {
     StateSpace<N, 2, 4, double, 4, 4> m{};
     ColVec<N>                         x{};
-    [[nodiscard]] ColVec<4>           y(const ColVec<2>& u) const { return (m.C * x) + (m.D * u); }
+    ColVec<4>           y(const ColVec<2>& u) const { return (m.C * x) + (m.D * u); }
     void                              step(const ColVec<2>& u, const ColVec<2>& load) { x = (m.A * x) + (m.B * ColVec<2>(u + load)); }
 };
 

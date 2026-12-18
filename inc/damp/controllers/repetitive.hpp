@@ -166,7 +166,7 @@ struct [[nodiscard]] RepetitiveResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr RepetitiveResult<damp::remove_const_t<U>, MaxQHalf, MaxPeriod> as() const {
+    constexpr RepetitiveResult<damp::remove_const_t<U>, MaxQHalf, MaxPeriod> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -180,7 +180,7 @@ namespace detail {
  *        else ok.
  */
 template<size_t MaxPeriod, typename T, size_t MaxQHalf>
-[[nodiscard]] constexpr RepetitiveResult<T, MaxQHalf, MaxPeriod> repetitive_result(const RepetitiveConfig<T, MaxQHalf>& config, T Ts, bool lead_ok) {
+constexpr RepetitiveResult<T, MaxQHalf, MaxPeriod> repetitive_result(const RepetitiveConfig<T, MaxQHalf>& config, T Ts, bool lead_ok) {
     using Result = RepetitiveResult<T, MaxQHalf, MaxPeriod>;
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
@@ -270,7 +270,7 @@ using repetitive_options = option_set<>;
  *      1988, https://doi.org/10.1109/9.1274
  */
 template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
-[[nodiscard]] constexpr RepetitiveResult<T, 0, MaxPeriod> repetitive(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr RepetitiveResult<T, 0, MaxPeriod> repetitive(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::repetitive_options::check<Opts...>();
     (static_cast<void>(opts), ...);
     const size_t                 period = detail::repetitive_period(spec.w0, Ts);
@@ -320,7 +320,7 @@ template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
  * already in the buffer, as long as @f$m + M < N@f$.
  */
 template<size_t M, size_t MaxPeriod = 0, typename T = double, typename... Opts>
-[[nodiscard]] constexpr RepetitiveResult<T, M, MaxPeriod> repetitive_binomial(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr RepetitiveResult<T, M, MaxPeriod> repetitive_binomial(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::repetitive_options::check<Opts...>();
     (static_cast<void>(opts), ...);
     using scalar = scalar_type_t<T>;

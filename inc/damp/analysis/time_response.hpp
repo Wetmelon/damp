@@ -243,7 +243,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return LsimResult with time, output, and state history; empty if grid/Ts invalid
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] LsimResult<NX, NY, T> initial(
+LsimResult<NX, NY, T> initial(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const ColVec<NX, T>&                     x0,
     const std::vector<T>&                    time
@@ -281,7 +281,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return LsimResult with time, output, and state history; empty on length/Ts mismatch
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] LsimResult<NX, NY, T> lsim(
+LsimResult<NX, NY, T> lsim(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const std::vector<ColVec<NU, T>>&        u,
     const std::vector<T>&                    time,
@@ -318,7 +318,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * MATLAB® allows `lsim(sys, u, t)` with a plain vector u for single-input systems.
  */
 template<size_t NX, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] LsimResult<NX, NY, T> lsim(
+LsimResult<NX, NY, T> lsim(
     const StateSpace<NX, 1, NY, T, NW, NV>& sys,
     const std::vector<T>&                   u,
     const std::vector<T>&                   time,

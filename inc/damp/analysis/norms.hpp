@@ -339,7 +339,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
  * @return Peak gain, its frequency [rad/s], and whether it converged
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr HinfNormResult<T> norm_hinf(
+constexpr HinfNormResult<T> norm_hinf(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     std::type_identity_t<T>                  tol = default_tol<T>()
 ) {

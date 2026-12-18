@@ -92,7 +92,7 @@ struct [[nodiscard]] ExactDifferentiatorResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ExactDifferentiatorResult<U> as() const {
+    constexpr ExactDifferentiatorResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -178,7 +178,7 @@ using exact_differentiator_options = option_set<>;
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferentiatorSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferentiatorSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::exact_differentiator_options::check<Opts...>();
     (static_cast<void>(opts), ...);
     if (!damp::finite_positive(Ts)) {
@@ -318,7 +318,7 @@ public:
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief What the last step did with its sample: taken, or refused and both estimates held. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /**
      * @brief Restarts the estimates from a known value and derivative, each 0 when left out, and clears the last status.

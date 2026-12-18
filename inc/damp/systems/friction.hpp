@@ -216,7 +216,7 @@ public:
      *
      * It neither reads nor changes the state step() runs on. It is 0 without bristles.
      */
-    [[nodiscard]] constexpr ColVec<1, T> operator()(const ColVec<1, T>& z, const ColVec<1, T>& v) const {
+    constexpr ColVec<1, T> operator()(const ColVec<1, T>& z, const ColVec<1, T>& v) const {
         return ColVec<1, T>{bristle_rate(z[0], v[0])};
     }
 

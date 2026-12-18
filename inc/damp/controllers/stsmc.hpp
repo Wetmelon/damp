@@ -125,7 +125,7 @@ struct [[nodiscard]] STSMCResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr STSMCResult<U> as() const {
+    constexpr STSMCResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -134,7 +134,7 @@ namespace detail {
 
 /** @brief The gains deployed at @p Ts with the ActuatorLimits and ActuatorRateLimits among `opts`: refused as design::stsmc documents. */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
     check_siso_options<stsmc_options, Opts...>();
     const STSMCLimits<T> limits{.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
@@ -214,7 +214,7 @@ template<typename T, typename... Opts>
  * @see smc() for the first-order (boundary-layer) sliding-mode controller
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr STSMCResult<T> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr STSMCResult<T> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... opts) {
     const T    L = spec.disturbance_bound;
     const bool in_domain = damp::finite_positive(L) && damp::isfinite(spec.gain_margin) && spec.gain_margin >= T{1};
     const auto gains = in_domain ? STSMCGains<T>{
@@ -244,7 +244,7 @@ template<typename T, typename... Opts>
  * - `invalid_parameter`: `k1` or `k2` is not finite and positive.
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
     return detail::stsmc_deployed(gains, Ts, opts...);
 }
 

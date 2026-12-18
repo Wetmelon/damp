@@ -142,7 +142,7 @@ struct DCM : public Mat3<T> {
     }
 
     /** @brief Rotate a 3-vector: R v. */
-    [[nodiscard]] constexpr Vec3<T> operator*(const Vec3<T>& v) const {
+    constexpr Vec3<T> operator*(const Vec3<T>& v) const {
         return Vec3<T>(static_cast<const Mat3<T>&>(*this) * static_cast<const Matrix<3, 1, T>&>(v));
     }
 
@@ -500,7 +500,7 @@ struct Quaternion : public Matrix<4, 1, T> {
     }
 
     /** @brief Rotate a 3-vector by this orientation (sandwich q v q̄; assumes a unit quaternion). */
-    [[nodiscard]] constexpr Vec3<T> rotate(const Vec3<T>& v) const {
+    constexpr Vec3<T> rotate(const Vec3<T>& v) const {
         const Vec3<T> qv{x(), y(), z()};
         const T       t0 = T{2} * ((qv[1] * v[2]) - (qv[2] * v[1]));
         const T       t1 = T{2} * ((qv[2] * v[0]) - (qv[0] * v[2]));
@@ -660,7 +660,7 @@ struct Quaternion : public Matrix<4, 1, T> {
      * @c from_axis_angle(r, ‖r‖) is ±q (same rotation). A zero result is the
      * identity rotation.
      */
-    [[nodiscard]] constexpr Vec3<T> log() const {
+    constexpr Vec3<T> log() const {
         auto [axis, angle] = to_axis_angle();
         return Vec3<T>{axis[0] * angle, axis[1] * angle, axis[2] * angle};
     }
@@ -832,7 +832,7 @@ struct Transform4 : public Mat4<T> {
     }
 
     /** @brief Translation column (t_x, t_y, t_z). */
-    [[nodiscard]] constexpr Vec3<T> translation() const {
+    constexpr Vec3<T> translation() const {
         return Vec3<T>{this->data_[(0 * 4) + 3], this->data_[(1 * 4) + 3], this->data_[(2 * 4) + 3]};
     }
 
@@ -847,12 +847,12 @@ struct Transform4 : public Mat4<T> {
     }
 
     /** @brief Map a point with rotation and translation: R p + t. */
-    [[nodiscard]] constexpr Vec3<T> transform_point(const Vec3<T>& p) const {
+    constexpr Vec3<T> transform_point(const Vec3<T>& p) const {
         return (rotation() * p) + translation();
     }
 
     /** @brief Map a free vector (rotation only; no translation). */
-    [[nodiscard]] constexpr Vec3<T> transform_vector(const Vec3<T>& v) const {
+    constexpr Vec3<T> transform_vector(const Vec3<T>& v) const {
         return rotation() * v;
     }
 

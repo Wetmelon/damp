@@ -65,7 +65,7 @@ DelaySpec(T) -> DelaySpec<detail::literal_scalar_t<T>>;
  * @note Compare with MATLAB®'s `pade(theta, 1)`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec) {
+constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec) {
     const T T_delay = spec.delay;
     if (!(T_delay > T{0}) || !damp::isfinite(T_delay)) {
         return detail::refused<TransferFunctionResult<2, 2, T>>(DesignStatus::invalid_parameter);
@@ -95,7 +95,7 @@ template<typename T = double>
  * - `singular`: the delay and `Ts` are so extreme that the bilinear transform leaves the range of `T`.
  */
 template<typename T = float>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec, T Ts) {
+constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec, T Ts) {
     const T T_delay = spec.delay;
     if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
         return detail::refused<TransferFunctionResult<2, 2, T>>(DesignStatus::invalid_sample_time);
@@ -145,7 +145,7 @@ template<typename T = float>
  * @note Compare with MATLAB®'s `pade(theta, 2)`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec) {
+constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec) {
     const T T_delay = spec.delay;
     const T T_sq_12 = T_delay * T_delay / T{12};
     if (!damp::finite_positive(T_delay) || !damp::finite_positive(T_sq_12)) {
@@ -176,7 +176,7 @@ template<typename T = double>
  * - `singular`: the delay and `Ts` are so extreme that the bilinear transform leaves the range of `T`.
  */
 template<typename T = float>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec, T Ts) {
+constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec, T Ts) {
     const T T_delay = spec.delay;
     if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
         return detail::refused<TransferFunctionResult<3, 3, T>>(DesignStatus::invalid_sample_time);

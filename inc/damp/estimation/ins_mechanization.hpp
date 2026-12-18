@@ -90,7 +90,7 @@ inline constexpr T kStandardGravity = static_cast<T>(9.80665);
  * @param g     gravity magnitude (default @ref kStandardGravity)
  */
 template<typename T = double>
-[[nodiscard]] constexpr Vec3<T> gravity_nav(NavFrame frame, T g = kStandardGravity<T>) {
+constexpr Vec3<T> gravity_nav(NavFrame frame, T g = kStandardGravity<T>) {
     if (frame == NavFrame::NED) {
         return Vec3<T>{T{0}, T{0}, g};
     }
@@ -103,7 +103,7 @@ template<typename T = double>
  * ENU @f$ (E,N,U) @f$ → NED @f$ (N,E,D) = (N,E,-U) @f$.
  */
 template<typename T = double>
-[[nodiscard]] constexpr Vec3<T> ned_from_enu(const Vec3<T>& enu) {
+constexpr Vec3<T> ned_from_enu(const Vec3<T>& enu) {
     return Vec3<T>{enu[1], enu[0], -enu[2]};
 }
 
@@ -113,7 +113,7 @@ template<typename T = double>
  * NED @f$ (N,E,D) @f$ → ENU @f$ (E,N,U) = (E,N,-D) @f$.
  */
 template<typename T = double>
-[[nodiscard]] constexpr Vec3<T> enu_from_ned(const Vec3<T>& ned) {
+constexpr Vec3<T> enu_from_ned(const Vec3<T>& ned) {
     return Vec3<T>{ned[1], ned[0], -ned[2]};
 }
 
@@ -224,7 +224,7 @@ template<typename T = double>
  * Useful for synthetic IMU generation in tests and SIL.
  */
 template<typename T = double>
-[[nodiscard]] constexpr Vec3<T> specific_force_at_rest(
+constexpr Vec3<T> specific_force_at_rest(
     const Quaternion<T>& q,
     NavFrame             frame,
     T                    g = kStandardGravity<T>

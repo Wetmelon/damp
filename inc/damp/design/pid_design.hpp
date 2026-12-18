@@ -353,7 +353,7 @@ template<typename T, typename... Opts>
  *        invalid_parameter for an entry that is not finite; @p res as it is about NoPoint
  */
 template<typename T, bool HO, typename Point>
-[[nodiscard]] constexpr PIDResult<T, has_point<Point>, HO> pid_about(const PIDResult<T, false, HO>& res, const Point& point) {
+constexpr PIDResult<T, has_point<Point>, HO> pid_about(const PIDResult<T, false, HO>& res, const Point& point) {
     if constexpr (!has_point<Point>) {
         static_cast<void>(point);
         return res;
@@ -798,7 +798,7 @@ template<typename T, size_t NW, size_t NV, size_t N, typename U>
  * (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows, which the runtime would refuse.
  */
 template<bool HO, typename T>
-[[nodiscard]] constexpr PIDResult<T, false, HO> pid_deployed(const PIDTuning<T>& tuning, T Ts, const PIDOptions<T>& o) {
+constexpr PIDResult<T, false, HO> pid_deployed(const PIDTuning<T>& tuning, T Ts, const PIDOptions<T>& o) {
     using Result = PIDResult<T, false, HO>;
     if (!tuning.success) {
         return refused<Result>(tuning.status);

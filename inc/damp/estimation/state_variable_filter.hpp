@@ -109,7 +109,7 @@ struct [[nodiscard]] StateVariableFilterResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr StateVariableFilterResult<U> as() const {
+    constexpr StateVariableFilterResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -171,7 +171,7 @@ struct [[nodiscard]] StateVariableFilterResult {
  *      (the state-variable filter method)
  */
 template<typename T = double>
-[[nodiscard]] constexpr StateVariableFilterResult<T> state_variable_filter(const StateVariableFilterSpec<T>& spec, T Ts) {
+constexpr StateVariableFilterResult<T> state_variable_filter(const StateVariableFilterSpec<T>& spec, T Ts) {
     using Result = StateVariableFilterResult<T>;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
@@ -256,7 +256,7 @@ public:
     }
 
     /** @brief Returns the design in force, which is a failed one on a filter that is not valid(). */
-    [[nodiscard]] constexpr design::StateVariableFilterResult<T> gains() const { return k_; }
+    constexpr design::StateVariableFilterResult<T> gains() const { return k_; }
 
     /** @brief Returns the period the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -319,7 +319,7 @@ public:
     [[nodiscard]] constexpr bool valid() const { return k_.success; }
 
     /** @brief Returns whether the last step took its sample (`ok`) or refused it (`refused`). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /**
      * @brief Restarts every signal at rest at `u0`, with its derivatives 0, and forgets the last status.

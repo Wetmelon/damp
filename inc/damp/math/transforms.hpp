@@ -305,7 +305,7 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
  * @return Phase quantities {a, b, c}
  */
 template<typename T = float, Convention C = Convention::AmplitudeInvariant>
-[[nodiscard]] constexpr ColVec<3, T> inverse_clarke_transform(const AlphaBeta<T, C>& ab, T zero = T{0}) {
+constexpr ColVec<3, T> inverse_clarke_transform(const AlphaBeta<T, C>& ab, T zero = T{0}) {
     if constexpr (C == Convention::PowerInvariant) {
         constexpr T sqrt_2_3 = damp::numbers::sqrt2_v<T> * damp::numbers::inv_sqrt3_v<T>;
         constexpr T inv_sqrt2 = damp::numbers::inv_sqrt2_v<T>;
@@ -420,7 +420,7 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
  * @return Phase quantities {a, b, c}
  */
 template<typename T = float, Convention C = Convention::AmplitudeInvariant>
-[[nodiscard]] constexpr ColVec<3, T> inverse_park_clarke_transform(
+constexpr ColVec<3, T> inverse_park_clarke_transform(
     const DirectQuadrature<T, C>& dq, T theta, T zero = T{0}
 ) {
     return inverse_clarke_transform(inverse_park_transform(dq, theta), zero);
@@ -568,7 +568,7 @@ template<typename T = float>
  * @see https://en.wikipedia.org/wiki/Symmetrical_components
  */
 template<typename T = float>
-[[nodiscard]] constexpr ColVec<3, complex<T>> inverse_symmetrical_components(const SequenceComponents<T>& s) {
+constexpr ColVec<3, complex<T>> inverse_symmetrical_components(const SequenceComponents<T>& s) {
     constexpr complex<T> a = {static_cast<T>(-0.5), damp::numbers::sqrt3_v<T> / T{2}};
     constexpr complex<T> a2 = {static_cast<T>(-0.5), -damp::numbers::sqrt3_v<T> / T{2}};
 

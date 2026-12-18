@@ -188,7 +188,7 @@ public:
     /**
      * @brief Convert to owning Matrix
      */
-    [[nodiscard]] constexpr Matrix<Rows, Cols, value_type> to_matrix() const {
+    constexpr Matrix<Rows, Cols, value_type> to_matrix() const {
         Matrix<Rows, Cols, value_type> result;
         for (size_t i = 0; i < Rows; ++i) {
             for (size_t j = 0; j < Cols; ++j) {
@@ -273,7 +273,7 @@ public:
      */
     template<size_t R = Rows, size_t C = Cols>
         requires(C == 1)
-    [[nodiscard]] constexpr ColVec<R, value_type> to_vector() const {
+    constexpr ColVec<R, value_type> to_vector() const {
         ColVec<R, value_type> result;
         for (size_t i = 0; i < R; ++i) {
             result[i] = (*this)(i, 0);
@@ -286,7 +286,7 @@ public:
      */
     template<size_t R = Rows, size_t C = Cols>
         requires(R == 1 && C > 1)
-    [[nodiscard]] constexpr RowVec<C, value_type> to_vector() const {
+    constexpr RowVec<C, value_type> to_vector() const {
         RowVec<C, value_type> result;
         for (size_t i = 0; i < C; ++i) {
             result[i] = (*this)(0, i);

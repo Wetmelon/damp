@@ -54,7 +54,7 @@ struct [[nodiscard]] SVDResult {
     /** @brief The same decomposition in the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr SVDResult<M, N, U> as() const {
+    constexpr SVDResult<M, N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -76,7 +76,7 @@ struct [[nodiscard]] SingularValuesResult {
     /** @brief The same singular values in the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr SingularValuesResult<M, N, U> as() const {
+    constexpr SingularValuesResult<M, N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -532,7 +532,7 @@ template<size_t M, size_t N, typename T>
  * @note Compare with MATLAB®'s svd(A) (single output).
  */
 template<size_t M, size_t N, typename T>
-[[nodiscard]] constexpr SingularValuesResult<M, N, T> singular_values(const Matrix<M, N, T>& A) {
+constexpr SingularValuesResult<M, N, T> singular_values(const Matrix<M, N, T>& A) {
     if (!mat::all_of(A, [](const T& v) { return detail::is_finite_entry(v); })) {
         return SingularValuesResult<M, N, T>{};
     }
@@ -560,7 +560,7 @@ template<size_t M, size_t N, typename T>
  * @note Compare with MATLAB®'s [U, S, V] = svd(A).
  */
 template<size_t M, size_t N, typename T>
-[[nodiscard]] constexpr SVDResult<M, N, T> svd(const Matrix<M, N, T>& A) {
+constexpr SVDResult<M, N, T> svd(const Matrix<M, N, T>& A) {
     if (!mat::all_of(A, [](const T& v) { return detail::is_finite_entry(v); })) {
         // The sweeps would zero a NaN column and report plausible singular values. The result
         // stays zero: a quiet_NaN() fill is poison under clang's -ffinite-math-only, and read 0.
@@ -659,7 +659,7 @@ struct [[nodiscard]] NullSpace {
     /** @brief The same basis in the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr NullSpace<N, U> as() const {
+    constexpr NullSpace<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };

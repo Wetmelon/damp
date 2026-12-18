@@ -110,7 +110,7 @@ struct HybridEventAction {
 namespace detail {
 
 template<size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr ColVec<NY, T> output_of(
+constexpr ColVec<NY, T> output_of(
     const StateSpace<NX, NU, NY, T>& sys,
     const ColVec<NX, T>&             x,
     const ColVec<NU, T>&             u
@@ -135,7 +135,7 @@ void push_sample(
 }
 
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] ColVec<NX, T> exact_step(
+ColVec<NX, T> exact_step(
     const Exact<NX, T>&      exact,
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
@@ -182,7 +182,7 @@ template<
     typename T,
     typename Schedule,
     typename OnEvent>
-[[nodiscard]] HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
+HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
     const PiecewiseLTI<NModes, NX, NU, NY, T>& plant,
     std::size_t                                mode0,
     const ColVec<NX, T>&                       x0,
@@ -305,7 +305,7 @@ template<
  * Host helper for piecewise-Exact SILs (also used by unit tests).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] ColVec<NX, T> exact_lti_step(
+ColVec<NX, T> exact_lti_step(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const ColVec<NX, T>&                     x,
     const ColVec<NU, T>&                     u,

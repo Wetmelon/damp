@@ -143,7 +143,7 @@ struct [[nodiscard]] PRBSResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PRBSResult<U> as() const {
+    constexpr PRBSResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -183,7 +183,7 @@ struct [[nodiscard]] PRBSResult {
  * chip more than `-amplitude`.
  */
 template<typename T = double>
-[[nodiscard]] constexpr PRBSResult<T>
+constexpr PRBSResult<T>
 prbs(const PRBSConfig<T>& config, T Ts) {
     const bool    valid = config.valid() && damp::finite_positive(Ts) && (Ts <= config.clock_period_s);
     PRBSResult<T> result{.config = config, .period_bits = valid ? ((size_t{1} << config.lfsr_order) - size_t{1}) : size_t{0}, .Ts = Ts};

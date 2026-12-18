@@ -71,7 +71,7 @@ namespace damp {
  */
 template<size_t NU, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr ColVec<NU, T> project_box(const ColVec<NU, T>& u, const Bounds<NU, T>& bounds) {
+constexpr ColVec<NU, T> project_box(const ColVec<NU, T>& u, const Bounds<NU, T>& bounds) {
     return bounds.saturate(u);
 }
 
@@ -94,7 +94,7 @@ struct [[nodiscard]] CommandProjectionResult {
 
     /** @brief The same result in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr CommandProjectionResult<NU, U> as() const {
+    constexpr CommandProjectionResult<NU, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -149,7 +149,7 @@ namespace design {
  */
 template<size_t NU, size_t NI, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr CommandProjectionResult<NU, T> project_affine(
+constexpr CommandProjectionResult<NU, T> project_affine(
     const ColVec<NU, T>&     u_des,
     const Matrix<NI, NU, T>& A,
     const ColVec<NI, T>&     b,
@@ -347,7 +347,7 @@ public:
      * @return The @ref CommandProjectionResult. On a failure `success` is false and `u` is
      *         `last_safe()`, never @p u_des.
      */
-    [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(const ColVec<NU, T>& u_des) {
+    constexpr CommandProjectionResult<NU, T> filter(const ColVec<NU, T>& u_des) {
         return hold(design::project_affine(u_des, lim_.A, lim_.b));
     }
 
@@ -362,7 +362,7 @@ public:
      * @param b     The bounds of this call
      * @return The @ref CommandProjectionResult, as for `filter(u_des)`.
      */
-    [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(
+    constexpr CommandProjectionResult<NU, T> filter(
         const ColVec<NU, T>& u_des,
         const ColVec<NI, T>& b
     ) {
@@ -380,7 +380,7 @@ public:
      * @param b     The bounds of this call
      * @return The @ref CommandProjectionResult, as for `filter(u_des)`.
      */
-    [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(
+    constexpr CommandProjectionResult<NU, T> filter(
         const ColVec<NU, T>&     u_des,
         const Matrix<NI, NU, T>& A,
         const ColVec<NI, T>&     b
@@ -427,7 +427,7 @@ public:
 
 private:
     /** @brief Fail closed: record a successful projection, or replace a failed one's command with the hold. */
-    [[nodiscard]] constexpr CommandProjectionResult<NU, T> hold(CommandProjectionResult<NU, T> res) {
+    constexpr CommandProjectionResult<NU, T> hold(CommandProjectionResult<NU, T> res) {
         if (res.success) {
             last_safe_ = res.u;
         } else {

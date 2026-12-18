@@ -105,7 +105,7 @@ struct Bounds {
      * upper one (which valid() refuses at design, but a member set at run time can hold) returns its
      * upper end on every backend.
      */
-    [[nodiscard]] constexpr ColVec<N, T> saturate(const ColVec<N, T>& x) const {
+    constexpr ColVec<N, T> saturate(const ColVec<N, T>& x) const {
         ColVec<N, T> out{};
         for (size_t i = 0; i < N; ++i) {
             out(i) = damp::clamp(x(i), lower(i), upper(i));

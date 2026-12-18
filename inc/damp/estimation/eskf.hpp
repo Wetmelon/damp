@@ -46,7 +46,7 @@ namespace detail {
 
 /** @brief Skew-symmetric (cross-product) matrix [v]×, so that [v]× w = v × w. */
 template<typename T>
-[[nodiscard]] constexpr Matrix<3, 3, T> skew_sym(const Vec3<T>& v) {
+constexpr Matrix<3, 3, T> skew_sym(const Vec3<T>& v) {
     return Matrix<3, 3, T>{
         {T{0}, -v[2], v[1]},
         {v[2], T{0}, -v[0]},
@@ -69,7 +69,7 @@ template<typename T>
  * injecting δθ: G_θθ = I − ½[δθ]× (Solà 2017, §6.3).
  */
 template<typename T>
-[[nodiscard]] constexpr Matrix<3, 3, T> attitude_reset_jacobian(const Vec3<T>& dth) {
+constexpr Matrix<3, 3, T> attitude_reset_jacobian(const Vec3<T>& dth) {
     return Matrix<3, 3, T>::identity() - (skew_sym(dth) * T{0.5});
 }
 
@@ -152,7 +152,7 @@ struct [[nodiscard]] ESKFResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ESKFResult<NDX, NY, U> as() const {
+    constexpr ESKFResult<NDX, NY, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -177,7 +177,7 @@ template<typename T>
  * Q_θb = −σ_bg² dt²/2 and σ_bg² dt³/2 more on Q_θθ by the trapezoidal rule (dt³/3 exactly).
  */
 template<typename T>
-[[nodiscard]] constexpr Matrix<6, 6, T> attitude_bias_density(T gyro_density, T gyro_bias_walk) {
+constexpr Matrix<6, 6, T> attitude_bias_density(T gyro_density, T gyro_bias_walk) {
     Matrix<6, 6, T> Qc{};
     for (size_t i = 0; i < 3; ++i) {
         Qc(i, i) = T{0.5} * gyro_density * gyro_density;
@@ -196,7 +196,7 @@ template<typename T>
  * update refused).
  */
 template<size_t NY, typename T>
-[[nodiscard]] constexpr ESKFResult<6, NY, T> eskf_attitude_design(const AttitudeNoise<T>& noise) {
+constexpr ESKFResult<6, NY, T> eskf_attitude_design(const AttitudeNoise<T>& noise) {
     using Result = ESKFResult<6, NY, T>;
     const bool finite = nonneg_finite(noise.gyro_density) && nonneg_finite(noise.gyro_bias_walk) && nonneg_finite(noise.initial_attitude_std)
                      && nonneg_finite(noise.initial_gyro_bias_std);
@@ -269,7 +269,7 @@ template<size_t NY, typename T>
  * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017), §5–6
  */
 template<typename T = double>
-[[nodiscard]] constexpr ESKFResult<6, 3, T> eskf_imu(const AttitudeNoise<T>& noise) {
+constexpr ESKFResult<6, 3, T> eskf_imu(const AttitudeNoise<T>& noise) {
     return detail::eskf_attitude_design<3>(noise);
 }
 
@@ -310,7 +310,7 @@ template<typename T = double>
  * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017), §5–6
  */
 template<typename T = double>
-[[nodiscard]] constexpr ESKFResult<6, 6, T> eskf_marg(const AttitudeNoise<T>& noise) {
+constexpr ESKFResult<6, 6, T> eskf_marg(const AttitudeNoise<T>& noise) {
     return detail::eskf_attitude_design<6>(noise);
 }
 
@@ -636,7 +636,7 @@ struct ErrorStateKalmanFilter {
      *
      * A `predict` that is refused sets `refused` too, until the next update.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
     /** @brief Returns true when the filter runs: its design succeeded, and its noise density and its last initial covariance are positive semidefinite. */
     [[nodiscard]] constexpr bool valid() const { return noise_valid_ && covariance_valid_; }
 
@@ -698,7 +698,7 @@ private:
      *        no predict symmetrizes it and G = I and any other G add the same matrix. A symmetric
      *        M is returned as it is, to the bit.
      */
-    [[nodiscard]] static constexpr Matrix<NDX, NDX, T> symmetric_part(const Matrix<NDX, NDX, T>& m) {
+    static constexpr Matrix<NDX, NDX, T> symmetric_part(const Matrix<NDX, NDX, T>& m) {
         Matrix<NDX, NDX, T> s{detail::unfilled};
         for (size_t i = 0; i < NDX; ++i) {
             s(i, i) = m(i, i);

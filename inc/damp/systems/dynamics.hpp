@@ -105,7 +105,7 @@ template<typename T>
  * rounding of pᵢ ± hᵢ does not bias the quotient.
  */
 template<size_t NOUT, size_t NP, typename T, typename G>
-[[nodiscard]] constexpr Matrix<NOUT, NP, T> central_difference(const G& g, const ColVec<NP, T>& p, T rel) {
+constexpr Matrix<NOUT, NP, T> central_difference(const G& g, const ColVec<NP, T>& p, T rel) {
     Matrix<NOUT, NP, T> J{unfilled}; // every column written
     for (size_t i = 0; i < NP; ++i) {
         const T       mag = damp::abs(p[i]);
@@ -133,7 +133,7 @@ concept declares_jacobian = requires(const M& m, const ColVec<NX, T>& x, const C
 /** @brief A = ∂f/∂x at (x, u): the model's jacobian(x, u), else 2·NX evaluations of f. */
 template<size_t NX, size_t NU, typename T, typename F>
     requires Dynamics<F, NX, NU, T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> dynamics_state_jacobian(const F& f, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T rel) {
+constexpr Matrix<NX, NX, T> dynamics_state_jacobian(const F& f, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T rel) {
     if constexpr (AnalyticDynamics<F, NX, NU, T>) {
         const DynamicsJacobian<NX, NU, T> J = f.jacobian(x, u);
         return J.A;
@@ -159,7 +159,7 @@ template<size_t NX, size_t NU, typename T, typename F>
 /** @brief C = ∂h/∂x at (x, u), dense: the model's jacobian(x, u), else 2·NX evaluations of h. */
 template<size_t NX, size_t NU, size_t NY, typename T, typename H>
     requires Measurement<H, NX, NU, NY, T>
-[[nodiscard]] constexpr Matrix<NY, NX, T> measurement_state_jacobian(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T rel) {
+constexpr Matrix<NY, NX, T> measurement_state_jacobian(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T rel) {
     if constexpr (AnalyticMeasurement<H, NX, NU, NY, T>) {
         const MeasurementJacobian<NX, NU, NY, T> J = h.jacobian(x, u);
         return J.C;
@@ -192,7 +192,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename H>
  */
 template<size_t NX, size_t NU, typename T, typename F>
     requires Dynamics<F, NX, NU, T>
-[[nodiscard]] constexpr ColVec<NX, T> rk4_step(const F& f, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T Ts) {
+constexpr ColVec<NX, T> rk4_step(const F& f, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T Ts) {
     const T             half = Ts / T{2};
     const ColVec<NX, T> k1 = f(x, u);
     const ColVec<NX, T> k2 = f(ColVec<NX, T>(x + half * k1), u);
@@ -210,7 +210,7 @@ template<size_t NX, size_t NU, typename T, typename F>
  * @see "Solving Ordinary Differential Equations II" (Hairer & Wanner, 1996), §IV.2
  */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> rk4_transition(const Matrix<NX, NX, T>& A, T Ts) {
+constexpr Matrix<NX, NX, T> rk4_transition(const Matrix<NX, NX, T>& A, T Ts) {
     const Matrix<NX, NX, T> I = Matrix<NX, NX, T>::identity();
     const Matrix<NX, NX, T> M = A * Ts;
     Matrix<NX, NX, T>       R = I + (M * (T{1} / T{4}));

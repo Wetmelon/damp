@@ -208,7 +208,7 @@ struct [[nodiscard]] RelayTestResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr RelayTestResult<U> as() const {
+    constexpr RelayTestResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -331,7 +331,7 @@ template<typename T, typename... Opts>
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr RelayTestResult<T> relay_test(const RelayTestSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr RelayTestResult<T> relay_test(const RelayTestSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::relay_test_options, Opts...>();
     using Result = RelayTestResult<T>;
     if (!damp::finite_positive(Ts)) {
@@ -360,7 +360,7 @@ template<typename T, typename... Opts>
 } // namespace design
 
 /** @brief The state of a relay test. */
-enum class RelayAutotuneStatus : uint8_t {
+enum class [[nodiscard]] RelayAutotuneStatus : uint8_t {
     Idle,      ///< Not started: no sample yet
     Warmup,    ///< Discarding the first half-periods, the transient
     Measuring, ///< Measuring half-periods until they settle
@@ -552,7 +552,7 @@ public:
     }
 
     /** @brief The state of the test. */
-    [[nodiscard]] constexpr RelayAutotuneStatus status() const { return status_; }
+    constexpr RelayAutotuneStatus status() const { return status_; }
     /** @brief The ultimate gain Kᵤ [units of u per unit of y]; valid once Done. */
     [[nodiscard]] constexpr T Ku() const { return Ku_; }
     /** @brief The ultimate period Tᵤ [s]; valid once Done. */

@@ -285,7 +285,7 @@ FixedStepSolver(Int<NX, T>) -> FixedStepSolver<NX, T, Int<NX, T>>;
  * @param h       [s] Step size
  */
 template<template<size_t, typename> class Method, size_t NX, typename T, typename F>
-[[nodiscard]] SolveResult<NX, T> fixed_solve(const F& f, const ColVec<NX, T>& x0, const damp::pair<T, T>& t_span, T h) {
+SolveResult<NX, T> fixed_solve(const F& f, const ColVec<NX, T>& x0, const damp::pair<T, T>& t_span, T h) {
     FixedStepSolver solver(Method<NX, T>{}, h);
     return solver.solve(f, x0, t_span);
 }
@@ -734,7 +734,7 @@ private:
 
     /** @brief Earliest sign change of any registered zero-crossing function over the step [t_a, t_b]. */
     template<typename F>
-    [[nodiscard]] CrossingResult earliest_crossing(
+    CrossingResult earliest_crossing(
         const F&             f,
         const ColVec<NX, T>& x_a,
         T                    t_a,
@@ -762,7 +762,7 @@ private:
      * crossing — so the recorded state has crossed and is not re-detected.
      */
     template<typename F>
-    [[nodiscard]] CrossingResult locate_crossing(
+    CrossingResult locate_crossing(
         const F&                                         f,
         const std::function<T(T, const ColVec<NX, T>&)>& zcf,
         const ColVec<NX, T>&                             x_a,
@@ -833,7 +833,7 @@ AdaptiveStepSolver(Int<NX, T>) -> AdaptiveStepSolver<NX, T, Int<NX, T>>;
  */
 template<template<size_t, typename> class Method, size_t NX, typename T, typename F>
     requires AdaptiveStepIntegrator<Method<NX, T>, NX, T>
-[[nodiscard]] SolveResult<NX, T> adaptive_solve(
+SolveResult<NX, T> adaptive_solve(
     const F&                f,
     const ColVec<NX, T>&    x0,
     const damp::pair<T, T>& t_span,

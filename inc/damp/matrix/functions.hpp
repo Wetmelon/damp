@@ -296,7 +296,7 @@ template<typename T>
 }
 
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> expm_div_pow2(Matrix<N, N, T> A, size_t s) {
+constexpr Matrix<N, N, T> expm_div_pow2(Matrix<N, N, T> A, size_t s) {
     const T half = static_cast<T>(0.5);
     for (size_t i = 0; i < s; ++i) {
         A = A * half;
@@ -317,7 +317,7 @@ template<typename T>
 }
 
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> expm_pow(Matrix<N, N, T> base, int exponent) {
+constexpr Matrix<N, N, T> expm_pow(Matrix<N, N, T> base, int exponent) {
     Matrix<N, N, T> result = Matrix<N, N, T>::identity();
     unsigned        expn = static_cast<unsigned>(exponent);
     while (expn > 0U) {
@@ -331,7 +331,7 @@ template<typename T, size_t N>
 }
 
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, scalar_type_t<T>> expm_abs(const Matrix<N, N, T>& A) {
+constexpr Matrix<N, N, scalar_type_t<T>> expm_abs(const Matrix<N, N, T>& A) {
     using real_t = scalar_type_t<T>;
     Matrix<N, N, real_t> out = Matrix<N, N, real_t>::zeros();
     for (size_t i = 0; i < N; ++i) {
@@ -594,7 +594,7 @@ template<typename T, size_t N>
 }
 
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> expm_diagonal(const Matrix<N, N, T>& A) {
+constexpr Matrix<N, N, T> expm_diagonal(const Matrix<N, N, T>& A) {
     Matrix<N, N, T> out = Matrix<N, N, T>::zeros();
     for (size_t i = 0; i < N; ++i) {
         out(i, i) = expm_entry_exp(A(i, i));
@@ -634,7 +634,7 @@ constexpr void expm_write_band(Matrix<N, N, T>& X, const Matrix<N, N, T>& A, siz
 }
 
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> expm_square(Matrix<N, N, T> R, size_t s) {
+constexpr Matrix<N, N, T> expm_square(Matrix<N, N, T> R, size_t s) {
     for (size_t i = 0; i < s; ++i) {
         R = R * R;
     }
@@ -642,7 +642,7 @@ template<typename T, size_t N>
 }
 
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> expm_square_triangular(Matrix<N, N, T> X, const Matrix<N, N, T>& A, size_t s, ExpmTriangle tri) {
+constexpr Matrix<N, N, T> expm_square_triangular(Matrix<N, N, T> X, const Matrix<N, N, T>& A, size_t s, ExpmTriangle tri) {
     expm_write_band(X, A, s, tri, false);
     for (size_t i = s; i-- > 0;) {
         X = X * X;
@@ -1330,7 +1330,7 @@ template<typename T, size_t N>
  * @return Matrix sine sin(A)
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> sin(const Matrix<N, N, T>& A) {
+constexpr Matrix<N, N, T> sin(const Matrix<N, N, T>& A) {
     return sincos(A).first;
 }
 
@@ -1347,7 +1347,7 @@ template<typename T, size_t N>
  * @return Matrix cosine cos(A)
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> cos(const Matrix<N, N, T>& A) {
+constexpr Matrix<N, N, T> cos(const Matrix<N, N, T>& A) {
     return detail::trig_pair(A, T{-1}, false).even;
 }
 
@@ -1365,7 +1365,7 @@ template<typename T, size_t N>
  * @return sinh(A)
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> sinh(const Matrix<N, N, T>& A) {
+constexpr Matrix<N, N, T> sinh(const Matrix<N, N, T>& A) {
     return detail::hyperbolic_pair(A, true).odd;
 }
 
@@ -1381,7 +1381,7 @@ template<typename T, size_t N>
  * @return cosh(A)
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> cosh(const Matrix<N, N, T>& A) {
+constexpr Matrix<N, N, T> cosh(const Matrix<N, N, T>& A) {
     return detail::hyperbolic_pair(A, false).even;
 }
 } // namespace mat

@@ -48,7 +48,7 @@ template<size_t NX, typename T>
  * positive: the filter is then not valid and never reads it.
  */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> half_step_noise_factor(const Matrix<NX, NX, T>& Qc, T Ts) {
+constexpr Matrix<NX, NX, T> half_step_noise_factor(const Matrix<NX, NX, T>& Qc, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return {};
     }

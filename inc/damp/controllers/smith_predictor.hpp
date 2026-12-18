@@ -130,7 +130,7 @@ struct [[nodiscard]] SmithPredictorResult {
      * @tparam U Target scalar type
      */
     template<typename U>
-    [[nodiscard]] constexpr SmithPredictorResult<U, N, About> as() const {
+    constexpr SmithPredictorResult<U, N, About> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -141,7 +141,7 @@ struct [[nodiscard]] SmithPredictorResult {
      * `primary_pid().to_continuous_transfer_function()`. Failed designs, and a result whose Ts is
      * not finite and positive, return a zero PID.
      */
-    [[nodiscard]] constexpr PIDGains<T> primary_pid() const { return (success && damp::finite_positive(Ts)) ? pid.gains : PIDGains<T>{}; }
+    constexpr PIDGains<T> primary_pid() const { return (success && damp::finite_positive(Ts)) ? pid.gains : PIDGains<T>{}; }
 
     /**
      * @brief The law as a discrete state-space block from [r; y] to u, what design::close_loop and the
@@ -228,7 +228,7 @@ inline constexpr bool is_pid_gain_form<Standard<U>> = true;
 
 /** @brief The primary @p pid packed with the model of @p model and @p seconds at @p Ts in N delay states; the first refusal's status. */
 template<size_t N, typename T, bool About>
-[[nodiscard]] constexpr SmithPredictorResult<T, N, About> smith_result(const PIDResult<T, About>& pid, const FOPDT<T>& model, T seconds, T Ts) {
+constexpr SmithPredictorResult<T, N, About> smith_result(const PIDResult<T, About>& pid, const FOPDT<T>& model, T seconds, T Ts) {
     using Result = SmithPredictorResult<T, N, About>;
     const auto m = smith_model(model.K, model.tau, seconds, Ts, N);
     if (m.status != DesignStatus::ok) {
@@ -348,7 +348,7 @@ template<size_t N, typename T, bool About>
  * @see design::SIMC — delay-free SIMC tuning (L = 0)
  */
 template<typename T, size_t N, typename S, typename Primary, typename... Opts>
-[[nodiscard]] constexpr SmithPredictorResult<T, N, (detail::option_count<kind::OperatingPoint, Opts...> > 0)> smith_predictor(
+constexpr SmithPredictorResult<T, N, (detail::option_count<kind::OperatingPoint, Opts...> > 0)> smith_predictor(
     const FOPDT<T>&          model,
     damp::type_identity_t<T> Ts,
     const InputDelay<N, S>&  delay,
@@ -411,7 +411,7 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
  *         model's coefficients, and the delay in whole samples.
  */
 template<typename T, size_t N, typename S>
-[[nodiscard]] constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const InputDelay<N, S>& delay) {
+constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const InputDelay<N, S>& delay) {
     return smith_predictor(model, Ts, delay, SIMC<T>{.tau_c = model.tau, .mode = PIDMode::PI});
 }
 

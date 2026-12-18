@@ -114,7 +114,7 @@ struct [[nodiscard]] FirstOrderPlantEstimatorResult {
 
     /** @brief The same design in another scalar; refused as its RLS's is (RLSResult::as). */
     template<typename U>
-    [[nodiscard]] constexpr FirstOrderPlantEstimatorResult<damp::remove_const_t<U>> as() const {
+    constexpr FirstOrderPlantEstimatorResult<damp::remove_const_t<U>> as() const {
         static_assert(detail::member_count<FirstOrderPlantEstimatorResult> == 4, "FirstOrderPlantEstimatorResult: a member added here needs a line in as<U>()");
         using out_t = damp::remove_const_t<U>;
         FirstOrderPlantEstimatorResult<out_t> out{.rls = rls.template as<out_t>(), .confidence_scale = static_cast<out_t>(confidence_scale)};
@@ -178,7 +178,7 @@ using first_order_plant_estimator_options = rls_options;
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const FirstOrderPlantEstimatorConfig<T>& config, T Ts, const Opts&... opts) {
+constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const FirstOrderPlantEstimatorConfig<T>& config, T Ts, const Opts&... opts) {
     using Result = FirstOrderPlantEstimatorResult<T>;
     detail::first_order_plant_estimator_options::check<Opts...>();
     const auto rls = detail::rls_design<2>(RLSGains<T>{config.memory, config.p0}, Ts, opts...);
@@ -320,7 +320,7 @@ public:
     }
 
     /** @brief The pair {K, τ}, steady_state_gain() and time_constant(); zeros when not valid(). */
-    [[nodiscard]] constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{steady_state_gain(), time_constant()}; }
+    constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{steady_state_gain(), time_constant()}; }
 
     /**
      * @brief True when the estimate is physically plausible: the design succeeded, an update has run, and the pole a is inside (0, 1).
@@ -353,7 +353,7 @@ public:
     [[nodiscard]] constexpr T residual() const { return rls_.state().residual; }
 
     /** @brief What the last update did with its pair: taken (the first one is only stored), or refused. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief The RLS's memory τ and prior p₀ in force (design::RLSGains). */
     [[nodiscard]] constexpr design::RLSGains<T> gains() const { return rls_.gains(); }
@@ -474,7 +474,7 @@ struct [[nodiscard]] ParameterDriftMonitorResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ParameterDriftMonitorResult<U> as() const {
+    constexpr ParameterDriftMonitorResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -580,7 +580,7 @@ using parameter_drift_monitor_options = option_set<>;
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr ParameterDriftMonitorResult<T> parameter_drift_monitor(const ParameterDriftMonitorSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr ParameterDriftMonitorResult<T> parameter_drift_monitor(const ParameterDriftMonitorSpec<T>& spec, T Ts, const Opts&... opts) {
     using Result = ParameterDriftMonitorResult<T>;
     detail::parameter_drift_monitor_options::check<Opts...>();
     (static_cast<void>(opts), ...);
@@ -740,7 +740,7 @@ public:
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief What the last update did with its residual: taken, or refused. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears both averages, the warm-up, and the last status. */
     constexpr void reset() {

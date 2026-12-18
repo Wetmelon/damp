@@ -64,7 +64,7 @@ template<size_t N, typename T, typename Box>
 
 /** @brief @p v clamped into the box @p held, itself where it is none. */
 template<size_t N, typename T, typename Box>
-[[nodiscard]] constexpr ColVec<N, T> clamp_estimate(const Box& held, const ColVec<N, T>& v) {
+constexpr ColVec<N, T> clamp_estimate(const Box& held, const ColVec<N, T>& v) {
     if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
         return held.saturate(v);
     } else {

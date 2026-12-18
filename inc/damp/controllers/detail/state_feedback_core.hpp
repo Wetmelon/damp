@@ -104,7 +104,7 @@ struct HeldEntries {
 
     /** @brief The integrators' entries of a reference, or rows of a map to it, @p m. */
     template<size_t R, size_t C, typename T>
-    [[nodiscard]] constexpr Matrix<N, C, T> of(const Matrix<R, C, T>& m) const {
+    constexpr Matrix<N, C, T> of(const Matrix<R, C, T>& m) const {
         Matrix<N, C, T> out{};
         for (size_t i = 0; i < N; ++i) {
             for (size_t j = 0; j < C; ++j) {
@@ -590,7 +590,7 @@ public:
      * absolute units, and the point is not added: the same law without a point.
      */
     template<bool Trajectory = false>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
+    constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(NMD == 0)
     {
         return control_at<Trajectory>(law_x(), y_ref, x_ref, u_ref);
@@ -602,7 +602,7 @@ public:
      *        with a disturbance model, about (x*, u*). @p d is held for a filter's next predict.
      */
     template<bool Trajectory = false>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
+    constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
         requires(NMD > 0)
     {
         if constexpr (kEstimated) {
@@ -617,7 +617,7 @@ public:
      *        control() after a step() reads the state the last update() gave.
      */
     template<bool Trajectory = false>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
+    constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(NMD == 0)
     {
         time_update(); // the command control forms replaces the command asked: no move of it with ξ
@@ -631,7 +631,7 @@ public:
 
     /** @brief One tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref, @p d): the reference and its feedforward, then what was read. */
     template<bool Trajectory = false>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d, const ColVec<NIn, T>& m)
+    constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d, const ColVec<NIn, T>& m)
         requires(NMD > 0)
     {
         time_update(); // the command control forms replaces the command asked: no move of it with ξ
@@ -738,21 +738,21 @@ public:
     }
 
     /** @brief The estimated plant state x̂ (absolute). */
-    [[nodiscard]] constexpr ColVec<NX, T> state_estimate() const
+    constexpr ColVec<NX, T> state_estimate() const
         requires kEstimated
     {
         return plant_estimate();
     }
 
     /** @brief The estimated disturbance d̂. */
-    [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const
+    constexpr ColVec<ND, T> disturbance_estimate() const
         requires(ND > 0)
     {
         return estimator.disturbance_estimate();
     }
 
     /** @brief The gain in force, K on [x; xi], dense: the design's, or the last set_gains. */
-    [[nodiscard]] constexpr Matrix<NU, NXL + NI, T> gains() const { return detail::dense_of(K); }
+    constexpr Matrix<NU, NXL + NI, T> gains() const { return detail::dense_of(K); }
 
     /**
      * @brief [s] The integrators' back-calculation tracking time in force (NI > 0): the design's
@@ -1032,7 +1032,7 @@ private:
     }
 
     /** @brief The input the law's memory starts from: the point's u, 0 without a point (the deviation law's 0 either way). */
-    [[nodiscard]] constexpr ColVec<NU, T> point_input() const {
+    constexpr ColVec<NU, T> point_input() const {
         if constexpr (kPoint) {
             return detail::plus_column(ColVec<NU, T>{}, point_.u);
         } else {
@@ -1063,7 +1063,7 @@ private:
     }
 
     /** @brief The measured state a law about a point starts from, on its model: x_op, then each input delay state at u_op. */
-    [[nodiscard]] constexpr ColVec<NXL, T> point_state_start() const
+    constexpr ColVec<NXL, T> point_state_start() const
         requires kPointState
     {
         return detail::on_law_model<NID>(detail::plus_column(ColVec<NX, T>{}, point_.x), point_input());
@@ -1074,7 +1074,7 @@ private:
      *        integrate() takes off it, so a predict that comes before the first control, or after
      *        reset(), integrates 0 (0 without a point, where the input applied is 0 too)
      */
-    [[nodiscard]] constexpr ColVec<NI, T> point_error() const
+    constexpr ColVec<NI, T> point_error() const
         requires(NI > 0)
     {
         if constexpr (kPoint) {
@@ -1128,7 +1128,7 @@ private:
      * The estimate is never taken to absolute units and back: x_op + δx̂ would round δx̂ at x_op's
      * resolution, every tick, and K multiplies what is left.
      */
-    [[nodiscard]] constexpr ColVec<NX, T> state_reference(const ColVec<NX, T>& x_ref) const {
+    constexpr ColVec<NX, T> state_reference(const ColVec<NX, T>& x_ref) const {
         if constexpr (kFilterPoint) {
             return detail::formed(ColVec<NX, T>(x_ref - detail::leading<NX>(estimator.operating_point().x))); // formed first: fast-math would regroup it with δx̂
         } else {
@@ -1137,7 +1137,7 @@ private:
     }
 
     /** @brief A planned trajectory's input @p u_ref, given absolute, beside state_reference(): less u_op where the state is a filter's deviation, itself otherwise. */
-    [[nodiscard]] constexpr ColVec<NU, T> input_reference(const ColVec<NU, T>& u_ref) const {
+    constexpr ColVec<NU, T> input_reference(const ColVec<NU, T>& u_ref) const {
         if constexpr (kFilterPoint) {
             return input_about_point(u_ref);
         } else {
@@ -1146,7 +1146,7 @@ private:
     }
 
     /** @brief A planned trajectory's state @p x_ref, given absolute, less the point's x, formed first: the filter's x_op, or the one a measured state's law holds. */
-    [[nodiscard]] constexpr ColVec<NX, T> state_about_point(const ColVec<NX, T>& x_ref) const
+    constexpr ColVec<NX, T> state_about_point(const ColVec<NX, T>& x_ref) const
         requires kPoint
     {
         if constexpr (kFilterPoint) {
@@ -1157,7 +1157,7 @@ private:
     }
 
     /** @brief A planned trajectory's input @p u_ref, given absolute, less u_op, formed first: the delay states' deviation meets it under the gain. */
-    [[nodiscard]] constexpr ColVec<NU, T> input_about_point(const ColVec<NU, T>& u_ref) const
+    constexpr ColVec<NU, T> input_about_point(const ColVec<NU, T>& u_ref) const
         requires kPoint
     {
         return detail::formed(detail::minus_column(u_ref, point_.u));
@@ -1222,7 +1222,7 @@ private:
     }
 
     /** @brief @p u clamped into the box on u, where held. */
-    [[nodiscard]] constexpr ColVec<NU, T> clamp_input(const ColVec<NU, T>& u) const {
+    constexpr ColVec<NU, T> clamp_input(const ColVec<NU, T>& u) const {
         if constexpr (Store::actuator_limited) {
             return held_actuator().saturate(u);
         } else {
@@ -1231,7 +1231,7 @@ private:
     }
 
     /** @brief @p xi clamped into the box on the integrators, where held. */
-    [[nodiscard]] constexpr ColVec<NI, T> clamp_integral(const ColVec<NI, T>& xi) const {
+    constexpr ColVec<NI, T> clamp_integral(const ColVec<NI, T>& xi) const {
         if constexpr (NI > 0 && Store::integral_limited) {
             return held_integral().saturate(xi);
         } else {
@@ -1290,7 +1290,7 @@ private:
 
     /** @brief The integrated outputs of @p result in the law's scalar: on the measurement y with a filter, on the measured state (Ci·C) without. */
     template<typename R>
-    [[nodiscard]] static constexpr Matrix<NI, NM, T> integrated_outputs(const R& result)
+    static constexpr Matrix<NI, NM, T> integrated_outputs(const R& result)
         requires(NI > 0)
     {
         if constexpr (kEstimated) {
@@ -1385,7 +1385,7 @@ private:
         return ok;
     }
 
-    [[nodiscard]] constexpr ColVec<NX, T> plant_estimate() const
+    constexpr ColVec<NX, T> plant_estimate() const
         requires kEstimated
     {
         return detail::leading<NX>(estimator.state_estimate());
@@ -1414,7 +1414,7 @@ private:
      *        (state_reference).
      */
     template<bool Trajectory, typename X>
-    [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
+    constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(NMD == 0)
     {
         static_assert(!Trajectory || NR == 0, "A planned trajectory in absolute units is a law's without y_ref: with y_ref, x_ref and u_ref add to the target.");
@@ -1436,7 +1436,7 @@ private:
      *        @p Trajectory (no y_ref) its move under d added to the planned trajectory, absolute.
      */
     template<bool Trajectory, typename X>
-    [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
+    constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
         requires(NMD > 0)
     {
         static_assert(!Trajectory || NR == 0, "A planned trajectory in absolute units is a law's without y_ref: with y_ref, x_ref and u_ref add to the target.");
@@ -1463,7 +1463,7 @@ private:
      * point first: x_t added to an absolute x_ref would round at x_op's resolution.
      */
     template<bool Trajectory, typename X>
-    [[nodiscard]] constexpr ColVec<NU, T> law_about(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
+    constexpr ColVec<NU, T> law_about(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
         requires(ND == 0)
     {
         if constexpr (Trajectory && kTarget && kPoint) {
@@ -1483,7 +1483,7 @@ private:
 
     /** @brief The law about (@p x_a, @p u_a), a folded target @p t with it: the integrators' on @p y_ref, a planned trajectory's (absolute: no point added), or a regulator's. */
     template<bool Trajectory, typename X, typename F>
-    [[nodiscard]] constexpr ColVec<NU, T> law_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_a, const ColVec<NU, T>& u_a, const F& t) {
+    constexpr ColVec<NU, T> law_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_a, const ColVec<NU, T>& u_a, const F& t) {
         if constexpr (NI > 0) {
             return integral_at(x, y_ref, x_a, u_a, t);
         } else if constexpr (Trajectory) {
@@ -1495,7 +1495,7 @@ private:
 
     /** @brief The integrators' law on @p y_ref about (@p x_a, @p u_a) and a folded target @p t, the error read on the measurement (a filter) or on the state @p x. */
     template<typename X, typename F>
-    [[nodiscard]] constexpr ColVec<NU, T> integral_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_a, const ColVec<NU, T>& u_a, const F& t)
+    constexpr ColVec<NU, T> integral_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NX, T>& x_a, const ColVec<NU, T>& u_a, const F& t)
         requires(NI > 0)
     {
         if constexpr (kEstimated) {
@@ -1623,7 +1623,7 @@ private:
      *        (a `constexpr` design's zeros no code), with no read of K at an index the compiler does
      *        not know
      */
-    [[nodiscard]] constexpr ColVec<NU, T> command_move(const ColVec<NI, T>& dxi) const
+    constexpr ColVec<NU, T> command_move(const ColVec<NI, T>& dxi) const
         requires(NI > 0)
     {
         ColVec<NU, T> out{};
@@ -1715,7 +1715,7 @@ private:
 
     /** @brief A folded target's store @p m times [d; y_ref]. */
     template<typename S>
-    [[nodiscard]] static constexpr ColVec<S::rows(), T> target_rows(const S& m, const TargetInput& w) {
+    static constexpr ColVec<S::rows(), T> target_rows(const S& m, const TargetInput& w) {
         ColVec<S::rows(), T> out{};
         detail::store_rows_times<NMD + NZT>(out, m, w, damp::make_index_sequence<S::rows()>{});
         return out;
@@ -1756,7 +1756,7 @@ private:
      * @p target_outer is what of it the outer terms ask (no entries where they ask none).
      */
     template<bool AboutPoint, size_t NA, typename Z, size_t NO>
-    [[nodiscard]] constexpr ColVec<NU, T> command(const ColVec<NA, T>& u_a, const Z& z, const ColVec<NO, T>& target_outer) {
+    constexpr ColVec<NU, T> command(const ColVec<NA, T>& u_a, const Z& z, const ColVec<NO, T>& target_outer) {
         ColVec<NU, T> asked{};
         ColVec<NU, T> u{};
         command_rows<AboutPoint>(asked, u, u_a, z, target_outer, damp::make_index_sequence<NU>{});
@@ -1810,7 +1810,7 @@ private:
      * @brief The command: @p u clamped into its limits, with HO the handover's mismatch added first. The
      *        law keeps it, and @p asked (u before any clamp, the mismatch with it) for the integrators.
      */
-    [[nodiscard]] constexpr ColVec<NU, T> record(const ColVec<NU, T>& asked, const ColVec<NU, T>& u) {
+    constexpr ColVec<NU, T> record(const ColVec<NU, T>& asked, const ColVec<NU, T>& u) {
         if constexpr (HO) {
             const ColVec<NU, T> e = fade(u);
             return emit(ColVec<NU, T>(asked + e), ColVec<NU, T>(u + e)); // a feedforward to the integrators, not saturation
@@ -1872,7 +1872,7 @@ private:
      *        actuator box, which wins where the two do not meet. The law keeps it, and @p asked (u
      *        before any clamp) for the integrators.
      */
-    [[nodiscard]] constexpr ColVec<NU, T> emit(const ColVec<NU, T>& asked, const ColVec<NU, T>& u) {
+    constexpr ColVec<NU, T> emit(const ColVec<NU, T>& asked, const ColVec<NU, T>& u) {
         const ColVec<NU, T> out = clamp_input(moved(u));
         if constexpr (NI > 0) {
             integral.asked = asked;
@@ -1927,7 +1927,7 @@ private:
      *        @p t the rest of its command adds to u*, x_ref already about y_ref
      */
     template<bool AboutPoint, size_t NS, typename F>
-    [[nodiscard]] constexpr ColVec<NU, T> reference_law(const ColVec<NS, T>& x, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const F& t) {
+    constexpr ColVec<NU, T> reference_law(const ColVec<NS, T>& x, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const F& t) {
         const Deviation<NS, AboutPoint> z{&x, &x_ref, &u_ref, integrator_state(), point_state()};
         if constexpr (damp::is_same_v<F, NoFoldedTarget>) {
             static_cast<void>(t);
@@ -1948,7 +1948,7 @@ private:
      * round the feedthrough at y_ref's resolution every tick: 2.4e-4 at y_ref = 4096 in float.
      */
     template<bool AboutPoint, size_t NS, size_t NMeas, typename F>
-    [[nodiscard]] constexpr ColVec<NU, T> integral_law(
+    constexpr ColVec<NU, T> integral_law(
         const ColVec<NI, T>&    y_ref,
         const ColVec<NS, T>&    x,
         const ColVec<NX, T>&    x_ref,
@@ -2006,7 +2006,7 @@ private:
      * them: the deviation from it and ξ are the plain LQI's, and the filter's error drives them
      * without hearing back. The filter's poles and the LQI's are the loop's, as without the other.
      */
-    [[nodiscard]] constexpr ColVec<NU, T> anchored_law(const ColVec<NZ, T>& y_ref)
+    constexpr ColVec<NU, T> anchored_law(const ColVec<NZ, T>& y_ref)
         requires(ND > 0)
     {
         if constexpr (NI > 0) {
@@ -2110,7 +2110,7 @@ private:
     }
 
     /** @brief The change of ξ that takes the last command onto the input applied: (∂u/∂ξ)⁺ times the excess, the applied input less the command asked (0 where no clamp cut). */
-    [[nodiscard]] constexpr ColVec<NI, T> excess_in_xi() const {
+    constexpr ColVec<NI, T> excess_in_xi() const {
         return ColVec<NI, T>(integral.unwind * ColVec<NU, T>(applied_.applied - integral.asked));
     }
 

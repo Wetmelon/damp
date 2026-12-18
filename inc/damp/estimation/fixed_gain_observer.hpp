@@ -402,7 +402,7 @@ public:
     }
 
     /** @brief Returns the estimate of the model's states, without the ND disturbance states, in absolute units. */
-    [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const {
+    constexpr ColVec<NXE, T> state_estimate() const {
         ColVec<NXE, T> xe = x_.template segment<NXE>(0);
         if constexpr (ND > 0) {
             xe += anchor_.x;
@@ -458,7 +458,7 @@ public:
     }
 
     /** @brief Returns the estimate of the disturbance, with no entries when ND = 0. */
-    [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const {
+    constexpr ColVec<ND, T> disturbance_estimate() const {
         ColVec<ND, T> d{};
         if constexpr (ND > 0) {
             d = x_.template segment<ND>(NXE);
@@ -508,7 +508,7 @@ public:
     }
 
     /** @brief Returns the innovation gain M in force (MATLAB®'s Mx), dense. The predictor gain is A·M. */
-    [[nodiscard]] constexpr Matrix<NX, NY, T> gains() const { return detail::dense_of(M_); }
+    constexpr Matrix<NX, NY, T> gains() const { return detail::dense_of(M_); }
 
     /**
      * @brief Returns the innovation y − C·x̂ − D·u of the last reading that was taken.
@@ -518,7 +518,7 @@ public:
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
 
     /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`), with the estimate left as the last predict gave it. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns true when the observer was built from a successful design, or from a discrete model and a gain. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -708,7 +708,7 @@ private:
     }
 
     /** @brief An absolute state @p x_abs, [x; d], as the observer stores it: less the operating point's x about one, then less the anchor when ND > 0; itself with neither. */
-    [[nodiscard]] constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
+    constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
         if constexpr (!kDeviation) {
             return x_abs;
         } else {
@@ -750,7 +750,7 @@ private:
     }
 
     /** @brief The input the plant holds, for the feedthrough: 0 where the design's D is 0 and none is held. */
-    [[nodiscard]] constexpr ColVec<NU, T> held_input() const {
+    constexpr ColVec<NU, T> held_input() const {
         if constexpr (Store::feedthrough) {
             return u_prev_;
         } else {
@@ -842,7 +842,7 @@ private:
     }
 
     /** @brief An input in the observer's units: a deviation from the operating point's u, and from u_a when ND > 0. */
-    [[nodiscard]] constexpr ColVec<NU, T> deviation(const ColVec<NU, T>& u) const {
+    constexpr ColVec<NU, T> deviation(const ColVec<NU, T>& u) const {
         if constexpr (Store::point && ND > 0) {
             return ColVec<NU, T>(detail::formed(detail::minus_column(u, point_.u)) - anchor_.u);
         } else if constexpr (Store::point) {
@@ -875,7 +875,7 @@ private:
      *        y and C a are the large terms, close, and their difference is formed before the small
      *        deviation's, as the deviation observer's precision asks. No D where the design's D is 0.
      */
-    [[nodiscard]] constexpr ColVec<NY, T> innovation_at(const ColVec<NX, T>& xhat, const ColVec<NY, T>& y, const ColVec<NU, T>& u) const {
+    constexpr ColVec<NY, T> innovation_at(const ColVec<NX, T>& xhat, const ColVec<NY, T>& y, const ColVec<NU, T>& u) const {
         ColVec<NY, T> innovation = y;
         if constexpr (Store::point) {
             innovation = detail::formed(detail::minus_column(innovation, point_.y)); // the reading's deviation from the point, first: the two large terms, which fast-math would regroup with C·x̂

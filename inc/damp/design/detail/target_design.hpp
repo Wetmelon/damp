@@ -350,7 +350,7 @@ using steady_state_target_kinds = option_set<
  *        design: check_held_outputs refuses it at compile time.
  */
 template<size_t NXE, size_t NU, size_t NZ, size_t ND, typename T>
-[[nodiscard]] constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T> target_solve(const Matrix<NXE + NZ, NXE + NU, T>& M, const Matrix<NXE, ND, T>& Bd, const Matrix<NZ, ND, T>& Cdz) {
+constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T> target_solve(const Matrix<NXE + NZ, NXE + NU, T>& M, const Matrix<NXE, ND, T>& Bd, const Matrix<NZ, ND, T>& Cdz) {
     using Result = SteadyStateTargetResult<NXE, NU, ND, NZ, T>;
     //! d enters the state update through B_d and the controlled outputs through their C_d rows:
     //! z = C_z x + D_z u + C_{d,z} d is held at y_ref.
@@ -396,7 +396,7 @@ template<size_t NXE, size_t NU, size_t NZ, size_t ND, typename T>
 
 /** @brief [A − I, B; C_z, D_z] of a model, C_z and D_z its outputs @p Cz, @p Dz held at y_ref. */
 template<size_t NXE, size_t NU, size_t NZ, typename T>
-[[nodiscard]] constexpr Matrix<NXE + NZ, NXE + NU, T> target_system(
+constexpr Matrix<NXE + NZ, NXE + NU, T> target_system(
     const Matrix<NXE, NXE, T>& A,
     const Matrix<NXE, NU, T>&  B,
     const Matrix<NZ, NXE, T>&  Cz,
@@ -483,7 +483,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        @p model is that model when the caller has sampled it already, else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, size_t NM>
-[[nodiscard]] constexpr SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, NM, 0, T> held_at_zero(
+constexpr SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, NM, 0, T> held_at_zero(
     const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
     T                                                                        Ts,
     const Delay&                                                             delay,
@@ -508,7 +508,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        (target_offset); zero for a list the target refuses.
  */
 template<size_t NY, typename T, typename Spec>
-[[nodiscard]] constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec) {
+constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec) {
     Matrix<target_outputs<Spec, NY>, NY, T> S{};
     if (const auto rows = selected_outputs<NY>(listed_outputs(spec))) {
         for (size_t i = 0; i < target_outputs<Spec, NY>; ++i) {
@@ -526,7 +526,7 @@ template<size_t NY, typename T, typename Spec>
  *        @p NID input delay states per input.
  */
 template<size_t NID, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, size_t NX, size_t NY>
-[[nodiscard]] constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> target_at_point(
+constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> target_at_point(
     const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res,
     const Matrix<NZ, NY, T>&                           map,
     const OperatingPoint<NX, NU, NY, T>&               point

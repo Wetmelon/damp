@@ -73,7 +73,7 @@ struct [[nodiscard]] RampResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr RampResult<U> as() const {
+    constexpr RampResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -103,7 +103,7 @@ struct [[nodiscard]] RampResult {
  *   `hold_at_end_s` is negative or not finite.
  */
 template<typename T = double>
-[[nodiscard]] constexpr RampResult<T>
+constexpr RampResult<T>
 ramp(const RampConfig<T>& config, T Ts = T{0}) {
     RampResult<T> result{.config = config, .Ts = Ts};
     return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid()));

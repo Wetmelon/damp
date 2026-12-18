@@ -1186,7 +1186,7 @@ template<typename T>
 }
 
 template<size_t R, size_t C, typename T>
-[[nodiscard]] Matrix<R, C, T> handed_over(const Matrix<R, C, T>& m) {
+Matrix<R, C, T> handed_over(const Matrix<R, C, T>& m) {
     Matrix<R, C, T> out{};
     for (size_t r = 0; r < R; ++r) {
         for (size_t c = 0; c < C; ++c) {
@@ -1210,7 +1210,7 @@ template<typename T>
 
 /** @brief A Hermitian positive definite N × N: G Gᴴ + N·I, G of the pattern. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> positive_definite() {
+constexpr Matrix<N, N, T> positive_definite() {
     Matrix<N, N, T> G{};
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {
@@ -1225,7 +1225,7 @@ template<size_t N, typename T>
 }
 
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr Matrix<N, M, T> right_side() {
+constexpr Matrix<N, M, T> right_side() {
     Matrix<N, M, T> B{};
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < M; ++j) {
@@ -1329,7 +1329,7 @@ void check_positive_definite() {
  *        δ = 32·N·eps is just under it, refused; δ = (32·N + 1)·eps just over it, accepted.
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> at_the_floor(int ulps) {
+constexpr Matrix<N, N, T> at_the_floor(int ulps) {
     using R = scalar_type_t<T>;
     Matrix<N, N, T> A = Matrix<N, N, T>::identity();
     A(N - 1, N - 2) = T{R{1}};

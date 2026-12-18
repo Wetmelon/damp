@@ -63,7 +63,7 @@ struct [[nodiscard]] SteadyStateTargetResult {
 
     /** @brief The maps in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr SteadyStateTargetResult<NX, NU, ND, NZ, U, OP> as() const {
+    constexpr SteadyStateTargetResult<NX, NU, ND, NZ, U, OP> as() const {
         return convert<T, U>(*this);
     }
 };
@@ -253,7 +253,7 @@ private:
     }
 
     /** @brief target_d·@p d + target_y_ref·@p y_ref, stacked [x_t; u_t]: no offset. */
-    [[nodiscard]] constexpr ColVec<NX + NU, T> moved(const ColVec<NZ, T>& y_ref, const ColVec<ND, T>& d) const {
+    constexpr ColVec<NX + NU, T> moved(const ColVec<NZ, T>& y_ref, const ColVec<ND, T>& d) const {
         ColVec<NX + NU, T> s{};
         if constexpr (ND > 0 && NZ > 0) {
             s = (target_d * d) + (target_y_ref * y_ref);

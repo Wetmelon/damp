@@ -146,7 +146,7 @@ loop_channel(const StateSpace<NX, NUC, NYC, T, NW, NV>& cl, size_t r0, size_t c0
  */
 template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXK, size_t NUK, size_t NYK, size_t NWK, size_t NVK, typename T>
     requires(NUK == 2 * NY) && (NYK == NU)
-[[nodiscard]] constexpr GangOfSevenResult<NXP + NXK, NU, NY, T> gang_of_seven(
+constexpr GangOfSevenResult<NXP + NXK, NU, NY, T> gang_of_seven(
     const StateSpace<NXP, NU, NY, T, NWP, NVP>&   plant,
     const StateSpace<NXK, NUK, NYK, T, NWK, NVK>& controller
 ) {
@@ -203,7 +203,7 @@ template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXK, s
  */
 template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXC, size_t NUC, size_t NYC, size_t NWC, size_t NVC, typename T>
     requires(NUC == NY) && (NYC == NU)
-[[nodiscard]] constexpr GangOfFourResult<NXP + NXC, NU, NY, T> gang_of_four(
+constexpr GangOfFourResult<NXP + NXC, NU, NY, T> gang_of_four(
     const StateSpace<NXP, NU, NY, T, NWP, NVP>&   plant,
     const StateSpace<NXC, NUC, NYC, T, NWC, NVC>& controller
 ) {

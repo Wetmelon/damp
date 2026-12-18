@@ -113,7 +113,7 @@ struct [[nodiscard]] FirResult {
      * @tparam U The scalar to convert to
      */
     template<typename U>
-    [[nodiscard]] constexpr FirResult<MaxTaps, damp::remove_const_t<U>> as() const {
+    constexpr FirResult<MaxTaps, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -263,7 +263,7 @@ template<typename T>
  *         two-cutoff type, singular if the normalizing gain vanishes
  */
 template<size_t MaxTaps, typename T>
-[[nodiscard]] constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T fc, FirType type, FirWindow window, T Ts) {
+constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T fc, FirType type, FirWindow window, T Ts) {
     using Result = FirResult<MaxTaps, T>;
     Result result{};
     if (n_taps < 1 || n_taps > MaxTaps || !valid_fc(fc)) {
@@ -329,7 +329,7 @@ template<size_t MaxTaps, typename T>
  *         single-cutoff type, singular if the normalizing gain vanishes
  */
 template<size_t MaxTaps, typename T>
-[[nodiscard]] constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T f_lo, T f_hi, FirType type, FirWindow window, T Ts) {
+constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T f_lo, T f_hi, FirType type, FirWindow window, T Ts) {
     using Result = FirResult<MaxTaps, T>;
     Result result{};
     if (n_taps < 1 || n_taps > MaxTaps || !valid_band(f_lo, f_hi)) {
@@ -421,7 +421,7 @@ template<size_t MaxTaps, typename T>
  * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer), FIR window method
  */
 template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr FirResult<MaxTaps, T> fir(const FirSpec<T>& spec, T Ts) {
+constexpr FirResult<MaxTaps, T> fir(const FirSpec<T>& spec, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return detail::refused<FirResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
     }
@@ -452,7 +452,7 @@ template<size_t MaxTaps, typename T = double>
  *   lower edge is not below the upper one, or the type is Lowpass or Highpass.
  */
 template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr FirResult<MaxTaps, T> fir(const FirBandSpec<T>& spec, T Ts) {
+constexpr FirResult<MaxTaps, T> fir(const FirBandSpec<T>& spec, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return detail::refused<FirResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
     }
@@ -589,7 +589,7 @@ public:
      *
      * Its `success` is false while the filter is not valid().
      */
-    [[nodiscard]] constexpr design::FirResult<MaxTaps, T> gains() const {
+    constexpr design::FirResult<MaxTaps, T> gains() const {
         design::FirResult<MaxTaps, T> out{.b = k_->b, .n_taps = k_->n_taps, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
@@ -806,7 +806,7 @@ public:
      * @param Ts The sample time of the design [s], which the adaptation does not need.
      * @return The weights as they are now (`design::FirResult`).
      */
-    [[nodiscard]] constexpr design::FirResult<MaxTaps, T> coefficients(T Ts) const {
+    constexpr design::FirResult<MaxTaps, T> coefficients(T Ts) const {
         design::FirResult<MaxTaps, T> out{.n_taps = gains_.taps, .Ts = Ts};
         for (size_t i = 0; i < gains_.taps; ++i) {
             out.b[i] = b_[i];

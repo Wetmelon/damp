@@ -475,7 +475,7 @@ template<typename T>
  *         @c Lut1D/@c Lut2D/@c Lut3D for multi-parameter tables.
  */
 template<size_t Rows, size_t Cols, typename T = double>
-struct Matrix {
+struct [[nodiscard]] Matrix {
 protected:
     damp::array<T, Rows * Cols> data_{};
 
@@ -678,12 +678,12 @@ public:
 
     /** @brief Owning copy. An rvalue's view would dangle at the end of the full expression. */
     template<size_t Brows, size_t Bcols>
-    [[nodiscard]] constexpr Matrix<Brows, Bcols, T> block(size_t start_row, size_t start_col) && {
+    constexpr Matrix<Brows, Bcols, T> block(size_t start_row, size_t start_col) && {
         return static_cast<const Matrix&>(*this).template block<Brows, Bcols>(start_row, start_col);
     }
 
     template<size_t Brows, size_t Bcols>
-    [[nodiscard]] constexpr Matrix<Brows, Bcols, T> block(size_t start_row, size_t start_col) const&& {
+    constexpr Matrix<Brows, Bcols, T> block(size_t start_row, size_t start_col) const&& {
         const auto view = static_cast<const Matrix&>(*this).template block<Brows, Bcols>(start_row, start_col);
         return Matrix<Brows, Bcols, T>{view};
     }
@@ -706,7 +706,7 @@ public:
     }
 
     /** @brief Owning diagonal matrix (off-diagonal zero). An rvalue's view would dangle at the end of the full expression. */
-    [[nodiscard]] constexpr Matrix diagonal() const&&
+    constexpr Matrix diagonal() const&&
         requires(Rows == Cols)
     {
         return Matrix{Diagonal<Rows, const T>{*this}};
@@ -727,7 +727,7 @@ public:
      * @brief Owning copy with the strict lower triangle zeroed. An rvalue's view would dangle at the
      * end of the full expression; mat::solve treats the copy as a general matrix.
      */
-    [[nodiscard]] constexpr Matrix upper_triangle() const&&
+    constexpr Matrix upper_triangle() const&&
         requires(Rows == Cols)
     {
         return Matrix{UpperTriangle<Rows, T>{*this}};
@@ -748,7 +748,7 @@ public:
      * @brief Owning copy with the strict upper triangle zeroed. An rvalue's view would dangle at the
      * end of the full expression; mat::solve treats the copy as a general matrix.
      */
-    [[nodiscard]] constexpr Matrix lower_triangle() const&&
+    constexpr Matrix lower_triangle() const&&
         requires(Rows == Cols)
     {
         return Matrix{LowerTriangle<Rows, T>{*this}};
@@ -768,11 +768,11 @@ public:
         return RowView<Rows, Cols, const T>{*this, row_index};
     }
 
-    [[nodiscard]] constexpr Matrix<1, Cols, T> row(size_t row_index) && {
+    constexpr Matrix<1, Cols, T> row(size_t row_index) && {
         return row_vector(row_index);
     }
 
-    [[nodiscard]] constexpr Matrix<1, Cols, T> row(size_t row_index) const&& {
+    constexpr Matrix<1, Cols, T> row(size_t row_index) const&& {
         return row_vector(row_index);
     }
 
@@ -790,11 +790,11 @@ public:
         return ColView<Rows, Cols, const T>{*this, col_index};
     }
 
-    [[nodiscard]] constexpr Matrix<Rows, 1, T> col(size_t col_index) && {
+    constexpr Matrix<Rows, 1, T> col(size_t col_index) && {
         return col_vector(col_index);
     }
 
-    [[nodiscard]] constexpr Matrix<Rows, 1, T> col(size_t col_index) const&& {
+    constexpr Matrix<Rows, 1, T> col(size_t col_index) const&& {
         return col_vector(col_index);
     }
 
@@ -845,12 +845,12 @@ public:
     /**
      * @brief Create a zero matrix
      */
-    [[nodiscard]] static constexpr Matrix zeros() { return Matrix{}; }
+    static constexpr Matrix zeros() { return Matrix{}; }
 
     /**
      * @brief Create a matrix with all elements set to a constant value
      */
-    [[nodiscard]] static constexpr Matrix constant(const T& value) {
+    static constexpr Matrix constant(const T& value) {
         Matrix result;
         result.data_.fill(value);
         return result;
@@ -859,7 +859,7 @@ public:
     /**
      * @brief  Create an identity matrix (square matrix with ones on the diagonal)
      */
-    [[nodiscard]] static constexpr Matrix identity()
+    static constexpr Matrix identity()
         requires(Rows == Cols)
     {
         Matrix result{};
@@ -875,7 +875,7 @@ public:
      * @param diag Array containing the diagonal elements
      * @return Diagonal matrix with the specified diagonal elements
      */
-    [[nodiscard]] static constexpr Matrix diagonal(const damp::array<T, Rows>& diag)
+    static constexpr Matrix diagonal(const damp::array<T, Rows>& diag)
         requires(Rows == Cols)
     {
         Matrix result{};
@@ -896,7 +896,7 @@ public:
      * @brief Type conversion method for converting to a different element type
      */
     template<typename U>
-    [[nodiscard]] constexpr Matrix<Rows, Cols, U> as() const {
+    constexpr Matrix<Rows, Cols, U> as() const {
         return Matrix<Rows, Cols, U>(*this);
     }
 
@@ -1067,7 +1067,7 @@ public:
      * @return Transposed matrix (Cols × Rows)
      * @see t() for a zero-copy TransposeView
      */
-    [[nodiscard]] constexpr Matrix<Cols, Rows, T> transpose() const {
+    constexpr Matrix<Cols, Rows, T> transpose() const {
         Matrix<Cols, Rows, T> result{detail::unfilled};
         for (size_t r = 0; r < Rows; ++r) {
             for (size_t c = 0; c < Cols; ++c) {
@@ -1089,9 +1089,9 @@ public:
         return TransposeView<Rows, Cols, const T>{*this};
     }
 
-    [[nodiscard]] constexpr Matrix<Cols, Rows, T> t() && { return transpose(); }
+    constexpr Matrix<Cols, Rows, T> t() && { return transpose(); }
 
-    [[nodiscard]] constexpr Matrix<Cols, Rows, T> t() const&& { return transpose(); }
+    constexpr Matrix<Cols, Rows, T> t() const&& { return transpose(); }
 
     /**
      * @brief Conjugate transpose (Hermitian adjoint, concrete copy)
@@ -1101,7 +1101,7 @@ public:
      *
      * @return Conjugate-transposed matrix (Cols × Rows)
      */
-    [[nodiscard]] constexpr Matrix<Cols, Rows, T> conjugate_transpose() const {
+    constexpr Matrix<Cols, Rows, T> conjugate_transpose() const {
         Matrix<Cols, Rows, T> result{detail::unfilled};
         for (size_t r = 0; r < Rows; ++r) {
             for (size_t c = 0; c < Cols; ++c) {
@@ -1119,7 +1119,7 @@ public:
      * @return Reshaped matrix
      */
     template<size_t NewRows, size_t NewCols>
-    [[nodiscard]] constexpr Matrix<NewRows, NewCols, T> reshape() const
+    constexpr Matrix<NewRows, NewCols, T> reshape() const
         requires(NewRows * NewCols == Rows * Cols)
     {
         Matrix<NewRows, NewCols, T> result{detail::unfilled};
@@ -1223,7 +1223,7 @@ public:
      * @param r_idx Row index
      * @return Row vector
      */
-    [[nodiscard]] constexpr Matrix<1, Cols, T> row_vector(size_t r_idx) const {
+    constexpr Matrix<1, Cols, T> row_vector(size_t r_idx) const {
         Matrix<1, Cols, T> result{detail::unfilled};
         for (size_t c = 0; c < Cols; ++c) {
             result.data_[c] = data_[(r_idx * Cols) + c];
@@ -1236,7 +1236,7 @@ public:
      * @param c_idx Column index
      * @return Column vector
      */
-    [[nodiscard]] constexpr Matrix<Rows, 1, T> col_vector(size_t c_idx) const {
+    constexpr Matrix<Rows, 1, T> col_vector(size_t c_idx) const {
         Matrix<Rows, 1, T> result{detail::unfilled};
         for (size_t r = 0; r < Rows; ++r) {
             result.data_[r] = data_[(r * Cols) + c_idx];
@@ -1256,7 +1256,7 @@ public:
     }
 
     template<size_t NewRows>
-    [[nodiscard]] constexpr Matrix<NewRows, Cols, T> head() && {
+    constexpr Matrix<NewRows, Cols, T> head() && {
         return static_cast<const Matrix&&>(*this).template head<NewRows>();
     }
 
@@ -1272,7 +1272,7 @@ public:
     }
 
     template<size_t NewRows>
-    [[nodiscard]] constexpr Matrix<NewRows, Cols, T> head() const&& {
+    constexpr Matrix<NewRows, Cols, T> head() const&& {
         static_assert(NewRows <= Rows, "head<NewRows> called with NewRows > Rows");
         return Matrix<NewRows, Cols, T>{Block<NewRows, Cols, Cols, const T>(data_.data(), 0)};
     }
@@ -1289,7 +1289,7 @@ public:
     }
 
     template<size_t NewRows>
-    [[nodiscard]] constexpr Matrix<NewRows, Cols, T> tail() && {
+    constexpr Matrix<NewRows, Cols, T> tail() && {
         return static_cast<const Matrix&&>(*this).template tail<NewRows>();
     }
 
@@ -1305,7 +1305,7 @@ public:
     }
 
     template<size_t NewRows>
-    [[nodiscard]] constexpr Matrix<NewRows, Cols, T> tail() const&& {
+    constexpr Matrix<NewRows, Cols, T> tail() const&& {
         static_assert(NewRows <= Rows, "tail<NewRows> called with NewRows > Rows");
         return Matrix<NewRows, Cols, T>{Block<NewRows, Cols, Cols, const T>(data_.data() + ((Rows - NewRows) * Cols))};
     }
@@ -1575,7 +1575,7 @@ namespace mat::detail {
  * run time, and a row at a time past the zeros of A under constant evaluation.
  */
 template<size_t N, size_t K, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> symmetric_product(const Matrix<N, K, T>& a, const Matrix<K, N, T>& b) {
+constexpr Matrix<N, N, T> symmetric_product(const Matrix<N, K, T>& a, const Matrix<K, N, T>& b) {
     Matrix<N, N, T> result{};
     const T* const  ap = a.data();
     const T* const  bp = b.data();

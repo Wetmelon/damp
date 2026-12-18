@@ -73,7 +73,7 @@ struct [[nodiscard]] StepTrainResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr StepTrainResult<U> as() const {
+    constexpr StepTrainResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -101,7 +101,7 @@ struct [[nodiscard]] StepTrainResult {
  * - `invalid_parameter`: `amplitude` or `hold_s` is not finite and positive, or `cycles` is 0.
  */
 template<typename T = double>
-[[nodiscard]] constexpr StepTrainResult<T>
+constexpr StepTrainResult<T>
 step_train(const StepTrainConfig<T>& config, T Ts = T{0}) {
     StepTrainResult<T> result{.config = config, .Ts = Ts};
     return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid()));

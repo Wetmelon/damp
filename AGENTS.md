@@ -339,8 +339,11 @@ fallthrough, shadowing); clang-tidy.
 
 **Annotations — only where they carry meaning**
 
-- `constexpr` wherever possible. `[[nodiscard]]` on value-returning functions and
-  on Result structs (`struct [[nodiscard]] FooResult`).
+- `constexpr` wherever possible. `[[nodiscard]]` goes on the type where it can: the
+  Result structs (`struct [[nodiscard]] FooResult`), `Matrix`, `ColVec`, `RowVec`, and
+  the status enums (`enum class [[nodiscard]] DesignStatus`), and a function returning
+  one carries none of its own. A function returning `bool`, a scalar, an `optional`, a
+  reference, or another unmarked type keeps `[[nodiscard]]`.
 - `noexcept` on user-declared move operations and `swap`. Elsewhere optional:
   `-fno-exceptions` is the guarantee.
 - No `final` / `override` (there are no virtuals). No trap paths: nothing

@@ -91,7 +91,7 @@ struct [[nodiscard]] ChirpResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ChirpResult<U> as() const {
+    constexpr ChirpResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -134,7 +134,7 @@ struct [[nodiscard]] ChirpResult {
  * @f]
  */
 template<typename T = double>
-[[nodiscard]] constexpr ChirpResult<T>
+constexpr ChirpResult<T>
 chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
     const bool     below_nyquist = (T{2} * config.f_start_hz * Ts < T{1}) && (T{2} * config.f_end_hz * Ts < T{1});
     ChirpResult<T> result{.config = config, .Ts = Ts};

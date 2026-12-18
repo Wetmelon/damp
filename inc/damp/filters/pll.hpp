@@ -190,7 +190,7 @@ struct [[nodiscard]] PLLResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PLLResult<U, Input> as() const {
+    constexpr PLLResult<U, Input> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -528,7 +528,7 @@ public:
      * end as they were, and θ̂ advances at f̂ over the period, so a dropped sample costs no phase. A period
      * that is refused moves nothing. A measured period of 0 is taken and moves nothing.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
 protected:
     /**

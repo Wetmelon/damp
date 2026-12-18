@@ -258,7 +258,7 @@ private:
     // target beside y_ref.
 
     template<bool FF, typename R>
-    [[nodiscard]] constexpr ColVec<NU, T> tick_control(const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
+    constexpr ColVec<NU, T> tick_control(const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
         if constexpr (NM > 0) {
             return Core::template control < FF && Core::NR == 0 > (y_ref, x_ref, u_ref, d);
         } else {
@@ -267,7 +267,7 @@ private:
     }
 
     template<bool FF, typename R>
-    [[nodiscard]] constexpr ColVec<NU, T> tick_step(const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<Core::NIn, T>& m) {
+    constexpr ColVec<NU, T> tick_step(const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<Core::NIn, T>& m) {
         if constexpr (NM > 0) {
             return Core::template step < FF && Core::NR == 0 > (y_ref, x_ref, u_ref, d, m);
         } else {

@@ -62,7 +62,7 @@ struct [[nodiscard]] ImpulseResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ImpulseResult<U> as() const {
+    constexpr ImpulseResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -95,7 +95,7 @@ struct [[nodiscard]] ImpulseResult {
  *   samples than a count holds.
  */
 template<typename T = double>
-[[nodiscard]] constexpr ImpulseResult<T> impulse(const ImpulseConfig<T>& config, T Ts) {
+constexpr ImpulseResult<T> impulse(const ImpulseConfig<T>& config, T Ts) {
     using Result = ImpulseResult<T>;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);

@@ -60,7 +60,7 @@ template<typename T>
 
 /** @brief The exact ZOH model at Ts of a continuous design result, or the reason it is refused. */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr StateSpaceResult<NX, 1, 2, T> sampled(const StateSpaceResult<NX, 1, 2, T>& continuous, T Ts) {
+constexpr StateSpaceResult<NX, 1, 2, T> sampled(const StateSpaceResult<NX, 1, 2, T>& continuous, T Ts) {
     if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
         return refused<StateSpaceResult<NX, 1, 2, T>>(DesignStatus::invalid_sample_time);
     }
@@ -125,7 +125,7 @@ SOGISpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SOGISpec<deta
  * the input with the gain @f$\alpha@f$. `design::mstogi` removes it.
  */
 template<typename T = double>
-[[nodiscard]] constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec) {
+constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec) {
     const T f0 = spec.frequency;
     const T alpha = spec.gain;
     if (!detail::valid_resonator(f0, alpha)) {
@@ -173,7 +173,7 @@ template<typename T = double>
  * - `singular`: the discretization failed.
  */
 template<typename T = float>
-[[nodiscard]] constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec, T Ts) {
+constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec, T Ts) {
     return detail::sampled(sogi(spec), Ts);
 }
 
@@ -213,7 +213,7 @@ template<typename T = float>
  *      (Rodríguez et al., 2008), IECON, https://doi.org/10.1109/IECON.2008.4757983
  */
 template<typename T = double>
-[[nodiscard]] constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec) {
+constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec) {
     const T f0 = spec.frequency;
     const T alpha = spec.gain;
     if (!detail::valid_resonator(f0, alpha)) {
@@ -266,7 +266,7 @@ template<typename T = double>
  * - `singular`: the discretization failed.
  */
 template<typename T = float>
-[[nodiscard]] constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec, T Ts) {
+constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec, T Ts) {
     return detail::sampled(mstogi(spec), Ts);
 }
 
@@ -365,7 +365,7 @@ public:
     }
 
     /** @brief What the last step did with its sample: taken, or refused and the state held. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears the generator's state and the last status. */
     constexpr void reset() {
@@ -512,7 +512,7 @@ struct [[nodiscard]] SOGIFLLResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr SOGIFLLResult<U> as() const {
+    constexpr SOGIFLLResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -636,7 +636,7 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr SOGIFLLResult<T> sogi_fll(const SOGIFLLSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr SOGIFLLResult<T> sogi_fll(const SOGIFLLSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::sogi_fll_options::check<Opts...>();
     if (!damp::finite_positive(Ts)) {
         (static_cast<void>(opts), ...);
@@ -817,7 +817,7 @@ public:
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief What the last step did with its sample: taken, or refused and everything held. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears the resonator and the last status, and restarts at the design's frequency. */
     constexpr void reset() { reset(k_->gains.frequency); }

@@ -202,7 +202,7 @@ struct [[nodiscard]] RLSResult {
      *        not run in it (rls_tuning_valid: NP·p₀/λ past a narrower scalar's range)
      */
     template<typename U>
-    [[nodiscard]] constexpr RLSResult<NP, damp::remove_const_t<U>> as() const {
+    constexpr RLSResult<NP, damp::remove_const_t<U>> as() const {
         static_assert(detail::member_count<RLSResult> == 7, "RLSResult: a member added here needs a line in as<U>()");
         using out_t = damp::remove_const_t<U>;
         using out_scalar = scalar_type_t<out_t>;
@@ -235,7 +235,7 @@ template<size_t NP, typename T, typename... Opts>
 
 /** @brief θ₀ of the InitialEstimate among @p opts on NP parameters, in T (none: 0). */
 template<size_t NP, typename T, typename... Opts>
-[[nodiscard]] constexpr ColVec<NP, T> initial_estimate_of(const Opts&... opts) {
+constexpr ColVec<NP, T> initial_estimate_of(const Opts&... opts) {
     using Given = option_t<kind::InitialEstimate, InitialEstimate<NP, T>, Opts...>;
     ColVec<NP, T> theta0{};
     if constexpr (Given::parameters != NP) {
@@ -254,7 +254,7 @@ template<size_t NP, typename T, typename... Opts>
  *        (design::first_order_plant_estimator), which check their own options first
  */
 template<size_t NP, typename T, typename... Opts>
-[[nodiscard]] constexpr RLSResult<NP, T> rls_design(const RLSGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr RLSResult<NP, T> rls_design(const RLSGains<T>& gains, T Ts, const Opts&... opts) {
     using Result = RLSResult<NP, T>;
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
@@ -343,7 +343,7 @@ template<size_t NP, typename T, typename... Opts>
  */
 template<size_t NP, typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr RLSResult<NP, T> rls(const RLSGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr RLSResult<NP, T> rls(const RLSGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NP >= 1, "design::rls<NP> estimates at least one parameter.");
     detail::rls_options::check<Opts...>();
     if constexpr (NP >= 1) {
@@ -615,10 +615,10 @@ public:
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
     /** @brief What the last update did: taken, or refused (θ and P unchanged). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
-    [[nodiscard]] static constexpr Matrix<NP, NP, T> prior_covariance(scalar_type p0) {
+    static constexpr Matrix<NP, NP, T> prior_covariance(scalar_type p0) {
         return Matrix<NP, NP, T>::identity() * static_cast<T>(p0);
     }
 
@@ -651,7 +651,7 @@ private:
     }
 
     /** @brief @p theta projected into the box (a complex estimate is not). */
-    [[nodiscard]] constexpr ColVec<NP, T> projected(const ColVec<NP, T>& theta) const {
+    constexpr ColVec<NP, T> projected(const ColVec<NP, T>& theta) const {
         if constexpr (is_complex_v<T>) {
             return theta;
         } else {

@@ -110,7 +110,7 @@ struct [[nodiscard]] PlaceResult {
     }
 
     template<typename U>
-    [[nodiscard]] constexpr PlaceResult<NX, NU, U> as() const {
+    constexpr PlaceResult<NX, NU, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -507,7 +507,7 @@ struct Eigenstructure {
     }
 
     /** @brief Vector p, from its column of @p V. */
-    [[nodiscard]] constexpr Matrix<NX, 1, E> vector_of(const Matrix<NX, NX, E>& V, size_t p) const {
+    constexpr Matrix<NX, 1, E> vector_of(const Matrix<NX, NX, E>& V, size_t p) const {
         Matrix<NX, 1, E> x{};
         for (size_t i = 0; i < NX; ++i) {
             x(i, 0) = V(i, column[p]);
@@ -535,7 +535,7 @@ struct ChosenSpan {
 
     /** @brief The part of each column of @p v outside the span, by two Gram–Schmidt passes. */
     template<size_t C>
-    [[nodiscard]] constexpr Matrix<NX, C, E> outside(Matrix<NX, C, E> v) const {
+    constexpr Matrix<NX, C, E> outside(Matrix<NX, C, E> v) const {
         for (int pass = 0; pass < 2; ++pass) {
             for (size_t q = 0; q < size; ++q) {
                 for (size_t c = 0; c < C; ++c) {
@@ -1500,7 +1500,7 @@ template<typename E, size_t NX, size_t NU, typename T>
  * poles, a weight outside [0, 1], or one with no search to weigh), singular for a rank-deficient B, not_placeable otherwise.
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request) {
+constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request) {
     static_assert(NU <= NX, "place requires NU <= NX (no more inputs than states)");
     using Result = PlaceResult<NX, NU, T>;
     const T    weight = request.objective_weight;
@@ -1570,7 +1570,7 @@ template<size_t N, typename T>
  * @p out on success.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DesignStatus sample_plant(
+constexpr DesignStatus sample_plant(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        Ts,
     StateSpace<NX, NU, NY, T, NW, NV>&       out
@@ -1592,7 +1592,7 @@ namespace detail {
 
 /** @brief place() on a plant whose domain is already the law's: K, e, and Ts from sys. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PlaceResult<NX, NU, T> place_on(
+constexpr PlaceResult<NX, NU, T> place_on(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const PlacedPoles<NX, T>&                placed
 ) {
@@ -1624,7 +1624,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *         pole outside the stability region or on its boundary to roundoff (e the poles found)
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const Matrix<NU, NX, T>& K, T Ts) {
+constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const Matrix<NU, NX, T>& K, T Ts) {
     PlaceResult<NX, NU, T> out{.K = K, .Ts = Ts};
     const auto             finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(A, finite) || !mat::all_of(B, finite) || !mat::all_of(K, finite) || !damp::finite_non_negative(Ts)) {
@@ -1678,7 +1678,7 @@ template<size_t NX, size_t NU, typename T>
  *
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PlaceResult<NX, NU, T> place(
+constexpr PlaceResult<NX, NU, T> place(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const damp::array<damp::complex<T>, NX>& poles
 ) {
@@ -1700,7 +1700,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return PlaceResult with the discrete K, e = eig(A_d − B_d K) (z-plane) and Ts
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PlaceResult<NX, NU, T> place(
+constexpr PlaceResult<NX, NU, T> place(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const damp::array<damp::complex<T>, NX>& poles,
     T                                        Ts

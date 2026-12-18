@@ -153,7 +153,7 @@ template<typename T>
  */
 template<size_t NV, size_t NI, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr QPResult<NV, NI, T> solve_qp(
+constexpr QPResult<NV, NI, T> solve_qp(
     const Matrix<NV, NV, T>& H,
     const ColVec<NV, T>&     f,
     const Matrix<NI, NV, T>& A,
@@ -196,7 +196,7 @@ template<size_t NV, size_t NI, typename T = double>
  */
 template<size_t NV, size_t NI, size_t NE, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
+constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
     const Matrix<NV, NV, T>& H,
     const ColVec<NV, T>&     f,
     const Matrix<NI, NV, T>& A,
@@ -289,7 +289,7 @@ template<size_t NV, size_t NI, size_t NE, typename T = double>
  *      Mathematical Programming Computation 12, https://doi.org/10.1007/s12532-020-00179-2
  */
 template<size_t NV, size_t NI, typename T = double>
-[[nodiscard]] constexpr QPResult<NV, NI, T> solve_qp_admm(
+constexpr QPResult<NV, NI, T> solve_qp_admm(
     const Matrix<NV, NV, T>& H,
     const ColVec<NV, T>&     f,
     const Matrix<NI, NV, T>& A,
@@ -364,7 +364,7 @@ template<size_t NV, size_t NI, typename T = double>
  */
 template<size_t NV, size_t NI, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr QPResult<NV, NI, T> solve_qp_interior_point(
+constexpr QPResult<NV, NI, T> solve_qp_interior_point(
     const Matrix<NV, NV, T>& H,
     const ColVec<NV, T>&     f,
     const Matrix<NI, NV, T>& A,
@@ -442,7 +442,7 @@ template<size_t NV, size_t NI, typename T = double>
  */
 template<size_t MaxNodes = 64, size_t NV, size_t NI, typename T>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr QPResult<NV, NI, T> solve_miqp(
+constexpr QPResult<NV, NI, T> solve_miqp(
     const Matrix<NV, NV, T>&     H,
     const ColVec<NV, T>&         f,
     const Matrix<NI, NV, T>&     A,

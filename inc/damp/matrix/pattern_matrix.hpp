@@ -352,7 +352,7 @@ constexpr void masked_rows(ColVec<NOut, T>& out, const PatternMatrix<P, T, V>& m
  * @param x The vector, one entry per column
  */
 template<const auto& P, typename T, typename V, size_t N>
-[[nodiscard]] constexpr ColVec<damp::remove_cvref_t<decltype(P)>::rows(), T> sparse_mul(const PatternMatrix<P, T, V>& m, const ColVec<N, T>& x) {
+constexpr ColVec<damp::remove_cvref_t<decltype(P)>::rows(), T> sparse_mul(const PatternMatrix<P, T, V>& m, const ColVec<N, T>& x) {
     using Pattern = damp::remove_cvref_t<decltype(P)>;
     static_assert(N == Pattern::cols(), "The masked product takes a vector with one entry per column.");
     ColVec<Pattern::rows(), T> out{};
@@ -366,7 +366,7 @@ template<const auto& P, typename T, typename V, size_t N>
  *        law's states, without the disturbance's)
  */
 template<size_t NRow, size_t NCol, const auto& P, typename T, typename V>
-[[nodiscard]] constexpr ColVec<NRow, T> sparse_mul_leading(const PatternMatrix<P, T, V>& m, const ColVec<NCol, T>& x) {
+constexpr ColVec<NRow, T> sparse_mul_leading(const PatternMatrix<P, T, V>& m, const ColVec<NCol, T>& x) {
     using Pattern = damp::remove_cvref_t<decltype(P)>;
     static_assert(NRow <= Pattern::rows() && NCol <= Pattern::cols(), "The leading block is inside the matrix.");
     ColVec<NRow, T> out{};
@@ -611,7 +611,7 @@ struct PatternMatrix {
     }
 
     /** @brief The whole matrix, dense: for checks and display, not for a tick. */
-    [[nodiscard]] constexpr Matrix<NR, NC, T> to_matrix() const {
+    constexpr Matrix<NR, NC, T> to_matrix() const {
         Matrix<NR, NC, T> m{};
         for (size_t r = 0; r < NR; ++r) {
             for (size_t c = 0; c < NC; ++c) {
@@ -653,11 +653,11 @@ struct PatternMatrix {
     }
 
     /** @brief This matrix times a vector: the masked product (detail::sparse_mul), its nonzero terms and nothing else. */
-    [[nodiscard]] constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const { return detail::sparse_mul(*this, x); }
+    constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const { return detail::sparse_mul(*this, x); }
 
     /** @brief This matrix times a dense one, column by column: a loop over the columns, the pattern's terms in each. */
     template<size_t K>
-    [[nodiscard]] constexpr Matrix<NR, K, T> operator*(const Matrix<NC, K, T>& m) const {
+    constexpr Matrix<NR, K, T> operator*(const Matrix<NC, K, T>& m) const {
         Matrix<NR, K, T> out{detail::unfilled}; // every entry written
         for (size_t l = 0; l < K; ++l) {
             detail::pattern_rows_times<K>(*this, m.data() + l, out.data() + l, damp::make_index_sequence<NR>{});
@@ -693,7 +693,7 @@ private:
 
 /** @brief A dense matrix times Hᵀ for a sparse H: A Hᵀ. */
 template<const auto& P, typename T, typename V, size_t K, size_t NC>
-[[nodiscard]] constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T, V>& h) {
+constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T, V>& h) {
     static_assert(NC == PatternMatrix<P, T, V>::NC, "A Hᵀ needs A with as many columns as H.");
     constexpr size_t NR = PatternMatrix<P, T, V>::NR;
     Matrix<K, NR, T> out{detail::unfilled}; // every entry written
@@ -796,7 +796,7 @@ inline constexpr bool is_pattern_matrix<PatternMatrix<P, T, V>> = true;
 
 /** @brief F S Fᵀ for a symmetric S (quadratic_form_in_place, on a copy). */
 template<const auto& P, typename V, size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> quadratic_form(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
+constexpr Matrix<N, N, T> quadratic_form(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
     Matrix<N, N, T> out = S;
     quadratic_form_in_place(F, out);
     return out;

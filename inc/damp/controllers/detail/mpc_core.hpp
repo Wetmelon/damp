@@ -384,7 +384,7 @@ public:
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<ND, T>& d) {
+    constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<ND, T>& d) {
         hold_measured(d);
         if constexpr (NDE > 0 && OP) {
             const auto& ahead = reference_at(y_ref);                                                          // about the point: y_ref less its value there
@@ -432,7 +432,7 @@ public:
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
+    constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
         const ColVec<NXM, T> ref = planned_state(x_ref, u_ref); // beside y_ref a difference from the target; a regulator's, absolute, less the point
         const auto&          ahead = reference_at(y_ref);       // about the point: y_ref less its value there
         hold_measured(d);
@@ -476,7 +476,7 @@ public:
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         return control(y_ref, d);
@@ -484,7 +484,7 @@ public:
 
     /** @brief One tick: predict(), update(@p y), then control(@p y_ref, @p x_ref, @p u_ref, @p d), the feedforward form. */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         return control(y_ref, x_ref, u_ref, d);
@@ -691,7 +691,7 @@ public:
     /** @brief The input target of every move over the control horizon, as input_target(). */
     [[nodiscard]] constexpr const InputPreview& input_target_preview() const { return u_target_; }
     /** @brief The status of the last QP solve, or Refused for a tick on a law that is not valid(). */
-    [[nodiscard]] constexpr design::QPStatus last_qp_status() const { return last_qp_status_; }
+    constexpr design::QPStatus last_qp_status() const { return last_qp_status_; }
     /** @brief False when default-constructed (no design) and when built from a failed design: control holds the last input, last_qp_status() Refused. */
     [[nodiscard]] constexpr bool valid() const { return art.success; }
     /** @brief The iterations of the last QP solve. */
@@ -709,14 +709,14 @@ public:
     }
 
     /** @brief The filter's estimate of the law's model state, absolute (with an InputDelay, its delay states too). */
-    [[nodiscard]] constexpr ColVec<NX, T> state_estimate() const
+    constexpr ColVec<NX, T> state_estimate() const
         requires(estimated)
     {
         return detail::leading<NX>(estimator.state_estimate());
     }
 
     /** @brief The estimated disturbance d̂ (what the integrating model has absorbed). */
-    [[nodiscard]] constexpr ColVec<NDE, T> disturbance_estimate() const
+    constexpr ColVec<NDE, T> disturbance_estimate() const
         requires(NDE > 0)
     {
         return estimator.disturbance_estimate();
@@ -814,7 +814,7 @@ private:
 
     /** @brief 1/@p s entry by entry, 0 where a scale is not finite and positive (a failed design's). */
     template<size_t N>
-    [[nodiscard]] static constexpr ColVec<N, T> reciprocals(const ColVec<N, T>& s) {
+    static constexpr ColVec<N, T> reciprocals(const ColVec<N, T>& s) {
         ColVec<N, T> out{};
         for (size_t i = 0; i < N; ++i) {
             out(i) = damp::finite_positive(s(i)) ? (T{1} / s(i)) : T{0};
@@ -984,7 +984,7 @@ private:
      *        products in place of the two triangular solves the whole plan takes. f that is not
      *        finite is NonFinite, and no move.
      */
-    [[nodiscard]] constexpr ColVec<NU, T> free_move(const ColVec<NZ, T>& f)
+    constexpr ColVec<NU, T> free_move(const ColVec<NZ, T>& f)
         requires(kFree)
     {
         ColVec<NU, T> du{qp_.gain * f};
@@ -1112,7 +1112,7 @@ private:
      *        QP reads it: beside y_ref a difference from the target, as given; a regulator's (NH = 0) is
      *        absolute, and about an operating point comes less x_op, formed first.
      */
-    [[nodiscard]] constexpr ColVec<NXM, T> planned_state(const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref) const {
+    constexpr ColVec<NXM, T> planned_state(const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref) const {
         if constexpr (OP && NH == 0) {
             return detail::formed(detail::minus_column(detail::on_law_model<NID>(x_ref, u_ref), point_.x));
         } else {
@@ -1171,7 +1171,7 @@ private:
      * A filter's estimate is never taken to absolute units and back: x_op + δx̂ rounds δx̂ at
      * x_op's resolution, every tick, before the QP reads it.
      */
-    [[nodiscard]] constexpr ColVec<NXM, T> law_state() const {
+    constexpr ColVec<NXM, T> law_state() const {
         if constexpr (estimated && OP) {
             return detail::leading<NXM>(detail::Access::at_command(estimator)); // no disturbance model on this path: no anchor, the stored deviation from the point
         } else if constexpr (estimated) {
@@ -1193,7 +1193,7 @@ private:
     }
 
     /** @brief The command @p u, the input applied until a back_calculate says otherwise. */
-    [[nodiscard]] constexpr ColVec<NU, T> record(const ColVec<NU, T>& u) {
+    constexpr ColVec<NU, T> record(const ColVec<NU, T>& u) {
         applied_.emit(u);
         return u;
     }
@@ -1356,7 +1356,7 @@ private:
      * y_ref, which would pull against the target's input.
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NZ, T> gradient(const Ref& y_ref, const ColVec<NXA, T>& xa_dev, const ColVec<NU, T>& u_t) {
+    constexpr ColVec<NZ, T> gradient(const Ref& y_ref, const ColVec<NXA, T>& xa_dev, const ColVec<NU, T>& u_t) {
         constexpr bool kHeld = !damp::is_same_v<Ref, Preview>;
         ColVec<NZ, T>  f_z = art.F_x * xa_dev;
         if constexpr (!kHeld && NH > 0) {

@@ -61,7 +61,7 @@ public:
     /** @brief Returns the engineering value of the last tick. */
     [[nodiscard]] constexpr T value() const { return value_; }
     /** @brief Returns the range status of the last raw reading. */
-    [[nodiscard]] constexpr SignalStatus status() const { return status_; }
+    constexpr SignalStatus status() const { return status_; }
     /** @brief Returns true if the last raw reading was within the valid span. */
     [[nodiscard]] constexpr bool valid() const { return is_valid(status_); }
     /** @brief Returns true if the last raw reading was a wire fault. */

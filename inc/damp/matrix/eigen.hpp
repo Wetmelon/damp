@@ -49,7 +49,7 @@ struct [[nodiscard]] EigenResult {
 
     /** @brief The same eigenvalues and Schur vectors in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr EigenResult<N, U> as() const {
+    constexpr EigenResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -295,7 +295,7 @@ template<size_t N, typename T>
 
 /** @brief D⁻¹ A D for D = diag(2^e); exact (powers of two). */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> balanced(const Matrix<N, N, T>& A, const damp::array<int, N>& e) {
+constexpr Matrix<N, N, T> balanced(const Matrix<N, N, T>& A, const damp::array<int, N>& e) {
     Matrix<N, N, T> out{};
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {
@@ -1382,7 +1382,7 @@ constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real Schur form: real A only
-[[nodiscard]] constexpr EigenResult<N, T> compute_eigenvalues(const Matrix<N, N, T>& A) {
+constexpr EigenResult<N, T> compute_eigenvalues(const Matrix<N, N, T>& A) {
     using Cplx = damp::complex<T>;
     EigenResult<N, T> result;
 
@@ -1435,7 +1435,7 @@ struct [[nodiscard]] SymmetricEigenResult {
     /** @brief The same decomposition in the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr SymmetricEigenResult<N, U> as() const {
+    constexpr SymmetricEigenResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -1456,7 +1456,7 @@ struct [[nodiscard]] SymmetricEigenvaluesResult {
     /** @brief The same eigenvalues in the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr SymmetricEigenvaluesResult<N, U> as() const {
+    constexpr SymmetricEigenvaluesResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -1631,7 +1631,7 @@ jacobi_eigen(const Matrix<N, N, T>& A) {
  *         largest finite number
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr SymmetricEigenResult<N, T> symmetric_eigen(const Matrix<N, N, T>& A) {
+constexpr SymmetricEigenResult<N, T> symmetric_eigen(const Matrix<N, N, T>& A) {
     return detail::jacobi_eigen<true>(A);
 }
 
@@ -1648,7 +1648,7 @@ template<size_t N, typename T>
  *         the largest finite number
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr SymmetricEigenvaluesResult<N, T> symmetric_eigenvalues(const Matrix<N, N, T>& A) {
+constexpr SymmetricEigenvaluesResult<N, T> symmetric_eigenvalues(const Matrix<N, N, T>& A) {
     return detail::jacobi_eigen<false>(A);
 }
 

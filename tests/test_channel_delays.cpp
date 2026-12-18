@@ -190,7 +190,7 @@ template<size_t NS>
 struct Truth {
     StateSpace<NS, 1, 1, double, 2, 1> m{};
     ColVec<NS>                         x{};
-    [[nodiscard]] ColVec<1>            y() const { return ColVec<1>(m.C * x); }
+    ColVec<1>            y() const { return ColVec<1>(m.C * x); }
     void                               step(double u, double load = 0.0) { x = ColVec<NS>((m.A * x) + (m.B * ColVec<1>{u + load})); }
 };
 

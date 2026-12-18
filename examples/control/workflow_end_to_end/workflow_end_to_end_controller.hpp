@@ -34,12 +34,12 @@ inline constexpr double u_max = 1.0; // the actuator's limit, in u's units
  * x = [x₁, x₂], an angle [rad] and its rate; u, the drive. A damped pendulum about where it
  * hangs, its restoring term nonlinear in the angle: ẋ₂ = −0.8 x₂ − 2 sin x₁ + 1.5 u.
  */
-[[nodiscard]] constexpr ColVec<2, double> plant_nonlinear(const ColVec<2, double>& x, const ColVec<1, double>& u) {
+constexpr ColVec<2, double> plant_nonlinear(const ColVec<2, double>& x, const ColVec<1, double>& u) {
     return ColVec{x(1), (-0.8 * x(1)) - (2.0 * damp::sin(x(0))) + (1.5 * u(0))};
 }
 
 /** @brief What the firmware reads, y = x₁ (a Measurement): the angle, no feedthrough */
-[[nodiscard]] constexpr ColVec<1, double> plant_output(const ColVec<2, double>& x, const ColVec<1, double>& /*u*/) {
+constexpr ColVec<1, double> plant_output(const ColVec<2, double>& x, const ColVec<1, double>& /*u*/) {
     return ColVec{x(0)};
 }
 
