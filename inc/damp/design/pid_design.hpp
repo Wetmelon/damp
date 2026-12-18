@@ -1075,7 +1075,7 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  * - `not_at_rest`: a linearization at a point where its model is not at rest.
  * - `output_offset`: a linearization about no operating point whose output at the origin is not 0.
  * - `invalid_parameter`: under `PolePlacement` or `Poles`, a plant with a finite zero, with `D` not 0,
- *,   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `wc ≤ 0` or a
+ *   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `wc ≤ 0` or a
  *   phase margin outside (0°, 180°), a `PolePlacement` `omega ≤ 0` or `zeta ≤ 0`, or a `Poles` pole
  *   with Re(s) ≥ 0 or a complex one without its conjugate.
  * - `singular`: under `LoopShape`, the plant's response at `wc` does not exist or is 0. Under `Poles`,

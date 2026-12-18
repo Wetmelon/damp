@@ -659,8 +659,8 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
 }
 
 /**
- * @brief trim once its options are checked: the sizes and the counts at compile time, the lists
- *,        and the values at run time, then the solve
+ * @brief trim once its options are checked: the sizes and the counts at compile time, the lists,
+ *        and the values at run time, then the solve
  */
 template<bool kMeasured, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto trim_checked(const F& dynamics, const H& output, const Opts&... opts) {

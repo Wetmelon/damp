@@ -143,7 +143,7 @@ template<size_t NX, size_t N, typename T>
  * missed. A nominal closed loop that is not stable, or 1 + D = 0, has no disk margin:
  * @c alpha = 0, @c stable = false.
  *
- * @note Compare with MATLAB®'s DM = diskmargin(L, sigma): DiskMargin, GainMargin, PhaseMargin
+ * @note Compare with MATLAB®'s DM = diskmargin(L, sigma): DiskMargin, GainMargin, PhaseMargin,
  *       and Frequency. matlab::diskmargin is the alias.
  * @see "An Introduction to Disk Margins" (Seiler, Packard & Gahinet, 2020), IEEE Control
  *      Systems Magazine 40(5), https://doi.org/10.1109/MCS.2020.3005277

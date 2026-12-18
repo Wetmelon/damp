@@ -360,8 +360,8 @@ template<size_t NX, size_t NY, size_t ND, size_t NZ, typename T, detail::WalkLik
 CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> CustomDisturbance<NX, NY, ND, NZ, T, detail::walk_shape<W>::size>;
 
 /**
- * @brief Feeds forward an input you measure but don't command, such as a load torque, a feed rate
- *,        or the ambient temperature, read each tick.
+ * @brief Feeds forward an input you measure but don't command, such as a load torque, a feed rate,
+ *        or the ambient temperature, read each tick.
  *
  * The law's target becomes the steady state under the measured disturbance `d` (`res.target`, whose
  * `target_d` maps `[d̂; d]`). An LQ law computes

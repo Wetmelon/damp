@@ -135,8 +135,8 @@ template<typename T>
  * - `QPStatus::Degenerate`: the active constraints are too close to dependent for the scalar type, and
  *   there is no certificate that the problem is infeasible.
  * - `QPStatus::NotPositiveDefinite`: H did not factor.
- * - `QPStatus::NonFinite`: an entry of the data is NaN or ±Inf, or the solve overflowed. `x`, `lambda`
- *,   and `objective` are zero.
+ * - `QPStatus::NonFinite`: an entry of the data is NaN or ±Inf, or the solve overflowed. `x`, `lambda`,
+ *   and `objective` are zero.
  *
  * @par Algorithm
  * The dual active-set method of Goldfarb and Idnani. It starts at the unconstrained minimum
