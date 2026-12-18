@@ -52,10 +52,6 @@ namespace damp {
  */
 template<typename T>
 struct complex {
-    T real_; ///< Real part; read it with `real()`.
-    T imag_; ///< Imaginary part; read it with `imag()`.
-
-    // Value type
 
     /**
      * @brief Makes the number with real part `r` and imaginary part `i`, both 0 by default.
@@ -70,7 +66,7 @@ struct complex {
      * @param other Complex number to convert from
      */
     template<typename U>
-    constexpr complex(const complex<U>& other) : real_(static_cast<T>(other.real_)), imag_(static_cast<T>(other.imag_)) {}
+    constexpr complex(const complex<U>& other) : real_(static_cast<T>(other.real())), imag_(static_cast<T>(other.imag())) {}
 
 #if DAMP_HAS_STD_COMPLEX
     /**
@@ -280,6 +276,10 @@ struct complex {
     constexpr bool operator!=(const complex& other) const {
         return !(*this == other);
     }
+
+private:
+    T real_{}; // the real part, read with real()
+    T imag_{}; // the imaginary part, read with imag()
 };
 
 /**
@@ -291,7 +291,7 @@ struct complex {
  */
 template<typename T>
 constexpr complex<T> operator*(T scalar, const complex<T>& c) {
-    return {scalar * c.real_, scalar * c.imag_};
+    return {scalar * c.real(), scalar * c.imag()};
 }
 
 /**
@@ -303,7 +303,7 @@ constexpr complex<T> operator*(T scalar, const complex<T>& c) {
  */
 template<typename T>
 constexpr complex<T> operator*(const complex<T>& c, T scalar) {
-    return {c.real_ * scalar, c.imag_ * scalar};
+    return {c.real() * scalar, c.imag() * scalar};
 }
 
 /**
@@ -315,7 +315,7 @@ constexpr complex<T> operator*(const complex<T>& c, T scalar) {
  */
 template<typename T>
 constexpr complex<T> operator+(T scalar, const complex<T>& c) {
-    return {scalar + c.real_, c.imag_};
+    return {scalar + c.real(), c.imag()};
 }
 
 /**
@@ -327,7 +327,7 @@ constexpr complex<T> operator+(T scalar, const complex<T>& c) {
  */
 template<typename T>
 constexpr complex<T> operator-(T scalar, const complex<T>& c) {
-    return {scalar - c.real_, -c.imag_};
+    return {scalar - c.real(), -c.imag()};
 }
 
 /**

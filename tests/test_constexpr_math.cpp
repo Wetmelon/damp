@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <limits>
 #include <numbers>
+#include <type_traits>
 
 #include "damp/math/complex.hpp"
 #include "damp/math/constexpr_math.hpp"
@@ -28,6 +29,9 @@ namespace {
 constexpr double kEps = std::numeric_limits<double>::epsilon();
 
 using C = damp::complex<double>;
+
+template<typename Z>
+concept PartsArePublic = requires(const Z& z) { z.real_; } || requires(const Z& z) { z.imag_; };
 
 } // namespace
 
@@ -95,6 +99,16 @@ TEST_SUITE("constexpr_math") {
         // Small and large values
         CHECK(damp::cbrt(1e-9) == doctest::Approx(std::cbrt(1e-9)));
         CHECK(damp::cbrt(1e9) == doctest::Approx(std::cbrt(1e9)));
+    }
+
+    TEST_CASE("complex keeps its parts behind real() and imag(), each 0 unless given") {
+        static_assert(!PartsArePublic<C> && !PartsArePublic<damp::complex<float>>);
+        static_assert(C{}.real() == 0.0 && C{}.imag() == 0.0);
+        constexpr damp::complex<float> z{1.5F, -2.0F};
+        static_assert(z.real() == 1.5F && z.imag() == -2.0F);
+        static_assert(C{z} == C{1.5, -2.0}); // a change of precision, exact here
+        static_assert((2.0 * C{1.0, 3.0}) == C{2.0, 6.0} && (1.0 - C{1.0, 3.0}) == C{0.0, -3.0});
+        static_assert(std::is_trivially_copyable_v<C>);
     }
 
     TEST_CASE("damp::sqrt matches std::sqrt for complex") {

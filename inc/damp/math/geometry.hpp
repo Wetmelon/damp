@@ -189,13 +189,8 @@ struct DCM : public Mat3<T> {
     /** @brief Returns the unit quaternion of this rotation, as `Quaternion::from_dcm` makes it, unchecked. */
     [[nodiscard]] constexpr Quaternion<T> to_quaternion() const;
 
-    /**
-     * @brief Returns the Euler angles of this rotation in sequence @p Order, which the call names.
-     *
-     * The order has no default here: write `R.to_euler<EulerOrder::ZYX>()` for yaw, pitch, and roll.
-     * `Quaternion::to_euler` defaults to `ZYX`.
-     */
-    template<EulerOrder Order>
+    /** @brief Returns the Euler angles of this rotation in sequence @p Order, by default `ZYX`: yaw, pitch, and roll. */
+    template<EulerOrder Order = EulerOrder::ZYX>
     [[nodiscard]] constexpr Euler<T, Order> to_euler() const;
 
     /** @brief Returns the rotation of Euler angles in sequence @p Order. */
