@@ -28,8 +28,7 @@ namespace detail {
 
 /** @brief Which of the biquad's optional members an Off stands in for (Off, maybe). */
 enum class BiquadSlot : uint8_t {
-    biquad_input,  ///< Biquad's x[n−1] − x[n−2] (a `constexpr` design's Law whose b₂ is 0)
-    biquad_output, ///< Biquad's y[n−1] − y[n−2] (a `constexpr` design's Law whose a₂ is 0)
+    biquad_input, ///< Biquad's x[n−1] − x[n−2] (a `constexpr` design's Law whose b₂ is 0)
 };
 
 } // namespace detail
@@ -173,7 +172,9 @@ namespace detail {
  * @brief A biquad's coefficients as its tick runs them, and its period: the members a Biquad holds, or the constants of a `constexpr` design's Law<kRes, T>. The default passes its input.
  *
  * The numerator and the denominator at z = 1 in place of b1 and a1: sums of the taps that are small where the
- * poles are next to z = 1, held with their own relative precision (Biquad).
+ * poles are next to z = 1, held with their own relative precision (Biquad). In place of a2, the coefficient on
+ * the increment the section holds, and whether that increment is the rounding of y fed back (a2 = 0) or
+ * d[n−1]: a2 = fb − ef, exactly.
  */
 template<typename T, bool Checked = false>
 struct BiquadSet {
@@ -183,7 +184,8 @@ struct BiquadSet {
     T b2{T{0}};   ///< On −(x[n−1] − x[n−2])
     T b_dc{T{1}}; ///< b0 + b1 + b2, the numerator at z = 1, on x[n−1]
     T a_dc{T{1}}; ///< 1 + a1 + a2, the denominator at z = 1, on −y[n−1]
-    T a2{T{0}};   ///< On y[n−1] − y[n−2]
+    T fb{T{1}};   ///< On the held increment: a2, or 1 where a2 is 0
+    T ef{T{1}};   ///< 1 where a2 is 0, so the held increment is what y lost of d (error feedback), else 0 and it is d[n−1]
     T Ts{T{0}};   ///< [s] The sample time
 };
 
@@ -204,9 +206,11 @@ template<typename T, bool Checked>
 template<typename T, bool Checked = false, typename U>
 [[nodiscard]] constexpr damp::optional<BiquadSet<T, Checked>> biquad_set(const design::BiquadResult<U>& design) {
     const auto                  margins = section_margins(design.a1, design.a2);
-    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(design.b_dc), .a_dc = static_cast<T>(design.a_dc), .a2 = static_cast<T>(design.a2), .Ts = static_cast<T>(design.Ts)};
-    const U                     nyquist = assoc_barrier(U{2} * assoc_barrier(U{1} + static_cast<U>(assoc_barrier(set.a2)))) - static_cast<U>(assoc_barrier(set.a_dc));
-    const bool                  finite = damp::isfinite(set.b0) && damp::isfinite(set.b2) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc) && damp::isfinite(set.a2);
+    const T                     a2 = static_cast<T>(design.a2);
+    const bool                  first_order = (a2 == T{0}); // feeds the rounding of y back in place of a2·d, which is 0
+    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(design.b_dc), .a_dc = static_cast<T>(design.a_dc), .fb = first_order ? T{1} : a2, .ef = first_order ? T{1} : T{0}, .Ts = static_cast<T>(design.Ts)};
+    const U                     nyquist = assoc_barrier(U{2} * assoc_barrier(U{1} + static_cast<U>(assoc_barrier(a2)))) - static_cast<U>(assoc_barrier(set.a_dc));
+    const bool                  finite = damp::isfinite(set.b0) && damp::isfinite(set.b2) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc) && damp::isfinite(a2);
     const bool                  runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(margins.nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
@@ -259,7 +263,9 @@ struct ConstantSection {
  * the filter outputs 0 and valid() is false.
  *
  * On `Law<kRes, T>`, a coefficient that is exactly 0 costs no multiplication: the numerator at z = 1 of a
- * high-pass or a band-pass, and b₂ and a₂ of a first-order section, which then keeps x[n−1] and y[n−1] only.
+ * high-pass or a band-pass, and b₂ of a first-order section, which then keeps x[n−1], y[n−1], and the rounding
+ * of y[n−1] (below), and a section whose a₂ is not 0 pays nothing for that rounding. On members every section
+ * runs one tick, both ways, which costs one load, two operations, and one coefficient more than it would without.
  *
  * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
  *       every output, until reset(). Check the readings before the filter, with damp::isfinite.
@@ -285,9 +291,17 @@ struct ConstantSection {
  * the increments, so d is 0 only at the gain at DC, and the rounding of y = y[n−1] + d moves it by a few ulps
  * of y over κ/(1 − a2): 2e-4 at fs/10⁴ in float, in any order of the sum.
  *
- * Limits. A first-order section has no a2·d term to take out the rounding of y, and holds its gain at DC
- * to about ε/(1 + a1): 0.7% at fc = fs/10⁶ in float. FirstOrderSection feeds that rounding back and holds
- * it; run a first-order section that far below the sample rate there, beside the cascade. Next to Nyquist the poles approach z = −1, where
+ * A first-order section, a2 = 0, has no a2·d term to take out the rounding of y, and would hold its gain at
+ * DC only to about ε/(1 + a1): 0.7% at fc = fs/10⁶ in float (#531). It feeds that rounding back as
+ * FirstOrderSection does (Dattorro 1988), in place of a2·d[n−1]:
+ * @f[
+ *   d[n] = \beta\,x[n-1] + b_0\,\Delta x[n] - b_2\,\Delta x[n-1] - \kappa\,y[n-1] + e[n-1],\qquad
+ *   e[n] = d[n] - (y[n] - y[n-1]),
+ * @f]
+ * e being what the rounded sum y lost of d, exactly (Fast2Sum, where |d| ≤ |y[n−1]|), so it settles within a
+ * few ulps of its gain at DC. A redesign that moves a2 to or from 0 starts the increment it holds at 0.
+ *
+ * Limits. Next to Nyquist the poles approach z = −1, where
  * 1 − a1 + a2 = 2·(1 + a2) − κ cancels, held to an ulp of 4 where a1 holds it to an ulp of 2: a float design
  * within about 8e-5·fs of Nyquist is refused, where the taps alone lose it within about 3e-5·fs.
  *
@@ -298,6 +312,8 @@ struct ConstantSection {
  * @see "Improved Finite Word Length Characteristics in Digital Control Using Delta Operators"
  *      (Middleton & Goodwin, 1986), IEEE TAC 31(11): the delta operator, the increment in place
  *      of the shift, for better coefficient representation and less roundoff noise
+ * @see "The implementation of recursive digital filters for high-fidelity audio" (Dattorro, 1988),
+ *      J. Audio Eng. Soc. 36(11): error feedback, the rounding of the accumulator fed into the next sample
  * @see BiquadCascade, FirstOrderSection
  *
  * @tparam T Scalar type, float or double.
@@ -313,7 +329,8 @@ class Biquad {
     static constexpr bool kB2 = detail::section_holds<Store, T>(&Store::Set::b2);    ///< b₂ is, and x[n−1] − x[n−2] is kept
     static constexpr bool kBdc = detail::section_holds<Store, T>(&Store::Set::b_dc); ///< β is
     static constexpr bool kAdc = detail::section_holds<Store, T>(&Store::Set::a_dc); ///< κ is
-    static constexpr bool kA2 = detail::section_holds<Store, T>(&Store::Set::a2);    ///< a₂ is, and y[n−1] − y[n−2] is kept
+    static constexpr bool kEf = detail::section_holds<Store, T>(&Store::Set::ef);    ///< The rounding of y may be fed back: on a `constexpr` design's Law only where a₂ is 0
+    static constexpr bool kA2 = kHeld || !kEf;                                       ///< a₂·d[n−1] may be a term: on a `constexpr` design's Law only where a₂ is not 0
 
 public:
     /** @brief Constructs a filter with no design: it returns its input and is not valid() until set_gains installs one. */
@@ -342,14 +359,11 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit Biquad(const Biquad<U, G>& o)
-        : x1_(static_cast<T>(o.x1_)), y1_(static_cast<T>(o.y1_)) {
+        : x1_(static_cast<T>(o.x1_)), y1_(static_cast<T>(o.y1_)), s1_(static_cast<T>(o.s1_)) {
         if constexpr (Biquad<U, G>::kB2) {
             dx1_ = static_cast<T>(o.dx1_);
         }
-        if constexpr (Biquad<U, G>::kA2) {
-            dy1_ = static_cast<T>(o.dy1_);
-        }
-        k_.set = {.b0 = static_cast<T>(o.k_->b0), .b2 = static_cast<T>(o.k_->b2), .b_dc = static_cast<T>(o.k_->b_dc), .a_dc = static_cast<T>(o.k_->a_dc), .a2 = static_cast<T>(o.k_->a2), .Ts = static_cast<T>(o.k_->Ts)};
+        k_.set = {.b0 = static_cast<T>(o.k_->b0), .b2 = static_cast<T>(o.k_->b2), .b_dc = static_cast<T>(o.k_->b_dc), .a_dc = static_cast<T>(o.k_->a_dc), .fb = static_cast<T>(o.k_->fb), .ef = static_cast<T>(o.k_->ef), .Ts = static_cast<T>(o.k_->Ts)};
         valid_ = detail::biquad_set<T>(o.gains()).has_value(); // not one whose coefficients overflow this scalar, or whose poles it loses
         if (o.valid() && !valid_) {
             k_.set = detail::silent_biquad_set<T, Store::Set::checked>(k_.set.Ts); // a refused design outputs 0
@@ -367,8 +381,9 @@ public:
      */
     constexpr design::BiquadResult<T> gains() const {
         const T                 b1 = detail::assoc_barrier(k_->b_dc - k_->b0) - k_->b2;
-        const T                 a1 = detail::assoc_barrier(k_->a_dc - T{1}) - k_->a2;
-        design::BiquadResult<T> out{.b0 = k_->b0, .b1 = b1, .b2 = k_->b2, .a1 = a1, .a2 = k_->a2, .b_dc = k_->b_dc, .a_dc = k_->a_dc, .Ts = k_->Ts};
+        const T                 a2 = k_->fb - k_->ef; // exact: a2 and 0, or 1 and 1
+        const T                 a1 = detail::assoc_barrier(k_->a_dc - T{1}) - a2;
+        design::BiquadResult<T> out{.b0 = k_->b0, .b1 = b1, .b2 = k_->b2, .a1 = a1, .a2 = a2, .b_dc = k_->b_dc, .a_dc = k_->a_dc, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
@@ -383,18 +398,24 @@ public:
             d -= k_->b2 * dx1_;
         }
         if constexpr (kA2) {
-            d += k_->a2 * dy1_;
+            d += k_->fb * s1_; // a₂·d[n−1], or on members where a₂ is 0 the rounding of y[n−1]
+        } else {
+            d += s1_; // the rounding of y[n−1]
         }
         if constexpr (kAdc) {
             d -= k_->a_dc * y1_;
         }
-        const T y = y1_ + d;
         if constexpr (kB2) {
             dx1_ = dx;
         }
         x1_ = x;
-        if constexpr (kA2) {
-            dy1_ = d;
+        const T y = kEf ? detail::assoc_barrier(y1_ + d) : y1_ + d;
+        if constexpr (kHeld) {
+            s1_ = d - (k_->ef * detail::assoc_barrier(y - y1_)); // d[n], or what y lost of it: fenced, -ffast-math would make it 0
+        } else if constexpr (kEf) {
+            s1_ = d - detail::assoc_barrier(y - y1_); // what y lost of d, fenced
+        } else {
+            s1_ = d;
         }
         y1_ = y;
         return y;
@@ -402,9 +423,8 @@ public:
 
     /** @brief Clears the delay line and keeps the coefficients. */
     constexpr void reset() {
-        x1_ = y1_ = T{0};
+        x1_ = y1_ = s1_ = T{0};
         dx1_ = {};
-        dy1_ = {};
     }
 
     /**
@@ -421,6 +441,7 @@ public:
     [[nodiscard]] constexpr bool set_gains(const design::BiquadResult<U>& c) {
         const auto set = detail::biquad_set<T, Store::Set::checked>(c);
         if (set) {
+            s1_ = (set->ef == k_.set.ef) ? s1_ : T{0}; // the held increment changes its meaning between first and second order
             k_.set = *set;
             valid_ = true;
         }
@@ -452,12 +473,11 @@ private:
     [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
 
     using HeldInput = detail::maybe<kB2, T, detail::BiquadSlot::biquad_input>;
-    using HeldOutput = detail::maybe<kA2, T, detail::BiquadSlot::biquad_output>;
 
-    T                                x1_{0}; ///< x[n−1]
-    [[no_unique_address]] HeldInput  dx1_{}; ///< x[n−1] − x[n−2]: none on a `constexpr` design's Law whose b₂ is 0
-    T                                y1_{0}; ///< y[n−1]
-    [[no_unique_address]] HeldOutput dy1_{}; ///< d[n−1], y[n−1] − y[n−2] before y[n−1] was rounded: none on a `constexpr` design's Law whose a₂ is 0
+    T                               x1_{0}; ///< x[n−1]
+    [[no_unique_address]] HeldInput dx1_{}; ///< x[n−1] − x[n−2]: none on a `constexpr` design's Law whose b₂ is 0
+    T                               y1_{0}; ///< y[n−1]
+    T                               s1_{0}; ///< d[n−1], y[n−1] − y[n−2] before y[n−1] was rounded; where a₂ is 0, what y[n−1] lost of d[n−1], carried into the next increment
 
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false}; ///< It runs a design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };

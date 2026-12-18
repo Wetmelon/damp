@@ -751,6 +751,53 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(near_dc(settled(Law<kLow, float>::Dense{kLow}, 0.7F, 4000000L), 1.0, 0.7));
     }
 
+    TEST_CASE("an odd-order cascade far below the sample rate settles to its gain at DC, in float (#531)") {
+        //! Its first-order section, a Biquad with a2 = 0, has no a2·d term to take out the rounding of y: it
+        //! stalled up to 0.7% off at fs/10⁶ and 7% at fs/10⁷. Fed back as in FirstOrderSection, the rounding adds up. A second-order
+        //! section at fs/10⁶ is refused in float, so the cascade's second section is at fs/10³, which holds its
+        //! gain to 1e-5 (Biquad).
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, float x, long n) {
+            volatile float reading = x;
+            double         y = 0.0;
+            for (long k = 0; k < n; ++k) {
+                y = static_cast<double>(filter.step(reading));
+            }
+            return y;
+        };
+        const auto off = [](double y, double gain, double x) { return std::abs(y - (gain * x)) / x; }; // relative to the step
+        const auto odd = [](const auto& first, auto ts) {
+            using T = decltype(ts);
+            const auto second = design::lowpass_2nd<T>({.cutoff = static_cast<T>(1e-3 / tsd), .Q = static_cast<T>(0.7)}, ts);
+            return design::SecondOrderSectionsResult<2, T>{.sections = {first.sections[0], second}, .Ts = ts, .success = first.success && second.success, .status = design::DesignStatus::ok};
+        };
+        for (const double ratio : {1e-4, 1e-6, 1e-7}) {
+            const long  n = static_cast<long>(3.0 / ratio); // e^(−2π·3): settled to 7e-9
+            const float tsf = static_cast<float>(tsd);
+            const auto  low_d = odd(design::lowpass_sections<1>({.cutoff = ratio / tsd}, tsd), tsd);
+            const auto  low_f = odd(design::lowpass_sections<1>({.cutoff = static_cast<float>(ratio / tsd)}, tsf), tsf);
+            const auto  high_f = odd(design::highpass_sections<1>({.cutoff = static_cast<float>(ratio / tsd)}, tsf), tsf);
+            CAPTURE(ratio);
+            REQUIRE(low_d.success);
+            REQUIRE(low_f.success);
+            REQUIRE(high_f.success);
+            for (const float x : {1.0F, 0.7F}) {
+                CAPTURE(x);
+                const double x_d = static_cast<double>(x);
+                CHECK(off(settled(BiquadCascade<2, float>{low_d}, x, n), 1.0, x_d) < 3e-5);
+                CHECK(off(settled(BiquadCascade<2, float>{low_f}, x, n), 1.0, x_d) < 3e-5);
+                CHECK(off(settled(BiquadCascade<2, float>{high_f}, x, n), 0.0, x_d) < 3e-5);
+                CHECK(off(settled(BiquadCascade<2, double>{low_d}, x, n), 1.0, x_d) < 3e-5);
+            }
+        }
+        //! On the constants of a `constexpr` design: only the first-order section keeps the rounding of y.
+        static constexpr auto kOdd = design::SecondOrderSectionsResult<2, double>{.sections = {design::lowpass_sections<1>({.cutoff = 1e-2}, tsd).sections[0], design::lowpass_2nd({.cutoff = 10.0, .Q = 0.7}, tsd)}, .Ts = tsd, .success = true, .status = design::DesignStatus::ok};
+        CHECK(off(settled(Law<kOdd, float>{}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
+        CHECK(off(settled(Law<kOdd, float>::Tunable{}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
+        CHECK(off(settled(Law<kOdd, float>::Dense{kOdd}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
+        static_assert(sizeof(Law<kOdd, float>) == 7 * sizeof(float)); // x[n−1], y[n−1], and the rounding of y; x[n−1], x[n−1] − x[n−2], y[n−1], and d[n−1]
+    }
+
     TEST_CASE("no float section reports success with a pole on or outside the unit circle, at any frequency or Q (#513)") {
         //! The stability triangle, in double, where sums of floats this close to it are exact.
         const auto inside = [](const auto& r) {

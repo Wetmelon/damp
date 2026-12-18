@@ -41,6 +41,7 @@ and [known limitations](docs/known_limitations.md)).
 - A float `Biquad` or `BiquadCascade` far below its sample rate settles to its gain at DC on every build, where it settled up to 25% off (#519): a section runs as the direct form written around z = 1, which also keeps a double design's gain in float.
 - A notch, peaking section, or shelf designed in float settles to its gain at DC far below the sample rate, where its taps alone lost up to 15% at fs/10⁴ (#528): `BiquadResult` carries its sums at z = 1, `b_dc` and `a_dc`, which the filter runs on.
 - A float `FirstOrderSection` far below its sample rate settles to its gain at DC, where it stalled up to 16% off at fs/10⁷ (#529): the tick feeds the rounding of its output into the next sample, which costs a few additions and one word of state.
+- A float `BiquadCascade` of odd order far below its sample rate settles to its gain at DC, where its first-order section held it only to 0.7% at fs/10⁶ (#531): a `Biquad` whose a2 is 0 feeds the rounding of its output back as `FirstOrderSection` does, and a section with a2 ≠ 0 on a `constexpr` design's `Law` costs nothing more.
 
 ## [0.6.1] — 2026-12-17
 
