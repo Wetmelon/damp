@@ -204,7 +204,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
         ("Matrices and matrix operations", []),
         ("Scalar math and rotations", []),
-        ("Models", ["linearize", "trim", "minreal", "minreal_zpk", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
+        ("Models", ["linearize", "trim", "minreal", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
         ("Classical SISO", ["pid", "pr", "lead_lag", "lead", "lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
         ("MPC", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "unbounded_bound"]),
@@ -284,7 +284,7 @@ MORE = {
     "sogi", "mstogi",
     "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf",
     "schroeder_multi_sine", "with_schroeder_phases",
-    "minreal_zpk", "balanced_realization", "hankel_singular_values", "pade_delay_1st", "pade_delay_2nd",
+    "balanced_realization", "hankel_singular_values", "pade_delay_1st", "pade_delay_2nd",
     "project_affine", "cbf_relative_degree_1", "unbounded_bound",
     "steinhart_hart", "thermistor_beta",
 }

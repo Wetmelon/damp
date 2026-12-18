@@ -47,7 +47,8 @@
  * constexpr auto tf2 = art.zpk.to_transfer_function();
  * @endcode
  *
- * @note Compare with MATLAB®'s zpk, zpkdata, tf2zpk, zpk2tf, ss2tf, minreal (factored form).
+ * @note Compare with MATLAB®'s zpk, zpkdata, tf2zpk, zpk2tf, and ss2tf. design::minreal cancels a ZPK's
+ *       matching pole-zero pairs, as MATLAB®'s minreal does on a zpk model.
  */
 
 
@@ -194,12 +195,6 @@ struct ZPK {
     damp::array<damp::complex<T>, Np> poles{}; ///< Poles of the transfer function, closed under conjugation
     T                                 gain{1}; ///< Gain k of the monic factored form
 
-    /** @brief Holds the outcome of `cancel_matching()`: the model and how many pairs it cancelled. */
-    struct [[nodiscard]] CancelResult {
-        ZPK    zpk{};          ///< The model, its remaining zeros and poles first and each cancelled pair after them as an equal zero and pole
-        size_t n_cancelled{0}; ///< Number of pole-zero pairs cancelled
-    };
-
     /** @brief The same model in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr ZPK<Nz, Np, U> as() const {
@@ -307,98 +302,6 @@ struct ZPK {
         }
         return h->real();
     }
-
-    /**
-     * @brief Cancel matching pole-zero pairs within tolerance (SISO minreal on factors)
-     *
-     * Greedy one-to-one matching: each zero cancels at most one pole with
-     * @f$ |z-p| \le \mathrm{tol} \cdot \max(|z|, |p|) + 4 (N_z + N_p)\,\epsilon R @f$,
-     * R the largest root magnitude of the model. Both terms scale with the frequency unit, so
-     * the test is invariant to it. The first is relative to the pair, so two distinct slow
-     * roots are not cancelled just for being small; the second is the roundoff of roots
-     * computed from a model of size R, so a computed common factor at the origin (a zero at
-     * 1e-17 against a pole at 0) cancels. Survivors are compacted to the front of the arrays;
-     * each cancelled value is re-appended as an identical @f$ z = p @f$ pair so
-     * to_transfer_function remains algebraically equivalent (common factors),
-     * while @c n_cancelled reports how many pairs were cancelled.
-     *
-     * Gain is unchanged (cancelled monic factors contribute 1).
-     *
-     * @note Compare with MATLAB®'s minreal on a zpk model (factored form only;
-     *       does not perform SS uncontrollable/unobservable reduction).
-     * @param tol Relative match tolerance (default √eps). The computed roots of a simple common
-     *            factor agree far closer than that; those of a k-fold factor spread by about the
-     *            k-th root of ε of their magnitude, so a double or triple factor needs a tol above
-     *            that spread (∛eps or more), at the risk of cancelling distinct roots as close
-     * @return @ref CancelResult
-     */
-    constexpr CancelResult cancel_matching(T tol = damp::sqrt(eps<T>())) const {
-        CancelResult out{};
-        out.zpk.gain = gain;
-
-        damp::array<bool, Nz>                              z_gone{};
-        damp::array<bool, Np>                              p_gone{};
-        damp::array<damp::complex<T>, (Nz < Np ? Nz : Np)> cancelled{};
-        size_t                                             n_cancel = 0;
-
-        T largest = T{0}; // R: the model's scale, for the roundoff floor of computed roots
-        for (size_t i = 0; i < Nz; ++i) {
-            largest = damp::max(largest, damp::abs(zeros[i]));
-        }
-        for (size_t j = 0; j < Np; ++j) {
-            largest = damp::max(largest, damp::abs(poles[j]));
-        }
-        const T roundoff = static_cast<T>(Nz + Np) * T{4} * eps<T>() * largest;
-
-        for (size_t i = 0; i < Nz; ++i) {
-            for (size_t j = 0; j < Np; ++j) {
-                if (z_gone[i] || p_gone[j]) {
-                    continue;
-                }
-                const T zm = damp::abs(zeros[i]);
-                const T pm = damp::abs(poles[j]);
-                if (damp::abs(zeros[i] - poles[j]) <= (tol * ((zm > pm) ? zm : pm)) + roundoff) {
-                    z_gone[i] = true;
-                    p_gone[j] = true;
-                    cancelled[n_cancel] = zeros[i];
-                    ++n_cancel;
-                    break;
-                }
-            }
-        }
-
-        size_t zi = 0;
-        size_t pi = 0;
-        for (size_t i = 0; i < Nz; ++i) {
-            if (!z_gone[i]) {
-                out.zpk.zeros[zi++] = zeros[i];
-            }
-        }
-        for (size_t j = 0; j < Np; ++j) {
-            if (!p_gone[j]) {
-                out.zpk.poles[pi++] = poles[j];
-            }
-        }
-        for (size_t c = 0; c < n_cancel; ++c) {
-            if (zi < Nz) {
-                out.zpk.zeros[zi++] = cancelled[c];
-            }
-            if (pi < Np) {
-                out.zpk.poles[pi++] = cancelled[c];
-            }
-        }
-
-        out.n_cancelled = n_cancel;
-        return out;
-    }
-
-    /**
-     * @brief Factored minreal: same as @ref cancel_matching but returns only the ZPK
-     * @note Compare with MATLAB®'s minreal(zpk_sys).
-     */
-    [[nodiscard]] constexpr ZPK minreal(T tol = damp::sqrt(eps<T>())) const {
-        return cancel_matching(tol).zpk;
-    }
 };
 
 namespace detail {
@@ -425,9 +328,15 @@ ZPK(const Z (&)[Nz], const P (&)[Np], damp::type_identity_t<detail::zpk_scalar_t
 template<typename P, size_t Np>
 ZPK(const P (&)[Np]) -> ZPK<0, Np, detail::zpk_root_scalar_t<P>>;
 
-/** @brief No zeros, the poles' size and scalar from their braces, and the gain: `ZPK{.poles = {-1.0, -3.0}, .gain = 2.0}`. */
-template<typename P, size_t Np>
-ZPK(const P (&)[Np], damp::type_identity_t<detail::zpk_root_scalar_t<P>>) -> ZPK<0, Np, detail::zpk_root_scalar_t<P>>;
+/**
+ * @brief No zeros, the poles' size and scalar from their braces, and the gain: `ZPK{.poles = {-1.0, -3.0}, .gain = 2.0}`.
+ *
+ * The gain is deduced, so braces after the poles (`ZPK{.zeros = {-2.0}, .poles = {-10.0}}`) are the
+ * poles of the guide above, not a gain.
+ */
+template<typename P, size_t Np, typename G>
+    requires damp::is_arithmetic_v<G>
+ZPK(const P (&)[Np], G) -> ZPK<0, Np, detail::zpk_root_scalar_t<P>>;
 
 // From roots already sized: `ZPK{.zeros = other.zeros, .poles = other.poles}`. A user-declared guide
 // switches off the implicit aggregate deduction, so these restate it.
@@ -839,7 +748,7 @@ ss2tf(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
 }
 
 // ============================================================================
-// design:: thin aliases (design-time conversion / minreal)
+// design:: thin aliases (design-time conversion)
 // ============================================================================
 
 namespace design {
@@ -848,51 +757,6 @@ using damp::poly_roots;
 using damp::ss2tf;
 using damp::to_transfer_function;
 using damp::to_zpk;
-
-/**
- * @brief Cancels the matching pole-zero pairs of a zero-pole-gain model.
- *
- * Cancels the zeros of a zero-pole-gain model that match one of its poles. Each zero cancels at most
- * one pole, and the gain does not change.
- *
- * The result keeps the sizes `Nz` and `Np`, because the number of pairs is known only once the design
- * has run. The remaining zeros and poles come first in their arrays, and each cancelled pair follows
- * them as an equal zero and pole, so `to_transfer_function()` still gives the same transfer function.
- * `n_cancelled` is the number of pairs.
- *
- * @code
- * // (s + 1)(s + 2) / ((s + 1)(s + 3)): s + 1 cancels
- * constexpr ZPK<2, 2> sys{.zeros = {-1.0, -2.0}, .poles = {-1.0, -3.0}};
- * constexpr auto kReduced = design::minreal_zpk(sys); // n_cancelled = 1, zpk.zeros[0] = −2, zpk.poles[0] = −3
- * @endcode
- *
- * It works on the factors alone. `design::minreal` removes the uncontrollable and unobservable modes
- * of a state-space model.
- *
- * @param sys Model to reduce, continuous or discrete.
- * @param tol Relative match tolerance, ≥ 0 (default √ε of the scalar type). A factor repeated k times
- *            comes out of a root solve spread by about the k-th root of ε, so a double or triple common
- *            factor needs a larger one (∛ε or more). Distinct roots closer than that then cancel too.
- * @return The model and the number of pairs cancelled (@ref ZPK::CancelResult).
- *
- * @par Algorithm
- * A zero z and a pole p match when
- * @f[
- *   |z - p| \le \mathrm{tol} \cdot \max(|z|, |p|) + 4 (N_z + N_p)\,\varepsilon R,
- * @f]
- * with R the largest root magnitude of the model. Both terms scale with the unit of frequency. The
- * first is relative to the pair, so two distinct slow roots do not cancel only because they are small.
- * The second is the roundoff of roots computed from a model of size R, so a zero that came out at
- * 1e-17 still cancels a pole at 0.
- *
- * @note Compare with MATLAB®'s `minreal(zpk_sys)`, which works on the factors too.
- * @see design::minreal()
- */
-template<size_t Nz, size_t Np, typename T = double>
-constexpr ZPK<Nz, Np, T>::CancelResult
-minreal_zpk(const ZPK<Nz, Np, T>& sys, T tol = damp::sqrt(eps<T>())) {
-    return sys.cancel_matching(tol);
-}
 
 } // namespace design
 

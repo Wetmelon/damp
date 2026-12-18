@@ -380,6 +380,9 @@ TEST_SUITE("matlab") {
         };
         CHECK(matlab::minreal(weak).order == design::minreal(weak).order);
         CHECK(matlab::minreal(weak).order == 1);
+        constexpr ZPK common{.zeros = {-1.0, -2.0}, .poles = {-1.0, -3.0}};
+        CHECK(matlab::minreal(common).n_cancelled == design::minreal(common).n_cancelled);
+        CHECK(matlab::minreal(common).n_cancelled == 1);
     }
 
     TEST_CASE("MATLAB® estim carries Ts and places the estimator poles at eig(A − LC)") {

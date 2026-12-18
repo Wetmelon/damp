@@ -389,6 +389,17 @@ minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>(
 }
 
 /**
+ * @brief MATLAB® short alias for design::minreal on a ZPK, with its default tolerance √ε
+ *
+ * @note Compare with MATLAB®'s minreal(zpk_sys, tol).
+ * @see design::minreal()
+ */
+template<size_t Nz, size_t Np, typename T = double>
+constexpr design::MinimalZPKResult<Nz, Np, T> minreal(const ZPK<Nz, Np, T>& sys, T tol = damp::sqrt(eps<T>())) {
+    return design::minreal(sys, tol);
+}
+
+/**
  * @brief MATLAB® short alias for design::balanced_realization
  * @note Compare with MATLAB®'s [sysb, g] = balreal(sys).
  */

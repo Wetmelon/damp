@@ -81,6 +81,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::pade_delay_1st` and `design::pade_delay_2nd` with `Ts` default their scalar to double, as without it and as every design, where they defaulted to float (#545).
 - Breaking: `DesignStatus` has one value per meaning (#545). A list of indices out of range or listed twice (`FixedStates`, `FixedInputs`, `DrivenReferences`, `StateLimits`, `OutputLimits`, an `IntegralAction`'s `.paired_inputs`) is `bad_index_lists`, which `bad_output_lists` becomes, where it was `bad_weights` or `invalid_parameter`; a `maximal_invariant_set` limit that is not finite and a `matlab::canon` type it does not know are `invalid_parameter`.
 - Breaking: a model with an entry that is NaN or ±Inf (the plant, a disturbance model's `B_d` or `C_d`, a nonlinear model at its point) is refused with the new `DesignStatus::non_finite_model` by every design, `design::linearize` and `design::trim` included, where it was `bad_weights` (#545).
+- Breaking: pole-zero cancellation has one spelling, `design::minreal(zpk)`, as on a `StateSpace`: it returns a `MinimalZPKResult` whose `extract<NzR, NpR>()` gives the reduced `ZPK`, and refuses one that is not finite. `ZPK::cancel_matching`, `ZPK::minreal`, and `design::minreal_zpk` are gone (#545).
 
 ### Fixed
 

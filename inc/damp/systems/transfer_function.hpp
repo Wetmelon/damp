@@ -15,7 +15,7 @@
  * (same as ZPK). Realize with to_state_space then discretize for c2d.
  *
  * Algebra (@c *, @c +, @c feedback) expands polynomials without cancellation —
- * use design::minreal or ZPK @c cancel_matching when degree growth matters.
+ * use design::minreal (on the StateSpace or on the ZPK) when degree growth matters.
  *
  * @note Compare with MATLAB®'s tf.
  * @see TransferFunction::to_state_space, systems/state_space.hpp, systems/zpk.hpp

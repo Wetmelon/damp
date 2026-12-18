@@ -70,6 +70,7 @@
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/realization.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/systems/zpk.hpp"
 
 namespace damp {
 namespace design {
@@ -144,6 +145,58 @@ struct [[nodiscard]] MinimalRealizationResult {
             out.Ts = system.Ts;
             return out;
         }
+    }
+};
+
+/**
+ * @brief Holds a zero-pole-gain model with its matching pole-zero pairs cancelled, and the number of pairs.
+ *
+ * `zpk` keeps the sizes `Nz` and `Np`, because the number of pairs is known only once the design has
+ * run. The remaining zeros and poles come first in their arrays, and each cancelled pair follows them as
+ * an equal zero and pole, so `to_transfer_function()` still gives the same transfer function.
+ * @ref extract gives the reduced model at its own size.
+ *
+ * @note Compare with MATLAB®'s minreal(zpk_sys) output (reduced @c zpk).
+ * @see minreal()
+ */
+template<size_t Nz, size_t Np, typename T = double>
+struct [[nodiscard]] MinimalZPKResult {
+    ZPK<Nz, Np, T> zpk{};                               ///< The model: the remaining zeros and poles first, each cancelled pair after them as an equal zero and pole
+    size_t         n_cancelled{0};                      ///< Number of pole-zero pairs cancelled
+    bool           success{false};                      ///< status == DesignStatus::ok
+    DesignStatus   status{DesignStatus::not_converged}; ///< ok, or why the reduction is refused
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same reduced model in the scalar @p U. */
+    template<typename U>
+    constexpr MinimalZPKResult<Nz, Np, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+
+    /**
+     * @brief Returns the reduced model at its own size, a `ZPK` of @p NzR zeros and @p NpR poles.
+     *
+     * @tparam NzR Expected number of zeros left, Nz − n_cancelled
+     * @tparam NpR Expected number of poles left, Np − n_cancelled
+     * @return The remaining zeros and poles with the gain, or an empty optional when the reduction
+     *         failed or did not cancel Nz − NzR pairs
+     */
+    template<size_t NzR, size_t NpR>
+    [[nodiscard]] constexpr damp::optional<ZPK<NzR, NpR, T>> extract() const {
+        static_assert(NzR <= Nz && NpR <= Np && Nz - NzR == Np - NpR, "minreal extract: each pair cancels one zero and one pole, Nz − NzR = Np − NpR");
+        if (!success || n_cancelled != Nz - NzR) {
+            return damp::nullopt;
+        }
+        ZPK<NzR, NpR, T> out{.gain = zpk.gain};
+        for (size_t i = 0; i < NzR; ++i) {
+            out.zeros[i] = zpk.zeros[i];
+        }
+        for (size_t j = 0; j < NpR; ++j) {
+            out.poles[j] = zpk.poles[j];
+        }
+        return out;
     }
 };
 
@@ -259,7 +312,7 @@ constexpr Matrix<NY, N, T> restrict_C(
  * Reduces a model to a minimal realization, without the modes that its inputs cannot move or its
  * outputs do not show. The transfer function @f$ C(sI-A)^{-1}B + D @f$ does not change, because a
  * removed mode contributes nothing to it. Continuous and discrete models, SISO and MIMO, reduce in the
- * same way.
+ * same way, and a `ZPK` cancels its matching pole-zero pairs.
  *
  * The order is known only once the design has run, so the result's `system` keeps the original state
  * dimension and holds the reduced model in its leading `order` states. `extract<NR>()` returns it as a
@@ -313,7 +366,7 @@ constexpr Matrix<NY, N, T> restrict_C(
  * runs on @f$ [B\;\;G] @f$, each block scaled to unit norm, so that a large noise gain cannot hide a
  * small input.
  *
- * @see design::balanced_reduction(), design::eliminate_states(), design::minreal_zpk()
+ * @see design::balanced_reduction(), design::eliminate_states()
  * @see stability::is_controllable(), stability::is_observable()
  * @see "The Generalized Eigenstructure Problem in Linear System Theory" (Van Dooren, 1981), IEEE TAC 26(1)
  * @see "Linear Systems" (Kailath, 1980), §6.4: the Kalman decomposition
@@ -404,6 +457,109 @@ minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>(
     if constexpr (NW > 0) {
         out.system.G = detail::mul_basis_cols_t(Tbasis, no, bal.G);
     }
+    return detail::set_status(out, DesignStatus::ok);
+}
+
+
+/**
+ * @brief Cancels the matching pole-zero pairs of a zero-pole-gain model.
+ *
+ * Cancels the zeros of a zero-pole-gain model that match one of its poles. Each zero cancels at most
+ * one pole, and the gain does not change. It works on the factors alone: a cancelled pair is a mode
+ * that the input does not move or the output does not show, as the state-space form removes.
+ *
+ * The number of pairs is known only once the design has run, so the result's `zpk` keeps the sizes
+ * `Nz` and `Np`. The remaining zeros and poles come first in their arrays, and each cancelled pair
+ * follows them as an equal zero and pole, so `to_transfer_function()` still gives the same transfer
+ * function. `extract<NzR, NpR>()` returns the reduced model at its own size.
+ *
+ * @code
+ * // (s + 1)(s + 2) / ((s + 1)(s + 3)): s + 1 cancels
+ * constexpr ZPK  sys{.zeros = {-1.0, -2.0}, .poles = {-1.0, -3.0}};
+ * constexpr auto kMinimal = design::minreal(sys);
+ * static_assert(kMinimal.success && kMinimal.n_cancelled == 1);
+ * constexpr auto kReduced = kMinimal.extract<1, 1>(); // an optional<ZPK<1, 1>>: (s + 2)/(s + 3)
+ * @endcode
+ *
+ * @param sys Model to reduce, continuous or discrete.
+ * @param tol Relative match tolerance, ≥ 0 (default √ε of the scalar type). A factor repeated k times
+ *            comes out of a root solve spread by about the k-th root of ε, so a double or triple common
+ *            factor needs a larger one (∛ε or more). Distinct roots closer than that then cancel too.
+ * @return The model and the number of pairs cancelled (@ref MinimalZPKResult).
+ *
+ * @par Errors
+ * - `non_finite_model`: a zero, a pole, or the gain is not finite.
+ *
+ * @par Algorithm
+ * A zero z and a pole p match when
+ * @f[
+ *   |z - p| \le \mathrm{tol} \cdot \max(|z|, |p|) + 4 (N_z + N_p)\,\varepsilon R,
+ * @f]
+ * with R the largest root magnitude of the model. Both terms scale with the unit of frequency. The
+ * first is relative to the pair, so two distinct slow roots do not cancel only because they are small.
+ * The second is the roundoff of roots computed from a model of size R, so a zero that came out at
+ * 1e-17 still cancels a pole at 0. The matching is greedy: each zero, in order, takes the first pole
+ * it matches that no zero took before it.
+ *
+ * @note Compare with MATLAB®'s `minreal(zpk_sys)`, which works on the factors too.
+ */
+template<size_t Nz, size_t Np, typename T = double>
+constexpr MinimalZPKResult<Nz, Np, T> minreal(const ZPK<Nz, Np, T>& sys, T tol = damp::sqrt(eps<T>())) {
+    using Result = MinimalZPKResult<Nz, Np, T>;
+    T    largest = T{0}; // R: the model's scale, for the roundoff floor of computed roots
+    bool finite = damp::isfinite(sys.gain);
+    for (size_t i = 0; i < Nz; ++i) {
+        finite = finite && damp::isfinite(sys.zeros[i].real()) && damp::isfinite(sys.zeros[i].imag());
+        largest = damp::max(largest, damp::abs(sys.zeros[i]));
+    }
+    for (size_t j = 0; j < Np; ++j) {
+        finite = finite && damp::isfinite(sys.poles[j].real()) && damp::isfinite(sys.poles[j].imag());
+        largest = damp::max(largest, damp::abs(sys.poles[j]));
+    }
+    if (!finite) {
+        return detail::refused<Result>(DesignStatus::non_finite_model);
+    }
+    const T roundoff = static_cast<T>(Nz + Np) * T{4} * eps<T>() * largest;
+
+    Result                                             out{.zpk = {.gain = sys.gain}};
+    damp::array<bool, Nz>                              z_gone{};
+    damp::array<bool, Np>                              p_gone{};
+    damp::array<damp::complex<T>, (Nz < Np ? Nz : Np)> cancelled{};
+    size_t                                             n_cancel = 0;
+    for (size_t i = 0; i < Nz; ++i) {
+        for (size_t j = 0; j < Np; ++j) {
+            if (p_gone[j]) {
+                continue;
+            }
+            const T zm = damp::abs(sys.zeros[i]);
+            const T pm = damp::abs(sys.poles[j]);
+            if (damp::abs(sys.zeros[i] - sys.poles[j]) <= (tol * damp::max(zm, pm)) + roundoff) {
+                z_gone[i] = true;
+                p_gone[j] = true;
+                cancelled[n_cancel] = sys.zeros[i];
+                ++n_cancel;
+                break;
+            }
+        }
+    }
+
+    size_t zi = 0;
+    size_t pi = 0;
+    for (size_t i = 0; i < Nz; ++i) {
+        if (!z_gone[i]) {
+            out.zpk.zeros[zi++] = sys.zeros[i];
+        }
+    }
+    for (size_t j = 0; j < Np; ++j) {
+        if (!p_gone[j]) {
+            out.zpk.poles[pi++] = sys.poles[j];
+        }
+    }
+    for (size_t c = 0; c < n_cancel; ++c) {
+        out.zpk.zeros[zi++] = cancelled[c];
+        out.zpk.poles[pi++] = cancelled[c];
+    }
+    out.n_cancelled = n_cancel;
     return detail::set_status(out, DesignStatus::ok);
 }
 
