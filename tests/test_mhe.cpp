@@ -459,6 +459,11 @@ TEST_CASE("MHE deploys in float where its window factor holds, though the Hessia
     const auto deployed = art.as<float>();
     REQUIRE(deployed.success);
     CHECK(float_gap(art, MHE{deployed}) < 1e-5);
+    //! A solver that factors H itself factors it in float, which fails here: that MHE is refused where it is built.
+    const MHE other{deployed, ActiveSetSolver{}};
+    CHECK_FALSE(other.valid());
+    const MHE other_double{art, ActiveSetSolver{}};
+    CHECK(other_double.valid());
 }
 
 TEST_CASE("MHE refuses a float deployment whose window factor loses float's digits") {
