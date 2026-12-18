@@ -431,6 +431,16 @@ struct UnscentedKalmanFilter {
         reset();
     }
 
+    /** @brief Holds the sigma points' spread and the centre's weight that `predict` and `update` use, from the params(). */
+    struct [[nodiscard]] Weights {
+        T    gamma{T{1}};      ///< γ = √(n + λ): the points lie at x̂ ± γ·sⱼ, sⱼ the covariance factor's columns
+        T    center{T{0}};     ///< The weight of the centre's second-difference term: β − α², or W₀ᶜ when about_mean
+        bool about_mean{true}; ///< Whether the second differences are taken about the transform's mean, not the centre's image
+    };
+
+    /** @brief Returns the sigma points' spread and the centre's weight, as the filter took them from its params(). */
+    constexpr Weights weights() const { return {.gamma = gamma_, .center = center_weight_, .about_mean = about_mean_}; }
+
 private:
     /** @brief The sigma points' images through g, as the first and second differences both updates read. */
     template<size_t N>

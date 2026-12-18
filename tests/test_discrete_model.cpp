@@ -7,8 +7,11 @@
 // model with a member sample_time(), or a lambda in DiscreteModel. predict steps it as it is, with
 // P ← F P Fᵀ + Q_d, Q_d a covariance per step, and the filter's Ts the model's.
 
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <type_traits>
+#include <vector>
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
@@ -16,6 +19,7 @@
 #include "damp/estimation/ukf.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/simulation/smoother.hpp"
 #include "damp/systems/dynamics.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -168,6 +172,63 @@ TEST_SUITE("Discrete models in the EKF and UKF") {
             CHECK(damp::abs(ekf.state()[i] - truth[i]) < static_cast<T>(1e-3));
             CHECK(damp::abs(ukf.state()[i] - truth[i]) < static_cast<T>(1e-3));
         }
+    }
+
+    TEST_CASE_TEMPLATE("sim::smooth on the discrete pendulum: Φ = ∂f/∂x and Q_d per step, and smoothing lowers the error of every state", T, float, double) {
+        // A run of the pendulum with Q_d on its speed and noisy angle readings, in double, from a 64-bit LCG.
+        std::uint64_t seed = 0x9E3779B97F4A7C15ULL;
+        const auto    gauss = [&] {
+            double sum = 0.0;
+            for (int i = 0; i < 4; ++i) {
+                seed = (seed * 6364136223846793005ULL) + 1442695040888963407ULL;
+                sum += static_cast<double>(seed >> 11) * 0x1.0p-53;
+            }
+            return (sum - 2.0) * std::sqrt(3.0);
+        };
+        constexpr size_t           kSteps = 300;
+        constexpr double           kQ = 1e-5;
+        constexpr double           kR = 0.05 * 0.05;
+        const PendulumStep<double> truth_model{};
+        std::vector<ColVec<2>>     truth;
+        std::vector<ColVec<1, T>>  u;
+        std::vector<ColVec<1, T>>  y;
+        ColVec<2>                  x{1.0, 0.0};
+        for (size_t k = 0; k < kSteps; ++k) {
+            truth.push_back(x);
+            y.push_back(ColVec{static_cast<T>(x[0] + (std::sqrt(kR) * gauss()))});
+            u.push_back(ColVec{T{0}});
+            x = truth_model(x, ColVec{0.0});
+            x[1] += std::sqrt(kQ) * gauss();
+        }
+        const Matrix<2, 2, T> Qd = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-9), static_cast<T>(kQ)});
+        const Matrix<2, 2, T> P0 = Matrix<2, 2, T>::identity() * static_cast<T>(0.1);
+        const ColVec<2, T>    x0{static_cast<T>(0.8), T{0}};
+        const auto            angle = [](const ColVec<2, T>& xs, const ColVec<1, T>&) { return ColVec{xs[0]}; };
+        const auto            read = [&](auto& f, size_t k) { f.update(angle, y[k], static_cast<T>(kR)); };
+        const auto            e = sim::smooth(ExtendedKalmanFilter{PendulumStep<T>{}, {.Q = Qd}, x0, P0}, u, read);
+        const auto            s = sim::smooth(UnscentedKalmanFilter{PendulumStep<T>{}, {.Q = Qd}, x0, P0}, u, read);
+        REQUIRE(e.success);
+        REQUIRE(s.success);
+        const auto rms = [&](const std::vector<ColVec<2, T>>& est, size_t i) {
+            double sum = 0.0;
+            for (size_t k = 0; k < kSteps; ++k) {
+                const double d = static_cast<double>(est[k][i]) - truth[k][i];
+                sum += d * d;
+            }
+            return std::sqrt(sum / static_cast<double>(kSteps));
+        };
+        for (size_t i = 0; i < 2; ++i) {
+            CHECK(rms(e.x, i) < 0.8 * rms(e.x_filtered, i));
+            CHECK(rms(s.x, i) < 0.8 * rms(s.x_filtered, i));
+        }
+        // The smoothed covariance lies below the filter's: its diagonal, to a few ulps.
+        for (size_t k = 0; k < kSteps; ++k) {
+            for (size_t i = 0; i < 2; ++i) {
+                CHECK(e.P[k](i, i) <= e.P_filtered[k](i, i) * (T{1} + (T{16} * damp::eps<T>())));
+                CHECK(s.P[k](i, i) <= s.P_filtered[k](i, i) * (T{1} + (T{1024} * damp::eps<T>())));
+            }
+        }
+        CHECK(e.t[1] == static_cast<T>(0.01));
     }
 
     TEST_CASE("a model's sample time that is not finite and positive: not valid, and the filter changes nothing") {

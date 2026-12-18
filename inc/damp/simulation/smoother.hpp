@@ -125,42 +125,43 @@ template<size_t R, size_t N, typename T>
     return X;
 }
 
+/** @brief One step of @p filter's model from @p x with the input @p u: f(x, u) on a discrete model, else the filter's RK4 step. */
+template<typename Filter, size_t NX, size_t NU, typename T>
+[[nodiscard]] ColVec<NX, T> model_step(const Filter& filter, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
+    if constexpr (Filter::discrete) {
+        return ColVec<NX, T>(filter.model()(x, u));
+    } else {
+        return detail::rk4_step<NX, NU, T>(filter.model(), x, u, filter.sample_time());
+    }
+}
+
 /**
  * @brief The UKF's step as its statistical linearization: Φ̄ = D·S̃⁻¹ from the sigma points' first differences D
- *        about S̃, the factor of P + Γ Γᵀ the filter draws them from, and W from the rest of its predicted covariance
+ *        about S̃, the factor the filter draws them from, and W from the rest of its predicted covariance
  *
- * The filter's predicted covariance is D Dᵀ + E Eᵀ + w·m mᵀ + Γ Γᵀ, with D Dᵀ = Φ̄ (P + Γ Γᵀ) Φ̄ᵀ, so
- * W Wᵀ = Φ̄ Γ Γᵀ Φ̄ᵀ + E Eᵀ + w·m mᵀ + Γ Γᵀ. The cross-covariance of the step is P Φ̄ᵀ, Särkkä's C.
- * The points, γ, and the centre's weight are the filter's (UnscentedKalmanFilter's compute_weights()).
+ * On a continuous model S̃ is the factor of P + Γ Γᵀ, Γ Γᵀ = Q_c·Ts/2, and the filter's predicted covariance is
+ * D Dᵀ + E Eᵀ + w·m mᵀ + Γ Γᵀ, with D Dᵀ = Φ̄ (P + Γ Γᵀ) Φ̄ᵀ, so W Wᵀ = Φ̄ Γ Γᵀ Φ̄ᵀ + E Eᵀ + w·m mᵀ + Γ Γᵀ. On a
+ * discrete model S̃ is P's own factor and all of Q_d comes after the step, Γ Γᵀ = Q_d: W Wᵀ = E Eᵀ + w·m mᵀ + Q_d.
+ * The cross-covariance of the step is P Φ̄ᵀ, Särkkä's C. The points, γ, and the centre's weight are the
+ * filter's own (UnscentedKalmanFilter::weights()).
  */
 template<typename Filter, size_t NX, size_t NU, typename T>
 [[nodiscard]] bool unscented_transition(
     const Filter& filter, const ColVec<NX, T>& x, const Matrix<NX, NX, T>& S, const ColVec<NU, T>& u, const Matrix<NX, NX, T>& Gamma, SmoothingStep<NX, T>& step
 ) {
-    const auto p = filter.params();
-    const T    n = static_cast<T>(NX);
-    T          lambda = (p.alpha * p.alpha * (n + p.kappa)) - n;
-    T          prior = (T{1} - (p.alpha * p.alpha)) + p.beta;
-    if (!(damp::isfinite(p.alpha) && damp::isfinite(p.beta) && damp::isfinite(p.kappa) && damp::isfinite(lambda) && damp::isfinite(prior))) {
-        lambda = T{0};
-        prior = T{0};
-    }
-    if (!damp::finite_positive(n + lambda)) {
-        lambda = T{0};
-    }
-    const T    gamma = damp::sqrt(n + lambda);
-    const bool about_mean = !((prior - T{1}) >= T{0});
-    const T    weight = about_mean ? ((lambda / (n + lambda)) + prior) : (prior - T{1});
-    if (!damp::finite_non_negative(weight)) {
+    const auto w = filter.weights();
+    const T    gamma = w.gamma;
+    if (!damp::finite_non_negative(w.center)) {
         return false; // the centre's term is a downdate: no factor W of the step's noise
     }
     Matrix<NX, NX, T> drawn = S;
-    detail::sqrt_add_noise(drawn, Gamma);
-    const T                   Ts = filter.sample_time();
-    const auto                phi = [&](const ColVec<NX, T>& xi) { return detail::rk4_step<NX, NU, T>(filter.model(), xi, u, Ts); };
+    if constexpr (!Filter::discrete) {
+        detail::sqrt_add_noise(drawn, Gamma);
+    }
+    const auto                phi = [&](const ColVec<NX, T>& xi) { return model_step(filter, xi, u); };
     const ColVec<NX, T>       center = phi(x);
     Matrix<NX, NX, T>         D{};
-    Matrix<NX, 3 * NX + 1, T> E{}; // [Φ̄Γ, E, √w·m, Γ]
+    Matrix<NX, 3 * NX + 1, T> E{}; // [Φ̄Γ, E, √w·m, Γ], Φ̄Γ left 0 on a discrete model
     ColVec<NX, T>             m{};
     for (size_t j = 0; j < NX; ++j) {
         ColVec<NX, T> along{};
@@ -177,11 +178,11 @@ template<typename Filter, size_t NX, size_t NU, typename T>
     }
     step.Phi = divide_by_lower(D, drawn);
     const Matrix<NX, NX, T> PhiGamma = step.Phi * Gamma;
-    const T                 root = damp::sqrt(weight);
+    const T                 root = damp::sqrt(w.center);
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < NX; ++j) {
-            E(i, j) = PhiGamma(i, j);
-            E(i, NX + j) -= about_mean ? (m[i] / gamma) : T{0};
+            E(i, j) = Filter::discrete ? T{0} : PhiGamma(i, j);
+            E(i, NX + j) -= w.about_mean ? (m[i] / gamma) : T{0};
             E(i, (2 * NX) + 1 + j) = Gamma(i, j);
         }
         E(i, 2 * NX) = root * m[i];
@@ -203,13 +204,25 @@ template<typename Filter, size_t NX, size_t NU, typename T>
         step.W = factor_of(Matrix<NX, NX, T>{}, detail::process_noise_factor(sys.G, filter.process_noise_covariance()));
         return true;
     } else {
-        const T    Ts = filter.sample_time();
-        const auto Gamma = detail::half_step_noise_factor(filter.process_noise_density(), Ts); // Γ Γᵀ = Q_c·Ts/2
+        // Γ Γᵀ = Q_d all after the step on a discrete model, else Q_c·Ts/2 on each side of it
+        const Matrix<NX, NX, T> Gamma = [&] {
+            if constexpr (Filter::discrete) {
+                return Matrix<NX, NX, T>(detail::process_noise_factor(Matrix<NX, NX, T>::identity(), filter.process_noise_covariance()));
+            } else {
+                return Matrix<NX, NX, T>(detail::half_step_noise_factor(filter.process_noise_density(), filter.sample_time()));
+            }
+        }();
         if constexpr (!unscented_filter<Filter>) {
-            // The EKF's own Φ: the RK4 step's Jacobian with A held at the step's start. P_p = Φ (P + Γ Γᵀ) Φᵀ + Γ Γᵀ.
+            // The EKF's own Φ: ∂f/∂x of a discrete model, P_p = Φ P Φᵀ + Q_d; else the RK4 step's Jacobian with A
+            // held at the step's start, P_p = Φ (P + Γ Γᵀ) Φᵀ + Γ Γᵀ.
             const Matrix<NX, NX, T> A = detail::dynamics_state_jacobian<NX, NU, T>(filter.model(), x, u, detail::default_jacobian_step<T>());
-            step.Phi = detail::rk4_transition(A, Ts);
-            step.W = factor_of(Matrix<NX, NX, T>(step.Phi * Gamma), Gamma);
+            if constexpr (Filter::discrete) {
+                step.Phi = A;
+                step.W = Gamma;
+            } else {
+                step.Phi = detail::rk4_transition(A, filter.sample_time());
+                step.W = factor_of(Matrix<NX, NX, T>(step.Phi * Gamma), Gamma);
+            }
             return true;
         } else {
             return unscented_transition(filter, x, S, u, Gamma, step);
@@ -282,11 +295,14 @@ void smooth_back(const SmoothingStep<NX, T>& s, const ColVec<NX, T>& x_next, con
  *
  * - KalmanFilter: @f$\Phi_k@f$ is the model's A, and @f$W W^\top = G Q G^\top@f$.
  * - ExtendedKalmanFilter: @f$\Phi_k@f$ is the filter's own, the RK4 step's Jacobian at @f$\hat x_k@f$, and
- *   @f$W W^\top = \Phi_k \tfrac{T_s}{2} Q_c \Phi_k^\top + \tfrac{T_s}{2} Q_c@f$.
+ *   @f$W W^\top = \Phi_k \tfrac{T_s}{2} Q_c \Phi_k^\top + \tfrac{T_s}{2} Q_c@f$. On a discrete model
+ *   (DiscreteModel) @f$\Phi_k = \partial f/\partial x@f$ at @f$\hat x_k@f$, from the model's jacobian(x, u) or
+ *   central differences, and @f$W W^\top = Q_d@f$, the covariance per step.
  * - UnscentedKalmanFilter: the unscented smoother, with the cross-covariance @f$C_k = P_k \bar\Phi_k^\top@f$
  *   from the filter's own sigma points. @f$\bar\Phi_k = D \tilde S^{-1}@f$ is the step's statistical
  *   linearization, D the points' first differences about @f$\tilde S@f$, the factor they are drawn from, and W
- *   holds the rest of the predicted covariance. This takes 2·NX + 1 RK4 steps per step again.
+ *   holds the rest of the predicted covariance, @f$Q_d@f$ among it on a discrete model, whose points
+ *   are drawn from @f$P_k@f$ itself. This takes 2·NX + 1 steps of the model per step again.
  *
  * @see "Maximum likelihood estimates of linear dynamic systems" (Rauch, Tung & Striebel, 1965), AIAA Journal 3(8)
  * @see "Unscented Rauch–Tung–Striebel smoother" (Särkkä, 2008), IEEE TAC 53(3)

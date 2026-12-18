@@ -20,6 +20,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::pid` takes `design::Handover{.fade_time}`: after a `track()` a P or a PD starts from the input applied and fades to its own command, as an LQR does, at no cost without it (#475).
 - `design::pr` takes `design::Handover{.fade_time}`, so a constant input tracked comes back whole instead of about (ω₀·Ts)² short, and the lead-lag designs take it where the last section's pole is at z = 0, at no cost without it (#522, #523).
 - `ExtendedKalmanFilter` and `UnscentedKalmanFilter` take a discrete model xₖ₊₁ = f(xₖ, uₖ), one with a `sample_time()` or a lambda in `DiscreteModel{f, kTs}`: `predict` evaluates it once, with no RK4 step, and `.Q` is a covariance per step (#527).
+- `sim::smooth` takes an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter` on a discrete model, smoothing on the model's own step and its per-step Q, and `UnscentedKalmanFilter::weights()` returns the sigma points' spread and centre weight as the filter uses them (#538).
 - An example, `examples/estimation/joint_inertia/`, runs an `ExtendedKalmanFilter` that estimates a motor's inertia and load with its state: a parameter as a state, a bound on it, a known parameter through the input, the excitation it needs, and a forecast (#533).
 
 ### Changed

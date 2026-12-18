@@ -7,6 +7,7 @@
 // linear plant, its covariance below the filter's, and the EKF's and the UKF's on a nonlinear plant.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -60,6 +61,13 @@ StateSpace<2, 1, 1, T, 2, 1> cart() {
     return sys;
 }
 
+/// The cart's step, discrete as written, with its Jacobian: an ExtendedKalmanFilter on it is the KalmanFilter.
+struct CartStep {
+    [[nodiscard]] ColVec<2>                      operator()(const ColVec<2>& x, const ColVec<1>& u) const { return (cart<double>().A * x) + (cart<double>().B * u); }
+    [[nodiscard]] DynamicsJacobian<2, 1, double> jacobian(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return {.A = cart<double>().A, .B = cart<double>().B}; }
+    [[nodiscard]] double                         sample_time() const { return kTs; }
+};
+
 template<typename T>
 Matrix<2, 2, T> cart_noise() {
     return Matrix<2, 2, T>::diagonal({static_cast<T>(1e-6), static_cast<T>(1e-3)});
@@ -82,7 +90,7 @@ CartLog cart_log() {
     for (size_t k = 0; k < kSteps; ++k) {
         log.y.push_back(ColVec{x[0] + (std::sqrt(kCartR) * g())});
         log.u.push_back(ColVec{std::sin(0.1 * static_cast<double>(k))});
-        x = ColVec<2>(sys.A * x) + ColVec<2>(sys.B * log.u.back()) + ColVec{std::sqrt(Q(0, 0)) * g(), std::sqrt(Q(1, 1)) * g()};
+        x = (sys.A * x) + (sys.B * log.u.back()) + ColVec{std::sqrt(Q(0, 0)) * g(), std::sqrt(Q(1, 1)) * g()};
     }
     return log;
 }
@@ -102,13 +110,13 @@ DenseRts dense_rts(const StateSpace<2, 1, 1, double, 2, 1>& sys, const Matrix<2,
     for (size_t k = 0; k < N; ++k) {
         const double       s = (sys.C * P * sys.C.t())(0, 0) + R;
         const Matrix<2, 1> K = (P * sys.C.t()) * (1.0 / s);
-        x = x + K * ColVec<1>(log.y[k] - (sys.C * x));
-        const Matrix<2, 2> IKC = Matrix<2, 2>::identity() - Matrix<2, 2>(K * sys.C);
-        P = Matrix<2, 2>(IKC * P * IKC.t()) + Matrix<2, 2>(K * K.t()) * R;
+        x = x + K * (log.y[k] - (sys.C * x));
+        const Matrix<2, 2> IKC = Matrix<2, 2>::identity() - (K * sys.C);
+        P = (IKC * P * IKC.t()) + (K * K.t()) * R;
         xf[k] = x;
         Pf[k] = P;
-        x = ColVec<2>(sys.A * x) + ColVec<2>(sys.B * log.u[k]);
-        P = Matrix<2, 2>(sys.A * P * sys.A.t()) + Q;
+        x = (sys.A * x) + (sys.B * log.u[k]);
+        P = (sys.A * P * sys.A.t()) + Q;
         xp[k] = x;
         Pp[k] = P;
     }
@@ -116,10 +124,10 @@ DenseRts dense_rts(const StateSpace<2, 1, 1, double, 2, 1>& sys, const Matrix<2,
     out.x[N - 1] = xf[N - 1];
     out.P[N - 1] = Pf[N - 1];
     for (size_t k = N - 1; k-- > 0;) {
-        const auto         Gt = mat::cholesky_solve(Pp[k], Matrix<2, 2>(sys.A * Pf[k])); // Gᵀ = P_p⁻¹ A P_f
+        const auto         Gt = mat::cholesky_solve(Pp[k], sys.A * Pf[k]); // Gᵀ = P_p⁻¹ A P_f
         const Matrix<2, 2> G = Gt.value().t();
-        out.x[k] = xf[k] + G * ColVec<2>(out.x[k + 1] - xp[k]);
-        out.P[k] = Pf[k] + Matrix<2, 2>(G * Matrix<2, 2>(out.P[k + 1] - Pp[k]) * G.t());
+        out.x[k] = xf[k] + G * (out.x[k + 1] - xp[k]);
+        out.P[k] = Pf[k] + (G * (out.P[k + 1] - Pp[k]) * G.t());
     }
     return out;
 }
@@ -294,6 +302,53 @@ TEST_SUITE("RTS smoother") {
         CHECK(smoothed <= 2.0 * filtered);
         CHECK(filtered_P < 1e-10);
         CHECK(smoothed_P <= 2.0 * filtered_P);
+    }
+
+    TEST_CASE("RTS smoother - an EKF and a UKF on the cart's discrete step smooth as its KalmanFilter does") {
+        const auto         log = cart_log();
+        const ColVec<2>    x0{0.5, -0.2};
+        const Matrix<2, 2> P0 = Matrix<2, 2>::identity();
+        const Matrix<2, 2> Qd = cart_noise<double>();
+        KalmanFilter       kf{cart<double>(), design::KalmanNoise<2, 1, double>{.Q = Qd, .R = Matrix<1, 1>{{kCartR}}}, x0, P0};
+        const auto         ref = sim::smooth(kf, log.u, [&](auto& f, size_t k) { f.update(log.y[k]); });
+        REQUIRE(ref.success);
+        const auto read = [&](auto& f, size_t k) { f.update(Angle<double>{}, log.y[k], Matrix<1, 1>{{kCartR}}); };
+        const auto step = [](const ColVec<2>& x, const ColVec<1>& u) { return CartStep{}(x, u); };
+        const auto exact = sim::smooth(ExtendedKalmanFilter{CartStep{}, {.Q = Qd}, x0, P0}, log.u, read);               // Φ from the model's jacobian
+        const auto diffs = sim::smooth(ExtendedKalmanFilter{DiscreteModel{step, kTs}, {.Q = Qd}, x0, P0}, log.u, read); // Φ by central differences
+        const auto sigma = sim::smooth(UnscentedKalmanFilter{CartStep{}, {.Q = Qd}, x0, P0}, log.u, read);
+        REQUIRE(exact.success);
+        REQUIRE(diffs.success);
+        REQUIRE(sigma.success);
+        // The largest difference from the KalmanFilter's smoothed estimate and covariance, and from its filtered ones.
+        const auto gap = [&](const auto& res) {
+            double x = 0.0;
+            double P = 0.0;
+            double x_f = 0.0;
+            double P_f = 0.0;
+            for (size_t k = 0; k < kSteps; ++k) {
+                for (size_t i = 0; i < 2; ++i) {
+                    x = std::max(x, std::abs(res.x[k][i] - ref.x[k][i]));
+                    x_f = std::max(x_f, std::abs(res.x_filtered[k][i] - ref.x_filtered[k][i]));
+                    for (size_t j = 0; j < 2; ++j) {
+                        P = std::max(P, std::abs(res.P[k](i, j) - ref.P[k](i, j)));
+                        P_f = std::max(P_f, std::abs(res.P_filtered[k](i, j) - ref.P_filtered[k](i, j)));
+                    }
+                }
+            }
+            return std::array<double, 4>{x, P, x_f, P_f};
+        };
+        const auto e = gap(exact);
+        const auto d = gap(diffs);
+        const auto s = gap(sigma);
+        // Each agrees with the KalmanFilter to its own rounding (the UKF's at α = 10⁻³, eps/γ²), as filtered so smoothed.
+        CHECK(e[0] < 1e-11);
+        CHECK(e[1] < 1e-13);
+        CHECK(d[0] < 1e-9);
+        CHECK(d[1] < 1e-10);
+        CHECK(s[0] < 1e-7);
+        CHECK(s[1] < 1e-11);
+        CHECK(s[0] <= 2.0 * s[2]);
     }
 
     TEST_CASE("RTS smoother - write_csv takes the result, and a filter that is not valid smooths nothing") {
