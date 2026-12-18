@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-17
+
+0.6.0 fixed: float filter sections that reported success with a pole on or outside the unit circle, NaN readings and arguments that passed several guards, and QP and cost designs that ran to their limit or gave the wrong reason. One change breaks: `ESKFOrientationFilter::step` with a magnetometer takes the local field every time.
+
 ### Added
 
 - Each release has `damp-library.zip` and `damp-library.tar.gz`, the headers without the tests and examples, for an include path or CMake's `FetchContent` by `URL`.
@@ -17,7 +21,7 @@ and [known limitations](docs/known_limitations.md)).
 
 - Breaking: `ESKFOrientationFilter::step` with a magnetometer takes gravity and the local field every time, `step(accel, gyro, mag, dt, g_nav, m_nav)`. The default field, level and of magnitude 1, pulled the tilt of a filter that reads a real one (#516).
 - Passing a `y_ref` to a regulator, as `law.step(y_ref, x)` on a plain LQR, now fails to compile with the fix in the error (add `design::TrackedOutputs{}`) instead of "no matching function".
-- The float second-order sections (high-pass, notch, band-pass, all-pass, peaking, and shelves) hold their low frequencies more closely: 1 + a1 + a2 is off by 14 % at fc·Ts = 1e-4 where it was up to 49 %.
+- The float second-order sections (high-pass, notch, band-pass, all-pass, peaking, and shelves) hold their low frequencies more closely: 1 + a1 + a2 is off by 14 % at fc·Ts = 1e-4 where it was up to 49 %. The tick itself still settles a float low-pass at fs/10⁴ up to 25 % off its DC gain (#519).
 
 ### Fixed
 
@@ -638,6 +642,7 @@ Runtime controllers and estimators default to `float`; design synthesis defaults
 
 See [docs/known_limitations.md](docs/known_limitations.md).
 
+[0.6.1]: https://github.com/Wetmelon/damp/releases/tag/v0.6.1
 [0.6.0]: https://github.com/Wetmelon/damp/releases/tag/v0.6.0
 [0.5.2]: https://github.com/Wetmelon/damp/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Wetmelon/damp/releases/tag/v0.5.1

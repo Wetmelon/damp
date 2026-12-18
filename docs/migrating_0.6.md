@@ -156,3 +156,11 @@ A sampled `design::notch` or `design::bandpass` is now `center/Q` wide at −3 d
 | 0.5 | 0.6 |
 | --- | --- |
 | `res.truncation`, the weight of the first sample past the preview | `res.output_miss`, the largest output error for a unit step that enters at the end of the preview. It can exceed 1, so choose any threshold again |
+
+## 0.6.1: the MARG filter's local field
+
+`ESKFOrientationFilter::step` with a magnetometer has no defaults for gravity and the local field ([#516](https://github.com/Wetmelon/damp/issues/516)). The default field, level and of magnitude 1, matched no magnetometer, and pulled the tilt of a filter that read a real one:
+
+| 0.6.0 | 0.6.1 |
+| --- | --- |
+| `filt.step(accel, gyro, mag, dt)` or `filt.step(accel, gyro, mag, dt, g_nav)` | `filt.step(accel, gyro, mag, dt, g_nav, m_nav)`, with `g_nav = gravity_nav(NavFrame::ENU, kStandardGravity<float>)` and `m_nav` the local field in the navigation frame, in the magnetometer's units |
