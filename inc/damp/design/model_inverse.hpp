@@ -1421,6 +1421,8 @@ struct OutputInverseStore : OutputInverseMatrices<Res, T> {
  */
 template<size_t NX, size_t NU, typename T = float, typename Store = detail::HeldFeedforward<NX, NU, T>>
 struct StateFeedforward {
+    using Command = detail::command_t<NU, T>; ///< What control returns: a number on a plant with one input, else a ColVec<NU, T>
+
     /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
         [[no_unique_address]] Store::PointX x{}; ///< x_op on the model
@@ -1541,7 +1543,7 @@ struct StateFeedforward {
      * @return The input u*, for a law's `u_ref`: a number on a plant with one input, else a ColVec;
      *         absolute about an operating point
      */
-    [[nodiscard]] constexpr detail::command_t<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
+    [[nodiscard]] constexpr Command control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
         ColVec<NU, T> u((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * about_point(x_ref)));
         if constexpr (Store::point) {
             u = detail::plus_column(detail::formed(u), point.u); // the deviation's input, then u_op: u* absolute, rounded once

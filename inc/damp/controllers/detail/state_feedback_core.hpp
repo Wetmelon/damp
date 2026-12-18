@@ -450,12 +450,12 @@ public:
     constexpr StateFeedbackCore() = default;
 
     /**
-     * @brief From a gain on the law's state (no estimator): K = @p K_, valid() when K is all the law
+     * @brief From a gain on the law's state (no estimator): K = @p gain, valid() when K is all the law
      *        runs on (no integrators, target, move limit or handover fade) and every entry is finite.
      */
-    constexpr explicit StateFeedbackCore(const Matrix<NU, NXL + NI, T>& K_)
+    constexpr explicit StateFeedbackCore(const Matrix<NU, NXL + NI, T>& gain)
         requires(!kEstimated && damp::is_same_v<Store, HeldGains>)
-        : K(K_), valid_(kGainOnly && detail::store_admits<KStore>(K_)) {}
+        : K(gain), valid_(kGainOnly && detail::store_admits<KStore>(gain)) {}
 
     /**
      * @brief From an LQ design (any scalar): the gain, and the filter, integrators and target the

@@ -796,7 +796,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
  * `applied()` and `input_target()` return. `u`, `u_ref`, `u_sat`, and `u_ff` take a number too. With
- * more inputs the command is a `ColVec<NU, T>`.
+ * more inputs the command is a `ColVec<NU, T>`. The law names these types: `Command` is the command,
+ * `State` is `x_ref`, a `ColVec` of the plant's states, and `Measurement` is `m`, the plant's state
+ * on a law that measures it, else the readings `y` of its estimator.
  *
  * The declarations under Object functions name the sizes of the forms: `Command` is the command,
  * `T` or `ColVec<NU, T>`; `R` is `y_ref`, a `Reference` or a `Preview`; `NXR` is the size of

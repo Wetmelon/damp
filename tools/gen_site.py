@@ -1100,7 +1100,7 @@ def keyed_items(blocks_: list[ET.Element], c: Corpus) -> list[tuple[list[str], s
 # Types the field tables and Input arguments show under another name: a maintainer's expression,
 # not something to write. A detail:: parameter type shows as what the caller writes for it.
 DISPLAY_TYPES = {
-    "Bounds<detail::weight_size<TQ>(), T>": "Bounds<NI, T>",
+    "Bounds<detail::integral_count<TQ, TE>(), T>": "Bounds<NI, T>",
     "detail::plant_noise<NX, NY, T, NW, NV>": "KalmanNoise",
     "detail::noise_braces_for<NX, NY, T, NW, NV>": "{.Q = …, .R = …}",
     "detail::poles_for<NX, NU, NY, T, NW, Opts>": "{p, …}",

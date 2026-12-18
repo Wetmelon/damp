@@ -719,6 +719,20 @@ constexpr auto kDeducesInALambda = [](auto zero) {
     return damp::is_same_v<decltype(outside), const design::LQRCost<2, 1>> && damp::is_same_v<decltype(scalars), const design::LQRCost<1, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>>;
 };
 static_assert(kDeducesInALambda(0.0f) && kDeducesInALambda(0.0));
+
+//! IntegralAction's spelling for a template (#547): clang deduces nothing there from a literal `.Q`
+//! (llvm/llvm-project#114870), so the option is declared outside it, `.paired_inputs` and all, and
+//! passed in; a `.Q` that depends on the template deduces where it is.
+constexpr design::IntegralAction kPairedOutside{.Q = 80.0, .paired_inputs = {0}};
+static_assert(kPairedOutside.NI == 1 && kPairedOutside.paired == 1 && kPairedOutside.paired_inputs[0] == 0);
+template<typename T>
+constexpr bool paired_integral_in_a_template(T q) {
+    constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {-1.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+    const auto           outside = design::state_feedback(plant, 0.01, design::LQRCost{.Q = diag(10.0, 1.0), .R = 1.0}, kPairedOutside);
+    const auto           dependent = design::state_feedback(plant, 0.01, design::LQRCost{.Q = diag(10.0, 1.0), .R = 1.0}, design::IntegralAction{.Q = q, .paired_inputs = {0}});
+    return outside.success && dependent.success && outside.K == dependent.K;
+}
+static_assert(paired_integral_in_a_template(80.0));
 } // namespace
 
 TEST_CASE("LQRCost, ActuatorLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
@@ -766,6 +780,13 @@ TEST_CASE("LQRCost, ActuatorLimits, DemandLimit, TrackedOutputs, the disturbance
     constexpr auto       by_deduced = design::state_feedback(plant, 0.01, lqi, ia);
     constexpr auto       by_spelled = design::state_feedback(plant, 0.01, LQRCost<2, 1>{.Q = diag(10.0, 1.0), .R = 1.0}, IntegralAction<double>{.Q = 80.0, .tracking_time = 0.5});
     static_assert(by_deduced.success && by_deduced.K == by_spelled.K);
+
+    //! The tick forms' argument types by name (#547): x_ref a State, the plant's; m a Measurement,
+    //! the state on a measured state and the readings through a filter; u a Command.
+    using Measured = decltype(StateFeedback{by_deduced});
+    using Filtered = decltype(StateFeedback{design::state_feedback(plant, 0.01, lqi, design::ObserverPoles{0.5, 0.55}, ia)});
+    static_assert(damp::is_same_v<Measured::State, ColVec<2>> && damp::is_same_v<Measured::Measurement, ColVec<2>> && damp::is_same_v<Measured::Command, double>);
+    static_assert(damp::is_same_v<Filtered::State, ColVec<2>> && damp::is_same_v<Filtered::Measurement, ColVec<1>> && damp::is_same_v<Filtered::Command, double>);
 
     //! Named with a scalar R, the cost designs as the same cost inline (#258).
     constexpr auto named_scalar = design::state_feedback(plant, 0.01, kScalarR);

@@ -555,10 +555,12 @@ template<typename Terms, typename... Opts>
  * @par Inside a template, with Clang
  * Inside a template, Clang (18 to 23 at least) deduces nothing from a `.Q` set to a literal or a
  * constant (llvm/llvm-project#114870). `IntegralAction{.Q = 80.0}` is then an `IntegralAction<>`,
- * and the design does not compile. Declare the option outside the template,
- * `constexpr design::IntegralAction kIntegral{.Q = 80.0, .outputs = {1}};`, and pass it in, or name
- * the type of `.Q`: `IntegralAction<double>{.Q = 80.0}`. Other options deduced from their fields
- * have the same limitation (docs/known_limitations.md).
+ * and the design does not compile. Declare the option outside the template and pass it in, which
+ * works with every field, `.outputs` and `.paired_inputs` included:
+ * `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. A `.Q` that
+ * depends on the template's arguments deduces where it is. Without a list, naming the type of `.Q`
+ * works too: `IntegralAction<double>{.Q = 80.0}`. Other options deduced from their fields have the
+ * same limitation (docs/known_limitations.md).
  *
  * @par Algorithm
  * Conditional integration decides per input. The step of the integrators pushes the inputs by

@@ -326,6 +326,14 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         CHECK(max_abs(got - u) <= 64.0 * kEps * 4.0);
     }
 
+    TEST_CASE("StateFeedforward::Command names what control returns: a number on one input, else a ColVec (#547)") {
+        using Two = StateFeedforward<5, 2, double>;
+        using One = StateFeedforward<3, 1, float>;
+        static_assert(std::is_same_v<Two::Command, ColVec<2, double>> && std::is_same_v<decltype(Two{}.control(ColVec<5>{}, ColVec<5>{})), Two::Command>);
+        static_assert(std::is_same_v<One::Command, float> && std::is_same_v<decltype(One{}.control(ColVec<3, float>{}, ColVec<3, float>{})), One::Command>);
+        CHECK(One{}.control(ColVec<3, float>{}, ColVec<3, float>{}) == 0.0f); // no design: 0
+    }
+
     TEST_CASE("state_feedforward refuses a rank-deficient B and a continuous model") {
         const StateSpace alike{
             .A = Matrix<3, 3>::identity() * 0.9,

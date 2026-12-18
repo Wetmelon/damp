@@ -96,7 +96,9 @@ namespace damp {
  *
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
  * `applied()` returns. `u`, `u_ref`, `u_sat`, `u_ff`, and a one-entry `y_ref`, `d`, or `m` take a
- * number too. With more inputs the command is a `ColVec<NU, T>`.
+ * number too. With more inputs the command is a `ColVec<NU, T>`. The law names these types:
+ * `Command` is the command, `State` is `x_ref`, a `ColVec` of the plant's states, and `Measurement` is
+ * `m`, the plant's state on a law that measures it, else the readings `y` of its estimator.
  *
  * @par Reference
  * A regulator takes no `y_ref`. It drives the state to 0, or to the operating point of a design
@@ -230,14 +232,14 @@ struct StateFeedback
     constexpr StateFeedback() = default;
 
     /**
-     * @brief Runs the gain @p K_ on the measured state, valid when every entry is finite.
+     * @brief Runs the gain @p gain, K in u = −K·x, on the measured state, valid when every entry is finite.
      *
      * A move limit needs a design's sample period, so a law with one is not valid from a gain
      * alone.
      */
-    constexpr explicit StateFeedback(const Matrix<NU, NX, T>& K_)
+    constexpr explicit StateFeedback(const Matrix<NU, NX, T>& gain)
         requires(!Core::kEstimated && NI == 0 && NZ == 0 && NID == 0 && NM == 0 && !HO && damp::is_same_v<Store, detail::HeldGains>)
-        : Core(K_) {}
+        : Core(gain) {}
 
     /**
      * @brief Runs a design of `design::state_feedback`, with any options and in any scalar.
