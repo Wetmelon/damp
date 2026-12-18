@@ -82,6 +82,8 @@ The `matlab::` namespace gives familiar MATLAB®-style names, not a drop-in Cont
 - [Find a tool](find_a_tool.md): the design or the block for a task, and what Damp calls the functions you know from MATLAB®.
 - [Guide](guide.md): where a design runs, delays, limits and anti-windup, who owns a law, bumpless transfer, and the order of a tick.
 - [Examples](../examples/README.md): folders to copy, each with a deploy header, a sketch, and a simulation that runs the same law.
+- [Configuration](configuration.md): the profile header, ETL instead of the standard library, and the math backends, your own included.
+- [MATLAB® names](https://wetmelon.github.io/damp/matlab.html): the `matlab::` aliases by group, with what each returns.
 - [REFERENCE.md](../REFERENCE.md): every public name, and [design_calls.md](design_calls.md): the options each design takes.
 - [Known limitations](known_limitations.md) and [known issues](known_issues.md), compiler bugs included.
 - Upgrading: [from 0.5](migrating_0.6.md), [from 0.4](migrating_0.5.md), and [from 0.3](migrating_0.4.md).

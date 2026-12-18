@@ -8,8 +8,7 @@
 
 /**
  * @file pattern_matrix.hpp
- * @brief A matrix whose zeros and ones are known at compile time and whose other entries are values:
- *        runtime ones, or constants of the type
+ * @brief Holds a matrix whose zeros and ones are known at compile time, its other entries run-time values or constants of the type.
  *
  * One SparsityPattern describes every matrix whose structure is known at compile time, and one
  * class holds it: PatternMatrix, its values held as members (a Jacobian filled every tick, the gains

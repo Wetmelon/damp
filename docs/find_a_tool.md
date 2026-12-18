@@ -68,6 +68,8 @@ Start by copying an example folder. Its SIL calls the same tick as its sketch.
 
 ## By the name you know
 
+Every `matlab::` alias, grouped as MATLAB®'s documentation groups them, is on [MATLAB® names](https://wetmelon.github.io/damp/matlab.html).
+
 | If you are looking for…                 | Use this in Damp                                                                                                 |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `ss`, `tf`, `zpk`                       | `StateSpace`, `TransferFunction`, `ZPK`; or `matlab::ss` / `tf` / `zpk` on the host                              |

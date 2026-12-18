@@ -110,6 +110,7 @@ BLOCKS: dict[str, list[str]] = {
     "Discretization": ["systems/discretization.hpp"],
     "Realizations and zeros": ["systems/realization.hpp", "systems/zeros.hpp"],
     "Nonlinear models": ["systems/dynamics.hpp", "systems/friction.hpp"],
+    "Concepts: models, laws, and estimators": ["concepts.hpp"],
     "Riccati and Lyapunov equations": ["design/riccati.hpp", "design/lyapunov.hpp"],
     "Stability tests": ["design/stability.hpp"],
     "Frequency response and margins": ["analysis/frequency.hpp", "analysis/disk_margin.hpp", "analysis/sensitivity.hpp", "analysis/norms.hpp", "analysis/poles.hpp"],
@@ -122,6 +123,7 @@ BLOCKS: dict[str, list[str]] = {
     "Factorizations and linear solves": ["matrix/decomposition.hpp", "matrix/solve.hpp"],
     "Eigenvalues and singular values": ["matrix/eigen.hpp", "matrix/generalized_eigen.hpp", "matrix/svd.hpp"],
     "Matrix functions": ["matrix/functions.hpp"],
+    "Sparse and constant matrices": ["matrix/pattern_matrix.hpp", "matrix/const_matrix.hpp"],
     "Scalar math": ["math/math.hpp", "math/trig.hpp", "math/complex.hpp"],
     "Angles in turns": ["math/turns.hpp", "math/split_real.hpp"],
     "Rotations and frames": ["math/geometry.hpp", "math/transforms.hpp"],
@@ -141,16 +143,33 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Estimate": ["ComplementaryEstimate"],
     "More": [],
 }
-MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models"]
+MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: models, laws, and estimators"]
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
-MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Matrices and vectors", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
+MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Matrices and vectors", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
+
+# The MATLAB® names page (matlab.html), grouped as python-control's MATLAB compatibility page is: each matlab:: name in
+# one group. A name matlab.hpp takes from another namespace with a using-declaration (bode, step) shows that function.
+MATLAB_GROUPS: dict[str, list[str]] = {
+    "Creating models": ["tf", "ss", "zpk", "pid", "pidstd", "pidstd2", "make1DOF", "make2DOF"],
+    "Model conversion": ["ss2tf", "tf2zpk", "zpk2tf", "ss2zpk", "tf2sos", "zp2sos", "ss2ss", "canon", "ssbal", "prescale", "c2d", "d2d", "upsample", "pade", "thiran"],
+    "Model simplification": ["minreal", "balreal", "balred", "modred", "hankelsv"],
+    "System gain and dynamics": ["pole", "tzero", "eig", "dcgain", "norm", "hinfnorm", "bandwidth", "isstable", "damp", "pzmap"],
+    "Time-domain analysis": ["step", "impulse", "initial", "lsim", "stepinfo", "lsiminfo"],
+    "Frequency-domain analysis": ["bode", "nyquist", "nichols", "sigma", "margin", "allmargin", "diskmargin", "rlocus", "linspace", "logspace"],
+    "Compensator design": ["lqr", "dlqr", "lqrd", "lqry", "lqi", "lqg", "lqgreg", "lqgtrack", "reg", "place", "acker", "pidtune", "fir1"],
+    "Estimator design": ["kalmd", "dlqe", "estim"],
+    "State-space analysis": ["ctrb", "obsv", "ctrbf", "obsvf", "gram"],
+    "Matrix equations and linear algebra": ["lyap", "dlyap", "lyapchol", "dlyapchol", "expm", "logm", "sqrtm", "svd", "pinv", "null", "blkdiag", "diag", "eye", "ones"],
+    "Linearization and optimization": ["linmod", "quadprog"],
+}
+MATLAB_PAGE = "matlab.html"
 
 BUILDER_ROW = {k: r for r, ks in BUILDER_ROWS.items() for k in ks}  # a design page's Options list has the same groups; style.css colors each (.g-limits)
 
 # Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
 # redefine MathBackend when compiled alone.
 SKIP_DIRS: set[str] = set()
-SKIP_FILES = {"plot_plotly.hpp", "series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29_backend.hpp", "matlab.hpp", "workbench.hpp"}
+SKIP_FILES = {"plot_plotly.hpp", "series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29_backend.hpp", "workbench.hpp"}
 
 GITHUB = "https://github.com/Wetmelon/damp"
 SITE_URL = "https://wetmelon.github.io/damp/"  # where make site-publish puts it
@@ -1052,7 +1071,7 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
         topics += [line(page, f"design::{n}" if page.startswith("design.") else n, about) for _, ls in t.folded for page, n, about in ls] + [""]
     # The rules first, then the docs, then each page without what only a reader of the method needs.
     skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples|Designs|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
-    order = [page for _, _, page in DOCS[:START_DOCS - 1]] + [page_file(k, n) for k in ("design", "option", "spec") for _, ns in CATEGORIES[k] for n in ns if n not in MORE]
+    order = [page for _, _, page in DOCS[:START_DOCS] if page != "examples.html"] + [page_file(k, n) for k in ("design", "option", "spec") for _, ns in CATEGORIES[k] for n in ns if n not in MORE]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     words = lambda code: "".join(re.sub(r"//[^\n]*", "", code).split())  # noqa: E731: clang-format wraps the check's copy its own way
@@ -1169,7 +1188,7 @@ def head_meta(file: str, title: str, body: str) -> str:
 def layout(file: str, title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
     """The page @p file: the top bar (tab: the page's kind, or a doc's page), the sidebar, the body, and the page's contents."""
     toc_html = "".join(f'<a href="#{a}">{esc(t)}</a>' for a, t in toc)
-    guides = tuple(page for _, _, page in DOCS[:START_DOCS - 1])  # Examples has a tab of its own
+    guides = tuple(page for _, _, page in DOCS[:START_DOCS] if page != "examples.html")  # Examples has a tab of its own
     tabs = [(guides, guides[0], "Guide"), (("examples.html",), "examples.html", "Examples"), (("design", "runtime", "block"), "designs.html", "Topics"), (("full", "option", "spec"), FULL_LISTS[0][3], "Reference")]
     tabs_html = "".join(f'<a href="{h}"{" aria-current=page" if tab in k else ""}>{t}</a>' for k, h, t in tabs)
     return f"""<!DOCTYPE html>
@@ -1273,7 +1292,7 @@ def nav_html(current: str, tree: list[Topic]) -> str:
             folded += f'<details class="cat sub"{" open" if on else ""}><summary>{heading}</summary>{"".join(link(*ln) for ln in ls)}</details>' if ls else ""
         is_open = " open" if inside or any(page == current for page, _, _ in t.links) else ""
         out.append(f'<details class="cat" name="topic"{is_open}><summary>{link(topic_file(t.title), t.title)}</summary>{"".join(link(*ln) for ln in t.links)}{folded}</details>')
-    lists = [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
+    lists = [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [("MATLAB® names", "", MATLAB_PAGE)] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
     out += ["</div>", docs("Full list", lists), docs("Releases", DOCS[START_DOCS:]), "</div>"]
     return "".join(out)
 
@@ -1888,9 +1907,9 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
 
 
 def block_symbols(title: str, c: Corpus) -> list[ET.Element]:
-    """The types, then the enums and the functions, of a BLOCKS entry's headers; a runtime with a page of its own is left out."""
+    """The concepts, the types, then the enums and the functions, of a BLOCKS entry's headers; a runtime with a page of its own is left out."""
     placed = {n for _, ns in CATEGORIES["runtime"] for n in ns}
-    return [e for tag in ("record", "enum", "function") for h in BLOCKS[title] for e in c.symbols_of(h, (tag,)) if e.findtext("name") not in placed]
+    return [e for tag in ("concept", "record", "enum", "function") for h in BLOCKS[title] for e in c.symbols_of(h, (tag,)) if e.findtext("name") not in placed]
 
 
 def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, str]]]:
@@ -1905,6 +1924,9 @@ def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, st
         if e.tag == "record" and brief(e, c):
             text, _ = split_sections(e.find("doc/document"))
             section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c) + fields_table(e, c) + function_rows([f for f in constructors(e, c) + own_functions(e, c) if brief(f, c)], c), toc, body)
+        elif e.tag == "concept" and brief(e, c):
+            text, _ = split_sections(e.find("doc/document"))
+            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c), toc, body)
         elif e.tag == "enum":
             consts = [c.by_id[i] for i in (e.findtext("constants") or "").split() if i in c.by_id]
             section(name, name, f"<p>{stopped(brief(e, c))}</p>" + table(["Value", "Meaning"], [[f"<code>{esc(v.findtext('name'))}</code>", stopped(brief(v, c))] for v in consts]), toc, body)
@@ -1912,9 +1934,39 @@ def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, st
     return "\n".join(body), toc
 
 
+def matlab_functions(c: Corpus) -> dict[str, list[ET.Element]]:
+    """Each name of matlab::, the functions it calls by: its own overloads, or those a using-declaration in matlab.hpp takes from another namespace."""
+    taken = {n: (ns if ns.startswith("damp") else f"damp::{ns}") for ns, n in re.findall(r"^using (\w+(?:::\w+)*)::(\w+);", (INC / "damp" / "matlab.hpp").read_text(encoding="utf-8"), re.M)}
+    out: dict[str, list[ET.Element]] = {}
+    for f in c.root.iter("function"):
+        n, sc = f.findtext("name") or "", c.scope(f)
+        if f.find("loc/defLoc") is not None and (sc == "damp::matlab" or taken.get(n) == sc):
+            out.setdefault(n, []).append(f)
+    return out
+
+
+def matlab_page(c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+    """The MATLAB® names, by group: each one's forms and briefs, as python-control's MATLAB compatibility page lists its."""
+    fns = matlab_functions(c)
+    grouped = {n for ns in MATLAB_GROUPS.values() for n in ns}
+    loose = sorted(n for n in fns if n not in grouped)
+    missing = sorted(n for n in grouped if n not in fns)
+    if loose or missing:
+        sys.exit(f"gen_site: MATLAB_GROUPS in tools/gen_site.py: {'no group for ' + ', '.join(loose) if loose else ''}{'; ' if loose and missing else ''}{'no function named ' + ', '.join(missing) if missing else ''}")
+    body = ['<h1 class="title">MATLAB® names</h1>', '<p class="lede">The <code>matlab::</code> names, for Control System Toolbox habits. Include <code>damp/workbench.hpp</code>. '
+            "Each calls Damp's own function, so its argument order, defaults, and result are Damp's: these are MATLAB®'s names, not drop-in MATLAB®. "
+            'Where MATLAB® returns a bare gain or matrix, the name does too; a design returns its result, whose <code>success</code> and <code>status</code> say whether it worked.</p>',
+            f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/damp/matlab.hpp"><b>&lt;damp/matlab.hpp&gt;</b></a></span></div>']
+    toc: list[tuple[str, str]] = []
+    for group, names in MATLAB_GROUPS.items():
+        section(slug(group), group, function_rows([f for n in names for f in fns[n] if brief(f, c)], c), toc, body)
+    return "\n".join(body), toc
+
+
 def file_brief(header: str) -> str:
-    """A header's own @brief, under its @file, as one line ended by a full stop: MrDocs drops a file's comment."""
-    m = re.search(r"@file[^\n]*\n\s*\*\s*@brief\s+(.*?)\n\s*\*\s*(?:\n|/|@)", (INC / "damp" / header).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)
+    """A header's own @brief, under its @file, as one line ended by a full stop: MrDocs drops a file's comment. It ends at a blank
+    comment line, the next tag, or the comment's end, on its own line or on the brief's last."""
+    m = re.search(r"@file[^\n]*\n\s*\*\s*@brief\s+(.*?)\s*(?:\*/|\n\s*\*\s*(?:\n|/|@))",(INC / "damp" / header).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)
     return stopped(re.sub(r"\s*\n\s*\*\s*", " ", m.group(1)).strip()) if m else ""
 
 
@@ -1945,6 +1997,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first STA
     ("Find a tool", "docs/find_a_tool.md", "find-a-tool.html"),
     ("Guide", "docs/guide.md", "guide.html"),
     ("Examples", "examples/README.md", "examples.html"),
+    ("Configuration", "docs/configuration.md", "configuration.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
     ("Migrating to 0.6", "docs/migrating_0.6.md", "migrating-0.6.html"),
     ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),
@@ -1959,7 +2012,7 @@ FULL_LISTS = [
     ("Reference index", "idx", "REFERENCE_INDEX.md", "reference-index.html", 'Every public name of the library, from A to Z. The <a href="reference.html">reference</a> has the same names by domain.'),
 ]
 DOC_PAGES |= {src: page for _, _, src, page, _ in FULL_LISTS}
-START_DOCS = 4  # the sidebar's Start here; the rest are its Releases
+START_DOCS = 5  # the sidebar's Start here; the rest are its Releases
 
 
 TYPE_PAGES: dict[str, str] = {}  # an option's or a spec's name -> its page, for a doc's link to its header
@@ -2214,6 +2267,10 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
     for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
         m = re.search(r"@brief\s+(.*)", h.read_text(encoding="utf-8"))
         add(f"{GITHUB}/tree/main/{h.parent.relative_to(ROOT).as_posix()}", h.parent.name, "Example", esc(m.group(1).strip()) if m else "", h.parent.parent.name)
+    aliases = matlab_functions(c)
+    for group, names in MATLAB_GROUPS.items():
+        for n, fs in ((n, aliases.get(n, [])) for n in names):
+            add(f"{MATLAB_PAGE}#{slug(group)}", f"matlab::{n}", "MATLAB® names", next((brief(f, c) for f in fs if brief(f, c)), ""))
     have = {e[1] for e in out}
     import gen_reference  # full_lists() has read it, from the repo root
     for name, _, domain, text, link in gen_reference.flat:
@@ -2353,6 +2410,7 @@ def main() -> int:
         write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), page)
     for file, title, page in full_lists(c):
         write(file, title, '<a href="index.html">Home</a>', page, "full")
+    write(MATLAB_PAGE, "MATLAB® names", '<a href="index.html">Home</a>', matlab_page(c), "full")
     write("options.html", "Options", "", types_index("option", option_recs, c, takers), "option")
     write("specs.html", "Specs", "", types_index("spec", spec_recs, c, takers), "spec")
     order = ["index.html"] + [pg for _, _, pg in DOCS] + ["designs.html"] + [page_file(k, n) for cat, _ in CATEGORIES["design"] for k in ("design", "runtime", "block") for n in in_topic(k, cat)]

@@ -7,8 +7,7 @@
 
 /**
  * @file concepts.hpp
- * @brief The library-wide runtime taxonomy: C++20 concepts pinning the per-tick
- *        vocabulary every controller, estimator, and signal source follows.
+ * @brief Names the shapes Damp's code expects: Dynamics and Measurement for a model's f and h, and the tick every controller, estimator, and signal source follows.
  *
  * First-principles roles, by signal signature (reference r, measurement y,
  * command u, state x — reference-first argument order everywhere):

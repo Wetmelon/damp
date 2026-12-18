@@ -8,8 +8,7 @@
 
 /**
  * @file const_matrix.hpp
- * @brief A matrix known at compile time: its product with a vector is its nonzero terms and nothing else
- */
+ * @brief Holds a matrix known at compile time, whose product with a vector multiplies only its nonzeros. */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"

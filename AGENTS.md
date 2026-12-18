@@ -23,7 +23,7 @@ tree.
 | Public API table | [REFERENCE.md](REFERENCE.md) (regen: `make refs` or `python3 tools/gen_reference.py`) |
 | API shape: design calls, delays, ticks, limits, errors, the `Law` spellings | [docs/architecture.md](docs/architecture.md) |
 | Option matrices, one line per design | [docs/design_calls.md](docs/design_calls.md) |
-| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/getting_started.md (a first law, then build setup), docs/find_a_tool.md (tasks, and the names users know), docs/guide.md (limits, delays, ownership, handover, the tick), examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design function, option, spec, and runtime from the headers |
+| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/getting_started.md (a first law, then build setup), docs/configuration.md (the profile and the math backends), docs/find_a_tool.md (tasks, and the names users know), docs/guide.md (limits, delays, ownership, handover, the tick), examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design function, option, spec, and runtime from the headers |
 | Developer front door | [README.md](README.md) (a short blurb for users, then how Damp is built and checked), [docs/architecture.md](docs/architecture.md), [docs/design_calls.md](docs/design_calls.md) |
 
 ## Build and test
