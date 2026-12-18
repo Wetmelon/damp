@@ -209,7 +209,7 @@ TEST_SUITE("PatternMatrix") {
 
     TEST_CASE("its values as constants of the type: the same products, in no storage") {
         static constexpr Matrix kF{{1.0, 0.25, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.5, 0.0, 0.75, 1.0}, {0.0, 0.0, 0.0, 1.0}};
-        using Constant = detail::ConstantMasked<kF>;
+        using Constant = ConstMatrix<kF>;
         static_assert(std::is_empty_v<Constant> && Constant::constant && Constant::NV == 3);
         static_assert(std::is_same_v<Constant::Pattern, SparsityPattern<4, 4>>);
         const PatternMatrix<detail::pattern_of<kF>, double> held{kF};
@@ -438,7 +438,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     inline constexpr auto kAngleAndProjection = SparsityPattern<2, 4>{}.unit_diagonal(0, 0, 1).values(1, 0, 1, 1).values(1, 2, 1, 1);
 
     struct ReadingOnPattern {
-        ColVec<2>                                  operator()(const ColVec<4>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[0], x[2] * std::cos(x[0])}; }
+        ColVec<2>                                                operator()(const ColVec<4>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[0], x[2] * std::cos(x[0])}; }
         [[nodiscard]] PatternMatrix<kAngleAndProjection, double> jacobian(const ColVec<4>& x, const ColVec<1>& /*u*/) const {
             PatternMatrix<kAngleAndProjection, double> C{};
             C.at<1, 0>() = -x[2] * std::sin(x[0]);
@@ -448,7 +448,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     };
 
     struct ReadingDense {
-        ColVec<2>                    operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ReadingOnPattern{}(x, u); }
+        ColVec<2>                                  operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ReadingOnPattern{}(x, u); }
         [[nodiscard]] MeasurementJacobian<4, 1, 2> jacobian(const ColVec<4>& x, const ColVec<1>& u) const { return {.C = ReadingOnPattern{}.jacobian(x, u).to_matrix()}; }
     };
 

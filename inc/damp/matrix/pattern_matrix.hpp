@@ -44,7 +44,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/const_matrix.hpp"
 #include "damp/matrix/core.hpp"
 
 namespace damp {
@@ -174,6 +173,29 @@ struct SparsityPattern {
 namespace detail {
 
 /**
+ * @brief The columns of row @p R of @p M whose entry is not its type's zero: their count and their
+ *        indices. @p M is anything with rows(), cols(), and a constexpr operator(): a matrix, or a
+ *        sparsity pattern.
+ */
+template<const auto& M, size_t R>
+inline constexpr auto nonzero_columns = [] {
+    using Stored = damp::remove_cvref_t<decltype(M)>;
+    using Value = damp::remove_cvref_t<decltype(M(R, size_t{0}))>;
+    struct Columns {
+        size_t                              n{0};
+        damp::array<size_t, Stored::cols()> col{};
+    };
+    Columns out{};
+    for (size_t c = 0; c < Stored::cols(); ++c) {
+        if (M(R, c) != Value{}) {
+            out.col[out.n] = c;
+            ++out.n;
+        }
+    }
+    return out;
+}();
+
+/**
  * @brief The layout of @p P's values: for each entry, by row, its place among the entries the pattern
  *        holds as values, which are numbered by row, then by column
  *
@@ -284,7 +306,7 @@ struct ConstantValues {
             }
             return true;
         }(),
-        "Law<kRes, T>: an entry of a matrix of the design is not finite in the runtime's scalar T."
+        "ConstMatrix, or Law<kRes, T>: an entry of the constant matrix (a matrix of the design) is not finite in its scalar T."
     );
 
     /** @brief Value @p K, a constant expression in any build. */
@@ -372,7 +394,7 @@ constexpr void masked_rows(ColVec<NOut, T>& out, const PatternMatrix<P, T, V>& m
  * constant index, so a small result stays in registers.
  *
  * The product with a vector of every PatternMatrix, and so of every matrix of a `constexpr`
- * design's Law and its ::Tunable (detail::MaskedOf, detail::ConstantMasked).
+ * design's Law and its ::Tunable (detail::MaskedOf, ConstMatrix).
  *
  * @param m The matrix on its pattern
  * @param x The vector, one entry per column
@@ -758,7 +780,7 @@ namespace detail {
 /**
  * @brief The sparsity pattern of a constant matrix `M`: its exact zeros and ones, and every other
  *        entry a value. A −0 is 0; an entry of 1e-20 is a value like any other. The structure of a
- *        `constexpr` design's Law<kRes, T> (detail::ConstantMasked).
+ *        `constexpr` design's Law<kRes, T> (ConstMatrix).
  */
 template<const auto& M>
 inline constexpr auto pattern_of = [] {
@@ -794,7 +816,7 @@ inline constexpr auto nonzero_pattern = [] {
     return p;
 }();
 
-/** @brief The entries of a constant matrix `M` that pattern_of<M> holds as values, by row, then by column: the constants of its store (detail::ConstantMasked). */
+/** @brief The entries of a constant matrix `M` that pattern_of<M> holds as values, by row, then by column: the constants of its store (ConstMatrix). */
 template<const auto& M>
 inline constexpr auto constant_values = [] {
     using Stored = damp::remove_cvref_t<decltype(M)>;

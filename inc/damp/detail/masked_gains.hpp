@@ -20,7 +20,7 @@
  * | --- | --- | --- |
  * | `Law<kRes, T>::Dense` | none: a dense Matrix, every entry a term | members: every entry |
  * | `Law<kRes, T>::Tunable` | nonzero_pattern of the design's matrix: its zeros, every other entry a value | members: the nonzeros only (MaskedOf) |
- * | `Law<kRes, T>` | pattern_of the design's matrix: its zeros, its ones and its values | constants of the type, read as literals (ConstantMasked) |
+ * | `Law<kRes, T>` | pattern_of the design's matrix: its zeros, its ones and its values | constants of the type, read as literals (ConstMatrix) |
  *
  * An entry the pattern knows is 0 is never written into the code. 0·x is NaN for an infinite x and
  * the sum of −0 and +0 is +0, so a compiler may drop a term of a zero coefficient only under
@@ -33,6 +33,7 @@
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/matrix/const_matrix.hpp"
 #include "damp/matrix/core.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 
@@ -166,10 +167,6 @@ template<size_t R, size_t C, size_t NR, size_t NC, typename T>
 /** @brief Law<kRes, T>::Tunable's store of the design's matrix `M`: its nonzeros, as members, an exact 1 among them (nonzero_pattern), and no storage where it has none. */
 template<const auto& M>
 using MaskedOf = PatternMatrix<nonzero_pattern<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, StoreValues<nonzero_pattern<M>, typename damp::remove_cvref_t<decltype(M)>::value_type>>;
-
-/** @brief Law<kRes, T>'s store of the design's matrix `M`: its zeros no code, its ones no multiply, and its other entries constants of the type (pattern_of). */
-template<const auto& M>
-using ConstantMasked = PatternMatrix<pattern_of<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, ConstantValues<constant_values<M>>>;
 
 /** @brief Whether the store @p S has entry (@p R, @p C) as a term: a store on a pattern where it is not a known 0, a dense one everywhere. */
 template<typename S, size_t R, size_t C>

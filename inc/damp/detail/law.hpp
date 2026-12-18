@@ -311,7 +311,7 @@ template<typename Base, typename T, typename D>
  *        gains and limits from constants of the type, built from @p Res, with nothing assigned to it
  *
  * @p Base reads its gains from the family's store on constants (ConstantGainSet, or for the matrix
- * families the design's nonzeros, ConstantMasked): they take no RAM, sit in flash and fold into the
+ * families the design's nonzeros, ConstMatrix): they take no RAM, sit in flash and fold into the
  * tick, and its set_gains is absent because there is nothing to set. So are its limits, read with
  * limits() and with no set_limits (an MPC's, whose QP data are members, excepted). Its memory is
  * members. The design's checks are Law<kRes, T>'s own, which derives from it, so a failed design

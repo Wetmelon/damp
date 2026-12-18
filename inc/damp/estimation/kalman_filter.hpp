@@ -508,7 +508,7 @@ struct HeldKalman {
  *        KalmanFilter that Law<kRes, T>::Recursive names
  *
  * A, B, C, and D are the design's matrices on their patterns, their values constants of the type
- * (detail::ConstantMasked), so the products A x̂, B u, C x̂, and D u are masked by the design's zeros
+ * (ConstMatrix), so the products A x̂, B u, C x̂, and D u are masked by the design's zeros
  * (detail::sparse_mul): no term for an exact zero (a delay state's), under any floating-point
  * flags, and no multiply for an exact one. The square-root update takes the same A and C, so the
  * products A S and C S skip the same terms. The factors of G Q Gᵀ and H R Hᵀ are constants, and
@@ -549,16 +549,16 @@ struct ConstantKalman {
     static constexpr Matrix<PointType::inputs, 1, T>  kPointU = kPoint.u; ///< u_op
     static constexpr Matrix<PointType::outputs, 1, T> kPointY = kPoint.y; ///< y_op
     template<size_t>
-    using PointX = ConstantMasked<kPointX>; ///< The point's x on the model before d: constants of the type, its zeros no code
-    using PointU = ConstantMasked<kPointU>; ///< The point's u
-    using PointY = ConstantMasked<kPointY>; ///< The point's y
+    using PointX = ConstMatrix<kPointX>; ///< The point's x on the model before d: constants of the type, its zeros no code
+    using PointU = ConstMatrix<kPointU>; ///< The point's u
+    using PointY = ConstMatrix<kPointY>; ///< The point's y
 
     /** @brief A, B, C, and D, by the names the filter reads them under. */
     struct Model {
-        static constexpr ConstantMasked<kA> A{}; ///< A
-        static constexpr ConstantMasked<kB> B{}; ///< B
-        static constexpr ConstantMasked<kC> C{}; ///< C
-        static constexpr ConstantMasked<kD> D{}; ///< D
+        static constexpr ConstMatrix<kA> A{}; ///< A
+        static constexpr ConstMatrix<kB> B{}; ///< B
+        static constexpr ConstMatrix<kC> C{}; ///< C
+        static constexpr ConstMatrix<kD> D{}; ///< D
     };
     /** @brief Q is process_noise: no member. */
     struct ProcessNoise {};

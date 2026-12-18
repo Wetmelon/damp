@@ -1021,18 +1021,18 @@ struct ObserverStore : ObserverMatrices<Res, T> {
 
     /** @brief A, B, C, and D, by the same names: constants of the type. */
     struct ConstantModel {
-        static constexpr ConstantMasked<Matrices::kA> A{}; ///< A
-        static constexpr ConstantMasked<Matrices::kB> B{}; ///< B
-        static constexpr ConstantMasked<Matrices::kC> C{}; ///< C
-        static constexpr ConstantMasked<Matrices::kD> D{}; ///< D
+        static constexpr ConstMatrix<Matrices::kA> A{}; ///< A
+        static constexpr ConstMatrix<Matrices::kB> B{}; ///< B
+        static constexpr ConstMatrix<Matrices::kC> C{}; ///< C
+        static constexpr ConstMatrix<Matrices::kD> D{}; ///< D
     };
 
     using Model = damp::conditional_t<Constant, ConstantModel, MemberModel>; ///< A, B, C, and D
     using Gain = OnDesign<Matrices::kM, Constant>;                           ///< M
     template<size_t N>
-    using PointX = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointX>, ColVec<N, T>>;            ///< The point's x on the model before d: a constant, its zeros no code, or a member, which set_operating_point moves
-    using PointU = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointU>, ColVec<Matrices::NU, T>>; ///< The point's u
-    using PointY = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointY>, ColVec<Matrices::NY, T>>; ///< The point's y
+    using PointX = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointX>, ColVec<N, T>>;            ///< The point's x on the model before d: a constant, its zeros no code, or a member, which set_operating_point moves
+    using PointU = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointU>, ColVec<Matrices::NU, T>>; ///< The point's u
+    using PointY = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointY>, ColVec<Matrices::NY, T>>; ///< The point's y
 
     static constexpr Matrices::Plant model{.A = Matrices::kA, .B = Matrices::kB, .C = Matrices::kC, .D = Matrices::kD, .Ts = Matrices::filter.sys.Ts}; ///< What model() reads on constants
 };

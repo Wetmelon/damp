@@ -1260,14 +1260,14 @@ struct FeedforwardMatrices {
 /** @brief A StateFeedforward's maps on a `constexpr` design's nonzeros: its Law<kRes, T>'s store, constants of the type, or its ::Tunable's, members. */
 template<const auto& Res, typename T, bool Constant>
 struct FeedforwardStore : FeedforwardMatrices<Res, T> {
-    using Matrices = FeedforwardMatrices<Res, T>;                                                                         ///< The design's maps
-    static constexpr bool constant = Constant;                                                                            ///< The maps are constants of the type
-    static constexpr bool point = Matrices::kPoint;                                                                       ///< The feedforward runs about an operating point
-    static constexpr auto about = Matrices::kAbout;                                                                       ///< The design's point parameter
-    using B_pinv = OnDesign<Matrices::kB_pinv, Constant>;                                                                 ///< B⁺
-    using drift = OnDesign<Matrices::kDrift, Constant>;                                                                   ///< B⁺(A − I)
-    using PointX = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointX>, ColVec<Matrices::kPointX.rows(), T>>; ///< x_op on the model: a constant, its zeros no code, or a member, which set_gains moves
-    using PointU = damp::conditional_t<Constant, ConstantMasked<Matrices::kPointU>, ColVec<Matrices::kPointU.rows(), T>>; ///< u_op: a constant, its zeros no code, or a member, which set_gains moves
+    using Matrices = FeedforwardMatrices<Res, T>;                                                                      ///< The design's maps
+    static constexpr bool constant = Constant;                                                                         ///< The maps are constants of the type
+    static constexpr bool point = Matrices::kPoint;                                                                    ///< The feedforward runs about an operating point
+    static constexpr auto about = Matrices::kAbout;                                                                    ///< The design's point parameter
+    using B_pinv = OnDesign<Matrices::kB_pinv, Constant>;                                                              ///< B⁺
+    using drift = OnDesign<Matrices::kDrift, Constant>;                                                                ///< B⁺(A − I)
+    using PointX = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointX>, ColVec<Matrices::kPointX.rows(), T>>; ///< x_op on the model: a constant, its zeros no code, or a member, which set_gains moves
+    using PointU = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointU>, ColVec<Matrices::kPointU.rows(), T>>; ///< u_op: a constant, its zeros no code, or a member, which set_gains moves
 };
 
 /** @brief Where an OutputInverse keeps its maps: in the object, any value at run time; with @p Point (the InversePlant its point is of) the operating point, members. */
@@ -1330,20 +1330,20 @@ struct OutputInverseMatrices {
 /** @brief An OutputInverse's maps on a `constexpr` design's nonzeros: its Law<kRes, T>'s store, constants of the type, or its ::Tunable's, members. */
 template<const auto& Res, typename T, bool Constant>
 struct OutputInverseStore : OutputInverseMatrices<Res, T> {
-    using M = OutputInverseMatrices<Res, T>;                                                                ///< The design's maps
-    static constexpr bool constant = Constant;                                                              ///< The maps are constants of the type
-    static constexpr bool point = M::kPoint;                                                                ///< The inverse runs about an operating point
-    static constexpr auto about = M::kAbout;                                                                ///< The design's point parameter
-    using x_hold = OnDesign<M::kx_hold, Constant>;                                                          ///< x* per unit y*ₖ
-    using u_hold = OnDesign<M::ku_hold, Constant>;                                                          ///< u* per unit y*ₖ
-    using x_preview = OnDesign<M::kx_preview, Constant>;                                                    ///< x* per unit preview step
-    using u_preview = OnDesign<M::ku_preview, Constant>;                                                    ///< u* per unit preview step
-    using zero_dynamics = OnDesign<M::kzero_dynamics, Constant>;                                            ///< The stable zero dynamics
-    using zero_preview = OnDesign<M::kzero_preview, Constant>;                                              ///< Their input per unit preview step
-    using u_zero = OnDesign<M::ku_zero, Constant>;                                                          ///< u* per unit zero-dynamics state
-    using PointX = damp::conditional_t<Constant, ConstantMasked<M::kPointX>, ColVec<M::kPointX.rows(), T>>; ///< x_op on the model: a constant, its zeros no code, or a member, which set_gains moves
-    using PointU = damp::conditional_t<Constant, ConstantMasked<M::kPointU>, ColVec<M::kPointU.rows(), T>>; ///< u_op: a constant, its zeros no code, or a member, which set_gains moves
-    using PointY = damp::conditional_t<Constant, ConstantMasked<M::kPointY>, ColVec<M::kPointY.rows(), T>>; ///< y_op on the controlled outputs: a constant, its zeros no code, or a member, which set_gains moves
+    using M = OutputInverseMatrices<Res, T>;                                                             ///< The design's maps
+    static constexpr bool constant = Constant;                                                           ///< The maps are constants of the type
+    static constexpr bool point = M::kPoint;                                                             ///< The inverse runs about an operating point
+    static constexpr auto about = M::kAbout;                                                             ///< The design's point parameter
+    using x_hold = OnDesign<M::kx_hold, Constant>;                                                       ///< x* per unit y*ₖ
+    using u_hold = OnDesign<M::ku_hold, Constant>;                                                       ///< u* per unit y*ₖ
+    using x_preview = OnDesign<M::kx_preview, Constant>;                                                 ///< x* per unit preview step
+    using u_preview = OnDesign<M::ku_preview, Constant>;                                                 ///< u* per unit preview step
+    using zero_dynamics = OnDesign<M::kzero_dynamics, Constant>;                                         ///< The stable zero dynamics
+    using zero_preview = OnDesign<M::kzero_preview, Constant>;                                           ///< Their input per unit preview step
+    using u_zero = OnDesign<M::ku_zero, Constant>;                                                       ///< u* per unit zero-dynamics state
+    using PointX = damp::conditional_t<Constant, ConstMatrix<M::kPointX>, ColVec<M::kPointX.rows(), T>>; ///< x_op on the model: a constant, its zeros no code, or a member, which set_gains moves
+    using PointU = damp::conditional_t<Constant, ConstMatrix<M::kPointU>, ColVec<M::kPointU.rows(), T>>; ///< u_op: a constant, its zeros no code, or a member, which set_gains moves
+    using PointY = damp::conditional_t<Constant, ConstMatrix<M::kPointY>, ColVec<M::kPointY.rows(), T>>; ///< y_op on the controlled outputs: a constant, its zeros no code, or a member, which set_gains moves
 };
 
 } // namespace detail

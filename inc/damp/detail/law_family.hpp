@@ -106,9 +106,9 @@ struct law_runtime<Res, T, true> {
     using type = law_family_of<Res>::template constant<Res, T>; ///< `Law<kRes, T>`'s base
 };
 
-/** @brief A matrix @p M of a `constexpr` design in its Law's store: constants of the type (ConstantMasked), or in its ::Tunable's, the nonzeros as members (MaskedOf). */
+/** @brief A matrix @p M of a `constexpr` design in its Law's store: constants of the type (ConstMatrix), or in its ::Tunable's, the nonzeros as members (MaskedOf). */
 template<const auto& M, bool Constant>
-using OnDesign = damp::conditional_t<Constant, ConstantMasked<M>, MaskedOf<M>>;
+using OnDesign = damp::conditional_t<Constant, ConstMatrix<M>, MaskedOf<M>>;
 
 /**
  * @brief A runtime's gain set as a member, read as `k_->Kp`: the runtime's own, every term held

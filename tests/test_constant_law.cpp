@@ -179,8 +179,19 @@ TEST_SUITE("ConstMatrix") {
         constexpr ConstMatrix<kSparse> m{};
         static_assert(decltype(m)::rows() == 3 && decltype(m)::cols() == 4);
         CHECK(m(2, 3) == 3.0);
-        const Matrix<3, 4, double>& held = m;
-        CHECK(&held == &kSparse);
+        static_assert(m.to_matrix() == kSparse);
+    }
+
+    TEST_CASE("it is the store a Law holds a design's matrix in: its ones need no multiply, and it multiplies a matrix") {
+        static_assert(std::is_same_v<ConstMatrix<kSparse>, detail::OnDesign<kSparse, true>>);
+        static_assert(ConstMatrix<kSparse>::constant && ConstMatrix<kSparse>::NV == 4); // 0.5, −1, 2, and 3: the 1 is no value
+        static_assert(ConstMatrix<kSparse>::pattern(0, 0) == PatternEntry::one);
+        static constexpr Matrix<4, 2, double> kM{{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}, {7.0, 8.0}};
+        constexpr auto                        product = ConstMatrix<kSparse>{} * kM;
+        static_assert(product == kSparse * kM);
+        static constexpr Matrix kF{{1.0F, 0.1F}, {0.0F, 1.0F}};
+        static constexpr Matrix kP{{2.0F, 0.5F}, {0.5F, 1.0F}};
+        CHECK(test::within_ulps(quadratic_form(ConstMatrix<kF>{}, kP), quadratic_form(kF, kP), 4.0F)); // F P Fᵀ, as a filter takes it
     }
 }
 
