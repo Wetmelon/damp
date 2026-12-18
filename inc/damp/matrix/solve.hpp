@@ -7,7 +7,16 @@
 
 /**
  * @file solve.hpp
- * @brief Solves linear systems on the factorizations of decomposition.hpp: triangular substitution, Cholesky, LDLᵀ, and LU solves, and a solve() that picks one. */
+ * @brief Solves linear systems on the factorizations of decomposition.hpp: triangular substitution, Cholesky, LDLᵀ, and LU solves, and a solve() that picks one.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix K{{4.0, 1.0}, {1.0, 3.0}};
+ * constexpr ColVec b{1.0, 2.0};
+ * constexpr auto   x = mat::solve(K, b);          // optional: empty where K is singular
+ * constexpr auto   xc = mat::cholesky_solve(K, b); // K symmetric positive definite: half the work
+ * @endcode
+ */
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"

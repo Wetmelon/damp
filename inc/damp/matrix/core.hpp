@@ -8,7 +8,18 @@
 
 /**
  * @file core.hpp
- * @brief Holds a fixed-size matrix on the stack, Matrix<R, C, T>, with its arithmetic. */
+ * @brief Holds a fixed-size matrix on the stack, Matrix<R, C, T>, with its arithmetic.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}}; // 2×2 double, written by rows
+ * constexpr ColVec x{1.0, 0.5};                 // a column, written flat
+ * constexpr auto   y = A * x;                   // ColVec<2>
+ * constexpr auto   P = (A.transpose() * A) + Matrix<2, 2>::identity();
+ * constexpr double tr = P.trace();
+ * const auto       row = A.block<1, 2>(0, 0); // the first row, a view of A
+ * @endcode
+ */
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"

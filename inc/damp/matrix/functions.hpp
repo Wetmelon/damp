@@ -7,7 +7,15 @@
 
 /**
  * @file functions.hpp
- * @brief Computes matrix norms, the determinant, and the rank, and matrix functions: expm, sqrt, log, pow, sin and cos, and sinh and cosh. */
+ * @brief Computes matrix norms, the determinant, and the rank, and matrix functions: expm, sqrt, log, pow, sin and cos, and sinh and cosh.
+ *
+ * @par Example
+ * @code
+ * constexpr double kTs = 0.01;
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};
+ * constexpr auto   Ad = mat::expm(A * kTs); // optional: e^{A·Ts}, the plant sampled at Ts
+ * @endcode
+ */
 
 
 #include "damp/backend.hpp"

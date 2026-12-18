@@ -7,7 +7,15 @@
 
 /**
  * @file eigen.hpp
- * @brief Computes the eigenvalues and the real Schur form of a real square matrix, by balancing, Hessenberg reduction, and Francis double-shift QR. */
+ * @brief Computes the eigenvalues and the real Schur form of a real square matrix, by balancing, Hessenberg reduction, and Francis double-shift QR.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};
+ * constexpr auto   ev = mat::compute_eigenvalues(A); // ev.values: −1 and −2, ev.success
+ * constexpr auto   sv = mat::svd(A);                 // sv.singular_values, descending
+ * @endcode
+ */
 
 
 #include "damp/backend.hpp"

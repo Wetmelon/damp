@@ -195,7 +195,7 @@ LIBRARY = f"{LATEST}/download/damp-library"  # .zip or .tar.gz: make release-lib
 # design or an option type missing here, or a name here with no page, stops the run.
 CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
-        ("Matrices and solvers", []),
+        ("Matrices and matrix equations", []),
         ("Scalar math and rotations", []),
         ("Models", ["linearize", "trim", "minreal", "minreal_zpk", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
         ("Classical SISO", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
@@ -228,7 +228,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
-        ("Matrices and solvers", ["Matrices and vectors", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations"]),
+        ("Matrices and matrix equations", ["Matrices and vectors", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations"]),
         ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
         ("Models", MODEL_BLOCKS + ["Stability tests"]),
         ("Attitude and navigation", ["Strapdown mechanization"]),
@@ -293,7 +293,7 @@ SLOT_TYPES = {
 # The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
-    ("Linear algebra", ["Matrices and solvers", "Scalar math and rotations"]),
+    ("Linear algebra", ["Matrices and matrix equations", "Scalar math and rotations"]),
     ("Models", ["Models"]),
     ("Control", ["Classical SISO", "State feedback (MIMO)", "MPC", "Nonlinear"]),
     ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
@@ -303,9 +303,17 @@ TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Embedded toolbox", ["Embedded toolbox"]),
 ]
 GROUP_OF = {t: g for g, ts in TOPIC_GROUPS for t in ts}
+# A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
+GROUP_NOTES = {
+    "Linear algebra": "The matrices every design and tick runs on, the linear algebra a design calls, and the scalar math and rotations a tick calls.",
+    "Control": "Laws that command a plant: classical single-loop control, state feedback on every state, model-predictive control, and nonlinear control.",
+    "Estimation": "Filters and observers that estimate a plant's state, its disturbances, and its attitude and position from its readings.",
+    "Filters": "Signal filters, from one pole to cascades and FIRs, and the loops that lock onto a sine.",
+    "Identification": "Measuring a plant: its parameters, online or from a test, and the signals that excite it.",
+}
 # What each category holds, one line: its card on the front page and its lede on designs.html and options.html.
 CATEGORY_NOTES = {
-    "Matrices and solvers": "Fixed-size matrices and vectors, sparse and constant ones, factorizations and solves, eigenvalues and singular values, matrix functions, and the Riccati and Lyapunov equations.",
+    "Matrices and matrix equations": "Fixed-size matrices and vectors, sparse and constant ones, linear solves and the factorizations under them, eigenvalues and singular values, matrix functions, and the Riccati and Lyapunov equations. The ODE solvers of a simulation are under Analysis and simulation.",
     "Scalar math and rotations": "Fast scalar math, complex numbers, angles in turns, rotations and frames, and the three-phase transforms.",
     "Models": "State-space, transfer-function, and zero-pole-gain models, discretization, the shapes a model takes, linearization at an operating point, equilibrium (trim) finding, model reduction, stability tests, and Padé delays.",
     "Classical SISO": "PID and PR controllers, lead-lag compensators, ADRC, Smith predictors, repetitive control, and cascades of them.",
@@ -389,6 +397,12 @@ def page_file(kind: str, name: str) -> str:
 
 def topic_file(cat: str) -> str:
     return f"topic.{slug(cat)}.html"
+
+
+def group_file(group: str) -> str:
+    """A group's page; a group of one topic has none, its topic's page standing for it."""
+    titles = dict(TOPIC_GROUPS)[group]
+    return topic_file(titles[0]) if len(titles) == 1 else f"group.{slug(group)}.html"
 
 
 def check_design_calls(c: Corpus) -> None:
@@ -1334,7 +1348,8 @@ def nav_html(current: str, tree: list[Topic]) -> str:
             out.append(shown[0][0])  # a group of one topic shows as that topic
         else:
             is_open = " open" if any(inside for _, inside in shown) else ""
-            out.append(f'<details class="cat grp" name="group"{is_open}><summary>{esc(group)}</summary>{"".join(html_ for html_, _ in shown)}</details>')
+            is_open = " open" if is_open or group_file(group) == current else ""
+            out.append(f'<details class="cat grp" name="group"{is_open}><summary>{link(group_file(group), group)}</summary>{"".join(html_ for html_, _ in shown)}</details>')
     lists = [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [("MATLAB® names", "", MATLAB_PAGE)] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
     out += ["</div>", docs("Full list", lists), docs("Releases", DOCS[START_DOCS:]), "</div>"]
     return "".join(out)
@@ -1343,7 +1358,7 @@ def nav_html(current: str, tree: list[Topic]) -> str:
 def crumb_html(kind: str, cat: str) -> str:
     if SECTION_HOME[kind] == "designs.html":
         group = GROUP_OF.get(cat, cat)
-        via = f' › <a href="designs.html#{slug(group)}">{esc(group)}</a>' if group != cat else ""
+        via = f' › <a href="{group_file(group)}">{esc(group)}</a>' if group != cat else ""
         return f'<a href="designs.html">Topics</a>{via} › <a href="{topic_file(cat)}">{esc(cat)}</a>'
     return f'<a href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a> › <a href="{SECTION_HOME[kind]}#{slug(cat)}">{esc(cat)}</a>'
 
@@ -1993,7 +2008,9 @@ def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, st
     symbols = block_symbols(title, c)
     body = [f'<h1 class="title">{esc(title)}</h1>', f'<p class="lede">{md_inline(" ".join(file_brief(h) for h in BLOCKS[title]))}</p>',
             f'<div class="meta">{heads}<span>Category <b>{esc(cat)}</b></span></div>']
+    examples = "".join(file_examples(h) for h in BLOCKS[title])
     toc: list[tuple[str, str]] = []
+    section("example", "Example", examples, toc, body)
     functions = one_of_each([e for e in symbols if e.tag == "function" and callable_by_users(e, c)])
     if title in FUNCTIONS_FIRST:
         lead = FUNCTIONS_FIRST[title]
@@ -2042,6 +2059,13 @@ def matlab_page(c: Corpus) -> tuple[str, list[tuple[str, str]]]:
     for group, names in MATLAB_GROUPS.items():
         section(slug(group), group, function_rows([f for n in names for f in fns[n] if brief(f, c)], c), toc, body)
     return "\n".join(body), toc
+
+
+def file_examples(header: str) -> str:
+    """The examples of a header's own comment, under its @file: each @code block, highlighted. MrDocs drops a file's comment."""
+    m = re.search(r"/\*\*\s*\n\s*\*\s*@file.*?\*/", (INC / "damp" / header).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)
+    codes = re.findall(r"@code\n(.*?)\n\s*\*\s*@endcode", m.group(0), re.S) if m else []
+    return "".join(f'<pre><code class=hl>{esc(re.sub(r"(?m)^ \* ?", "", code))}</code></pre>' for code in codes)
 
 
 def file_brief(header: str) -> str:
@@ -2253,13 +2277,19 @@ def counted(cat: str) -> str:
     return ", ".join(f"{n} {what.replace('page', 'pages') if n > 1 and ' ' in what else what + 's' * (n > 1)}" for n, what in ns if n)
 
 
+def cards_of(titles: list[str]) -> str:
+    """The topics @p titles as a grid of cards: each one's name, its note, and its count, a link to its page."""
+    return '<div class="cards">' + "".join(f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span><small>{counted(cat)}</small></a>' for cat in titles) + "</div>"
+
+
 def topic_cards() -> str:
-    """The topics by group, each group a heading over a grid of cards: each topic's name, its note, and its count, a link to its page."""
-    out = ""
-    for group, titles in TOPIC_GROUPS:
-        cards = "".join(f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span><small>{counted(cat)}</small></a>' for cat in titles)
-        out += f'<h3 id="{slug(group)}" class="grp">{esc(group)}</h3><div class="cards">{cards}</div>'
-    return out
+    """The topics by group, each group a heading, a link to its page, over its topics' cards."""
+    return "".join(f'<h3 id="{slug(group)}" class="grp"><a href="{group_file(group)}">{esc(group)}</a></h3>{cards_of(titles)}' for group, titles in TOPIC_GROUPS)
+
+
+def group_page(group: str) -> tuple[str, list[tuple[str, str]]]:
+    """A group's page: its note and its topics' cards."""
+    return "\n".join([f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>', cards_of(dict(TOPIC_GROUPS)[group])]), []
 
 
 def topics_index() -> tuple[str, list[tuple[str, str]]]:
@@ -2317,6 +2347,9 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
     def add(href: str, name: str, where: str, summary: str, more: str = "") -> None:
         out.append([href, name, where, plain_text(summary), " ".join([more, *words.get(name, [])]).strip(), " ".join(known.get(name, []))])
 
+    for group, titles in TOPIC_GROUPS:
+        if len(titles) > 1:
+            add(group_file(group), group, "Topic", GROUP_NOTES[group])
     for t in tree:
         add(topic_file(t.title), t.title, "Topic", CATEGORY_NOTES[t.title])
 
@@ -2483,9 +2516,12 @@ def main() -> int:
         write(file, title, crumb_html("block", where[file]), block_page(title, c, where[file]), "block")
     write("index.html", "", "", landing(), "home")
     write("designs.html", "Topics", "", topics_index(), "design")
+    for group, titles in TOPIC_GROUPS:
+        if len(titles) > 1:
+            write(group_file(group), group, '<a href="designs.html">Topics</a>', group_page(group), "design")
     for t in tree:
         group = GROUP_OF[t.title]
-        via = f' › <a href="designs.html#{slug(group)}">{esc(group)}</a>' if group != t.title else ""
+        via = f' › <a href="{group_file(group)}">{esc(group)}</a>' if group != t.title else ""
         write(topic_file(t.title), t.title, f'<a href="designs.html">Topics</a>{via}', topic_page(t, designs, c), "design")
     headings: list[tuple[str, str, str]] = []
     for _, src, page in DOCS:
@@ -2498,7 +2534,7 @@ def main() -> int:
     write(MATLAB_PAGE, "MATLAB® names", '<a href="index.html">Home</a>', matlab_page(c), "full")
     write("options.html", "Options", "", types_index("option", option_recs, c, takers), "option")
     write("specs.html", "Specs", "", types_index("spec", spec_recs, c, takers), "spec")
-    order = ["index.html"] + [pg for _, _, pg in DOCS] + ["designs.html"] + [page_file(k, n) for cat, _ in CATEGORIES["design"] for k in ("design", "runtime", "block") for n in in_topic(k, cat)]
+    order = ["index.html"] + [pg for _, _, pg in DOCS] + ["designs.html"] + [group_file(g) for g, ts in TOPIC_GROUPS if len(ts) > 1] + [page_file(k, n) for cat, _ in CATEGORIES["design"] for k in ("design", "runtime", "block") for n in in_topic(k, cat)]
     for kind in ("option", "spec"):
         order += [SECTION_HOME[kind]] + [page_file(kind, n) for _, ns in CATEGORIES[kind] for n in ns]
     rank = {f: i for i, f in enumerate(order)}

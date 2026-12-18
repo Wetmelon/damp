@@ -13,6 +13,14 @@
  * The LQ law on a plant is design::state_feedback (controllers/state_feedback.hpp, its runtimes in
  * controllers/), which solves through them; MATLAB®'s bare gains [K, S, e] are matlab::lqr, dlqr
  *, and lqry (design::LQRResult).
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{1.0, 0.01}, {0.0, 1.0}};
+ * constexpr Matrix B{{0.0}, {0.01}};
+ * constexpr auto   S = dare(A, B, Matrix<2, 2>::identity(), Matrix{{1.0}}); // optional: the DARE's solution
+ * constexpr auto   X = lyap(Matrix{{0.0, 1.0}, {-2.0, -3.0}}, Matrix<2, 2>::identity()); // A X + X Aᵀ + I = 0
+ * @endcode
  */
 
 
