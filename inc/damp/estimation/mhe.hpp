@@ -295,12 +295,52 @@ constexpr Matrix<Result::NZ, Result::NZ, T> mhe_hessian(const Result& art, const
     return H;
 }
 
+/**
+ * @brief Whether the window factor of design @p art holds in the scalar @p U it is converted to,
+ *        @p out: each block's pivots against U's precision, and the first state's block factored in U
+ *
+ * The runtime eliminates the window from the newest state back (WindowFactor). Its substitutions
+ * carry each state's weight through Fₖ = Lₖ⁻¹WA into the state before it, so a pivot Lₖ(i,i)² far
+ * below H's diagonal entry at that place, W + AᵀWA + Vₖ, is what is left of a weight the rounding of U
+ * carries: U's error relative to that pivot is about ε_U·H(i,i)/Lₖ(i,i)². The test asks for
+ * Lₖ(i,i)² ≥ √ε_U·H(i,i), at least half of U's digits on every block. It is measured on the
+ * design's own factor, and holds the noise-free directions a G with fewer channels than states
+ * leaves (weighted by 1/√ε_T, pivots near √ε_T of their diagonal) out of float, while a small Q/R
+ * on every channel, whose blocks are W plus little, deploys. The first state's block, which the
+ * runtime factors on each new arrival weight, must factor in U with the design's weight.
+ *
+ * H itself is not asked to factor in U: no tick of the default solver forms it, and its elimination
+ * as written, AᵀWA − FᵀF, cancels what the runtime's product form keeps.
+ */
+template<typename U, typename Result, typename Deployed>
+[[nodiscard]] constexpr bool mhe_factor_holds(const Result& art, const Deployed& out) {
+    using T = Result::scalar;
+    using Block = Matrix<Result::nxw, Result::nxw, T>;
+    constexpr size_t N = Result::nxw;
+    const T          tol = damp::sqrt(static_cast<T>(eps<U>()));
+    const Block      AtWA = art.A.transpose() * Block(art.M_q * art.A);
+    for (size_t k = 1; k <= Result::nh; ++k) {
+        const Block V = mhe_readings_weight(art, k);
+        const auto& L = art.window.later[k - 1].L;
+        const auto& inv = out.window.later[k - 1].inv_diag;
+        for (size_t i = 0; i < N; ++i) {
+            const T h = art.M_q(i, i) + V(i, i) + ((k < Result::nh) ? AtWA(i, i) : T{0});
+            if (L(i, i) * L(i, i) < tol * h || !damp::finite_positive(inv(i))) { // both finite: the design factored them
+                return false;
+            }
+        }
+    }
+    using UBlock = Matrix<N, N, U>;
+    return factor_hessian(UBlock(out.M_a + out.window.information[0])).has_value();
+}
+
 } // namespace detail
 
 /** @brief The window's factor and its Hessian, under the designs' own detail: design::mhe forms them and its result holds them. */
 namespace design::detail {
 
 using ::damp::detail::factor_hessian;
+using ::damp::detail::mhe_factor_holds;
 using ::damp::detail::mhe_hessian;
 using ::damp::detail::mhe_readings_weight;
 using ::damp::detail::WindowFactor;
@@ -401,8 +441,10 @@ struct MHELimits {
  * tick the runtime rebuilds only the gradient, from its measurement and input ring buffers.
  * `set_limits()` rewrites the bound vector, and `hessian()` forms the Hessian on the call. The QP's
  * variables are the NH + 1 window states and, with a StateLimits, the slack ε of its soft rows. Use
- * `.as<float>()` for embedded deployment: an unbounded end stays unbounded, and a Hessian that does
- * not factor in float is refused (`singular`).
+ * `.as<float>()` for embedded deployment: an unbounded end stays unbounded, and a window whose factor
+ * keeps less than half of float's digits on some pivot is refused (`singular`). The default solver
+ * runs on that factor and never forms H, so a design whose H does not factor in float can deploy; a
+ * solver that factors H itself then reports `NotPositiveDefinite` on its ticks.
  *
  * The window is on the model the design is on. Each window sample has `nxw` states, which the window
  * estimates: the plant's, then with an OutputDelay one delay state per output, then a disturbance
@@ -507,7 +549,7 @@ struct [[nodiscard]] MHEResult {
     /** @brief The Hessian H of the window's QP, the window full and its arrival weighted by P∞⁻¹ (positive definite), 2ρ_ε·scale_slack² on the scaled ε: formed on the call, as the estimator holds its factor by blocks and never H. */
     constexpr Matrix<NZ, NZ, T> hessian() const { return detail::mhe_hessian(*this, M_a, 0); }
 
-    /** @brief The design in another scalar; refused (singular) when H does not factor in it. The factors are converted, not refactored. */
+    /** @brief The design in another scalar; refused (singular) when its window factor loses more than half of that scalar's digits. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
         static_assert(detail::member_count<MHEResult> == 28, "MHEResult: a member added here needs a line in as<U>()");
@@ -543,11 +585,10 @@ struct [[nodiscard]] MHEResult {
         if constexpr (OP) {
             out.operating_point = operating_point.template as<U>();
         }
-        //! The design certified chol(H) in its own scalar. Noise on fewer channels than states
-        //! weights the noise-free directions by 1/√ε_T, past 1/ε_U in condition for a float U: the
-        //! rounding of Q⁻¹'s terms would then hide what the readings say, on a factor converted from
-        //! the design's too, and a solver that factors H itself would fail on every tick.
-        if (out.success && !mat::cholesky(out.hessian())) {
+        //! The design certified its factor in its own scalar. Noise on fewer channels than states
+        //! weights the noise-free directions by 1/√ε_T: the rounding of U would then hide what the
+        //! readings say, on a factor converted from the design's too (detail::mhe_factor_holds).
+        if (out.success && !detail::mhe_factor_holds<U>(*this, out)) {
             out.success = false;
             out.status = DesignStatus::singular;
         }
@@ -808,7 +849,7 @@ template<size_t NXP, size_t NXD, size_t NXW, size_t ND, size_t NXE, size_t NU, s
  * The model carries each reading on its way in delay states: the first loads the reading taken
  * during the period before, the others shift it on. A shift holds no noise, and neither does the
  * first state of a reading taken at a sample, C·x of an earlier state. As unknowns the window would
- * weigh them by 1/δ, and its Hessian would not factor in float. So the window has none of them: a
+ * weigh them by 1/δ, and the design would not deploy in float. So the window has none of them: a
  * reading taken at a sample reads C at the state it was taken at, d samples before it arrives, and
  * one taken within a period reads the delay state it loaded, which holds the noise of the part of
  * the period before it, one sample less before it arrives. The slot of that state on an output with
@@ -1299,7 +1340,8 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  *   budget is `QPIterations{0}`; or the operating point has an entry that is not finite.
  * - `not_detectable`: the readings do not detect the disturbance model's d: the rank of
  *   `[A − I, B_d; C, C_d]` is below NX + ND.
- * - `singular`: P∞ or the window Hessian is not positive definite.
+ * - `singular`: P∞ or the window Hessian is not positive definite; on `.as<U>()`, a window factor that
+ *   keeps less than half of U's digits on some pivot.
  * - `not_converged`: the DARE of the arrival filter does not converge. That filter is the one
  *   `design::kalman` designs, and its other refusals come through as they are.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
@@ -1409,8 +1451,9 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  *   when the reading was taken. With an InputDelay, an InputDisturbance adds d to u on its way through
  *   the delay, so the delay states hold u + d and are not known. The window estimates them after the
  *   plant's states (`MHEResult::holds_input_delay` is false). Their shift holds no noise of its own, so
- *   the window weights it by the inverse of its small δ (see Algorithm). The Hessian's condition number
- *   grows to about 1/√ε, and such a design does not deploy in float: `.as<float>()` is `singular`. A
+ *   the window weights it by the inverse of its small δ (see Algorithm). The window factor's pivots
+ *   fall to about √ε of the Hessian's diagonal, and such a design does not deploy in float:
+ *   `.as<float>()` is `singular`. A
  *   load on the plant itself, `CustomDisturbance{.Bd = plant.B}` or a PlantDisturbance, leaves the delay
  *   states out of the QP.
  * - `StateLimits`: indexes the plant's states only. The delay states are commands already sent or

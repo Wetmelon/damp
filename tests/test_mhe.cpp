@@ -426,10 +426,69 @@ TEST_CASE("MHE deploys in float") {
     CHECK(x_hat == doctest::Approx(x_true).epsilon(0.1));
 }
 
-TEST_CASE("MHE refuses a float deployment whose window Hessian does not factor in float") {
+namespace {
+
+/** @brief The worst gap between the double estimate of @p art and its float deployment's, over a run on the double integrator's readings, against the largest estimate. */
+template<typename Art, typename Deployed>
+double float_gap(const Art& art, const Deployed& deployed) {
+    MHE    est_d{art};
+    auto   est_f = deployed;
+    double worst = 0.0;
+    double scale = 0.0;
+    for (size_t k = 0; k < 80; ++k) {
+        const double y = (0.3 * damp::sin(0.3 * static_cast<double>(k))) + noise(k);
+        const auto   xd = est_d.step(ColVec<1>{y}, ColVec<1>{0.1});
+        const auto   xf = est_f.step(ColVec<1, float>{static_cast<float>(y)}, ColVec<1, float>{0.1F});
+        CHECK(est_f.last_qp_status() == design::QPStatus::Success);
+        worst = damp::max(worst, (xd - xf.template as<double>()).norm());
+        scale = damp::max(scale, xd.norm());
+    }
+    return worst / scale;
+}
+
+} // namespace
+
+TEST_CASE("MHE deploys in float where its window factor holds, though the Hessian does not factor in float") {
+    //! A small Q/R on every channel: W = 2Q⁻¹ spans 2e2 to 2e6 against the readings' 2, and
+    //! chol(H) fails in float, but the runtime never forms H. Its blocks are W plus a little, and
+    //! the float estimate is the double one's to a few float digits.
+    const StateSpace cart{.A = {{0.0, 1.0}, {0.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+    const auto       art = design::mhe<8>(cart, 0.1, design::KalmanNoise{.Q = Matrix{{1e-6, 0.0}, {0.0, 1e-4}}, .R = 1.0});
+    REQUIRE(art.success);
+    CHECK_FALSE(mat::cholesky(art.hessian().as<float>()));
+    const auto deployed = art.as<float>();
+    REQUIRE(deployed.success);
+    CHECK(float_gap(art, MHE{deployed}) < 1e-5);
+}
+
+TEST_CASE("MHE refuses a float deployment whose window factor loses float's digits") {
+    //! Q/R = 1e-8 on the position beside 1 on the velocity: x₁ couples through A's Ts into a weight
+    //! 1e8 below its own, and each block's pivot falls to 2.5e-6 of H's diagonal. Forced to deploy,
+    //! the float estimate is off by 0.6 % with every tick a Success.
+    constexpr double                  Ts = 0.1;
+    StateSpace<2, 1, 1, double, 2, 1> plant{};
+    plant.A = Matrix<2, 2>{{1.0, Ts}, {0.0, 1.0}};
+    plant.B = Matrix<2, 1>{{0.5 * Ts * Ts}, {Ts}};
+    plant.C = Matrix{{1.0, 0.0}};
+    plant.Ts = Ts;
+    const auto art = design::mhe<8>(plant, design::KalmanNoise{.Q = Matrix{{1e-8, 0.0}, {0.0, 1.0}}, .R = 1.0});
+    REQUIRE(art.success);
+    auto deployed = art.as<float>();
+    CHECK(deployed.status == design::DesignStatus::singular);
+    deployed.success = true;
+    deployed.status = design::DesignStatus::ok;
+    CHECK(float_gap(art, MHE{deployed}) > 1e-3);
+
+    //! Q/R = 1e-4 on the same plant keeps its pivots at 1e-2 of the diagonal, and deploys.
+    const auto fine = design::mhe<8>(plant, design::KalmanNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1.0}}, .R = 1.0});
+    REQUIRE(fine.as<float>().success);
+    CHECK(float_gap(fine, MHE{fine.as<float>()}) < 1e-5);
+}
+
+TEST_CASE("MHE refuses a float deployment of noise on fewer channels than states") {
     //! Noise on the velocity only (G = [0; 1]) weights the noise-free direction by 1/√ε of the
-    //! design scalar: diag(H) spans 2e3 to 2.7e11. as<float>() reported success and every float
-    //! tick failed with NotPositiveDefinite, holding x̂ = 0.
+    //! design scalar: diag(H) spans 2e3 to 2.7e11, and the window factor's pivots fall to 1.5e-6 of
+    //! its entry, far past the √ε_float the deployment asks.
     constexpr double                  Ts = 0.1;
     StateSpace<2, 1, 1, double, 1, 1> plant{};
     plant.A = Matrix<2, 2>{{1.0, Ts}, {0.0, 1.0}};

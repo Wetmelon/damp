@@ -50,7 +50,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 - Readings with correlated noise that are taken at different samples and arrive together are weighted as independent.
 - After a restart, the readings taken before the first sample are not used. The estimate then differs from that of a Kalman filter started at the same state, and the difference decays with the filter's poles.
 - With an `InputDisturbance`, the input delay states hold `u + d`, so the window must estimate them. Their shift has no noise of its own, so the window weights it by `1/δ`, where `δ` is `√ε` times the scale of the window's noise.
-- This raises the condition number of the Hessian to about `1/√ε`, so `as<float>()` refuses such a design made in `double`. `CustomDisturbance{.Bd = B}`, a load on the plant itself, keeps the delay states out of the QP.
+- This lowers the pivots of the window's factor to about `√ε` of the Hessian's diagonal, so `as<float>()` refuses such a design made in `double`. `CustomDisturbance{.Bd = B}`, a load on the plant itself, keeps the delay states out of the QP.
 
 **Runtime cost:**
 
