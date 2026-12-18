@@ -80,18 +80,35 @@ template<typename T = double>
     requires damp::is_arithmetic_v<T>
 SecondOrderSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SecondOrderSpec<detail::literal_scalar_t<T>>;
 
+namespace detail {
+
+/**
+ * @brief The initializer of a ResonanceSpec's Q that the braces leave out: refused at compile time
+ *
+ * Q is the width of a notch or a band-pass and the slope of an all-pass's phase: no value stands for one
+ * left out. So it is required, and this, its default member initializer, does not compile where it is
+ * used: the error is at the braces that leave Q out.
+ */
+template<typename T>
+[[nodiscard]] constexpr T required_resonance_q() {
+    static_assert(damp::is_same_v<T, void>, "ResonanceSpec's .Q is required: the quality factor, the center over the -3 dB bandwidth. No value stands for one left out: give both, {.center = ..., .Q = ...}.");
+    return T{};
+}
+
+} // namespace detail
+
 /**
  * @struct ResonanceSpec
  * @brief Sets the center and the quality factor of a notch, a band-pass, or an all-pass.
  *
  * The −3 dB bandwidth of a notch or a band-pass is center/Q, sampled or not. A sampled one needs it
  * below Nyquist, as it needs the center. On an all-pass, Q sets how steeply the phase falls through the
- * center.
+ * center. Q is required: braces that leave it out do not compile.
  */
 template<typename T = double>
 struct ResonanceSpec {
-    T                        center{}; ///< [Hz] The center frequency, > 0 and below Nyquist where the design is sampled
-    damp::type_identity_t<T> Q{};      ///< The quality factor, > 0: higher is narrower. It has no default
+    T                        center{};                              ///< [Hz] The center frequency, > 0 and below Nyquist where the design is sampled
+    damp::type_identity_t<T> Q = detail::required_resonance_q<T>(); ///< The quality factor, > 0: higher is narrower (required)
 };
 
 /** @brief ResonanceSpec{…}: the scalar is its first field's, double for an integer. */
