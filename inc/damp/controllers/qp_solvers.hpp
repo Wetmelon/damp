@@ -745,6 +745,14 @@ struct InteriorPointSolver {
 
 namespace detail {
 
+/**
+ * @brief Whether the policy @p Policy factors H alone, so that every solve fails where H does not factor in
+ *        its scalar: the active set and the interior point do, ADMM factors H + σI + ρAᵀA, and a policy of
+ *        the user's is not assumed to
+ */
+template<typename Policy>
+inline constexpr bool factors_hessian_alone = damp::is_same_v<Policy, ActiveSetSolver> || damp::is_same_v<Policy, InteriorPointSolver>;
+
 /** @brief The solver of @p Policy on @p NV variables and @p N rows: its On, or itself where it has none. */
 template<typename Policy, size_t NV, size_t N, typename T>
 struct sized_solver {

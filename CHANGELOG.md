@@ -39,7 +39,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
-- An `MHE` on a solver other than the default, which factors the Hessian itself, is not `valid()` where that Hessian does not factor in its scalar; a float one deployed and then failed every update.
+- An `MHE` on `ActiveSetSolver` or `InteriorPointSolver`, which factor the Hessian alone, is not `valid()` where that Hessian does not factor in its scalar; a float one deployed and then failed every update. One on `AdmmSolver` takes no such check, as ADMM factors H + σI + ρAᵀA.
 - A `Biquad`, `BiquadCascade`, or `FirstOrderSection` given taps that disagree with their sums at z = 1, as after `g.a1 *= 0.99f` on its `gains()` or a result filled member by member, runs the taps; it kept the old sums and so the old gain at DC.
 - A PID about an operating point holds its `AntiWindup::limits` absolute, as the bounds of u_op + I, as it does the command's; they bounded the I term alone, so u_op = 50 with limits of 0 to 100 let the command sit at 50 + P after an overshoot.
 - `design::close_loop` on a PID or a Smith predictor designed about an operating point carries its point, so an outer design on the model is absolute, where a Smith predictor's loop came out as if its deviations were absolute and a PID's did not compile; on a plant without a point either is refused with a message (#530).

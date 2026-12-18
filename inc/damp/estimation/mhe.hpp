@@ -444,8 +444,9 @@ struct MHELimits {
  * `.as<float>()` for embedded deployment: an unbounded end stays unbounded, and a window whose factor
  * keeps less than half of float's digits on some pivot is refused (`singular`). The default solver
  * runs on that factor and never forms H, so a design whose H does not factor in float can deploy; an
- * MHE on a solver that factors H itself checks H in its own scalar where it is built, and is not
- * `valid()` where H does not factor (a `constexpr` one does not compile).
+ * MHE on `ActiveSetSolver` or `InteriorPointSolver`, which factor H alone, checks H in its own scalar
+ * where it is built, and is not `valid()` where H does not factor (a `constexpr` one does not compile).
+ * `AdmmSolver` factors H + σI + ρAᵀA, which holds there, and takes no such check.
  *
  * The window is on the model the design is on. Each window sample has `nxw` states, which the window
  * estimates: the plant's, then with an OutputDelay one delay state per output, then a disturbance
@@ -1620,9 +1621,10 @@ public:
         if (valid_) {
             prepare(); // what the solver reads that no tick changes, where the estimator is built
         }
-        if constexpr (!kHoldsFactor) {
-            // A solver that factors H itself factors it in T: as<U>() checked the window's own factor, which the
-            // default solver runs on, and H in U can fail where that factor holds (detail::mhe_factor_holds).
+        if constexpr (detail::factors_hessian_alone<Solver>) {
+            // A solver that factors H alone factors it in T: as<U>() checked the window's own factor, which the
+            // default solver runs on, and H in U can fail where that factor holds (detail::mhe_factor_holds). ADMM
+            // factors H + σI + ρAᵀA, which holds there.
             if (valid_ && !mat::cholesky(H_)) {
                 if (damp::is_constant_evaluated()) {
                     detail::refuse_failed_design(design::DesignStatus::singular);
