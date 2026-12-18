@@ -2175,6 +2175,18 @@ def other_names(name: str, c: Corpus) -> list[ET.Element]:
     return [t for t in c.typedefs if re.match(rf"{name}<", type_text(t.find("type")))]
 
 
+def returned_types(rec: ET.Element, c: Corpus) -> list[ET.Element]:
+    """The public records @p rec's functions return that have no page of their own, each once: RLS's RLSState, ModeExtractor's ResonantMode."""
+    out: dict[str, ET.Element] = {}
+    results = {w for fs in c.design_fns.values() for f in fs for w in re.findall(r"\w+", type_text(f.find("returnType")))}  # a design's result is on its page
+    for f in own_functions(rec, c):
+        for w in re.findall(r"\w+", type_text(f.find("returnType"))):
+            r = c.records.get(w, [None])[0]
+            if r is not None and w not in c.type_pages and w not in out and w not in results and "detail" not in c.scope(r).split("::") and brief(r, c):
+                out[w] = r
+    return list(out.values())
+
+
 def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> tuple[str, list[tuple[str, str]]]:
     """A runtime's page: what it runs, the designs it is built from, its construction, and its object functions."""
     rec = c.records[name][0]
@@ -2211,6 +2223,9 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     section("functions", "Object functions", inherits(rec, c) + listed + (f"<h3>Declarations</h3>{rows}" if listed and rows else rows), toc, body)
     section("related", "Related functions", function_rows([f for f in c.symbols_of(header.removeprefix("damp/"), ("function",)) if brief(f, c)], c), toc, body)
     section("fields", "Fields", fields_table(rec, c), toc, body)
+    returned = "".join(f'<h3 id="{esc(r.findtext("name"))}"><code>{esc(r.findtext("name"))}</code></h3><p>{stopped(brief(r, c))}</p>' + blocks(split_sections(r.find("doc/document"))[0], c) + fields_table(r, c)
+                       for r in getattr(c, "returned", {}).get(name, []))
+    section("returned", "Returned types", returned, toc, body)
     section("tparams", "Template arguments", tparams_table(rec, c), toc, body)
     section("algorithm", "Algorithm", blocks(secs.get("Algorithm", []), c), toc, body)
     section("matlab", "Compare with MATLAB®", "".join(blocks(a.find("blocks"), c) for a in secs.get("MATLAB", [])), toc, body)
@@ -2772,6 +2787,12 @@ def main() -> int:
         for e in block_symbols(title, c):
             if e.tag != "function":
                 c.pages[e.findtext("id") or ""] = c.type_pages[e.findtext("name") or ""] = f"{page_file('block', title)}#{e.findtext('name')}"
+    # A type a runtime's functions return that has no page of its own (RLS's RLSState) is shown on the first runtime that returns it.
+    c.returned = {}
+    for n in runtimes:
+        for r in returned_types(c.records[n][0], c):
+            c.returned.setdefault(n, []).append(r)
+            c.pages[r.findtext("id") or ""] = c.type_pages[r.findtext("name") or ""] = f"{page_file('runtime', n)}#{r.findtext('name')}"
     c.runtime_names = set(c.type_pages) - {r.findtext("name") for _, r in option_recs + spec_recs}
     designs = {d: Design(d, c) for d in c.design_calls}
     # The runtimes each design's result builds.
