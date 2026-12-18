@@ -938,6 +938,27 @@ template<size_t NX, size_t NU, typename T>
     return {.states = reach_scaled_pair(A, B).e, .inputs = input_exponents(B)};
 }
 
+/** @brief admits_structure (below) on @p pair as it is, in the units the placement places in (place_eigenstructure), which may be the caller's, not the reach_scaled_pair. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr bool admits_structure(const stability::detail::BalancedPair<NX, NU, T>& pair, const damp::array<size_t, NU>& degrees) {
+    if (degrees[0] == NX) {
+        return true; // one chain at each pole
+    }
+    const auto found = stability::detail::controllable_subspace(pair.A, pair.B, T{4} * static_cast<T>(NX) * eps<T>());
+    size_t     asked = 0;
+    for (size_t j = 0; j < NU; ++j) {
+        asked += degrees[j];
+        size_t indices = NX - found.dim;
+        for (size_t stair = 0; stair < NX; ++stair) {
+            indices += damp::min(found.stairs[stair], j + 1);
+        }
+        if (asked < indices) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /**
  * @brief Whether a gain on (A, B) can give the loop invariant polynomials of these @p degrees, the
  *        largest first (Eigenstructure::degrees)
@@ -959,23 +980,7 @@ template<size_t NX, size_t NU, typename T>
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool admits_structure(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const damp::array<size_t, NU>& degrees) {
-    if (degrees[0] == NX) {
-        return true; // one chain at each pole
-    }
-    const auto pair = reach_scaled_pair(A, B);
-    const auto found = stability::detail::controllable_subspace(pair.A, pair.B, T{4} * static_cast<T>(NX) * eps<T>());
-    size_t     asked = 0;
-    for (size_t j = 0; j < NU; ++j) {
-        asked += degrees[j];
-        size_t indices = NX - found.dim;
-        for (size_t stair = 0; stair < NX; ++stair) {
-            indices += damp::min(found.stairs[stair], j + 1);
-        }
-        if (asked < indices) {
-            return false;
-        }
-    }
-    return true;
+    return admits_structure(reach_scaled_pair(A, B), degrees);
 }
 
 /** @brief Replaces column @p c of V by @p x in P = V⁻¹ (Sherman–Morrison). @return false, with P spoiled, where V would lose rank. */
@@ -1542,8 +1547,8 @@ template<typename E, size_t NX, size_t NU, typename T>
     for (size_t i = 0; i < NX; ++i) {
         given = given || request.chain[i] != 0;
     }
-    given = given && NU > 1; // with one input, one chain at each pole is the only structure
-    if (given && !admits_structure(A, B, s->degrees)) {
+    given = given && NU > 1;                            // with one input, one chain at each pole is the only structure
+    if (given && !admits_structure(pair, s->degrees)) { // in the units placed in: the caller's, where it gave its own
         return damp::nullopt;
     }
     PlacedBasis<NX, NU, E> basis{};
