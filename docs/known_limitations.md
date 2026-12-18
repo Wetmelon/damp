@@ -159,6 +159,9 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
   - `KalmanFilter` and a `FixedGainObserver` keep their last innovation for `innovation()`, the fixed-gain one on every store of its `Law`. The EKF, the UKF, and the MHE have none. No filter computes its normalized innovation squared (NIS).
 - **Arduino:** you can include Damp's headers before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro, so name the controller `PIController`. A sketch's `abs()` is then the standard library's, because Damp undefines Arduino's macro.
 - **ESKF and Kalman, large Δt:** the ESKF uses a thin-`H` Joseph update. Some Kalman and ESKF transitions assume a small `Δt`; the headers say where.
+- **IIR sections far below the sample rate, in float:**
+  - `Biquad` and `BiquadCascade` settle to their gain at DC within 0.02% at fc = fs/10⁴ ([#519](https://github.com/Wetmelon/damp/issues/519)). The taps of a notch, a peaking section, or a shelf designed in float do not hold that gain there (15%), so design it in double and give the runtime the double design, not `.as<float>()`.
+  - A first-order section (`FirstOrderSection`, or one in a cascade) holds its gain at DC to about ε/(1 + a1): 0.7% at fc = fs/10⁶.
 - **Host analysis:** some frequency-response helpers take continuous models only, unless you go through a discrete `StateSpace`.
 - **Model inverse (`design::output_inverse`):**
   - It controls exactly as many outputs as the model has inputs, and the model needs a vector relative degree for them.

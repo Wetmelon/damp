@@ -23,6 +23,10 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `Law` is in `damp/law.hpp`, not `damp/controllers/law.hpp`. Every runtime's header and `control.hpp` still bring it, and a filter or an estimator no longer pulls in the controllers' headers (#498).
 - Breaking: internals a user had no use for left the public API (#517): `at_command()` and `anchor_from_point` on the filters, `SmithPredictor`'s model and command ring, the SISO laws' `holds_actuator_limit`, `holds_move_limit`, and `actuator_move()`, the INS patterns, `ins_error_jacobian`, `ins_inject`, and `ins_apply_correction`, and `continuous_lpf_exact_step`, and `Biquad::set_last_output` is gone. `design::extract_modes`, `extract_valleys`, and `extract_frf_features` take the table's length last, deduced: `extract_modes<2>(table)`.
 
+### Fixed
+
+- A float `Biquad` or `BiquadCascade` far below its sample rate settles to its gain at DC on every build, where it settled up to 25% off (#519): a section runs as the direct form written around z = 1, which also keeps a double design's gain in float.
+
 ## [0.6.1] — 2026-12-17
 
 0.6.0 fixed: float filter sections that reported success with a pole on or outside the unit circle, NaN readings and arguments that passed several guards, and QP and cost designs that ran to their limit or gave the wrong reason. One change breaks: `ESKFOrientationFilter::step` with a magnetometer takes the local field every time.

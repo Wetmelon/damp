@@ -3,6 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <numbers>
@@ -616,14 +617,75 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(design::lowpass_1st({.cutoff = 1e-9 / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
 
         //! What works stays: fc = fs/10⁴ designed in float, and a section with no DC gain or a pole on the circle.
-        //! Its tick rounds as much as it adds there, so it settles within 30%, on a side that depends on the flags (#519).
+        //! It settles to its gain at DC on every build, which Direct Form I missed by 14 to 25% (#519).
         const auto slow = design::lowpass_2nd({.cutoff = 1e-4F / ts}, ts);
         REQUIRE(slow.success);
-        CHECK(settled(Biquad<float>{slow}, 200000) == doctest::Approx(1.0).epsilon(0.3));
+        CHECK(settled(Biquad<float>{slow}, 200000) == doctest::Approx(1.0).epsilon(0.01));
         CHECK(settled(Biquad<float>{design::lowpass_2nd({.cutoff = 1e-3F / ts}, ts)}, 20000) == doctest::Approx(1.0).epsilon(0.01));
         CHECK(design::highpass_2nd({.cutoff = 10.0}, tsd).as<float>().success);
         const design::BiquadResult<double> integrator{.b0 = 1.0, .a1 = -1.0, .Ts = tsd};
         CHECK(integrator.as<float>().success);
+    }
+
+    TEST_CASE("every float second-order section far below the sample rate settles to its gain at DC, on every build (#519)") {
+        //! A step through each design at fc = fs/10⁴ and fs/10³, of a size that rounds its products. Designed in
+        //! double, the gain is the design's; designed in float, the taps' own, which for a section whose taps are
+        //! near 1 (a notch, a peaking section, a shelf) is off the design's by as much as 1 + a1 + a2 is from 0.
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, float x, int n) {
+            volatile float reading = x; // read as a sensor's would, not a constant the compiler folds into the tick
+            float          y = 0.0F;
+            for (int k = 0; k < n; ++k) {
+                y = filter.step(reading);
+            }
+            return static_cast<double>(y);
+        };
+        const auto near_dc = [](double y, double gain, double x) { // within 1% of the step, or of the gain's output where that is larger
+            return std::abs(y - (gain * x)) < 0.01 * std::max(std::abs(gain), 1.0) * x;
+        };
+        const auto dc_gain = [](const auto& r) {
+            const auto b = [](auto v) { return static_cast<long double>(v); };
+            return static_cast<double>((b(r.b0) + b(r.b1) + b(r.b2)) / ((1.0L + b(r.a1)) + b(r.a2)));
+        };
+        const auto designs = [](auto f, auto Ts) {
+            using T = decltype(f);
+            return damp::array<design::BiquadResult<T>, 9>{
+                design::lowpass_2nd<T>({.cutoff = f}, Ts),
+                design::highpass_2nd<T>({.cutoff = f}, Ts),
+                design::bandpass<T>({.center = f, .Q = T{2}}, Ts),
+                design::notch<T>({.center = f, .Q = T{2}}, Ts),
+                design::allpass<T>({.center = f, .Q = T{2}}, Ts),
+                design::peaking<T>({.frequency = f, .gain_db = T{6}}, Ts),
+                design::peaking<T>({.frequency = f, .gain_db = T{-6}}, Ts),
+                design::lowshelf<T>({.frequency = f, .gain_db = T{6}}, Ts),
+                design::highshelf<T>({.frequency = f, .gain_db = T{-6}}, Ts),
+            };
+        };
+        for (const double ratio : {1e-4, 1e-3}) {
+            const int  n = static_cast<int>(40.0 / ratio);
+            const auto in_double = designs(ratio / tsd, tsd);
+            const auto in_float = designs(static_cast<float>(ratio / tsd), static_cast<float>(tsd));
+            for (size_t i = 0; i < in_double.size(); ++i) {
+                CAPTURE(ratio);
+                CAPTURE(i);
+                REQUIRE(in_double[i].success);
+                REQUIRE(in_float[i].success);
+                for (const float x : {1.0F, 0.7F}) {
+                    CAPTURE(x);
+                    const double x_d = static_cast<double>(x);
+                    CHECK(near_dc(settled(Biquad<float>{in_double[i]}, x, n), dc_gain(in_double[i]), x_d));
+                    CHECK(near_dc(settled(Biquad<float>{in_float[i]}, x, n), dc_gain(in_float[i]), x_d));
+                }
+            }
+        }
+        //! On the constants of a `constexpr` design, whose sums at an exact 0 are no terms, and in a cascade.
+        static constexpr auto kLow = design::lowpass_2nd({.cutoff = 1.0}, tsd);
+        static constexpr auto kHigh = design::highpass_2nd({.cutoff = 1.0}, tsd);
+        static constexpr auto kSections = design::lowpass_sections<3>({.cutoff = 1.0}, tsd);
+        CHECK(near_dc(settled(Law<kLow, float>{}, 0.7F, 400000), 1.0, 0.7));
+        CHECK(near_dc(settled(Law<kHigh, float>{}, 0.7F, 400000), 0.0, 0.7));
+        CHECK(near_dc(settled(Law<kSections, float>{}, 0.7F, 400000), 1.0, 0.7));
+        CHECK(near_dc(settled(BiquadCascade<2, float>{kSections}, 0.7F, 400000), 1.0, 0.7));
     }
 
     TEST_CASE("no float section reports success with a pole on or outside the unit circle, at any frequency or Q (#513)") {
@@ -665,9 +727,12 @@ TEST_SUITE("Discrete designer guards") {
                 each(f, tsd, [&](const std::string& name, const auto& r) { // designed in double, converted or installed
                     REQUIRE(r.success);
                     judge(name, r.template as<float>());
+                    //! The filter's sums hold 1 − a1 + a2 to an ulp of 4 where the taps hold it to an ulp of 2, so next
+                    //! to Nyquist it refuses a little more (#519).
                     Biquad<float> filter;
                     const bool    taken = filter.set_gains(r);
-                    CHECK(taken == r.template as<float>().success);
+                    CHECK((!taken || r.template as<float>().success));
+                    CHECK((taken || !r.template as<float>().success || (nyquist && ratio < 1e-4)));
                     CHECK(filter.valid() == taken);
                 });
             }
@@ -771,6 +836,9 @@ TEST_SUITE("Discrete designer guards") {
         REQUIRE(f4.success);
         //! The float numerator moved 20 % per tap with compiler flags; (1 + z⁻¹)^N pins Σb = 1 + Σa.
         //! Summed in double: 1 + Σa nearly cancels, and in float -ffast-math's summation order alone moves it.
+        const auto near_dc = [](double y, double gain, double x) { // within 1% of the step, or of the gain's output where that is larger
+            return std::abs(y - (gain * x)) < 0.01 * std::max(std::abs(gain), 1.0) * x;
+        };
         const auto dc_gain = [](const auto& r) {
             double num = 0.0;
             double den = 1.0;

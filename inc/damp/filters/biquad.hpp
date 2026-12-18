@@ -28,8 +28,8 @@ namespace detail {
 
 /** @brief Which of the biquad's optional members an Off stands in for (Off, maybe). */
 enum class BiquadSlot : uint8_t {
-    biquad_input,  ///< Biquad's x[n−2] (a `constexpr` design's Law whose b₂ is 0)
-    biquad_output, ///< Biquad's y[n−2] (a `constexpr` design's Law whose a₂ is 0)
+    biquad_input,  ///< Biquad's x[n−1] − x[n−2] (a `constexpr` design's Law whose b₂ is 0)
+    biquad_output, ///< Biquad's y[n−1] − y[n−2] (a `constexpr` design's Law whose a₂ is 0)
 };
 
 } // namespace detail
@@ -59,7 +59,7 @@ namespace design {
  */
 template<typename T = float>
 struct [[nodiscard]] BiquadResult {
-    T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ b2{0}, /**< Coefficient of x[n−2] */ a1{0}, /**< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹ + a2·z⁻²: the tick subtracts a1·y[n−1] */ a2{0}; ///< Coefficient of z⁻² in the denominator: the tick subtracts a2·y[n−2]
+    T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ b2{0}, /**< Coefficient of x[n−2] */ a1{0}, /**< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹ + a2·z⁻²: the recursion subtracts a1·y[n−1] */ a2{0}; ///< Coefficient of z⁻² in the denominator: the recursion subtracts a2·y[n−2]
 
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
@@ -74,6 +74,8 @@ struct [[nodiscard]] BiquadResult {
      *
      * Refused (invalid_parameter) where U loses the poles next to the unit circle, as of a filter far below
      * the sample rate or of a very high Q: 1 + a1 + a2, 1 − a1 + a2, or 1 − a2 is off by half or more.
+     * Far below the sample rate the rounded taps lose some of the gain at DC: to run a design in float, give
+     * Biquad the design as it is, which forms its sums in this scalar.
      *
      * @tparam U The scalar to convert to
      * @return The same design in U
@@ -157,25 +159,45 @@ private:
 
 namespace detail {
 
-/** @brief A biquad's coefficients and its period: the members a Biquad holds, or the constants of a `constexpr` design's Law<kRes, T>. The default passes its input. */
+/**
+ * @brief A biquad's coefficients as its tick runs them, and its period: the members a Biquad holds, or the constants of a `constexpr` design's Law<kRes, T>. The default passes its input.
+ *
+ * The numerator and the denominator at z = 1 in place of b1 and a1: sums of the taps that are small where the
+ * poles are next to z = 1, held with their own relative precision (Biquad).
+ */
 template<typename T, bool Checked = false>
 struct BiquadSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
-    T b0{T{1}}; ///< On x[n]
-    T b1{T{0}}; ///< On x[n−1]
-    T b2{T{0}}; ///< On x[n−2]
-    T a1{T{0}}; ///< On −y[n−1]
-    T a2{T{0}}; ///< On −y[n−2]
-    T Ts{T{0}}; ///< [s] The sample time
+    T b0{T{1}};   ///< On x[n] − x[n−1]
+    T b2{T{0}};   ///< On −(x[n−1] − x[n−2])
+    T b_dc{T{1}}; ///< b0 + b1 + b2, the numerator at z = 1, on x[n−1]
+    T a_dc{T{1}}; ///< 1 + a1 + a2, the denominator at z = 1, on −y[n−1]
+    T a2{T{0}};   ///< On y[n−1] − y[n−2]
+    T Ts{T{0}};   ///< [s] The sample time
 };
 
-/** @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose poles T loses (BiquadResult::as), an entry that is not finite, or a Ts that is not finite and positive. */
+/** @brief The set of a refused design at @p Ts: it outputs 0. */
+template<typename T, bool Checked>
+[[nodiscard]] constexpr BiquadSet<T, Checked> silent_biquad_set(T Ts) {
+    return {.b0 = T{0}, .b_dc = T{0}, .Ts = Ts};
+}
+
+/**
+ * @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose poles T loses (BiquadResult::as), an entry that is not finite, or a Ts that is not finite and positive.
+ *
+ * The sums are formed in the design's scalar, the terms that cancel first, and rounded to T once: a
+ * section designed in double keeps its gain at DC in float, which its taps rounded to float do not.
+ * Refused, too, where T loses the margin 1 − a1 + a2 = 2·(1 + a2) − a_dc that the set holds (within_half).
+ */
 template<typename T, bool Checked = false, typename U>
 [[nodiscard]] constexpr damp::optional<BiquadSet<T, Checked>> biquad_set(const design::BiquadResult<U>& design) {
-    const auto                  c = design.template as<T>();
-    const BiquadSet<T, Checked> set{.b0 = c.b0, .b1 = c.b1, .b2 = c.b2, .a1 = c.a1, .a2 = c.a2, .Ts = c.Ts};
-    const bool                  runs = c.success && damp::finite_positive(set.Ts) && damp::isfinite(set.b0) && damp::isfinite(set.b1) && damp::isfinite(set.b2) && damp::isfinite(set.a1) && damp::isfinite(set.a2);
+    const auto                  margins = section_margins(design.a1, design.a2);
+    const U                     b_dc = assoc_barrier(assoc_barrier(design.b0 + design.b1) + design.b2);
+    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(b_dc), .a_dc = static_cast<T>(margins.dc), .a2 = static_cast<T>(design.a2), .Ts = static_cast<T>(design.Ts)};
+    const U                     nyquist = assoc_barrier(U{2} * assoc_barrier(U{1} + static_cast<U>(assoc_barrier(set.a2)))) - static_cast<U>(assoc_barrier(set.a_dc));
+    const bool                  finite = damp::isfinite(set.b0) && damp::isfinite(set.b2) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc) && damp::isfinite(set.a2);
+    const bool                  runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(margins.nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
 
@@ -204,7 +226,7 @@ struct ConstantSection {
     [[nodiscard]] constexpr const Set* operator->() const { return &set; }
 };
 
-/** @brief Whether the coefficient @p c of a biquad on @p Store is a term: on a `constexpr` design's Law only where it is not exactly 0 (a first-order section's b₂ and a₂). */
+/** @brief Whether the coefficient @p c of a biquad on @p Store is a term: on a `constexpr` design's Law only where it is not exactly 0 (a first-order section's b₂ and a₂, a high-pass's numerator at z = 1). */
 template<typename Store, typename T>
 [[nodiscard]] consteval bool biquad_holds(T Store::Set::* c) {
     if constexpr (Store::constant) {
@@ -237,17 +259,48 @@ template<typename Store, typename T>
  * The delay line starts at 0, as if the input had been 0 before the first sample. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
  * the filter outputs 0 and valid() is false.
  *
- * On `Law<kRes, T>`, a coefficient of the design that is exactly 0 costs no multiplication.
+ * On `Law<kRes, T>`, a coefficient that is exactly 0 costs no multiplication: the numerator at z = 1 of a
+ * high-pass or a band-pass, and b₂ and a₂ of a first-order section, which then keeps x[n−1] and y[n−1] only.
  *
  * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
  *       every output, until reset(). Check the readings before the filter, with damp::isfinite.
  *
  * @par Algorithm
- * The section runs in Direct Form I:
+ * The section is the direct form written around z = 1, on the last input and output and their increments,
+ * with the numerator and the denominator at z = 1, @f$\beta = b_0 + b_1 + b_2@f$ and
+ * @f$\kappa = 1 + a_1 + a_2@f$, in place of b1 and a1:
  * @f[
- *   y[n] = b_0\,x[n] + b_1\,x[n-1] + b_2\,x[n-2] - a_1\,y[n-1] - a_2\,y[n-2].
+ *   d[n] = \beta\,x[n-1] + b_0\,\Delta x[n] - b_2\,\Delta x[n-1] + a_2\,d[n-1] - \kappa\,y[n-1],
+ *   \qquad y[n] = y[n-1] + d[n],
  * @f]
+ * with @f$\Delta x[n] = x[n] - x[n-1]@f$. Substituting d gives Direct Form I term for term,
+ * @f$y[n] = b_0\,x[n] + b_1\,x[n-1] + b_2\,x[n-2] - a_1\,y[n-1] - a_2\,y[n-2]@f$, so the transfer function and
+ * the delay line, which set_gains keeps, are those of a Direct Form I section; only the rounding differs.
+ * β and κ are formed in the design's scalar and rounded once, so a design in double run in float keeps its
+ * gain at DC.
  *
+ * What it guards against. Far below the sample rate the poles sit next to z = 1: at fc = fs/10⁴, κ is 4e-7,
+ * and the Direct Form I terms a1·y and a2·y, near 2 and 1, round by as much as the input adds in a sample. A
+ * float Direct Form I low-pass there settled 14 to 25% off its gain at DC, on a side that depends on the
+ * compiler's order of the sum (#519). Here every term of d is small where the output settles, βx − κy and
+ * the increments, so d is 0 only at the gain at DC, and the rounding of y = y[n−1] + d moves it by a few ulps
+ * of y over κ/(1 − a2): 2e-4 at fs/10⁴ in float, in any order of the sum.
+ *
+ * Limits. The taps of a design made in float hold its gain at DC only as well as b0 + b1 + b2 does, the
+ * sum of numbers near 1 for a notch, a peaking section, or a shelf: 15% at fc = fs/10⁴. Design in double and
+ * run in float to keep it, not through `.as<float>()`, which rounds the taps. A first-order section has no
+ * a2·d term to take out the rounding of y, and holds its gain at DC to about ε/(1 + a1), as
+ * FirstOrderSection does: 0.7% at fc = fs/10⁶ in float. Next to Nyquist the poles approach z = −1, where
+ * 1 − a1 + a2 = 2·(1 + a2) − κ cancels, held to an ulp of 4 where a1 holds it to an ulp of 2: a float design
+ * within about 8e-5·fs of Nyquist is refused, where the taps alone lose it within about 3e-5·fs.
+ *
+ * @see "New Recursive Digital Filter Structures Having Very Low Sensitivity and Roundoff Noise"
+ *      (Agarwal & Burrus, 1975), IEEE Trans. Circuits and Systems 22(12): second-order sections
+ *      for poles near z = 1, whose coefficient sensitivity and roundoff noise do not grow with
+ *      the sampling rate
+ * @see "Improved Finite Word Length Characteristics in Digital Control Using Delta Operators"
+ *      (Middleton & Goodwin, 1986), IEEE TAC 31(11): the delta operator, the increment in place
+ *      of the shift, for better coefficient representation and less roundoff noise
  * @see BiquadCascade, FirstOrderSection
  *
  * @tparam T Scalar type, float or double.
@@ -259,20 +312,23 @@ class Biquad {
     using Store = detail::gain_store_t<Gains, detail::BiquadSet<T>>; ///< The coefficients' storage
     static constexpr bool kHeld = !Store::constant;                  ///< They are members: set_gains changes them
 
-    static constexpr bool kB1 = detail::biquad_holds<Store, T>(&Store::Set::b1); ///< b₁ is a term
-    static constexpr bool kB2 = detail::biquad_holds<Store, T>(&Store::Set::b2); ///< b₂ is, and x[n−2] is kept
-    static constexpr bool kA1 = detail::biquad_holds<Store, T>(&Store::Set::a1); ///< a₁ is a term
-    static constexpr bool kA2 = detail::biquad_holds<Store, T>(&Store::Set::a2); ///< a₂ is, and y[n−2] is kept
+    static constexpr bool kB0 = detail::biquad_holds<Store, T>(&Store::Set::b0);    ///< b₀ is a term
+    static constexpr bool kB2 = detail::biquad_holds<Store, T>(&Store::Set::b2);    ///< b₂ is, and x[n−1] − x[n−2] is kept
+    static constexpr bool kBdc = detail::biquad_holds<Store, T>(&Store::Set::b_dc); ///< β is
+    static constexpr bool kAdc = detail::biquad_holds<Store, T>(&Store::Set::a_dc); ///< κ is
+    static constexpr bool kA2 = detail::biquad_holds<Store, T>(&Store::Set::a2);    ///< a₂ is, and y[n−1] − y[n−2] is kept
 
 public:
     /** @brief Constructs a filter with no design: it returns its input and is not valid() until set_gains installs one. */
     constexpr Biquad() = default;
 
-    /** @brief Constructs the filter from a design in another scalar, converted with `.as<T>()`. */
+    /** @brief Constructs the filter from a design in another scalar: its sums at z = 1 are formed in that scalar and rounded once. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr Biquad(const design::BiquadResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : Biquad(result.template as<T>()) {}
+    {
+        construct(result);
+    }
 
     /**
      * @brief Constructs the filter from its design.
@@ -282,13 +338,7 @@ public:
      */
     constexpr Biquad(const design::BiquadResult<T>& c) // NOLINT(google-explicit-constructor): assign-from-design
     {
-        if constexpr (kHeld) {
-            if (!detail::design_runs(c.success, c.status, set_gains(c))) {
-                k_.set.b0 = T{0}; // a refused design outputs 0, not its input
-            }
-        } else {
-            static_cast<void>(detail::design_runs(c.success, c.status));
-        }
+        construct(c);
     }
 
     /** @brief Constructs the filter from one in another scalar, its coefficients and its delay line converted. */
@@ -297,15 +347,15 @@ public:
     constexpr explicit Biquad(const Biquad<U, G>& o)
         : x1_(static_cast<T>(o.x1_)), y1_(static_cast<T>(o.y1_)) {
         if constexpr (Biquad<U, G>::kB2) {
-            x2_ = static_cast<T>(o.x2_);
+            dx1_ = static_cast<T>(o.dx1_);
         }
         if constexpr (Biquad<U, G>::kA2) {
-            y2_ = static_cast<T>(o.y2_);
+            dy1_ = static_cast<T>(o.dy1_);
         }
-        k_.set = {.b0 = static_cast<T>(o.k_->b0), .b1 = static_cast<T>(o.k_->b1), .b2 = static_cast<T>(o.k_->b2), .a1 = static_cast<T>(o.k_->a1), .a2 = static_cast<T>(o.k_->a2), .Ts = static_cast<T>(o.k_->Ts)};
+        k_.set = {.b0 = static_cast<T>(o.k_->b0), .b2 = static_cast<T>(o.k_->b2), .b_dc = static_cast<T>(o.k_->b_dc), .a_dc = static_cast<T>(o.k_->a_dc), .a2 = static_cast<T>(o.k_->a2), .Ts = static_cast<T>(o.k_->Ts)};
         valid_ = detail::biquad_set<T>(o.gains()).has_value(); // not one whose coefficients overflow this scalar, or whose poles it loses
         if (o.valid() && !valid_) {
-            k_.set = {.b0 = T{0}, .Ts = k_.set.Ts}; // a refused design outputs 0
+            k_.set = detail::silent_biquad_set<T, Store::Set::checked>(k_.set.Ts); // a refused design outputs 0
         }
     }
 
@@ -315,10 +365,13 @@ public:
     /**
      * @brief Returns the coefficients in force and their sample time, as set_gains takes them.
      *
+     * b1 and a1 are formed from the sums at z = 1 the filter holds, each within an ulp of the one installed.
      * Its `success` is false while the filter is not valid().
      */
     [[nodiscard]] constexpr design::BiquadResult<T> gains() const {
-        design::BiquadResult<T> out{.b0 = k_->b0, .b1 = k_->b1, .b2 = k_->b2, .a1 = k_->a1, .a2 = k_->a2, .Ts = k_->Ts};
+        const T                 b1 = detail::assoc_barrier(k_->b_dc - k_->b0) - k_->b2;
+        const T                 a1 = detail::assoc_barrier(k_->a_dc - T{1}) - k_->a2;
+        design::BiquadResult<T> out{.b0 = k_->b0, .b1 = b1, .b2 = k_->b2, .a1 = a1, .a2 = k_->a2, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
@@ -327,25 +380,24 @@ public:
 
     /** @brief Filters one sample and returns the output. */
     constexpr T step(T x) {
-        T y = k_->b0 * x;
-        if constexpr (kB1) {
-            y += k_->b1 * x1_;
-        }
+        const T dx = x - x1_;
+        T       d = rise(x1_, dx);
         if constexpr (kB2) {
-            y += k_->b2 * x2_;
-        }
-        if constexpr (kA1) {
-            y -= k_->a1 * y1_;
+            d -= k_->b2 * dx1_;
         }
         if constexpr (kA2) {
-            y -= k_->a2 * y2_;
+            d += k_->a2 * dy1_;
         }
+        if constexpr (kAdc) {
+            d -= k_->a_dc * y1_;
+        }
+        const T y = y1_ + d;
         if constexpr (kB2) {
-            x2_ = x1_;
+            dx1_ = dx;
         }
         x1_ = x;
         if constexpr (kA2) {
-            y2_ = y1_;
+            dy1_ = d;
         }
         y1_ = y;
         return y;
@@ -354,8 +406,8 @@ public:
     /** @brief Clears the delay line and keeps the coefficients. */
     constexpr void reset() {
         x1_ = y1_ = T{0};
-        x2_ = {};
-        y2_ = {};
+        dx1_ = {};
+        dy1_ = {};
     }
 
     /**
@@ -385,15 +437,44 @@ private:
     template<typename, typename>
     friend class Biquad;
 
+    /** @brief Installs the design @p c, in any scalar: one that set_gains would refuse does not compile when constant-evaluated, and at run time outputs 0. */
+    template<typename U>
+    constexpr void construct(const design::BiquadResult<U>& c) {
+        if constexpr (kHeld) {
+            if (!detail::design_runs(c.success, c.status, set_gains(c))) {
+                k_.set = detail::silent_biquad_set<T, Store::Set::checked>(k_.set.Ts); // a refused design outputs 0, not its input
+            }
+        } else {
+            static_cast<void>(detail::design_runs(c.success, c.status));
+        }
+    }
+
+    /** @brief β·x[n−1] + b₀·Δx[n], without a term whose coefficient is exactly 0 on a `constexpr` design's Law. */
+    [[nodiscard]] constexpr T rise(T x1, T dx) const {
+        if constexpr (kBdc && kB0) {
+            return (k_->b_dc * x1) + (k_->b0 * dx);
+        } else if constexpr (kBdc) {
+            static_cast<void>(dx);
+            return k_->b_dc * x1;
+        } else if constexpr (kB0) {
+            static_cast<void>(x1);
+            return k_->b0 * dx;
+        } else {
+            static_cast<void>(x1);
+            static_cast<void>(dx);
+            return T{0};
+        }
+    }
+
     [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
 
     using HeldInput = detail::maybe<kB2, T, detail::BiquadSlot::biquad_input>;
     using HeldOutput = detail::maybe<kA2, T, detail::BiquadSlot::biquad_output>;
 
     T                                x1_{0}; ///< x[n−1]
-    [[no_unique_address]] HeldInput  x2_{};  ///< x[n−2]: none on a `constexpr` design's Law whose b₂ is 0
+    [[no_unique_address]] HeldInput  dx1_{}; ///< x[n−1] − x[n−2]: none on a `constexpr` design's Law whose b₂ is 0
     T                                y1_{0}; ///< y[n−1]
-    [[no_unique_address]] HeldOutput y2_{};  ///< y[n−2]: none on a `constexpr` design's Law whose a₂ is 0
+    [[no_unique_address]] HeldOutput dy1_{}; ///< d[n−1], y[n−1] − y[n−2] before y[n−1] was rounded: none on a `constexpr` design's Law whose a₂ is 0
 
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false}; ///< It runs a design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
@@ -466,11 +547,13 @@ public:
     /** @brief Constructs a cascade with no design: it returns its input and is not valid() until every section has a design. */
     constexpr BiquadCascade() = default;
 
-    /** @brief Constructs the cascade from a design in another scalar, converted with `.as<T>()`. */
+    /** @brief Constructs the cascade from a design in another scalar: each section's sums are formed in that scalar and rounded once (Biquad). */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : BiquadCascade(result.template as<T>()) {}
+    {
+        construct(result);
+    }
 
     /**
      * @brief Constructs the cascade from its design.
@@ -479,13 +562,7 @@ public:
      * outputs 0 and is not valid().
      */
     constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, T>& result) { // NOLINT(google-explicit-constructor): assign-from-design
-        if constexpr (kHeld) {
-            if (!detail::design_runs(result.success, result.status, set_gains(result))) {
-                sections_[0] = Biquad<T>(detail::refused<design::BiquadResult<T>>(design::DesignStatus::invalid_parameter)); // a refused design outputs 0, not its input
-            }
-        } else {
-            static_cast<void>(detail::design_runs(result.success, result.status));
-        }
+        construct(result);
     }
 
     /** @brief Constructs the cascade from sections of your own, in cascade order, all designed at the same sample time. */
@@ -620,6 +697,18 @@ public:
 
 private:
     using Sections = Storage<kHeld, Gains>::type; ///< The sections' storage
+
+    /** @brief Installs the design @p result, in any scalar: one that set_gains would refuse does not compile when constant-evaluated, and at run time outputs 0. */
+    template<typename U>
+    constexpr void construct(const design::SecondOrderSectionsResult<NSections, U>& result) {
+        if constexpr (kHeld) {
+            if (!detail::design_runs(result.success, result.status, set_gains(result))) {
+                sections_[0] = Biquad<T>(detail::refused<design::BiquadResult<T>>(design::DesignStatus::invalid_parameter)); // a refused design outputs 0, not its input
+            }
+        } else {
+            static_cast<void>(detail::design_runs(result.success, result.status));
+        }
+    }
 
     /** @brief @p x through each section on constants, in order. */
     template<size_t... I>

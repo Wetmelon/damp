@@ -20,8 +20,6 @@
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
-namespace design {
-
 namespace detail {
 
 /**
@@ -58,14 +56,31 @@ template<typename T>
     return damp::abs(held - exact) < exact / T{2};
 }
 
-/** @brief Whether a section keeps its poles when its taps round from T to U (within_half on each margin). A margin that T does not resolve itself, as a pole on the circle has, is not judged. */
+/** @brief within_half(exact, held), or true for a margin that T does not resolve itself, as a pole on the circle has. */
+template<typename T>
+[[nodiscard]] constexpr bool margin_kept(T exact, T held) {
+    return !(exact > T{8} * eps<T>()) || within_half(exact, held);
+}
+
+/** @brief Whether a section keeps its poles when its taps round from T to U (margin_kept on each margin). */
 template<typename U, typename T>
 [[nodiscard]] constexpr bool keeps_poles(T a1, T a2) {
     const auto exact = section_margins(a1, a2);
     const auto held = section_margins(static_cast<T>(assoc_barrier(static_cast<U>(a1))), static_cast<T>(assoc_barrier(static_cast<U>(a2)))); // fenced: clang's fast-math folds T → U → T to nothing
-    const auto kept = [](T e, T h) { return !(e > T{8} * eps<T>()) || within_half(e, h); };
-    return kept(exact.dc, held.dc) && kept(exact.nyquist, held.nyquist) && kept(exact.loss, held.loss);
+    return margin_kept(exact.dc, held.dc) && margin_kept(exact.nyquist, held.nyquist) && margin_kept(exact.loss, held.loss);
 }
+
+} // namespace detail
+
+namespace design {
+
+namespace detail {
+
+using ::damp::detail::dc_denominator;
+using ::damp::detail::keeps_poles;
+using ::damp::detail::section_margins;
+using ::damp::detail::SectionMargins;
+using ::damp::detail::within_half;
 
 } // namespace detail
 
