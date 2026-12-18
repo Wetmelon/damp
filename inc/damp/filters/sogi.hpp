@@ -8,7 +8,7 @@
 /**
  * @file sogi.hpp
  * @brief Quadrature generators on a second-order generalized integrator (SOGI, MSTOGI), and the
- *        frequency-locked loop on one (design::sogi_fll → SOGIFLL)
+ *        frequency-locked loop on one (design::sogi_fll → SOGIFLL).
  */
 
 #include "damp/backend.hpp"
@@ -354,9 +354,9 @@ public:
      * A sample, a frequency, a gain, or a period that is not finite, or a negative period, is refused
      * (`last_status()`): the state holds, and the pair returned is the one it holds.
      *
-     * @param in Input sample
-     * @param at Center frequency f₀ [Hz] and damping gain α of this tick: `{.frequency = f, .gain = a}`, α √2 when left out
-     * @param Ts Time since the last sample [s]
+     * @param in Input sample.
+     * @param at Center frequency f₀ [Hz] and damping gain α of this tick: `{.frequency = f, .gain = a}`, α √2 when left out.
+     * @param Ts Time since the last sample [s].
      */
     [[nodiscard]] constexpr damp::pair<T, T> step(T in, const design::SOGISpec<T>& at, T Ts) {
         const bool taken = damp::isfinite(in) && damp::isfinite(at.frequency) && damp::isfinite(at.gain) && period_usable(Ts);
@@ -364,7 +364,7 @@ public:
         return taken ? generator_.step(in, at.gain, ResonatorTurn<T>::of(at.frequency, Ts)) : generator_.held();
     }
 
-    /** @brief What the last step did with its sample: taken, or refused and the state held. */
+    /** @brief Returns what the last step did with its sample: taken, or refused and the state held. */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears the generator's state and the last status. */
@@ -387,9 +387,10 @@ private:
  * frequency and gives the same signal 90° behind. Call `step(in, {.frequency, .gain}, Ts)` once per
  * sample. It returns the pair `{v′, qv′}`.
  *
- * It has no design. The frequency, the damping gain, and the period are arguments of its tick, because
- * the PLL or FLL around it moves them. `design::sogi_fll` designs a tracker built on it. A DC offset of
- * the input passes into the quadrature: use `MSTOGI` where there is one.
+ * Nothing designs it: the frequency, the damping gain, and the period are arguments of its tick, because
+ * the PLL or FLL around it moves them. `design::sogi` is its model, for simulation and analysis, not a
+ * design it runs, and `design::sogi_fll` designs a tracker built on it. A DC offset of the input passes
+ * into the quadrature: use `MSTOGI` where there is one.
  *
  * @code
  * SOGI<float> sogi;
@@ -400,7 +401,7 @@ private:
  * The generator is stable only while α < cot(π·f₀·Ts), or f₀·Ts < 0.196 at α = √2. The tick does not
  * check it.
  *
- * @tparam T Scalar type (float for embedded deployment)
+ * @tparam T Scalar type, float or double.
  *
  * @par Algorithm
  * The tick steps the undamped resonator at @f$\omega_0 = 2\pi f_0@f$ exactly, its input held over the
@@ -425,7 +426,8 @@ class SOGI : public detail::LiveQuadratureGenerator<T, false> {};
  *
  * It is a `SOGI` with a tracker that takes a DC offset of the input out of the quadrature, a mixed
  * second- and third-order generalized integrator (MSTOGI). Its tick is the same:
- * `step(in, {.frequency, .gain}, Ts)` returns the pair `{v′, qv′}`. It has no design either.
+ * `step(in, {.frequency, .gain}, Ts)` returns the pair `{v′, qv′}`. Nothing designs it either:
+ * `design::mstogi` is its model, for simulation and analysis.
  *
  * @code
  * MSTOGI<float> mstogi;
@@ -436,7 +438,7 @@ class SOGI : public detail::LiveQuadratureGenerator<T, false> {};
  * The generator is stable only while α < cot(π·f₀·Ts), as `SOGI` is, and its tracker while π·f₀·Ts < 1.
  * The tick does not check them.
  *
- * @tparam T Scalar type (float for embedded deployment)
+ * @tparam T Scalar type, float or double.
  *
  * @par Algorithm
  * The resonator is the exact one of `SOGI`. The offset's estimate @f$o@f$ takes a forward-Euler step,
@@ -460,12 +462,22 @@ namespace design {
  * @brief Sets a SOGI-FLL's starting frequency, its resonator's damping gain, and how fast it locks.
  *
  * Pass it to `design::sogi_fll`. `SOGIFLL::gains()` and `set_gains()` read and retune it at run time.
+ *
+ * The frequency follows a step in the input's frequency as a first-order lag of time constant α/Γ, so it
+ * settles to 1 % in about 4.6·α/Γ: 3.3 s at the defaults, α = √2 and Γ = 2. For a lock in 0.1 s at
+ * α = √2, Γ is about 65. A larger Γ locks faster and lets more of the input's noise and harmonics into
+ * the frequency.
+ *
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto   kFll = design::sogi_fll({.frequency = 50.0, .gain = 1.0, .fll_gain = 50.0}, kTs); // locks in about 0.1 s
+ * @endcode
  */
 template<typename T = double>
 struct SOGIFLLSpec {
     T                        frequency{};                     ///< Frequency the loop starts at [Hz], > 0
-    damp::type_identity_t<T> gain{damp::numbers::sqrt2_v<T>}; ///< Resonator damping gain k, > 0 (default √2)
-    damp::type_identity_t<T> fll_gain{T{2}};                  ///< Normalized frequency-loop gain Γ [1/s], ≥ 0 (larger locks faster and less smoothly; default 2)
+    damp::type_identity_t<T> gain{damp::numbers::sqrt2_v<T>}; ///< Resonator damping gain α, > 0, typically 1 to 2 (default √2): a lower one filters harder and settles later
+    damp::type_identity_t<T> fll_gain{T{2}};                  ///< Normalized frequency-loop gain Γ [1/s], ≥ 0 (default 2): the frequency settles in about 4.6·α/Γ
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -483,6 +495,9 @@ struct SOGIFLLSpec {
  * you leave out `.lower`, it is 0.5 Hz. If you leave out `.upper`, it is the highest frequency the
  * loop's front end can run at, and a higher `.upper` is held to that too. The runtime's `limits()`
  * and `set_limits()` read and move the limits.
+ *
+ * Without this option, `design::pll` keeps the frequency within half the nominal one either side of it,
+ * 25 to 75 Hz about 50 Hz, and `design::sogi_fll` within the defaults above.
  */
 template<typename T = double>
 struct FrequencyLimits {
@@ -601,6 +616,9 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  * tone filtered, as an in-phase and quadrature pair. It needs only a starting guess, where a PLL
  * needs a nominal frequency. Deploy the result as `Law<kRes, T>` or `SOGIFLL fll{res.as<float>()}`.
  *
+ * The frequency settles in about 4.6·α/Γ, with α the spec's `gain` and Γ its `fll_gain`: 3.3 s at the
+ * defaults. Raise Γ for a faster lock.
+ *
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kFll = design::sogi_fll({.frequency = 50.0}, kTs, design::FrequencyLimits{.lower = 45.0, .upper = 65.0});
@@ -608,7 +626,7 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  * // each tick: fll.step(v); f = fll.frequency();
  * @endcode
  *
- * @param spec Starting frequency [Hz], the resonator's damping gain k, and the frequency loop's gain Γ [1/s].
+ * @param spec Starting frequency [Hz], the resonator's damping gain α, and the frequency loop's gain Γ [1/s].
  * @param Ts Sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref SOGIFLLResult) holding the spec, Ts, frequency limits, and status.
@@ -617,7 +635,7 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: `frequency` or `gain` is not finite and positive, `fll_gain` is negative or
  *   not finite, or `FrequencyLimits` is not a band (an end is not finite, `.lower` is not positive,
- *,   or `.lower` is not below `.upper`). Also refused are a band that lies wholly above the highest
+ *   or `.lower` is not below `.upper`). Also refused are a band that lies wholly above the highest
  *   frequency the resonator is run at, and a starting `frequency` above the upper limit in force.
  *
  * @par Algorithm
@@ -627,9 +645,10 @@ using sogi_fll_options = option_set<kind::FrequencyLimits>;
  * @f]
  * where @f$\varepsilon = v - v'@f$ is the resonator's error and @f$qv'@f$ its quadrature output. The
  * mean of their product vanishes at lock. The division by the tone's squared amplitude makes the
- * lock dynamics independent of the input's level. The resonator is the exact discrete one at the
- * current @f$\omega@f$, stable for @f$\omega T_s < 2\arctan(1/k)@f$. The upper limit is held to 90 %
- * of that bound.
+ * lock dynamics independent of the input's level: near lock the frequency is a first-order lag of
+ * time constant @f$\alpha/\Gamma@f$, with @f$\alpha@f$ the resonator's damping gain. The resonator is the
+ * exact discrete one at the current @f$\omega@f$, stable for @f$\omega T_s < 2\arctan(1/\alpha)@f$. The
+ * upper limit is held to 90 % of that bound.
  *
  * @see "Multiresonant Frequency-Locked Loops" (P. Rodriguez et al., 2011), IEEE TIE 58(1),
  *      https://doi.org/10.1109/TIE.2010.2042420
@@ -673,11 +692,12 @@ constexpr SOGIFLLResult<T> sogi_fll(const SOGIFLLSpec<T>& spec, T Ts, const Opts
  * know, a `Goertzel` measures the amplitude and the phase at it.
  *
  * `gains()` and `set_gains(spec)` read and retune the loop. `limits()` and `set_limits(lim)` read and
- * move the band `f̂` is clamped into.
+ * move the band `f̂` is clamped into. Call them between ticks, from the context that runs them
+ * (docs/guide.md, "Who owns a law").
  *
- * @tparam T     Scalar type (float for embedded deployment)
+ * @tparam T     Scalar type, float or double.
  * @tparam Gains Where the gains and the band live: void, the default, for members, or the constants of
- *               a `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ *               a `constexpr` design's Law<kRes, T>.
  *
  * @par Algorithm
  * Each tick steps the exact discrete resonator of `SOGI` at the current frequency, then the frequency by
@@ -693,16 +713,16 @@ class SOGIFLL {
     static constexpr bool kHeld = !Store::constant;                   ///< They are members: set_gains and set_limits change them
 
 public:
-    /** @brief A tracker with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs a tracker with no design to run: it is not valid() until it is assigned one. */
     constexpr SOGIFLL() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the tracker from a design in another scalar, converted with `as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr SOGIFLL(const design::SOGIFLLResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SOGIFLL(result.template as<T>()) {}
 
-    /** @brief From its design, at its starting frequency clamped into the band. A failed design does not compile when constant-evaluated. */
+    /** @brief Constructs the tracker from its design, at its starting frequency clamped into the band. A failed design does not compile when constant-evaluated. */
     constexpr SOGIFLL(const design::SOGIFLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status)) {
         if constexpr (kHeld) {
@@ -715,20 +735,19 @@ public:
         reset(design.gains.frequency);
     }
 
-    /** @brief The starting frequency and both loops' gains in force. */
+    /** @brief Returns the starting frequency and both loops' gains in force. */
     [[nodiscard]] constexpr design::SOGIFLLSpec<T> gains() const { return k_->gains; }
 
-    /** @brief [s] The period the design was made for. */
+    /** @brief Returns the period the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /**
      * @brief Retunes both loops, the resonator and f̂ kept.
      *
-     * The band's upper end moves with the stability bound of the new gain k, and f̂ is clamped into the
+     * The band's upper end moves with the stability bound of the new gain α, and f̂ is clamped into the
      * band. A new starting frequency is the one the next reset() starts from.
-     * @return false, nothing changed, on a tracker that is not valid() or for a spec design::sogi_fll
-     *         would refuse
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @return True when it is set. False, with nothing changed, on a tracker that is not valid() or for a
+     *         spec design::sogi_fll would refuse.
      */
     [[nodiscard]] constexpr bool set_gains(const design::SOGIFLLSpec<T>& spec)
         requires kHeld
@@ -737,11 +756,12 @@ public:
     }
 
     /**
-     * @brief Installs another design, in any scalar: the starting frequency and both loops' gains
+     * @brief Installs another design, in any scalar: the starting frequency and both loops' gains.
      *
-     * The resonator, the tracked frequency, and the band stay. It starts a runtime that is not valid(), as one built from the design.
-     * @return false, nothing changed, for a failed design, one for another sample_time(), one that does not fit the band in force, or one this scalar cannot hold
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * The resonator, the tracked frequency, and the band stay. It starts a runtime that is not valid(), as
+     * one built from the design.
+     * @return True when it is installed. False, with nothing changed, for a failed design, one for another
+     *         sample_time(), one that does not fit the band in force, or one this scalar cannot hold.
      */
     template<typename U>
         requires kHeld
@@ -749,14 +769,13 @@ public:
         return detail::install_redesign(*this, result.template as<T>());
     }
 
-    /** @brief The band f̂ is clamped into [Hz], as given: its upper end is held to the stability bound besides. */
+    /** @brief Returns the band f̂ is clamped into [Hz], as given: its upper end is also held to the stability bound. */
     [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
 
     /**
-     * @brief Moves the band; f̂ is clamped into it at once
-     * @return false, nothing changed, on a tracker that is not valid(), for a band that is not one, or
-     *         one that leaves the starting frequency above it
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @brief Moves the band f̂ is clamped into, at once.
+     * @return True when it is moved. False, with nothing changed, on a tracker that is not valid(), for a
+     *         band that is not one, or for one that leaves the starting frequency above it.
      */
     [[nodiscard]] constexpr bool set_limits(const design::FrequencyLimits<T>& lim)
         requires kHeld
@@ -770,7 +789,7 @@ public:
      * A sample that is not finite, or any on a tracker that is not valid(), is refused (last_status()) and
      * nothing changes.
      *
-     * @param in Input sample
+     * @param in Input sample.
      */
     constexpr T step(T in) {
         if (!valid_ || !damp::isfinite(in)) {
@@ -799,24 +818,24 @@ public:
         return frequency_;
     }
 
-    /** @brief The locked frequency f̂ [Hz]. */
+    /** @brief Returns the locked frequency f̂ [Hz]. */
     [[nodiscard]] constexpr T frequency() const { return frequency_; }
 
-    /** @brief In-phase output v′: the input band-passed about the locked frequency. */
+    /** @brief Returns the in-phase output v′: the input band-passed about the locked frequency. */
     [[nodiscard]] constexpr T in_phase() const { return x_(1); }
 
-    /** @brief Quadrature output qv′, 90° behind the in-phase one. */
+    /** @brief Returns the quadrature output qv′, 90° behind the in-phase one. */
     [[nodiscard]] constexpr T quadrature() const { return x_(0); }
 
-    /** @brief Estimated amplitude of the tone, √(v′² + qv′²) [units of the input]. */
+    /** @brief Returns the tone's amplitude estimate, √(v′² + qv′²), in the input's units. */
     [[nodiscard]] constexpr T amplitude() const { return damp::hypot(x_(0), x_(1)); }
 
-    /** @brief Estimated phase of the tone [rad], from −π to π: 0 at the peak of the in-phase output. */
+    /** @brief Returns the tone's phase estimate [rad], from −π to π: 0 at the peak of the in-phase output. */
     [[nodiscard]] constexpr T phase() const { return damp::atan2(x_(0), x_(1)); }
-    /** @brief False when it was built from a failed design (or default-constructed): every sample is refused. */
+    /** @brief Returns false when it was built from a failed design, or default-constructed: every sample is then refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief What the last step did with its sample: taken, or refused and everything held. */
+    /** @brief Returns what the last step did with its sample: taken, or refused and everything held. */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears the resonator and the last status, and restarts at the design's frequency. */

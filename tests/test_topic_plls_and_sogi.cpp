@@ -1,0 +1,77 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// The example on the site's page of the topic "PLLs and SOGI": tools/gen_site.py shows the lines
+// between the markers, and the checks after them hold what its comments say.
+
+#include <cmath>
+
+#include "damp/control.hpp"
+#include "doctest.h"
+
+using namespace damp;
+
+namespace {
+
+// [example]
+// A grid-tied converter's synchronization at 10 kHz, on a 50 Hz grid
+constexpr double kTs = 1e-4; // [s]
+
+// The phase loop: ωn = 2π·10 rad/s and ζ = 0.707 settle in about 4.6/(ζ·ωn) = 0.1 s, slow enough to pass over
+// the grid's harmonics. The frequency is held in 45 to 55 Hz.
+constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // [rad/s]
+constexpr auto   kPll = design::pll({.frequency = 50.0, .bandwidth = kWn, .damping = 0.707}, kTs, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
+
+constinit Law<kPll, float> pll; // a ThreePhasePLL on the design's constants
+
+struct GridFrame {
+    DirectQuadrature<float> i_dq;       // [A] this sample's current in the grid's frame: d in phase with the voltage
+    float                   theta_next; // [rad] the grid's phase at the next sample, in [0, 2π): for a command applied then
+    float                   frequency;  // [Hz] the grid's frequency f̂
+};
+
+// Each tick: the phase voltages and the phase currents, sampled together
+GridFrame grid_tick(const ColVec<3, float>& v_abc, const ColVec<3, float>& i_abc) {
+    const auto  i_dq = clarke_park_transform(i_abc, pll.phase()); // θ̂ of this sample, as the last tick predicted it
+    const float theta_next = pll.step(v_abc);                     // corrects θ̂ on this sample, then advances it a period
+    return {i_dq, theta_next, pll.frequency()};
+}
+// [end]
+
+constexpr double kPi = 3.141592653589793;
+
+ColVec<3, float> phases(double amplitude, double angle) {
+    return ColVec{static_cast<float>(amplitude * std::cos(angle)), static_cast<float>(amplitude * std::cos(angle - (2.0 * kPi / 3.0))), static_cast<float>(amplitude * std::cos(angle + (2.0 * kPi / 3.0)))};
+}
+
+double wrapped(double angle) {
+    return std::remainder(angle, 2.0 * kPi);
+}
+
+} // namespace
+
+TEST_CASE("Topic example: PLLs and SOGI") {
+    // A 325 V grid at 50.5 Hz, 30° ahead of where the PLL starts, and 10 A of current 30° behind the voltage
+    constexpr double kGridHz = 50.5;
+    constexpr double kLag = kPi / 6.0;
+    constexpr double kStep = 2.0 * kPi * kGridHz * kTs; // [rad] a period's turn
+    double           angle = kPi / 6.0;
+    GridFrame        out{};
+    double           settled_after = -1.0; // [s] from when the phase stays within 0.01 rad
+    for (int n = 0; n < 5000; ++n) {
+        out = grid_tick(phases(325.0, angle), phases(10.0, angle - kLag));
+        angle += kStep;
+        const bool locked = std::abs(wrapped(angle - static_cast<double>(out.theta_next))) < 0.01;
+        settled_after = locked ? (settled_after < 0.0 ? n * kTs : settled_after) : -1.0;
+        CHECK((out.theta_next >= 0.0f && out.theta_next < static_cast<float>(2.0 * kPi)));
+    }
+    // It locks in about 0.1 s, and follows the frequency
+    CHECK(settled_after > 0.0);
+    CHECK(settled_after < 0.12);
+    CHECK(out.frequency == doctest::Approx(kGridHz).epsilon(1e-4));
+    // d is the current in phase with the voltage, 10·cos 30°; a current that lags gives a negative q
+    CHECK(out.i_dq.d == doctest::Approx(10.0 * std::cos(kLag)).epsilon(1e-3));
+    CHECK(out.i_dq.q == doctest::Approx(-10.0 * std::sin(kLag)).epsilon(1e-3));
+}

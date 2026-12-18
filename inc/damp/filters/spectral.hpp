@@ -8,7 +8,7 @@
 /**
  * @file spectral.hpp
  * @brief Amplitude and phase of a signal at one known frequency (Goertzel), and at a fundamental and
- *        its harmonics, with their THD (HarmonicAnalyzer)
+ *        its harmonics, with their THD (HarmonicAnalyzer).
  *
  * They measure a frequency you know, such as a grid's fundamental and its harmonics or a motor's ripple
  * order, in an ISR and without an FFT. For general spectral analysis use a DSP library.
@@ -29,7 +29,9 @@ namespace damp {
  * block completes, which the next `push(x)` starts. It stores no samples, so it fits an ISR.
  *
  * It has no design: its frequency, sample time, and block size set it whole. The result is exact when the
- * block holds a whole number of cycles, so choose N close to a whole number over f·Ts.
+ * block holds a whole number of cycles, so choose N so that N·f·Ts, the cycles in a block, is a whole
+ * number. It computes one bin of a DFT, at the frequency you choose, for N multiply-adds per block: where
+ * an FFT gives the whole spectrum, it gives the one line you need.
  *
  * @code
  * constexpr float kTs = 1e-3f;
@@ -37,7 +39,7 @@ namespace damp {
  * // each tick: if (tone.push(x)) { a = tone.amplitude(); phi = tone.phase(); }
  * @endcode
  *
- * @tparam T Scalar type (float or double)
+ * @tparam T Scalar type, float or double.
  *
  * @par Algorithm
  * It computes one bin of the DFT, @f$X(\omega) = \sum_n x_n e^{-j\omega n}@f$, by the recurrence
@@ -51,11 +53,11 @@ namespace damp {
 template<typename T = float>
 class Goertzel {
 public:
-    /** @brief A detector of the 0 Hz level over blocks of one sample. */
+    /** @brief Constructs a detector of the 0 Hz level over blocks of one sample. */
     constexpr Goertzel() = default;
 
     /**
-     * @brief From the frequency to measure, the sample period, and the block size.
+     * @brief Constructs the detector from the frequency to measure, the sample period, and the block size.
      *
      * An argument out of its range leaves the detector inert: push() never completes a block, and the
      * amplitude is 0.
@@ -126,33 +128,33 @@ public:
         return false;
     }
 
-    /** @brief True from the sample that completes a block until the next push(). */
+    /** @brief Returns true from the sample that completes a block until the next push(). */
     [[nodiscard]] constexpr bool complete() const { return complete_; }
 
-    /** @brief Magnitude of the DFT bin, |X(ω)|, over the last complete block. */
+    /** @brief Returns the magnitude of the DFT bin, |X(ω)|, over the last complete block. */
     [[nodiscard]] constexpr T magnitude() const { return damp::hypot(real_, imag_); }
 
-    /** @brief Power of the DFT bin, |X(ω)|². */
+    /** @brief Returns the power of the DFT bin, |X(ω)|². */
     [[nodiscard]] constexpr T power() const { return (real_ * real_) + (imag_ * imag_); }
 
     /**
-     * @brief Peak amplitude of the sine at the measured frequency, in the signal's units; 0 for an inert detector.
+     * @brief Returns the peak amplitude of the sine at the measured frequency, in the signal's units, or 0 for an inert detector.
      *
      * It is 2·|X(ω)| / N, or the level |X(0)| / N at 0 Hz.
      */
     [[nodiscard]] constexpr T amplitude() const { return amp_scale_ * magnitude(); }
 
     /**
-     * @brief Phase of the sine at the measured frequency [rad], from −π to π.
+     * @brief Returns the phase of the sine at the measured frequency [rad], from −π to π.
      *
      * It is φ for x[n] = A·cos(ω·n + φ), with n = 0 at the first sample of the block.
      */
     [[nodiscard]] constexpr T phase() const { return damp::atan2(imag_, real_); }
 
-    /** @brief Real part of the DFT bin X(ω) over the last complete block. */
+    /** @brief Returns the real part of the DFT bin X(ω) over the last complete block. */
     [[nodiscard]] constexpr T real() const { return real_; }
 
-    /** @brief Imaginary part of the DFT bin X(ω) over the last complete block. */
+    /** @brief Returns the imaginary part of the DFT bin X(ω) over the last complete block. */
     [[nodiscard]] constexpr T imag() const { return imag_; }
 
     /** @brief Discards the block in progress and the last results. */
@@ -165,7 +167,7 @@ public:
         imag_ = T{0};
     }
 
-    /** @brief Samples per block, N; 0 for an inert detector. */
+    /** @brief Returns the samples per block, N, or 0 for an inert detector. */
     [[nodiscard]] constexpr size_t block_size() const { return n_; }
 
 private:
@@ -206,19 +208,19 @@ private:
  * // each tick: if (grid.push(v)) { thd = grid.thd(); v3 = grid.amplitude(3); }
  * @endcode
  *
- * @tparam K Number of harmonics tracked, the fundamental included (≥ 1)
- * @tparam T Scalar type (float or double)
+ * @tparam K Number of harmonics tracked, the fundamental included, 1 or more.
+ * @tparam T Scalar type, float or double.
  */
 template<size_t K, typename T = float>
 class HarmonicAnalyzer {
 public:
     static_assert(K >= 1, "HarmonicAnalyzer needs at least the fundamental (K >= 1)");
 
-    /** @brief An analyzer without a fundamental: every harmonic reads the 0 Hz level over blocks of one sample. */
+    /** @brief Constructs an analyzer without a fundamental: every harmonic reads the 0 Hz level over blocks of one sample. */
     constexpr HarmonicAnalyzer() = default;
 
     /**
-     * @brief From the fundamental frequency, the sample period, and the block size.
+     * @brief Constructs the analyzer from the fundamental frequency, the sample period, and the block size.
      *
      * An argument out of its range leaves the analyzer inert: push() never completes a block.
      *
@@ -243,7 +245,7 @@ public:
         return done;
     }
 
-    /** @brief Peak amplitude of a harmonic, in the signal's units: 1 is the fundamental, and 0 is returned above K. */
+    /** @brief Returns the peak amplitude of a harmonic, in the signal's units: 1 is the fundamental, and 0 is returned for 0 or above K. */
     [[nodiscard]] constexpr T amplitude(size_t harmonic) const {
         if (harmonic < 1 || harmonic > K) {
             return T{0};
@@ -251,7 +253,7 @@ public:
         return bins_[harmonic - 1].amplitude();
     }
 
-    /** @brief Phase of a harmonic [rad], as Goertzel::phase(): 1 is the fundamental, and 0 is returned above K. */
+    /** @brief Returns the phase of a harmonic [rad], as Goertzel::phase(): 1 is the fundamental, and 0 is returned for 0 or above K. */
     [[nodiscard]] constexpr T phase(size_t harmonic) const {
         if (harmonic < 1 || harmonic > K) {
             return T{0};
@@ -259,12 +261,12 @@ public:
         return bins_[harmonic - 1].phase();
     }
 
-    /** @brief RMS of the fundamental, A₁/√2. */
+    /** @brief Returns the RMS of the fundamental alone, A₁/√2, not of the whole signal. */
     [[nodiscard]] constexpr T rms() const {
         return bins_[0].amplitude() / damp::numbers::sqrt2_v<T>;
     }
 
-    /** @brief RMS of the harmonics above the fundamental together, √(A₂² + … + A_K²)/√2. */
+    /** @brief Returns the RMS of the harmonics above the fundamental together, √(A₂² + … + A_K²)/√2. */
     [[nodiscard]] constexpr T total_harmonic_rms() const {
         T sum_sq = T{0};
         for (size_t h = 1; h < K; ++h) {
@@ -274,7 +276,7 @@ public:
         return damp::sqrt(sum_sq) / damp::numbers::sqrt2_v<T>;
     }
 
-    /** @brief Total harmonic distortion, √(A₂² + … + A_K²)/A₁, as a ratio; 0 when the fundamental is 0. */
+    /** @brief Returns the total harmonic distortion, √(A₂² + … + A_K²)/A₁, as a ratio, or 0 when the fundamental is 0. */
     [[nodiscard]] constexpr T thd() const {
         const T fundamental = bins_[0].amplitude();
         if (!(fundamental > T{0})) {
@@ -283,7 +285,7 @@ public:
         return (total_harmonic_rms() * damp::numbers::sqrt2_v<T>) / fundamental;
     }
 
-    /** @brief True from the sample that completes a block until the next push(). */
+    /** @brief Returns true from the sample that completes a block until the next push(). */
     [[nodiscard]] constexpr bool complete() const { return bins_[0].complete(); }
 
     /** @brief Discards the block in progress and the last results. */

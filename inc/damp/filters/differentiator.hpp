@@ -149,11 +149,15 @@ using exact_differentiator_options = option_set<>;
  * small, the estimate lags a fast signal. If it is too large, the estimate rings at the sample rate.
  * Deploy the result as `Law<kRes, T>` or `RobustExactDifferentiator red{res.as<float>()}`.
  *
+ * Its input must be continuous: an angle that wraps, as a PLL's or a single-turn encoder's does, gives a
+ * spike in the derivative at each wrap. Give it an unwrapped position, such as an encoder's count or its
+ * turns from an anchor.
+ *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kRate = design::exact_differentiator({.second_derivative = 500.0}, kTs);
+ * constexpr auto   kRate = design::exact_differentiator({.second_derivative = 500.0}, kTs); // |acceleration| ≤ 500 rad/s²
  * static constinit Law<kRate, float> rate;
- * // each tick: const float omega = rate.step(theta);
+ * // each tick, the shaft's unwrapped angle [rad]: const float omega = rate.step(angle);
  * @endcode
  *
  * @param spec Bound L on the second derivative, and the gains λ₀ and λ₁.
@@ -203,21 +207,23 @@ constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferent
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kRate = design::exact_differentiator({.second_derivative = 500.0}, kTs);
+ * constexpr auto   kRate = design::exact_differentiator({.second_derivative = 3e5}, kTs); // |acceleration| ≤ 3·10⁵ counts/s²
  * static constinit Law<kRate, float> rate;
- * // each tick: const float omega = rate.step(theta);
+ * // each tick, from the encoder's count, which does not wrap: const float counts_per_s = rate.step(static_cast<float>(count));
  * @endcode
  *
  * Use it for a speed from an encoder's quantized position, or for the rate in a sliding variable
- * (`STSMCController`). Without noise the estimates reach the signal and its derivative in finite time.
- * With noise bounded by ε the derivative's error is of order √(L·ε): it follows the noise's magnitude,
- * not its derivative.
+ * (`STSMCController`); `examples/estimation/encoder_velocity` runs it beside an `EncoderTracker`. Its input
+ * must not wrap: a wrapped angle gives a spike at each wrap. Without noise the estimates reach the signal
+ * and its derivative in finite time. With noise bounded by ε the derivative's error is of order √(L·ε): it
+ * follows the noise's magnitude, not its derivative.
  *
- * `gains()` and `set_gains(spec)` read and retune it.
+ * `gains()` and `set_gains(spec)` read and retune it, between ticks, from the context that runs them
+ * (docs/guide.md, "Who owns a law").
  *
- * @tparam T     Scalar type (float or double)
+ * @tparam T     Scalar type, float or double.
  * @tparam Gains Where the gains live: void, the default, for members, or the constants of a
- *               `constexpr` design's Law<kRes, T> (detail::ConstantGainSet)
+ *               `constexpr` design's Law<kRes, T>.
  *
  * @see "Robust exact differentiation via sliding mode technique" (Levant, 1998), Automatica 34(3),
  *      https://doi.org/10.1016/S0005-1098(98)00209-2
@@ -228,16 +234,16 @@ class RobustExactDifferentiator {
     static constexpr bool kHeld = !Store::constant;                          ///< They are members: set_gains changes them
 
 public:
-    /** @brief A differentiator with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs a differentiator with no design to run: it is not valid() until it is assigned one. */
     constexpr RobustExactDifferentiator() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the differentiator from a design in another scalar, converted with `as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr RobustExactDifferentiator(const design::ExactDifferentiatorResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : RobustExactDifferentiator(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated. */
+    /** @brief Constructs the differentiator from its design. A failed one does not compile when constant-evaluated. */
     constexpr RobustExactDifferentiator(const design::ExactDifferentiatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status)) {
         if constexpr (kHeld) {
@@ -249,17 +255,16 @@ public:
         }
     }
 
-    /** @brief L, λ₀, and λ₁ in force. */
+    /** @brief Returns L, λ₀, and λ₁ in force. */
     [[nodiscard]] constexpr design::ExactDifferentiatorSpec<T> gains() const { return k_->gains; }
 
-    /** @brief [s] The period the design was made for. */
+    /** @brief Returns the period the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /**
-     * @brief Retunes the differentiator, both estimates kept
-     * @return false, nothing changed, on a differentiator that is not valid() or for a spec
-     *         design::exact_differentiator would refuse
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @brief Retunes the differentiator, both estimates kept.
+     * @return True when it is set. False, with nothing changed, on a differentiator that is not valid() or
+     *         for a spec design::exact_differentiator would refuse.
      */
     [[nodiscard]] constexpr bool set_gains(const design::ExactDifferentiatorSpec<T>& spec)
         requires kHeld
@@ -273,11 +278,11 @@ public:
     }
 
     /**
-     * @brief Installs another design, in any scalar: L, λ₀, and λ₁
+     * @brief Installs another design, in any scalar: L, λ₀, and λ₁.
      *
      * Both estimates stay. It starts a runtime that is not valid(), as one built from the design.
-     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @return True when it is installed. False, with nothing changed, for a failed design, one for another
+     *         sample_time(), or one this scalar cannot hold.
      */
     template<typename U>
         requires kHeld
@@ -291,7 +296,7 @@ public:
      * A sample that is not finite, or any on a differentiator that is not valid(), is refused
      * (last_status()) and both estimates hold.
      *
-     * @param f Latest measurement of the signal
+     * @param f Latest measurement of the signal, which must not wrap.
      */
     constexpr T step(T f) {
         if (!valid_ || !damp::isfinite(f)) {
@@ -308,22 +313,22 @@ public:
         return z1_;
     }
 
-    /** @brief The signal's estimate, denoised. */
+    /** @brief Returns the signal's estimate, denoised. */
     [[nodiscard]] constexpr T value() const { return z0_; }
 
-    /** @brief The derivative's estimate, as the last step() returned it. */
+    /** @brief Returns the derivative's estimate, as the last step() returned it. */
     [[nodiscard]] constexpr T derivative() const { return z1_; }
 
-    /** @brief False when it was built from a failed design (or default-constructed): every sample is refused. */
+    /** @brief Returns false when it was built from a failed design, or default-constructed: every sample is then refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief What the last step did with its sample: taken, or refused and both estimates held. */
+    /** @brief Returns what the last step did with its sample: taken, or refused and both estimates held. */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
     /**
      * @brief Restarts the estimates from a known value and derivative, each 0 when left out, and clears the last status.
-     * @param value0      Estimate of the signal to start from, such as its first measurement
-     * @param derivative0 Estimate of its derivative to start from
+     * @param value0      Estimate of the signal to start from, such as its first measurement.
+     * @param derivative0 Estimate of its derivative to start from.
      */
     constexpr void reset(T value0 = T{0}, T derivative0 = T{0}) {
         z0_ = value0;

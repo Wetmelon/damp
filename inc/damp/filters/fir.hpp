@@ -8,7 +8,7 @@
 /**
  * @file fir.hpp
  * @brief Designs FIR filters by the window method and runs them: design::fir, FirFilter, and the adaptive
- *        NlmsFilter
+ *        NlmsFilter.
  */
 
 
@@ -63,6 +63,13 @@ enum class FirWindow {
  * | Blackman | 75 dB | 5.6 / ((N − 1)·Ts) |
  *
  * For example, a Hamming low-pass at 1 kHz with a 100 Hz wide transition needs 34 taps.
+ *
+ * The type and the window are enumerators of `design::FirType` and `design::FirWindow`:
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kHigh = design::fir<64>({.taps = 31, .cutoff = 100.0, .type = design::FirType::Highpass, .window = design::FirWindow::Blackman}, kTs);
+ * @endcode
  */
 template<typename T = double>
 struct FirSpec {
@@ -78,6 +85,11 @@ struct FirSpec {
  *
  * The edges are the middles of the two transition bands, where the gain is about 1/2 (−6 dB). `FirSpec`
  * gives the attenuation and the transition width of each window.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto   kStop = design::fir<64>(design::FirBandSpec{.taps = 101, .lower = 45.0, .upper = 55.0, .type = design::FirType::Bandstop}, kTs);
+ * @endcode
  */
 template<typename T = double>
 struct FirBandSpec {
@@ -395,6 +407,9 @@ constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T f_lo, T f_hi, FirTyp
  * static constinit Law<kFir, float> fir; // each tick: y = fir.step(x);
  * @endcode
  *
+ * The result's `to_state_space()` is the filter as a discrete model, for its frequency response on the
+ * host: `analysis::bode(kFir.to_state_space(), omega)`.
+ *
  * @tparam MaxTaps The most taps the result can hold. `Law<kRes, T>` stores only the taps of the design.
  * @tparam T       Scalar type, deduced from Ts.
  * @param spec     The number of taps, the cutoff [Hz], Lowpass or Highpass, and the window.
@@ -432,8 +447,7 @@ constexpr FirResult<MaxTaps, T> fir(const FirSpec<T>& spec, T Ts) {
  * @brief Designs a band-pass or a band-stop FIR from the two edges of its band.
  *
  * The gain is exactly 1 at the middle of the band for a band-pass and at DC for a band-stop. A band-stop
- * needs an odd number of taps, as a high-pass does. A bad `Ts`, or a gain of 0 to rounding, is refused as
- * in the form above.
+ * needs an odd number of taps, as a high-pass does.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -448,8 +462,10 @@ constexpr FirResult<MaxTaps, T> fir(const FirSpec<T>& spec, T Ts) {
  * @return The taps, their number, and the sample time (@ref FirResult).
  *
  * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: the number of taps is not 1 to `MaxTaps`, an edge is not inside (0, Nyquist), the
  *   lower edge is not below the upper one, or the type is Lowpass or Highpass.
+ * - `singular`: the gain the taps are scaled by is 0 to rounding.
  */
 template<size_t MaxTaps, typename T = double>
 constexpr FirResult<MaxTaps, T> fir(const FirBandSpec<T>& spec, T Ts) {
@@ -685,14 +701,16 @@ struct NlmsSpec {
  *
  * @code
  * NlmsFilter<32> canceller;
- * if (!canceller.set_gains({.taps = 16, .step_size = 0.1f})) { } // refused: nothing changed
+ * if (!canceller.set_gains({.taps = 16, .step_size = 0.1f, .regularization = 1e-6f})) { } // refused: nothing changed
  *
  * static_cast<void>(canceller.step(reference, measured)); // once per sample
  * float clean = canceller.last_error();
  * @endcode
  *
- * With the default regularization of 0 the adaptation does not depend on the scale of the input. A tick
- * whose last samples are all 0 leaves the weights as they are.
+ * `set_gains` takes a `design::NlmsSpec`: `.taps`, the number of weights; `.step_size`, μ; and
+ * `.regularization`, ε, in the input's units squared, which limits the step while the input is small.
+ * With the default ε of 0 the adaptation does not depend on the scale of the input. A tick whose last
+ * samples are all 0 leaves the weights as they are.
  *
  * @note The tick does not test its inputs. An x or a d that is not finite can make every weight NaN, until
  *       reset(). Check the readings before the filter, with damp::isfinite.
