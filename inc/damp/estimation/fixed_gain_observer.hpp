@@ -70,6 +70,26 @@
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the fixed-gain observer's optional members an Off stands in for (Off, maybe). */
+enum class ObserverSlot : uint8_t {
+    observer_input, ///< FixedGainObserver's held input (a design whose D is 0)
+    observer_point, ///< FixedGainObserver's operating point (a design about no point)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::ObserverSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 
 namespace detail {
 
@@ -646,10 +666,10 @@ private:
     template<size_t, size_t, size_t, typename, size_t, typename>
     friend class FixedGainObserver;
 
-    using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::OffSlot::observer_input>; ///< The input the plant holds, where D reads it
+    using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::ObserverSlot::observer_input>; ///< The input the plant holds, where D reads it
 
-    using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                      ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
-    using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::observer_point>; ///< The operating point, where the design took one
+    using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                           ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
+    using Point = detail::maybe<Store::point, HeldPoint, detail::ObserverSlot::observer_point>; ///< The operating point, where the design took one
 
     /**
      * @brief The point @p p, on the observer's model, installed with the estimate kept where it is:

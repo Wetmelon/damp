@@ -18,6 +18,26 @@
 #include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 
+namespace damp {
+namespace detail {
+
+/** @brief Which of the PR controller's optional members an Off stands in for (Off, maybe). */
+enum class PrSlot : uint8_t {
+    pr_resonant_limit, ///< PRController's resonant limits (a design without AntiWindup::limits)
+    pr_tracking,       ///< PRGainSet's tracking time (a law designed with T_t = 0)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::PrSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
 namespace damp::detail {
 
 /**
@@ -277,14 +297,14 @@ struct PRGainSet {
     static constexpr bool      resonant_limit = Resonant; ///< The resonant terms' limit is held
     static constexpr SisoShape siso = Shape;              ///< The command's limits held, and whether the design was checked
 
-    T                                                                          Kp{T{0}}; ///< Proportional gain
-    T                                                                          Ki{T{0}}; ///< Resonant gain at ω₀
-    T                                                                          w0{T{0}}; ///< [rad/s] Resonant frequency, the fundamental's in a bank
-    T                                                                          wc{T{0}}; ///< [rad/s] Resonant-term bandwidth
-    T                                                                          Ts{T{0}}; ///< [s] The tick's period
-    damp::array<size_t, NH>                                                    orders{}; ///< The harmonic order of each resonator
-    damp::array<PRCoefficients<T>, NH>                                         res{};    ///< Each resonator's coefficients at T_s (inert until designed)
-    [[no_unique_address]] maybe<Tracking, PRTracking<T>, OffSlot::pr_tracking> track{};  ///< The tracking time and its share: none on a law designed with T_t = 0
+    T                                                                         Kp{T{0}}; ///< Proportional gain
+    T                                                                         Ki{T{0}}; ///< Resonant gain at ω₀
+    T                                                                         w0{T{0}}; ///< [rad/s] Resonant frequency, the fundamental's in a bank
+    T                                                                         wc{T{0}}; ///< [rad/s] Resonant-term bandwidth
+    T                                                                         Ts{T{0}}; ///< [s] The tick's period
+    damp::array<size_t, NH>                                                   orders{}; ///< The harmonic order of each resonator
+    damp::array<PRCoefficients<T>, NH>                                        res{};    ///< Each resonator's coefficients at T_s (inert until designed)
+    [[no_unique_address]] maybe<Tracking, PRTracking<T>, PrSlot::pr_tracking> track{};  ///< The tracking time and its share: none on a law designed with T_t = 0
 };
 
 /**

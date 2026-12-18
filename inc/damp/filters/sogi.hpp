@@ -28,6 +28,25 @@
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the quadrature generator's optional members an Off stands in for (Off, maybe). */
+enum class SogiSlot : uint8_t {
+    sogi_washout, ///< QuadratureGenerator's washout state (a generator that keeps the DC offset)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::SogiSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 
 namespace design {
 
@@ -321,8 +340,8 @@ struct QuadratureGenerator {
     }
 
 private:
-    ColVec<2, T>                                                   x_{};      ///< [quadrature, band-pass]
-    [[no_unique_address]] maybe<Washout, T, OffSlot::sogi_washout> offset_{}; ///< The quadrature's DC offset, as the washout tracks it
+    ColVec<2, T>                                                    x_{};      ///< [quadrature, band-pass]
+    [[no_unique_address]] maybe<Washout, T, SogiSlot::sogi_washout> offset_{}; ///< The quadrature's DC offset, as the washout tracks it
 };
 
 /** @brief What SOGI and MSTOGI share: a quadrature generator whose frequency, gain, and period are given each tick. */

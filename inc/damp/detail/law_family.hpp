@@ -19,7 +19,7 @@
  * | `dense<Res, T>` | `Law<kRes, T>::Dense`: the runtime on dense members |
  * | `tunable<Res, T>` | `Law<kRes, T>::Tunable`'s base: the design's structure, its values members |
  * | `constant<Res, T>` | `Law<kRes, T>`'s base: the design's structure, its values constants of the type |
- * | `part<I>(res)` | optional: the design of the I-th law the runtime holds (an LQG's filter, an ADRC's ESO) |
+ * | `part<I>(res)` | optional: the design of the I-th law the runtime holds and builds through its own family (an ADRC's ESO, a Smith predictor's PID, a composite's parts). An LQG's filter is not one: the LQ store holds its matrices itself |
  * | `extras<Res, T>` | optional: names the Law and its ::Tunable have beside the runtime's (an observer's `Recursive`) |
  * | `members<Res>` | optional, true: the design's data stay members on every spelling, so the Law is its `tunable` (an MPC on the measured state, an MHE) |
  *

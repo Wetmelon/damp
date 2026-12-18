@@ -66,6 +66,26 @@
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the model inverses' optional members an Off stands in for (Off, maybe). */
+enum class InverseSlot : uint8_t {
+    inverse_offset,  ///< A model inverse's offset about an operating point (an inverse about no point): StateFeedforward's u*, OutputInverse's x*
+    inverse_tracked, ///< OutputInverseResult::tracked_outputs (an inverse about no point)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::InverseSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 
 namespace detail {
 
@@ -138,7 +158,7 @@ template<size_t NX, size_t NU, typename T = double, auto OP = false>
 struct [[nodiscard]] StateFeedforwardResult {
     static constexpr bool kPoint = detail::inverse_about_point<OP>; ///< The feedforward runs about an operating point
     static constexpr auto kAbout = OP;                              ///< The point parameter itself
-    using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, 0, T>, detail::OffSlot::inverse_offset>;
+    using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, 0, T>, detail::InverseSlot::inverse_offset>;
 
     Matrix<NU, NX, T>           B_pinv{};                            ///< B⁺ = (BᵀB)⁻¹Bᵀ (NU × NX): feedforward input per unit step of the state reference, from one sample to the next
     Matrix<NU, NX, T>           drift{};                             ///< B⁺(A − I) (NU × NX): the input per unit state reference that the model's own motion (A − I)·x* supplies, subtracted from B⁺(x*_{k+1} − x*_k)
@@ -392,8 +412,8 @@ struct [[nodiscard]] OutputInverseResult {
     static constexpr size_t ND = NU * (NP - 1);                       ///< Preview steps, the reference l samples ahead less the reference now, l = 1 … NP − 1, stacked
     static constexpr bool   kPoint = detail::inverse_about_point<OP>; ///< The inverse runs about an operating point
     static constexpr auto   kAbout = OP;                              ///< The point parameter itself
-    using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, NU, T>, detail::OffSlot::inverse_offset>;
-    using Tracked = detail::maybe<kPoint, damp::array<size_t, NU>, detail::OffSlot::inverse_tracked>;
+    using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, NU, T>, detail::InverseSlot::inverse_offset>;
+    using Tracked = detail::maybe<kPoint, damp::array<size_t, NU>, detail::InverseSlot::inverse_tracked>;
 
     Matrix<NX, NU, T>             x_hold{};                            ///< X_h: the steady state x* per unit reference now, which holds the outputs there
     Matrix<NU, NU, T>             u_hold{};                            ///< U_h: the steady-state input u* per unit reference now, which holds X_h
@@ -1372,7 +1392,7 @@ struct StateFeedforward {
         [[no_unique_address]] Store::PointX x{}; ///< x_op on the model
         [[no_unique_address]] Store::PointU u{}; ///< u_op
     };
-    using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::inverse_offset>; ///< The operating point, where the design took one
+    using Point = detail::maybe<Store::point, HeldPoint, detail::InverseSlot::inverse_offset>; ///< The operating point, where the design took one
 
     // The differences from the point are formed before a map multiplies them (detail::formed), so no
     // term is rounded at the point's size but the input returned.
@@ -1619,7 +1639,7 @@ struct OutputInverse {
         [[no_unique_address]] Store::PointY                                                            y{};       ///< y_op on the controlled outputs
         [[no_unique_address]] damp::conditional_t<Store::constant, NoTracked, damp::array<size_t, NU>> tracked{}; ///< The controlled outputs among the plant's, for set_operating_point (none on a `constexpr` design's Law)
     };
-    using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::inverse_offset>; ///< The operating point, where the design took one
+    using Point = detail::maybe<Store::point, HeldPoint, detail::InverseSlot::inverse_offset>; ///< The operating point, where the design took one
 
     [[no_unique_address]] Store::x_hold        x_hold{};              ///< x* per unit y*ₖ
     [[no_unique_address]] Store::u_hold        u_hold{};              ///< u* per unit y*ₖ

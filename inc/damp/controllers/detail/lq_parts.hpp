@@ -22,6 +22,64 @@
 namespace damp {
 namespace detail {
 
+/** @brief Which of the LQ laws', the MPC's, and their designs' optional members an Off stands in for (Off, maybe). */
+enum class LqSlot : uint8_t {
+    mpc_point,            ///< MPCResult::operating_point and MPC's (a design about no point)
+    mpc_point_map,        ///< MPCResult::reference_map and MPC's (no point, or a regulator: no y_ref)
+    design_integral,      ///< StateFeedbackResult::integral (NI = 0)
+    design_target,        ///< StateFeedbackResult::target (NZ = 0)
+    design_tracking_time, ///< StateFeedbackResult::tracking_time (NI = 0)
+    design_fade_time,     ///< StateFeedbackResult::fade_time (no Handover)
+    design_point,         ///< StateFeedbackResult::operating_point (a design about no point)
+    design_point_map,     ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
+    design_integrated,    ///< StateFeedbackResult::integrated_entries (no integrators, or one per reference)
+    applied_feedforward,  ///< AppliedRecord's feedforward (a law that reads none: no move limit)
+    disturbance_lim,      ///< StateFeedbackCore::disturbance_lim (no disturbance model)
+    mpc_target_r,         ///< MPC's target per unit y_ref (a regulator: no y_ref)
+    mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
+    held_outputs,         ///< MPC's map from the reference to the target's outputs (every output held: y_ref is the QP's reference; none for a regulator)
+    held_measured,        ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
+    actuator_rate,        ///< A law's move limit (no ActuatorRateLimits): StateFeedbackCore's, the MPC's move box
+    mpc_output_scales,    ///< MPC's reciprocals of the output scales (a regulator: no reference to scale)
+    held_y,               ///< IntegralAction::y (no estimator: the measurement is not held)
+    integrator_step,      ///< IntegralAction::step (a constant of the type on a `constexpr` design's Law)
+    fade_decay,           ///< The handover fade's factor (a constant of the type on a `constexpr` design's Law)
+    target_reference,     ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no disturbance to anchor a filter under)
+    target,               ///< StateFeedbackCore::target (NZ = 0)
+    integral_unseen,      ///< IntegralAction::unseen (one input and one integrator: conditional integration clips in ξ)
+    integral,             ///< StateFeedbackCore::integral (NI = 0)
+    held_x,               ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
+    integral_lim,         ///< StateFeedbackCore::integral_lim (NI = 0)
+    actuator_limit,       ///< StateFeedbackCore's box on u (a design without an ActuatorLimits)
+    tracking_time,        ///< StateFeedbackCore::tracking_time (NI = 0)
+    tracking_share,       ///< StateFeedbackCore's back-calculation share, min(Ts/T_t, 1) (NI = 0, or a constant of the type on a `constexpr` design's Law)
+    held_command,         ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no ActuatorRateLimits, or a record kept)
+    demand_gains,         ///< StateFeedbackCore's DemandGains (a design without a DemandLimit, or a constant of the type on a `constexpr` design's Law)
+    demand_box,           ///< StateFeedbackCore's demand limit less the operating point (no point, or a constant of the type on a `constexpr` design's Law)
+    handover,             ///< StateFeedbackCore's handover fade (no Handover)
+    law_point_x,          ///< StateFeedbackCore's x_op (a filter holds it)
+    law_point_r,          ///< StateFeedbackCore's y_ref at the point (a reference with no offset there)
+    law_point_z,          ///< StateFeedbackCore's feedforward reference at the point (no integrators beside a target)
+    law_point_map,        ///< StateFeedbackCore's map of y for y_ref at the point (none to move: a `constexpr` design's Law)
+    law_integrated,       ///< StateFeedbackCore's entries of y_ref the integrators read (no integrators, or one per reference)
+    law_point,            ///< StateFeedbackCore's operating point (a design about no point)
+    target_offset,        ///< A steady-state target's [x_t; u_t] at the operating point (a target about no point)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::LqSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
+namespace detail {
+
 /**
  * @brief A law's memory of the input applied this period: what its time update predicts with, and
  *        the base of its next move.
@@ -45,7 +103,7 @@ namespace detail {
  */
 template<size_t NU, typename T, bool Feedforward = true>
 struct AppliedRecord {
-    using HeldFeedforward = maybe<Feedforward, ColVec<NU, T>, OffSlot::applied_feedforward>; ///< u_ff, where the law reads it
+    using HeldFeedforward = maybe<Feedforward, ColVec<NU, T>, LqSlot::applied_feedforward>; ///< u_ff, where the law reads it
 
     ColVec<NU, T>                         applied{};     ///< The input applied this period: the last command, or what back_calculate recorded after it
     [[no_unique_address]] HeldFeedforward feedforward{}; ///< The feedforward added outside the law with it (0 after a command)

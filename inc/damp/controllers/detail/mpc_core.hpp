@@ -214,11 +214,11 @@ public:
     static_assert(NH <= NY, "The target holds at most every output: NH ≤ NY.");
     static_assert(!estimated || Traits::point == OP, "The filter runs about the operating point exactly when the MPC does: let it deduce, MPC law{res}, or name Law<kRes, T>.");
 
-    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU, NUC>;      ///< The QP: its disturbance channels [d̂; d]
-    using TargetResult = detail::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, OP>;                      ///< The target per unit [d̂; d] and y_ref, its offset about a point
-    static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                        ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
-    using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::OffSlot::disturbance_lim>; ///< d̂'s box, where held
-    using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                               ///< What limits() returns and set_limits() takes
+    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU, NUC>;     ///< The QP: its disturbance channels [d̂; d]
+    using TargetResult = detail::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, OP>;                     ///< The target per unit [d̂; d] and y_ref, its offset about a point
+    static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                       ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
+    using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::LqSlot::disturbance_lim>; ///< d̂'s box, where held
+    using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                              ///< What limits() returns and set_limits() takes
 
     /** @brief The filter and its anchor, as the LQ laws' estimator: restart it with estimator.reset(x0, d0) (no storage on the measured state). */
     [[no_unique_address]] Estimator estimator{};
@@ -735,8 +735,8 @@ public:
     }
 
 private:
-    using TargetR = detail::maybe<(NREF > 0), Matrix<NXE + NU, NREF, T>, detail::OffSlot::mpc_target_r>;
-    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR, false, ColVec<NXE + NU, T>>, detail::OffSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset
+    using TargetR = detail::maybe<(NREF > 0), Matrix<NXE + NU, NREF, T>, detail::LqSlot::mpc_target_r>;
+    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR, false, ColVec<NXE + NU, T>>, detail::LqSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset
 
     /** @brief y_ref at the operating point: the outputs it holds as a map of y, and that map of y_op, which a reference comes to the QP less. */
     struct HeldReference {
@@ -746,13 +746,13 @@ private:
 
     /** @brief The operating point as the law holds it: x_op on the law's model (u_op in each input delay state), u_op, y_op, and y_ref at the point. */
     struct HeldPoint {
-        using Reference = detail::maybe<(NREF > 0), HeldReference, detail::OffSlot::mpc_point_map>;
+        using Reference = detail::maybe<(NREF > 0), HeldReference, detail::LqSlot::mpc_point_map>;
         ColVec<NXM, T>                  x{};   ///< x_op on the law's model
         ColVec<NU, T>                   u{};   ///< u_op
         ColVec<NY, T>                   y{};   ///< y_op
         [[no_unique_address]] Reference ref{}; ///< y_ref at the point (a target with y_ref)
     };
-    using Point = detail::maybe<OP, HeldPoint, detail::OffSlot::mpc_point>; ///< The operating point, where the design took one
+    using Point = detail::maybe<OP, HeldPoint, detail::LqSlot::mpc_point>; ///< The operating point, where the design took one
 
     static constexpr bool kPointOutput = estimated || NH > 0 || NYC > 0; ///< The law reads the point's y: its filter's readings, y_ref in y's units, the rows of an OutputLimits
 
@@ -806,10 +806,10 @@ private:
     }
 
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NX, T>>;
-    using HeldMap = detail::maybe<(NH > 0 && NH < NY), Matrix<NY, NREF, T>, detail::OffSlot::held_outputs>;
-    using HeldMeasured = detail::maybe<(estimated && ND > 0), ColVec<ND, T>, detail::OffSlot::held_measured>;
-    using ActuatorMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::actuator_rate>; ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
-    using InvScaleY = detail::maybe<(NH > 0), ColVec<NY, T>, detail::OffSlot::mpc_output_scales>;  ///< 1/s_y, where a reference is scaled (NH > 0)
+    using HeldMap = detail::maybe<(NH > 0 && NH < NY), Matrix<NY, NREF, T>, detail::LqSlot::held_outputs>;
+    using HeldMeasured = detail::maybe<(estimated && ND > 0), ColVec<ND, T>, detail::LqSlot::held_measured>;
+    using ActuatorMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::LqSlot::actuator_rate>; ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
+    using InvScaleY = detail::maybe<(NH > 0), ColVec<NY, T>, detail::LqSlot::mpc_output_scales>;  ///< 1/s_y, where a reference is scaled (NH > 0)
 
     /** @brief 1/@p s entry by entry, 0 where a scale is not finite and positive (a failed design's). */
     template<size_t N>

@@ -33,22 +33,25 @@ using namespace damp;
 
 namespace {
 
+/** @brief A family's own slot, as each family declares one (Off). */
+enum class TestSlot : uint8_t { absent };
+
 /// A member of each kind as<U>() meets: each converts by its rule.
 template<typename T>
 struct EveryMember {
-    T                                                                scalar{};                                    ///< T: static_cast
-    damp::type_identity_t<T>                                         same_scalar{};                               ///< T spelled through an alias: static_cast
-    Matrix<2, 2, T>                                                  gain{};                                      ///< as<U>()
-    Bounds<2, T>                                                     box{};                                       ///< as<U>(): an unbounded end stays one
-    damp::array<damp::complex<T>, 3>                                 poles{};                                     ///< element by element, complex<T> to complex<U>
-    damp::array<T, 2>                                                taps{};                                      ///< element by element
-    design::PIDGains<T>                                              nested{};                                    ///< as<U>(), itself detail::convert
-    damp::array<design::LeadLagGains<T>, 2>                          sections{};                                  ///< element by element through as<U>()
-    [[no_unique_address]] detail::Off<detail::OffSlot::design_point> off{};                                       ///< copied
-    design::DesignStatus                                             status{design::DesignStatus::not_converged}; ///< copied
-    size_t                                                           index{0};                                    ///< copied
-    bool                                                             flag{false};                                 ///< copied
-    design::Harmonics<2>                                             option{{1, 5}};                              ///< copied, its C array with it
+    T                                                   scalar{};                                    ///< T: static_cast
+    damp::type_identity_t<T>                            same_scalar{};                               ///< T spelled through an alias: static_cast
+    Matrix<2, 2, T>                                     gain{};                                      ///< as<U>()
+    Bounds<2, T>                                        box{};                                       ///< as<U>(): an unbounded end stays one
+    damp::array<damp::complex<T>, 3>                    poles{};                                     ///< element by element, complex<T> to complex<U>
+    damp::array<T, 2>                                   taps{};                                      ///< element by element
+    design::PIDGains<T>                                 nested{};                                    ///< as<U>(), itself detail::convert
+    damp::array<design::LeadLagGains<T>, 2>             sections{};                                  ///< element by element through as<U>()
+    [[no_unique_address]] detail::Off<TestSlot::absent> off{};                                       ///< copied
+    design::DesignStatus                                status{design::DesignStatus::not_converged}; ///< copied
+    size_t                                              index{0};                                    ///< copied
+    bool                                                flag{false};                                 ///< copied
+    design::Harmonics<2>                                option{{1, 5}};                              ///< copied, its C array with it
 
     template<typename U>
     [[nodiscard]] constexpr EveryMember<U> as() const {
@@ -84,7 +87,7 @@ template<typename T, typename U>
     const EveryMember<U>     to = from.template as<U>();
     static_assert(damp::is_same_v<decltype(to.poles), damp::array<damp::complex<U>, 3>>);
     static_assert(damp::is_same_v<decltype(to.sections), damp::array<design::LeadLagGains<U>, 2>>);
-    static_assert(damp::is_same_v<decltype(to.off), detail::Off<detail::OffSlot::design_point>>);
+    static_assert(damp::is_same_v<decltype(to.off), detail::Off<TestSlot::absent>>);
     bool ok = to.scalar == static_cast<U>(from.scalar) && to.same_scalar == static_cast<U>(from.same_scalar);
     for (size_t i = 0; i < 2; ++i) {
         for (size_t j = 0; j < 2; ++j) {

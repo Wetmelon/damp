@@ -18,6 +18,25 @@
 #include "damp/estimation/eso.hpp"
 #include "damp/math/math.hpp"
 
+namespace damp {
+namespace detail {
+
+/** @brief Which of the ADRC's optional members an Off stands in for (Off, maybe). */
+enum class AdrcSlot : uint8_t {
+    adrc_derivative, ///< ADRCGainSet's K_d (a first-order law, NX = 1)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::AdrcSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
 namespace damp::detail {
 
 /**
@@ -40,13 +59,13 @@ template<size_t NX, typename T, SisoShape Shape = SisoShape{}>
 struct ADRCGainSet {
     static constexpr SisoShape siso = Shape; ///< The command's limits held, and whether the design was checked
 
-    T                                                                   wc{T{0}};     ///< [rad/s] Controller bandwidth ω_c
-    T                                                                   wo{T{0}};     ///< [rad/s] Observer bandwidth ω_o
-    T                                                                   b0{T{0}};     ///< Plant gain b₀
-    T                                                                   inv_b0{T{0}}; ///< 1/b₀, which the tick scales the control law by, formed where b₀ is set
-    T                                                                   Kp{T{0}};     ///< Proportional gain (ω_c or ω_c²)
-    [[no_unique_address]] maybe<(NX == 2), T, OffSlot::adrc_derivative> Kd{};         ///< Derivative gain 2ω_c: none on a first-order law, whose K_d is 0
-    T                                                                   Ts{T{0}};     ///< [s] The tick's period, which set_gains designs at
+    T                                                                    wc{T{0}};     ///< [rad/s] Controller bandwidth ω_c
+    T                                                                    wo{T{0}};     ///< [rad/s] Observer bandwidth ω_o
+    T                                                                    b0{T{0}};     ///< Plant gain b₀
+    T                                                                    inv_b0{T{0}}; ///< 1/b₀, which the tick scales the control law by, formed where b₀ is set
+    T                                                                    Kp{T{0}};     ///< Proportional gain (ω_c or ω_c²)
+    [[no_unique_address]] maybe<(NX == 2), T, AdrcSlot::adrc_derivative> Kd{};         ///< Derivative gain 2ω_c: none on a first-order law, whose K_d is 0
+    T                                                                    Ts{T{0}};     ///< [s] The tick's period, which set_gains designs at
 };
 
 /** @brief The gain set of a design @p r (an ADRCResult, or another law's set), in the scalar @p T; its 1/b₀ is 0 where the law cannot divide by b₀ (adrc_inverse_gain). */

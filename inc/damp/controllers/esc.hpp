@@ -438,9 +438,9 @@ class ExtremumSeekingController {
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                         ///< The limits are members: set_limits changes them
     static constexpr bool kActuatorLimit = kS.siso.actuator;                                                                  ///< The actuator limit is held: the runtime's, or a design's ActuatorLimits
     static constexpr bool kOperatingLimit = kS.operating_point;                                                               ///< û's limit is held: the runtime's, or a design's OperatingPointLimits
-    using ActuatorLimit = detail::maybe<kActuatorLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::siso_actuator>;         ///< The actuator limit, where held as a member
-    using OperatingLimit = detail::maybe<kOperatingLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::esc_operating_limit>; ///< û's limit, where held as a member
-    using LowPassState = detail::maybe<kS.low_pass, T, detail::OffSlot::esc_low_pass_state>;                                  ///< The gradient low-pass's state, where the structure holds the low-pass
+    using ActuatorLimit = detail::maybe<kActuatorLimit && kLimitsHeld, Bounds<1, T>, detail::SisoSlot::siso_actuator>;        ///< The actuator limit, where held as a member
+    using OperatingLimit = detail::maybe<kOperatingLimit && kLimitsHeld, Bounds<1, T>, detail::EscSlot::esc_operating_limit>; ///< û's limit, where held as a member
+    using LowPassState = detail::maybe<kS.low_pass, T, detail::EscSlot::esc_low_pass_state>;                                  ///< The gradient low-pass's state, where the structure holds the low-pass
 
     template<typename, typename>
     friend class ExtremumSeekingController; // cross-precision converting ctor

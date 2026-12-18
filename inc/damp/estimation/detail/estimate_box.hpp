@@ -20,6 +20,25 @@
 namespace damp {
 namespace detail {
 
+/** @brief Which of a scalar estimator's optional members an Off stands in for (Off, maybe). */
+enum class EstimateSlot : uint8_t {
+    estimate_limit, ///< A scalar estimator's box on its estimate (DOBGainSet, ClassicalDOBGainSet, RLSGainSet: a design without one)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::EstimateSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
+namespace detail {
+
 /** @brief A gain set that is a design's gains @p G and nothing else (a Madgwick filter's β). */
 template<typename G, bool Checked = false>
 struct PlainGainSet {
@@ -30,7 +49,7 @@ struct PlainGainSet {
 
 /** @brief The box an estimator's gain set holds on its estimate: none where a `constexpr` design bounds nothing (@p Held false). */
 template<size_t N, typename T, bool Held>
-using estimate_box_t = maybe<Held, Bounds<N, T>, OffSlot::estimate_limit>;
+using estimate_box_t = maybe<Held, Bounds<N, T>, EstimateSlot::estimate_limit>;
 
 /** @brief The box @p held, unbounded where it is none. */
 template<size_t N, typename T, typename Box>

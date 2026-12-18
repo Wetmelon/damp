@@ -47,8 +47,8 @@ template<
     size_t NI, size_t NC, size_t NU, size_t NYH, typename T, typename CiMatrix = Matrix<NI, NC, T>, typename CiuMatrix = Matrix<NI, NU, T>, typename UnwindMatrix = Matrix<NI, NU, T>,
     typename UnseenMatrix = Matrix<NI, NI, T>, bool HeldStep = true>
 struct IntegralAction {
-    using HeldY = maybe<(NYH > 0), ColVec<NYH, T>, OffSlot::held_y>;
-    using Step = maybe<HeldStep, T, OffSlot::integrator_step>; ///< The per-sample gain, where held
+    using HeldY = maybe<(NYH > 0), ColVec<NYH, T>, LqSlot::held_y>;
+    using Step = maybe<HeldStep, T, LqSlot::integrator_step>; ///< The per-sample gain, where held
 
     ColVec<NI, T>                      xi{};                          ///< Integral of the tracking error
     [[no_unique_address]] CiMatrix     Ci{};                          ///< Integrated outputs: e = y_ref − Ci·(measurement)
@@ -68,7 +68,7 @@ struct IntegralAction {
  */
 template<size_t NU, typename T, bool Held>
 struct HandoverFade {
-    using Decay = maybe<Held, T, OffSlot::fade_decay>;
+    using Decay = maybe<Held, T, LqSlot::fade_decay>;
 
     ColVec<NU, T>               offset{};       ///< While pending, the input tracked; then e, the mismatch the command carries
     [[no_unique_address]] Decay decay{};        ///< exp(−Ts/fade_time): e's factor per tick
@@ -382,33 +382,33 @@ struct StateFeedbackCore {
     using TargetRStore = Store::template TargetR<NXE + NU, NZT, T>;      ///< The target's map of y_ref
     /** @brief The target's stores about a point where the law holds them as members: the offset, and y_ref at the point only where the target anchors a filter on [x; d] (ND > 0); with a measured d alone nothing reads it. */
     struct HeldTargetPoint {
-        using Offset = Store::template TargetOffset<NXE + NU, T>;                                     ///< The offset
-        using Reference = detail::maybe<(ND > 0), ColVec<NZT, T>, detail::OffSlot::target_reference>; ///< y_ref at the point
+        using Offset = Store::template TargetOffset<NXE + NU, T>;                                    ///< The offset
+        using Reference = detail::maybe<(ND > 0), ColVec<NZT, T>, detail::LqSlot::target_reference>; ///< y_ref at the point
     };
     using TargetOffsetStore = damp::conditional_t<Store::constant, typename Store::template TargetOffset<NXE + NU, T>, HeldTargetPoint>; ///< The target's offset about an operating point (on a `constexpr` design's Law the type that names its store and the store of y_ref at the point)
     using TargetOwn = Store::TargetOwn;                                                                                                  ///< A folded target's entries that are y_ref or d itself (TargetFold)
     using TargetGain = Store::TargetGain;                                                                                                ///< The rest of it, as a gain on [d; y_ref]
     using TargetOuter = Store::TargetOuter;                                                                                              ///< What of that gain a demand limit's outer terms ask
-    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, ND + NMD, NZT, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore>, detail::OffSlot::target>;
+    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, ND + NMD, NZT, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore>, detail::LqSlot::target>;
     /** @brief Conditional integration clips per input, through (∂u/∂ξ)⁺ and N (several inputs or integrators); with one of each, in ξ, and N is none. */
     static constexpr bool kClipPerInput = (NI > 0) && !(NU == 1 && NI == 1);
     using Integral = detail::maybe<
-        (NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore, detail::maybe<kClipPerInput, UnseenStore, detail::OffSlot::integral_unseen>, !Store::constant>,
-        detail::OffSlot::integral>;
-    using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
-    static constexpr bool kLimitsHeld = !Store::constant;                                                                                         ///< The limits are members, which set_limits moves; a `constexpr` design's Law's are constants of the type
-    using DisturbanceLim = detail::maybe<(ND > 0 && Store::disturbance_limited && kLimitsHeld), Bounds<ND, T>, detail::OffSlot::disturbance_lim>; ///< The box on d̂, where held as a member
-    using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited && kLimitsHeld), Bounds<NI, T>, detail::OffSlot::integral_lim>;          ///< The box on the integrators, where held as a member
-    using ActuatorLim = detail::maybe<Store::actuator_limited && kLimitsHeld, Bounds<NU, T>, detail::OffSlot::actuator_limit>;                    ///< The box on u, where held as a member
-    using TrackingTime = detail::maybe<(NI > 0 && !Store::constant), T, detail::OffSlot::tracking_time>;                                          ///< The tracking time, where held: a constant of the type on a `constexpr` design's Law
-    using TrackingShare = detail::maybe<(NI > 0 && !Store::constant), T, detail::OffSlot::tracking_share>;                                        ///< The back-calculation share min(Ts/T_t, 1), held beside the tracking time
-    using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::OffSlot::held_measured>;
-    using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::OffSlot::actuator_rate>;  ///< The move limit, where held as a member
-    using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::OffSlot::held_command>;              ///< The base of the move limit where no record keeps it
-    using Demand = Store::template Demand<NX + NI, T>;                                                                   ///< The demand limit as the store holds it: a member, or constants of the type
-    using HeldDemandGains = detail::maybe<!Demand::constant, detail::DemandGains<NU, T>, detail::OffSlot::demand_gains>; ///< What a demand limit held as a member takes of K (detail::DemandGains), formed where K or the limit is set
-    using DemandBox = detail::maybe<(NYP > 0 && !Demand::constant), Bounds<1, T>, detail::OffSlot::demand_box>;          ///< A demand limit held as a member, less the operating point's x on its state: what the tick clamps into about a point, formed where the limit or the point is set
-    using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::OffSlot::handover>;
+        (NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore, detail::maybe<kClipPerInput, UnseenStore, detail::LqSlot::integral_unseen>, !Store::constant>,
+        detail::LqSlot::integral>;
+    using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::LqSlot::held_x>;
+    static constexpr bool kLimitsHeld = !Store::constant;                                                                                        ///< The limits are members, which set_limits moves; a `constexpr` design's Law's are constants of the type
+    using DisturbanceLim = detail::maybe<(ND > 0 && Store::disturbance_limited && kLimitsHeld), Bounds<ND, T>, detail::LqSlot::disturbance_lim>; ///< The box on d̂, where held as a member
+    using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited && kLimitsHeld), Bounds<NI, T>, detail::LqSlot::integral_lim>;          ///< The box on the integrators, where held as a member
+    using ActuatorLim = detail::maybe<Store::actuator_limited && kLimitsHeld, Bounds<NU, T>, detail::LqSlot::actuator_limit>;                    ///< The box on u, where held as a member
+    using TrackingTime = detail::maybe<(NI > 0 && !Store::constant), T, detail::LqSlot::tracking_time>;                                          ///< The tracking time, where held: a constant of the type on a `constexpr` design's Law
+    using TrackingShare = detail::maybe<(NI > 0 && !Store::constant), T, detail::LqSlot::tracking_share>;                                        ///< The back-calculation share min(Ts/T_t, 1), held beside the tracking time
+    using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::LqSlot::held_measured>;
+    using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::LqSlot::actuator_rate>;  ///< The move limit, where held as a member
+    using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::LqSlot::held_command>;              ///< The base of the move limit where no record keeps it
+    using Demand = Store::template Demand<NX + NI, T>;                                                                  ///< The demand limit as the store holds it: a member, or constants of the type
+    using HeldDemandGains = detail::maybe<!Demand::constant, detail::DemandGains<NU, T>, detail::LqSlot::demand_gains>; ///< What a demand limit held as a member takes of K (detail::DemandGains), formed where K or the limit is set
+    using DemandBox = detail::maybe<(NYP > 0 && !Demand::constant), Bounds<1, T>, detail::LqSlot::demand_box>;          ///< A demand limit held as a member, less the operating point's x on its state: what the tick clamps into about a point, formed where the limit or the point is set
+    using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::LqSlot::handover>;
     using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>;                            ///< What limits() returns and set_limits() takes
     static constexpr bool kPoint = NYP > 0;                                                        ///< The law runs about an operating point
     static constexpr bool kPointState = kPoint && !kEstimated;                                     ///< It holds x_op itself: a measured state (a filter holds its own)
@@ -417,12 +417,12 @@ struct StateFeedbackCore {
     static constexpr bool kPointFeedforward = kPoint && NI > 0 && NZT > 0 && ND == 0;              ///< Beside integrators the target takes its own y_ref at the point off y_ref (with a disturbance model the target does, for its anchor)
     static constexpr bool kPointShift = kPointIntegral || (kPointReference && NI == 0 && ND == 0); ///< y_ref comes to the law less its value at the point: those integrators, or a target with no disturbance model (with one the target takes it off y_ref itself, for its anchor: SteadyStateTarget::reference)
     using LawPointOf = LawPoint<
-        detail::maybe<kPointState, typename Store::template PointX<NX, T>, detail::OffSlot::law_point_x>, typename Store::template PointU<NU, T>,
-        detail::maybe<kPointShift, typename Store::template PointR<(NI > 0 ? NI : NR), T>, detail::OffSlot::law_point_r>,
-        detail::maybe<kPointFeedforward, typename Store::template PointZ<NZT, T>, detail::OffSlot::law_point_z>,
-        detail::maybe<kPointReference && !Store::constant, typename Store::template PointMap<NR, (NYP > 0 ? NYP : 1), T>, detail::OffSlot::law_point_map>>;
-    using Integrated = detail::maybe<kSelected, typename Store::template Entries<NI>, detail::OffSlot::law_integrated>; ///< The store of the entries of y_ref the integrators read
-    using Point = detail::maybe<kPoint, LawPointOf, detail::OffSlot::law_point>;                                        ///< The operating point, where the design took one
+        detail::maybe<kPointState, typename Store::template PointX<NX, T>, detail::LqSlot::law_point_x>, typename Store::template PointU<NU, T>,
+        detail::maybe<kPointShift, typename Store::template PointR<(NI > 0 ? NI : NR), T>, detail::LqSlot::law_point_r>,
+        detail::maybe<kPointFeedforward, typename Store::template PointZ<NZT, T>, detail::LqSlot::law_point_z>,
+        detail::maybe<kPointReference && !Store::constant, typename Store::template PointMap<NR, (NYP > 0 ? NYP : 1), T>, detail::LqSlot::law_point_map>>;
+    using Integrated = detail::maybe<kSelected, typename Store::template Entries<NI>, detail::LqSlot::law_integrated>; ///< The store of the entries of y_ref the integrators read
+    using Point = detail::maybe<kPoint, LawPointOf, detail::LqSlot::law_point>;                                        ///< The operating point, where the design took one
 
     [[no_unique_address]] KStore K{}; ///< Gain on [x; xi]: set it with set_gains, which forms what is derived from it (the integrators' unwind, a demand limit's k_s and 1/k_s)
 

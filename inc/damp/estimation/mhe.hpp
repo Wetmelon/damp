@@ -126,6 +126,26 @@
 #include "damp/toolbox/bounds.hpp" // IWYU pragma: export
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the MHE's optional members an Off stands in for (Off, maybe). */
+enum class MheSlot : uint8_t {
+    mhe_point,   ///< MHEResult::operating_point and MHE's (a design about no point)
+    mhe_hessian, ///< MHE's Hessian (the default solver, which runs on the factor of its blocks)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::MheSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 
 namespace detail {
 
@@ -421,7 +441,7 @@ struct [[nodiscard]] MHEResult {
     /** @brief The design in another scalar: as<U>()'s type. */
     template<typename U>
     using as_t = MHEResult<NX, NU, NY, NH, U, NXC, NID, NOD, NM, ND, HoldsInputDelay, OP, NDC>;
-    using Point = detail::maybe<OP, OperatingPoint<NX, NU, NY, T>, detail::OffSlot::mhe_point>; ///< The operating point, where the design took one
+    using Point = detail::maybe<OP, OperatingPoint<NX, NU, NY, T>, detail::MheSlot::mhe_point>; ///< The operating point, where the design took one
 
     using scalar = T;                                                ///< The scalar of its matrices
     static constexpr size_t nx = NX;                                 ///< Plant states
@@ -1922,7 +1942,7 @@ public:
 private:
     static constexpr bool kHoldsFactor = damp::is_same_v<Solver, WarmStartActiveSetSolver>;                            ///< The default solver runs on the window's own factor (detail::WindowFactor), any other factors H itself
     using QP = damp::conditional_t<kHoldsFactor, detail::WarmStart<NZ, NI, T>, detail::TickSolver<Solver, NZ, NI, T>>; ///< The update's QP on the solver policy, sized
-    using HeldHessian = detail::maybe<!kHoldsFactor, Matrix<NZ, NZ, T>, detail::OffSlot::mhe_hessian>;
+    using HeldHessian = detail::maybe<!kHoldsFactor, Matrix<NZ, NZ, T>, detail::MheSlot::mhe_hessian>;
 
     /** @brief The operating point on the design's model: x_op with u_op in each input delay state, y_op in each late reading's, and 0 on d; u_op then 0 on a measured d; y_op; and the plant's own. */
     struct HeldPoint {
@@ -1932,7 +1952,7 @@ private:
         design::OperatingPoint<NX, NU, NY, T> plant{};  ///< The plant's point, as the design or set_operating_point gave it
         HeldLimits                            limits{}; ///< The limits in force as the window reads them, less x_op: formed where the limits or the point are set (hold_limits)
     };
-    using Point = detail::maybe<OP, HeldPoint, detail::OffSlot::mhe_point>; ///< The operating point, where the design took one
+    using Point = detail::maybe<OP, HeldPoint, detail::MheSlot::mhe_point>; ///< The operating point, where the design took one
 
     /** @brief The plant's point @p op on the design's model (filter_point, then 0 on d). */
     [[nodiscard]] static constexpr HeldPoint model_point(const design::OperatingPoint<NX, NU, NY, T>& op) {

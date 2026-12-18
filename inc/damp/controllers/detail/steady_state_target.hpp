@@ -16,6 +16,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
@@ -45,9 +46,9 @@ struct [[nodiscard]] SteadyStateTargetResult {
     /** @brief The maps in another scalar: as<U>()'s type. */
     template<typename U>
     using as_t = SteadyStateTargetResult<NX, NU, ND, NZ, U, OP>;
-    using Offset = maybe<OP, ColVec<NX + NU, T>, OffSlot::target_offset>;
+    using Offset = maybe<OP, ColVec<NX + NU, T>, LqSlot::target_offset>;
     static constexpr bool kReference = OP && NZ > 0 && ND > 0; ///< The target holds y_ref at the point: about one, with a reference and a disturbance to anchor a filter under
-    using Reference = maybe<kReference, ColVec<NZ, T>, OffSlot::target_reference>;
+    using Reference = maybe<kReference, ColVec<NZ, T>, LqSlot::target_reference>;
 
     Matrix<NX + NU, ND, T>          target_d{};                                  ///< The steady state and input [x_t; u_t], per unit estimated disturbance d̂, then per unit measured disturbance d: one column each
     Matrix<NX + NU, NZ, T>          target_y_ref{};                              ///< The steady state and input [x_t; u_t], per unit reference y_ref: one column per controlled output
@@ -109,9 +110,9 @@ template<
 struct SteadyStateTarget {
     using OffsetColumn = TargetPointStores<OffsetStore, NZ, T>::Offset;       ///< The offset's store
     using ReferenceColumn = TargetPointStores<OffsetStore, NZ, T>::Reference; ///< The store of y_ref at the point
-    using Offset = maybe<OP, OffsetColumn, OffSlot::target_offset>;
-    static constexpr bool kReference = OP && NZ > 0 && ND > 0 && !damp::is_same_v<ReferenceColumn, Off<OffSlot::target_reference>>; ///< The target holds y_ref at the point: about one, with a reference and a disturbance to anchor a filter under, where its store parameter keeps one (a law whose d is measured only reads none)
-    using Reference = maybe<kReference, ReferenceColumn, OffSlot::target_reference>;
+    using Offset = maybe<OP, OffsetColumn, LqSlot::target_offset>;
+    static constexpr bool kReference = OP && NZ > 0 && ND > 0 && !damp::is_same_v<ReferenceColumn, Off<LqSlot::target_reference>>; ///< The target holds y_ref at the point: about one, with a reference and a disturbance to anchor a filter under, where its store parameter keeps one (a law whose d is measured only reads none)
+    using Reference = maybe<kReference, ReferenceColumn, LqSlot::target_reference>;
 
     [[no_unique_address]] TargetD   target_d{};     ///< [x_t; u_t] per unit d̂
     [[no_unique_address]] TargetR   target_y_ref{}; ///< [x_t; u_t] per unit y_ref

@@ -47,6 +47,25 @@
 #include "damp/matrix/pattern_matrix.hpp"
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the Mahony filter's optional members an Off stands in for (Off, maybe). */
+enum class MahonySlot : uint8_t {
+    mahony_integral, ///< MahonyFilter's integral of the error (a design with Ki = 0)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::MahonySlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 
 namespace detail {
 
@@ -1004,11 +1023,11 @@ class MahonyFilter {
     static constexpr bool kHeld = !Store::constant;                      ///< The gains are members: set_gains changes them
     static constexpr bool kIntegral = Store::Set::integral;              ///< The integral of the error is held: the runtime's, or a design's with Ki > 0
 
-    [[no_unique_address]] Store                                                               k_{};             ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
-    [[no_unique_address]] detail::maybe<kIntegral, Vec3<T>, detail::OffSlot::mahony_integral> integral_error{}; ///< ∫e dt: none on a `constexpr` design's Law with Ki = 0
-    Quaternion<T>                                                                             q{Quaternion<T>::identity()};
-    UpdateStatus                                                                              last_status_{UpdateStatus::ok};
-    [[no_unique_address]] detail::Validity<Store::Set::checked>                               valid_{false}; ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    [[no_unique_address]] Store                                                                  k_{};             ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] detail::maybe<kIntegral, Vec3<T>, detail::MahonySlot::mahony_integral> integral_error{}; ///< ∫e dt: none on a `constexpr` design's Law with Ki = 0
+    Quaternion<T>                                                                                q{Quaternion<T>::identity()};
+    UpdateStatus                                                                                 last_status_{UpdateStatus::ok};
+    [[no_unique_address]] detail::Validity<Store::Set::checked>                                  valid_{false}; ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 
 public:
     /** @brief Constructs a filter with no design, which is not `valid()` until it is assigned one. */

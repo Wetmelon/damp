@@ -18,6 +18,27 @@
 #include "damp/law.hpp"
 #include "damp/math/math.hpp"
 
+namespace damp {
+namespace detail {
+
+/** @brief Which of the extremum-seeking controller's optional members an Off stands in for (Off, maybe). */
+enum class EscSlot : uint8_t {
+    esc_operating_limit, ///< ExtremumSeekingController's box on û (a design without an OperatingPointLimits)
+    esc_low_pass_state,  ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
+    esc_low_pass,        ///< ESCGainSet's gradient low-pass (a design at lp_omega = 0)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::EscSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
 namespace damp::detail {
 
 /** @brief First-order discrete low-pass coefficient ω_cT_s/(1 + ω_cT_s) for the corner @p wc [rad/s] at @p Ts; 1 (pass-through) for ω_c = 0. */
@@ -88,7 +109,7 @@ struct ESCGainSet {
     T demod_s{T{0}};          ///< sin φ
     T k_ts{T{0}};             ///< ±k·T_s: the operating point's step per unit gradient, signed by the direction
 
-    [[no_unique_address]] maybe<S.low_pass, LowPass, OffSlot::esc_low_pass> lp{}; ///< The gradient low-pass: none where the structure leaves it out (lp_omega = 0)
+    [[no_unique_address]] maybe<S.low_pass, LowPass, EscSlot::esc_low_pass> lp{}; ///< The gradient low-pass: none where the structure leaves it out (lp_omega = 0)
 };
 
 /**

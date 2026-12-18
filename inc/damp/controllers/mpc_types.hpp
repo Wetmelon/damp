@@ -17,6 +17,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/detail/config.hpp"
 #include "damp/design/options.hpp"
@@ -648,8 +649,8 @@ struct [[nodiscard]] MPCResult {
     static constexpr bool   kEstimated = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::present; ///< True when an observer estimates the state
     static constexpr size_t kReferences = NH;                                                                          ///< Number of y_ref reference channels (0 for a regulator)
     using Limits = MPCLimits<Law::nu, Law::nxc, Law::nyc, T, ND, Law::ndu>;                                            ///< Runtime limits struct type returned by limits()
-    using Point = detail::maybe<kPoint, OperatingPoint<NXP, Law::nu, NYP, T>, detail::OffSlot::mpc_point>;
-    using PointMap = detail::maybe<kPoint && (NH > 0), Matrix<NH, NYP, T>, detail::OffSlot::mpc_point_map>;
+    using Point = detail::maybe<kPoint, OperatingPoint<NXP, Law::nu, NYP, T>, detail::LqSlot::mpc_point>;
+    using PointMap = detail::maybe<kPoint && (NH > 0), Matrix<NH, NYP, T>, detail::LqSlot::mpc_point_map>;
 
     Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits (less the operating point about one)
     [[no_unique_address]] Estimator observer{};                          ///< Observer design result (ObserverResult) matching the selected filter option, or empty NoEstimator for measured states

@@ -20,6 +20,25 @@
 #include "damp/systems/detail/delay_split.hpp" // split_delay
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the Smith predictor's optional members an Off stands in for (Off, maybe). */
+enum class SmithSlot : uint8_t {
+    smith_stale, ///< SmithGainSet's gain on the command before the switch (a delay of whole samples)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::SmithSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 
 namespace detail {
 
@@ -37,11 +56,11 @@ struct SmithGainSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
     static constexpr bool stale = Stale;     ///< The gain on u_{k−d−1} is held
 
-    T                                                           a{T{0}};          ///< e^{−T_s/τ}
-    T                                                           b{T{0}};          ///< The delay-free model's gain on u_k
-    T                                                           b_fresh{T{0}};    ///< The delayed model's gain on u_{k−d}
-    [[no_unique_address]] maybe<Stale, T, OffSlot::smith_stale> b_stale{};        ///< Its gain on u_{k−d−1} (0 for a delay of whole samples): none where the structure leaves it out
-    size_t                                                      delay_samples{0}; ///< d, the delay's whole periods
+    T                                                             a{T{0}};          ///< e^{−T_s/τ}
+    T                                                             b{T{0}};          ///< The delay-free model's gain on u_k
+    T                                                             b_fresh{T{0}};    ///< The delayed model's gain on u_{k−d}
+    [[no_unique_address]] maybe<Stale, T, SmithSlot::smith_stale> b_stale{};        ///< Its gain on u_{k−d−1} (0 for a delay of whole samples): none where the structure leaves it out
+    size_t                                                        delay_samples{0}; ///< d, the delay's whole periods
 };
 
 /**

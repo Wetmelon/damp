@@ -21,6 +21,27 @@
 namespace damp {
 namespace detail {
 
+/** @brief Which of a SISO law's command optional members an Off stands in for (Off, maybe). */
+enum class SisoSlot : uint8_t {
+    siso_actuator,      ///< SisoCommand's box on u (a design without an ActuatorLimits)
+    siso_actuator_rate, ///< SisoCommand's box on u's rate (a design without an ActuatorRateLimits)
+    siso_move_base,     ///< SisoCommand's base of the next move (no move limit held)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::SisoSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
+namespace detail {
+
 /**
  * @brief What every SISO law's structure says of its command and its design: which limits it holds,
  *        and whether its design was checked when the program was built
@@ -355,9 +376,9 @@ public:
     }
 
 private:
-    using Actuator = maybe<S.actuator && !kFixed, Bounds<1, T>, OffSlot::siso_actuator>;          ///< The box on u, where held as a member
-    using Rate = maybe<S.actuator_rate && !kFixed, MoveLimit<1, T>, OffSlot::siso_actuator_rate>; ///< The box on its rate and move, where held as a member
-    using Base = maybe<S.actuator_rate, T, OffSlot::siso_move_base>;                              ///< The base of the next move, where a move limit is held
+    using Actuator = maybe<S.actuator && !kFixed, Bounds<1, T>, SisoSlot::siso_actuator>;          ///< The box on u, where held as a member
+    using Rate = maybe<S.actuator_rate && !kFixed, MoveLimit<1, T>, SisoSlot::siso_actuator_rate>; ///< The box on its rate and move, where held as a member
+    using Base = maybe<S.actuator_rate, T, SisoSlot::siso_move_base>;                              ///< The base of the next move, where a move limit is held
 
     /** @brief The box @p actuator as held: itself, or nothing where @p S leaves it out or it is a constant of the type. */
     [[nodiscard]] static constexpr Actuator held_actuator(const Bounds<1, T>& actuator) {

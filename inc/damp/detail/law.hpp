@@ -21,99 +21,12 @@ namespace damp {
 namespace detail {
 
 /**
- * @brief Which optional member an Off stands in for. Two `[[no_unique_address]]` empty members of
- *        one object must have distinct types, so each slot is used at most once per object.
- */
-enum class OffSlot : uint8_t {
-    target,                ///< StateFeedbackCore::target (NZ = 0)
-    integral,              ///< StateFeedbackCore::integral (NI = 0)
-    design_integral,       ///< StateFeedbackResult::integral (NI = 0)
-    design_target,         ///< StateFeedbackResult::target (NZ = 0)
-    held_y,                ///< IntegralAction::y (no estimator: the measurement is not held)
-    held_x,                ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
-    disturbance_lim,       ///< StateFeedbackCore::disturbance_lim (no disturbance model)
-    integral_lim,          ///< StateFeedbackCore::integral_lim (NI = 0)
-    integral_unseen,       ///< IntegralAction::unseen (one input and one integrator: conditional integration clips in ξ)
-    integrator_step,       ///< IntegralAction::step (a constant of the type on a `constexpr` design's Law)
-    tracking_time,         ///< StateFeedbackCore::tracking_time (NI = 0)
-    tracking_share,        ///< StateFeedbackCore's back-calculation share, min(Ts/T_t, 1) (NI = 0, or a constant of the type on a `constexpr` design's Law)
-    demand_gains,          ///< StateFeedbackCore's DemandGains (a design without a DemandLimit, or a constant of the type on a `constexpr` design's Law)
-    design_tracking_time,  ///< StateFeedbackResult::tracking_time (NI = 0)
-    held_outputs,          ///< MPC's map from the reference to the target's outputs (every output held: y_ref is the QP's reference; none for a regulator)
-    mpc_target,            ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
-    mpc_target_r,          ///< MPC's target per unit y_ref (a regulator: no y_ref)
-    held_measured,         ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
-    actuator_rate,         ///< A law's move limit (no ActuatorRateLimits): StateFeedbackCore's, the MPC's move box
-    held_command,          ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no ActuatorRateLimits, or a record kept)
-    handover,              ///< StateFeedbackCore's handover fade (no Handover)
-    design_fade_time,      ///< StateFeedbackResult::fade_time (no Handover)
-    fade_decay,            ///< The handover fade's factor (a constant of the type on a `constexpr` design's Law)
-    pid_integral,          ///< PIDController's integral term (a P or a PD)
-    pid_derivative,        ///< PIDController's derivative term (a P or a PI)
-    pid_integral_gains,    ///< PIDGainSet's integral gains (a P or a PD)
-    pid_derivative_gains,  ///< PIDGainSet's derivative gains (a P or a PI)
-    pid_proportional,      ///< PIDGainSet's K_p (a structure without the P term)
-    pid_setpoint_weight,   ///< PIDGainSet's b (a structure that fixes it at 1 or 0)
-    pid_derivative_weight, ///< PIDGainSet's c (a structure that fixes it at 1 or 0)
-    pid_filter,            ///< PIDGainSet's derivative filter (a structure without one: T_f = 0)
-    pid_tracking,          ///< PIDGainSet's tracking time (a structure without one: T_t = 0)
-    boundary_layer,        ///< SMCGainSet's boundary layer (a law designed with the hard relay, φ = 0)
-    stsmc_linear,          ///< STSMCGainSet's k_lin (a law designed with the classic algorithm, k_lin = 0)
-    stsmc_smoothing,       ///< STSMCGainSet's φ (a law designed with the true sign, φ = 0)
-    pr_tracking,           ///< PRGainSet's tracking time (a law designed with T_t = 0)
-    adrc_derivative,       ///< ADRCGainSet's K_d (a first-order law, NX = 1)
-    siso_actuator,         ///< SisoCommand's box on u (a design without an ActuatorLimits)
-    siso_actuator_rate,    ///< SisoCommand's box on u's rate (a design without an ActuatorRateLimits)
-    siso_move_base,        ///< SisoCommand's base of the next move (no move limit held)
-    pid_integral_limit,    ///< PIDIntegral's limits (a design without AntiWindup::limits)
-    pid_period,            ///< PIDController's last period (no back-calculation to charge it)
-    pr_resonant_limit,     ///< PRController's resonant limits (a design without AntiWindup::limits)
-    actuator_limit,        ///< StateFeedbackCore's box on u (a design without an ActuatorLimits)
-    filter_process_noise,  ///< ObserverResult::Q (a gain placed or given: no noise)
-    filter_reading_noise,  ///< ObserverResult::R (a gain placed or given: no noise)
-    filter_covariance,     ///< ObserverResult::P (a gain placed or given: no covariance)
-    applied_feedforward,   ///< AppliedRecord's feedforward (a law that reads none: no move limit)
-    observer_input,        ///< FixedGainObserver's held input (a design whose D is 0)
-    esc_operating_limit,   ///< ExtremumSeekingController's box on û (a design without an OperatingPointLimits)
-    esc_low_pass,          ///< ESCGainSet's gradient low-pass (a design at lp_omega = 0)
-    esc_low_pass_state,    ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
-    smith_stale,           ///< SmithGainSet's gain on the command before the switch (a delay of whole samples)
-    mpc_output_scales,     ///< MPC's reciprocals of the output scales (a regulator: no reference to scale)
-    filter_point,          ///< ObserverResult::operating_point (a design about no point)
-    observer_point,        ///< FixedGainObserver's operating point (a design about no point)
-    kalman_point,          ///< KalmanFilter's operating point (a design about no point)
-    design_point,          ///< StateFeedbackResult::operating_point (a design about no point)
-    design_point_map,      ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
-    design_integrated,     ///< StateFeedbackResult::integrated_entries (no integrators, or one per reference)
-    law_integrated,        ///< StateFeedbackCore's entries of y_ref the integrators read (no integrators, or one per reference)
-    law_point,             ///< StateFeedbackCore's operating point (a design about no point)
-    law_point_x,           ///< StateFeedbackCore's x_op (a filter holds it)
-    law_point_z,           ///< StateFeedbackCore's feedforward reference at the point (no integrators beside a target)
-    law_point_r,           ///< StateFeedbackCore's y_ref at the point (a reference with no offset there)
-    law_point_map,         ///< StateFeedbackCore's map of y for y_ref at the point (none to move: a `constexpr` design's Law)
-    target_offset,         ///< A steady-state target's [x_t; u_t] at the operating point (a target about no point)
-    target_reference,      ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no disturbance to anchor a filter under)
-    inverse_offset,        ///< A model inverse's offset about an operating point (an inverse about no point): StateFeedforward's u*, OutputInverse's x*
-    inverse_tracked,       ///< OutputInverseResult::tracked_outputs (an inverse about no point)
-    inverse_input_offset,  ///< OutputInverse's u* at y* = 0 about an operating point (an inverse about no point)
-    mpc_point,             ///< MPCResult::operating_point and MPC's (a design about no point)
-    mpc_point_map,         ///< MPCResult::reference_map and MPC's (no point, or a regulator: no y_ref)
-    mhe_point,             ///< MHEResult::operating_point and MHE's (a design about no point)
-    mhe_hessian,           ///< MHE's Hessian (the default solver, which runs on the factor of its blocks)
-    estimate_limit,        ///< A scalar estimator's box on its estimate (DOBGainSet, ClassicalDOBGainSet, RLSGainSet: a design without one)
-    biquad_input,          ///< Biquad's x[n−2] (a `constexpr` design's Law whose b₂ is 0)
-    biquad_output,         ///< Biquad's y[n−2] (a `constexpr` design's Law whose a₂ is 0)
-    sogi_washout,          ///< QuadratureGenerator's washout state (a generator that keeps the DC offset)
-    mahony_integral,       ///< MahonyFilter's integral of the error (a design with Ki = 0)
-    demand_box,            ///< StateFeedbackCore's demand limit less the operating point (no point, or a constant of the type on a `constexpr` design's Law)
-};
-
-/**
  * @brief An absent optional feature: an empty type, so a `[[no_unique_address]]` member of it takes
- *        no storage. The slot is the unique tag; two Off of the same slot must not be members of
- *        one object.
+ *        no storage. The slot is the unique tag, a value of an enum the family declares in its own
+ *        header (PidSlot, LqSlot, …), so a new family adds no value here. Two Off of the same slot
+ *        must not be members of one object.
  */
-template<OffSlot Slot>
+template<auto Slot>
 struct Off {};
 
 /**
@@ -121,7 +34,7 @@ struct Off {};
  *
  * Alias the result (`using HeldY = maybe<…>`) so the member declaration is the short name.
  */
-template<bool present, typename Feature, OffSlot slot>
+template<bool present, typename Feature, auto slot>
 using maybe = damp::conditional_t<present, Feature, Off<slot>>;
 
 /**
@@ -483,9 +396,8 @@ struct TunableLaw : Base, Extras {
 namespace design {
 namespace detail {
 
-/** @brief A design result holds an optional feature as a runtime does: maybe<present, Feature, OffSlot::…>. */
+/** @brief A design result holds an optional feature as a runtime does: maybe<present, Feature, its family's slot>. */
 using ::damp::detail::maybe;
-using ::damp::detail::OffSlot;
 using ::damp::detail::stacked;
 
 } // namespace detail

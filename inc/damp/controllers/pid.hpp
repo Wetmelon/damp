@@ -24,6 +24,35 @@
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"
 
+namespace damp {
+namespace detail {
+
+/** @brief Which of the PID's optional members an Off stands in for (Off, maybe). */
+enum class PidSlot : uint8_t {
+    pid_integral_limit,    ///< PIDIntegral's limits (a design without AntiWindup::limits)
+    pid_tracking,          ///< PIDGainSet's tracking time (a structure without one: T_t = 0)
+    pid_derivative_weight, ///< PIDGainSet's c (a structure that fixes it at 1 or 0)
+    pid_filter,            ///< PIDGainSet's derivative filter (a structure without one: T_f = 0)
+    pid_proportional,      ///< PIDGainSet's K_p (a structure without the P term)
+    pid_setpoint_weight,   ///< PIDGainSet's b (a structure that fixes it at 1 or 0)
+    pid_integral_gains,    ///< PIDGainSet's integral gains (a P or a PD)
+    pid_derivative_gains,  ///< PIDGainSet's derivative gains (a P or a PI)
+    pid_integral,          ///< PIDController's integral term (a P or a PD)
+    pid_derivative,        ///< PIDController's derivative term (a P or a PI)
+    pid_period,            ///< PIDController's last period (no back-calculation to charge it)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::PidSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
 // Arduino.h defines PI as a macro, which would rewrite PIDMode::PI: set aside for this header.
 #pragma push_macro("PI")
 #undef PI
@@ -124,7 +153,7 @@ template<typename T>
 template<typename T, bool Limited = true, typename Fixed = void>
 struct PIDIntegral {
     static constexpr bool kHeld = Limited && damp::is_same_v<Fixed, void>;  ///< The limits are members
-    using Limits = maybe<kHeld, Bounds<1, T>, OffSlot::pid_integral_limit>; ///< The limits on I, where held as members
+    using Limits = maybe<kHeld, Bounds<1, T>, PidSlot::pid_integral_limit>; ///< The limits on I, where held as members
 
     [[no_unique_address]] Limits lim{};       ///< The limits on I (u's units): none where the structure leaves them out or they are the type's
     T                            value{T{0}}; ///< The integral term I (u's units)
@@ -251,7 +280,7 @@ struct PIDGainSet {
     struct Integral {
         T                                                                        Ki{T{0}};    ///< Continuous integral gain
         T                                                                        ki_ts{T{0}}; ///< Kᵢ·T_s: the increment per unit error at the fixed rate
-        [[no_unique_address]] maybe<S.tracking, Tracking, OffSlot::pid_tracking> track{};     ///< The tracking time: none where the structure leaves it out
+        [[no_unique_address]] maybe<S.tracking, Tracking, PidSlot::pid_tracking> track{};     ///< The tracking time: none where the structure leaves it out
     };
 
     /** @brief The derivative filter's time constant and its pole. */
@@ -260,27 +289,27 @@ struct PIDGainSet {
         T a{T{0}};  ///< T_f/(T_s + T_f): the filter's pole at the fixed rate
     };
 
-    using DerivativeWeight = maybe<S.c == PIDWeight::held, T, OffSlot::pid_derivative_weight>; ///< c, where held
+    using DerivativeWeight = maybe<S.c == PIDWeight::held, T, PidSlot::pid_derivative_weight>; ///< c, where held
 
     /** @brief The derivative term's gain, filter, setpoint weight, and coefficients. */
     struct Derivative {
         T                                                                  Kd{T{0}};                               ///< Derivative gain
         T                                                                  b{T{0}};                                ///< K_d/(T_s + T_f): its gain on Δ(c·r − y) at the fixed rate
         [[no_unique_address]] DerivativeWeight                             c{held_or_off<DerivativeWeight>(T{1})}; ///< Derivative setpoint weight: none where the structure fixes it
-        [[no_unique_address]] maybe<S.filter, Filter, OffSlot::pid_filter> f{};                                    ///< The filter: none where the structure leaves it out
+        [[no_unique_address]] maybe<S.filter, Filter, PidSlot::pid_filter> f{};                                    ///< The filter: none where the structure leaves it out
     };
 
     static constexpr bool kI = (Mode == PIDMode::PI) || (Mode == PIDMode::PID); ///< The mode integrates
     static constexpr bool kD = (Mode == PIDMode::PD) || (Mode == PIDMode::PID); ///< The mode differentiates
 
-    using Proportional = maybe<S.proportional, T, OffSlot::pid_proportional>;              ///< K_p, where held
-    using SetpointWeight = maybe<S.b == PIDWeight::held, T, OffSlot::pid_setpoint_weight>; ///< b, where held
+    using Proportional = maybe<S.proportional, T, PidSlot::pid_proportional>;              ///< K_p, where held
+    using SetpointWeight = maybe<S.b == PIDWeight::held, T, PidSlot::pid_setpoint_weight>; ///< b, where held
 
     [[no_unique_address]] Proportional                                         Kp{};                                 ///< Proportional gain: none where the structure leaves the P term out
     [[no_unique_address]] SetpointWeight                                       b{held_or_off<SetpointWeight>(T{1})}; ///< Proportional setpoint weight: none where the structure fixes it
     T                                                                          Ts{T{0}};                             ///< [s] The fixed-rate tick's period (0: none)
-    [[no_unique_address]] maybe<kI, Integral, OffSlot::pid_integral_gains>     i{};                                  ///< The integral's gains: none on a P or a PD
-    [[no_unique_address]] maybe<kD, Derivative, OffSlot::pid_derivative_gains> d{};                                  ///< The derivative's gains: none on a P or a PI
+    [[no_unique_address]] maybe<kI, Integral, PidSlot::pid_integral_gains>     i{};                                  ///< The integral's gains: none on a P or a PD
+    [[no_unique_address]] maybe<kD, Derivative, PidSlot::pid_derivative_gains> d{};                                  ///< The derivative's gains: none on a P or a PI
 };
 
 } // namespace detail
@@ -755,9 +784,9 @@ class PIDController {
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                 ///< The limits are members: set_limits changes them
     using Command = detail::SisoCommand<T, kS.siso, Fixed>;                                                           ///< The command's limits held, and its record
     static constexpr bool kIntegralLimit = kI && kS.integral_limit;                                                   ///< The I term's limits are held
-    using Integral = detail::maybe<kI, detail::PIDIntegral<T, kIntegralLimit, Fixed>, detail::OffSlot::pid_integral>; ///< The integral term, where the mode has one
-    using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::OffSlot::pid_derivative>;                       ///< The derivative term, where the mode has one
-    using Period = detail::maybe<(kI && kS.tracking), T, detail::OffSlot::pid_period>;                                ///< The last tick's period, where back-calculation charges it
+    using Integral = detail::maybe<kI, detail::PIDIntegral<T, kIntegralLimit, Fixed>, detail::PidSlot::pid_integral>; ///< The integral term, where the mode has one
+    using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::PidSlot::pid_derivative>;                       ///< The derivative term, where the mode has one
+    using Period = detail::maybe<(kI && kS.tracking), T, detail::PidSlot::pid_period>;                                ///< The last tick's period, where back-calculation charges it
 
     template<typename, PIDMode, typename>
     friend class PIDController;

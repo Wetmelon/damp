@@ -586,10 +586,10 @@ struct [[nodiscard]] StateFeedbackResult {
     static constexpr size_t NK = NXL + NI;                        ///< The gain's state: the law's model and the integrators
     static constexpr size_t ND = Filter::ND;                      ///< Disturbance states of the filter
     static constexpr size_t NXF = kEstimated ? Filter::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings
-    using Integral = detail::maybe<(NI > 0), IntegralDesign<NI, NXL, NU, NY, T>, detail::OffSlot::design_integral>;
-    using Target = detail::maybe<kTarget, detail::SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T, (NYP > 0)>, detail::OffSlot::design_target>;
-    using TrackingTime = detail::maybe<(NI > 0), T, detail::OffSlot::design_tracking_time>;
-    using FadeTime = detail::maybe<HO, T, detail::OffSlot::design_fade_time>;
+    using Integral = detail::maybe<(NI > 0), IntegralDesign<NI, NXL, NU, NY, T>, detail::LqSlot::design_integral>;
+    using Target = detail::maybe<kTarget, detail::SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T, (NYP > 0)>, detail::LqSlot::design_target>;
+    using TrackingTime = detail::maybe<(NI > 0), T, detail::LqSlot::design_tracking_time>;
+    using FadeTime = detail::maybe<HO, T, detail::LqSlot::design_fade_time>;
     static constexpr size_t kStates = NX;                                ///< Plant states
     static constexpr size_t kInputs = NU;                                ///< Inputs
     static constexpr size_t kInputDelays = NID;                          ///< Input delay states per input
@@ -597,9 +597,9 @@ struct [[nodiscard]] StateFeedbackResult {
     static constexpr size_t kReferences = (NZ > 0) ? NZ : NI;            ///< The reference y_ref: the tracked outputs (0: none)
     static constexpr bool   kSelected = NI > 0 && NI < kReferences;      ///< The integrators are on some of the tracked outputs: `integrated_entries` says which
     static constexpr bool   kPointReference = kPoint && kReferences > 0; ///< y_ref reads an offset at the point (point_reference): a target's, or integrators on the measured state
-    using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, NYP, T>, detail::OffSlot::design_point>;
-    using PointMap = detail::maybe<kPointReference, Matrix<kReferences, NYP, T>, detail::OffSlot::design_point_map>;
-    using Integrated = detail::maybe<kSelected, damp::array<size_t, NI>, detail::OffSlot::design_integrated>;
+    using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, NYP, T>, detail::LqSlot::design_point>;
+    using PointMap = detail::maybe<kPointReference, Matrix<kReferences, NYP, T>, detail::LqSlot::design_point_map>;
+    using Integrated = detail::maybe<kSelected, damp::array<size_t, NI>, detail::LqSlot::design_integrated>;
 
     Matrix<NU, NK, T>                           K{};                                 ///< Feedback gain u = −K·[x; v; ξ] (plant states, delay states, then integrators; optimal for LQRCost, placed for Poles, or user-supplied for Gain)
     Matrix<NK, NK, T>                           S{};                                 ///< Riccati solution, positive semidefinite (zero for Poles or a Gain)

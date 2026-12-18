@@ -18,6 +18,27 @@
 #include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 
+namespace damp {
+namespace detail {
+
+/** @brief Which of the sliding-mode laws' optional members an Off stands in for (Off, maybe). */
+enum class SmcSlot : uint8_t {
+    boundary_layer,  ///< SMCGainSet's boundary layer (a law designed with the hard relay, φ = 0)
+    stsmc_linear,    ///< STSMCGainSet's k_lin (a law designed with the classic algorithm, k_lin = 0)
+    stsmc_smoothing, ///< STSMCGainSet's φ (a law designed with the true sign, φ = 0)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::SmcSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
 namespace damp::detail {
 
 /** @brief A sliding-mode law's boundary layer: its thickness φ and 1/φ, formed where φ is set (SMC's sat(s/φ), STSMC's smoothed sign). */
@@ -68,7 +89,7 @@ struct SMCGainSet {
     T                                                                                Ts{T{0}};     ///< [s] The tick's period
     T                                                                                relay{T{0}};  ///< k/b₀: the relay's magnitude
     T                                                                                inv_ts{T{0}}; ///< 1/T_s: the backward difference's scale
-    [[no_unique_address]] maybe<Layer, SMCBoundaryLayer<T>, OffSlot::boundary_layer> layer{};      ///< φ and 1/φ: none on a law designed with the hard relay
+    [[no_unique_address]] maybe<Layer, SMCBoundaryLayer<T>, SmcSlot::boundary_layer> layer{};      ///< φ and 1/φ: none on a law designed with the hard relay
 };
 
 /**
@@ -116,8 +137,8 @@ struct STSMCGainSet {
     T                                                                                    lambda{T{0}}; ///< [1/s] Slope of the (r, y) form's surface
     T                                                                                    Ts{T{0}};     ///< [s] The tick's period
     T                                                                                    inv_ts{T{0}}; ///< 1/T_s: the (r, y) form's backward difference
-    [[no_unique_address]] maybe<Linear, T, OffSlot::stsmc_linear>                        k_lin{};      ///< Generalized-STA linear gain (0: the classic algorithm): none on a law designed with the classic one
-    [[no_unique_address]] maybe<Smoothed, SMCBoundaryLayer<T>, OffSlot::stsmc_smoothing> layer{};      ///< Half-width φ of the smoothed sign (0: the true sign) and 1/φ, which the tick scales s by: none on a law designed with the true sign
+    [[no_unique_address]] maybe<Linear, T, SmcSlot::stsmc_linear>                        k_lin{};      ///< Generalized-STA linear gain (0: the classic algorithm): none on a law designed with the classic one
+    [[no_unique_address]] maybe<Smoothed, SMCBoundaryLayer<T>, SmcSlot::stsmc_smoothing> layer{};      ///< Half-width φ of the smoothed sign (0: the true sign) and 1/φ, which the tick scales s by: none on a law designed with the true sign
 };
 
 /**

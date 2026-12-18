@@ -24,6 +24,26 @@
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the biquad's optional members an Off stands in for (Off, maybe). */
+enum class BiquadSlot : uint8_t {
+    biquad_input,  ///< Biquad's x[n−2] (a `constexpr` design's Law whose b₂ is 0)
+    biquad_output, ///< Biquad's y[n−2] (a `constexpr` design's Law whose a₂ is 0)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::BiquadSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 namespace design {
 
 /**
@@ -369,8 +389,8 @@ private:
 
     [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
 
-    using HeldInput = detail::maybe<kB2, T, detail::OffSlot::biquad_input>;
-    using HeldOutput = detail::maybe<kA2, T, detail::OffSlot::biquad_output>;
+    using HeldInput = detail::maybe<kB2, T, detail::BiquadSlot::biquad_input>;
+    using HeldOutput = detail::maybe<kA2, T, detail::BiquadSlot::biquad_output>;
 
     T                                x1_{0}; ///< x[n−1]
     [[no_unique_address]] HeldInput  x2_{};  ///< x[n−2]: none on a `constexpr` design's Law whose b₂ is 0

@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: `Law` is in `damp/law.hpp`, not `damp/controllers/law.hpp`. Every runtime's header and `control.hpp` still bring it, and a filter or an estimator no longer pulls in the controllers' headers (#498).
+
 ## [0.6.1] — 2026-12-17
 
 0.6.0 fixed: float filter sections that reported success with a pole on or outside the unit circle, NaN readings and arguments that passed several guards, and QP and cost designs that ran to their limit or gave the wrong reason. One change breaks: `ESKFOrientationFilter::step` with a magnetometer takes the local field every time.

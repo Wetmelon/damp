@@ -535,15 +535,15 @@ template<typename T = double, typename... Opts>
 template<typename T = float, size_t NH = 1, typename Gains = void>
 class PRController {
     static_assert(NH >= 1, "A PR law has at least one resonator.");
-    using Store = detail::gain_store_t<Gains, detail::PRGainSet<T, NH>>;                                                  ///< The gains' storage
-    using GainSet = Store::Set;                                                                                           ///< The set it holds: its type says which terms
-    static constexpr bool kHeld = !Store::constant;                                                                       ///< The gains are members: set_gains changes them
-    static constexpr bool kTracking = GainSet::tracking;                                                                  ///< A tracking time is held: the runtime's, or a design's with T_t > 0
-    static constexpr bool kResonantLimit = GainSet::resonant_limit;                                                       ///< A limit on the resonant terms' sum is held
-    using Fixed = detail::fixed_limits_t<Store>;                                                                          ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                     ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                         ///< The command's limits held, and its record
-    using ResonantLimit = detail::maybe<kResonantLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::pr_resonant_limit>; ///< The resonant terms' limit, where held as a member
+    using Store = detail::gain_store_t<Gains, detail::PRGainSet<T, NH>>;                                                 ///< The gains' storage
+    using GainSet = Store::Set;                                                                                          ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                                                                      ///< The gains are members: set_gains changes them
+    static constexpr bool kTracking = GainSet::tracking;                                                                 ///< A tracking time is held: the runtime's, or a design's with T_t > 0
+    static constexpr bool kResonantLimit = GainSet::resonant_limit;                                                      ///< A limit on the resonant terms' sum is held
+    using Fixed = detail::fixed_limits_t<Store>;                                                                         ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                    ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                        ///< The command's limits held, and its record
+    using ResonantLimit = detail::maybe<kResonantLimit && kLimitsHeld, Bounds<1, T>, detail::PrSlot::pr_resonant_limit>; ///< The resonant terms' limit, where held as a member
 
     template<typename, size_t, typename>
     friend class PRController;

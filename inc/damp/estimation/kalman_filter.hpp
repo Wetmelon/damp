@@ -31,6 +31,29 @@
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the Kalman filter's and its design's optional members an Off stands in for (Off, maybe). */
+enum class KalmanSlot : uint8_t {
+    filter_process_noise, ///< ObserverResult::Q (a gain placed or given: no noise)
+    filter_reading_noise, ///< ObserverResult::R (a gain placed or given: no noise)
+    filter_covariance,    ///< ObserverResult::P (a gain placed or given: no covariance)
+    filter_point,         ///< ObserverResult::operating_point (a design about no point)
+    kalman_point,         ///< KalmanFilter's operating point (a design about no point)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::KalmanSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 
 /**
  * @brief Computes the variance of one reading from its sensor's noise density, for the diagonal of
@@ -345,14 +368,14 @@ struct [[nodiscard]] ObserverResult {
         "A filter's gain spec is a KalmanNoise, ObserverPoles or an ObserverGain: Spec is its kind."
     );
     static_assert(detail::point_parameter<OP>(), "A filter design's last parameter is the operating point it runs about: false for none, or the detail::PointPlant it is of, which design::observer and design::kalman deduce.");
-    static constexpr bool               kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;                 ///< The steady-state Kalman gain: the noise and P are stored
-    static constexpr bool               kPoint = detail::about_point<OP>;                                   ///< The design runs about an operating point
-    static constexpr auto               kAbout = OP;                                                        ///< The point parameter itself, for a runtime's store: false, or the plant
-    static constexpr detail::PointPlant kPlant = detail::plant_about<OP>();                                 ///< The plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point)
-    using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::OffSlot::filter_process_noise>;  ///< Q, or none
-    using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::OffSlot::filter_reading_noise>;  ///< R, or none
-    using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::OffSlot::filter_covariance>;       ///< P, or none
-    using Point = detail::maybe<kPoint, OperatingPoint<NX - ND, NU, NY, T>, detail::OffSlot::filter_point>; ///< The operating point, or none
+    static constexpr bool               kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;                    ///< The steady-state Kalman gain: the noise and P are stored
+    static constexpr bool               kPoint = detail::about_point<OP>;                                      ///< The design runs about an operating point
+    static constexpr auto               kAbout = OP;                                                           ///< The point parameter itself, for a runtime's store: false, or the plant
+    static constexpr detail::PointPlant kPlant = detail::plant_about<OP>();                                    ///< The plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point)
+    using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::KalmanSlot::filter_process_noise>;  ///< Q, or none
+    using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::KalmanSlot::filter_reading_noise>;  ///< R, or none
+    using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::KalmanSlot::filter_covariance>;       ///< P, or none
+    using Point = detail::maybe<kPoint, OperatingPoint<NX - ND, NU, NY, T>, detail::KalmanSlot::filter_point>; ///< The operating point, or none
 
     /** @brief The design in another scalar: as<U>()'s type. */
     template<typename U>
@@ -1034,8 +1057,8 @@ private:
 
     static constexpr bool kTriangularNoise = detail::noise_factor_is_triangular<NX, NW>; ///< Whether Γ is lower triangular (NW ≥ NX) or the dense G Q½
 
-    using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                    ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
-    using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::kalman_point>; ///< The operating point, where the design took one
+    using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                       ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
+    using Point = detail::maybe<Store::point, HeldPoint, detail::KalmanSlot::kalman_point>; ///< The operating point, where the design took one
 
     /**
      * @brief An input in the model's units: less the operating point's u about one, formed before
