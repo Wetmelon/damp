@@ -14,10 +14,19 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 
 namespace damp::detail {
+
+/** @brief Which of the lead-lag law's optional members an Off stands in for (Off, maybe). */
+enum class LeadLagSlot : uint8_t {
+    lead_lag_fade,        ///< LeadLagGainSet's handover fade (a design without a Handover)
+    lead_lag_fade_decay,  ///< HandoverFade's own factor (the lead-lag's is in its gain set)
+    lead_lag_handover,    ///< LeadLagController's handover mismatch (a design without a Handover)
+    lead_lag_design_fade, ///< LeadLagResult::fade_time (a design without a Handover)
+};
 
 /** @brief The coefficients of a first-order section u[n] = b₀e[n] + b₁e[n−1] − a₁u[n−1]. */
 template<typename T>
@@ -47,6 +56,15 @@ template<typename T>
     const T b0_raw = K * (k + z);
     const T b1_raw = K * (z - k);
     return LeadLagCoefficients<T>{.b0 = b0_raw / a0_raw, .b1 = b1_raw / a0_raw, .a1 = a1_raw / a0_raw};
+}
+
+/**
+ * @brief Whether a section on the coefficients @p k has its pole at z = 0 within rounding
+ *        (|a₁| ≤ 4ε, p = 2/T_s): it holds no memory of its output, so a track cannot preload it
+ */
+template<typename T>
+[[nodiscard]] constexpr bool lead_lag_pole_at_origin(const LeadLagCoefficients<T>& k) {
+    return damp::abs(k.a1) <= (T{4} * eps<T>());
 }
 
 /** @brief Whether a section K(s + z)/(s + p) is in its domain: K finite, z and p finite and positive. */
@@ -97,7 +115,7 @@ struct LeadLagStage {
      */
     constexpr void preload(T e, T e_next, T target, const LeadLagCoefficients<T>& k) {
         e_prev = e;
-        u_prev = (damp::abs(k.a1) > (T{4} * eps<T>())) ? (((k.b0 * e_next) + (k.b1 * e) - target) / k.a1) : target;
+        u_prev = lead_lag_pole_at_origin(k) ? target : (((k.b0 * e_next) + (k.b1 * e) - target) / k.a1);
     }
 
     /** @brief Clear the memory. */
@@ -120,13 +138,18 @@ struct LeadLagSection {
  * @brief A LeadLagController's sections, its fixed sample period and the coefficients at it: the
  *        members a LeadLagController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *        (ConstantLeadLagGains)
+ *
+ * @tparam Shape    The command's limits held and whether the design was checked (SisoShape)
+ * @tparam Handover Whether it holds a handover's fade factor: only on a design with a design::Handover
  */
-template<typename T, size_t NS, SisoShape Shape = SisoShape{}>
+template<typename T, size_t NS, SisoShape Shape = SisoShape{}, bool Handover = false>
 struct LeadLagGainSet {
-    static constexpr SisoShape siso = Shape; ///< The command's limits held, and whether the design was checked
+    static constexpr SisoShape siso = Shape;        ///< The command's limits held, and whether the design was checked
+    static constexpr bool      handover = Handover; ///< The handover's fade factor is held
 
-    damp::array<LeadLagSection<T>, NS> sections{}; ///< Each section, in series from the input
-    T                                  Ts{T{0}};   ///< [s] The tick's period
+    damp::array<LeadLagSection<T>, NS>                                   sections{}; ///< Each section, in series from the input
+    T                                                                    Ts{T{0}};   ///< [s] The tick's period
+    [[no_unique_address]] maybe<Handover, T, LeadLagSlot::lead_lag_fade> fade{};     ///< The handover's factor per tick, exp(−T_s/fade_time): none without a Handover
 };
 
 /**
@@ -134,12 +157,12 @@ struct LeadLagGainSet {
  *        nullopt when Ts is not finite and positive, a K is not finite, a z or p is not finite and
  *        positive, or a coefficient overflows
  */
-template<SisoShape Shape = SisoShape{}, typename T, size_t NS, typename Section>
-[[nodiscard]] constexpr damp::optional<LeadLagGainSet<T, NS, Shape>> lead_lag_gain_set(const damp::array<Section, NS>& g, T Ts) {
+template<SisoShape Shape = SisoShape{}, bool Handover = false, typename T, size_t NS, typename Section>
+[[nodiscard]] constexpr damp::optional<LeadLagGainSet<T, NS, Shape, Handover>> lead_lag_gain_set(const damp::array<Section, NS>& g, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return damp::nullopt;
     }
-    LeadLagGainSet<T, NS, Shape> set{.Ts = Ts};
+    LeadLagGainSet<T, NS, Shape, Handover> set{.Ts = Ts};
     for (size_t i = 0; i < NS; ++i) {
         if (!lead_lag_section_ok(g[i].K, g[i].z, g[i].p)) {
             return damp::nullopt;
@@ -158,6 +181,8 @@ template<SisoShape Shape = SisoShape{}, typename T, size_t NS, typename Section>
 namespace damp::design::detail {
 
 using ::damp::detail::lead_lag_coefficients;
+using ::damp::detail::lead_lag_pole_at_origin;
 using ::damp::detail::lead_lag_section_ok;
+using ::damp::detail::LeadLagSlot;
 
 } // namespace damp::design::detail

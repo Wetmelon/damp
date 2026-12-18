@@ -50,11 +50,13 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/handover_fade.hpp"
 #include "damp/controllers/detail/lead_lag_stage.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
 #include "damp/design/detail/lead_lag_rules.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/handover.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
@@ -165,26 +167,33 @@ struct LeadLagLimits {
  * C(s) = Π K_i(s + z_i)/(s + p_i), section 0 first. LeadLagController runs each section by Tustin
  * at T_s, the map of a product being the product of the maps.
  *
+ * A design with a design::Handover (`HO`) holds its fade time; without one the result holds
+ * nothing for it.
+ *
  * @tparam T  Scalar
  * @tparam NS Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
+ * @tparam HO The design took a design::Handover
  */
-template<typename T = double, size_t NS = 1>
+template<typename T = double, size_t NS = 1, bool HO = false>
 struct [[nodiscard]] LeadLagResult {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
-    static constexpr size_t sections = NS; ///< The first-order sections in series
+    static constexpr size_t sections = NS;  ///< The first-order sections in series
+    static constexpr bool   kHandover = HO; ///< The design took a Handover
+    using FadeTime = detail::maybe<HO, T, detail::LeadLagSlot::lead_lag_design_fade>;
 
     damp::array<LeadLagGains<T>, NS> gains{};                             ///< Parameters (K, z, p) for each section in series, starting from the input
     LeadLagLimits<T>                 limits{};                            ///< Initial limits on the output and output rate
     T                                Ts{};                                ///< Fixed-rate tick sample period [s]
     bool                             success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    [[no_unique_address]] FadeTime   fade_time{};                         ///< [s] Handover::fade_time, on a design that took a Handover
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr LeadLagResult<U, NS> as() const {
+    [[nodiscard]] constexpr LeadLagResult<U, NS, HO> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -237,16 +246,25 @@ private:
 namespace detail {
 
 /** @brief The options a lead-lag design takes. */
-using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
+using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover>;
+
+/** @brief Whether a lead-lag design's options @p Opts take a Handover: its result and its law hold the fade. */
+template<typename... Opts>
+inline constexpr bool lead_lag_handover = option_count<kind::Handover, Opts...> > 0;
+
+/** @brief The result of a lead-lag design of @p NS sections with the options @p Opts. */
+template<typename T, size_t NS, typename... Opts>
+using lead_lag_result_t = LeadLagResult<T, NS, lead_lag_handover<Opts...>>;
 
 /**
  * @brief A lead-lag design once its sections are placed: the options checked, then @p sections
- *        deployed at @p Ts, refused when a section or a limit is out of its domain
+ *        deployed at @p Ts, refused when a section or a limit is out of its domain, or with a
+ *        Handover where the last section's pole is not at z = 0
  */
 template<typename T, size_t NS, typename... Opts>
-[[nodiscard]] constexpr LeadLagResult<T, NS> lead_lag_deployed(const damp::array<ZeroPoleGain<T>, NS>& sections, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr lead_lag_result_t<T, NS, Opts...> lead_lag_deployed(const damp::array<ZeroPoleGain<T>, NS>& sections, T Ts, const Opts&... opts) {
     check_siso_options<lead_lag_options, Opts...>();
-    using Result = LeadLagResult<T, NS>;
+    using Result = lead_lag_result_t<T, NS, Opts...>;
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
@@ -262,6 +280,14 @@ template<typename T, size_t NS, typename... Opts>
     }
     if (!out.limits.actuator.valid() || !out.limits.actuator_rate.valid()) {
         return refused<Result>(DesignStatus::invalid_parameter);
+    }
+    if constexpr (lead_lag_handover<Opts...>) {
+        // A last section with memory of its output is preloaded by track(), exactly: a fade would have nothing to take
+        const LeadLagGains<T>& last = out.gains[NS - 1];
+        out.fade_time = static_cast<T>(the<kind::Handover>(opts...).fade_time); // finite_positive in T too
+        if (!damp::finite_positive(out.fade_time) || !lead_lag_pole_at_origin(lead_lag_coefficients(last.K, last.z, last.p, Ts))) {
+            return refused<Result>(DesignStatus::invalid_parameter);
+        }
     }
     set_status(out, DesignStatus::ok);
     return out;
@@ -289,10 +315,18 @@ template<typename T, size_t NS, typename... Opts>
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Single-section design result (@ref LeadLagResult).
  *
+ * @par Options
+ * - `Handover`: only where the last section's pole is at `z = 0`, `p = 2/Ts`, which holds no memory
+ *   of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
+ *   clamped into the actuator limits, and the mismatch with the law's own decays by
+ *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
+ *   refuses the option there.
+ *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, or a discrete coefficient
- *   overflows at `Ts`.
+ * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `z = 0` or
+ *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
  * The zero and the pole sit symmetrically about ωc in log frequency:
@@ -305,7 +339,7 @@ template<typename T, size_t NS, typename... Opts>
  * @see lag() for the lag dual; lead_lag() for a lead and a lag in series
  */
 template<typename T = double, typename... Opts>
-[[nodiscard]] constexpr LeadLagResult<T, 1> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
     return detail::lead_lag_deployed<T, 1>({detail::lead_section(spec.phase_max, spec.wc)}, Ts, opts...);
 }
 
@@ -328,10 +362,18 @@ template<typename T = double, typename... Opts>
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Single-section design result (@ref LeadLagResult).
  *
+ * @par Options
+ * - `Handover`: only where the last section's pole is at `z = 0`, `p = 2/Ts`, which holds no memory
+ *   of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
+ *   clamped into the actuator limits, and the mismatch with the law's own decays by
+ *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
+ *   refuses the option there.
+ *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, or a discrete coefficient
- *   overflows at `Ts`.
+ * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `z = 0` or
+ *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
  * For the margin factor m and the DC gain boost β:
@@ -343,7 +385,7 @@ template<typename T = double, typename... Opts>
  * @see lead() for phase boost at crossover
  */
 template<typename T = double, typename... Opts>
-[[nodiscard]] constexpr LeadLagResult<T, 1> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
     return detail::lead_lag_deployed<T, 1>({detail::lag_section(spec.dc_gain_boost, spec.wc, spec.margin_factor)}, Ts, opts...);
 }
 
@@ -385,11 +427,17 @@ template<typename T = double, typename... Opts>
  *   The sections before the last run on their own outputs.
  * - `ActuatorRateLimits`: limits the output's rate. The last section's recursion runs on that
  *   clamped output too.
+ * - `Handover`: only where the last section's pole is at `z = 0`, `p = 2/Ts`, which holds no memory
+ *   of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
+ *   clamped into the actuator limits, and the mismatch with the law's own decays by
+ *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
+ *   refuses the option there.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, or a discrete coefficient
- *   overflows at `Ts`.
+ * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `z = 0` or
+ *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
  * The lead's largest phase advance is at ωc, where its gain is 1. The lag's zero is the margin
@@ -409,7 +457,7 @@ template<typename T = double, typename... Opts>
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
  */
 template<typename T = double, typename... Opts>
-[[nodiscard]] constexpr LeadLagResult<T, 2> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr detail::lead_lag_result_t<T, 2, Opts...> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
     return detail::lead_lag_deployed<T, 2>(
         {detail::lead_section(spec.phase_max, spec.wc), detail::lag_section(spec.dc_gain_boost, spec.wc, spec.margin_factor)}, Ts, opts...
     );
@@ -434,13 +482,21 @@ template<typename T = double, typename... Opts>
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Single-section design result (@ref LeadLagResult).
  *
+ * @par Options
+ * - `Handover`: only where the last section's pole is at `z = 0`, `p = 2/Ts`, which holds no memory
+ *   of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
+ *   clamped into the actuator limits, and the mismatch with the law's own decays by
+ *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
+ *   refuses the option there.
+ *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a section parameter or limit is out of domain, or a discrete coefficient
- *   overflows at `Ts`.
+ * - `invalid_parameter`: a section parameter or limit is out of domain, a discrete coefficient
+ *   overflows at `Ts`, or a `Handover` is given where `p` is not `2/Ts` or with a `fade_time` that
+ *   is not finite and positive.
  */
 template<typename T = double, typename... Opts>
-[[nodiscard]] constexpr LeadLagResult<T, 1> lead_lag_direct(const LeadLagGains<T>& gains, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lead_lag_direct(const LeadLagGains<T>& gains, T Ts, const Opts&... opts) {
     return detail::lead_lag_deployed<T, 1>({detail::ZeroPoleGain<T>{.K = gains.K, .z = gains.z, .p = gains.p, .ok = true}}, Ts, opts...);
 }
 
@@ -470,6 +526,14 @@ template<typename T = double, typename... Opts>
  * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
  * it is from 0.
  *
+ * @par Handover
+ * A `track` preloads the last section, so the next output is the input tracked. A last section
+ * with its pole at `z = 0` (`p = 2/Ts`) holds no memory to preload: with a
+ * `design::Handover{.fade_time}` among the design's options, the first `step` after a `track` is
+ * the input tracked, clamped into the actuator limits, and the mismatch with the law's own output
+ * decays by `exp(−Ts/fade_time)` each tick, a feedforward the last section's recursion does not
+ * take as its own. Without one the law holds nothing for it and adds no work to the tick.
+ *
  * @par Changing gains and limits
  * Read them, change them, and set them. They take effect at the next tick, and a retune keeps each
  * section's memory:
@@ -492,7 +556,7 @@ template<typename T = double, typename... Opts>
  * | gains(), set_gains(g) | each section's K, z, and p (`design::LeadLagGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the output and its move (`design::LeadLagLimits`); changes them at run time |
  * | last_command(), sample_time() | the last output; the sample period |
- * | valid(), reset() | whether the compensator runs; clears the sections and the last output |
+ * | valid(), reset() | whether the compensator runs; clears the sections, the last output, and a handover's mismatch |
  *
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the controller's recursion driven
  *      by the saturated output
@@ -501,18 +565,21 @@ template<typename T = double, typename... Opts>
  * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's)
  * @tparam Gains Where the sections live: in the object (void, the default), or as `Law<kRes, T>`
  *               and its `::Tunable` name it
+ * @tparam HO    The output after a `track` fades from the input tracked (design::Handover)
  */
-template<typename T = float, size_t NS = 1, typename Gains = void>
+template<typename T = float, size_t NS = 1, typename Gains = void, bool HO = false>
 class LeadLagController {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
-    using Store = detail::gain_store_t<Gains, detail::LeadLagGainSet<T, NS>>; ///< The sections' storage
-    using GainSet = Store::Set;                                               ///< The set it holds: its type says which terms
-    static constexpr bool kHeld = !Store::constant;                           ///< The sections are members: set_gains changes them
-    using Fixed = detail::fixed_limits_t<Store>;                              ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;         ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;             ///< The output's limits held, and its record
+    using Store = detail::gain_store_t<Gains, detail::LeadLagGainSet<T, NS, detail::SisoShape{}, HO>>;                                                    ///< The sections' storage
+    using GainSet = Store::Set;                                                                                                                           ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                                                                                                       ///< The sections are members: set_gains changes them
+    using Fixed = detail::fixed_limits_t<Store>;                                                                                                          ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                                                     ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                                         ///< The output's limits held, and its record
+    static constexpr bool kHO = GainSet::handover;                                                                                                        ///< The output after a track fades from the input tracked
+    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, false, detail::LeadLagSlot::lead_lag_fade_decay>, detail::LeadLagSlot::lead_lag_handover>; ///< The handover's mismatch, where the design took a Handover
 
-    template<typename, size_t, typename>
+    template<typename, size_t, typename, bool>
     friend class LeadLagController;
 
 public:
@@ -522,7 +589,7 @@ public:
     /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr LeadLagController(const design::LeadLagResult<U, NS>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr LeadLagController(const design::LeadLagResult<U, NS, HO>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : LeadLagController(result.template as<T>()) {}
 
     /**
@@ -533,7 +600,7 @@ public:
      * `LeadLagController<float> c = design::lead(spec, kTs).as<float>();`. One the law refuses does
      * not compile when it is constant-evaluated, and at run time leaves `valid()` false.
      */
-    constexpr LeadLagController(const design::LeadLagResult<T, NS>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr LeadLagController(const design::LeadLagResult<T, NS, HO>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
@@ -542,6 +609,9 @@ public:
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
         valid_ = result.success && damp::finite_positive(result.Ts) && Command::admits(result.limits.actuator, result.limits.actuator_rate) && take(result.gains, result.Ts);
+        if constexpr (kHO && kHeld) {
+            k_.set.fade = detail::fade_decay(result.Ts, result.fade_time);
+        }
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a section out of its domain, or a limit that is not a box
         }
@@ -550,13 +620,18 @@ public:
     /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
-    constexpr explicit LeadLagController(const LeadLagController<U, NS, G>& o) : cmd_(o.cmd_, static_cast<T>(o.sample_time())) {
+    constexpr explicit LeadLagController(const LeadLagController<U, NS, G, HO>& o) : cmd_(o.cmd_, static_cast<T>(o.sample_time())) {
         damp::array<design::LeadLagGains<T>, NS> g{};
         for (size_t i = 0; i < NS; ++i) {
             stages_[i] = detail::LeadLagStage<T>(o.stages_[i]);
             g[i] = o.gains()[i].template as<T>();
         }
         valid_ = o.valid_ && Command::admits(o.limits().actuator.template as<T>(), o.limits().actuator_rate.template as<T>()) && take(g, static_cast<T>(o.sample_time()));
+        if constexpr (kHO) {
+            k_.set.fade = static_cast<T>(o.k_->fade);
+            fade_.offset = static_cast<T>(o.fade_.offset);
+            fade_.pending = o.fade_.pending;
+        }
     }
 
     /**
@@ -580,10 +655,19 @@ public:
         }
         const T v = into_last(e);
         auto&   last = stages_[NS - 1];
-        const T u = cmd_.emit(last.raw(v, k_->sections[NS - 1].k));
-        last.e_prev = v;
-        last.u_prev = u;
-        return u;
+        const T own = last.raw(v, k_->sections[NS - 1].k);
+        if constexpr (kHO) {
+            const T faded = fade_.carried(own, k_->fade);
+            const T u = cmd_.emit(own + faded);
+            last.e_prev = v;
+            last.u_prev = u - faded; // the recursion's share of the output: the fade is a feedforward
+            return u;
+        } else {
+            const T u = cmd_.emit(own);
+            last.e_prev = v;
+            last.u_prev = u;
+            return u;
+        }
     }
 
     /** @brief Runs one tick on the reference @p r and the measurement @p y, as `step(r - y)`, the form a `Cascade` takes. */
@@ -597,7 +681,8 @@ public:
      * at the same @p e returns @p u clamped into `limits().actuator`. @p u is recorded as the
      * output applied, so the first move is from it. A last section with its pole at `z = 0`
      * (`p = 2/Ts`) has no memory of its output to preload: the next `step` returns the law's own
-     * output.
+     * output, or with a `design::Handover` @p u clamped into the actuator limits, the mismatch
+     * fading by `exp(−Ts/fade_time)` a tick.
      *
      * @param u The output applied
      * @param e The compensator's input
@@ -614,6 +699,9 @@ public:
         }
         stages_[NS - 1].preload(v, ahead, cmd_.saturate(u), k_->sections[NS - 1].k);
         cmd_.hand_over(u);
+        if constexpr (kHO) {
+            fade_.hand_over(cmd_.saturate(u));
+        }
     }
 
     /** @brief Takes the place of `step(r, y)` while another source drives the plant, as `track(u, r - y)`. */
@@ -645,12 +733,15 @@ public:
     /** @brief Returns the output of the last `step()`, or the one the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clears every section's memory and the last output, and keeps the gains and the limits. The next move is from 0. */
+    /** @brief Clears every section's memory, the last output, and a handover's mismatch, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
         for (size_t i = 0; i < NS; ++i) {
             stages_[i].reset();
         }
         cmd_.reset();
+        if constexpr (kHO) {
+            fade_.clear();
+        }
     }
 
     /** @brief Returns each section's K, z, and p in force: the design's, or the last ones `set_gains` took. */
@@ -731,9 +822,12 @@ private:
      */
     [[nodiscard]] constexpr bool take(const damp::array<design::LeadLagGains<T>, NS>& g, T Ts) {
         if constexpr (kHeld) {
-            const auto set = detail::lead_lag_gain_set<GainSet::siso>(g, Ts);
+            auto set = detail::lead_lag_gain_set<GainSet::siso, kHO>(g, Ts);
             if (!set) {
                 return false;
+            }
+            if constexpr (kHO) {
+                set->fade = k_.set.fade; // the fade is the design's, not the sections'
             }
             k_.set = *set;
             return true;
@@ -747,12 +841,13 @@ private:
     damp::array<detail::LeadLagStage<T>, NS>                      stages_{};     ///< Each section's memory, in series
     [[no_unique_address]] Store                                   k_{};          ///< Each section's K, z, p, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The output's limits and its move's (those held), the output step() returned or track() recorded, and the next move's base
+    [[no_unique_address]] Fade                                    fade_{};       ///< The handover's mismatch: no storage without a Handover
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
-/** @brief Deduce the runtime from its design, keeping the result's scalar and sections. */
-template<typename T, size_t NS>
-LeadLagController(const design::LeadLagResult<T, NS>&) -> LeadLagController<T, NS>;
+/** @brief Deduce the runtime from its design, keeping the result's scalar, sections, and handover. */
+template<typename T, size_t NS, bool HO>
+LeadLagController(const design::LeadLagResult<T, NS, HO>&) -> LeadLagController<T, NS, void, HO>;
 
 namespace detail {
 
@@ -760,15 +855,21 @@ namespace detail {
  * @brief A lead-lag design deploys as LeadLagController, its structure its section count.
  *        ::Tunable's set_gains keeps each section's memory.
  */
-template<typename U, size_t NS>
-struct law_family<design::LeadLagResult<U, NS>> : gain_set_family {
+template<typename U, size_t NS, bool HO>
+struct law_family<design::LeadLagResult<U, NS, HO>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = LeadLagController<T, NS, Gains>; ///< The runtime on a gain store
-    /** @brief The design's set. */
+    using runtime = LeadLagController<T, NS, Gains, HO>; ///< The runtime on a gain store
+    /** @brief The design's set, with a Handover's factor per tick. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = Res.template as<T>();
-        return lead_lag_gain_set<siso_shape_of(Res.limits)>(d.gains, d.Ts);
+        auto           set = lead_lag_gain_set<siso_shape_of(Res.limits), HO>(d.gains, d.Ts);
+        if constexpr (HO) {
+            if (set) {
+                set->fade = fade_decay(d.Ts, d.fade_time);
+            }
+        }
+        return set;
     }
 };
 

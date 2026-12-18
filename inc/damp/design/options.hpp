@@ -485,7 +485,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {
         static_assert(option_of_kinds<Given, Kinds...>, "DemandLimit bounds what an LQ gain's outer terms ask of a state: an option of design::state_feedback, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::Handover>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "Handover fades a law's first command after track(): an option of design::state_feedback and design::pid, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "Handover fades a law's first command after track(): an option of design::state_feedback, design::pid, design::pr, and the lead-lag designs, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::IntegralAction>) {
         static_assert(option_of_kinds<Given, Kinds...>, "IntegralAction makes an LQ law an LQI or LQGI: an option of design::state_feedback, not of this design. An MPC holds y_ref without offset through a disturbance model and a filter: InputDisturbance{.walk = ...} and KalmanNoise{.Q = ..., .R = ...} (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::TrackedOutputs>) {

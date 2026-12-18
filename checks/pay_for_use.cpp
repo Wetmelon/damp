@@ -43,6 +43,7 @@ constexpr auto kPrBare = pr_of();
 constexpr auto kPrInput = pr_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kPrRate = pr_of(ActuatorRateLimits{.lower = {-2e4}, .upper = {2e4}});
 constexpr auto kPrResonant = pr_of(AntiWindup{.limits = {.lower = -1.0, .upper = 1.0}});
+constexpr auto kPrHandover = pr_of(Handover{.fade_time = 0.01});
 
 constexpr auto lead_lag_of(const auto&... opts) {
     return lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
@@ -50,6 +51,13 @@ constexpr auto lead_lag_of(const auto&... opts) {
 constexpr auto kLeadLagBare = lead_lag_of();
 constexpr auto kLeadLagInput = lead_lag_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kLeadLagRate = lead_lag_of(ActuatorRateLimits{.lower = {-10.0}, .upper = {10.0}});
+
+// A Handover only where the last section's pole is at z = 0 (p = 2/Ts): one such section, bare and with it.
+constexpr auto lead_lag_origin_of(const auto&... opts) {
+    return lead_lag_direct({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, opts...);
+}
+constexpr auto kLeadLagOriginBare = lead_lag_origin_of();
+constexpr auto kLeadLagOriginHandover = lead_lag_origin_of(Handover{.fade_time = 0.01});
 
 constexpr auto smc_of(const auto&... opts) {
     return smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, opts...);
@@ -249,10 +257,14 @@ PFU_SISO(pr, bare, kPrBare)
 PFU_SISO(pr, input, kPrInput)
 PFU_SISO(pr, rate, kPrRate)
 PFU_SISO(pr, resonant, kPrResonant)
+PFU_SISO(pr, handover, kPrHandover)
 
 PFU_SISO(leadlag, bare, kLeadLagBare)
 PFU_SISO(leadlag, input, kLeadLagInput)
 PFU_SISO(leadlag, rate, kLeadLagRate)
+
+PFU_SISO(leadlagorigin, bare, kLeadLagOriginBare)
+PFU_SISO(leadlagorigin, handover, kLeadLagOriginHandover)
 
 PFU_SISO(smc, bare, kSmcBare)
 PFU_SISO(smc, input, kSmcInput)

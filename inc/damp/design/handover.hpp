@@ -8,7 +8,7 @@
 /**
  * @file handover.hpp
  * @brief Handover, the fade from the input a law tracked to its own command, a trailing option of
- *        the LQ designs and of design::pid
+ *        the LQ designs, design::pid, design::pr, and the lead-lag designs
  */
 
 #include "damp/design/options.hpp"
@@ -24,14 +24,18 @@ namespace damp::design {
  * first command is `u`, and a PI or a PID its integral. An LQG with a disturbance model has learned
  * the load into `d̂` once the plant is at a steady state, and needs no preload there. An LQR, a plain
  * LQG, a P, and a PD have nothing to preload, and an LQG with a disturbance model has a transient
- * away from a steady state.
+ * away from a steady state. A PR shifts its first resonator, which holds no constant: a constant `u`
+ * comes back short by about @f$(\omega_0 T_s)^2 u@f$. A lead-lag preloads its last section, except
+ * where that section's pole is at `z = 0`, which holds no memory of its output.
  *
  * With this option, the first `step()` after a `track()` stores the mismatch `e = u − u_law` and
  * adds it to the command, and `e` then decays by `exp(−Ts / fade_time)` each tick (by
  * `exp(−dt / fade_time)` on a PID's `step(r, y, dt)`). The sum is clamped into the actuator limits,
  * and the integrators take `e` as a feedforward, not as saturation. An LQI, an LQGI, a PI, and a PID
  * take the option too, for what their preload leaves: the least-squares remainder with fewer
- * integrators than inputs, or an integral held at its limit.
+ * integrators than inputs, or an integral held at its limit. A PR takes it for what its resonators
+ * cannot hold. A lead-lag design takes it only where its last section's pole is at `z = 0`, and
+ * refuses it elsewhere with `DesignStatus::invalid_parameter`, since the preload leaves nothing.
  *
  * Without it, the first `step()` returns the law's own command, at no cost: no storage and no work
  * per tick. With it, the law holds `NU` values, the decay factor and a flag.

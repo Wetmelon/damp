@@ -101,7 +101,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
 | `OperatingPointLimits` |  |  |  |  |  |  |  | ✓ |  |
 | `InputDelay` | ✓ |  |  |  |  |  |  |  |  |
-| `Handover` | ✓ |  |  |  |  |  |  |  |  |
+| `Handover` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |

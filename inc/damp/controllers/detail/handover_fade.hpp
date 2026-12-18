@@ -8,7 +8,7 @@
 /**
  * @file handover_fade.hpp
  * @brief The fade a law designed with a design::Handover adds to its command after a track(): the
- *        LQ laws' and the PID's, one machinery
+ *        LQ laws', the PID's, the PR's, and the lead-lag's, one machinery
  */
 // IWYU pragma: private
 

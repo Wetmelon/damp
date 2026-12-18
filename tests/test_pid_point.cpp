@@ -32,10 +32,12 @@
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "fade_check.hpp"
 #include "nonfinite.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::check_fade;
 using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
@@ -198,29 +200,6 @@ static_assert(kPFaded.success && kPPlain.success && kPdFaded.success && kPdPlain
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPFaded)>, design::PIDResult<double, false, true>>);
 static_assert(sizeof(Law<kPFaded, float>) > sizeof(Law<kPPlain, float>)); // the mismatch and its flag
 
-/** @brief A law with a Handover against the same law without one: after a track the first command is u, then the mismatch decays by exp(−Ts/fade_time) a tick. */
-template<typename T, typename Faded, typename Plain>
-void check_fade(Faded& faded, Plain& plain, T u_tracked, T u_first) {
-    const T r = static_cast<T>(1.0);
-    const T y = static_cast<T>(0.25);
-    for (int k = 0; k < 5; ++k) {
-        faded.track(u_tracked, r, y);
-        plain.track(u_tracked, r, y);
-    }
-    const T own = plain.step(r, y);
-    const T first = faded.step(r, y);
-    CHECK(within_ulps(first, u_first, T{16}, damp::abs(own)));
-    const T decay = static_cast<T>(std::exp(-kTs / kFade));
-    T       e = u_first - own;
-    for (int k = 1; k < 100; ++k) {
-        e = e * decay;
-        const T law = plain.step(r, y);
-        const T u = faded.step(r, y);
-        CHECK(within_ulps(u, law + e, T{64}, damp::abs(law) + damp::abs(u_first)));
-    }
-    CHECK(damp::abs(faded.step(r, y) - plain.step(r, y)) < static_cast<T>(1e-6) * (T{1} + damp::abs(u_first))); // 20 fade times: its own
-}
-
 } // namespace
 
 TEST_SUITE("PID handover") {
@@ -228,22 +207,22 @@ TEST_SUITE("PID handover") {
         SUBCASE("P, its Law") {
             Law<kPFaded, T> faded;
             Law<kPPlain, T> plain;
-            check_fade<T>(faded, plain, T{4}, T{4});
+            check_fade<T>(faded, plain, T{4}, T{4}, kTs, kFade);
         }
         SUBCASE("P, a tracked input past its limits: from the limit") {
             PController faded{kPFaded.as<T>()};
             PController plain{kPPlain.as<T>()};
-            check_fade<T>(faded, plain, T{14}, T{10});
+            check_fade<T>(faded, plain, T{14}, T{10}, kTs, kFade);
         }
         SUBCASE("PD, its ::Dense") {
             typename Law<kPdFaded, T>::Dense faded{kPdFaded};
             typename Law<kPdPlain, T>::Dense plain{kPdPlain};
-            check_fade<T>(faded, plain, T{-3}, T{-3});
+            check_fade<T>(faded, plain, T{-3}, T{-3}, kTs, kFade);
         }
         SUBCASE("PI, its integral held at its limit: the fade takes what the preload leaves") {
             typename Law<kPiFaded, T>::Tunable faded;
             typename Law<kPiPlain, T>::Tunable plain;
-            check_fade<T>(faded, plain, T{6}, T{6});
+            check_fade<T>(faded, plain, T{6}, T{6}, kTs, kFade);
         }
     }
 
