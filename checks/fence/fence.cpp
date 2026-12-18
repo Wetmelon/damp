@@ -64,7 +64,7 @@ void tick__pll_three(ThreePhasePLL<float>& f, const ColVec<3, float>& v) { f.ste
 void tick__pll_dsogi(DSOGIPLL<float>& f, const AlphaBeta<float>& v) { f.step(v); }
 void tick__sogi_fll(SOGIFLL<float>& f, float v) { f.step(v); }
 void tick__encoder(EncoderTracker<float>& f, const SplitReal<float>& y, float dt) { f.update(y, dt); }
-void tick__differentiator(RobustExactDifferentiator<float>& f, float v) { f.step(v); }
+void tick__differentiator(ExactDifferentiator<float>& f, float v) { f.step(v); }
 void tick__rls(RLS<2, float>& f, const ColVec<2, float>& phi, float y) { f.update(phi, y); }
 
 } // extern "C"

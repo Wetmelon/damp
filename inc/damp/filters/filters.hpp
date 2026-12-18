@@ -28,7 +28,7 @@
  * | Moving average, comb notch | | `MovingAverage` | moving_average.hpp |
  * | Spike rejection | | `MedianFilter` | median.hpp |
  * | Blend a fast and a slow sensor | `design::complementary({.tau})` | `ComplementaryFilter<T, T>` (one scalar), `ComplementaryFilter<T>` (orientation) | estimation/sensor_fusion.hpp, through control.hpp |
- * | Derivative of a noisy signal | `design::exact_differentiator({.second_derivative = L}, Ts)` | `RobustExactDifferentiator` | differentiator.hpp |
+ * | Derivative of a noisy signal | `design::exact_differentiator({.second_derivative = L}, Ts)` | `ExactDifferentiator` | differentiator.hpp |
  * | Quadrature signals, resonant band-pass | `design::sogi`, `design::mstogi` | `SOGI`, `MSTOGI` | sogi.hpp |
  * | A tone's frequency, tracked | `design::sogi_fll({.frequency = f0}, Ts)` | `SOGIFLL` | sogi.hpp |
  * | One frequency's amplitude and phase | | `Goertzel`, `HarmonicAnalyzer` | spectral.hpp |

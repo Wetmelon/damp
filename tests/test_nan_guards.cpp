@@ -303,7 +303,7 @@ TEST_SUITE("NaN guards") {
             auto red_by_hand = design::exact_differentiator({.second_derivative = T{10}}, ts);
             REQUIRE(red_by_hand.success);
             red_by_hand.Ts = bad;
-            CHECK_FALSE(RobustExactDifferentiator{red_by_hand}.valid());
+            CHECK_FALSE(ExactDifferentiator{red_by_hand}.valid());
         }
         CHECK_FALSE(design::sogi_fll({.frequency = T{50}}, ts, design::FrequencyLimits{.upper = runtime_nan<T>()}).success);
         SOGIFLL fll{design::sogi_fll({.frequency = T{50}}, ts)};
@@ -375,7 +375,7 @@ TEST_SUITE("NaN guards") {
             CHECK(fll.last_status() == UpdateStatus::refused);
             CHECK(fll.in_phase() == v);
 
-            RobustExactDifferentiator red{design::exact_differentiator({.second_derivative = T{10}}, static_cast<T>(0.01))};
+            ExactDifferentiator red{design::exact_differentiator({.second_derivative = T{10}}, static_cast<T>(0.01))};
             static_cast<void>(red.step(T{1}));
             REQUIRE(red.last_status() == UpdateStatus::ok);
             const T z0 = red.value();

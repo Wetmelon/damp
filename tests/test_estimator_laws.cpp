@@ -228,7 +228,7 @@ TEST_SUITE("Estimator Laws") {
 
     TEST_CASE("an exact differentiator's Law, and ::Tunable's set_gains") {
         static_assert(spellings_hold<kRate>);
-        static_assert(std::is_same_v<decltype(RobustExactDifferentiator{kRate.as<float>()}), Law<kRate, float>::Dense>);
+        static_assert(std::is_same_v<decltype(ExactDifferentiator{kRate.as<float>()}), Law<kRate, float>::Dense>);
         CHECK(widest_gap<kRate>(2000, [](auto& red, int k) { return red.step(std::sin(0.01f * static_cast<float>(k))); }) < 1e-2f); // a rate of 10
         static constinit Law<kRate, float>::Tunable red;
         CHECK(red.set_gains({.second_derivative = 100.0f}));
@@ -420,8 +420,8 @@ TEST_SUITE("Estimator Laws") {
         };
         redesigns("SOGI-FLL", SOGIFLL<T>{kFll}, design::sogi_fll({.frequency = 50.0, .gain = 1.0}, 1e-4), design::sogi_fll({.frequency = -1.0}, 1e-4));
         at_its_period(SOGIFLL<T>{kFll}, design::sogi_fll({.frequency = 50.0}, 2e-4));
-        redesigns("differentiator", RobustExactDifferentiator<T>{kRate}, design::exact_differentiator({.second_derivative = 50.0}, 1e-3), design::exact_differentiator({.second_derivative = 0.0}, 1e-3));
-        at_its_period(RobustExactDifferentiator<T>{kRate}, design::exact_differentiator({.second_derivative = 50.0}, 2e-3));
+        redesigns("differentiator", ExactDifferentiator<T>{kRate}, design::exact_differentiator({.second_derivative = 50.0}, 1e-3), design::exact_differentiator({.second_derivative = 0.0}, 1e-3));
+        at_its_period(ExactDifferentiator<T>{kRate}, design::exact_differentiator({.second_derivative = 50.0}, 2e-3));
         redesigns("encoder tracker", EncoderTracker<T>{kTracker}, design::encoder_tracker({.natural_frequency = 900.0}, 1e-4, design::InterpolatePosition{}), design::encoder_tracker({.natural_frequency = -1.0}, 1e-4));
         at_its_period(EncoderTracker<T>{kTracker}, design::encoder_tracker({.natural_frequency = 900.0}, 2e-4));
         redesigns("DOB", DOB<T>{kDobBoxed}, design::dob({.bandwidth = 80.0, .leak_time = 1.0}, 1e-3), design::dob({.bandwidth = -1.0}, 1e-3));

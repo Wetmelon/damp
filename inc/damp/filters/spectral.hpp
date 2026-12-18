@@ -194,18 +194,20 @@ private:
  * @brief Measures a signal's fundamental and its harmonics, with their total harmonic distortion, over blocks of samples.
  *
  * Call `push(x)` with each sample. It returns true when a block is complete, and `amplitude(h)`,
- * `phase(h)`, `rms()`, and `thd()` then read that block, until the next one completes. Harmonic 1 is the
- * fundamental, and K is the highest one tracked.
+ * `phase(h)`, `fundamental_rms()`, `rms()`, and `thd()` then read that block, until the next one
+ * completes. Harmonic 1 is the fundamental, and K is the highest one tracked.
  *
  * Use it for the THD of a grid's voltage or current, or for the orders of a motor's torque ripple. It
  * runs one `Goertzel` per harmonic and has no design either: choose a block that holds a whole number of
- * cycles of the fundamental. `rms()` then reads the fundamental alone, where the RMS of the samples
- * contains the harmonics. A harmonic at or above the Nyquist frequency reads 0.
+ * cycles of the fundamental. The RMS splits as IEEE 1459 splits it: `fundamental_rms()` is the
+ * fundamental's alone, `total_harmonic_rms()` that of the harmonics above it together, and `rms()` both,
+ * the signal's RMS but for its DC level and anything between or above the K harmonics. A harmonic at
+ * or above the Nyquist frequency reads 0.
  *
  * @code
  * constexpr float kTs = 1e-3f;
  * HarmonicAnalyzer<5> grid{50.0f, kTs, 200}; // 50 to 250 Hz over blocks of 200 ms
- * // each tick: if (grid.push(v)) { thd = grid.thd(); v3 = grid.amplitude(3); }
+ * // each tick: if (grid.push(v)) { thd = grid.thd(); v1 = grid.fundamental_rms(); v3 = grid.amplitude(3); }
  * @endcode
  *
  * @tparam K Number of harmonics tracked, the fundamental included, 1 or more.
@@ -261,10 +263,11 @@ public:
         return bins_[harmonic - 1].phase();
     }
 
-    /** @brief Returns the RMS of the fundamental alone, A₁/√2, not of the whole signal. */
-    [[nodiscard]] constexpr T rms() const {
-        return bins_[0].amplitude() / damp::numbers::sqrt2_v<T>;
-    }
+    /** @brief Returns the RMS of the fundamental alone, A₁/√2. */
+    [[nodiscard]] constexpr T fundamental_rms() const { return bins_[0].amplitude() / damp::numbers::sqrt2_v<T>; }
+
+    /** @brief Returns the RMS of the K harmonics together, √(A₁² + … + A_K²)/√2: the signal's, but for its DC level and anything between or above them. */
+    [[nodiscard]] constexpr T rms() const { return damp::hypot(fundamental_rms(), total_harmonic_rms()); }
 
     /** @brief Returns the RMS of the harmonics above the fundamental together, √(A₂² + … + A_K²)/√2. */
     [[nodiscard]] constexpr T total_harmonic_rms() const {

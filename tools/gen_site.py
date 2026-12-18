@@ -232,7 +232,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("First order", ["FirstOrderSection"]),
         ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
         ("FIR and averages", ["FirFilter", "MovingAverage", "MedianFilter", "Delay", "NlmsFilter"]),
-        ("PLLs and SOGI", ["PLL", "ThreePhasePLL", "SinglePhasePLL", "DSOGIPLL", "SOGIFLL", "SOGI", "MSTOGI", "RobustExactDifferentiator", "Goertzel", "HarmonicAnalyzer"]),
+        ("PLLs and SOGI", ["PLL", "ThreePhasePLL", "SinglePhasePLL", "DSOGIPLL", "SOGIFLL", "SOGI", "MSTOGI", "ExactDifferentiator", "Goertzel", "HarmonicAnalyzer"]),
         ("Identification and adaptation", ["RLS", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate", "RelayAutotuner", "FrequencyResponseEstimator", "LuGre"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
@@ -325,6 +325,7 @@ REDIRECTS = {
     "topic.toolbox.html": "topic.embedded-toolbox.html",
     "spec.LogStride.html": "option.LogStride.html",  # the sampled simulations' options were filed as specs
     "spec.TickJitter.html": "option.TickJitter.html",
+    "runtime.RobustExactDifferentiator.html": "runtime.ExactDifferentiator.html",  # renamed for its design (#552)
 }
 
 

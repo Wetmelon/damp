@@ -87,6 +87,8 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `stability::closed_loop_poles` returns an optional, empty when the eigenvalues do not converge, where it returned all zeros (#545).
 - Breaking: the nonlinear models' concepts (`Dynamics`, `Measurement`, their Jacobian types, `AnalyticDynamics`, `DiscreteDynamics`, `PatternMeasurement`, `AnalyticMeasurement`, and `ResidualMeasurement`) are in `damp/systems/model_concepts.hpp`, not `damp/concepts.hpp`, which keeps the laws' and estimators'; `control.hpp` brings both (#545).
 - Breaking: `PLLSpec::bandwidth` and `EncoderTrackerSpec::bandwidth` are `natural_frequency`, the loop's ωn, which is what both held: `design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs)` (#552).
+- Breaking: `HarmonicAnalyzer::rms()` is the RMS of the K harmonics together, the signal's but for its DC level, and the fundamental's alone, which `rms()` gave, is `fundamental_rms()` (#552).
+- Breaking: `RobustExactDifferentiator` is `ExactDifferentiator`, the name of its design, `design::exact_differentiator` (#552).
 
 ### Fixed
 

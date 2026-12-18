@@ -125,7 +125,7 @@ namespace damp {
  * | `design::esc`, `design::esc_mppt` | `ExtremumSeekingController`, without a low-pass at `lp_omega = 0` | `set_gains(g)`, `set_limits(lim)` |
  * | `design::pll` | `PLL` of the input the design names | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
  * | `design::sogi_fll` | `SOGIFLL` | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
- * | `design::encoder_tracker`, `design::exact_differentiator` | `EncoderTracker`, `RobustExactDifferentiator` | `set_gains(g)`, `set_gains(res)` |
+ * | `design::encoder_tracker`, `design::exact_differentiator` | `EncoderTracker`, `ExactDifferentiator` | `set_gains(g)`, `set_gains(res)` |
  * | `design::dob`, `design::classical_dob` | `DOB`, `ClassicalDOB` | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
  * | `design::complementary`, `design::madgwick`, `design::mahony` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter`, the last without an integral at `Ki = 0` | `set_gains(g)`, `set_gains(res)` |
  * | `design::rls`, `design::first_order_plant_estimator` | `RLS`, `FirstOrderPlantEstimator`, their estimates members on every spelling | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |

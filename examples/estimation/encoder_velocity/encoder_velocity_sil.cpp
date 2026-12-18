@@ -78,10 +78,10 @@ bool run_scenario(const Scenario& s) {
     // The estimators, all in float on the counts: the sketch's tracker, a finite difference of
     // the counts and that difference low-passed (the library's first-order low-pass), and
     // Levant's differentiator with the motion's acceleration bound
-    EncoderTracker            tracker{s.tracker.as<float>()};
-    LowPass                   lpf{design::lowpass<1>({.cutoff = static_cast<float>(1.0 / (two_pi * s.lpf_tau))}, Ts)};
-    RobustExactDifferentiator levant{design::exact_differentiator({.second_derivative = static_cast<float>(2.0 * s.amplitude * w * w * cpr)}, Ts)};
-    int64_t                   count_prev = counts(0.0);
+    EncoderTracker      tracker{s.tracker.as<float>()};
+    LowPass             lpf{design::lowpass<1>({.cutoff = static_cast<float>(1.0 / (two_pi * s.lpf_tau))}, Ts)};
+    ExactDifferentiator levant{design::exact_differentiator({.second_derivative = static_cast<float>(2.0 * s.amplitude * w * w * cpr)}, Ts)};
+    int64_t             count_prev = counts(0.0);
 
     std::vector<double> ts, p_true, p_enc, p_trk, p_lev;
     std::vector<double> v_true, v_lpf, v_trk, v_lev, e_lpf, e_trk, e_lev;

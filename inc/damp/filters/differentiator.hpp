@@ -63,7 +63,7 @@ namespace design {
  * @struct ExactDifferentiatorSpec
  * @brief Sets an exact differentiator from a bound L on its signal's second derivative.
  *
- * Pass it to `design::exact_differentiator`. `RobustExactDifferentiator::gains()` and `set_gains()`
+ * Pass it to `design::exact_differentiator`. `ExactDifferentiator::gains()` and `set_gains()`
  * read and retune it at run time.
  */
 template<typename T = double>
@@ -79,7 +79,7 @@ struct ExactDifferentiatorSpec {
     }
 };
 
-/** @brief Design result for an exact differentiator: its spec, its period, and whether and why it failed. RobustExactDifferentiator runs it. */
+/** @brief Design result for an exact differentiator: its spec, its period, and whether and why it failed. ExactDifferentiator runs it. */
 template<typename T = double>
 struct [[nodiscard]] ExactDifferentiatorResult {
     ExactDifferentiatorSpec<T> gains{};                                 ///< Second-derivative bound L and gains λ₀, λ₁
@@ -101,7 +101,7 @@ struct [[nodiscard]] ExactDifferentiatorResult {
 
 namespace detail {
 
-/** @brief A RobustExactDifferentiator's gains and their products: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
+/** @brief A ExactDifferentiator's gains and their products: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
 template<typename T, bool Checked = false>
 struct DifferentiatorSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
@@ -147,7 +147,7 @@ using exact_differentiator_options = option_set<>;
  * Designs Levant's robust exact differentiator, a first-order sliding-mode observer of a signal and
  * its derivative. You give it an upper bound `L` on the signal's second derivative. If `L` is too
  * small, the estimate lags a fast signal. If it is too large, the estimate rings at the sample rate.
- * Deploy the result as `Law<kRes, T>` or `RobustExactDifferentiator red{res.as<float>()}`.
+ * Deploy the result as `Law<kRes, T>` or `ExactDifferentiator diff{res.as<float>()}`.
  *
  * Its input must be continuous: an angle that wraps, as a PLL's or a single-turn encoder's does, gives a
  * spike in the derivative at each wrap. Give it an unwrapped position, such as an encoder's count or its
@@ -229,22 +229,22 @@ constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferent
  *      https://doi.org/10.1016/S0005-1098(98)00209-2
  */
 template<typename T = float, typename Gains = void>
-class RobustExactDifferentiator {
+class ExactDifferentiator {
     using Store = detail::gain_store_t<Gains, detail::DifferentiatorSet<T>>; ///< The gains' storage
     static constexpr bool kHeld = !Store::constant;                          ///< They are members: set_gains changes them
 
 public:
     /** @brief Constructs a differentiator with no design to run: it is not valid() until it is assigned one. */
-    constexpr RobustExactDifferentiator() = default;
+    constexpr ExactDifferentiator() = default;
 
     /** @brief Constructs the differentiator from a design in another scalar, converted with `as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr RobustExactDifferentiator(const design::ExactDifferentiatorResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : RobustExactDifferentiator(result.template as<T>()) {}
+    constexpr ExactDifferentiator(const design::ExactDifferentiatorResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : ExactDifferentiator(result.template as<T>()) {}
 
     /** @brief Constructs the differentiator from its design. A failed one does not compile when constant-evaluated. */
-    constexpr RobustExactDifferentiator(const design::ExactDifferentiatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr ExactDifferentiator(const design::ExactDifferentiatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status)) {
         if constexpr (kHeld) {
             const auto set = detail::differentiator_set<Store::Set::checked>(design.gains, design.Ts);
@@ -346,15 +346,15 @@ private:
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<typename T>
-RobustExactDifferentiator(const design::ExactDifferentiatorResult<T>&) -> RobustExactDifferentiator<T>;
+ExactDifferentiator(const design::ExactDifferentiatorResult<T>&) -> ExactDifferentiator<T>;
 
 namespace detail {
 
-/** @brief design::exact_differentiator's deploys as RobustExactDifferentiator; ::Tunable's set_gains retunes it, its estimates kept. */
+/** @brief design::exact_differentiator's deploys as ExactDifferentiator; ::Tunable's set_gains retunes it, its estimates kept. */
 template<typename U>
 struct law_family<design::ExactDifferentiatorResult<U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = RobustExactDifferentiator<T, Gains>; ///< The runtime on a gain store
+    using runtime = ExactDifferentiator<T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() { return differentiator_set<true>(Res.gains.template as<T>(), static_cast<T>(Res.Ts)); }

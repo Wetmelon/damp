@@ -97,9 +97,16 @@ TEST_SUITE("spectral") {
 
         // THD = sqrt(0.3² + 0.1²) / 1.0 = sqrt(0.10) ≈ 0.31623
         CHECK(ha.thd() == doctest::Approx(std::sqrt(0.10)).epsilon(1e-9));
-        // Fundamental RMS = 1/√2; total harmonic RMS = sqrt(0.10)/√2.
-        CHECK(ha.rms() == doctest::Approx(1.0 / std::sqrt(2.0)).epsilon(1e-9));
+        // Fundamental RMS = 1/√2; total harmonic RMS = sqrt(0.10)/√2; the RMS of the five together
+        // sqrt(1.10)/√2, the samples' own over whole periods with no DC level
+        CHECK(ha.fundamental_rms() == doctest::Approx(1.0 / std::sqrt(2.0)).epsilon(1e-9));
         CHECK(ha.total_harmonic_rms() == doctest::Approx(std::sqrt(0.10) / std::sqrt(2.0)).epsilon(1e-9));
+        CHECK(ha.rms() == doctest::Approx(std::sqrt(1.10) / std::sqrt(2.0)).epsilon(1e-9));
+        double sum_sq = 0.0;
+        for (size_t k = 0; k < N; ++k) {
+            sum_sq += gen(k) * gen(k);
+        }
+        CHECK(ha.rms() == doctest::Approx(std::sqrt(sum_sq / static_cast<double>(N))).epsilon(1e-9));
     }
 
     TEST_CASE("HarmonicAnalyzer reports zero THD for a clean fundamental") {
@@ -216,6 +223,8 @@ TEST_SUITE("spectral") {
             REQUIRE(done);
             CHECK(static_cast<double>(ha.amplitude(1)) == doctest::Approx(1.0).epsilon(1e-3));
             CHECK(static_cast<double>(ha.thd()) == doctest::Approx(0.1).epsilon(1e-2));
+            CHECK(static_cast<double>(ha.fundamental_rms()) == doctest::Approx(1.0 / std::sqrt(2.0)).epsilon(1e-3));
+            CHECK(static_cast<double>(ha.rms()) == doctest::Approx(std::sqrt(1.01 / 2.0)).epsilon(1e-3));
         }
     }
 
