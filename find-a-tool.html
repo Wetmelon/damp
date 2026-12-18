@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find a tool · Damp, C++ control library</title>
+<meta name="description" content="Start from the task, or from the name you know. On the site, the search box finds both.">
+<link rel="canonical" href="https://wetmelon.github.io/damp/find-a-tool.html">
+<link rel="alternate" type="text/markdown" href="find-a-tool.md">
+<meta property="og:site_name" content="Damp"><meta property="og:type" content="website"><meta property="og:url" content="https://wetmelon.github.io/damp/find-a-tool.html">
+<meta property="og:title" content="Find a tool"><meta property="og:description" content="Start from the task, or from the name you know. On the site, the search box finds both.">
+<meta property="og:image" content="https://wetmelon.github.io/damp/card.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v0.6.1 · C++20, header-only</span>
+  <nav class="tabs" aria-label="Site"><a href="getting-started.html" aria-current=page>Guide</a><a href="examples.html">Examples</a><a href="designs.html">Topics</a><a href="reference.html">Reference</a><a href="https://github.com/Wetmelon/damp">GitHub</a></nav>
+  <details class="dl"><summary>Download</summary><div><b>Damp</b><a href="https://github.com/Wetmelon/damp/releases/latest">Latest release</a><a href="index.html#get">PlatformIO, CMake</a><b>These docs</b><a href="damp-docs.zip" download>Offline archive (.zip)</a><a href="damp-docs.tar.gz" download>Offline archive (.tar.gz)</a><a href="damp-docs.html">Single page (read or print)</a></div></details>
+  <button type="button" class="tips" aria-pressed="true">Tooltips</button>
+  <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
+  <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Reference"><input id="q" type="search" placeholder="Search (press /)" aria-label="Search the docs" autocomplete="off"><div id="qres" hidden></div><div id="tree"><div class="navsec docs"><span class="navh">Start here</span><a href="getting-started.html">Getting started</a><a href="find-a-tool.html" class="on" aria-current="page">Find a tool</a><a href="guide.html">Guide</a><a href="examples.html">Examples</a><a href="index.html#help">Get help</a></div><div class="navsec"><a class="navh" href="designs.html">Topics</a><details class="cat" name="topic"><summary><a href="topic.state-feedback-and-mpc.html">State feedback and MPC</a></summary><a href="design.state_feedback.html" title="Designs a linear state-feedback law, u = u* − K·(x − x*), about zero or about a steady state that holds y_ref.">state_feedback</a><a href="design.mpc.html" title="Designs a model-predictive controller (MPC), which plans the moves Δu each tick by solving a quadratic program (QP) within the limits on the plant.">mpc <i>model-predictive</i></a><a href="design.state_feedforward.html" title="Computes the feedforward input for a state reference by inverting the model.">state_feedforward</a><a href="design.output_inverse.html" title="Computes a stable inverse of a model, which gives the state and the input that make its outputs follow a reference.">output_inverse</a><a href="design.close_loop.html" title="Closes a designed inner law on its plant, and gives the closed loop as the plant of an outer design.">close_loop</a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.Law.html" title="Gives the runtime a design deploys as, from the design&#x27;s result: Law&lt;kRes, float&gt; law;.">Law</a><a href="runtime.StateFeedback.html" title="Runs a state-feedback law, u = u* − K·(x̂ − x*), on the measured state or on an estimator&#x27;s estimate of it.">StateFeedback</a><a href="runtime.MPC.html" title="Runs a model-predictive controller on the measured state, or on an estimator&#x27;s estimate of it.">MPC</a><a href="runtime.StateFeedforward.html" title="Runs a plant-inversion feedforward: the input that moves the model from one state reference to the next.">StateFeedforward</a><a href="runtime.OutputInverse.html" title="Runs a stable inverse of a model: the state and the input that make its outputs follow a reference over a preview.">OutputInverse</a></details><details class="cat sub"><summary>More functions</summary><a href="design.discretize_lqr_cost.html" title="Converts a continuous LQ cost to the weights per step that give the same cost when the input is held over each period.">discretize_lqr_cost</a><a href="design.suggest_mpc_horizon.html" title="Suggests the prediction and control horizons, NP and NC, of a design::mpc.">suggest_mpc_horizon</a><a href="design.maximal_invariant_set.html" title="Computes the largest set of states from which a closed loop keeps its limits at every later step.">maximal_invariant_set</a></details></details><details class="cat" name="topic"><summary><a href="topic.pid-and-single-loop-control.html">PID and single-loop control</a></summary><a href="design.pid.html" title="Designs a PID controller from what you know of the plant, or from gains you already have, deployed at Ts.">pid</a><a href="design.pr.html" title="Designs a proportional-resonant (PR) controller, the AC counterpart of a PI.">pr <i>proportional-resonant</i></a><a href="design.lead_lag.html" title="Designs a lead-lag compensator for classical loop shaping: first-order sections in series, \(C(s) = \prod K_i(s + z_i)/(s + p_i)\).">lead_lag</a><a href="design.lead.html" title="Designs a first-order lead compensator \(C(s) = K(s + z)/(s + p)\) with \(z &lt; p\).">lead</a><a href="design.lag.html" title="Designs a first-order lag compensator \(C(s) = K(s + z)/(s + p)\) with \(z &gt; p\).">lag</a><a href="design.smc.html" title="Designs a first-order sliding-mode controller for a SISO plant \(\ddot y = f + b_0 u\).">smc <i>sliding mode</i></a><a href="design.stsmc.html" title="Designs a super-twisting controller, a second-order sliding mode, for a sliding variable of relative degree 1, \(\dot s = u + d\).">stsmc <i>super-twisting</i></a><a href="design.adrc.html" title="Designs a linear active disturbance rejection controller (ADRC) for a first- or second-order plant \(y^{(n)} = f + b_0 u\).">adrc <i>disturbance rejection</i></a><a href="design.smith_predictor.html" title="Designs a Smith predictor, the dead-time compensator for a single loop whose delay spans many samples.">smith_predictor</a><a href="design.repetitive.html" title="Designs a plug-in repetitive controller, which rejects a periodic reference or disturbance and all its harmonics with one delay loop.">repetitive</a><a href="design.esc.html" title="Designs an extremum-seeking controller, which drives an input û toward the extremum of an unknown input-to-objective map J(u).">esc <i>extremum seeking</i></a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.PIDController.html" title="Runs a PID controller with two degrees of freedom, or the P, the PI, or the PD within it.">PIDController</a><a href="runtime.PRController.html" title="Runs a proportional-resonant (PR) controller, which tracks a sine at its resonance without steady-state error.">PRController</a><a href="runtime.LeadLagController.html" title="Runs a lead-lag compensator, first-order sections in series, on the tracking error.">LeadLagController</a><a href="runtime.SMCController.html" title="Runs a first-order sliding-mode controller, which drives the tracking error onto a line in the error and error-rate plane and holds it there.">SMCController</a><a href="runtime.STSMCController.html" title="Runs a super-twisting controller, a sliding mode with a continuous command.">STSMCController</a><a href="runtime.ADRCController.html" title="Runs an active disturbance rejection controller (ADRC), which estimates the total disturbance on a first- or second-order plant and cancels it.">ADRCController</a><a href="runtime.SmithPredictor.html" title="Runs a Smith predictor: a primary controller on the plant&#x27;s output with the dead time taken out of the feedback.">SmithPredictor</a><a href="runtime.RepetitiveController.html" title="Runs a repetitive controller beside a base controller, and learns the correction that cancels a periodic error.">RepetitiveController</a><a href="runtime.ExtremumSeekingController.html" title="Runs an extremum-seeking controller, which moves an input toward the maximum or the minimum of a measured objective without a model.">ExtremumSeekingController</a><a href="runtime.Cascade.html" title="Runs two SISO controllers in cascade: the outer one&#x27;s command is the inner one&#x27;s reference.">Cascade</a><a href="runtime.SwitchedController.html" title="Switches one command between three SISO controllers, a normal one, an experiment, and a backup, without a bump.">SwitchedController</a></details><details class="cat sub"><summary>More functions</summary><a href="design.lead_lag_direct.html" title="Builds one first-order section \(C(s) = K(s + z)/(s + p)\) as given: a lead when \(z &lt; p\), a lag when \(z &gt; p\).">lead_lag_direct</a><a href="design.repetitive_binomial.html" title="Designs a repetitive controller whose robustness filter is a zero-phase binomial filter of half-width M.">repetitive_binomial</a><a href="design.esc_mppt.html" title="Designs a maximum-power-point tracker (MPPT): design::esc with two defaults of its own.">esc_mppt</a><a href="design.damping_ratio_from_overshoot_percent.html" title="Converts the overshoot you allow in a step response to a damping ratio, for a rule that takes one, such as design::PolePlacement.">damping_ratio_from_overshoot_percent</a><a href="design.phase_margin_from_damping_ratio.html" title="Converts the damping ratio you want of the closed loop to a phase margin, for a rule that takes one, such as design::LoopShape.">phase_margin_from_damping_ratio</a></details></details><details class="cat" name="topic"><summary><a href="topic.estimation.html">Estimation</a></summary><a href="design.kalman.html" title="Designs a steady-state Kalman filter, which estimates a plant&#x27;s states from noisy readings with a constant gain.">kalman</a><a href="design.observer.html" title="Designs a state observer, which estimates a plant&#x27;s states from its readings with a constant gain.">observer</a><a href="design.mhe.html" title="Designs a moving-horizon estimator (MHE), which fits the last NH + 1 states to the readings and holds the estimate inside limits.">mhe <i>moving horizon</i></a><a href="design.eso.html" title="Designs an extended-state observer (ESO), which estimates a plant&#x27;s output, its derivatives, and the lumped disturbance on it (model error, load, unknown input).">eso <i>extended state</i></a><a href="design.dob.html" title="Designs a first-order disturbance observer (DOB), which estimates a disturbance from the error of your own model&#x27;s prediction.">dob <i>disturbance</i></a><a href="design.classical_dob.html" title="Designs a classical disturbance observer (Ohnishi&#x27;s DOB, Pₙ⁻¹·Q), which adds to an existing controller an estimate of the disturbance at the plant&#x27;s input.">classical_dob <i>Ohnishi&#x27;s</i></a><a href="design.encoder_tracker.html" title="Designs an encoder tracker, which gives position and smoothed speed from absolute counts.">encoder_tracker</a><a href="design.state_variable_filter.html" title="Designs a state-variable filter, which gives a signal&#x27;s filtered value and its first and second derivatives without differentiating it.">state_variable_filter</a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.KalmanFilter.html" title="Runs the recursive Kalman filter of a linear model, which propagates the estimate and its covariance each tick.">KalmanFilter</a><a href="runtime.FixedGainObserver.html" title="Runs a state observer with a constant gain: a steady-state Kalman gain, one that places the error poles, or one you give.">FixedGainObserver</a><a href="runtime.ExtendedKalmanFilter.html" title="Runs an extended Kalman filter, which estimates the state of a nonlinear model by linearizing it at the estimate.">ExtendedKalmanFilter</a><a href="runtime.UnscentedKalmanFilter.html" title="Runs an unscented Kalman filter, which estimates the state of a nonlinear model from sigma points, without a Jacobian.">UnscentedKalmanFilter</a><a href="runtime.ErrorStateKalmanFilter.html" title="Runs an error-state Kalman filter, which estimates the small error of a state you integrate yourself.">ErrorStateKalmanFilter</a><a href="runtime.MHE.html" title="Runs a moving-horizon estimator, which fits the states over a window of samples to the readings and holds the estimate inside limits.">MHE</a><a href="runtime.ESO.html" title="Runs an extended-state observer, which estimates a plant&#x27;s output, its derivative and the lumped disturbance on it.">ESO</a><a href="runtime.DOB.html" title="Runs a first-order disturbance observer, which estimates a disturbance from the error of your model&#x27;s prediction and subtracts it from the command.">DOB</a><a href="runtime.ClassicalDOB.html" title="Runs a classical disturbance observer, which estimates the disturbance at the plant&#x27;s input and subtracts it from your controller&#x27;s command.">ClassicalDOB</a><a href="runtime.EncoderTracker.html" title="Tracks an encoder&#x27;s position and smoothed speed from absolute counts.">EncoderTracker</a><a href="runtime.StateVariableFilter.html" title="Runs a state-variable filter on several signals at once, for their filtered values and first two derivatives.">StateVariableFilter</a></details><details class="cat sub"><summary>More functions</summary><a href="design.discretize_process_noise.html" title="Converts a process-noise density on a continuous plant to the covariance per step of its sampled model.">discretize_process_noise</a></details></details><details class="cat" name="topic"><summary><a href="topic.attitude-and-navigation.html">Attitude and navigation</a></summary><a href="design.complementary.html" title="Designs a complementary filter, which fuses a rate with a reading of the same quantity.">complementary</a><a href="design.madgwick.html" title="Designs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a magnetometer.">madgwick</a><a href="design.mahony.html" title="Designs a Mahony filter, which estimates an orientation and corrects the gyroscope&#x27;s bias from a gyroscope, an accelerometer, and a magnetometer.">mahony</a><a href="design.eskf_imu.html" title="Designs an attitude filter for an IMU without a magnetometer, which estimates an orientation and the gyroscope&#x27;s bias with their covariance.">eskf_imu <i>no magnetometer</i></a><a href="design.eskf_marg.html" title="Designs an attitude filter for an IMU with a magnetometer, which estimates an orientation and the gyroscope&#x27;s bias with their covariance.">eskf_marg <i>with magnetometer</i></a><a href="design.ins_eskf.html" title="Designs the filter of a strapdown inertial navigator, which estimates position, velocity, orientation, and the IMU&#x27;s biases.">ins_eskf <i>navigation</i></a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.ComplementaryFilter.html" title="Fuses a rate that drifts with an absolute reading that is noisy, to estimate an orientation or one scalar.">ComplementaryFilter</a><a href="runtime.MadgwickFilter.html" title="Runs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a magnetometer by gradient descent.">MadgwickFilter</a><a href="runtime.MahonyFilter.html" title="Runs a Mahony filter, which estimates an orientation and corrects the gyroscope&#x27;s bias from a gyroscope, an accelerometer, and a magnetometer.">MahonyFilter</a><a href="runtime.ESKFOrientationFilter.html" title="Runs an error-state Kalman filter that estimates an orientation and the gyroscope&#x27;s bias from an IMU, with or without a magnetometer.">ESKFOrientationFilter</a><a href="runtime.InsNavigator.html" title="Runs a strapdown inertial navigator, which estimates position, velocity, orientation, and the IMU&#x27;s biases from an IMU and aiding readings.">InsNavigator</a></details><details class="cat sub"><summary>More functions</summary><a href="block.strapdown-mechanization.html" class="title" title="ImuSample, InsState, NavFrame, gravity_nav, ned_from_enu, enu_from_ned, mechanize_step_from_corrected, mechanize_step, specific_force_at_rest">Strapdown mechanization</a></details></details><details class="cat" name="topic"><summary><a href="topic.filters.html">Filters</a></summary><a href="design.lowpass_1st.html" title="Designs a first-order low-pass, which smooths a signal and rolls off at 20 dB per decade above its cutoff.">lowpass_1st</a><a href="design.lowpass_2nd.html" title="Designs a second-order low-pass with a quality factor you set, which rolls off at 40 dB per decade above its cutoff.">lowpass_2nd</a><a href="design.lowpass.html" title="Designs a Butterworth low-pass of order 1 to 4, the filter with the flattest passband for its order.">lowpass</a><a href="design.lowpass_sections.html" title="Designs a Butterworth low-pass of any order as a cascade of second-order sections.">lowpass_sections</a><a href="design.highpass_1st.html" title="Designs a first-order high-pass (a washout), which removes the DC part and the slow drift of a signal and passes its fast changes.">highpass_1st</a><a href="design.highpass_2nd.html" title="Designs a second-order high-pass with a quality factor you set, which removes the DC part and the slow drift of a signal.">highpass_2nd</a><a href="design.highpass_sections.html" title="Designs a Butterworth high-pass of any order as a cascade of second-order sections.">highpass_sections</a><a href="design.bandpass.html" title="Designs a second-order band-pass, which passes a band around one frequency and rejects DC and high frequencies.">bandpass</a><a href="design.notch.html" title="Designs a notch, which removes a narrow band around one frequency.">notch</a><a href="design.fir.html" title="Designs a FIR filter with linear phase by the window method.">fir <i>linear phase</i></a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.FirstOrderSection.html" title="Runs a first-order IIR section, such as a high-pass (washout) or a low-pass.">FirstOrderSection</a><a href="runtime.Biquad.html" title="Runs a second-order IIR section, such as a notch or a band-pass.">Biquad</a><a href="runtime.BiquadCascade.html" title="Runs an IIR filter of any order as second-order sections in series.">BiquadCascade</a><a href="runtime.LowPass.html" title="Runs a low-pass of order N as one difference equation.">LowPass</a><a href="runtime.FirFilter.html" title="Runs a FIR filter, such as a low-pass with linear phase.">FirFilter</a><a href="runtime.NlmsFilter.html" title="Runs a FIR filter that learns its weights from a desired signal (normalized LMS).">NlmsFilter</a><a href="runtime.MovingAverage.html" title="Averages the last N samples, which smooths a signal and removes a ripple with its harmonics.">MovingAverage</a><a href="runtime.MedianFilter.html" title="Removes spikes from a signal by taking the median of its last N samples.">MedianFilter</a><a href="runtime.Delay.html" title="Delays a signal by a whole number of samples.">Delay</a></details><details class="cat sub"><summary>More functions</summary><a href="design.peaking.html" title="Designs a peaking section, which boosts or cuts a band around one frequency.">peaking</a><a href="design.lowshelf.html" title="Designs a low shelf, which boosts or cuts every frequency below a corner.">lowshelf</a><a href="design.highshelf.html" title="Designs a high shelf, which boosts or cuts every frequency above a corner.">highshelf</a><a href="design.allpass.html" title="Designs a second-order all-pass, which shifts the phase around one frequency and leaves the gain at 1.">allpass</a><a href="design.second_order_sections.html" title="Factors a discrete filter of any order into a cascade of second-order sections.">second_order_sections</a><a href="design.to_coeffs.html" title="Converts a first-order or second-order model to the coefficients of the section that runs it.">to_coeffs</a></details></details><details class="cat" name="topic"><summary><a href="topic.plls-and-signal-analysis.html">PLLs and signal analysis</a></summary><a href="design.pll.html" title="Designs a phase-locked loop (PLL) for grid and signal synchronization.">pll <i>phase-locked loop</i></a><a href="design.sogi_fll.html" title="Designs a second-order generalized integrator (SOGI) with a frequency loop that tunes the integrator&#x27;s center frequency to the input&#x27;s dominant tone.">sogi_fll <i>frequency lock</i></a><a href="design.exact_differentiator.html" title="Designs Levant&#x27;s robust exact differentiator, a first-order sliding-mode observer of a signal and its derivative.">exact_differentiator</a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.PLL.html" title="Runs the phase-locked loop of a design::pll, its type deduced from the input the design locks to.">PLL</a><a href="runtime.ThreePhasePLL.html" title="Locks to the phase and the frequency of a balanced three-phase signal.">ThreePhasePLL</a><a href="runtime.SinglePhasePLL.html" title="Locks to the phase and the frequency of a single-phase signal.">SinglePhasePLL</a><a href="runtime.DSOGIPLL.html" title="Locks to the phase and the frequency of an unbalanced or distorted three-phase signal&#x27;s positive sequence.">DSOGIPLL</a><a href="runtime.SOGIFLL.html" title="Runs a frequency-locked loop on a quadrature generator, which tracks and filters its input&#x27;s dominant tone.">SOGIFLL</a><a href="runtime.SOGI.html" title="Generates a signal&#x27;s in-phase and quadrature pair about one frequency, which each tick sets.">SOGI</a><a href="runtime.MSTOGI.html" title="Generates a signal&#x27;s in-phase and quadrature pair about one frequency, the quadrature free of the input&#x27;s DC offset.">MSTOGI</a><a href="runtime.RobustExactDifferentiator.html" title="Runs an exact differentiator, which estimates a signal&#x27;s derivative without differencing its noise.">RobustExactDifferentiator</a><a href="runtime.Goertzel.html" title="Measures a signal&#x27;s amplitude and phase at one known frequency, over blocks of samples.">Goertzel</a><a href="runtime.HarmonicAnalyzer.html" title="Measures a signal&#x27;s fundamental and its harmonics, with their total harmonic distortion, over blocks of samples.">HarmonicAnalyzer</a></details><details class="cat sub"><summary>More functions</summary><a href="design.sogi.html" title="Designs a second-order generalized integrator (SOGI) as a state-space model, which band-passes a signal about one frequency and gives the same signal 90° behind.">sogi</a><a href="design.mstogi.html" title="Designs a mixed second- and third-order generalized integrator (MSTOGI) as a state-space model, which band-passes a signal about one frequency and gives the same signal 90° behind, free of the input&#x27;s DC offset.">mstogi</a></details></details><details class="cat" name="topic"><summary><a href="topic.identification.html">Identification</a></summary><a href="design.rls.html" title="Designs a recursive least-squares (RLS) estimator for a linear-in-parameters regression \(y = \phi^\top \theta + e\) with NP parameters.">rls <i>least squares</i></a><a href="design.first_order_plant_estimator.html" title="Designs an online grey-box estimator for a first-order plant \(\tau \dot y + y = K u\).">first_order_plant_estimator</a><a href="design.parameter_drift_monitor.html" title="Designs a monitor that detects when the plant has moved away from its model.">parameter_drift_monitor</a><a href="design.relay_test.html" title="Designs Åström and Hägglund&#x27;s relay-feedback experiment, which finds a plant&#x27;s ultimate point.">relay_test</a><a href="design.fit_friction.html" title="Fits the Stribeck friction curve of an axis to the forces that hold it at a set of steady speeds.">fit_friction</a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.RLS.html" title="Runs a recursive least-squares estimator, which fits a linear regression&#x27;s NP parameters to one sample at a time.">RLS</a><a href="runtime.FirstOrderPlantEstimator.html" title="Estimates a first-order plant&#x27;s gain K and time constant τ online, from its output and input samples.">FirstOrderPlantEstimator</a><a href="runtime.ParameterDriftMonitor.html" title="Detects when a plant has moved away from its model, by comparing a fast average of the model&#x27;s residual with a slow one.">ParameterDriftMonitor</a><a href="runtime.AdaptationGate.html" title="Decides whether a new set of parameter estimates is safe to apply, from its confidence and its change.">AdaptationGate</a><a href="runtime.RelayAutotuner.html" title="Runs a relay-feedback test, which measures a plant&#x27;s ultimate gain and period from the limit cycle it drives.">RelayAutotuner</a><a href="runtime.FrequencyResponseEstimator.html" title="Measures a plant&#x27;s frequency response at a table of frequencies, from its input and output samples.">FrequencyResponseEstimator</a><a href="runtime.LuGre.html" title="Runs the LuGre friction model, which covers presliding and breakaway as well as steady sliding.">LuGre</a></details><details class="cat sub"><summary>More functions</summary><a href="design.extract_frf_features.html" title="Extracts the resonances and the anti-resonances of a measured frequency response in one call.">extract_frf_features</a><a href="design.extract_modes.html" title="Extracts the resonances of a measured frequency response, with the frequency, the damping ratio, and the gain of each.">extract_modes</a><a href="design.extract_valleys.html" title="Extracts the anti-resonances of a measured frequency response, with the frequency, the damping ratio, and the gain of each.">extract_valleys</a><a href="design.margins_from_frf.html" title="Computes the gain and phase margins of a loop from its measured frequency response.">margins_from_frf</a></details></details><details class="cat" name="topic"><summary><a href="topic.test-signals.html">Test signals</a></summary><a href="design.step.html" title="Designs a single step of a command, held for a set time or until the plant&#x27;s output settles.">step</a><a href="design.step_train.html" title="Designs a step train, which alternates a command between two opposite levels for a set number of cycles.">step_train</a><a href="design.ramp.html" title="Designs a ramp, which moves a command from 0 to a target at a constant rate and holds it there.">ramp</a><a href="design.impulse.html" title="Designs an impulse, a rectangular pulse of a set height and width, then 0.">impulse</a><a href="design.chirp.html" title="Designs a chirp, a sine whose frequency sweeps from one value to another over a set time.">chirp</a><a href="design.prbs.html" title="Designs a pseudo-random binary sequence (PRBS), which switches a command between two opposite levels in a fixed, repeatable pattern.">prbs <i>binary sequence</i></a><a href="design.multi_sine.html" title="Designs a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose.">multi_sine</a><a href="design.stepped_sine.html" title="Designs a stepped sine, which runs a sine at one frequency after another from a table.">stepped_sine</a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.Step.html" title="Generates a single step of a command, held for a set time or until the plant&#x27;s output settles.">Step</a><a href="runtime.StepTrain.html" title="Generates a step train, which alternates a command between two opposite levels for a set number of cycles.">StepTrain</a><a href="runtime.Ramp.html" title="Generates a ramp, which moves a command from 0 to a target at a constant rate and holds it there.">Ramp</a><a href="runtime.Impulse.html" title="Generates an impulse, a rectangular pulse of a set height and width, then 0.">Impulse</a><a href="runtime.Chirp.html" title="Generates a chirp, a sine whose frequency sweeps from one value to another over a set time.">Chirp</a><a href="runtime.PRBS.html" title="Generates a pseudo-random binary sequence, which switches a command between two opposite levels in a fixed, repeatable pattern.">PRBS</a><a href="runtime.MultiSine.html" title="Generates a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose.">MultiSine</a><a href="runtime.SteppedSine.html" title="Generates a stepped sine, which runs a sine at one frequency after another from a table.">SteppedSine</a></details><details class="cat sub"><summary>More functions</summary><a href="design.schroeder_multi_sine.html" title="Designs a multi-sine whose phases follow Schroeder&#x27;s rule, which keeps the peak of the sum low.">schroeder_multi_sine</a><a href="design.with_schroeder_phases.html" title="Sets the phases of a multi-sine&#x27;s tones by Schroeder&#x27;s rule, which keeps the peak of the sum low.">with_schroeder_phases</a></details></details><details class="cat" name="topic"><summary><a href="topic.models.html">Models</a></summary><a href="design.linearize.html" title="Linearizes a nonlinear model about an operating point, to give a design its linear plant.">linearize</a><a href="design.trim.html" title="Finds the state and input at which a nonlinear model rests, as an operating point to linearize it about.">trim</a><a href="design.minreal.html" title="Reduces a model to a minimal realization, without the modes that its inputs cannot move or its outputs do not show.">minreal <i>minimal model</i></a><a href="design.balanced_reduction.html" title="Reduces a stable model to NR states, the ones that carry the most from input to output.">balanced_reduction</a><a href="design.eliminate_states.html" title="Eliminates chosen states of a model, such as a motor&#x27;s fast electrical pole, and keeps the others physical.">eliminate_states</a><details class="cat sub"><summary>More functions</summary><a href="design.minreal_zpk.html" title="Cancels the zeros of a zero-pole-gain model that match one of its poles.">minreal_zpk</a><a href="design.balanced_realization.html" title="Transforms a stable model to balanced coordinates, where each state is as controllable as it is observable.">balanced_realization</a><a href="design.hankel_singular_values.html" title="Computes the Hankel singular values of a stable model, which measure how much each balanced state carries from input to output.">hankel_singular_values</a><a href="design.pade_delay_1st.html" title="Approximates a time delay by a first-order rational transfer function (Padé).">pade_delay_1st</a><a href="design.pade_delay_2nd.html" title="Approximates a time delay by a second-order rational transfer function (Padé).">pade_delay_2nd</a></details></details><details class="cat" name="topic"><summary><a href="topic.qp-solvers-and-safety-filters.html">QP solvers and safety filters</a></summary><a href="design.solve_qp.html" title="Solves a small, dense quadratic program exactly, to the rounding of its scalar type.">solve_qp</a><a href="design.solve_qp_admm.html" title="Solves a convex quadratic program to a set tolerance, also where its Hessian is only positive semidefinite.">solve_qp_admm</a><a href="design.solve_qp_interior_point.html" title="Solves a quadratic program in about the same number of steps however many constraints bind, typically 10 to 30.">solve_qp_interior_point</a><a href="design.solve_miqp.html" title="Solves a quadratic program in which the variables you mark must be integers.">solve_miqp <i>integers</i></a><details class="cat sub"><summary>Runtimes</summary><a href="runtime.ActionGovernor.html" title="Projects a controller&#x27;s command onto linear limits, and holds the last safe command when it cannot.">ActionGovernor</a><a href="runtime.WarmStartActiveSetSolver.html" title="Solves a tick&#x27;s QP by the active set, starting from the last tick&#x27;s: the default of MPC and MHE.">WarmStartActiveSetSolver</a><a href="runtime.ActiveSetSolver.html" title="Solves a tick&#x27;s QP by the active set from the beginning, and keeps nothing between ticks.">ActiveSetSolver</a><a href="runtime.AdmmSolver.html" title="Solves a tick&#x27;s QP by ADMM to a set tolerance, starting from the last tick&#x27;s solution.">AdmmSolver</a><a href="runtime.InteriorPointSolver.html" title="Solves a tick&#x27;s QP by an interior-point method, in about as many steps however many limits bind.">InteriorPointSolver</a></details><details class="cat sub"><summary>More functions</summary><a href="design.project_affine.html" title="Finds the command nearest a desired one that meets a set of linear inequalities, for example limits that couple several actuators or the row of a control barrier function.">project_affine</a><a href="design.cbf_relative_degree_1.html" title="Builds the inequality on the command that keeps a system in its safe set, from a control barrier function of relative degree one.">cbf_relative_degree_1</a><a href="design.unbounded_bound.html" title="Returns the sentinel to write in a bound vector where a row has no limit: the largest finite value of T.">unbounded_bound</a></details></details><details class="cat" name="topic"><summary><a href="topic.toolbox.html">Toolbox</a></summary><a href="block.signal-conditioning.html" class="title" title="SlewLimiter, Hysteresis, SignalRange, RangeMonitor, AnalogCrossResult, SignalStatus, AnalogCrossMode, AnalogCrossStatus, deadband, deadband, inverse_deadband, inverse_deadband, soft_sign, inverse_deadband_soft, inverse_deadband_sine, scaled_deadband, expo, is_valid, is_fault, classify_range, is_usable, cross_check_analog">Signal conditioning</a><a href="block.scaling.html" class="title" title="AffineCal, lerp, inverse_lerp, rescale, two_point_cal, poly_horner">Scaling</a><a href="block.lookup-tables.html" class="title" title="Lut1D, Lut2D, Lut3D, SplineSurface, AdaptiveLut1D, AdaptiveLut2D, Extrapolation, Interpolation, AdaptOutOfRange, lut_segment, catmull_1d">Lookup tables</a><a href="block.edges-latches-and-timers.html" class="title" title="RisingEdge, FallingEdge, Latch, OnDelayTimer, OffDelayTimer, PulseTimer, Debounce, Toggle, Counter, Stopwatch, Timeout, Periodic">Edges, latches, and timers</a><a href="block.iec-61131-3-blocks.html" class="title" title="SR, RS, R_TRIG, F_TRIG, TON, TOF, TP, CTU, CTD, CTUD, DFF, DLATCH, TFF, BLINK, LIMIT, SEL, MUX">IEC 61131-3 blocks</a><a href="block.analog-inputs-and-operator-controls.html" class="title" title="AnalogInput, RedundantAnalogPair, AxisInput, Button, DrivePair, HolonomicOutput, differential_drive, h_pattern, iso_c_drive, steer_map, holonomic_drive">Analog inputs and operator controls</a><a href="block.actuators.html" class="title" title="ServoCommand, ServoAxis, ConstantInertiaFeedforward, ServoBank, rotary_gearbox, linear_screw">Actuators</a><a href="block.thermistors.html" class="title" title="Thermistor">Thermistors</a><a href="block.bounds.html" class="title" title="Bounds">Bounds</a><a href="block.encoder-decoding.html" class="title" title="QuadratureDecoder, SinCosCalibration, SinCosSample, PhaseUnwrapper, EncoderGateConfig, EncoderGate, AxisPosition, QuadMode, EncoderVerdict, wrapped_delta, decode_sincos, combine_quadrature">Encoder decoding</a><a href="block.trajectory-types.html" class="title" title="TrajectoryLimits, TrajectoryState, Jet, TrajectoryBoundary">Trajectory types</a><details class="cat sub"><summary>More functions</summary><a href="design.steinhart_hart.html" title="Designs the Steinhart-Hart coefficients of an NTC thermistor from three (resistance, temperature) measurements, an accurate fit across a wide range.">steinhart_hart</a><a href="design.thermistor_beta.html" title="Designs the Steinhart-Hart coefficients of an NTC thermistor from its Beta model, which takes one calibration point and the material constant β.">thermistor_beta</a></details></details></div><div class="navsec docs"><span class="navh">Full list</span><a href="reference.html">Reference</a><a href="reference-index.html">Reference index</a><a href="options.html">Options</a><a href="specs.html">Specs</a></div><div class="navsec docs"><span class="navh">Releases</span><a href="changelog.html">CHANGELOG</a><a href="migrating-0.6.html">Migrating to 0.6</a><a href="migrating-0.5.html">Migrating to 0.5</a><a href="migrating-0.4.html">Migrating to 0.4</a><a href="known-limitations.html">Known limitations</a><a href="known-issues.html">Known issues</a></div></div></nav>
+<main>
+<div class="crumb"><a href="index.html">Home</a></div>
+<h1 class="title">Find a tool</h1><p>Start from the task, or from the name you know. On the site, the search box finds both.</p>
+<h2 id="i-want-to">I want to…</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>Goal</th>
+<th>Start with</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Regulate a plant whose state is measured</td>
+<td><a href="design.state_feedback.html"><code>design::state_feedback</code></a> → <a href="runtime.StateFeedback.html"><code>StateFeedback</code></a> (an <code>LQR</code>), <code>step(x)</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/pendulum"><code>examples/control/pendulum/</code></a></td>
+</tr>
+<tr>
+<td>Hold chosen outputs at <code>y_ref</code>, trusting the model</td>
+<td><a href="design.state_feedback.html"><code>design::state_feedback</code></a> or <a href="design.mpc.html"><code>design::mpc</code></a> with <a href="option.TrackedOutputs.html"><code>TrackedOutputs</code></a></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/cart_pole"><code>examples/control/cart_pole/</code></a></td>
+</tr>
+<tr>
+<td>Reject a constant disturbance or model offset</td>
+<td><a href="design.state_feedback.html"><code>design::state_feedback</code></a> with an <a href="option.IntegralAction.html"><code>IntegralAction</code></a>, or with a <a href="option.KalmanNoise.html"><code>KalmanNoise</code></a> and a disturbance model</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/lqi"><code>examples/control/lqi/</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/examples/control/heater_lqg"><code>heater_lqg/</code></a></td>
+</tr>
+<tr>
+<td>Feed forward a measured load</td>
+<td><a href="design.state_feedback.html"><code>design::state_feedback</code></a> or <a href="design.mpc.html"><code>design::mpc</code></a> with a <a href="option.MeasuredDisturbance.html"><code>MeasuredDisturbance</code></a>; add a disturbance model for the part you do not measure</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_measured_disturbance.cpp"><code>tests/test_measured_disturbance.cpp</code></a></td>
+</tr>
+<tr>
+<td>Estimate the state from the readings <code>y</code></td>
+<td><code>design::observer(plant, Ts, spec)</code> → <a href="runtime.FixedGainObserver.html"><code>FixedGainObserver</code></a> / <a href="runtime.KalmanFilter.html"><code>KalmanFilter</code></a>. The spec is a noise, error poles, or a gain. For a law, give <a href="design.state_feedback.html"><code>design::state_feedback</code></a> the same spec among its options</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_observer_design.cpp"><code>tests/test_observer_design.cpp</code></a>; for a law, <a href="https://github.com/Wetmelon/damp/blob/main/examples/control/cart_pole"><code>examples/control/cart_pole/</code></a></td>
+</tr>
+<tr>
+<td>Estimate <code>ω</code> (and a load) from an encoder read slower than the tick</td>
+<td><a href="design.observer.html"><code>design::observer</code></a> with its gain designed for the reading interval. Call <code>predict()</code> every tick and <code>update()</code> per reading: <a href="guide.html#an-encoder-at-a-fraction-of-the-tick-rate">guide</a></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_observer_design.cpp"><code>tests/test_observer_design.cpp</code></a></td>
+</tr>
+<tr>
+<td>Estimate shaft speed from encoder counts</td>
+<td><code>design::encoder_tracker({.bandwidth}, kTs)</code> → <a href="runtime.EncoderTracker.html"><code>EncoderTracker</code></a> (<code>predict(dt)</code> each tick, <code>update(counts, dt)</code> per reading; add <a href="option.InterpolatePosition.html"><code>design::InterpolatePosition</code></a> for sub-count position)</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/estimation/encoder_velocity"><code>examples/estimation/encoder_velocity/</code></a></td>
+</tr>
+<tr>
+<td>Estimate the state within limits</td>
+<td><a href="design.mhe.html"><code>design::mhe</code></a> with <a href="option.StateLimits.html"><code>StateLimits</code></a> → <a href="runtime.MHE.html"><code>MHE</code></a> (a level ≥ 0, for example, soft or hard). It takes the same delays, measured disturbances, and disturbance models as <code>kalman</code>. A disturbance model makes it offset-free, with <code>d̂</code> in the window, and a <a href="option.DisturbanceLimits.html"><code>DisturbanceLimits</code></a> bounds <code>d̂</code>. <code>predict(u)</code> / <code>update(y)</code> is the low-latency tick. A <a href="option.RecursiveArrival.html"><code>RecursiveArrival</code></a> propagates the arrival weight from a <code>P₀</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_mhe.cpp"><code>tests/test_mhe.cpp</code></a></td>
+</tr>
+<tr>
+<td>Estimate a lumped disturbance from <code>y</code> and <code>u</code></td>
+<td><a href="design.eso.html"><code>design::eso</code></a> → <a href="runtime.ESO.html"><code>ESO</code></a> (no plant <code>A</code>, <code>B</code>, <code>C</code>)</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/estimation/eso.hpp"><code>inc/damp/estimation/eso.hpp</code></a></td>
+</tr>
+<tr>
+<td>Estimate an input disturbance using a plant model</td>
+<td><code>design::dob({.bandwidth, .leak_time}, Ts)</code> → <a href="runtime.DOB.html"><code>DOB</code></a>, or <code>design::classical_dob&lt;NQ&gt;(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth})</code> (<code>Pₙ⁻¹·Q</code>) → <a href="runtime.ClassicalDOB.html"><code>ClassicalDOB</code></a>; a <a href="option.DisturbanceLimits.html"><code>DisturbanceLimits</code></a> bounds <code>d̂</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_dob.cpp"><code>tests/test_dob.cpp</code></a></td>
+</tr>
+<tr>
+<td>Lock to a grid or a tone (phase and frequency)</td>
+<td><code>design::pll({.frequency, .bandwidth, .damping}, Ts)</code> → <a href="runtime.ThreePhasePLL.html"><code>ThreePhasePLL</code></a>. <a href="option.SinglePhase.html"><code>design::SinglePhase{}</code></a> or <a href="option.PositiveSequence.html"><code>design::PositiveSequence{}</code></a> among the options gives a <a href="runtime.SinglePhasePLL.html"><code>SinglePhasePLL</code></a> or a <a href="runtime.DSOGIPLL.html"><code>DSOGIPLL</code></a>, and a <a href="option.FrequencyLimits.html"><code>FrequencyLimits</code></a> sets the band it stays in</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_pll.cpp"><code>tests/test_pll.cpp</code></a>; <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/pll.hpp"><code>inc/damp/filters/pll.hpp</code></a></td>
+</tr>
+<tr>
+<td>Track a tone's frequency without a nominal one</td>
+<td><code>design::sogi_fll({.frequency}, Ts)</code> → <a href="runtime.SOGIFLL.html"><code>SOGIFLL</code></a>; a <a href="option.FrequencyLimits.html"><code>FrequencyLimits</code></a> sets the band it stays in</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_sogi.cpp"><code>tests/test_sogi.cpp</code></a>; <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/sogi.hpp"><code>inc/damp/filters/sogi.hpp</code></a></td>
+</tr>
+<tr>
+<td>Differentiate a noisy signal</td>
+<td><code>design::exact_differentiator({.second_derivative}, Ts)</code> → <a href="runtime.RobustExactDifferentiator.html"><code>RobustExactDifferentiator</code></a>, from a bound on the second derivative</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_differentiator.cpp"><code>tests/test_differentiator.cpp</code></a>; <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/differentiator.hpp"><code>inc/damp/filters/differentiator.hpp</code></a></td>
+</tr>
+<tr>
+<td>Estimate a nonlinear plant's state from <code>y</code></td>
+<td><code>ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, x0, P0}</code> or <a href="runtime.UnscentedKalmanFilter.html"><code>UnscentedKalmanFilter</code></a>, on the plant's <code>Dynamics</code> <code>f</code>. <code>.Q</code> is a density, as <a href="design.kalman.html"><code>design::kalman</code></a> reads it. Each reading gives its <code>Measurement</code> <code>h</code> and its <code>R</code>: <code>update(h, y, R)</code>. Both carry the factor of <code>P</code>, as <a href="runtime.KalmanFilter.html"><code>KalmanFilter</code></a> does</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_dynamics_model.cpp"><code>tests/test_dynamics_model.cpp</code></a></td>
+</tr>
+<tr>
+<td>Estimate attitude from an IMU</td>
+<td><a href="design.eskf_imu.html"><code>design::eskf_imu</code></a> / <a href="design.eskf_marg.html"><code>design::eskf_marg</code></a> with a <code>design::AttitudeNoise{.gyro_density, .gyro_bias_walk, .accel_std, .mag_std}</code> → <a href="runtime.ESKFOrientationFilter.html"><code>ESKFOrientationFilter</code></a>, which integrates the densities over each step's <code>dt</code>. With a gain alone: <code>design::complementary({.tau})</code> → <code>ComplementaryFilter&lt;T&gt;</code>, <code>design::mahony({.Kp, .Ki})</code> → <a href="runtime.MahonyFilter.html"><code>MahonyFilter</code></a>, or <code>design::madgwick({.gyro_error})</code> (or <code>{.beta}</code>) → <a href="runtime.MadgwickFilter.html"><code>MadgwickFilter</code></a></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/estimation/eskf"><code>examples/estimation/eskf/</code></a></td>
+</tr>
+<tr>
+<td>Navigate using IMU, GPS, and heading fixes</td>
+<td><a href="design.ins_eskf.html"><code>design::ins_eskf</code></a> with <code>design::InsNoise{…}</code> → <a href="runtime.InsNavigator.html"><code>InsNavigator</code></a>. Call <code>predict(imu, dt)</code> on every IMU sample, and <code>update_position</code> / <code>update_heading</code> on each fix</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/estimation/ins_navigator"><code>examples/estimation/ins_navigator/</code></a></td>
+</tr>
+<tr>
+<td>Fuse one reading with its rate</td>
+<td><code>design::complementary({.tau}, design::ScalarEstimate{})</code> → <code>ComplementaryFilter&lt;T, T&gt;</code>, <code>step(measurement, rate, dt)</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_simple_filters.cpp"><code>tests/test_simple_filters.cpp</code></a></td>
+</tr>
+<tr>
+<td>Identify plant parameters online</td>
+<td><code>design::rls&lt;NP&gt;({.memory = τ, .p0}, Ts, …)</code> → <a href="runtime.RLS.html"><code>RLS</code></a>, its memory in seconds, with a <a href="option.ParameterLimits.html"><code>ParameterLimits</code></a> box and an <a href="option.InitialEstimate.html"><code>InitialEstimate</code></a> among its options. <code>design::state_variable_filter({.corner}, Ts)</code> → <a href="runtime.StateVariableFilter.html"><code>StateVariableFilter</code></a>. For a first-order plant's <code>K</code> and <code>τ</code>, <a href="design.first_order_plant_estimator.html"><code>design::first_order_plant_estimator</code></a> → <a href="runtime.FirstOrderPlantEstimator.html"><code>FirstOrderPlantEstimator</code></a>. For drift of its residual, <code>design::parameter_drift_monitor({.fast_time, .slow_time}, Ts)</code> → <a href="runtime.ParameterDriftMonitor.html"><code>ParameterDriftMonitor</code></a>. For a test signal, <code>design::prbs({.amplitude, .lfsr_order, .clock_period_s}, Ts)</code> → <a href="runtime.PRBS.html"><code>PRBS</code></a></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/estimation/fo_plant_inertia"><code>examples/estimation/fo_plant_inertia/</code></a></td>
+</tr>
+<tr>
+<td>Run a SISO loop with ADRC (ESO + PD)</td>
+<td><a href="design.adrc.html"><code>design::adrc</code></a> → <a href="runtime.ADRCController.html"><code>ADRCController</code></a></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/adrc"><code>examples/control/adrc/</code></a></td>
+</tr>
+<tr>
+<td>Enforce actuator, output, or state limits</td>
+<td>Give any law's design an <a href="option.ActuatorLimits.html"><code>ActuatorLimits</code></a>: the law clamps to it, and its memory holds against the clamp. For outputs and states, <a href="design.mpc.html"><code>design::mpc</code></a> with <a href="option.OutputLimits.html"><code>OutputLimits</code></a> / <a href="option.StateLimits.html"><code>StateLimits</code></a>. For a clamp after the law, call <code>back_calculate()</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/heater_mpc"><code>examples/control/heater_mpc/</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/examples/control/heater_lqg"><code>heater_lqg/</code></a></td>
+</tr>
+<tr>
+<td>Tune and run a PID loop</td>
+<td><code>design::pid(model, Ts, rule)</code> → <a href="runtime.PIDController.html"><code>PIDController</code></a></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/pid"><code>examples/control/pid/</code></a></td>
+</tr>
+<tr>
+<td>Control a motor's current (FOC)</td>
+<td><code>motor::current_loop_pi</code> → <code>motor::FOController</code>, in <code>damp/motor/foc.hpp</code>: include it by name, <code>control.hpp</code> leaves it out</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/motor/foc"><code>examples/motor/foc/</code></a></td>
+</tr>
+<tr>
+<td>Control a nonlinear plant</td>
+<td>Write it as a <code>Dynamics</code> and a <code>Measurement</code>. <a href="design.trim.html"><code>design::trim</code></a> finds the point where it rests, and <a href="design.linearize.html"><code>design::linearize</code></a> linearizes it there (or at the origin). The linearization is the linear design's plant, and a point that is not at rest is refused (<code>not_at_rest</code>; see <code>LinearizationResult::drift</code>). An EKF or a UKF estimates on the nonlinear model itself</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/cart_pole"><code>examples/control/cart_pole/</code></a> SIL; <a href="https://github.com/Wetmelon/damp/blob/main/examples/control/pendulum"><code>pendulum/</code></a> trims and linearizes again at startup</td>
+</tr>
+<tr>
+<td>Compute frequency response, Bode plots, and margins</td>
+<td>Include <code>damp/workbench.hpp</code> and call <code>analysis::loop_response</code> and <code>analysis::disk_margin</code> on the loop closed from a design's <code>to_state_space()</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/workflow_end_to_end"><code>examples/control/workflow_end_to_end/</code></a></td>
+</tr>
+</tbody>
+</table></div>
+<p>Start by copying an example folder. Its SIL calls the same tick as its sketch.</p>
+<h3 id="filters-signals-and-io">Filters, signals, and I/O</h3>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>Goal</th>
+<th>Start with</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Filter a noisy reading</td>
+<td><code>design::lowpass&lt;N&gt;({.cutoff}, Ts)</code> → <a href="runtime.LowPass.html"><code>LowPass</code></a>, a Butterworth of order <code>N</code> (1 to 4), its cutoff in Hz. <code>design::lowpass_sections&lt;N&gt;</code> → <a href="runtime.BiquadCascade.html"><code>BiquadCascade</code></a> takes any order, and <a href="design.lowpass_1st.html"><code>design::lowpass_1st</code></a> → <a href="runtime.FirstOrderSection.html"><code>FirstOrderSection</code></a> is the first-order section</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/examples/control/lpf"><code>examples/control/lpf/</code></a>; <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/lowpass.hpp"><code>inc/damp/filters/lowpass.hpp</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/first_order_section.hpp"><code>inc/damp/filters/first_order_section.hpp</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/filters.hpp"><code>inc/damp/filters/filters.hpp</code></a> (a table of every filter)</td>
+</tr>
+<tr>
+<td>Notch out one frequency, or shape a band</td>
+<td><code>design::notch({.center, .Q}, Ts)</code> or <a href="design.bandpass.html"><code>design::bandpass</code></a> → <a href="runtime.Biquad.html"><code>Biquad</code></a>. <a href="design.highpass_1st.html"><code>design::highpass_1st</code></a>, <code>highpass_2nd</code>, and <code>highpass_sections&lt;N&gt;</code> remove a slow drift, and <code>design::peaking({.frequency, .gain_db, .Q}, Ts)</code>, <code>lowshelf</code>, and <code>highshelf</code> boost or cut a band</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/iir_design.hpp"><code>inc/damp/filters/iir_design.hpp</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/biquad.hpp"><code>inc/damp/filters/biquad.hpp</code></a></td>
+</tr>
+<tr>
+<td>Run a filter you have as a transfer function</td>
+<td><code>design::second_order_sections(tf, Ts)</code> → <a href="runtime.BiquadCascade.html"><code>BiquadCascade</code></a>, from a <code>TransferFunction</code> or a <code>ZPK</code> in z</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/second_order_sections.hpp"><code>inc/damp/filters/second_order_sections.hpp</code></a></td>
+</tr>
+<tr>
+<td>Filter with linear phase, or with weights that adapt</td>
+<td><code>design::fir&lt;MaxTaps&gt;({.taps, .cutoff, .type, .window}, Ts)</code> → <a href="runtime.FirFilter.html"><code>FirFilter</code></a>. <code>NlmsFilter&lt;MaxTaps&gt;</code> learns its weights from a desired signal, <code>step(x, d)</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/fir.hpp"><code>inc/damp/filters/fir.hpp</code></a></td>
+</tr>
+<tr>
+<td>Average out a ripple and its harmonics</td>
+<td><code>MovingAverage&lt;MaxN&gt; avg{comb_notch_window(f, Ts)}</code>: the window nulls <code>f</code> and its harmonics and keeps the average. <code>MovingAverage&lt;MaxN&gt;{n}</code> averages any <code>n</code> samples</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/moving_average.hpp"><code>inc/damp/filters/moving_average.hpp</code></a></td>
+</tr>
+<tr>
+<td>Drop a spike</td>
+<td><code>MedianFilter&lt;MaxN&gt;{n}</code>, the median of the last <code>n</code> samples (<code>MaxN</code> of them when <code>n</code> is left out)</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/median.hpp"><code>inc/damp/filters/median.hpp</code></a></td>
+</tr>
+<tr>
+<td>Delay a signal, or model a delay</td>
+<td><code>Delay&lt;MaxDelay&gt;</code> holds whole samples, set with <code>set_delay(samples)</code> or <code>set_delay(seconds, Ts)</code>. <code>design::pade_delay_1st({.delay})</code> and <code>pade_delay_2nd</code> approximate e^(−sT) as a transfer function. For a delay in the plant, see <a href="guide.html#delays">Delays</a></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/delay.hpp"><code>inc/damp/filters/delay.hpp</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/pade.hpp"><code>inc/damp/filters/pade.hpp</code></a></td>
+</tr>
+<tr>
+<td>Get a sine wave's quadrature signal</td>
+<td><a href="runtime.SOGI.html"><code>SOGI</code></a> or <a href="runtime.MSTOGI.html"><code>MSTOGI</code></a>, <code>step(v, {.frequency, .gain}, Ts)</code>: the band-passed signal and the same signal 90° behind. <code>MSTOGI</code> also takes a DC offset out of the second one</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/tests/test_sogi.cpp"><code>tests/test_sogi.cpp</code></a>; <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/sogi.hpp"><code>inc/damp/filters/sogi.hpp</code></a></td>
+</tr>
+<tr>
+<td>Measure one frequency, or a signal's harmonics and THD</td>
+<td><code>Goertzel{f, Ts, block_size}</code> gives the amplitude and phase at <code>f</code>. <code>HarmonicAnalyzer&lt;K&gt;{f0, Ts, block_size}</code> gives them for the fundamental and its harmonics up to <code>K</code>, with the fundamental's <code>rms()</code> and the <code>thd()</code>. Both take one sample at a time with <code>push(x)</code>, which returns true when a block is complete</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/filters/spectral.hpp"><code>inc/damp/filters/spectral.hpp</code></a></td>
+</tr>
+<tr>
+<td>Limit how fast a command moves</td>
+<td><code>SlewLimiter{rate}</code> or <code>SlewLimiter{rate_up, rate_down}</code>, in units per second, <code>limiter(target, dt)</code>. On a law's own command, give its design an <a href="option.ActuatorRateLimits.html"><code>ActuatorRateLimits</code></a>, so that the law's memory holds against the limit</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/conditioning.hpp"><code>inc/damp/toolbox/conditioning.hpp</code></a></td>
+</tr>
+<tr>
+<td>Ignore noise around zero, or compensate an actuator's dead zone</td>
+<td><code>deadband(x, band)</code> gives 0 inside the band. <code>inverse_deadband(x, lower, upper, threshold)</code> adds the offset that moves the actuator, and <code>inverse_deadband_soft</code> and <code>inverse_deadband_sine</code> add it smoothly</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/conditioning.hpp"><code>inc/damp/toolbox/conditioning.hpp</code></a></td>
+</tr>
+<tr>
+<td>Switch on a noisy threshold without chatter</td>
+<td><code>Hysteresis{low, high}</code>: true above <code>high</code>, until the input falls below <code>low</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/conditioning.hpp"><code>inc/damp/toolbox/conditioning.hpp</code></a></td>
+</tr>
+<tr>
+<td>Turn ADC counts into units and catch a broken wire</td>
+<td><code>io::AnalogInput&lt;float&gt;{two_point_cal(raw0, eng0, raw1, eng1), RangeMonitor&lt;float&gt;{…}}</code>: <code>step(raw)</code> returns the value in units, and <code>faulted()</code> says that the raw reading is in a wire-fault band. <code>io::RedundantAnalogPair</code> cross-checks two channels</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/io.hpp"><code>inc/damp/toolbox/io.hpp</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/scaling.hpp"><code>inc/damp/toolbox/scaling.hpp</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/conditioning.hpp"><code>inc/damp/toolbox/conditioning.hpp</code></a></td>
+</tr>
+<tr>
+<td>Linearize a sensor or an actuator from a table</td>
+<td><a href="block.lookup-tables.html#Lut1D"><code>Lut1D</code></a>, <a href="block.lookup-tables.html#Lut2D"><code>Lut2D</code></a>, or <a href="block.lookup-tables.html#Lut3D"><code>Lut3D</code></a>, interpolated between breakpoints. <a href="block.lookup-tables.html#AdaptiveLut1D"><code>AdaptiveLut1D</code></a> and <a href="block.lookup-tables.html#AdaptiveLut2D"><code>AdaptiveLut2D</code></a> also learn: <code>observe(x, measured)</code> updates the nearest cell</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/lookup.hpp"><code>inc/damp/toolbox/lookup.hpp</code></a></td>
+</tr>
+<tr>
+<td>Read an NTC thermistor</td>
+<td><code>design::thermistor_beta(r0, t0_K, beta)</code> or <code>design::steinhart_hart(p1, p2, p3)</code> → <a href="block.thermistors.html#Thermistor"><code>Thermistor</code></a>, <code>celsius(ohms)</code></td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/thermistor.hpp"><code>inc/damp/toolbox/thermistor.hpp</code></a></td>
+</tr>
+<tr>
+<td>Debounce an input, time a fault</td>
+<td><code>Debounce{stable_time}</code> and <code>OnDelayTimer{delay}</code>, both ticked with <code>(in, dt)</code>. The same header has off-delay and pulse timers, edges, a latch, a toggle, and a counter. <code>io::Button</code> is a debounced push-button with its edges and a hold</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/logic.hpp"><code>inc/damp/toolbox/logic.hpp</code></a>, <a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/io.hpp"><code>inc/damp/toolbox/io.hpp</code></a></td>
+</tr>
+<tr>
+<td>Run a task every so often, or time out</td>
+<td><code>Periodic{period}</code> is true once per period, <code>Timeout{duration}</code> expires unless it is reset, and <a href="block.edges-latches-and-timers.html#Stopwatch"><code>Stopwatch</code></a> measures elapsed time. Each takes the time since its last call</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/timing.hpp"><code>inc/damp/toolbox/timing.hpp</code></a></td>
+</tr>
+<tr>
+<td>Port IEC 61131-3 logic</td>
+<td><code>plc::TON</code>, <a href="block.iec-61131-3-blocks.html#TOF"><code>TOF</code></a>, <a href="block.iec-61131-3-blocks.html#TP"><code>TP</code></a>, <a href="block.iec-61131-3-blocks.html#CTU"><code>CTU</code></a>, <a href="block.iec-61131-3-blocks.html#SR"><code>SR</code></a>, <a href="block.iec-61131-3-blocks.html#R_TRIG"><code>R_TRIG</code></a>, and the other standard blocks, with their PLC names and outputs</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/iec61131.hpp"><code>inc/damp/toolbox/iec61131.hpp</code></a></td>
+</tr>
+<tr>
+<td>Turn a joystick into a command</td>
+<td><code>io::AxisInput{cal, deadzone, expo}</code>: calibration, center dead zone, and response curve. <code>io::differential_drive(throttle, turn)</code> mixes two axes into left and right tracks</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/io.hpp"><code>inc/damp/toolbox/io.hpp</code></a></td>
+</tr>
+<tr>
+<td>Clamp a vector channel by channel</td>
+<td><code>Bounds&lt;N&gt;{.lower = {…}, .upper = {…}}</code>, <code>saturate(x)</code>, and <code>contains(x)</code>. It is the type of every law's limits</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/bounds.hpp"><code>inc/damp/toolbox/bounds.hpp</code></a></td>
+</tr>
+<tr>
+<td>Send a motion profile to a servo drive</td>
+<td><code>rotary_gearbox(ratio)</code> or <code>linear_screw(lead)</code> → <a href="block.actuators.html#ServoAxis"><code>ServoAxis</code></a>, from joint units to motor turns and torque. <code>ServoBank&lt;NAxes&gt;</code> does it for several axes, with a <a href="block.actuators.html#ConstantInertiaFeedforward"><code>ConstantInertiaFeedforward</code></a> for the torque</td>
+<td><a href="https://github.com/Wetmelon/damp/blob/main/inc/damp/toolbox/actuator.hpp"><code>inc/damp/toolbox/actuator.hpp</code></a></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="by-the-name-you-know">By the name you know</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>If you are looking for…</th>
+<th>Use this in Damp</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ss</code>, <code>tf</code>, <code>zpk</code></td>
+<td><code>StateSpace</code>, <code>TransferFunction</code>, <code>ZPK</code>; or <code>matlab::ss</code> / <code>tf</code> / <code>zpk</code> on the host</td>
+</tr>
+<tr>
+<td><code>c2d</code>, <code>d2c</code>, <code>d2d</code></td>
+<td><code>discretize</code> / <code>c2d</code> / <code>d2d</code>; or <code>matlab::c2d</code></td>
+</tr>
+<tr>
+<td><a href="option.InputDelay.html"><code>InputDelay</code></a>, dead time</td>
+<td>Pass <code>design::InputDelay&lt;N&gt;{θ}</code> as an option to a continuous-plant design with <code>Ts</code> (e.g., <code>design::state_feedback(plant, Ts, cost, …, design::InputDelay&lt;N&gt;{θ})</code>), rather than setting a delay on the runtime: see <a href="guide.html#delays">Delays</a></td>
+</tr>
+<tr>
+<td><a href="option.OutputDelay.html"><code>OutputDelay</code></a>, delayed sensor</td>
+<td>Pass <code>design::OutputDelay&lt;N&gt;{θ}</code> as an option to a continuous-plant filter design with <code>Ts</code> (e.g., <code>design::kalman(plant, Ts, noise, design::OutputDelay&lt;N&gt;{θ})</code>): see <a href="guide.html#delays">Delays</a></td>
+</tr>
+<tr>
+<td>A tick that costs only its nonzero terms</td>
+<td>Deploy a <code>constexpr</code> design as <code>static constinit Law&lt;kRes, float&gt; law;</code>. It ticks with the same calls as the dense runtime. Every matrix it multiplies by is held as its nonzeros, constants of the type, so an exact 0 has no code under any floating-point flags. An MPC and an MHE keep their QP data in RAM, and an MPC's filter runs on its nonzeros. <code>Law&lt;kRes, float&gt;::Tunable</code> holds the same nonzeros in RAM, and <code>set_gains()</code> retunes them within that structure. For a member that a redesign assigns, use <code>Law&lt;kRes, float&gt;::Dense</code>. On a filter designed from a noise (<a href="design.observer.html"><code>design::observer</code></a> with a <a href="option.KalmanNoise.html"><code>KalmanNoise</code></a>, or its alias <a href="design.kalman.html"><code>design::kalman</code></a>), <code>Law&lt;kRes, float&gt;::Recursive</code> is the recursive <a href="runtime.KalmanFilter.html"><code>KalmanFilter</code></a> on the design's constants. A filter whose gain is placed or given has no noise to propagate: its <code>::Recursive</code> does not compile, and the message says so.</td>
+</tr>
+<tr>
+<td>Fixed-sparsity Jacobians in a filter</td>
+<td>Use a <code>SparsityPattern</code> and <code>PatternMatrix&lt;kPattern, float&gt;</code> with <code>eskf.predict(F, dt)</code>, <code>eskf.update_innovation(nu, H, R)</code>, <code>kf.update(y, C, R)</code>, or an EKF measurement whose <code>jacobian(x, u)</code> returns one. Its zeros and ones are known at compile time and cost nothing. Its other entries stay run-time values.</td>
+</tr>
+<tr>
+<td><code>lqr</code>, <code>dlqr</code>, <code>lqrd</code></td>
+<td><code>design::state_feedback(sys, …)</code> or <code>design::state_feedback(sys, Ts, …)</code> for a law. <code>matlab::lqr</code>, <code>dlqr</code>, and <code>lqry</code> return MATLAB®'s bare gain, <code>[K, S, e]</code> (<code>LQRResult</code>), through <a href="design.state_feedback.html"><code>design::state_feedback</code></a>. <code>matlab::lqrd</code> is <code>design::state_feedback(sys, Ts, …)</code>.</td>
+</tr>
+<tr>
+<td><code>care</code>, <code>dare</code>, <code>icare</code>, <code>idare</code></td>
+<td><code>damp::care</code> / <code>damp::dare</code> return the stabilizing Riccati solution <code>X</code> alone, certified. For an LQ law and its gain, use <a href="design.state_feedback.html"><code>design::state_feedback</code></a>.</td>
+</tr>
+<tr>
+<td><code>lqi</code>, <code>lqg</code>, <code>lqgtrack</code></td>
+<td><a href="design.state_feedback.html"><code>design::state_feedback</code></a> with an <a href="option.IntegralAction.html"><code>IntegralAction</code></a>, a <a href="option.KalmanNoise.html"><code>KalmanNoise</code></a>, or both. <code>matlab::lqi</code>, <code>lqg</code>, and <code>lqgtrack</code> call it with MATLAB®'s <code>Q</code> on <code>[x; xi]</code>.</td>
+</tr>
+<tr>
+<td><code>place</code>, <code>acker</code></td>
+<td><code>matlab::place</code> / <code>acker</code> return MATLAB®'s bare gain (<code>PlaceResult</code>). For a law, use <code>design::state_feedback(sys, [Ts,] design::Poles{…}, …)</code> → <a href="runtime.StateFeedback.html"><code>StateFeedback</code></a>. It places the gain with the same algorithm and takes every option of the LQ design (a target, limits, integrators, a filter, delays).</td>
+</tr>
+<tr>
+<td><code>reg</code>, <code>lqgreg</code> with a <code>K</code> you have</td>
+<td><code>design::state_feedback(sys, [Ts,] design::Gain{.K}, …)</code> makes a law of a gain from MATLAB®, a tuning tool, or another design, with every option of the LQ design. <code>K</code> has a column for each state of the law's model, the delay states and the integrators included, and the design checks that it stabilizes that model. <code>matlab::lqgreg(kest, K)</code> takes a bare <code>K</code> the same way.</td>
+</tr>
+<tr>
+<td><code>estim</code>, <code>reg</code> with placed gains</td>
+<td><code>design::observer(sys, [Ts,] design::ObserverPoles{p, …}, …)</code> → <a href="runtime.FixedGainObserver.html"><code>FixedGainObserver</code></a> places the filter's error poles on the model that the options build (a disturbance model, a measured disturbance, delays). They are <code>eig((I − MC)A)</code>, the error poles of the current-form filter it runs. For a gain you have, pass <code>design::ObserverGain{.M}</code> instead, and the design checks that it is stable on that model. Among the options of <code>state_feedback</code> or <code>mpc</code>, <a href="option.ObserverPoles.html"><code>ObserverPoles</code></a> or <a href="option.ObserverGain.html"><code>ObserverGain</code></a> takes the place of a <a href="option.KalmanNoise.html"><code>KalmanNoise</code></a> and gives the law's filter that gain. With <a href="spec.Poles.html"><code>Poles</code></a> as the spec, the regulator is placed too. <code>matlab::estim</code> / <code>reg</code> build the state-space block from gains you have.</td>
+</tr>
+<tr>
+<td><code>pidtune</code>, <code>pid</code>, <code>pidstd</code>, <code>c2d</code> of a PID</td>
+<td><code>design::pid(plant, Ts, design::LoopShape{.wc, .phase_margin})</code> → <a href="runtime.PIDController.html"><code>PIDController</code></a>. The design certifies that the closed loop is stable. For gains you have, call <code>design::pid(design::Parallel{…}, Ts)</code>, or give <code>design::Standard{…}</code>. <code>matlab::pidtune</code> / <code>pid</code> / <code>pidstd</code> return continuous <code>PIDGains</code>, deployed with <code>matlab::c2d(gains, Ts)</code>.</td>
+</tr>
+<tr>
+<td>SIMC, AMIGO, IMC, relay autotune, PI pole placement</td>
+<td>Give the model, <code>Ts</code>, and the rule, in that order: <code>design::pid(design::FOPDT{.K, .L, .tau}, Ts, design::SIMC{.tau_c})</code> or <a href="spec.AMIGO.html"><code>design::AMIGO{}</code></a>; relay-test data <code>design::Ultimate{.Ku, .Tu}</code> with <code>design::LoopShape{.phase_margin}</code> (or <code>AMIGO</code> when <code>.K</code> is given); a first- or second-order plant with <code>design::PolePlacement{.omega, .zeta, .omega_i}</code>; or a first-order plant with <code>design::Poles{…}</code>, placed exactly at <code>Ts</code>. The options set the rest: <a href="option.ActuatorLimits.html"><code>ActuatorLimits</code></a>, <code>DerivativeFilter{.Tf}</code>, <code>SetpointWeights{.b, .c}</code>, and <code>AntiWindup{.tracking_time, .limits}</code>.</td>
+</tr>
+<tr>
+<td><code>kalman</code>, <code>lqe</code>, <code>dlqe</code>, <code>kalmd</code></td>
+<td><a href="design.kalman.html"><code>design::kalman</code></a> is <a href="design.observer.html"><code>design::observer</code></a> with a noise, under its usual name. It deploys as a <a href="runtime.FixedGainObserver.html"><code>FixedGainObserver</code></a> (a fixed gain) or a <a href="runtime.KalmanFilter.html"><code>KalmanFilter</code></a> (which propagates <code>P</code> each tick). The noise is <code>design::KalmanNoise{.Q, .R}</code>, both fields required. On a continuous plant they are two different kinds of number, a density and a variance, as in the continuous-discrete Kalman filter (<a href="https://github.com/Wetmelon/damp/blob/main/docs/architecture.md#noise">why</a>). <code>.Q</code> is a density that the design integrates over the period (Van Loan; <a href="design.discretize_process_noise.html"><code>design::discretize_process_noise</code></a> is that step on its own). <code>.R</code> is the variance of each reading: it is not a density, and no design scales it by <code>Ts</code>. From a datasheet's noise density and the noise bandwidth of the sensor's filter, it is <code>damp::reading_variance(asd, B)</code>. <code>matlab::kalmd</code> keeps MATLAB®'s <code>Rn/Ts</code>.</td>
+</tr>
+<tr>
+<td><code>estim</code> with an offset model, <code>setEstimator</code></td>
+<td>Pass a disturbance model (<a href="option.InputDisturbance.html"><code>InputDisturbance</code></a>, <a href="option.OutputDisturbance.html"><code>OutputDisturbance</code></a>, <a href="option.PlantDisturbance.html"><code>PlantDisturbance</code></a>, or <a href="option.CustomDisturbance.html"><code>CustomDisturbance</code></a>) to <a href="design.kalman.html"><code>design::kalman</code></a>, <code>state_feedback</code>, or <code>mpc</code> to estimate an unmeasured input or offset as a random-walk state. Its <code>.walk</code> is the covariance of that walk, which a Kalman filter reads. On a continuous plant it is a density in (units of d)²/s, so <code>d</code> drifts by <code>σ = √(q·τ)</code> in <code>τ</code> seconds.</td>
+</tr>
+<tr>
+<td>Observer, <a href="runtime.FixedGainObserver.html"><code>FixedGainObserver</code></a></td>
+<td><code>FixedGainObserver{design::observer(plant, Ts, spec, …)}</code> is one call for every way to get the gain. The spec is a noise, <code>design::KalmanNoise{.Q, .R}</code> (the Kalman gain), error poles, <code>design::ObserverPoles{p, …}</code> (placed), or a gain, <code>design::ObserverGain{.M}</code> (given). For an encoder sampled slower than the control tick, see <a href="guide.html#an-encoder-at-a-fraction-of-the-tick-rate">An encoder at a fraction of the tick rate</a>.</td>
+</tr>
+<tr>
+<td>ESO, ADRC</td>
+<td><a href="design.eso.html"><code>design::eso</code></a> → <a href="runtime.ESO.html"><code>ESO</code></a> (observer only); <a href="design.adrc.html"><code>design::adrc</code></a> → <a href="runtime.ADRCController.html"><code>ADRCController</code></a> (ESO + PD controller).</td>
+</tr>
+<tr>
+<td>Anti-windup, saturation, <code>umax</code></td>
+<td>Give any law's design a <a href="option.ActuatorLimits.html"><code>design::ActuatorLimits</code></a>. The law clamps its command to it and holds its memory against the clamp, with nothing else to set. If a stage after the law clamps the command, call <code>back_calculate(u_sat)</code>. See <a href="guide.html#limits-and-anti-windup">Limits and anti-windup</a>.</td>
+</tr>
+<tr>
+<td>Bumpless transfer, manual mode, takeover</td>
+<td>Call <code>law.track(u, …)</code> in place of <code>law.step(…)</code> on an LQ law, an MPC, or a SISO law while another source drives the plant. The next <code>step()</code> then starts from <code>u</code>. An LQR or an LQG has nothing to preload: add <code>design::Handover{.fade_time}</code> to <code>state_feedback</code>'s options to start it from <code>u</code>. See <a href="guide.html#bumpless-transfer">Bumpless transfer</a>.</td>
+</tr>
+<tr>
+<td><code>mpcmove</code>, MPC constraints</td>
+<td><a href="design.mpc.html"><code>design::mpc</code></a> → <a href="runtime.MPC.html"><code>MPC</code></a>, on the measured state or through a filter (a <a href="option.KalmanNoise.html"><code>KalmanNoise</code></a>, <a href="option.ObserverPoles.html"><code>ObserverPoles</code></a>, or an <a href="option.ObserverGain.html"><code>ObserverGain</code></a>). With <a href="option.TrackedOutputs.html"><code>TrackedOutputs{}</code></a> (every output), a list of them, or a disturbance model among its options, it holds outputs at <code>y_ref</code> and ticks with <code>step(y_ref, m)</code>. A disturbance model, which needs a filter, also takes out the offset. With neither <code>TrackedOutputs</code> nor a disturbance model, it is a regulator, as <code>lqr</code> and <code>lqg</code> are: it ticks with <code>step(m)</code> and takes no <code>y_ref</code>.</td>
+</tr>
+<tr>
+<td><code>ManipulatedVariables</code> Min/Max, RateMin/RateMax</td>
+<td>Min/Max are <code>design::ActuatorLimits{.lower = {…}, .upper = {…}}</code>, and RateMin/RateMax are <code>design::ActuatorRateLimits{.lower = {…}, .upper = {…}}</code>, per second: MATLAB®'s per-sample RateMax divided by <code>Ts</code>. On <code>mpc</code> they are hard constraints on <code>u</code> and on <code>Δu</code> (the rate times <code>Ts</code>), and the QP has <code>Δu</code> rows only with an <a href="option.ActuatorRateLimits.html"><code>ActuatorRateLimits</code></a>. On <code>state_feedback</code> they clamp the command and its change from the input applied last tick. A limit left out is unbounded.</td>
+</tr>
+<tr>
+<td><code>OutputVariables</code> Min/Max, MinECR/MaxECR</td>
+<td>Pass <code>design::OutputLimits{.outputs = {i, …}, .lower = {…}, .upper = {…}}</code> to <a href="design.mpc.html"><code>design::mpc</code></a>. The QP has rows only for the plant outputs you list, soft by default. <code>.softness</code> sets how soft, and 0 makes an end hard.</td>
+</tr>
+<tr>
+<td><code>Weights.OV</code>, a reference on some outputs</td>
+<td><code>MPCCost::Qy</code> weights every output of the plant. <code>y_ref</code> is only on the outputs that the target holds: those in a <code>TrackedOutputs{i, …}</code>, or in a disturbance model's <code>.outputs</code>. The others are weighted toward their values at that steady state. <a href="option.TrackedOutputs.html"><code>TrackedOutputs{}</code></a> holds every output. With neither a <code>TrackedOutputs</code> nor a disturbance model, the MPC is a regulator with no <code>y_ref</code>. The target holds at most one output per input. With more references than inputs, MATLAB® settles at a weighted least-squares compromise that holds none of them. Damp asks which outputs <code>y_ref</code> holds, so on a plant with more outputs than inputs you list them. A longer list, or <code>TrackedOutputs{}</code>, does not compile there.</td>
+</tr>
+<tr>
+<td><code>setterminal</code>, <code>Optimizer.MaxIterations</code></td>
+<td>The terminal cost is the default: the DARE solution for the MPC's own stage cost, which <a href="option.DareCost.html"><code>design::DareCost{}</code></a> spells. <code>design::InvariantSet&lt;NT_max&gt;{.target_margin}</code> adds its terminal set, with room for <code>NT_max</code> rows. <code>design::TerminalCost{.Qy = …}</code> opts out to MATLAB®'s default before <code>setterminal</code>: the last step is weighted (by <code>MPCCost::Qy</code> with <a href="option.TerminalCost.html"><code>TerminalCost{}</code></a>), and nothing past it. Every design certifies that its unconstrained loop is stable (<code>not_stabilizable</code> otherwise). <code>design::QPIterations{n}</code> sets the solver's iteration limit.</td>
+</tr>
+<tr>
+<td><code>ManipulatedVariables</code> Target</td>
+<td><code>Ru</code> weights the input's distance from the steady-state target's input by default. <code>set_input_target(u)</code> on the runtime replaces that target, and <code>clear_input_target()</code> returns to it.</td>
+</tr>
+<tr>
+<td><code>setmpcsignals</code> MD, measured disturbance</td>
+<td>Pass <code>design::MeasuredDisturbance{.Bd = Bd}</code> to <code>mpc</code>, <code>state_feedback</code> (any LQ law), <code>kalman</code>, <code>observer</code>, or <code>mhe</code>, with a continuous <code>Bd</code> when the design takes <code>Ts</code>. The target is then the steady state under <code>d</code> (<code>target_d</code> per unit <code>[d̂; d]</code>). The tick takes <code>d</code> after the reference and its feedforward: <code>step(y_ref, d, y)</code>. A filter takes <code>d</code> as a known input after <code>u</code>, so a disturbance model beside it estimates only the part you do not measure. A regulator holds every output at 0 under <code>d</code>, so on a plant with more outputs than inputs it does not compile. List the outputs to hold with <code>TrackedOutputs{i, …}</code>, at most one per input, and tick with <code>y_ref = 0</code>.</td>
+</tr>
+<tr>
+<td><code>ss(mpcobj)</code>, the MPC as an LTI block</td>
+<td><code>res.to_state_space()</code> on <a href="design.mpc.html"><code>design::mpc</code></a>'s result is the law while no limit is active, as a block from <code>[y_ref; y]</code> to <code>u</code> with its filter in it (on a measured state, <code>y</code> is <code>x</code>). Close it around the plant to get the loop's poles, margins, and DC gain. <code>res.unconstrained_law()</code> is the QP's own part, from <code>[y_ref; d; x]</code> to <code>u</code>.</td>
+</tr>
+<tr>
+<td><code>recursiveLS</code>, <code>ForgettingFactor</code></td>
+<td><code>design::rls&lt;NP&gt;({.memory = τ, .p0}, Ts, …)</code> → <a href="runtime.RLS.html"><code>RLS</code></a>. The forgetting is a memory <code>τ</code> in seconds, which gives MATLAB®'s factor <code>λ = e^(−Ts/τ)</code> per update (<code>RLSResult::lambda</code>). With <code>τ</code> left out, it never forgets. <a href="option.ParameterLimits.html"><code>design::ParameterLimits</code></a> projects <code>θ</code> into a box, and <code>design::InitialEstimate{θ₀, …}</code> starts it. For a first-order plant's <code>K</code> and <code>τ</code>, use <code>design::first_order_plant_estimator({.memory, .p0}, Ts)</code> → <a href="runtime.FirstOrderPlantEstimator.html"><code>FirstOrderPlantEstimator</code></a>.</td>
+</tr>
+<tr>
+<td><code>fir1</code></td>
+<td><code>design::fir&lt;MaxTaps&gt;({.taps, .cutoff, .type, .window}, Ts)</code> → <a href="runtime.FirFilter.html"><code>FirFilter</code></a> (cutoff in Hz). On the host, <code>matlab::fir1&lt;MaxTaps&gt;(n, Wn)</code> accepts MATLAB®'s filter order (<code>n_taps − 1</code>) and normalized cutoff <code>Wn</code> (<code>1</code> = Nyquist).</td>
+</tr>
+<tr>
+<td><code>bode</code>, <code>nyquist</code>, <code>margin</code>, <code>rlocus</code></td>
+<td>Include <code>damp/workbench.hpp</code> and use <code>analysis::</code> or <code>matlab::bode</code>.</td>
+</tr>
+<tr>
+<td><code>lsim</code>, <code>step</code>, <code>forced_response</code></td>
+<td>Use <code>sim::simulate*</code> on the host.</td>
+</tr>
+<tr>
+<td><code>linearize</code>, <code>linmod</code>, <code>findop</code>, <code>operspec</code>, trim</td>
+<td><code>design::linearize(f, h, design::OperatingPoint{.x = {…}, .u = {…}})</code>, or <code>matlab::linmod(f, h, x, u)</code>. Without an <a href="option.OperatingPoint.html"><code>OperatingPoint</code></a> it linearizes at the origin and about no point: a design on that result is the plain design, and it refuses a model whose output at the origin is not 0. To find a point where the model rests, use <code>design::trim(f, [h,] design::OperatingPoint{…}, design::FixedStates{i, …}, …)</code>. An operspec's Known states and inputs are <a href="option.FixedStates.html"><code>FixedStates</code></a> and <a href="option.FixedInputs.html"><code>FixedInputs</code></a>, and its output targets go in the point's <code>.y</code>. <code>linearize</code> succeeds at any point and keeps the model's <code>ẋ</code> there as the result's <code>drift</code> (<code>linmod</code> drops it, and MATLAB®'s <code>linearize</code> keeps it with <code>StoreOffsets</code>). A design that takes the linearization as its plant refuses a point that is not at rest (<code>DesignStatus::not_at_rest</code>). You can linearize at the point a converged <code>trim</code> found. Where terms that cancel at the point round past the default bound, give <code>linearize</code> and <code>trim</code> a <code>design::RestTolerance{.drift = {…}}</code> (like Drake's <code>equilibrium_check_tolerance</code>, but per state). Or pass <code>lin.to_state_space()</code> with an <code>OperatingPoint</code> option, and state the point yourself.</td>
+</tr>
+<tr>
+<td>ISR, <code>float</code>, no <code>malloc</code></td>
+<td>Include <code>damp/control.hpp</code>, deploy with <code>Law&lt;kRes, float&gt;</code> or <code>.as&lt;float&gt;()</code>, declare the law <code>constinit</code>, and call <code>step()</code> in the interrupt. To retune from another task, see <a href="guide.html#who-owns-a-law">Who owns a law</a>.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="coming-from-matlab">Coming from MATLAB®</h2>
+<p>Keep the plant as a <code>StateSpace</code> (or <code>matlab::ss</code> / <code>tf</code>), and discretize it with <code>discretize</code> or <code>matlab::c2d</code>. Design the law with <a href="design.state_feedback.html"><code>design::state_feedback</code></a>. <code>matlab::lqr</code> and <code>dlqr</code> return a bare gain, as MATLAB®'s do, and no runtime takes one (<code>design::Gain{.K}</code> makes a law of it). Deploy with <code>Law&lt;kRes, float&gt;</code>, or with <code>LQR law{res.as&lt;float&gt;()}</code> for a design made at startup, and tick with <code>law.step(x)</code>. There is no <code>lsim</code> of a gain matrix on the MCU.</p>
+<p><code>[K,S,e] = lqr(sys,Q,R)</code> is <code>design::state_feedback(sys, design::LQRCost{.Q, .R})</code>. On a discrete plant it solves the DARE. On a continuous plant, with no options, it solves the CARE, and the result is a gain for analysis that no runtime runs. The law for a continuous plant is the sampled-data one, as <code>lqrd</code> designs it: <code>design::state_feedback(sys, Ts, design::LQRCost{.Q, .R})</code>.</p>
+<ul>
+<li>For integral action, add <code>design::IntegralAction{.Q}</code>, with its own weight on the integrators. The design builds the augmented plant.</li>
+<li>For actuator saturation, add <code>design::ActuatorLimits{.lower, .upper}</code>, and for a slew limit <code>design::ActuatorRateLimits{.lower, .upper}</code>.</li>
+<li>The law clamps to these limits and holds its integrators against them. With a <code>.tracking_time</code> in the <a href="option.IntegralAction.html"><code>IntegralAction</code></a>, the integrators unwind by back-calculation instead.</li>
+<li>If a stage after the law clamps the command, report it with <code>back_calculate()</code>.</li>
+<li>The same options bound an MPC's <code>u</code> and <code>Δu</code> over its horizon, beside its <a href="option.OutputLimits.html"><code>OutputLimits</code></a> and <a href="option.StateLimits.html"><code>StateLimits</code></a>.</li>
+</ul>
+<p>A design's options come last in its call, in any order, and are recognized by their type.</p>
+<h2 id="coming-from-firmware">Coming from firmware</h2>
+<p>One object, one tick. Run the design at compile time or at startup. Do not solve a Riccati equation in the PWM interrupt.</p>
+<pre><code class=hl>#include &quot;damp/control.hpp&quot;
+constinit Law&lt;kRes, float&gt; law; // kRes from design::state_feedback with an IntegralAction
+// ISR:
+auto u = law.step(y_ref, x);    // or update / control / back_calculate / predict
+write_pwm(u);                   // one input: a number</code></pre><p><strong>PID:</strong> call <code>design::pid(model, Ts, rule, opts...)</code> → <a href="runtime.PIDController.html"><code>PIDController</code></a>. The model is an <a href="spec.FOPDT.html"><code>FOPDT</code></a>, a relay test's <a href="spec.Ultimate.html"><code>Ultimate</code></a>, or a continuous plant, and the rule is <a href="spec.SIMC.html"><code>SIMC</code></a>, <a href="spec.AMIGO.html"><code>AMIGO</code></a>, <a href="spec.LoopShape.html"><code>LoopShape</code></a>, <a href="spec.PolePlacement.html"><code>PolePlacement</code></a>, or <code>Poles{…}</code>. A discrete plant has its own period, so its call leaves out <code>Ts</code>: <code>design::pid(plant, rule, opts...)</code>, with <code>LoopShape</code>, or <code>Poles{…}</code> on a plant of one state. For gains you have, call <code>design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)</code>.</p>
+<p>The limits are an option of the call, <code>design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}</code>, not extra ISR code. Only when a stage after the law clamps the command do you call <code>back_calculate()</code>. The actuator limits are all the anti-windup a PID needs: the integral holds against them, or unwinds over an <code>AntiWindup{.tracking_time}</code>. On a <code>::Tunable</code> or <code>::Dense</code> law, you can change gains and limits at run time, between ticks (<a href="guide.html#who-owns-a-law">Who owns a law</a>). Read them, change them, and set them: <code>auto g = pid.gains(); g.Kp = 2.5f; if (!pid.set_gains(g)) { … }</code>.</p>
+<h2 id="coming-from-python-control--scipy">Coming from Python Control / SciPy</h2>
+<p><code>control.ss</code>, <code>control.lqr</code>, and <code>control.c2d</code> map as in the MATLAB® table above. The frequency-domain helpers allocate (<code>std::vector</code>), so they are in the host-only <code>damp/workbench.hpp</code>. There is no Python runtime: you compile C++ and flash the tick.</p>
+
+<footer class="foot"><p>Something wrong or unclear on this page? <a href="https://github.com/Wetmelon/damp/issues/new?title=Docs%2C%20Find%20a%20tool%3A%20">Open an issue</a>, or see <a href="index.html#help">where to get help</a>.</p>MATLAB® and Simulink® are registered trademarks of The MathWorks, Inc. Arm® and Cortex® are registered trademarks of Arm Limited (or its subsidiaries) in the US and/or elsewhere. Arduino® is a trademark of Arduino S.r.l. PlatformIO is a trademark of PlatformIO Labs. Other names may be trademarks of their owners. Damp is not affiliated with or endorsed by any of them, and names their products only to say what it works with or compares to.</footer>
+</main>
+<nav class="toc" aria-label="On this page"><b>On this page</b><a href="#i-want-to">I want to…</a><a href="#by-the-name-you-know">By the name you know</a><a href="#coming-from-matlab">Coming from MATLAB®</a><a href="#coming-from-firmware">Coming from firmware</a><a href="#coming-from-python-control--scipy">Coming from Python Control / SciPy</a></nav>
+</div>
+<script src="search.js"></script>
+<script src="site.js"></script>
+<script>window.MathJax={tex:{inlineMath:[["\\(","\\)"]]},svg:{fontCache:"global"}};</script>
+<script defer src="vendor/tex-svg.min.js"></script>
+</body>
+</html>

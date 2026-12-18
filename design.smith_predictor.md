@@ -1,0 +1,156 @@
+# design::smith_predictor
+
+Designs a Smith predictor, the dead-time compensator for a single loop whose delay spans many samples. It wraps a primary controller, designed for the delay-free plant, with a parallel model path. The feedback the primary sees is then free of the delay when the model matches the plant. The classic structure is not internally stable for an open-loop unstable plant: the model path runs open loop, so the plant's unstable pole stays in the map from a load disturbance to the output. Deploy as `Law<kRes, T>`, or construct a `SmithPredictor` with the result's PID or another SISO law as its primary. The state-space laws (`LQR`, `LQI`, `LQG`, `LQGI`, `MPC`) take an `InputDelay` in their own model instead, at the cost of one state per delay state.
+
+Header <damp/controllers/smith_predictor.hpp>, Category PID and single-loop control
+
+## Description
+
+- `design::smith_predictor(model, Ts, delay, primary, opts...);`: Designs a Smith predictor for a first-order plant with input dead time, its primary a PID tuned on the delay-free model or given by its gains.
+
+```cpp
+template<typename T, size_t N, typename S, typename Primary, typename... Opts>
+constexpr SmithPredictorResult<T, N> design::smith_predictor(
+    const FOPDT<T>& model,
+    T Ts,
+    const InputDelay<N, S>& delay,
+    const Primary& primary,
+    const Opts&... opts);
+```
+
+Give the delay-free plant $K / (\tau s + 1)$ as `FOPDT{.K, .tau}`, with `L = 0`. The dead time goes in the `InputDelay<N>{theta}`, with $\theta \le N T_s$, and the model is exact for a fraction of a sample. `N` is the number of delay states the runtime holds, and `SmithPredictor` deduces it.
+
+The primary is `design::pid` on the delay-free model at `Ts`: the rule `SIMC`, or the gains you have, `Parallel` or `Standard`. Each takes the PID's options after it. Anything else in the primary's place does not compile: `AMIGO`, which needs a dead time `L > 0`, another rule, or an option given without a primary. The message says what the place takes.
+
+```cpp
+constexpr double kTs = 0.1;
+constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, design::InputDelay<20>{2.0},
+                                            design::SIMC{.tau_c = 2.0}, design::ActuatorLimits{.lower = {0.0}, .upper = {10.0}});
+constexpr auto sp_pi = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, kTs, design::InputDelay<10>{1.0},
+                                               design::Parallel{.Kp = 2.0, .Ki = 0.4});
+```
+
+Note
+
+Compare with the textbook Smith structure: the primary controller is designed for
+
+$G(s)$ alone, and the dead time is compensated by the parallel model path.
+
+- `design::smith_predictor(model, Ts, delay);`: Designs a Smith predictor for a first-order plant with input dead time, its primary a `SIMC` PI on the delay-free model with τc = τ.
+
+```cpp
+template<typename T, size_t N, typename S>
+constexpr SmithPredictorResult<T, N> design::smith_predictor(
+    const FOPDT<T>& model,
+    T Ts,
+    const InputDelay<N, S>& delay);
+```
+
+Shorthand for `smith_predictor(model, Ts, delay, design::SIMC{.tau_c = model.tau})`. It takes no options: to give some, name the primary first, `smith_predictor(model, Ts, delay, primary, opts...)`. It is refused with the same statuses as that overload.
+
+## Input arguments
+
+| Argument | Type | Meaning |
+| --- | --- | --- |
+| `model` | `FOPDT<T>` | Delay-free first-order plant K/(τs + 1), requiring L = 0. |
+| `Ts` | `T` | Controller sample period [s], finite and positive, converted to the model's scalar type. |
+| `delay` | `InputDelay<N, S>` | Input delay θ [s], 0 ≤ θ ≤ N·Ts, in N delay states: a scalar, as there is one input (a `ColVec` does not compile). |
+| `primary` | `SIMC`, `Parallel`, or `Standard` | PID tuning rule on the delay-free model (`SIMC`), or the PID's gains (Parallel, Standard). |
+| `opts` | `Opts...` | Trailing options for the primary PID, under Options. |
+
+## Options
+
+Trailing options may appear in any order, with at most one option of each kind.
+
+`DerivativeFilter`, `SetpointWeights`, and `AntiWindup`: the primary PID's, as on `design::pid` with `SIMC`, `Parallel`, or `Standard`.
+
+### Limits
+
+- `ActuatorLimits`: Bounds the command u, per input.
+
+#### On design::smith_predictor
+
+The primary's. The command `step()` returns is the primary's, clamped into them, and the primary's memory holds against that clamp. Both models run on the clamped command.
+
+Read more about ActuatorLimits →
+
+- `ActuatorRateLimits`: Bounds how fast the command moves, per input, in the input's units per second.
+
+#### On design::smith_predictor
+
+The primary's. The primary holds against that clamp, and both models run on the clamped command.
+
+Read more about ActuatorRateLimits →
+
+### More
+
+- `DerivativeFilter`: Filters a PID's derivative term with a first-order lag, K_d·s/(1 + T_f·s).
+Read more about DerivativeFilter →
+
+- `SetpointWeights`: Weights the setpoint in a 2-DOF PID's proportional and derivative terms, u = Kp(b·r − y) + I + K_d·d/dt(c·r − y).
+Read more about SetpointWeights →
+
+- `AntiWindup`: Sets how fast a PID's integral term or a PR's resonant terms unwind after a clamp, and bounds them.
+Read more about AntiWindup →
+
+## Output arguments
+
+Design result (`SmithPredictorResult`) holding the primary PID's design, the sampled model's coefficients, and the delay in whole samples.
+
+| Member | Meaning |
+| --- | --- |
+| `pid` | Primary PID, designed on the delay-free model at Ts. |
+| `a` | Discrete first-order model pole a = exp(−Ts/τ). |
+| `b` | Delay-free model's gain on u[k], K(1 − a) (ZOH). |
+| `b_fresh` | Delayed model's gain on u[k−d], the input held from τf to the end of the period. |
+| `b_stale` | Delayed model's gain on u[k−d−1], the input held before τf (0 for a delay of whole samples). |
+| `delay_samples` | Whole-sample delay count d (≤ N). |
+| `Ts` | Fixed-rate tick sample period [s]. |
+| `K` | Continuous plant static gain K. |
+| `tau` | Continuous plant time constant τ [s]. |
+| `delay` | Input delay θ = d·Ts + τf [s], the `InputDelay`'s. |
+| `success` | True when status == `DesignStatus::ok`. |
+| `status` | `DesignStatus::ok`, or the reason the design failed. |
+
+The result runs as `SmithPredictor`, or by name with `Law<kRes, T>`.
+
+## Errors
+
+| DesignStatus | When |
+| --- | --- |
+| `invalid_sample_time` | `Ts` is not finite and positive. |
+| `invalid_parameter` | `K` is zero or not finite, `tau` is not finite and positive, `L` is not 0, the delay is outside `[0, N * Ts]`, or a gain of the sampled model is not finite or `b` is 0. When `design::pid` refuses the primary, this design fails with the same status. |
+
+## Algorithm
+
+The plant is the delay-free plant G behind the input delay θ:
+
+$$
+G_p(s) = G(s)\,e^{-s\theta},\qquad \theta = d\,T_s + \tau_f,\quad 0 \le \tau_f < T_s .
+$$
+
+The internal model is the first-order $\hat{G}(s) = K/(\tau s + 1)$ under ZOH at $T_s$. The predictor runs it twice, without the delay and with it:
+
+$$
+\hat{y}^{+} = a\hat{y} + b\,u_k,\qquad
+   \hat{y}_d^{+} = a\hat{y}_d + b_{\mathrm{fresh}}\,u_{k-d} + b_{\mathrm{stale}}\,u_{k-d-1} .
+$$
+
+The delayed model is exact for a fraction of a sample, as `discretize`'s `InputDelay` is. Each tick takes the delay out of the feedback and runs the primary controller $C$ on it,
+
+$$
+y_{\mathrm{pred}} = y + \hat{y} - \hat{y}_d,\qquad
+   u_k = C(r,\, y_{\mathrm{pred}}),
+$$
+
+then steps both models on the command $u_k$. Here $a = e^{-T_s/\tau}$ and $b = b_{\mathrm{fresh}} + b_{\mathrm{stale}} = K(1 - a)$, so the two models settle on the same output, and $b_{\mathrm{stale}} = 0$ for a delay of whole samples.
+
+## References
+
+- O.J.M. Smith, "Closer control of loops with dead time," Chem. Eng. Prog., 1957
+- Åström & Hägglund, "Advanced PID Control" (2006), §7.5 (Smith predictor)
+- "Control of Dead-time Processes" (Normey-Rico & Camacho, 2007): internal stability of the Smith structure on unstable plants
+
+## See also
+
+- `design::SIMC` — delay-free `SIMC` tuning (L = 0)

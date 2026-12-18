@@ -1,0 +1,285 @@
+# Damp
+
+> Header-only C++20 control library for embedded systems. It designs controllers, estimators, and filters (LQR, LQI, LQG, MPC, PID, Kalman, IIR, FIR, and more) at compile time, and runs each as a small object, stack-only, on an MCU.
+
+Version 0.6.1. Boost Software License 1.0. Source: https://github.com/Wetmelon/damp
+
+This file is for AI assistants that write code with Damp. Every page it links is plain Markdown. [llms-full.txt](https://wetmelon.github.io/damp/llms-full.txt) has the docs, the main design calls, and every option and spec in one file, about 120,000 tokens.
+
+## Write Damp code like this
+
+```cpp
+#include "damp/control.hpp"
+using namespace damp;
+
+constexpr double kTs = 0.01; // [s]
+constexpr StateSpace plant{.A = {{0.0, 1.0}, {-1.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}}; // continuous
+
+// State feedback with integral action and limits
+static constexpr auto kLqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
+    design::IntegralAction{.Q = 80.0}, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}});
+static constinit Law<kLqi, float> lqi; // each tick: u = lqi.step(y_ref, x);
+
+// PID from a first-order-plus-dead-time model and a tuning rule
+static constexpr auto kPid = design::pid(design::FOPDT{.K = 2.0, .L = 0.05, .tau = 0.8}, kTs, design::SIMC{.tau_c = 0.1},
+    design::ActuatorLimits{.lower = {0.0}, .upper = {12.0}});
+static constinit Law<kPid, float> pid; // each tick: u = pid.step(r, y);
+
+// State feedback on a Kalman filter's estimate, holding the output at y_ref
+static constexpr auto kLqg = design::state_feedback(plant, kTs, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
+    design::KalmanNoise{.Q = diag(0.1, 0.1), .R = 1e-4}, design::TrackedOutputs{});
+static constinit Law<kLqg, float> lqg; // each tick: u = lqg.step(y_ref, y);
+
+// A 50 Hz notch
+static constexpr auto kNotch = design::notch({.center = 50.0, .Q = 5.0}, 1e-3);
+static constinit Law<kNotch, float> notch; // each sample: y = notch.step(x);
+```
+
+## Rules
+
+- Damp needs GCC 13.3 or newer, or Clang 19 or newer, with `-std=c++20`. MSVC isn't supported.
+- `damp/control.hpp` is the whole firmware API. Bode plots, simulation, and the `matlab::` aliases are in `damp/workbench.hpp`, which is for the host only.
+- Every design call has one shape: `design::fn(plant, [Ts,] spec, options...)`. Options are types, such as `design::ActuatorLimits{...}`. They go last, in any order, with at most one of each kind. There is no options struct.
+- Give a continuous plant and `Ts`. The design discretizes the plant, the cost, and the noise itself, so don't scale `Q` or `R` by `Ts`.
+- On a continuous plant, `KalmanNoise`'s `.Q` is a noise density and `.R` is the variance of one reading.
+- Put limits in the design, with `ActuatorLimits` and `ActuatorRateLimits`. The law then clamps its command, and its memory holds against the clamp. Rate limits are per second, not per tick. If a later stage clamps the command, report it with `law.back_calculate(u_sat)`.
+- A plain LQR or MPC is a regulator: `step(x)`. It takes a `y_ref` only with `TrackedOutputs`, an `IntegralAction`, or a disturbance model.
+- `step` returns a number when the law has one input, and a `ColVec` otherwise.
+- An estimator on its own takes `update(y)` with each reading, gives `state()`, and takes `predict(u)` with the input applied until the next reading. A law with an estimator does both in its `step`.
+- Deploy a `constexpr` design as `Law<kRes, float>`, whose gains are constants. Use `Law<kRes, float>::Tunable` to change gains or limits at run time, and `::Dense` for a redesign of the same shape.
+- A `constexpr` design that fails doesn't compile. For a design made at run time, check `res.success` before the first tick (`res.status` says why it failed), and build the runtime from the result, which deduces its type: `LQR law{res.as<float>()};`, `PIDController pid{res.as<float>()};`. Keep `design::` calls out of interrupts.
+- Units: filter cutoffs, centers, and the PLLs' nominal frequency are in Hz. Loop bandwidths, crossovers, and poles are in rad/s. Times are in seconds. Each page gives the unit of every field.
+- There is no heap, and nothing throws. Use `damp::` math on the target, not `std::`.
+- The API changes between 0.x versions. Check a name on its page before using it, because code written for an older version may not compile. The [reference index](https://wetmelon.github.io/damp/reference-index.md) has every public name.
+
+## Docs
+
+- [Getting started](https://wetmelon.github.io/damp/getting-started.md): Damp designs a control law or an estimator from a model of your plant, at compile time or at startup. The result is a small object that you call on every tick.
+- [Find a tool](https://wetmelon.github.io/damp/find-a-tool.md): Start from the task, or from the name you know. On the site, the search box finds both.
+- [Guide](https://wetmelon.github.io/damp/guide.md): How a design runs on the target: where its gains live, how it handles delays and limits, who may change it, and the order of a tick. New to Damp? Begin with…
+- [Examples](https://wetmelon.github.io/damp/examples.md): The examples are the place to start with Damp. Copy a design-is-deploy demo from control/ or estimation/, then change its nameplate, its plant, and its…
+
+## State feedback and MPC
+
+- [design::state_feedback](https://wetmelon.github.io/damp/design.state_feedback.md): Designs a linear state-feedback law, u = u* − K·(x − x*), about zero or about a steady state that holds y_ref.
+- [design::mpc](https://wetmelon.github.io/damp/design.mpc.md): Designs a model-predictive controller (MPC), which plans the moves Δu each tick by solving a quadratic program (QP) within the limits on the plant.
+- [design::state_feedforward](https://wetmelon.github.io/damp/design.state_feedforward.md): Computes the feedforward input for a state reference by inverting the model.
+- [design::output_inverse](https://wetmelon.github.io/damp/design.output_inverse.md): Computes a stable inverse of a model, which gives the state and the input that make its outputs follow a reference.
+- [design::close_loop](https://wetmelon.github.io/damp/design.close_loop.md): Closes a designed inner law on its plant, and gives the closed loop as the plant of an outer design.
+- [Law](https://wetmelon.github.io/damp/runtime.Law.md): Gives the runtime a design deploys as, from the design's result: Law<kRes, float> law;.
+- [StateFeedback](https://wetmelon.github.io/damp/runtime.StateFeedback.md): Runs a state-feedback law, u = u* − K·(x̂ − x*), on the measured state or on an estimator's estimate of it.
+- [MPC](https://wetmelon.github.io/damp/runtime.MPC.md): Runs a model-predictive controller on the measured state, or on an estimator's estimate of it.
+- [StateFeedforward](https://wetmelon.github.io/damp/runtime.StateFeedforward.md): Runs a plant-inversion feedforward: the input that moves the model from one state reference to the next.
+- [OutputInverse](https://wetmelon.github.io/damp/runtime.OutputInverse.md): Runs a stable inverse of a model: the state and the input that make its outputs follow a reference over a preview.
+- [design::discretize_lqr_cost](https://wetmelon.github.io/damp/design.discretize_lqr_cost.md): Converts a continuous LQ cost to the weights per step that give the same cost when the input is held over each period.
+- [design::suggest_mpc_horizon](https://wetmelon.github.io/damp/design.suggest_mpc_horizon.md): Suggests the prediction and control horizons, NP and NC, of a design::mpc.
+- [design::maximal_invariant_set](https://wetmelon.github.io/damp/design.maximal_invariant_set.md): Computes the largest set of states from which a closed loop keeps its limits at every later step.
+
+## PID and single-loop control
+
+- [design::pid](https://wetmelon.github.io/damp/design.pid.md): Designs a PID controller from what you know of the plant, or from gains you already have, deployed at Ts.
+- [design::pr](https://wetmelon.github.io/damp/design.pr.md): Designs a proportional-resonant (PR) controller, the AC counterpart of a PI.
+- [design::lead_lag](https://wetmelon.github.io/damp/design.lead_lag.md): Designs a lead-lag compensator for classical loop shaping: first-order sections in series, $C(s) = \prod K_i(s + z_i)/(s + p_i)$.
+- [design::lead](https://wetmelon.github.io/damp/design.lead.md): Designs a first-order lead compensator $C(s) = K(s + z)/(s + p)$ with $z < p$.
+- [design::lag](https://wetmelon.github.io/damp/design.lag.md): Designs a first-order lag compensator $C(s) = K(s + z)/(s + p)$ with $z > p$.
+- [design::smc](https://wetmelon.github.io/damp/design.smc.md): Designs a first-order sliding-mode controller for a SISO plant $\ddot y = f + b_0 u$.
+- [design::stsmc](https://wetmelon.github.io/damp/design.stsmc.md): Designs a super-twisting controller, a second-order sliding mode, for a sliding variable of relative degree 1, $\dot s = u + d$.
+- [design::adrc](https://wetmelon.github.io/damp/design.adrc.md): Designs a linear active disturbance rejection controller (ADRC) for a first- or second-order plant $y^{(n)} = f + b_0 u$.
+- [design::smith_predictor](https://wetmelon.github.io/damp/design.smith_predictor.md): Designs a Smith predictor, the dead-time compensator for a single loop whose delay spans many samples.
+- [design::repetitive](https://wetmelon.github.io/damp/design.repetitive.md): Designs a plug-in repetitive controller, which rejects a periodic reference or disturbance and all its harmonics with one delay loop.
+- [design::esc](https://wetmelon.github.io/damp/design.esc.md): Designs an extremum-seeking controller, which drives an input û toward the extremum of an unknown input-to-objective map J(u).
+- [PIDController](https://wetmelon.github.io/damp/runtime.PIDController.md): Runs a PID controller with two degrees of freedom, or the P, the PI, or the PD within it.
+- [PRController](https://wetmelon.github.io/damp/runtime.PRController.md): Runs a proportional-resonant (PR) controller, which tracks a sine at its resonance without steady-state error.
+- [LeadLagController](https://wetmelon.github.io/damp/runtime.LeadLagController.md): Runs a lead-lag compensator, first-order sections in series, on the tracking error.
+- [SMCController](https://wetmelon.github.io/damp/runtime.SMCController.md): Runs a first-order sliding-mode controller, which drives the tracking error onto a line in the error and error-rate plane and holds it there.
+- [STSMCController](https://wetmelon.github.io/damp/runtime.STSMCController.md): Runs a super-twisting controller, a sliding mode with a continuous command.
+- [ADRCController](https://wetmelon.github.io/damp/runtime.ADRCController.md): Runs an active disturbance rejection controller (ADRC), which estimates the total disturbance on a first- or second-order plant and cancels it.
+- [SmithPredictor](https://wetmelon.github.io/damp/runtime.SmithPredictor.md): Runs a Smith predictor: a primary controller on the plant's output with the dead time taken out of the feedback.
+- [RepetitiveController](https://wetmelon.github.io/damp/runtime.RepetitiveController.md): Runs a repetitive controller beside a base controller, and learns the correction that cancels a periodic error.
+- [ExtremumSeekingController](https://wetmelon.github.io/damp/runtime.ExtremumSeekingController.md): Runs an extremum-seeking controller, which moves an input toward the maximum or the minimum of a measured objective without a model.
+- [Cascade](https://wetmelon.github.io/damp/runtime.Cascade.md): Runs two SISO controllers in cascade: the outer one's command is the inner one's reference.
+- [SwitchedController](https://wetmelon.github.io/damp/runtime.SwitchedController.md): Switches one command between three SISO controllers, a normal one, an experiment, and a backup, without a bump.
+- [design::lead_lag_direct](https://wetmelon.github.io/damp/design.lead_lag_direct.md): Builds one first-order section $C(s) = K(s + z)/(s + p)$ as given: a lead when $z < p$, a lag when $z > p$.
+- [design::repetitive_binomial](https://wetmelon.github.io/damp/design.repetitive_binomial.md): Designs a repetitive controller whose robustness filter is a zero-phase binomial filter of half-width M.
+- [design::esc_mppt](https://wetmelon.github.io/damp/design.esc_mppt.md): Designs a maximum-power-point tracker (MPPT): design::esc with two defaults of its own.
+- [design::damping_ratio_from_overshoot_percent](https://wetmelon.github.io/damp/design.damping_ratio_from_overshoot_percent.md): Converts the overshoot you allow in a step response to a damping ratio, for a rule that takes one, such as design::PolePlacement.
+- [design::phase_margin_from_damping_ratio](https://wetmelon.github.io/damp/design.phase_margin_from_damping_ratio.md): Converts the damping ratio you want of the closed loop to a phase margin, for a rule that takes one, such as design::LoopShape.
+
+## Estimation
+
+- [design::kalman](https://wetmelon.github.io/damp/design.kalman.md): Designs a steady-state Kalman filter, which estimates a plant's states from noisy readings with a constant gain.
+- [design::observer](https://wetmelon.github.io/damp/design.observer.md): Designs a state observer, which estimates a plant's states from its readings with a constant gain.
+- [design::mhe](https://wetmelon.github.io/damp/design.mhe.md): Designs a moving-horizon estimator (MHE), which fits the last NH + 1 states to the readings and holds the estimate inside limits.
+- [design::eso](https://wetmelon.github.io/damp/design.eso.md): Designs an extended-state observer (ESO), which estimates a plant's output, its derivatives, and the lumped disturbance on it (model error, load, unknown input).
+- [design::dob](https://wetmelon.github.io/damp/design.dob.md): Designs a first-order disturbance observer (DOB), which estimates a disturbance from the error of your own model's prediction.
+- [design::classical_dob](https://wetmelon.github.io/damp/design.classical_dob.md): Designs a classical disturbance observer (Ohnishi's DOB, Pₙ⁻¹·Q), which adds to an existing controller an estimate of the disturbance at the plant's input.
+- [design::encoder_tracker](https://wetmelon.github.io/damp/design.encoder_tracker.md): Designs an encoder tracker, which gives position and smoothed speed from absolute counts.
+- [design::state_variable_filter](https://wetmelon.github.io/damp/design.state_variable_filter.md): Designs a state-variable filter, which gives a signal's filtered value and its first and second derivatives without differentiating it.
+- [KalmanFilter](https://wetmelon.github.io/damp/runtime.KalmanFilter.md): Runs the recursive Kalman filter of a linear model, which propagates the estimate and its covariance each tick.
+- [FixedGainObserver](https://wetmelon.github.io/damp/runtime.FixedGainObserver.md): Runs a state observer with a constant gain: a steady-state Kalman gain, one that places the error poles, or one you give.
+- [ExtendedKalmanFilter](https://wetmelon.github.io/damp/runtime.ExtendedKalmanFilter.md): Runs an extended Kalman filter, which estimates the state of a nonlinear model by linearizing it at the estimate.
+- [UnscentedKalmanFilter](https://wetmelon.github.io/damp/runtime.UnscentedKalmanFilter.md): Runs an unscented Kalman filter, which estimates the state of a nonlinear model from sigma points, without a Jacobian.
+- [ErrorStateKalmanFilter](https://wetmelon.github.io/damp/runtime.ErrorStateKalmanFilter.md): Runs an error-state Kalman filter, which estimates the small error of a state you integrate yourself.
+- [MHE](https://wetmelon.github.io/damp/runtime.MHE.md): Runs a moving-horizon estimator, which fits the states over a window of samples to the readings and holds the estimate inside limits.
+- [ESO](https://wetmelon.github.io/damp/runtime.ESO.md): Runs an extended-state observer, which estimates a plant's output, its derivative and the lumped disturbance on it.
+- [DOB](https://wetmelon.github.io/damp/runtime.DOB.md): Runs a first-order disturbance observer, which estimates a disturbance from the error of your model's prediction and subtracts it from the command.
+- [ClassicalDOB](https://wetmelon.github.io/damp/runtime.ClassicalDOB.md): Runs a classical disturbance observer, which estimates the disturbance at the plant's input and subtracts it from your controller's command.
+- [EncoderTracker](https://wetmelon.github.io/damp/runtime.EncoderTracker.md): Tracks an encoder's position and smoothed speed from absolute counts.
+- [StateVariableFilter](https://wetmelon.github.io/damp/runtime.StateVariableFilter.md): Runs a state-variable filter on several signals at once, for their filtered values and first two derivatives.
+- [design::discretize_process_noise](https://wetmelon.github.io/damp/design.discretize_process_noise.md): Converts a process-noise density on a continuous plant to the covariance per step of its sampled model.
+
+## Attitude and navigation
+
+- [design::complementary](https://wetmelon.github.io/damp/design.complementary.md): Designs a complementary filter, which fuses a rate with a reading of the same quantity.
+- [design::madgwick](https://wetmelon.github.io/damp/design.madgwick.md): Designs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a magnetometer.
+- [design::mahony](https://wetmelon.github.io/damp/design.mahony.md): Designs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a gyroscope, an accelerometer, and a magnetometer.
+- [design::eskf_imu](https://wetmelon.github.io/damp/design.eskf_imu.md): Designs an attitude filter for an IMU without a magnetometer, which estimates an orientation and the gyroscope's bias with their covariance.
+- [design::eskf_marg](https://wetmelon.github.io/damp/design.eskf_marg.md): Designs an attitude filter for an IMU with a magnetometer, which estimates an orientation and the gyroscope's bias with their covariance.
+- [design::ins_eskf](https://wetmelon.github.io/damp/design.ins_eskf.md): Designs the filter of a strapdown inertial navigator, which estimates position, velocity, orientation, and the IMU's biases.
+- [ComplementaryFilter](https://wetmelon.github.io/damp/runtime.ComplementaryFilter.md): Fuses a rate that drifts with an absolute reading that is noisy, to estimate an orientation or one scalar.
+- [MadgwickFilter](https://wetmelon.github.io/damp/runtime.MadgwickFilter.md): Runs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a magnetometer by gradient descent.
+- [MahonyFilter](https://wetmelon.github.io/damp/runtime.MahonyFilter.md): Runs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a gyroscope, an accelerometer, and a magnetometer.
+- [ESKFOrientationFilter](https://wetmelon.github.io/damp/runtime.ESKFOrientationFilter.md): Runs an error-state Kalman filter that estimates an orientation and the gyroscope's bias from an IMU, with or without a magnetometer.
+- [InsNavigator](https://wetmelon.github.io/damp/runtime.InsNavigator.md): Runs a strapdown inertial navigator, which estimates position, velocity, orientation, and the IMU's biases from an IMU and aiding readings.
+- [Strapdown mechanization](https://wetmelon.github.io/damp/block.strapdown-mechanization.md): ImuSample, InsState, NavFrame, gravity_nav, ned_from_enu, enu_from_ned, mechanize_step_from_corrected, mechanize_step, specific_force_at_rest
+
+## Filters
+
+- [design::lowpass_1st](https://wetmelon.github.io/damp/design.lowpass_1st.md): Designs a first-order low-pass, which smooths a signal and rolls off at 20 dB per decade above its cutoff.
+- [design::lowpass_2nd](https://wetmelon.github.io/damp/design.lowpass_2nd.md): Designs a second-order low-pass with a quality factor you set, which rolls off at 40 dB per decade above its cutoff.
+- [design::lowpass](https://wetmelon.github.io/damp/design.lowpass.md): Designs a Butterworth low-pass of order 1 to 4, the filter with the flattest passband for its order.
+- [design::lowpass_sections](https://wetmelon.github.io/damp/design.lowpass_sections.md): Designs a Butterworth low-pass of any order as a cascade of second-order sections.
+- [design::highpass_1st](https://wetmelon.github.io/damp/design.highpass_1st.md): Designs a first-order high-pass (a washout), which removes the DC part and the slow drift of a signal and passes its fast changes.
+- [design::highpass_2nd](https://wetmelon.github.io/damp/design.highpass_2nd.md): Designs a second-order high-pass with a quality factor you set, which removes the DC part and the slow drift of a signal.
+- [design::highpass_sections](https://wetmelon.github.io/damp/design.highpass_sections.md): Designs a Butterworth high-pass of any order as a cascade of second-order sections.
+- [design::bandpass](https://wetmelon.github.io/damp/design.bandpass.md): Designs a second-order band-pass, which passes a band around one frequency and rejects DC and high frequencies.
+- [design::notch](https://wetmelon.github.io/damp/design.notch.md): Designs a notch, which removes a narrow band around one frequency.
+- [design::fir](https://wetmelon.github.io/damp/design.fir.md): Designs a FIR filter with linear phase by the window method.
+- [FirstOrderSection](https://wetmelon.github.io/damp/runtime.FirstOrderSection.md): Runs a first-order IIR section, such as a high-pass (washout) or a low-pass.
+- [Biquad](https://wetmelon.github.io/damp/runtime.Biquad.md): Runs a second-order IIR section, such as a notch or a band-pass.
+- [BiquadCascade](https://wetmelon.github.io/damp/runtime.BiquadCascade.md): Runs an IIR filter of any order as second-order sections in series.
+- [LowPass](https://wetmelon.github.io/damp/runtime.LowPass.md): Runs a low-pass of order N as one difference equation.
+- [FirFilter](https://wetmelon.github.io/damp/runtime.FirFilter.md): Runs a FIR filter, such as a low-pass with linear phase.
+- [NlmsFilter](https://wetmelon.github.io/damp/runtime.NlmsFilter.md): Runs a FIR filter that learns its weights from a desired signal (normalized LMS).
+- [MovingAverage](https://wetmelon.github.io/damp/runtime.MovingAverage.md): Averages the last N samples, which smooths a signal and removes a ripple with its harmonics.
+- [MedianFilter](https://wetmelon.github.io/damp/runtime.MedianFilter.md): Removes spikes from a signal by taking the median of its last N samples.
+- [Delay](https://wetmelon.github.io/damp/runtime.Delay.md): Delays a signal by a whole number of samples.
+- [design::peaking](https://wetmelon.github.io/damp/design.peaking.md): Designs a peaking section, which boosts or cuts a band around one frequency.
+- [design::lowshelf](https://wetmelon.github.io/damp/design.lowshelf.md): Designs a low shelf, which boosts or cuts every frequency below a corner.
+- [design::highshelf](https://wetmelon.github.io/damp/design.highshelf.md): Designs a high shelf, which boosts or cuts every frequency above a corner.
+- [design::allpass](https://wetmelon.github.io/damp/design.allpass.md): Designs a second-order all-pass, which shifts the phase around one frequency and leaves the gain at 1.
+- [design::second_order_sections](https://wetmelon.github.io/damp/design.second_order_sections.md): Factors a discrete filter of any order into a cascade of second-order sections.
+- [design::to_coeffs](https://wetmelon.github.io/damp/design.to_coeffs.md): Converts a first-order or second-order model to the coefficients of the section that runs it.
+
+## PLLs and signal analysis
+
+- [design::pll](https://wetmelon.github.io/damp/design.pll.md): Designs a phase-locked loop (PLL) for grid and signal synchronization.
+- [design::sogi_fll](https://wetmelon.github.io/damp/design.sogi_fll.md): Designs a second-order generalized integrator (SOGI) with a frequency loop that tunes the integrator's center frequency to the input's dominant tone.
+- [design::exact_differentiator](https://wetmelon.github.io/damp/design.exact_differentiator.md): Designs Levant's robust exact differentiator, a first-order sliding-mode observer of a signal and its derivative.
+- [PLL](https://wetmelon.github.io/damp/runtime.PLL.md): Runs the phase-locked loop of a design::pll, its type deduced from the input the design locks to.
+- [ThreePhasePLL](https://wetmelon.github.io/damp/runtime.ThreePhasePLL.md): Locks to the phase and the frequency of a balanced three-phase signal.
+- [SinglePhasePLL](https://wetmelon.github.io/damp/runtime.SinglePhasePLL.md): Locks to the phase and the frequency of a single-phase signal.
+- [DSOGIPLL](https://wetmelon.github.io/damp/runtime.DSOGIPLL.md): Locks to the phase and the frequency of an unbalanced or distorted three-phase signal's positive sequence.
+- [SOGIFLL](https://wetmelon.github.io/damp/runtime.SOGIFLL.md): Runs a frequency-locked loop on a quadrature generator, which tracks and filters its input's dominant tone.
+- [SOGI](https://wetmelon.github.io/damp/runtime.SOGI.md): Generates a signal's in-phase and quadrature pair about one frequency, which each tick sets.
+- [MSTOGI](https://wetmelon.github.io/damp/runtime.MSTOGI.md): Generates a signal's in-phase and quadrature pair about one frequency, the quadrature free of the input's DC offset.
+- [RobustExactDifferentiator](https://wetmelon.github.io/damp/runtime.RobustExactDifferentiator.md): Runs an exact differentiator, which estimates a signal's derivative without differencing its noise.
+- [Goertzel](https://wetmelon.github.io/damp/runtime.Goertzel.md): Measures a signal's amplitude and phase at one known frequency, over blocks of samples.
+- [HarmonicAnalyzer](https://wetmelon.github.io/damp/runtime.HarmonicAnalyzer.md): Measures a signal's fundamental and its harmonics, with their total harmonic distortion, over blocks of samples.
+- [design::sogi](https://wetmelon.github.io/damp/design.sogi.md): Designs a second-order generalized integrator (SOGI) as a state-space model, which band-passes a signal about one frequency and gives the same signal 90° behind.
+- [design::mstogi](https://wetmelon.github.io/damp/design.mstogi.md): Designs a mixed second- and third-order generalized integrator (MSTOGI) as a state-space model, which band-passes a signal about one frequency and gives the same signal 90° behind, free of the input's DC offset.
+
+## Identification
+
+- [design::rls](https://wetmelon.github.io/damp/design.rls.md): Designs a recursive least-squares (RLS) estimator for a linear-in-parameters regression $y = \phi^\top \theta + e$ with NP parameters.
+- [design::first_order_plant_estimator](https://wetmelon.github.io/damp/design.first_order_plant_estimator.md): Designs an online grey-box estimator for a first-order plant $\tau \dot y + y = K u$.
+- [design::parameter_drift_monitor](https://wetmelon.github.io/damp/design.parameter_drift_monitor.md): Designs a monitor that detects when the plant has moved away from its model.
+- [design::relay_test](https://wetmelon.github.io/damp/design.relay_test.md): Designs Åström and Hägglund's relay-feedback experiment, which finds a plant's ultimate point.
+- [design::fit_friction](https://wetmelon.github.io/damp/design.fit_friction.md): Fits the Stribeck friction curve of an axis to the forces that hold it at a set of steady speeds.
+- [RLS](https://wetmelon.github.io/damp/runtime.RLS.md): Runs a recursive least-squares estimator, which fits a linear regression's NP parameters to one sample at a time.
+- [FirstOrderPlantEstimator](https://wetmelon.github.io/damp/runtime.FirstOrderPlantEstimator.md): Estimates a first-order plant's gain K and time constant τ online, from its output and input samples.
+- [ParameterDriftMonitor](https://wetmelon.github.io/damp/runtime.ParameterDriftMonitor.md): Detects when a plant has moved away from its model, by comparing a fast average of the model's residual with a slow one.
+- [AdaptationGate](https://wetmelon.github.io/damp/runtime.AdaptationGate.md): Decides whether a new set of parameter estimates is safe to apply, from its confidence and its change.
+- [RelayAutotuner](https://wetmelon.github.io/damp/runtime.RelayAutotuner.md): Runs a relay-feedback test, which measures a plant's ultimate gain and period from the limit cycle it drives.
+- [FrequencyResponseEstimator](https://wetmelon.github.io/damp/runtime.FrequencyResponseEstimator.md): Measures a plant's frequency response at a table of frequencies, from its input and output samples.
+- [LuGre](https://wetmelon.github.io/damp/runtime.LuGre.md): Runs the LuGre friction model, which covers presliding and breakaway as well as steady sliding.
+- [design::extract_frf_features](https://wetmelon.github.io/damp/design.extract_frf_features.md): Extracts the resonances and the anti-resonances of a measured frequency response in one call.
+- [design::extract_modes](https://wetmelon.github.io/damp/design.extract_modes.md): Extracts the resonances of a measured frequency response, with the frequency, the damping ratio, and the gain of each.
+- [design::extract_valleys](https://wetmelon.github.io/damp/design.extract_valleys.md): Extracts the anti-resonances of a measured frequency response, with the frequency, the damping ratio, and the gain of each.
+- [design::margins_from_frf](https://wetmelon.github.io/damp/design.margins_from_frf.md): Computes the gain and phase margins of a loop from its measured frequency response.
+
+## Test signals
+
+- [design::step](https://wetmelon.github.io/damp/design.step.md): Designs a single step of a command, held for a set time or until the plant's output settles.
+- [design::step_train](https://wetmelon.github.io/damp/design.step_train.md): Designs a step train, which alternates a command between two opposite levels for a set number of cycles.
+- [design::ramp](https://wetmelon.github.io/damp/design.ramp.md): Designs a ramp, which moves a command from 0 to a target at a constant rate and holds it there.
+- [design::impulse](https://wetmelon.github.io/damp/design.impulse.md): Designs an impulse, a rectangular pulse of a set height and width, then 0.
+- [design::chirp](https://wetmelon.github.io/damp/design.chirp.md): Designs a chirp, a sine whose frequency sweeps from one value to another over a set time.
+- [design::prbs](https://wetmelon.github.io/damp/design.prbs.md): Designs a pseudo-random binary sequence (PRBS), which switches a command between two opposite levels in a fixed, repeatable pattern.
+- [design::multi_sine](https://wetmelon.github.io/damp/design.multi_sine.md): Designs a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose.
+- [design::stepped_sine](https://wetmelon.github.io/damp/design.stepped_sine.md): Designs a stepped sine, which runs a sine at one frequency after another from a table.
+- [Step](https://wetmelon.github.io/damp/runtime.Step.md): Generates a single step of a command, held for a set time or until the plant's output settles.
+- [StepTrain](https://wetmelon.github.io/damp/runtime.StepTrain.md): Generates a step train, which alternates a command between two opposite levels for a set number of cycles.
+- [Ramp](https://wetmelon.github.io/damp/runtime.Ramp.md): Generates a ramp, which moves a command from 0 to a target at a constant rate and holds it there.
+- [Impulse](https://wetmelon.github.io/damp/runtime.Impulse.md): Generates an impulse, a rectangular pulse of a set height and width, then 0.
+- [Chirp](https://wetmelon.github.io/damp/runtime.Chirp.md): Generates a chirp, a sine whose frequency sweeps from one value to another over a set time.
+- [PRBS](https://wetmelon.github.io/damp/runtime.PRBS.md): Generates a pseudo-random binary sequence, which switches a command between two opposite levels in a fixed, repeatable pattern.
+- [MultiSine](https://wetmelon.github.io/damp/runtime.MultiSine.md): Generates a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose.
+- [SteppedSine](https://wetmelon.github.io/damp/runtime.SteppedSine.md): Generates a stepped sine, which runs a sine at one frequency after another from a table.
+- [design::schroeder_multi_sine](https://wetmelon.github.io/damp/design.schroeder_multi_sine.md): Designs a multi-sine whose phases follow Schroeder's rule, which keeps the peak of the sum low.
+- [design::with_schroeder_phases](https://wetmelon.github.io/damp/design.with_schroeder_phases.md): Sets the phases of a multi-sine's tones by Schroeder's rule, which keeps the peak of the sum low.
+
+## Models
+
+- [design::linearize](https://wetmelon.github.io/damp/design.linearize.md): Linearizes a nonlinear model about an operating point, to give a design its linear plant.
+- [design::trim](https://wetmelon.github.io/damp/design.trim.md): Finds the state and input at which a nonlinear model rests, as an operating point to linearize it about.
+- [design::minreal](https://wetmelon.github.io/damp/design.minreal.md): Reduces a model to a minimal realization, without the modes that its inputs cannot move or its outputs do not show.
+- [design::balanced_reduction](https://wetmelon.github.io/damp/design.balanced_reduction.md): Reduces a stable model to NR states, the ones that carry the most from input to output.
+- [design::eliminate_states](https://wetmelon.github.io/damp/design.eliminate_states.md): Eliminates chosen states of a model, such as a motor's fast electrical pole, and keeps the others physical.
+- [design::minreal_zpk](https://wetmelon.github.io/damp/design.minreal_zpk.md): Cancels the zeros of a zero-pole-gain model that match one of its poles.
+- [design::balanced_realization](https://wetmelon.github.io/damp/design.balanced_realization.md): Transforms a stable model to balanced coordinates, where each state is as controllable as it is observable.
+- [design::hankel_singular_values](https://wetmelon.github.io/damp/design.hankel_singular_values.md): Computes the Hankel singular values of a stable model, which measure how much each balanced state carries from input to output.
+- [design::pade_delay_1st](https://wetmelon.github.io/damp/design.pade_delay_1st.md): Approximates a time delay by a first-order rational transfer function (Padé).
+- [design::pade_delay_2nd](https://wetmelon.github.io/damp/design.pade_delay_2nd.md): Approximates a time delay by a second-order rational transfer function (Padé).
+
+## QP solvers and safety filters
+
+- [design::solve_qp](https://wetmelon.github.io/damp/design.solve_qp.md): Solves a small, dense quadratic program exactly, to the rounding of its scalar type.
+- [design::solve_qp_admm](https://wetmelon.github.io/damp/design.solve_qp_admm.md): Solves a convex quadratic program to a set tolerance, also where its Hessian is only positive semidefinite.
+- [design::solve_qp_interior_point](https://wetmelon.github.io/damp/design.solve_qp_interior_point.md): Solves a quadratic program in about the same number of steps however many constraints bind, typically 10 to 30.
+- [design::solve_miqp](https://wetmelon.github.io/damp/design.solve_miqp.md): Solves a quadratic program in which the variables you mark must be integers.
+- [ActionGovernor](https://wetmelon.github.io/damp/runtime.ActionGovernor.md): Projects a controller's command onto linear limits, and holds the last safe command when it cannot.
+- [WarmStartActiveSetSolver](https://wetmelon.github.io/damp/runtime.WarmStartActiveSetSolver.md): Solves a tick's QP by the active set, starting from the last tick's: the default of MPC and MHE.
+- [ActiveSetSolver](https://wetmelon.github.io/damp/runtime.ActiveSetSolver.md): Solves a tick's QP by the active set from the beginning, and keeps nothing between ticks.
+- [AdmmSolver](https://wetmelon.github.io/damp/runtime.AdmmSolver.md): Solves a tick's QP by ADMM to a set tolerance, starting from the last tick's solution.
+- [InteriorPointSolver](https://wetmelon.github.io/damp/runtime.InteriorPointSolver.md): Solves a tick's QP by an interior-point method, in about as many steps however many limits bind.
+- [design::project_affine](https://wetmelon.github.io/damp/design.project_affine.md): Finds the command nearest a desired one that meets a set of linear inequalities, for example limits that couple several actuators or the row of a control barrier function.
+- [design::cbf_relative_degree_1](https://wetmelon.github.io/damp/design.cbf_relative_degree_1.md): Builds the inequality on the command that keeps a system in its safe set, from a control barrier function of relative degree one.
+- [design::unbounded_bound](https://wetmelon.github.io/damp/design.unbounded_bound.md): Returns the sentinel to write in a bound vector where a row has no limit: the largest finite value of T.
+
+## Toolbox
+
+- [Signal conditioning](https://wetmelon.github.io/damp/block.signal-conditioning.md): SlewLimiter, Hysteresis, SignalRange, RangeMonitor, AnalogCrossResult, SignalStatus, AnalogCrossMode, AnalogCrossStatus, deadband, deadband, inverse_deadband, inverse_deadband, soft_sign, inverse_deadband_soft, inverse_deadband_sine, scaled_deadband, expo, is_valid, is_fault, classify_range, is_usable, cross_check_analog
+- [Scaling](https://wetmelon.github.io/damp/block.scaling.md): AffineCal, lerp, inverse_lerp, rescale, two_point_cal, poly_horner
+- [Lookup tables](https://wetmelon.github.io/damp/block.lookup-tables.md): Lut1D, Lut2D, Lut3D, SplineSurface, AdaptiveLut1D, AdaptiveLut2D, Extrapolation, Interpolation, AdaptOutOfRange, lut_segment, catmull_1d
+- [Edges, latches, and timers](https://wetmelon.github.io/damp/block.edges-latches-and-timers.md): RisingEdge, FallingEdge, Latch, OnDelayTimer, OffDelayTimer, PulseTimer, Debounce, Toggle, Counter, Stopwatch, Timeout, Periodic
+- [IEC 61131-3 blocks](https://wetmelon.github.io/damp/block.iec-61131-3-blocks.md): SR, RS, R_TRIG, F_TRIG, TON, TOF, TP, CTU, CTD, CTUD, DFF, DLATCH, TFF, BLINK, LIMIT, SEL, MUX
+- [Analog inputs and operator controls](https://wetmelon.github.io/damp/block.analog-inputs-and-operator-controls.md): AnalogInput, RedundantAnalogPair, AxisInput, Button, DrivePair, HolonomicOutput, differential_drive, h_pattern, iso_c_drive, steer_map, holonomic_drive
+- [Actuators](https://wetmelon.github.io/damp/block.actuators.md): ServoCommand, ServoAxis, ConstantInertiaFeedforward, ServoBank, rotary_gearbox, linear_screw
+- [Thermistors](https://wetmelon.github.io/damp/block.thermistors.md): Thermistor
+- [Bounds](https://wetmelon.github.io/damp/block.bounds.md): Bounds
+- [Encoder decoding](https://wetmelon.github.io/damp/block.encoder-decoding.md): QuadratureDecoder, SinCosCalibration, SinCosSample, PhaseUnwrapper, EncoderGateConfig, EncoderGate, AxisPosition, QuadMode, EncoderVerdict, wrapped_delta, decode_sincos, combine_quadrature
+- [Trajectory types](https://wetmelon.github.io/damp/block.trajectory-types.md): TrajectoryLimits, TrajectoryState, Jet, TrajectoryBoundary
+- [design::steinhart_hart](https://wetmelon.github.io/damp/design.steinhart_hart.md): Designs the Steinhart-Hart coefficients of an NTC thermistor from three (resistance, temperature) measurements, an accurate fit across a wide range.
+- [design::thermistor_beta](https://wetmelon.github.io/damp/design.thermistor_beta.md): Designs the Steinhart-Hart coefficients of an NTC thermistor from its Beta model, which takes one calibration point and the material constant β.
+
+## Optional
+
+- [Options](https://wetmelon.github.io/damp/options.md): Trailing options accepted by design functions, grouped by category. Options may appear in any order, with at most one option of each kind.
+- [Specs](https://wetmelon.github.io/damp/specs.md): Design specifications grouped by category: the positional argument after the plant (and Ts) that defines the cost, poles, gain, tuning rule, or controller parameters.
+- [CHANGELOG](https://wetmelon.github.io/damp/changelog.md)
+- [Migrating to 0.6](https://wetmelon.github.io/damp/migrating-0.6.md)
+- [Migrating to 0.5](https://wetmelon.github.io/damp/migrating-0.5.md)
+- [Migrating to 0.4](https://wetmelon.github.io/damp/migrating-0.4.md)
+- [Known limitations](https://wetmelon.github.io/damp/known-limitations.md)
+- [Known issues](https://wetmelon.github.io/damp/known-issues.md)

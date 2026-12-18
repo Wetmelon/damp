@@ -1,0 +1,249 @@
+# STSMCController
+
+Runs a super-twisting controller, a sliding mode with a continuous command.
+
+Header <damp/controllers/stsmc.hpp>, Category PID and single-loop control
+
+## Description
+
+It drives a sliding variable s to 0 in finite time against a disturbance whose rate is bounded. It is for a sliding variable of relative degree 1, `ṡ = u + d`. The switching term is integrated into the state v, so the command is continuous and needs no boundary layer. The output is the sliding-mode part alone: add a feedforward separately.
+
+```cpp
+constexpr double kTs = 1e-3;
+static constinit STSMCController sta{design::stsmc({.disturbance_bound = 2.0}, kTs).as<float>()}; // |ḋ| ≤ 2
+// each tick, s your sliding variable:
+float u = sta.step_sliding(s);
+```
+
+#### Ticks
+
+- `step_sliding(s)` takes the sliding variable you form yourself.
+
+- `step(r, y)` forms it from the error `e = r − y`, as `σ = −(λ·e + ė)` with ė the backward difference. This is the surface of an `SMCController`, signed so that `σ̇ = u + d` for the plant `ÿ = u + d`.
+
+Each has its form of `track`: `track_sliding(u, s)` and `track(u, r, y)`.
+
+#### Limits and anti-windup
+
+The command's move is clamped into `limits().actuator_rate` times Ts, then the command into `limits().actuator`. Against those clamps, and one reported with `back_calculate`, v gives back what the tick added, up to what the clamp cut off (conditional integration). The move is from the law's share of the input applied last tick: its last command, `u_sat − u_ff` after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()` it is from 0.
+
+#### Handing over
+
+While another source drives the plant (an operator, another law), call `track` in place of the tick. It preloads v so that the next tick, at the same s or the same r and y, returns u clamped into `limits().actuator`.
+
+## Designs
+
+| Design | What it does |
+| --- | --- |
+| `stsmc` | Designs a super-twisting controller, a second-order sliding mode, for a sliding variable of relative degree 1, $\dot s = u + d$. |
+
+## Construction
+
+- `STSMCController();`: Constructs a law with no design: `valid()` is false and both ticks return 0, until a design is assigned.
+
+```cpp
+constexpr STSMCController();
+```
+
+- `STSMCController(result);`: Runs a design in another scalar, converted to `T`.
+
+```cpp
+template<typename U>
+    requires(!damp::is_same_v<U, T>)
+constexpr STSMCController(const design::STSMCResult<U>& result);
+```
+
+- `STSMCController(result);`: Runs a design of `design::stsmc`, with the gains, the limits, and the sample period.
+
+```cpp
+constexpr STSMCController(const design::STSMCResult<T>& result);
+```
+
+A failed design, a gain out of its domain, or a limit that is not a box does not compile when it is constant-evaluated. At run time it leaves `valid()` false, and both ticks return 0.
+
+- `STSMCController(other);`: Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`.
+
+```cpp
+template<typename U, typename G>
+    requires kHeld
+constexpr STSMCController(const STSMCController<U, G>& other);
+```
+
+## Object functions
+
+| Member | What it is |
+| --- | --- |
+| `step(r, y), step_sliding(s)` | One tick, on the error or on your sliding variable. |
+| `track(u, r, y), track_sliding(u, s)` | In place of each while another source drives the plant. |
+| `back_calculate(u_sat, u_ff)` | Records the input the plant received, where a stage after the law clamped the command. |
+| `gains(), set_gains(g)` | The gains in force (`design::STSMCGains`); changes them at run time. |
+| `limits(), set_limits(lim)` | The limits on the command and its move (`design::STSMCLimits`); changes them at run time. |
+| `actuator_move()` | The limits on one tick's move. |
+| `integral_state()` | The integral state v. |
+| `last_command(), sample_time()` | The last command; the sample period. |
+| `valid(), reset()` | Whether the law runs; clears v, the last error, and the last command. |
+
+### Declarations
+
+- `step_sliding(s);`: Runs one tick on the sliding variable `s` and returns the command.
+
+```cpp
+constexpr T step_sliding(T s);
+```
+
+v advances by one explicit-Euler step of the sample period. The step enters the next command, so behind a clamp v holds at most one step, `k2·Ts`, past the limit.
+
+| Argument | Meaning |
+| --- | --- |
+| `s` | The sliding variable, of relative degree 1: ṡ = u + d. |
+
+Returns: The command u, inside the limits; 0 on a law that is not `valid()`
+
+- `step(r, y);`: Runs one tick on the sliding variable of the error r − y and returns the command.
+
+```cpp
+constexpr T step(T r, T y);
+```
+
+It forms `σ = −(λ·e + ė)` with `e = r − y` and ė the backward difference, 0 on the first tick, and calls `step_sliding(σ)`. For the plant `ÿ = u + d` this surface obeys `σ̇ = u + (d − λ·ė − r̈)`, the sign `step_sliding` assumes, so a positive error gives a positive command, as on a PID. On a plant with another input gain, scale u, or call `step_sliding(s)` with a surface of your own.
+
+| Argument | Meaning |
+| --- | --- |
+| `r` | Reference. |
+| `y` | Measurement. |
+
+Returns: The command u, inside the limits; 0 on a law that is not `valid()`
+
+- `track_sliding(u, s);`: Takes the place of `step_sliding(s)` while another source drives the plant, so that the next command starts from `u`.
+
+```cpp
+constexpr void track_sliding(T u, T s);
+```
+
+It preloads v so that a `step_sliding` at the same `s` returns `u` clamped into `limits().actuator`, and records `u`, so the first move is from it.
+
+| Argument | Meaning |
+| --- | --- |
+| `u` | The input applied to the plant. |
+| `s` | The sliding variable. |
+
+- `track(u, r, y);`: Takes the place of `step(r, y)` while another source drives the plant, so that the next command starts from `u`.
+
+```cpp
+constexpr void track(T u, T r, T y);
+```
+
+The last error moves as in a tick. Then v is preloaded so that a `step` at the same `r` and `y`, where ė = 0, returns `u` clamped into `limits().actuator`.
+
+| Argument | Meaning |
+| --- | --- |
+| `u` | The input applied to the plant. |
+| `r` | Reference. |
+| `y` | Measurement. |
+
+- `back_calculate(u_sat, u_ff);`: Records the input the plant received, so that v does not wind up against a clamp after the law.
+
+```cpp
+constexpr void back_calculate(T u_sat, T u_ff = T{0});
+```
+
+The clamp cut off `u_sat − (u + u_ff)`, with u the command of the last tick. v gives back what that tick added, up to that excess. The next move is from `u_sat − u_ff`.
+
+| Argument | Meaning |
+| --- | --- |
+| `u_sat` | The input the plant received. |
+| `u_ff` | What was added to the law's command before the clamp. |
+
+- `last_command();`: Returns the command of the last tick, or the input the last `track` recorded.
+
+```cpp
+constexpr T last_command() const;
+```
+
+- `integral_state();`: Returns the integral state v, which settles at minus the disturbance d.
+
+```cpp
+constexpr T integral_state() const;
+```
+
+- `valid();`: Returns whether the law has a design it runs.
+
+```cpp
+constexpr bool valid() const;
+```
+
+False when default-constructed, and when built from a design it refuses: both ticks then return 0. `set_gains` alone does not make it valid, since the sample period comes from a design.
+
+- `reset();`: Clears v, the last error, and the last command, and keeps the gains and the limits. The next move is from 0.
+
+```cpp
+constexpr void reset();
+```
+
+- `gains();`: Returns the gains in force: the design's, or the last ones `set_gains` took.
+
+```cpp
+constexpr design::STSMCGains<T> gains() const;
+```
+
+- `set_gains(g);`: Changes the gains, from the next tick on, and keeps v.
+
+```cpp
+constexpr bool set_gains(const design::STSMCGains<T>& g);
+```
+
+Refused (false, nothing changed) for a `k1` or a `k2` that is not finite and positive, or a `lambda`, a `k_lin`, or a `phi` that is below 0 or not finite. A `Law<kRes, T>::Tunable` also refuses a `k_lin` or a `phi` other than 0 where its design has 0, which `::Dense` takes. A `Law<kRes, T>`, whose gains are constants of the type, has no `set_gains`.
+
+Note
+
+One context owns a law: call this between ticks, from the context that runs them (Guide: Who owns a law).
+
+- `limits();`: Returns the limits in force: the design's, or the last ones `set_limits` took.
+
+```cpp
+constexpr design::STSMCLimits<T> limits() const;
+```
+
+- `set_limits(lim);`: Changes the limits, from the next tick on.
+
+```cpp
+constexpr bool set_limits(const design::STSMCLimits<T>& lim);
+```
+
+Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no `set_limits`.
+
+Note
+
+One context owns a law: call this between ticks, from the context that runs them (Guide: Who owns a law).
+
+- `actuator_move();`: Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none.
+
+```cpp
+constexpr Bounds<1, T> actuator_move() const;
+```
+
+- `sample_time();`: Returns the sample period Ts [s].
+
+```cpp
+constexpr T sample_time() const;
+```
+
+## Template arguments
+
+| Argument | Meaning |
+| --- | --- |
+| `T` | Scalar type (default: float). |
+| `Gains` | Where the gains live: in the object (void, the default), or as `Law<kRes, T>` and its `::Tunable` name it. |
+
+## Algorithm
+
+$$
+u = -k_1\bigl(|s|^{1/2}\operatorname{sign}(s) + k_{lin}\,s\bigr) + v,\qquad
+   \dot v = -k_2\bigl(\operatorname{sign}(s) + 3 k_{lin}\,|s|^{1/2}\operatorname{sign}(s) + 2 k_{lin}^2\,s\bigr) .
+$$
+
+With $k_{lin} = 0$ this is Levant's super-twisting algorithm. With $k_{lin} > 0$ the generalized form adds linear damping, for a noisy plant or one of higher order. The state $v$ is updated by explicit Euler.
+
+## References
+
+- "Strict Lyapunov Functions for the Super-Twisting Algorithm" (Moreno & Osorio, 2012), IEEE TAC, https://doi.org/10.1109/TAC.2012.2186179

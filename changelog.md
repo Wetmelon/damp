@@ -1,0 +1,1061 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format is based on Keep a Changelog,
+and this project uses Semantic Versioning for tags.
+
+0.x releases may break API without a deprecation cycle (see AGENTS.md
+and known limitations).
+
+## [Unreleased]
+
+## 0.6.1 — 2026-12-17
+
+0.6.0 fixed: float filter sections that reported success with a pole on or outside the unit circle, NaN readings and arguments that passed several guards, and QP and cost designs that ran to their limit or gave the wrong reason. One change breaks: `ESKFOrientationFilter::step` with a magnetometer takes the local field every time.
+
+### Added
+
+- Each release has `damp-library.zip` and `damp-library.tar.gz`, the headers without the tests and examples, for an include path or CMake's `FetchContent` by `URL`.
+
+### Changed
+
+- Breaking: `ESKFOrientationFilter::step` with a magnetometer takes gravity and the local field every time, `step(accel, gyro, mag, dt, g_nav, m_nav)`. The default field, level and of magnitude 1, pulled the tilt of a filter that reads a real one (#516).
+
+- Passing a `y_ref` to a regulator, as `law.step(y_ref, x)` on a plain LQR, now fails to compile with the fix in the error (add `design::TrackedOutputs{}`) instead of "no matching function".
+
+- The float second-order sections (high-pass, notch, band-pass, all-pass, peaking, and shelves) hold their low frequencies more closely: 1 + a1 + a2 is off by 14 % at fc·Ts = 1e-4 where it was up to 49 %. The tick itself still settles a float low-pass at fs/10⁴ up to 25 % off its DC gain (#519).
+
+### Fixed
+
+- A float section whose poles round onto or outside the unit circle, at a frequency below about 5e-5 of the sample rate, as close to Nyquist, or with a very high Q, is refused instead of reporting success (#513). `set_gains` refuses one from a double design too.
+
+- A NaN no longer passes `AdaptationGate`, `RelayAutotuner` (the test fails and sends its bias), `FrequencyResponseEstimator`, `design::to_coeffs`, or the balanced reductions as a success (#514).
+
+- `design::phase_margin_from_damping_ratio` and `design::damping_ratio_from_overshoot_percent` give 0 for an argument out of their domain, which the rules refuse, instead of 30 degrees and a NaN (#514).
+
+- `design::solve_miqp` reports an H that is not positive definite as `NotPositiveDefinite`, and ADMM refuses settings out of their range (`QPStatus::Refused`), where both ran to `MaxIterations` (#515).
+
+- `design::discretize_lqr_cost` and `design::discretize_process_noise` refuse a period that is not positive, and `project_affine`'s `modified` holds for a command of any size (#515).
+
+- `SwitchedController::set_limits` changes no law when one of them refuses the limits, and returns false. It returned true (#516).
+
+- A `QuadratureDecoder`'s first sample counts nothing, where a shaft at rest with one channel high counted a step, and a `PRBS` with no design is `done()` (#516).
+
+## 0.6.0 — 2026-12-15
+
+Steady-state feedforward of the reference on every LQ law and MPC, one `Law` for controllers, estimators, and filters, MPC and MHE weights in the signals' own units, and sampled simulations with delay, noise, and timing jitter. The API breaks in several places: the migration notes list each one.
+
+### Added
+
+- Friction: added `stribeck_force` and the dynamic `LuGre` model (`damp/systems/friction.hpp`), which steps exactly on the target and works with `design::linearize`, an EKF, or a simulation. `design::fit_friction` (`damp/estimation/friction_identification.hpp`) fits the Stribeck parameters to steady-speed data, and says when the data cannot identify them (#467).
+
+- `ESKFOrientationFilter` now has `as<U>()`, as `InsNavigator` does (#466).
+
+- The sampled simulations now take `design::InputDelay{θ}`, the time from a reading until its command reaches the plant, which can be a fraction of a period or several periods. The result keeps the law's `command` beside the input `u` that the plant received (#365).
+
+- Added `sim::noisy(output, sigma, seed)`, which gives a law noisy readings, `design::TickJitter`, which makes its ticks late, and `sim::RandomSource`, a seeded Gaussian generator that gives the same numbers on every toolchain (#367).
+
+- `analysis::step_info` and `response_info` now take a simulation run, a channel, and a window. Added `error_info`, which measures the rejection of a disturbance, and `command_info`, which measures a command's travel, its reversals, and its time on the limits (#364).
+
+- Added `sim::write_csv` and `sim::write_npy`, which write a run in one call, `sim::Recorder`, which records named signals from a tick, and `plot::plot_simulation`, which overlays several runs (#366).
+
+- Added `sim::corners`, `sim::samples`, and `sim::sweep`, which run one SIL over a tolerance table or any list of cases and name the worst case (#368).
+
+- Added `sincos_turns(t)`, the sine and cosine of an angle in turns. It is exact at every quarter turn, and as accurate at large angles as near 0 (#213).
+
+- Added `TurnPhase` and `MultiTurn` (`damp/math/turns.hpp`), which hold an angle as an integer count of 2⁻³² turn. A phase integrated from a speed then does not drift, no compiler flag changes it, and both types convert to and from `SplitReal` (#213).
+
+- The callable given to `ErrorStateKalmanFilter::predict` can now return `F` alone, which means `G = I` and skips the product with `G`. A callable that returns an `ErrorStateJacobian` still pays for its `G` (#350).
+
+- Added `damp/math/c29_backend.hpp`, which you name as the profile's `DAMP_MATH_BACKEND_HEADER`. It runs `float` `sin`, `cos`, `tan`, `sincos`, `sincos_turns`, `asin`, `acos`, `atan`, `atan2`, `sqrt`, `abs`, `log`, `log10`, `exp`, `floor`, `ceil`, and `fmod` on the TMU and fast-math instructions of TI's C29; their accuracy is not yet measured on a board (#489).
+
+- Added `mat::singular_values(A)`, which computes the singular values without `U` and `V` (#460).
+
+- Added `mat::symmetric_eigen` and `mat::symmetric_eigenvalues` for a symmetric or Hermitian matrix. They return real eigenvalues in ascending order and orthonormal eigenvectors, and are accurate on the small eigenvalues of a covariance in mixed units (#461).
+
+- Every result type of the linear algebra now has `.as<U>()`: `EigenResult`, `SVDResult`, `NullSpace`, `LDLT`, `QRDecomposition`, and `FullQR` (#494).
+
+- Added `design::JordanPoles` and `design::ObserverJordanPoles`, which place the poles of a gain or a filter with the Jordan structure you give. They can also search for the best conditioned eigenvectors, the least departure from normality, or a smaller gain (#234).
+
+- `Law<kRes, T>`, with `::Tunable` and `::Dense`, now deploys the designs of the scalar estimators, with their gains and limits as constants of the type: the PLLs, `EncoderTracker`, the DOBs (#245), the orientation filters, `RLS`, `FirstOrderPlantEstimator`, and `ParameterDriftMonitor` (#265). It also deploys the filter designs that run as `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, and `FirFilter`.
+
+- Added the options `design::SinglePhase` and `design::PositiveSequence` of `design::pll`, which name the input it locks to (a balanced three-phase one by default). `Law<kPll, T>` and `PLL pll{res}` are then the PLL of that input, and a PLL does not compile on the design of another input.
+
+- Every scalar estimator now retunes with `set_gains(g)` and takes a new design with `set_gains(res)`: the PLLs, the SOGI-FLL, the encoder tracker, the exact differentiator, both DOBs, `RLS`, the plant estimator, the drift monitor, and the orientation filters. Added `design::ScalarEstimate`, an option of `design::complementary` that makes its `Law` the scalar filter.
+
+- Added `design::sogi_fll({.frequency}, kTs)` and `design::exact_differentiator({.second_derivative}, kTs)`. Both deploy as a `Law` with `gains()` and `set_gains()`, and `SOGIFLL` has `limits()` and `set_limits()` for its band (#405).
+
+- Added `design::close_loop(plant, inner, opts...)`, which closes a designed inner law around its plant and returns a `ClosedLoopModel`, the plant of the outer design. `design::DrivenReferences` and `design::MeasuredOutputs` choose its channels, and `design::InnerTicks` its period (#431).
+
+- Added `design::pid(plant, rule, opts...)`, which tunes a PID on a discrete plant, by `LoopShape` or `Poles` on the sampled law itself; this form and the continuous one take a linearization. `LoopShape` now accepts a plant with a mode that its output does not show, such as a motor's angle behind a speed reading, unless that mode grows (#431).
+
+- The result of every linear law and filter design now has `to_state_space()`, its discrete tick as a block from `[r; y]` to `u`, or from `[u; y]` to the estimate (#431).
+
+### Changed
+
+- Breaking: an `IntegralAction` now also adds steady-state feedforward of `y_ref`, so an LQI or LQGI answers a step faster and steps its command with it. `.reference_weight` scales the feedforward, and 0 gives the response of 0.5.2; the outputs settle at `y_ref` for any weight (#391).
+
+- Breaking: a `TrackedOutputs` can now go beside an `IntegralAction`, a disturbance model, or both. Each acts on the tracked outputs in its own `.outputs`, and an output that neither lists is tracked in feedforward alone. A refused list of outputs now returns `DesignStatus::bad_output_lists` instead of `bad_weights` (#391).
+
+- A `constexpr` LQR, LQI, or LQG without a disturbance model now folds its steady-state target into one gain on `y_ref`. Tracking then costs its `Law` a multiply or an addition per reference on each tick (#391).
+
+- Breaking: the reference of the LQ laws and the MPC is now named `y_ref`, beside `x_ref` and `u_ref`, and the target's map of it is `target_y_ref` instead of `target_r`. The reference of a SISO law is still `r` (#391).
+
+- Breaking: `SteadyStateTarget` is now internal (`damp::detail`). A law holds and runs its own target, and `res.target` still has the maps. `TrackedOutputs` now has its own header, `damp/design/tracked_outputs.hpp` (#502).
+
+- The simulations now tick a `float` law on a `double` plant without casts: `simulate_lti_siso` takes a `Law<kRes, float>`, and a tick may take a `ColVec<NY, float>` and return the law's command (#277).
+
+- Breaking: in the sampled simulations, the option `design::LogStride{n}` replaces the `log_stride` argument, and `MultiRateConfig` is gone (the end of the time span now bounds the run). `simulate_multirate`, `simulate_two_rate`, and `simulate_two_rate_lti` deduce their sizes, so drop their template arguments.
+
+- Breaking: `analysis::stepinfo` is now `analysis::step_info`, and `analysis::lsiminfo` is `analysis::response_info`, which returns a `ResponseInfo`. The settling band is a named argument, `{.fraction = 0.05}`; `matlab::stepinfo` and `matlab::lsiminfo` keep their names (#364).
+
+- Breaking: `sim::write_hybrid_trace_npy(path, run)` is now `sim::write_npy(path, run)`, with the columns `t, mode, x, y, u`.
+
+- `constexpr` designs on a continuous plant need fewer compile-time operations, 29% fewer for the largest MPC measured. A cost or a noise density sampled over a fast stable mode now keeps the precision of the slow modes (#452).
+
+- `RLS` now updates its covariance in one rank-one step, which takes about half the instructions for four parameters and keeps the covariance exactly symmetric (#350).
+
+- `damp::wrap`, `wrap_pi`, and `wrap_two_pi` no longer divide at run time when their bounds are constants, with or without `-ffast-math`. Without it, this saves a `VDIV` on a Cortex-M and a software divide on a C29 (#502).
+
+- The fast trig functions now return the same bits from g++ and clang at every optimization and fast-math setting, on a target without fused multiply-adds (#253).
+
+- Breaking: `DareMethod::RDE` is now `DareMethod::QZ`. `dare` now solves three cases that it refused: a singular `R` with a cross term, a singular `A`, and `Q = 0` with an unstable plant. It uses the extended symplectic pencil and does not iterate on `X`; a singular `R` that leaves no solution returns `bad_weights` (#459).
+
+- `design::state_feedforward` and `design::output_inverse` now refuse inputs that act almost alike (`DesignStatus::singular`), at a condition number above 1/√ε. They used to return a feedforward that was mostly rounding (#400).
+
+- `design::trim` now finds the point when the `RestTolerance` of an output is narrower than the steps its reading moves in. It could return `not_converged` there (#442).
+
+- `Poles` and `ObserverPoles` now take a pole repeated any number of times, as Jordan chains past one per input, so a plant with several inputs or readings can take an `InputDelay` or `OutputDelay` of two or more delay states. With several inputs the gain changes: a spectrum with complex pairs is now placed far better conditioned (#234).
+
+- `matlab::place` now refuses a pole repeated more than `rank(B)` times, as MATLAB®'s does. That includes any repeated pole with one input, which `matlab::acker` places (#234).
+
+- `mat::svd` and `mat::rank` of a tall or wide matrix cost much less, about a third of the `constexpr` operations for an 8×4 matrix (#460).
+
+- Breaking: the weights of `design::mpc` and the slack of a soft limit are now in the signals' own units, so adding or widening a limit no longer retunes the loop. Each was relative to the range of its signal's limits; the migration notes convert a tuned cost (#255).
+
+- Breaking: a soft `StateLimits` on `design::mhe` is now in the state's own units, as on `design::mpc`, so widening a limit no longer makes it softer. Where both ends are finite, multiply the softness by `upper − lower` to keep the same estimator (#255).
+
+- Breaking: the softness of an `OutputLimits` or a `StateLimits` is now one field, `.softness = {lower, upper}`, in place of `.lower_ecr` and `.upper_ecr`, and `MPCCost::ecr_weight` is now `slack_weight`. A softness is in [0, ∞), where 0 is a hard limit, and works best at about the signal's range (#255).
+
+- Breaking: the QP of an MPC or an MHE now holds each limit as one two-sided row, `l ≤ aᵀz ≤ u`, so `NI1` and the rows of `A_con` are half what they were. A law with an MPC is smaller, by a third with a disturbance model and two bounded outputs (#349).
+
+- Breaking: the QP solvers that an `MPC` or `MHE` runs on moved from `damp::design` to `damp::` (`AdmmSolver`, `WarmStartActiveSetSolver`, `ActiveSetSolver`, `InteriorPointSolver`, and `AdmmSettings`). You name them without a size, as in `MPC law{res, AdmmSolver{}}` and now `MHE estimator{res, AdmmSolver{}}`; `design::solve_qp` and the other one-shot solves stay in `damp::design` (#494).
+
+- A tick of an MPC or an MHE spends less time on its limits, about a third fewer instructions per limit by static count, with the same tolerances. The QP now refuses a NaN or ±Inf in any row of `A`, even a row whose bounds are unbounded (#353).
+
+- Breaking: a `constexpr` MPC design without `ActuatorLimits`, or MHE design without `DisturbanceLimits`, now gives a `Law` and a `::Tunable` with no code or RAM for those limits. Their `set_limits()` refuses to add one, and `::Dense` still takes it. The `Law` of an MPC with no limit at all solves no QP, for about a third fewer cycles per tick by static count, and has no `qp_solver()`; an MPC without `OutputLimits` or `StateLimits` carries no slack variable (#227).
+
+- `design::mhe` now takes a `DisturbanceLimits`, hard limits on `d̂` at every state of the window. Before, only `set_limits()` could give them (#227).
+
+- Breaking: the window of an `MHE` now grows from its first sample instead of starting full of copies of it. With no limit active, the estimate is that of a Kalman filter from the same start on every tick, so it recovers from a poor first guess as slowly as that filter. Seed it with `reset(x0)`, or give a `RecursiveArrival` the covariance of the guess with `reset(x0, P0)` (#169).
+
+- An `MHE` on the default QP solver now takes about a third of the RAM, and a tick while its window fills costs no more than one with the window full. In `float` its estimate is closer to the `double` one, and with a small Q/R it no longer stops for several ticks after `reset(x0, P0)` (#497).
+
+- Breaking: the status of the QP is now `last_qp_status()` on an `MPC` and an `MHE`. `MHE::last_status()` is now an `UpdateStatus`, as on every estimator, and an `MPC` has no `last_status()`. `MHEResult::H` is now `hessian()`, and `WarmStartActiveSetSolver::refactor` is gone (#494).
+
+- An `MHE` with an `OutputDelay` of one sample or more now deploys in `float`: the window reads each late reading at the state it was taken at, and the QP no longer grows with the delay (#169).
+
+- Breaking: `to_ss()` on the result of `design::state_feedback` is now `to_state_space()`, and takes `y_ref` where a target holds outputs at it. On the result of `design::mpc` it is now `unconstrained_law()`, and `to_state_space()` there includes the filter (#431).
+
+- Breaking: on the PID, PR, lead-lag, ADRC, and SMC designs, `to_ss()` and `to_tf()` are now `to_continuous_state_space()` and `to_continuous_transfer_function()`. `to_state_space()` returns the sampled law and replaces `to_discrete_ss()` (#431).
+
+- Breaking: `SOGIFLL` (formerly `SogiFll`) and `RobustExactDifferentiator` are now built from their designs, not from numbers. A `FrequencyLimits` end that is not positive is now refused, where it used to mean the default (#405).
+
+- Breaking: `Delay::init` is now `set_delay`, which keeps the samples held and refuses a delay past its buffer, and `NlmsFilter::init` is now `set_gains({.taps, .step_size, .regularization})`, with `gains()` to read it. `set_accel_gate` and `set_measurement_noise` of `ESKFOrientationFilter` now return whether they took the value, and refuse one that the filter cannot run on (#405).
+
+- Breaking: the filter designs now take a named spec, then `Ts`, as every design does: `design::notch({.center = 50.0, .Q = 5.0}, kTs)`, `design::lowpass<2>({.cutoff = 100.0}, kTs)`, `design::sogi({.frequency = 50.0}, kTs)`, `design::fir<64>({.taps = 31, .cutoff = 100.0}, kTs)` (#206).
+
+- Breaking: every filter runtime is now built from its design, and `set_gains(res)` gives it a new one and keeps its delay line. `Biquad::set_coefficients` and `FirFilter::init` are gone, and `LowPass` no longer takes a cutoff.
+
+- Breaking: the Butterworth low-pass is now one family. `design::lowpass<N>(spec)` is its continuous transfer function, `lowpass<N>(spec, Ts)` one direct form, and `lowpass_sections<N>(spec, Ts)` the same filter in sections. `butterworth_lowpass` and `lowpass(tf, Ts)`, which repeated them and `to_coeffs`, are gone.
+
+- Breaking: a filter now ticks with `step(x)`, as every other runtime does, instead of `filter(x)`. This covers the IIR and FIR runtimes, `NlmsFilter`, `Delay`, `MedianFilter`, `MovingAverage`, `SOGI`, and `MSTOGI`; the last two take `step(x, {.frequency, .gain}, Ts)`.
+
+- The IIR and FIR runtimes now have `valid()`, `gains()`, and `sample_time()`, so you can tell a filter whose design was refused at run time from its zero output.
+
+- Breaking: the result of a filter design now holds its `Ts`, so `to_state_space()` takes no argument and a coefficient set built by hand must give its `.Ts`. `design::second_order_sections(tf, Ts)` now takes the period, and `BiquadCascade::reset_identity` is gone: assign `BiquadCascade<NS, T>{}`.
+
+- Breaking: the filter results are now named for what runs them: `FirstOrderCoeffs` is `FirstOrderSectionResult`, `SecondOrderCoeffs` is `BiquadResult`, and `FirDesignResult` is `FirResult`.
+
+- Breaking: the header of a filter runtime (`filters/biquad.hpp`, `first_order_section.hpp`, `lowpass.hpp`) no longer includes its designs or an eigensolver. The designs are in `filters/iir_design.hpp` and `filters/second_order_sections.hpp`, and `control.hpp` still includes them all.
+
+- Breaking: `design::pll` now takes its nominal frequency by name, `design::pll({.frequency = 50.0, .bandwidth = 60.0}, kTs)`. A `FrequencyLimits` in Hz replaces the `ActuatorLimits` on the offset, and `pll.limits()` and `set_limits()` read and move it (#494).
+
+- Breaking: `step()` and `frequency()` of `SOGIFLL` are now in Hz, and so is the corner of `design::state_variable_filter({.corner = 20.0}, kTs)`. Both were in rad/s (#494).
+
+- Breaking: acronyms in the names of the estimators are now in capitals, as in `PLLResult`: `SOGIFLL`, `DSOGIPLL`, `RLSGains`, `ClassicalDOBSpec` and the like (#494).
+
+- Breaking: the scalar `ComplementaryFilter<T, T>` now builds only from a design with a `design::ScalarEstimate`, and `time_constant()` is now `gains().tau` (#494).
+
+- `EncoderTracker`, `ErrorStateKalmanFilter`, the PLLs, `SOGI`, and `MSTOGI` now accept a measured period of 0, and refuse one that is negative or not finite (`last_status()`). A NaN given to `EncoderTracker::predict` used to stay in its estimate (#494).
+
+- Added `design::PositiveSequence{.reject_dc = true}`, which takes a DC offset out of the sequences of a `DSOGIPLL`, and `design::SinglePhase{.sogi_gain}`, which sets the generator of a `SinglePhasePLL` (#494).
+
+- Breaking: `integrator_leak` of `SinglePhasePLL` and `sogi_gain` of `DsogiPll` are no longer members. They are fields of the design's options, `design::SinglePhase{.integrator_leak}` and `design::PositiveSequence{.sogi_gain}`, which the design checks and a `Law` holds as constants. At run time, `set_gains(res)` takes a whole new design (#405).
+
+- Breaking: a sampled `design::notch` or `design::bandpass` is now `center/Q` wide at −3 dB for any center, as SciPy's `iirnotch` is. It used to narrow toward Nyquist, by a quarter at a fifth of the sample rate. One whose bandwidth reaches Nyquist is now refused (#504).
+
+- Breaking: `matlab::stepinfo` now has MATLAB®'s definitions and its `yinit`, the fourth argument. The change is measured from `yinit`, 0 unless given, and the settling extremes are taken from the end of the rise (#505).
+
+- Breaking: `design::output_inverse` now reports `output_miss`, the largest output error for a unit step that enters at the end of the preview. It replaces `truncation`, which could read 0.91 on a miss of 10 times the step (#490).
+
+- `AdmmSolver` now adapts its penalty `ρ` from the residuals, so it converges on an MPC or an MHE with weights of any size. An MHE with limits used to run to the iteration cap on every tick (#508), and an MPC with a soft output limit is still slow on it (#509).
+
+### Fixed
+
+- The fast `sin` and `cos` on a TI C29 under `-ffast-math` now keep their accuracy at large angles and call no library function. The compiler had merged the three parts of π in the range reduction into one (#342).
+
+- A `constexpr` design whose matrix or vector norm overflows when squared now compiles on g++ without `-ffast-math` (#426).
+
+- The orientation filters and `InsNavigator` now refuse a gyro reading, an IMU sample, or a `dt` that is not finite, and a negative `dt`: the estimate is held and `last_status()` says so. Before, a NaN stayed in the estimate, and some of them integrated backwards over a negative `dt` (#478).
+
+- A sampled simulation now reports failure when your own ODE solver fails before it returns a sample. It used to read past the end of an empty result (#494).
+
+- `InsNavigator::update_orientation` and `ins_update_orientation` now refuse a zero quaternion, such as a tracker sends when it loses the body. They used to take it as an exact match (#494).
+
+- The integrator leak of a `SinglePhasePLL` now empties the integral over a late sample, where it could reverse its sign (#494).
+
+- A regulator about an operating point far from 0, given a planned trajectory and a measured disturbance, now keeps the small steady-state move under the disturbance in `float` (#494).
+
+- `MHE::window_state(k)` after a `reset()` no longer reads inputs from before it (#494).
+
+- `MHE::reset(x0, P0)` on a running estimator now refuses a `P₀` too loose for its first sample, as a new estimator does. One with a full window used to accept it (#494).
+
+- `design::peaking`, `lowshelf`, and `highshelf` now refuse a gain that is not finite or that overflows their coefficients (`invalid_parameter`), where some returned a success with Inf or NaN coefficients. A second-order `pade_delay` now refuses a delay whose square overflows.
+
+- A runtime built from a design whose numbers do not fit it (a `double` that overflows a `float`, or more taps than a `FirFilter` holds) now does not compile when constant-evaluated and is refused at run time, as its `set_gains()` refuses the design.
+
+- A `SOGIFLL` or a PLL whose starting frequency is below its `FrequencyLimits` now starts, and restarts, at the lower end.
+
+- A `design::lowpass<N>` designed in `double` now keeps unit DC gain when it deploys in `float`. It is refused where `float` cannot hold its poles inside the unit circle, where it used to run and diverge (#502).
+
+- `track()` on a PID whose `Ki` is 0 no longer leaves a bias in the integral of the dense `PIDController`, which nothing unwound (#502).
+
+- An `MHE` with an `InputDelay` now keeps the inputs on their way that `reset(x0)` gave it, when `update()` comes before the first `predict()` (#502).
+
+- A simulation whose plant diverges now ends at its last finite state with `success = false`. `step_info`, `response_info`, and `error_info` report the worst possible value for it, where a NaN used to pass every limit (#502).
+
+- A `float` low-pass section with a cutoff so far below the sample rate that its poles round away is now refused (`invalid_parameter`), whether it was designed in `float` or cast to it. It used to report success and output 0 (#503).
+
+## 0.5.2 — 2026-12-14
+
+API names and headers, with the designs' math unchanged. Three changes break: `matrix.hpp` is the matrix type without the linear algebra, `InputLimits` is `ActuatorLimits`, and three setters return whether they took the value.
+
+### Added
+
+- `PatternMatrix` builds from a dense matrix on its pattern, `PatternMatrix<kP, float> H{m}`, and `fits(m)` says whether one is; it is no longer an aggregate (#269).
+
+- The LQ laws and the model inverses have `operating_point()`, the point they run about, and `StateFeedforward` and `OutputInverse` have `valid()`: one built from a design it refuses returns 0 until `set_gains` installs another.
+
+### Changed
+
+- Breaking: `matrix/matrix.hpp` is the matrix type alone, so a file that includes it and calls a solve, an eigensolver, or `expm` also includes `matrix/linalg.hpp` or that function's module (`solve.hpp`, `eigen.hpp`, …); `control.hpp` includes them all. `A.inverse()` is `mat::inverse(A)` (#443).
+
+- Breaking: `design::InputLimits` and `design::InputRateLimits` are `design::ActuatorLimits` and `design::ActuatorRateLimits`, in `design/actuator_limits.hpp`, and the limits structs' `.input` and `.input_rate` are `.actuator` and `.actuator_rate` (a SISO law's `holds_input_limit` and `input_move()` follow), so `law.limits().actuator` reads as the option it came from. The migration notes give one `sed` line for the types and the include (#378).
+
+- Breaking: `MPC::set_input_target`, `Biquad::set_coefficients`, and `BiquadCascade::set_section` return whether they took the value, and refuse one that is not finite or a failed design with nothing changed.
+
+## 0.5.1 — 2026-12-13
+
+0.5.0 fixed: an LQI's or LQGI's integrators on a second predict and with several inputs on their limits, a linearization at the origin that carried a zero point, the at-rest test of a linearization and trim, and constexpr designs at about half the evaluation budget. Two changes break: a linearization without an `OperatingPoint` is about no point, and the g++ floor is 13.3.
+
+### Added
+
+- `design::RestTolerance{.drift = {…}, .output = {…}}`, an option of `design::linearize` and `design::trim`, says how much drift counts as rest per state (and how far an output may be from 0 or its target), so a model whose terms cancel at its rest point is no longer refused with `not_at_rest` (#399).
+
+### Changed
+
+- Breaking: `design::linearize` without an `OperatingPoint` gives a result about no point, so a design on it is the plain design and its `::Tunable` and `::Dense` hold no zero point; a model whose output at the origin isn't 0 is refused with the new `DesignStatus::output_offset` and takes `OperatingPoint{}` (#396).
+
+- Breaking: the supported g++ floor is 13.3: g++ 11 and 12 don't deduce a law through `LQR`, `LQI`, `LQG`, or `LQGI`, and `make` checks the floor with the g++ that `CONFIG_GCC_FLOOR` names (#415).
+
+### Fixed
+
+- An LQI or LQGI whose integrated outputs read the input no longer kicks its integrators when `predict()` runs twice with no `control()` between, and under back-calculation a second predict no longer takes the clamp's excess back twice (#403).
+
+- With several inputs, an LQI's or LQGI's default anti-windup decides per input, so an input held on its limit no longer leaves a steady error, which depended on how the law got there, on a channel whose input is free (#393).
+
+- Constexpr designs need about half the compile-time evaluation budget they did, with bit-identical results; an offset-free MPC with an input delay and two readings now fits g++'s default `-fconstexpr-ops-limit` (#107).
+
+- A `constexpr` LQG or MPC with a filter samples the delayed plant once for its law, its filter, and its target, and works out a disturbance model's channels once, so an offset-free MPC with an input delay and four readings now fits g++'s default `-fconstexpr-ops-limit`, with bit-identical results (#419).
+
+## 0.5.0 — 2026-12-09
+
+The API shape in one breaking release: designs and laws about an operating point, absolute at every boundary; the spec after the plant names its type; options that exclude each other refused together; one tick shape and return type for every law and estimator; and the old names and namespaces gone. Each break is marked, and docs/migrating_0.5.md lists them.
+
+### Added
+
+- User docs at wetmelon.github.io/damp, and as `damp-docs.zip` to read offline: the guide, the examples, and a page per design, option, and spec (a cost, poles, a gain, a PID rule, a design's `*Spec`) written from the headers, each spec's fields and the designs that take it on its page (#102). The README is now for developers working on Damp.
+
+- `design::trim` finds where a nonlinear model rests: x and u with ẋ = 0, some states and inputs held and some outputs at targets, as an `OperatingPoint` that `design::linearize` takes (#336).
+
+- `design::OperatingPoint{.x, .u, .y}`: one type for a model's state, input, and output at a point, its sizes and scalar from braces or from ColVecs in hand as `StateSpace{.A, .B, .C}` takes them, a field left out ahead of a given one written `{}`.
+
+- `design::state_feedback`, `design::observer`, and `design::kalman` take the linearization itself as the plant, `design::state_feedback(design::linearize(f, h), kTs, …)`, or an `OperatingPoint` option, and their laws and filters work in absolute units about it: x, y, r, and a planned trajectory in, u out, the target and the limits absolute (#336).
+
+- `design::mpc`, `design::mhe`, `design::state_feedforward`, and `design::output_inverse` take the linearization as the plant or an `OperatingPoint` option too: the MPC and the MHE run in absolute units with their limits absolute, the QP in deviations inside, and the inverses' x*, u*, and y* are absolute (#336).
+
+- `set_operating_point(op)` on `::Tunable` and `::Dense` moves the point a law, a filter, or a model inverse runs about, the gains and the limits kept; on a `constexpr` design's `Law` the point is constants of the type, and a law without one pays nothing.
+
+- About an operating point everything a runtime takes or reports is absolute: an estimator's `state()`, `step()`, and `set_state(x)`, a `DemandLimit`'s ends, and `set_operating_point(op)`, which takes the plant's point on `FixedGainObserver` and `KalmanFilter` as on a law, on a model with delay states too, where `operating_point()` returns the plant's point and one of another size does not compile. The deviation a runtime works in is internal, read in place as `at_command()`.
+
+- Every law and estimator about an operating point far from zero gives what the same design on deviations by hand gives, to the rounding of what it returns, in float and under `-ffast-math`: nothing inside is rounded at the point's size. That holds for a disturbance model's anchor too, in an LQG, an MPC, and a target and an observer composed by hand with `SteadyStateTarget::anchor`.
+
+- `set_operating_point(op)` on an MPC and an MHE takes the plant's point as an LQ law's does: `.x` and `.u` left out are 0, and `.y` is asked for only where the runtime reads it (always on an MHE).
+
+- `LinearizationResult::drift` keeps the model's ẋ at the point and `at_rest()` says whether it is 0 to the rounding of its terms: `design::linearize` still succeeds at any point, for analysis.
+
+- A design that builds a law or a filter on a linearization refuses one whose point is not an equilibrium, with the new `DesignStatus::not_at_rest`, where it would have held a point the plant leaves; `design::trim` finds a point at rest, and a `StateSpace` with an `OperatingPoint` option is taken as the caller states it.
+
+### Changed
+
+- The option matrices of `docs/design_calls.md` mark the options that exclude each other and name each group under the matrix: `IntegralAction`, `TrackedOutputs`, and a disturbance model, and the filter specs (#355).
+
+- Breaking: `design::linearize` and `design::trim` refuse a point or a guess that is not finite with `invalid_parameter`, as every design does, where it was `bad_weights`.
+
+- Breaking: `design::linearize` takes its point as an `OperatingPoint` option and its step as a `JacobianStep`, and without a point linearizes at the origin with the sizes from the model's parameter types, `design::linearize(cart_pole, encoders)`; `LinearizationResult::operating_point` replaces `x_op`, `u_op`, and `y_op`.
+
+- Breaking: `design::relay_test` takes its bias and setpoint as `design::OperatingPoint{.x = {}, .u = {bias}, .y = {setpoint}}`, the point every design takes, and `RelayTestResult::operating_point` is one; the relay test's own `OperatingPoint{.setpoint, .bias}` is gone.
+
+- The pendulum example finds its holding torque with `design::trim` instead of writing τ = −m g ℓ sin θ by hand, and the cart-pole and end-to-end examples linearize at the origin with no point spelled.
+
+- The pendulum's law carries its trimmed point, so its tick is `law.step(x)` and its `InputLimits` are the motor's own; the cart-pole and end-to-end examples pass their linearization as the plant, with no `to_state_space()`.
+
+- The heater MPC example's law carries the ambient as its operating point, so its tick is `law.step(setpoint, temperature)` in °C.
+
+- Breaking: the spec after a design's plant (or `pll`'s `f_nom`) and `Ts` names its type, with no default: `state_feedback` takes `LQRCost`, `Poles`, or `Gain`, `observer` takes `KalmanNoise`, `ObserverPoles`, or `ObserverGain`, and `mpc`, `kalman`, `mhe`, `classical_dob`, and `pll` take `MPCCost`, `KalmanNoise`, `ClassicalDobSpec`, and `PLLSpec`. Bare braces there don't compile, and the message names the kinds the slot takes; a design that takes its spec first, `design::dob({…}, kTs)` and the like, is unchanged (#343).
+
+- Breaking: the costs are named for what they are: `LQRWeights` is `LQRCost`, `MPCWeights` is `MPCCost`, `TerminalWeight` is `TerminalCost`, and `kind::Weights` is `kind::GainSpec`; docs/migrating_0.5.md lists each old spelling and its replacement.
+
+- Breaking: `OFLQG` and `OFMPC` are gone: an LQG or an MPC with a disturbance model deploys as `LQG law{res}` or `MPC law{res}` (or `Law<kRes, T>`), and `LQG` takes a design with a disturbance model (#271).
+
+- Breaking: `design::steady_state_target` is the designs' detail: a law's target is its design's `res.target`, which `SteadyStateTarget target{res.target}` runs, beside a filter of your own if you compose one (#272).
+
+- Breaking: `MPCCost` names no size: each weight is a `Matrix`, a scalar for one, or left out, and the design sizes it from the plant, so `MPCCost{}` is the default cost on any plant.
+
+- Breaking: every estimator's `update` returns nothing, and `last_status()` says whether it took the reading, the INS aiding functions `ins_update_*` included; its `step` returns the estimate, now on the orientation filters, the PLLs, `SogiFll`, `StateVariableFilter`, and `RobustExactDifferentiator`, whose `update(f)` is `step(f)`, and `RLS::predict(φ)` is `RLS::output(φ)` (#294).
+
+- The PLLs, `SogiFll`, and `RobustExactDifferentiator` refuse a sample that is not finite, where a NaN used to stay in their state, and `last_status()` says so; a PLL's phase runs on at its frequency over the sample it refuses (#294).
+
+- `ErrorStateKalmanFilter::reset()` forgets the last status with the error state kept, as the other filters' `reset()` does.
+
+- `ParameterDriftMonitor::set_gains(spec)` retunes its time constants at its design's Ts, refusing what the design refuses, as `RLS` and `DOB` do.
+
+- Breaking: `ParameterDriftMonitor` is built from the new `design::parameter_drift_monitor({.fast_time, .slow_time, .threshold}, Ts)`, its two averages tuned by time constants in seconds instead of per-sample weights, and refuses a residual that is not finite.
+
+- Breaking: `design::InnovationRecord` is gone: every filter's `Law` and `::Tunable` keep their last innovation, NY scalars of RAM, so `innovation()` always compiles, and `KalmanFilter` (of its model's own reading) and `ESO` keep theirs too (#295).
+
+- Breaking: an LQ law or an MPC with one input returns its command as a number, as a SISO law does, so a tick no longer ends in `(0)`; `applied()`, an MPC's `input_target()` and `StateFeedforward::control` and a one-input `ActionGovernor`'s call read a number too (#376).
+
+- Breaking: `InputDelay`, `OutputDelay`, and `DemandLimit` are `design::`, as every other option is, so a design call spells its options one way, `design::InputDelay{θ}` in `discretize` too; `OperatingPoint` is `design::OperatingPoint` (#363).
+
+- Breaking: `design::NoDisturbance` is gone: a design without a disturbance model leaves the option out.
+
+- Breaking: every runtime spells only the contract's names: an LQ law's `getK()` is `gains()`, `FixedGainObserver`'s `gain()` and `set_gain(M)` are `gains()` and `set_gains(M)`, and `MHE::set_initial_state(x0[, P0])` is `reset(x0[, P0])`, which now forgets the window too, as every estimator's `reset(x0)` restarts (#259).
+
+- Breaking: the last names beside the contract's are gone: `DOB::gain()` and `DOBResult::gain` are `innovation_weight`, `FirstOrderPlantEstimator::gain()` is `steady_state_gain()`, `ActionGovernor`'s `set_constraints(A, b)`, `set_bounds(b)`, `A()`, and `b()` are `set_limits(lim)`, `set_limits(b)`, and `limits()`, `Delay::get_delay_samples()` and the ODE solvers' `get_step_size()` and `get_options()` drop their `get_`, and the `io::` inputs tick with `step(raw)` instead of `update(raw)` (#259).
+
+- Breaking: `motor::FOController`'s tick is `step(…)`, not `current_controller(…)`, and its model and PIs are private: `d_axis()` and `q_axis()` read the PIs, `set_limits(d, q)` moves their limits, `set_model(Ldq, R, lambda)` takes a re-identified model, and `set_plant_inversion(on)` replaces `plant_inversion_ff` (#259).
+
+- Breaking: on a design with a disturbance model, `FixedGainObserver::state()` and `step()` return the estimate [x̂; d̂], by value, and `set_state(x)` takes it, where 0.4 read and wrote the stored deviation from the anchor; `at_command()` reads that deviation, by const reference.
+
+- `StateEstimator` takes an estimator whose `step` returns its estimate by value, as one that stores a deviation does.
+
+- `StateFeedback` and `MPC` share one set of tick forms, `control`, `step`, and `track` with or without r, d, and a planned trajectory, so the two can't drift apart (#270).
+
+- Breaking: `gyro_density` and `accel_density` of `design::eskf_imu`, `eskf_marg`, and `ins_eskf` are one-sided amplitude densities, as a datasheet gives them and as `damp::reading_variance` takes one, so the same number now gives half the process noise; multiply a value tuned on 0.4 by √2 to keep its filter.
+
+### Fixed
+
+- An LQI or LQGI with the default anti-windup rests on its input limit while the error holds it there: each integrator takes the part of its step the clamp leaves, where it held the whole step and the command dipped under the limit and back every few ticks (#362). A design whose anti-windup map (∂u/∂ξ)⁺ cannot be formed is refused, `not_converged`, whatever its tracking time.
+
+## 0.4.1 — 2026-12-04
+
+0.4.0 finished: `Law` ticks within a few instructions of careful hand-written C, the examples in the 0.4 shape, docs that agree with 0.4, and the API changes 0.4.0 missed: `KalmanNoise{.Q, .R}`, both required, and the disturbance's random walk on its model. Each break is marked, and docs/migrating_0.4.md lists them.
+
+### Added
+
+- A named `LQRWeights` and `MeasuredDisturbance` take a scalar for a 1 × 1 field as inline braces do, and the lists take one pair of braces as `Poles` does: `TrackedOutputs{0, 2}`, `Harmonics{1, 5, 7}` (#258).
+
+- `docs/migrating_0.4.md`: the 0.3 spelling and its 0.4 replacement for every break, by topic, linked from the README and the guide.
+
+- `damp::reading_variance(asd, B)`: a reading's variance for `KalmanNoise::R` from a datasheet's noise density and the noise bandwidth of the sensor's filter.
+
+- `damp::clamp_with_side` returns a clamp's value and the end it was clamped to.
+
+- A test runs `design::linearize` at compile time into an LQG and its `Law`, and `make` checks that it fits clang's default constexpr budget, as the sketches must.
+
+- `make` compiles a reference tick of each family for the Cortex-M cores firmware ships with, and fails when one grows past its budget or gains a division, a square root, or a library call.
+
+### Changed
+
+- Breaking: `KalmanNoise` is `{.Q, .R}`, both required, and a disturbance model carries d's random walk as `.walk` (`InputDisturbance{.walk = q}`), so one noise serves a design with or without one. The concept `DisturbanceSpec` is `DisturbanceModel`.
+
+- Breaking: `PIDController`'s `integral()`, `set_integral()`, and `derivative()` are `i_term()`, `set_i_term()`, and `d_term()`: they return the I and D terms in u's units, not ∫e or de/dt.
+
+- Breaking: on a measured state with no delay states, `step(x)` hands x to the law without storing it, so a `control()` after a `step()` reads the state the last `update()` gave.
+
+- The LQ, PID, and super-twisting `Law` ticks cost about what careful hand-written C does: the balancer LQI's is 16% shorter on Cortex-M4F at g++ -O3.
+
+- Every example deploys its design as `Law<kRes, float>` or as the runtime built from the result, designed on the continuous plant with its delays and limits as options, and ticks it with no hand clamp or forwarding wrapper.
+
+- Every example's SIL runs the sketch's own float law and fails when a result leaves its band, so `make` catches a change in behavior, not only a crash.
+
+- The cart-pole example is the path from a nonlinear model to firmware: `design::linearize` at compile time, an LQG on the two encoders within a force limit, and a SIL on the flashed law.
+
+- The pendulum example redesigns at start-up as `::Dense`, for an angle it learns then, and the end-to-end workflow example checks its LQGI's margins from the design's `to_ss()`.
+
+- The heater examples design with the dead time as an `InputDelay` and one per-second cost, so the heat-up ends without overshoot, and the LQG's SIL writes `heater_lqg.html`.
+
+- The ESKF example absorbs `imu_pose`, and one INS example, `ins_navigator`, replaces `ins_eskf` and `ins_mechanization`.
+
+- Every sketch includes one Arduino host stand-in, `examples/arduino_host.hpp`, and `tools/run_example.sh` runs a failing example once with its stderr shown.
+
+- `make` names on its last lines each check that passed without running because its tool is missing, and the option-table check fails on a design list it can't read.
+
+- The README and the guide deploy a `constexpr` design as `Law<kRes, float>`, `::Tunable`, or `::Dense`, and a design made at start-up as its runtime, `LQR law{res.as<float>()}`.
+
+- `docs/known_limitations.md` gives the constexpr budget each kind of design needs on g++ and clang, and every example fits both compilers' defaults.
+
+- `docs/design_calls.md` is down to the shared rules, the option matrices, and one line per design; the rest is in each design's Doxygen.
+
+- `AGENTS.md` is a page of rules and links again, and the API narrative it held is `docs/architecture.md`.
+
+- The guide and `docs/known_limitations.md` give one claim per bullet, and each gives delays a section of its own.
+
+- Damp forces no inlining, so the optimization level decides, and a `Matrix` is trivially copyable, so a small one comes back from a call in registers.
+
+- The ring buffers step their indices with a compare instead of a division, and the PLLs take a fixed-rate `step(…)` at the design's Ts: a FIR tap takes 40% fewer instructions on a Cortex-M33.
+
+- The ADRC, super-twisting, moving-average, classical DOB, RLS, drift-monitor, and excitation ticks no longer divide: each reciprocal is stored where its value is set.
+
+- An MPC or MHE on the default QP solver ticks faster on every compiler, and a law built at compile time factors nothing on its first tick.
+
+- An MPC tick on a held reference forms no preview of it: `MPC::Reference` is the held reference and a `Preview` the tick's other argument, every call spelled as before.
+
+- `ActionGovernor` and `design::project_affine` project on the known factor of the identity, with no factorization per call.
+
+- An LQ law's tick does no division and no design-time work: a `DemandLimit` is part of a `Law`'s gain, and on `::Tunable` and `::Dense` what it takes of the gain is formed where gains or limits are set.
+
+- The filter of an LQG, an OFLQG, or an MPC updates in the function that fences its estimate, with one test for a reading that is not finite.
+
+- The matrix arithmetic and the Kalman-family ticks do less work: results built in place, reciprocal pivots, no library call per row, and each fixed term formed once.
+
+### Fixed
+
+- An ESKF predict adds Q_c's symmetric part for every G; with a G other than the identity it added Q_c as given.
+
+- A braced `StateSpace` takes its scalar from A alone, as a `Matrix` literal does, so integer entries beside a double A deduce instead of failing (#291).
+
+- Docs that disagreed with 0.4: a filter's innovation and a reading that is not finite, `design::mpc`'s weights scaled by its limits' ranges (#255), stale `lqr(…)` cites, dead `foc_switching` links, and two Doxygen blocks that documented nothing.
+
+- A law default-constructed is no longer `valid()`: it commands 0 until a design is assigned or a `set_gains` installs the whole law (#256).
+
+- A misuse's first error now says what to do: a wrong LQ alias names the options that make its kind, an option a design doesn't take names the designs that do, and a family with no `Law` says to build its runtime (#257).
+
+## 0.4.0 — 2026-12-01
+
+One design call per law, a positional core and a trailing pack of options; one runtime contract for every law and estimator; `Law<kRes, T>` constant by default, a design paying only for what it uses; bumpless handover with `track`; and a move limit that is a rate per second. Most of the API breaks, and each break is marked.
+
+### Added
+
+- Every LQ law, MPC, and SISO law hands over bumplessly: `track(u, …)`, a twin of each `step(…)` with the applied input first, runs in place of `step` while another source drives the plant, and the next `step` starts from u. `design::Handover{.fade_time}` fades the first command of a law with nothing to preload (LQR, LQG), and a law without it is the type and size it was.
+
+- `SisoLaw`, `RecursiveEstimator`, `ReportsUpdateStatus`, and `ResetsEstimate` in `concepts.hpp` state the runtime contract of a SISO law and of an estimator, and `tests/test_contract.cpp` checks every runtime against it and lists each gap left. SMC, STSMC, ADRC, the Smith predictor, `Cascade`, `SwitchedController`, and ESC now meet it, so a `SwitchedController` hands any law over, not only a PID.
+
+- Every estimator has `valid()` and `last_status()`, and `reset()` where it holds an estimate (the Kalman filters, EKF and UKF, the ESKFs, the observers, the DOBs, RLS, and the orientation filters): one built from a failed design changes nothing, and a reading that is not finite is refused, the estimate left as it was.
+
+- `Law<kRes, T>` deploys every family's design: PID, PR, lead-lag, repetitive, SMC, STSMC, ESC, Smith predictor, and MHE join the LQ laws, the filters, and MPC, and a failed `constexpr` design does not compile wherever its Law is declared. A repetitive design made at start-up runs on the buffer its call names, `design::repetitive<MaxPeriod>(spec, Ts)`.
+
+- Every LQ law takes `gains()`, `set_gains(K)`, and `set_gains(res)`, a redesign of the same shape with its filter; `FixedGainObserver`, `ESO`, and the model inverses take `set_gains(res)`, and SMC, STSMC, ADRC, and ESC `gains()`/`set_gains()`, each refusing a value out of its domain.
+
+- `InputRateLimits{.lower, .upper}` bounds the move from the input applied last tick on every LQ law and every SISO law but ESC, as it bounds Δu in an MPC's QP, and the law's memory holds against that clamp.
+
+- `AntiWindup{.limits}` bounds a PR law's resonant sum in u's units, as it bounds a PID's I term, and `PRLimits::resonant` moves it at run time.
+
+- `MPCResult::limits` holds the limits an MPC starts with, as every other design result does, and limits edited there rewrite the QP's bounds as `set_limits` would.
+
+- A gain you hold runs with every option of its design: `design::Gain{.K}` in `design::state_feedback`'s weights' slot, and `design::ObserverGain{.M}` as `design::observer`'s spec or among `state_feedback`'s and `mpc`'s options, each refused unless it is finite and stable on the design's model. `matlab::lqgreg(kest, K)` takes a bare K the same way.
+
+- Pole placement with every option of its design: `design::Poles{…}` places an LQ law's gain, `design::ObserverPoles{…}` its filter or an MPC's, and `design::observer(plant, [Ts,] {p, …}, opts…)` a filter's error poles, on the same results and runtimes. The poles are sized from the plant, so a wrong count does not compile.
+
+- A filter design's result carries its error poles `e` and `is_stable()`, whatever its gain spec.
+
+- `KalmanFilter` on a design with a disturbance model reports `state_estimate()` and `disturbance_estimate()`, as `FixedGainObserver` does.
+
+- `MeasuredDisturbance{.Bd}` is an option of `design::state_feedback` (every LQ law), `kalman`, `observer`, `mhe`, and `steady_state_target`, as of `design::mpc`: the target is the steady state under the d read each tick, `step(r, d, y)`, and a filter takes d as a known input, so d̂ estimates only the part of a load it does not measure.
+
+- `MPC` and `OFMPC` take a feedforward from a planned trajectory, `control(r, x_ref, u_ref)` and `step(r, x_ref, u_ref, y)`, as the LQ laws do, and pose the QP about it; the output and state limits stay absolute.
+
+- `design::mpc` and `design::steady_state_target` take a `TrackedOutputs{{i, …}}` without a disturbance model, as `state_feedback` does: r holds the outputs it lists, and the QP weighs the others toward their steady-state values.
+
+- Every sampled design takes its delays as options on the continuous plant: `design::mpc` now takes an `InputDelay`, and `OutputDelay<M>{θ}`, a late reading, is an option of `kalman`, `observer`, `mhe`, `steady_state_target`, and of `state_feedback` and `mpc` with a filter. The filter carries the late readings' delay states and estimates the current state, and the gain and the QP read none of them.
+
+- `design::mhe<NH>(plant, Ts, noise, …)` designs a moving-horizon estimator from a continuous plant, its noise read as `design::kalman` reads it, with `kalman`'s delays, measured disturbance, and disturbance models, whose d it estimates in its window (`disturbance_estimate()`).
+
+- `MHE` reads and moves its limits with `limits()`/`set_limits()` (`MHELimits`, its `state` and `disturbance`), reports its soft limits' slack with `last_slack()`, splits its tick into `predict(u)` and `update(y)`, and `Law<kRes, T>` names it.
+
+- `design::RecursiveArrival{}` propagates an MHE's arrival covariance each tick, so an uncertain prior from `set_initial_state(x0, P0)` gives way to the readings at once.
+
+- `Matrix{{1.0, 0.0}, {0.0, 1.0}}` deduces its size and scalar from its rows, and `StateSpace{…}` its noise inputs from a named `.G` and `.H`, so neither names its sizes.
+
+- The `StateSpace` operators `*`, `+`, and `-` take the optional an earlier one returned, so a chain such as `P * C * F` composes and is checked once.
+
+- `state_gain()`, `delay_gain()`, and `integral_gain()` on a state-feedback result give K's columns on the plant's states, the delay states, and the integrators.
+
+- `design::DisturbanceSpec`, `DisturbanceModelFor`, `FilterSpec`, and `GainSpec` name what the designs check an option against, so a test can ask whether an option fits a plant.
+
+- `design::LoopShape` takes a relay test's `Ultimate{.Ku, .Tu}`, a phase-margin PID at the measured point, so a relay autotune result goes straight to `design::pid`.
+
+- `design::complementary({.tau})`, `design::madgwick({.gyro_error})` (or `{.beta}`), and `design::mahony({.Kp, .Ki})` design the gain-tuned orientation filters, Madgwick's β from the gyro's error.
+
+- The excitation designs, `design::dob`, `classical_dob`, `rls`, `state_variable_filter`, and the ESKF designs carry a `DesignStatus` beside `success`, which a runtime built from a failed `constexpr` design names in the compile error; `design::rls` also refuses a θ₀ that is not finite.
+
+- `Delay::init(seconds, Ts)` sets a delay given as a time, and refuses one that is not a whole number of samples.
+
+- The guide's encoder recipe: an encoder read every N ticks, `predict()` every tick and `update()` per reading, with the gain designed for the reading interval.
+
+- The guide says who owns a law and how to retune one under an ISR, and that a design ticked from another file is `inline constexpr` in a header, which Clang needs to link the law.
+
+### Changed
+
+- Breaking: one design call per law, a positional core and a trailing pack of options in any order: `design::state_feedback(plant, [Ts,] weights, opts…)` replaces `lqr`, `lqi`, `lqg`, `lqgi`, and `oflqg`, `design::mpc` absorbs `ofmpc`, and the options (`IntegralAction`, `KalmanNoise`, a disturbance model, `InputDelay`, …) pick the law. `LQRWeights{.Q, .R, .N}` and an `IntegralAction{.Q, …}` with the integrators' own cost replace `LQRConfig` and `LQIConfig`, and the weights and a `KalmanNoise` take their sizes from their fields.
+
+- Every design option names its kind (`design::OptionOf<O, Kind>` tests it), and a design given a kind twice, or one it does not take, says which it takes; `docs/design_calls.md`'s option matrices are printed from the same lists.
+
+- Breaking: a SISO law's tick is `step(r, y)`, not `control(r, y)`, so `control` means one thing everywhere, an LQ or MPC law's command from what it already holds. `SisoController` asks for `step`, and STSMC's `control_sliding(s)` is `step_sliding(s)`.
+
+- Breaking: every law reads and sets its limits with `limits()`/`set_limits(lim)` and its gains with `gains()`/`set_gains(g)` in place of public members (`u_lim`, `integral_lim`, `demand_lim`, `disturbance_lim`, a PID's gains), each refusing a value out of its domain. An `InputLimits` among the design's options replaces every `u_lim`, and a design's result holds its law's starting limits as `limits`.
+
+- Breaking: a `constexpr` design's `Law<kRes, T>` is constant by default: it takes its structure from the design (its terms, its sizes, its matrices' nonzeros), and its gains and limits are constants of the type, with no `set_gains` or `set_limits`. `Law<kRes, T>::Tunable` holds them as members that `set_gains` and `set_limits` retune within that structure, `::Dense` (was `::Runtime`) is the family's dense runtime, and `::Constant` is gone.
+
+- Breaking: `Law<kRes, T>` of a design made at start-up does not compile, and its message names `::Dense`, the runtime such a design runs as, so `Law` is constant wherever it compiles.
+
+- Breaking: a filter's `Law<kRes, T>` and `::Tunable` (an observer's, an LQG's, an MPC's with a filter) keep the last innovation only with the new `design::InnovationRecord{}` option, and `innovation()` does not compile on them without it; `::Dense` always keeps it.
+
+- An LQ law's `Law<kRes, T>` holds its integrators' step and tracking time as constants of the type, as it holds its gains.
+
+- Breaking: a `constexpr` design pays only for what it uses: an option or a term it leaves out (a limit, a PID's derivative filter, an SMC's boundary layer, …) and a matrix entry that is exactly 0 cost its `Law` and `::Tunable` no code and no RAM, and `set_gains` and `set_limits` refuse to add one; `::Dense` keeps every gain and limit settable (#221).
+
+- Breaking: a limit on an OFLQG's or OFMPC's d̂ or on an ESC's operating point is a design option, `DisturbanceLimits` or `OperatingPointLimits`, without which a `Law` holds no clamp for it.
+
+- Breaking: `InputRateLimits` is a rate in u's units per second on every law, LQ, MPC, and SISO, not a move per tick: divide an old value by Ts. Each law converts it to a move per tick where the limit or the period is set, not on each tick, and `limits().input_rate` reads it back per second.
+
+- Breaking: an LQ law's and an MPC's `applied()` is the input applied this period, its command until a `back_calculate` reports another, and their one record: they have no `last_command()`, which no tick read.
+
+- Breaking: `Cascade`'s `limits()` and `set_limits()` are its inner law's, and `SwitchedController`'s are the active law's, its `set_limits()` setting every law's.
+
+- Breaking: `SwitchedController::last_u()` is `last_command()`, the name every SISO law gives it, and `PRController` and `LeadLagController` have one too.
+
+- `LeadLagController::back_calculate` moves its recursion only when the output was clamped.
+
+- `StateFeedback` is the one runtime of every LQ design, and `LQR`, `LQI`, `LQG`, `LQGI`, and `OFLQG` are aliases of it that refuse another kind's design, so `LQG law{res}` reads as before, and every law with a target shows it as `target`.
+
+- `OFMPC` is an alias of `MPC`, which now also runs a design with a `KalmanNoise` and no disturbance model. Breaking: a measured-state `MPC` loses `state_estimate()` and `MPC::Result`.
+
+- Breaking: `design::observer(plant, [Ts,] spec, opts…)` is the one filter design, its gain spec positional (a noise, error poles, or an `ObserverGain`), returning `ObserverResult<…, Spec>`, and `design::kalman` is its name for a noise. A state-feedback or MPC design's filter is `.observer`, not `.kalman`, and `Law<kRes, T>::Recursive` of a filter placed or given does not compile.
+
+- Breaking: `design::kalman` takes its noise right after the plant and `Ts`, sized from them, so bare braces take it: `design::kalman(plant, Ts, {.process = Qc, .measurement = 0.01})`.
+
+- Breaking: one PID design call, `design::pid(model, Ts, rule, opts…)`, takes an `FOPDT`, an `Ultimate`, or a continuous plant and the rule `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles{…}`, or gains you have as `Parallel{…}` or `Standard{…}`. It replaces `simc`, `amigo_kappa_tau`, `pidtune`, `pid_pole_placement`, `design::pid(Kp, Ki, Kd)`, their spec structs, and `PIDGains::discretize`, and `matlab::pidtune` returns continuous `PIDGains`, which `matlab::c2d(gains, Ts)` deploys.
+
+- Breaking: what a PID rule does not set is an option of `design::pid`: `InputLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}`, and `AntiWindup{.tracking_time, .limits}`, the integral term's clamp in u's units.
+
+- Breaking: no PID rule seeds a tracking time, so every PID's integral holds against a clamp unless an `AntiWindup{.tracking_time}` asks for back-calculation, and `PIDGains::tracking_time`, in seconds, replaces `Kbc` (`Kbc/Ki` gives the old numbers).
+
+- Breaking: a PID hands over with `track(u, r, y)` in place of `track(u, y)`, `disable(u)`/`enable()` and `PIDRuntimeMode`, and the first `step(r, y)` after it returns u; `FOController`'s `disable`/`enable` become `track`.
+
+- Breaking: `ContinuousPID` is folded into `PIDController::step(r, y, dt)`, the same law at a measured period, which the PLLs' loop filters and `FOController` run on.
+
+- Breaking: the motor current loop is a `design::pid` design, `motor::current_loop_pi(L, R, ω_c, Ts, opts…)` with Kp = ω_c·L and Kᵢ = ω_c·R, and `FOController` takes each axis's design, with `set_gains(d, q)` in place of `tune(ω, b)`.
+
+- Breaking: the SMC, STSMC, ADRC, and ESO designs take a spec, then `Ts`, then options (`design::smc({.lambda, .k, .b0, .phi}, Ts, opts…)`), and refuse a `Ts` that is not finite and positive, so `Ts = 0` is no longer a continuous design; `stsmc_gains` is `{.k1, .k2, …}`.
+
+- Breaking: the lead-lag designs take a spec, then Ts, and return one `LeadLagResult<T, NS>`, so `lead_lag`'s series runs as `LeadLagController<T, 2>`; `design::repetitive` and `repetitive_binomial` take `({.w0, .gain, .q, .lead}, Ts)`, its `lead` in seconds.
+
+- Breaking: `design::pr` takes `PRSpec{.Kp, .Ki, .w0, .wc}` and its tracking time as an `AntiWindup{.tracking_time}` option, as `design::pid` does; the result holds both in `PRGains`, and `Tt` is `tracking_time` everywhere.
+
+- Breaking: `HarmonicSuppressor` is folded into `PRController`: `design::pr(spec, Ts, design::Harmonics{{1, 5, 7}})` runs one resonator per harmonic, and `harmonic_suppressor`, `pr_harmonics`, and `set_fundamental` are gone (`set_frequency` moves the bank, and returns false where it ignored a frequency).
+
+- Breaking: `design::pr` and the lead-lag designs refuse `Ts = 0` with `invalid_sample_time`; the result's `to_ss()` and `to_tf()` are the continuous law.
+
+- Breaking: `ESCSpec`'s frequencies are in rad/s, `dither_omega`, `hp_omega`, and `lp_omega`, and `design::esc`'s result holds its gains as `gains`.
+
+- Breaking: `design::smith_predictor(FOPDT{.K, .tau}, Ts, InputDelay<N>{θ}, primary, opts…)` replaces `smith_predictor_from_fopdt` and `smith_predictor_from_pid`, exact for a fraction of a sample of delay, and its primary is any `SisoLaw`, whose limits are the predictor's.
+
+- Breaking: `design::smith_predictor` with `AMIGO` does not compile, since its primary sees the delay-free plant.
+
+- Breaking: the PLLs take `design::pll(f_nom, Ts, {.bandwidth, .damping}, opts…)` in place of fixed loop gains, an `InputLimits` bounding the frequency offset, and retune with `gains()`/`set_gains()`.
+
+- Breaking: the disturbance observers take the design shape, `design::dob({.bandwidth, .leak_time}, Ts, opts…)` and `design::classical_dob<NQ>(plant, Ts, {.q_bandwidth}, opts…)`, with a `DisturbanceLimits` option on d̂ and an `InnovationDeadband` for `dob`, in place of per-sample gains and hand-discretized arrays.
+
+- Breaking: `EncoderTracker` and `RelayAutotuner` are built from `design::encoder_tracker({.bandwidth}, Ts, opts…)` and `design::relay_test({.amplitude, .hysteresis}, Ts, opts…)` in place of `EncoderTrackerConfig` and `RelayAutotuneConfig`, the relay's output limit an `InputLimits`.
+
+- Breaking: recursive least squares is `design::rls<NP>({.memory = τ, .p0}, Ts, opts…)` → `RLS<NP, T>`, its forgetting a memory in seconds, in place of `rls_vector(RlsConfig{…})` → `RlsVector`; `FirstOrderPlantEstimator` is built from `design::first_order_plant_estimator({.memory, .p0, .confidence_scale}, Ts, …)` the same way.
+
+- Breaking: `design::state_feedforward` and `design::output_inverse` take a discrete model, or a continuous plant and `Ts`, then options: an `InputDelay`, and `output_inverse`'s outputs as a `TrackedOutputs`.
+
+- Breaking: `matlab::lqr`, `dlqr`, `lqry`, `lqi`, and `lqgtrack` call `design::state_feedback`, so they refuse what it refuses.
+
+- Breaking: `IntegralAction::outputs` is a C array, last among its fields, whose length is deduced from its braces, so a list that does not match the integrators does not compile.
+
+- Breaking: an LQ law reads its tracking time with `tracking_time()` and takes a new one through `set_gains(res)`; it was a public member that nothing checked.
+
+- Breaking: `FixedGainObserver::set_gain(M)` returns whether it took M, and `model()`, `gain()`, and an LQ law's `getK()` return by value.
+
+- Breaking: `KalmanFilter` counts its disturbance states, `KalmanFilter<NX, NU, NY, T, NW, NV, ND, Store>`, deduced from the design.
+
+- Breaking: `KalmanFilter`'s model constructor takes the noise as the designs spell it, `KalmanFilter kf{sys, {.process = Q, .measurement = R}, x0, P0}`, and `KalmanFilterConfig` is gone.
+
+- A Kalman design, and `matlab::lqg`, `lqgtrack`, and `kalmd`, read a plant that names no G or H as noise on every state and reading, so its `KalmanNoise` is NX × NX and NY × NY.
+
+- Breaking: `PlantDisturbance` does not compile on a plant that does not name its G and H.
+
+- Breaking: `DisturbanceModel{.Bd, .Cd, .outputs}` is `CustomDisturbance`, and the docs call its category a disturbance model, not a disturbance spec.
+
+- The disturbance models take their sizes from their fields and their list: `InputDisturbance{{0, 2}}` is `InputDisturbance<2>`, and a `CustomDisturbance` without `.Cd` reads C_d as zero.
+
+- Breaking: the template parameters that count the delay states are `NID` and `NOD`, in place of `NRU` and `NRY`, and `MHEResult::nru` and `nry` are `nid` and `nod`.
+
+- An offset-free MPC with an `InputDelay` carries its delay states per input in its type, as `MPC` does, so its `x_ref` is on the plant's states.
+
+- Breaking: an `OFMPC`'s filter is its public `estimator` member, as an OFLQG's is, and `FixedGainObserver::reset(x0, d0)` takes the absolute state and disturbance.
+
+- Breaking: `ExtendedKalmanFilter` and `UnscentedKalmanFilter` are built from their model, `Ts`, and a `KalmanNoise` whose `.process` is a density, `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}, x0, P0}` (an old per-step Q is about Q/Ts), and their config structs are gone.
+
+- Breaking: `UnscentedKalmanFilter` carries the triangular factor of its covariance, as the EKF and `KalmanFilter` do, so a float UKF at a small α no longer loses P, and its `predict` returns nothing.
+
+- Breaking: the ESKF's process noise is a density integrated over each predict's dt (`ESKFResult::Qc`, `ErrorStateKalmanFilterConfig{.Qc, .P0}`), so `design::eskf_imu`, `eskf_marg`, and `ins_eskf` (was `ins_eskf_design`) take no `Ts`.
+
+- Breaking: the ESKF designs take a named noise struct, `design::AttitudeNoise` or `design::InsNoise`, in place of positional scalars, the accelerometer's and magnetometer's noise the standard deviation of one reading; `InsNavigator`'s run-time constructor takes an `ErrorStateKalmanFilterConfig`.
+
+- Breaking: `MadgwickFilter`, `MahonyFilter`, and both `ComplementaryFilter`s are built from their design's result, and a default-constructed one, an `ESKFOrientationFilter`, a `DOB`, or an `RLS` is not `valid()` until it is assigned one.
+
+- Breaking: one complementary filter, `ComplementaryFilter<T, T>`, fuses a reading and its rate, replacing `Complementary` and `filters/complementary.hpp`; both complementary filters seed from their first usable reading.
+
+- Breaking: `dob`, `classical_dob`, and `state_variable_filter` are designs in `design::`, their runtimes in `damp::`, so the `damp::estimation` namespace is gone, and `Filtered` is `FilteredSignal`.
+
+- Breaking: `design::fir<MaxTaps>(n_taps, fc_hz, Ts, …)` is the FIR window design, replacing `design::fir1`, `fir1_hz`, and `fir_window`, and `matlab::fir1(n, Wn)` takes MATLAB®'s order and Wn.
+
+- Breaking: an impulse's width is `ImpulseConfig::width_s`, in seconds, and `design::impulse(config, Ts)` takes the sample time.
+
+- Breaking: `design::mhe` takes its state limits as a trailing `StateLimits` and its QP budget as a `QPIterations{n}`, as `design::mpc` does, in place of `MHEConstraints` (`QPIterations{0}` is refused); `MHE` counts the bounded states and takes a `HoldsInputDelay` flag before its solver, both deduced by `MHE est{res}`.
+
+- Breaking: `design::mpc` with no terminal option uses the DARE terminal cost (`DareCost{}`), so a short horizon no longer designs a loop that diverges, and it refuses a loop that is not Schur stable with no limit active.
+
+- Breaking: an MPC's output limits, state limits, terminal ingredient, and QP budget are trailing options, `OutputLimits`, `StateLimits`, `DareCost{}`, `InvariantSet<N>{…}`, `TerminalWeight{.Qy}`, and `QPIterations{n}`, in place of `MPCConstraints`' fields, `MPCWeights::Qy_terminal`, `terminal`, `MPCTerminal`, and `max_qp_iterations`, and the QP carries rows only for what they list.
+
+- Breaking: `InputLimits{.lower, .upper}` and `InputRateLimits{.lower, .upper}` are the limits on u and on its move in both families, replacing `LQRLimits` and `MPCConstraints`' `u_lim` and `du_lim`, and an MPC's QP has Δu rows only with an `InputRateLimits`.
+
+- Breaking: the limit options take flat `.lower` and `.upper` ends, each unbounded when left out, and their sizes from their braces; a `DemandLimit` lists its outer terms by index, `DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}`.
+
+- Breaking: `design::mpc` loses its third template parameter, which the `InvariantSet<NT_max>` option now carries, and an `InvariantSet` it cannot use does not compile.
+
+- Breaking: `MPCLimits` takes the bounded states before the bounded outputs, `MPCLimits<NU, NXC, NYC, T, ND, NDU>`, as `MPC` does.
+
+- Breaking: an MPC's weights are on every output of the plant, `MPCWeights<NU, NY>` sized from its fields, and the outputs a disturbance model lists are the ones r holds, no longer the only ones the QP sees.
+
+- Breaking: `design::mpc` with no `TrackedOutputs` and no disturbance model is a regulator, as `design::state_feedback` is, with no r; `TrackedOutputs{}` takes r on every output, as 0.3's MPC did by default, and `design::steady_state_target` with nothing to hold does not compile.
+
+- Breaking: a steady-state target holds at most one output per input, so a list that holds more does not compile, where the target was a least-squares compromise that held none of them.
+
+- An MPC without a disturbance model takes its target from `steady_state_target`, as the LQ laws do, and Ru weighs the input's deviation from the target's input, so an Ru weight no longer leaves an offset; `set_input_target` replaces that anchor, in place of `MPCWeights::u_target`, and `clear_input_target()` returns to it.
+
+- An MPC takes its reference and its input target braced, one value per channel, or as the scalar of a single channel.
+
+- `design::steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack gives its target unchanged.
+
+- Breaking: `design::linearize`, `matlab::linmod`, and the `sim::simulate*` functions read their sizes off what the model and the controller return, so `linearize<NX, NU, NY>(…)` and `simulate<NX, NU, NY>(…)` lose their template arguments.
+
+- Breaking: a `Matrix`, `ColVec`, or `RowVec` literal gives every entry, its shape checked at compile time, so a short one no longer zero-fills; `Quaternion`, `DCM`, and `Transform4` take every entry the same way.
+
+- `StateSpace::is_discrete()` and `is_continuous()` are both false for a `Ts` that is NaN, ±Inf, or negative, and every design and conversion refuses such a model.
+
+- `design::adrc` and `design::smc` take a reverse-acting plant, b₀ < 0, as `design::eso` does.
+
+- `design::eso` checks its sample time first, as every other design does.
+
+- `design::pid`, `design::pr`, and the lead-lag designs refuse an `InputLimits` on more than one input with the message every other SISO law gives, and `design::smith_predictor` says what its primary's place takes.
+
+- The header a design is in deploys its law (`state_feedback.hpp` brings every LQ runtime, and `ofmpc.hpp` folds into `mpc.hpp`), and `control.hpp` exports every public header, `backend.hpp`, and `math/math.hpp`. Every internal header marks itself private to the one that exports it, so clang-include-cleaner asks for the public one.
+
+- `MeasuredDisturbance`, `StateLimits`, and `QPIterations` move from `mpc.hpp` to headers under `design/`, which `mpc.hpp` and `mhe.hpp` export.
+
+- Every internal sits in the `detail` of the side that calls it, and `make detail-namespace-check` fails on a name spelled from the wrong side.
+
+- Every example SIL checks what it prints and returns nonzero when a result leaves its band, so `make` fails on a change in behavior.
+
+### Removed
+
+- Breaking: `design::place_observer` and `PlaceObserverResult`: `design::observer(plant, [Ts,] {p, …}, opts…)` places the filter on the same model.
+
+- Breaking: `design::reduced_order_observer` and `ReducedOrderObserver`: a full-order `design::observer` carries θ̂ between readings, where the reduced one held a stale θ.
+
+- Breaking: `design::lqg_from_parts(kest, reg)`: an LQG is one `design::state_feedback` call with a `KalmanNoise` or `ObserverPoles`, and `matlab::lqgreg(kest, k)` still assembles one from its halves.
+
+- Breaking: `LQR` no longer runs a bare gain, a `PlaceResult`, or an `LQRResult`: `LQR law{design::state_feedback(plant, Ts, design::Poles{…})}` gives the same gains, and `matlab::lqr`, `dlqr`, `place`, and `acker` stay the bare gains, as MATLAB®'s are.
+
+- Breaking: the bare-gain helpers `design::discrete_lqr`, `continuous_lqr`, `place`, `place_jordan` (with `JordanBlock` and `JordanOptions`), and `lqr_gain` move into `design::detail`; `dare` and `care` stay public as Riccati solvers.
+
+- Breaking: `design::OFLQGResult`: an OFLQG design returns a `StateFeedbackResult`, as every LQ design does.
+
+- Breaking: `ziegler_nichols`, `ziegler_nichols_step`, `tyreus_luyben`, `cohen_coon`, and `lambda_tuning`: SIMC, AMIGO, and LoopShape cover their models with a stated robustness.
+
+- Breaking: the `UKF` alias, which is no MATLAB® name.
+
+### Fixed
+
+- `ClassicalDOB` runs Q as first-order sections, so a slow Q of two or more sections keeps its accuracy in float.
+
+- A filter, or a law through one, no longer runs open loop where g++ vectorizes its update under `-ffast-math`: every runtime that corrects an estimate with its innovation reads one stored estimate, at no cost in code or RAM for a float on a Cortex-M4F, M7, R5F, or C29.
+
+- Every guard that refuses a NaN or ±Inf tests it by its bits, so it holds under `-ffast-math`, where g++ let a NaN through, and inputs that had no check get one.
+
+- A PWM duty map parks mid-rail on a NaN bus voltage, and `analysis::arange` with a NaN step returns empty instead of looping forever.
+
+- `mat::svd`, every QP solver, `maximal_invariant_set`, and `sim::CachedZoh` refuse a NaN or ±Inf in their data and report no solution, where a NaN could read as 0 or as an unbounded row under `-ffast-math`, and `plot::XyPlotOpts`' axis ends are `std::optional` in place of a NaN default (#211).
+
+- `Bounds::as`, `ActionGovernor::as<U>()`, and the MPC, MHE, and invariant-set results' `as<U>()` keep a NaN or ±Inf end for `valid()` to refuse, and convert a finite end past float's range to float's unbounded value, where they cast it (#215).
+
+- A `DemandLimit` whose box has an infinite or NaN end is refused, by the design and by `set_limits()`.
+
+- A reading that is not finite is refused, the estimate and covariance left as they were, by `KalmanFilter`, the EKF, the UKF, and the ESKFs, where a MARG `ESKFOrientationFilter` turned its quaternion to NaN.
+
+- An EKF or UKF whose model is not finite where a predict evaluates it holds its estimate and is not `valid()` until `reset(x0, P0)`, where the EKF wrote NaN.
+
+- `ESKFOrientationFilter` and `InsNavigator` report `last_status()` refused for a reading handed to them while not `valid()`, as every other estimator does.
+
+- An `MHE` survives a reading or an input that is not finite, its arrival step refusing the sample (`last_arrival_status()`), where one NaN reading made every later solve fail.
+
+- An MPC built at run time from a design whose filter or target was refused is not `valid()` and holds its input, and an `MHE` or `MPC` ticked while not `valid()` reports `QPStatus::Refused`.
+
+- `Law<kRes, T>` of a failed `constexpr` MPC design on the measured state no longer compiles, and the error names the status.
+
+- A `constexpr` design refused for its sample time says why plain braces cause it and names both right spellings.
+
+- `design::pid` with `Poles{…}` keeps a fast-sampled law's gains in float.
+
+- `KalmanFilter kf{plant, noise}` on a plant that names no G or H reads it as noise on every state and reading, where it deduced a filter with no noise.
+
+- A filter placed with an `OutputDelay` and a disturbance model, alone or in `state_feedback` and `mpc`, is designed on the delayed model, d reaching each late reading as it was when taken.
+
+- `to_ss()` of an LQG, LQGI, or OFLQG with an `OutputDelay` compiles, its filter on the late readings' delay states (#209).
+
+- Breaking: an MPC's block is `res.to_ss()` on the design's result, the steady-state target folded into its gains, so its DC gain is the runtime's; `res.mpc.to_ss()`, which left the target out, is removed.
+
+- `design::kalman`, `design::observer`, and `design::mhe` refuse a `CustomDisturbance` whose B_d or C_d is not finite with `bad_weights`, and `design::mpc` and `design::steady_state_target` refuse one off the plant's sizes with its message.
+
+- `design::pr` refuses `Harmonics` orders listed twice or out of order, where two resonators at one frequency doubled its gain.
+
+- `design::esc` refuses a dither faster than its Ts allows with an empty result, where it returned the gains filled in.
+
+- `ExtremumSeekingController::back_calculate` compares the applied input with the command the law returned, which differs from `input()` after `track(u)`.
+
+- A DPWM mode no longer reports `is_clipped` in its linear range where multiply-adds fuse.
+
+- Inside a template, clang deduces nothing from a designated field set to a literal (llvm/llvm-project#114870): the design's message says to name the option's type, the known limitations list the options it reaches, and `make clang-tests` builds the test runners with clang.
+
+- The docs of `design::state_feedback`, `kalman`, `observer`, `mpc`, the repetitive law, the options, `Law`, and the `matlab::` aliases say what the code does (#176).
+
+- The docs listed `/` as `StateSpace` feedback, which no operator defines; `feedback()` is the one spelling.
+
+- The FOC SIL reported its rise time one tick short, the LPF SIL called its first-order filter a Butterworth, and the workflow SIL ends at r after its PR mode settles.
+
+## 0.3.1 — 2026-11-17
+
+The LQ integrators hold against a clamp by default again, as a PID's integral does.
+
+### Changed
+
+- The LQI and LQGI integrators hold against a clamp (conditional integration) when `tracking_time` is 0, the default, as a PID's integral does with `Kbc = 0`. A `tracking_time` above 0 unwinds them by back-calculation, and one up to Ts takes the whole excess each tick, 0.3.0's default: set `tracking_time = Ts` to keep 0.3.0's behaviour. Near its limit with noise on the reading, that default took each excursion that reached the clamp back from the integrators, from one side only, and an LQI settled short of r by about ten times the offset of holding; a slow integrator gave back for seconds what a short clamp took from it. Back-calculation still recovers from a long clamp without holding's overshoot.
+
+- An LQ design whose (∂u/∂ξ)⁺ cannot be formed is refused only when it asks for back-calculation.
+
+## 0.3.0 — 2026-11-17
+
+Designs for a plant whose input arrives late, one limits and anti-windup contract for every law (with state limits on MPC and a bound on the offset-free laws' disturbance estimate), a Kalman filter and an MPC that hold in float, no fault at run time, and Damp after `Arduino.h`. The API breaks: `LQRWeights` is now `LQRConfig`, or `LQIConfig` with integral action, and a `SisoController` needs `back_calculate`.
+
+### Added
+
+- `MPCConstraints` takes `x_states` and `x_lim`, with their softness: an MPC or OFMPC bounds states it does not track over the horizon, soft or hard, and `set_limits` moves them. The type names how many, `MPCConstraints<NU, NY, T, NXC>`.
+
+- `last_status()` on `KalmanFilter` and `ExtendedKalmanFilter`: whether the last measurement update was taken or refused (`UpdateStatus`), so the refusal `step()` drops is still there to read. MPC's `last_status()` reports its QP the same way.
+
+- `OFMPC::disturbance_lim` clamps the disturbance estimate d̂ at each update, as on `OFLQG`, and `estimator()` has a mutable overload to restart the filter or set its estimate.
+
+- `to_ss()` on an OFLQG design: the law as a discrete block at r = 0, its filter on [x; d] and the target's d̂ terms folded into the gain, to close on a plant other than the design's (one with another delay, say) for its poles.
+
+- `LQRConfig` and `LQIConfig` take `demand_lim`, a `DemandLimit`: the LQ laws bound what the gain's outer terms ask of one state, read as a cascade (a balancing robot's position and integral asking for a lean), and the integrators unwind against it. Off by default, and free in a `constexpr` design's `Law`.
+
+- `OFLQG::disturbance_lim` clamps the disturbance estimate d̂ at each update, so a load past it (a wall the plant is held against) does not wind d̂ and the target up, the way `integral_lim` bounds an LQI's integrator. Unbounded by default.
+
+- `design::lqr`, `lqi`, `lqg`, `lqgi`, `oflqg`, `kalman`, and `steady_state_target` take an `InputDelay` after Ts: the continuous plant, its weights, and its noise, the cost and the noise discretized exactly on the delayed model. A measured-state law holds the registers itself, so `update` takes the plant state; a filter carries them with no noise on them.
+
+- `LQRConfig`, the weights of an LQ design, takes `u_lim`, and `LQIConfig` also `integral_lim`: the LQR, LQI, LQG, LQGI, and OFLQG runtimes clamp their command and their integral state to them, and unwind the integrators against that clamp with no `back_calculate`. Both are members of the runtime (`law.u_lim`, `law.integral.lim`), so a limit can move at run time.
+
+- `Bounds::valid()`: no end NaN and no lower end above its upper one, the test `design::mpc` and `design::mhe` already applied.
+
+- `u_lim` on `ADRCResult`, `STSMCResult`, and `LeadLagResult`, and as a member of their runtimes and of `ExtremumSeekingController`: the command is clamped into it and the law's memory holds against that clamp.
+
+- `back_calculate(u_sat, u_ff)` on `STSMCController`, `LeadLagController`, `ExtremumSeekingController`, `SmithPredictor`, `RepetitiveController`, and `ClassicalDOB`: a clamp after the law is reported the same way to every law with memory.
+
+- `back_calculate` on every SISO law and in the `SisoController` concept: P, PD, and SMC take it as a no-op, and `HarmonicSuppressor`, `Cascade`, and `SwitchedController` pass a clamp on to the laws they hold.
+
+- `u_lim` on `PRResult`, `HarmonicSuppressorResult`, and `SMCResult` and as a member of their runtimes: the command is clamped into it, and the resonators of a PR law or a harmonic bank hold against the clamp.
+
+- `valid()` on the PID runtimes, the LQ laws, `MPC`, and `OFMPC`, as on the other laws: false when built from a design they refuse, and the law sends 0 (an MPC holds its input).
+
+### Changed
+
+- `StateFeedbackResult` and the LQR, LQI, LQG, LQGI, and OFLQG runtimes take a last template argument, NRU, the input registers of the law's model (0: none); K, S, and e are on [x; v(k−1); …; v(k−NRU)] then the integrators.
+
+- `damp::min`, `damp::max`, and `damp::clamp` return by value on both backends, so a result bound to a reference cannot dangle on a temporary argument. The backends now agree: a tie gives `min` and `max` their first argument (a NaN too, without `-ffast-math`), and `clamp` with lo > hi gives hi, where `std::clamp` is undefined.
+
+- `LQRWeights<NX, NU, NI>` is `LQRConfig<NX, NU>` for `lqr`, `lqg`, and `oflqg`, and `LQIConfig<NX, NU, NI>` with `Q_integral` for `lqi` and `lqgi`: each has only its law's fields, the limits with the cost. A design called with braces, `{.Q = Q, .R = R}`, does not change.
+
+- `mat::pseudo_inverse`, `mat::null_space`, and `mat::two_norm` return an optional, empty when the SVD fails, where they returned NaN; `matlab::pinv` and `matlab::null` follow. `design::steady_state_target` with more outputs than inputs refuses a failed factorization, where it could report NaN maps as a success.
+
+- `+` and `−` on matrices and views need equal shapes: a dimension of size 1 is no longer stretched to fit (NumPy's broadcast), so a missing transpose does not compile. An offset on every entry is `A + scalar`.
+
+- A PID with an output limit and `Kbc = 0` holds its integral against the clamp (conditional integration), where it wound up, and `back_calculate` does the same for a clamp downstream. A `Kbc` still unwinds it by back-calculation.
+
+- `PIDGains::discretize`, the PID runtimes' constructors, and `design::esc` refuse a limit that is not a box, as the LQ and MPC designs do. In `ESCSpec`, `lower ≥ upper` no longer switches the clamp off.
+
+- `ADRCController::last_command()` is the command the law returned, as on the other laws; the input its observer takes as applied is `applied()`.
+
+- `Bounds::as` saturates a finite end past the narrower type's range.
+
+- `state_feedback_core.hpp` holds only the runtime the LQ laws share. `LQRConfig`, `IntegralAction`, `NoEstimator`, and `StateFeedbackResult` are in `state_feedback_types.hpp`, and the design behind them in `controllers/detail/`; `lqr.hpp`, `lqi.hpp`, `lqg.hpp`, `lqgi.hpp`, and `oflqg.hpp` include all of it as before.
+
+- `solve_qp` at its iteration budget: a solve that its last allowed iteration completes is `Success`, and a `MaxIterations` point is the minimizer on the constraints taken in so far.
+
+- A float MPC riding a hard output limit at full input can read `Infeasible` on a tick whose rounded state is past the limit's reach, and hold its input. It returned `Success` there with the limit's row violated.
+
+- `KalmanFilter` and `ExtendedKalmanFilter` carry the triangular factor S of their covariance, P = S Sᵀ: `covariance()` returns P by value, formed on each call, and `covariance_factor()` is S.
+
+- A perfect measurement on `KalmanFilter` or `ExtendedKalmanFilter` (R = 0, or a zero-variance row of R) is taken at the rounding of its own prior variance: the estimate reads it to eps, and the covariance keeps eps times the prior there instead of zero.
+
+- A P₀ or a Q of `KalmanFilter` or `ExtendedKalmanFilter` may be singular, and one that is not positive semidefinite or not finite does not compile where the filter is constant-evaluated; at run time P₀ becomes the identity and such a Q adds no process noise.
+
+- The update of `KalmanFilter` and `ExtendedKalmanFilter` takes far less stack, about a ninth for a large filter; a `KalmanFilter` that holds its matrices is larger by the factors of its Q and R.
+
+- Damp never faults at run time. A PID runtime built from gains it refuses is invalid where its constructor trapped, `DiscretizationResult::value()` of a refused result is the zero model, and a matrix initializer longer than the matrix drops the extra entries; each is still a compile error under constant evaluation.
+
+- `Cascade` holds the outer law while the inner law's command is clamped, at its `u_lim` or by a clamp reported with `back_calculate`, so an outer integrator no longer winds up while the inner loop cannot follow.
+
+- `SwitchedController` starts a law with a tracking mode, a PID, from the command the plant last received when it is switched in, where it started from its reset state.
+
+- `PRController` with `Tt = 0` holds its resonant section against a clamp reported with `back_calculate`, where it ignored the report.
+
+- The integrators' limits of the LQI and LQGI runtimes and their design results are `integral_lim`, the name `LQIConfig` gives them, where they were `integral.lim`.
+
+- The LQI and LQGI integrators unwind against a clamp by back-calculation, where they held (conditional integration): a law recovers from a long clamp without the overshoot. `tracking_time` on `LQIConfig` and the runtimes slows it; the default takes the whole excess back each tick.
+
+### Fixed
+
+- Damp's headers compile after `Arduino.h`, the order an `.ino` sketch gets: Damp undefines Arduino's `abs` macro, as `<cstdlib>` does, and no longer names anything its `F`, `PI`, or binary-constant (`B1`) macros rewrite.
+
+- A float MPC with soft output limits solves its QP on every tick. Once the moves sat on their limits the active-set solver ended `Degenerate`, or called a feasible problem `Infeasible`, on up to every tick of a recovery from outside the limits; it now keeps an orthogonal factorization of the active constraints.
+
+- `solve_qp` in float no longer returns `Success` with a constraint violated past its tolerance: the point is recomputed on the active constraints after each step, and every solved point meets its rows.
+
+- PID back-calculation with a `Kbc` under half of `Ki·Ts` diverged, and overshot under `Ki·Ts`; it takes at most the whole excess per tick.
+
+- An LQ design refused for its limits no longer carries them into a runtime, and an `integral_lim` narrowed at run time pulls the integrator in on the next tick.
+
+- `PRController<float>` and `HarmonicSuppressor<float>` hold a resonance far below the sample rate, where the output used to lose its gain at ω₀ or run to Inf (f₀/fs = 5e-5). The resonant section, `PRController::resonant`, is a `PRResonator` on the output and its increment instead of a `Biquad`.
+
+- `KalmanFilter` and `ExtendedKalmanFilter` in float keep their covariance under a prior far wider than a reading's noise: stored as P it went indefinite within a few ticks once P₀/R passed about 10⁵, and nearly every later update was refused.
+
+- `PRController` with a tracking time `Tt` under the sample period overshot the realizable command on each unwind, and diverged under half of it; it takes at most the whole excess per tick.
+
+## 0.2.2 — 2026-11-10
+
+A fix for graded matrices, which 0.2.1's balancing change broke.
+
+### Fixed
+
+- Balancing takes a matrix's grading out in full again, and keeps it only where it pays, so `logm` of a graded matrix in float has the accuracy of the ungraded one (0.2.1 lost up to 16×, and failed a test on some hosts). A matrix of one scale is still left unscaled.
+
+## 0.2.1 — 2026-11-10
+
+Numerical robustness fixes across the matrix core, tested in float first, and Damp on the PlatformIO registry.
+
+### Added
+
+- `library.json`: Damp on the PlatformIO registry, `lib_deps = wetmelon/damp@^0.2.1`.
+
+### Changed
+
+- `mat::ldlt` pivots, P·A·Pᵀ = L·D·Lᴴ with 1×1 and 2×2 blocks, so `LDLT` gains `perm` and `e`. `ldlt_solve(A, B)` is unchanged.
+
+- `QRDecomposition::full_rank()` is removed: it was not a rank test. Decide rank with `mat::rank`.
+
+- An eigenvalue, Schur entry, generalized eigenvalue, or singular value that overflows the type is a failure (`success = false`), not an Inf.
+
+- For a matrix with isolated eigenvalues, `EigenResult::schur_vectors` includes the balancing permutation, and `values` can come in a different order.
+
+### Fixed
+
+- Balancing counts the diagonal in its row and column norms, so a matrix whose diagonal dominates is no longer over-scaled. This fixes `sqrtm_jordan_3`, which failed `make` on Intel and generic-tuned hosts. `balance_states` does the same.
+
+- Eigenvalues and Schur forms balance with a permutation step: triangular, cascade, and integrator-augmented matrices get exact eigenvalues, where a 4×4 with all-negative eigenvalues could return a positive one.
+
+- Real Schur forms, `lyap`, `sqrt`, and `log` hold from 1e-30 to 1e30 in float and from 1e-300 to 1e300 in double. A complex pair used to come back wrong past about 1e±19 in float and 1e±155 in double.
+
+- A lower-triangular 2×2 Schur block is exchanged exactly instead of losing its small eigenvalue to cancellation.
+
+- The QR sweep's reflector stays symmetric under `-ffast-math`, so the Schur form keeps the accuracy of a build without it.
+
+- QZ (`generalized_eigenvalues`, `transmission_zeros`) solves its 2×2 blocks without cancellation: close eigenvalues keep their digits, and a real pair no longer comes out complex.
+
+- QZ scales the pencil by powers of two, so ‖A‖/‖B‖ no longer has to stay within about 1e±18 in float.
+
+- `svd` prescales by a power of two, so a matrix near the ends of the type's range no longer returns all-zero singular values as a success.
+
+- `cholesky`, LU, and the triangular solves refuse a NaN or Inf pivot under `-ffast-math`. `KalmanFilter::update` with a NaN in R returns false and leaves the state untouched.
+
+- `ldlt` stays accurate on indefinite matrices (a float case went from 3.6e-3 relative error to 4.7e-9) and refuses NaN under `-ffast-math`.
+
+- `state_feedforward` and the decoupling in `output_inverse` decide rank by singular values, so a rank-deficient B is refused whatever its column order.
+
+- Norms pass a NaN or Inf entry through, so a `residual.norm() <= tol` check no longer passes on a NaN residual.
+
+## 0.2.0 — 2026-11-09
+
+One runtime and one set of tick verbs for every LQ and MPC design, input and output delay in the plant model, and a core that builds with no C++ standard headers. The API breaks from 0.1.0 throughout: see Changed and Removed.
+
+### Added
+
+- `design::oflqg` / `OFLQG` and `design::ofmpc` / `OFMPC`, output-feedback LQG and MPC, over one shared state-feedback core.
+
+- `TrackedOutputs`: LQR and LQG can `control(r)` / `step(r, m)` through the model's steady-state target.
+
+- `design::output_inverse` / `OutputInverse` and `design::state_feedforward`.
+
+- `InputDelay<N>{θ}` and `OutputDelay<N>{θ}` on `discretize`: input and measurement delay in N registers, exact under ZOH, one delay per channel if needed. Tustin pre-warp: `discretize(sys, Ts, Tustin, w0)`.
+
+- `Law<kRes, T>`: a `constexpr` design runs on its constants, so its matrices take no RAM and its exact zeros cost no code. It covers the LQ family, the observers, ESO, ADRC, `StateFeedforward`, `OutputInverse`, OFMPC's filter, and `design::kalman` through `Law<kRes, T>::Recursive`.
+
+- `SparsityPattern` and `PatternMatrix`: zeros and ones fixed at compile time, other entries at run time, used by the ESKF, the INS, and `KalmanFilter::update`. A 15-state `F P Fᵀ` on a Cortex-M4F drops from 37,618 to 3,906 estimated cycles.
+
+- `DiscretizationResult`, `lft`, and canonical forms; transmission zeros (QZ), `norm_hinf`, and disk margins on the host.
+
+- `diag` / `blkdiag` / `hcat` / `vcat`, `mat::ldlt`, `lyapunov_cholesky` / `dlyapchol`, an SOS IIR cascade, `sim::quantize`, and encoders under `damp/encoder/`.
+
+- `design::eso` / `ESO`, the Han–Gao extended-state observer on its own, and `reset(z0)` on `ESO` and `ADRCController`.
+
+- `FeedbackLaw`: `control(r)` and `step(r, m)` on top of the `FeedbackRuntime` lifecycle.
+
+- Examples `heater_ofmpc` and `heater_lqg`; docs/guide.md, from plant to law with MATLAB®, firmware, and python-control names; docs/known_issues.md, compiler bugs that change results.
+
+- `make workbench-check`, and the README and guide snippets compiled as checks. The ETL backend takes any copy of ETL on the include path. CMake alias `wetmelon::damp`.
+
+### Changed
+
+- One tick vocabulary: estimators `predict` / `update`, controllers `control`, `step` for a whole tick, and `back_calculate(u_sat, u_ff = {})` for the applied input. Ts lives on the design.
+
+- Every design reports `success` / `DesignStatus` and `explicit operator bool()`, a refused `constinit` law names the cause, and every `*Result` struct is `[[nodiscard]]`.
+
+- `Luenberger` → `FixedGainObserver`, `ReducedLuenberger` → `ReducedOrderObserver`, `design::luenberger` → `design::place_observer`, with their results and header renamed to match.
+
+- `mat::EigenResult::values` is a `damp::array<damp::complex<T>, N>`, like the other eigenvalue lists.
+
+- `LQRWeights` takes NX, NU, NI, T (`LQRWeights<2, 1, 1>` is LQI); `design::lqr` follows the plant's time domain; `PIDGains` is the PID result; `design::kalman` takes a disturbance spec.
+
+- MPC and MHE are allocation-free in `control.hpp`. An infeasible MPC tick holds the last applied input, and a horizon too short for an input to reach any output is refused unless a terminal cost or an `Ru` weight covers it.
+
+- The core builds on ETL with no C++ standard headers (`ETL_NO_STL`), checked by `make nostd-check`. With no profile and no backend macro it builds on the host defaults without a warning.
+
+- The examples and the guide deploy as `Law<kRes, float>`, and the README and the guide show the three deploy forms side by side.
+
+- Matrix operations skip the zero-fill of results they write in full, taking `memset` and `memcpy` off the run-time path: a dense 3-row ESKF update drops from 61,809 to 51,463 estimated cycles on a Cortex-M4F.
+
+- Compilers: GCC 11.3+ and Clang 19+; Clang on Windows targets MinGW's libstdc++. MSVC is not supported.
+
+- Build: examples and `make target-smoke` link statically, `make` no longer needs `arm-none-eabi-g++`, and `make embedded-check` checks only Damp's own headers.
+
+### Removed
+
+- `CONFIG_BACKEND` and `CONFIG_COMPILER_PREFIX` in `tup.config`.
+
+- `ins_propagate_covariance` and `ins_F_mul`: `ErrorStateKalmanFilter::predict(F)` on the sparse transition replaces them.
+
+- `design/synthesis.hpp` (the `*_bundle` wrappers), `StateFeedback` as a public runtime, and `offset_free_mpc.hpp`, which `OFMPC` replaces.
+
+- `toolbox/encoder.hpp` (now `damp/encoder/`), `toolbox/thermal.hpp`, `estimation/commissioning_frontends.hpp`, `estimation/experiment_safety.hpp`, `estimation/successive_compensator.hpp`, and `filters/highpass.hpp`.
+
+### Fixed
+
+- GCC 11 and 14 no longer crash (internal compiler error) on a `constexpr` constructor that copies a `Matrix`.
+
+- `UnscentedKalmanFilter::NSIG` is now `NSP`, since MinGW's `<signal.h>` defines `NSIG`.
+
+- Results no longer depend on a cancellation rounding to exactly 0 under GCC 15 `-ffast-math` or fused multiply-adds: `design::eso`, the implicit integrators, the transfer-function stability checks, and `MHE`.
+
+- `lyap` and `dlyap` return an exactly symmetric X for a symmetric Q.
+
+- `design::place_jordan` no longer fails under GCC 15.2's vectorizer, and GCC 15's warnings are gone.
+
+- The PLLs treat a subnormal amplitude as no signal, so `integrator_leak` bleeds the offset back.
+
+- `assoc_barrier` and `discretize` with a NaN `Ts` work on GCC 11, `design::lowpass<3>` / `<4>` keep unit DC gain in float, `math_backend.hpp` honours the profile when included first, and `dpwm_zero_sequence` is constexpr on Clang 19.
+
+- Build: `make embedded-check` reports compile errors, `make tidy` / `iwyu` / `fix_includes` work with clang tools, CMake's `docs` target exists only at the top level, and the README's FetchContent snippet skips the submodules.
+
+## 0.1.0 — 2026-08-09
+
+First public release of Damp: header-only C++20 control design that ships in the
+same tree as firmware (design-is-deploy: same types in SIL and on the MCU).
+
+License: Boost Software License 1.0. Third-party host-only components are listed
+in THIRD_PARTY_NOTICES.md.
+
+### Entry points
+
+| Include | Role |
+| --- | --- |
+| `damp/control.hpp` | Embeddable core: matrix, systems, `design::`, core design-is-deploy controllers/estimators (incl. ESKF), filters, fixed-step integrators, toolbox |
+| `damp/workbench.hpp` | Host: control plus Bode/margins, ODE solvers, closed-loop `simulate`, `matlab::` short names |
+
+Drop `inc/` into an existing firmware tree, or use CMake (`find_package` / FetchContent).
+
+### Library
+
+- Matrix / math: fixed-size stack `Matrix`, views, decompositions, solve; pluggable math backend; geometry (quaternion / DCM)
+
+- LTI systems: `StateSpace`, transfer functions, ZPK, discretization (ZOH / Tustin / Euler), interconnections
+
+- Design (not PWM-rate): place, Riccati / DARE, PID rules, minreal / model reduction, stability, synthesis bundles → Result + `.as<U>()`
+
+- Core design-is-deploy controllers: PID, PR, LQR / LQI / LQG / LQGI, lead-lag, ADRC, SMC / STSMC, Smith predictor, action governor
+
+- Core design-is-deploy estimators: Kalman, EKF, UKF, ESKF + attitude fusion, Luenberger, DOB, RLS
+
+- Filters: biquad family and common signal blocks; robust exact differentiator
+
+- Simulation: fixed-step integrators on-target; host ODE solvers and closed-loop simulate via workbench
+
+- Host analysis: Bode, Nyquist, margins, step/impulse/lsim, poles; MATLAB®-style aliases
+
+Runtime controllers and estimators default to `float`; design synthesis defaults to `double`.
+
+### Examples and validation
+
+- Design-is-deploy folder layout under `examples/control/` and `examples/estimation/`
+
+- Unit tests and embedded/freestanding contracts for the core surface
+
+### Documentation
+
+- README.md
+
+- REFERENCE.md
+
+- docs/known_limitations.md
+
+- examples/
+
+### Known limitations
+
+See docs/known_limitations.md.

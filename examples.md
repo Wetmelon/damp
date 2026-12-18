@@ -1,0 +1,94 @@
+# Examples
+
+The examples are the place to start with Damp. Copy a design-is-deploy demo from `control/` or `estimation/`, then change its nameplate, its plant, and its rates to your own.
+
+The folders hold host demos and software-in-the-loop (SIL) simulations that run the firmware's own law. File basenames are unique across folders, so the tup build can put everything in `build/obj/` and `build/*.exe`. You do not need tup to use Damp: take an example folder as a reference and build it in your own tree. `make examples` is for Damp's maintainers.
+
+## Start here
+
+For a table of tasks and a map from MATLAB® names, see Find a tool. To add Damp to your build, see Getting started.
+
+| Domain | Folder | Reference layout |
+| --- | --- | --- |
+| LQI with `ActuatorLimits` | `control/` | `control/lqi/` |
+| Classical pendulum / PID / LQR | `control/` | `control/cart_pole/` |
+| IMU / INS / ESKF | `estimation/` | `estimation/eskf/` |
+
+Also useful: `control/pid/`, `control/pendulum/` (an LQR redesigned at startup), `control/adrc/` (a SIL of ADRC against a PI-D), and `estimation/ins_navigator/`.
+
+`motor/foc/` is a PMSM's current loop on `damp/motor/` (outside `control.hpp`). Demos of the power and full motion packs are not in this public tree.
+
+## Design-is-deploy layout
+
+Each example is split between the files you flash and the host-only SIL:
+
+```cpp
+examples/<domain>/<name>/
+  <name>_<role>.hpp       # deploy header — role by type
+  <name>_sketch.cpp       # copy onto target
+  <name>_sil.cpp          # host plant, checks, plots
+  <name>_derivation.md    # plant notes (optional)
+```
+
+| Role | Used for |
+| --- | --- |
+| `_controller` | LQR, PID, cascade |
+| `_estimator` | ESKF, INS, pose / state estimator |
+| `_filter` | LPF, biquad, sensor conditioning |
+
+For example: `control/cart_pole/` (`cart_pole_controller.hpp`). The full rules are in AGENTS.md. Register a new folder in `examples/Tupfile.lua`.
+
+## Deploy-tick contract
+
+The SIL checks the same objects that you flash:
+
+- The deploy header owns the nameplate, the model that the design reads, and the design. The model is a `constexpr` function that the design evaluates at compile time, so it costs the firmware nothing.
+
+- The sketch includes the deploy header and deploys the design as `static constinit Law<kRes, float>`. A family with no `Law` (an ESKF, the INS) deploys as its runtime, built from the result with its sizes deduced: `static constinit ESKFOrientationFilter filt{kDesign.as<float>()}`.
+
+- The sketch calls the law's own tick (`law.step(…)`) in a thin `setup`/`loop` with mock I/O.
+
+- Do not write a wrapper that only forwards to the tick. A function belongs in the header only at a boundary (units, a reference offset).
+
+- On the host, `arduino_host.hpp` stands in for `<Arduino.h>` and runs `setup` and `loop`. The sketch builds unchanged in the Arduino IDE.
+
+- The SIL includes the same deploy header and runs the same `Law<kRes, float>` (or runtime) at its period (`sim::simulate_sampled`, `sim::simulate_discrete`). It never runs a second law, a `double` copy, or a cascade derived again for the simulation. It checks what it prints: when a result leaves its band, it prints `FAIL:` with the claim and exits nonzero.
+
+- The simulated plant may differ from the design model. When it does, document both in `*_derivation.md`.
+
+- The boundary is the sensor and actuator cast between the `double` plant and the `float` law. The simulation makes it: a tick takes the reading as a `ColVec<NY, float>` and returns the law's command as it is.
+
+- What a board adds goes in the simulation's arguments: `design::InputDelay{θ}` between a reading and its command, `design::TickJitter`, and `sim::noisy` and `sim::quantize` on the readings.
+
+- The measures come from `analysis::step_info`, `response_info`, `error_info`, and `command_info` on the run, not from a loop over its trace. `command_info` is the one that shows a command that chatters.
+
+Anti-pattern: a `*_sil.cpp` that derives `Kp`/`Ki` again and never calls the header's tick.
+
+Reference layout: `control/cart_pole/`.
+
+## Layout
+
+| Folder | Contents |
+| --- | --- |
+| `control/` | Classic control examples (`cart_pole/`, `pid/`, …) |
+| `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/` |
+| `motor/` | `foc/` |
+| (root) | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
+
+## Plots
+
+Generated HTML plots live under `plots/<domain>/` (relative to `examples/`):
+
+```cpp
+plots/
+  js/            # shared plotly.min.js
+  control/
+  estimation/
+```
+
+Tup reads the plot paths from `plot_outputs` in `Tupfile.lua`. Update that map when you add or rename a default plot.
+
+```cpp
+make examples          # build and run stale examples
+make examples-force    # wipe stamps and plot trees, then re-run everything
+```

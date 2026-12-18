@@ -1,0 +1,180 @@
+# SwitchedController
+
+Switches one command between three SISO controllers, a normal one, an experiment, and a backup, without a bump.
+
+Header <damp/controllers/composition.hpp>, Category PID and single-loop control
+
+## Description
+
+One of the three is active and drives the plant. It is itself a SISO controller, so it nests in a `Cascade` or another switch.
+
+```cpp
+// Normal, Relay and Backup are SISO controllers, such as a PIController<float> or a Law<kRes, float>
+static constinit SwitchedController<Normal, Relay, Backup> ctrl;
+// each tick:
+float u = ctrl.step(r, y);
+// on a fault:
+ctrl.set_mode(SwitchMode::Backup);
+```
+
+#### Switching
+
+`set_mode(m)` resets the law it switches to, so no old state drives the plant. At the next tick, a law with `track(u, r, y)` first tracks the input the plant last received, and then runs. Its first command is that input where the law can preload it: a PID's integral, a super-twisting law's v. A law without `track` starts from its reset state.
+
+#### An experiment from outside
+
+The experiment is a controller too: wrap a relay or a frequency-response driver in a small adapter with `step(r, y)`. Where its command comes from elsewhere, switch to `SwitchMode::Experiment` and record each command with `inject(u)`.
+
+#### Limits
+
+The three laws drive one actuator. `limits()` reads the active law's limits on the command and on its move, and `set_limits()` sets them on every law that holds them. A law's other limits, such as a PID's on its integral, are its own: set them with `normal().set_limits(…)`.
+
+## Construction
+
+- `SwitchedController();`: Constructs a switch of three default-constructed laws, the normal one active.
+
+```cpp
+constexpr SwitchedController();
+```
+
+- `SwitchedController(n, e, b);`: Switches between the laws `n`, `e`, and `b`, with the normal one active.
+
+```cpp
+constexpr SwitchedController(const Normal& n, const Experiment& e, const Backup& b);
+```
+
+## Object functions
+
+| Member | What it is |
+| --- | --- |
+| `set_mode(m), mode()` | Switches to another law; the active one. |
+| `step(r, y)` | One tick of the active law. |
+| `track(u, r, y)` | In place of `step` while another source drives the plant: the active law tracks u. |
+| `back_calculate(u_sat, u_ff)` | Records the input the plant received, where a stage after the switch clamped the command. |
+| `limits(), set_limits(lim)` | The limits on the command and its move (`SwitchedLimits`); changes them on every law. |
+| `inject(u)` | Records a command from outside, in experiment mode. |
+| `normal()` | The normal controller, to retune it or to read its state. |
+| `experiment()` | The experiment's controller, to set it up or to read its result. |
+| `backup()` | The backup controller, to retune it or to read its state. |
+| `last_command(), valid(), reset()` | The last command; whether all three laws run; resets all three. |
+
+### Declarations
+
+- `mode();`: Returns which law is active.
+
+```cpp
+constexpr SwitchMode mode() const;
+```
+
+- `set_mode(m);`: Switches to the law of mode `m`, which starts from the input the plant last received.
+
+```cpp
+constexpr void set_mode(SwitchMode m);
+```
+
+It resets that law. The preload comes with the next tick, which has the reference and the measurement. The mode already active changes nothing.
+
+| Argument | Meaning |
+| --- | --- |
+| `m` | The mode to switch to. |
+
+- `step(r, y);`: Runs one tick of the active law and returns its command.
+
+```cpp
+constexpr T step(T r, T y);
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `r` | Reference. |
+| `y` | Measurement. |
+
+Returns: The active law's command
+
+- `track(u, r, y);`: Takes the place of `step(r, y)` while another source drives the plant, so that the next command starts from `u`.
+
+```cpp
+constexpr void track(T u, T r, T y);
+```
+
+The active law tracks `u` at (`r`, `y`), and one without `track` keeps its state. `u` is recorded as the command applied, and a law switched in next starts from it.
+
+| Argument | Meaning |
+| --- | --- |
+| `u` | The input applied to the plant. |
+| `r` | Reference. |
+| `y` | Measurement. |
+
+- `back_calculate(u_sat, u_ff);`: Records the input the plant received, where a stage after the switch clamped the command.
+
+```cpp
+constexpr void back_calculate(T u_sat, T u_ff = T{0});
+```
+
+The active law takes it, and a law switched in next starts from `u_sat − u_ff`.
+
+| Argument | Meaning |
+| --- | --- |
+| `u_sat` | The input the plant received. |
+| `u_ff` | What was added to the command before the clamp. |
+
+- `inject(u);`: Records the command of an experiment that runs outside the switch.
+
+```cpp
+constexpr void inject(T u);
+```
+
+It applies in `SwitchMode::Experiment` alone, and does nothing in another mode. A law switched in next starts from `u`.
+
+| Argument | Meaning |
+| --- | --- |
+| `u` | The command the experiment applied. |
+
+- `last_command();`: Returns the command of the last `step()`, the one the last `inject()` set, or the input the last `track()` recorded.
+
+```cpp
+constexpr T last_command() const;
+```
+
+- `limits();`: Returns the active law's limits on the command and on its move, unbounded for a law without them.
+
+```cpp
+constexpr SwitchedLimits<T> limits() const;
+```
+
+- `set_limits(lim);`: Changes the limits on the command and on its move, on every law that holds them.
+
+```cpp
+constexpr bool set_limits(const SwitchedLimits<T>& lim);
+```
+
+Each law keeps its other limits. Refused (false, nothing changed on any law) for an end that is NaN or ±Inf, a lower end above its upper one, or limits that one of the laws refuses, such as a `::Tunable` whose design left out a limit that `lim` bounds. A `Law<kRes, T>`, whose limits are constants of the type, has none to set: it keeps them, and the call still returns true.
+
+Note
+
+One context owns a law: call this between ticks, from the context that runs them (Guide: Who owns a law).
+
+- `valid();`: Returns whether all three laws run: each one's `valid()`, with a law that has none counted as running.
+
+```cpp
+constexpr bool valid() const;
+```
+
+- `reset();`: Resets all three laws and the last command, and keeps the mode.
+
+```cpp
+constexpr void reset();
+```
+
+## Template arguments
+
+| Argument | Meaning |
+| --- | --- |
+| `Normal` | The normal controller. |
+| `Experiment` | The controller that runs the experiment. |
+| `Backup` | The controller to fall back on. |
+| `T` | Scalar type (default: float). |
+
+## References
+
+- "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: bumpless transfer by tracking
