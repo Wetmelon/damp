@@ -68,6 +68,10 @@ namespace design {
  *
  * The results of `linearize`, `trim`, and `relay_test` hold their point in `operating_point`.
  *
+ * A sampled simulation (`sim::simulate_sampled` and its siblings) reads `.u` alone: the input the
+ * plant holds until the first command arrives, 0 when the option is left out. Pass the point the
+ * law's design took, and a SIL that starts there with an `InputDelay` starts at rest.
+ *
  * @tparam NX State dimension (0 if omitted)
  * @tparam NU Input dimension (0 if omitted)
  * @tparam NY Output dimension (0 if omitted)

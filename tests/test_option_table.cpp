@@ -282,7 +282,7 @@ static_assert(takes_exactly<
 // Sampled simulations
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::simulate_sampled_options, kind::InputDelay, kind::TickJitter, kind::LogStride>); // and the multirate simulations
+static_assert(takes_exactly<detail::simulate_sampled_options, kind::InputDelay, kind::TickJitter, kind::LogStride, kind::OperatingPoint>); // and the multirate simulations
 
 // ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed

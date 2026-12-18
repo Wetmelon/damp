@@ -11,7 +11,8 @@
  *
  * Host-only. @c simulate_sampled, @c simulate_lti_siso, @c simulate_multirate, and the two-rate
  * simulations take them after the time span, in any order, at most one of each kind, with
- * design::InputDelay, the time between a tick's reading and its command reaching the plant.
+ * design::InputDelay, the time between a tick's reading and its command reaching the plant, and
+ * design::OperatingPoint, whose `.u` the plant holds until the first command arrives.
  * design::detail::simulate_sampled_options is the one list they check against.
  */
 
@@ -19,6 +20,7 @@
 #include <cstdint>
 
 #include "damp/design/options.hpp"
+#include "damp/systems/operating_point.hpp" // design::OperatingPoint
 
 namespace damp::design {
 
@@ -43,7 +45,7 @@ struct LogStride {
  * Tick k reads the plant at k·Ts + δₖ, δₖ uniform on [0, peak): the interrupts ahead of it. Its
  * command takes effect from there, an InputDelay later if there is one, and the law itself is told
  * nothing, as on target. The time the tick is handed is the one it fired at. The same seed gives the
- * same ticks. The plant's input is 0 until the first tick fires. A peak that is negative, not finite
+ * same ticks. The plant holds 0 until the first tick fires, or an OperatingPoint's `.u`. A peak that is negative, not finite
  *, or not below Ts makes the run fail (success false).
  */
 struct TickJitter {
@@ -55,7 +57,7 @@ struct TickJitter {
 /** @brief What simulate_sampled, simulate_lti_siso, simulate_multirate, simulate_two_rate, and simulate_two_rate_lti take. */
 namespace detail {
 
-using simulate_sampled_options = option_set<kind::InputDelay, kind::TickJitter, kind::LogStride>;
+using simulate_sampled_options = option_set<kind::InputDelay, kind::TickJitter, kind::LogStride, kind::OperatingPoint>;
 
 } // namespace detail
 

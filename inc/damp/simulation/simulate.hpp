@@ -35,6 +35,7 @@
  * - design::InputDelay — the time between a tick's reading and its command reaching the plant
  * - design::TickJitter — ticks that fire late
  * - design::LogStride — how many integration steps a recorded sample stands for
+ * - design::OperatingPoint — its `.u`, the input the plant holds until the first command arrives
  *
  * A law in another precision than the plant (a deployed float law on a double plant) is ticked in
  * its own: a tick that takes a `ColVec<NY, float>` is handed the reading in float, and the
@@ -210,6 +211,7 @@ struct SampledTiming {
     T                              jitter{0};    ///< [s] The latest a tick fires after its instant
     std::uint64_t                  seed{0};      ///< The jitter's seed
     std::size_t                    stride{1};    ///< Integration steps per recorded sample
+    ColVec<NU, T>                  before{};     ///< The input the plant holds until a command arrives: an OperatingPoint's u, else 0
     bool                           valid{false}; ///< The period, the span, and the options are ones a run can have
 };
 
@@ -235,12 +237,20 @@ template<size_t NU, typename T, typename... Opts>
     const auto jitter = design::detail::option<design::kind::TickJitter>(design::TickJitter{}, opts...);
     const auto delay = design::detail::option<design::kind::InputDelay>(design::InputDelay{T{0}}, opts...);
     static_assert(channel_delays<decltype(delay.seconds), NU>, "InputDelay gives one delay for every input, or a ColVec with one per input.");
+    const auto point = design::detail::option<design::kind::OperatingPoint>(design::OperatingPoint<0, NU, 0, T>{}, opts...);
+    static_assert(decltype(point)::inputs == NU, "A sampled simulation's OperatingPoint gives the input the plant holds before the first command, one entry per input: OperatingPoint{.x = {}, .u = {...}}.");
 
     out.stride = (stride.steps == 0) ? 1 : stride.steps;
     out.jitter = static_cast<T>(jitter.peak);
     out.seed = jitter.seed;
     if (!damp::finite_non_negative(out.jitter) || !(out.jitter < Ts)) {
         return out;
+    }
+    for (size_t i = 0; i < NU; ++i) {
+        out.before[i] = static_cast<T>(point.u[i]);
+        if (!damp::isfinite(out.before[i])) {
+            return out;
+        }
     }
     const auto splits = channel_delay_splits<NU, T>(delay.seconds, Ts, delay_capacity(delay));
     if (!splits) {
@@ -269,12 +279,12 @@ struct Instant {
 
 /**
  * @brief The input the plant holds: each channel of each command sent, a delay after the tick that
- *        gave it, 0 before the first arrives
+ *        gave it, and @p before until the first arrives
  */
 template<size_t NU, typename T>
 class HeldInput {
 public:
-    HeldInput(const damp::array<DelaySplit<T>, NU>& delay, T Ts) : delay_(delay), Ts_(Ts) {}
+    HeldInput(const damp::array<DelaySplit<T>, NU>& delay, T Ts, const ColVec<NU, T>& before) : delay_(delay), Ts_(Ts), u_(before) {}
 
     /** @brief The tick at @p at gives the command @p u. */
     void send(const Instant<T>& at, const ColVec<NU, T>& u) {
@@ -423,7 +433,7 @@ std::size_t run_sampled(
     const std::size_t n_ticks = step_count(t0, tf, Ts); // tick k at t0 + k·Ts: no running-sum drift, no sliver tick at tf
     const auto        time_of = [&](const Instant<T>& at) { return damp::min(grid_time(t0, tf, Ts, at.period, n_ticks) + at.offset, tf); };
     const auto        rhs = timed_plant<NX, NU, T>(plant);
-    HeldInput<NU, T>  held(timing.delay, Ts);
+    HeldInput<NU, T>  held(timing.delay, Ts, timing.before);
     RandomSource      late(timing.seed);
     ColVec<NX, T>     x = x0;
     T                 now = t0;
@@ -585,7 +595,9 @@ SimulationResult<NX, NU, NY, T> simulate(
  * Without options a command takes effect the instant its tick reads y. A real one takes the tick's
  * run time, or the wait for the PWM's next period: `design::InputDelay{theta}` holds it back θ
  * seconds, any fraction of a period or several periods, up to N·Ts as in a design. The plant's
- * input is 0 until the first command arrives. The result keeps both signals: `command`, what the
+ * input is 0 until the first command arrives, or the `.u` of a `design::OperatingPoint{.x = {}, .u = {u_op}}`
+ * given with the options: a SIL that starts at the point its law's design took passes that point,
+ * and the plant stays at rest through the delay. The result keeps both signals: `command`, what the
  * law returned at each tick, and `u`, the input the plant received. The delay is the true plant's, so
  * it may differ from the one the law's design models, or be given to the simulation alone.
  * `design::TickJitter{.peak = 2e-6}` fires each tick late, and `design::LogStride{10}` records
@@ -607,7 +619,7 @@ SimulationResult<NX, NU, NY, T> simulate(
  * @param Ts           Control period [s]
  * @param x0           Initial plant state
  * @param t_span       Integration interval {t0, tf}
- * @param opts         design::InputDelay, design::TickJitter and design::LogStride, in any order, at most one of each kind
+ * @param opts         design::InputDelay, design::TickJitter, design::LogStride, and design::OperatingPoint, in any order, at most one of each kind
  * @tparam NY Outputs: the rows of output(x0)
  * @tparam NU Inputs: the rows of controller(t, y)
  */
@@ -772,7 +784,7 @@ SimulationResult<NX, NU, NY, T> simulate_lti(
  * @param Ts           Controller sample period [s] (ZOH interval)
  * @param x0           Initial state
  * @param t_span       {t0, tf}
- * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter and design::LogStride
+ * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter, design::LogStride, and design::OperatingPoint
  */
 template<size_t NX, size_t NW, size_t NV, typename T, typename Controller, typename Solver, typename... Opts>
 SimulationResult<NX, 1, 1, T> simulate_lti_siso(
