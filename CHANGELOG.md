@@ -23,6 +23,8 @@ and [known limitations](docs/known_limitations.md)).
 - `sim::smooth` takes an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter` on a discrete model, smoothing on the model's own step and its per-step Q, and `UnscentedKalmanFilter::weights()` returns the sigma points' spread and centre weight as the filter uses them (#538).
 - An example, `examples/estimation/joint_inertia/`, runs an `ExtendedKalmanFilter` that estimates a motor's inertia and load with its state: a parameter as a state, a bound on it, a known parameter through the input, the excitation it needs, and a forecast (#533).
 - The sampled simulations take a `design::OperatingPoint`, whose `.u` the plant holds until the first command arrives, so a SIL started at the point its law's design took has no kick from an `InputDelay` or a `TickJitter` (#483).
+- `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` report each reading's `nis()` and `log_likelihood()`, take an `InnovationGate{.max_nis}` after a reading's `R` that rejects an outlier with nothing changed (`UpdateStatus::rejected`), and take a new process noise with `set_process_noise(Q)`; the EKF and UKF also take `predict(u, dt)` for a step of their own (#532).
+- `ExtendedKalmanFilter` and `UnscentedKalmanFilter` form a reading's innovation with its `Measurement`'s `residual(y, y_hat)` when it has one, so a heading or a bearing near ±π updates the short way round, and `step(h, y, R, u)` predicts and updates in one call (#536).
 
 ### Changed
 

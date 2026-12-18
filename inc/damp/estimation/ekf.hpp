@@ -80,6 +80,11 @@ namespace damp {
  * stepped by more than its own size, above all in float, where ∛ε is about 5·10⁻³. Scale such a state to
  * order 1, or give the Jacobian.
  *
+ * A reading that wraps, a heading or a bearing, gives a member `residual(y, y_hat)` that returns y less ŷ
+ * the short way round (ResidualMeasurement), and the update forms its innovation with it:
+ * `ColVec{wrap_pi(y[0] - y_hat[0])}`. Without it, y − ŷ near ±π is off by 2π and pulls the estimate the
+ * wrong way round.
+ *
  * @par Process noise
  * The noise is a KalmanNoise whose Q is a density on ẋ, NX × NX, as `design::kalman` takes one on a
  * continuous plant, so the same Q means the same at any sample time. It has no R, as each reading brings its
@@ -93,8 +98,17 @@ namespace damp {
  * @f$F = \partial f/\partial x@f$ from the model's jacobian(x, u) or central differences. Q is then a covariance
  * per step, as `design::kalman` takes one on a discrete plant, and `process_noise_covariance()` returns it.
  *
+ * @par Innovation, gating, and timing
+ * `nis()` reads the normalized innovation squared of the last reading, νᵀ S⁻¹ ν with S its innovation
+ * covariance, and `log_likelihood()` its Gaussian log-likelihood. An update given an InnovationGate,
+ * `update(h, y, R, {.max_nis = 11.34F})`, rejects a reading whose NIS passes it (`rejected`, nothing changed),
+ * for a GNSS or an encoder glitch. `predict(u, dt)` steps over a dt of its own, for readings that arrive with
+ * their time stamps, and `set_process_noise(Q)` replaces Q at run time. `step(h, y, R, u)` is `predict(u)` and
+ * one update, for a filter with one reading.
+ *
  * @par Refusals
- * An update is refused, with the estimate and the covariance unchanged, for a reading or an h that is not
+ * An update is refused, with the estimate and the covariance unchanged, for a gate whose threshold is not
+ * finite and positive, a reading or an h that is not
  * finite, an R that is not positive semidefinite, or a singular innovation covariance. `last_status()` says
  * so, and the filter runs on. An R with a zero variance is a perfect measurement.
  *
@@ -235,73 +249,102 @@ struct ExtendedKalmanFilter {
         if (!valid()) {
             return;
         }
-        // One Jacobian, at the step's start: the truncated series I + M + M²/2 would leave out the same O(Ts²)
-        // term as the whole one, and the stage-by-stage RK4 Jacobian would keep it at four evaluations per
-        // tick. S ← the factor of [S, Γ], then of [Φ S, Γ], Γ Γᵀ = Q_c·Ts/2: the trapezoidal rule, where a
-        // matrix exponential per tick would cost more than the rest of the update for an error far inside any
-        // density's uncertainty. A discrete model is its own step: Φ = ∂f/∂x, and S ← the factor of [Φ S, Γ],
-        // Γ Γᵀ = Q_d.
-        const Matrix<NX, NX, T> A = detail::dynamics_state_jacobian<NX, NU, T>(model_, x_, u, detail::default_jacobian_step<T>());
-        const Matrix<NX, NX, T> Phi = [&] {
-            if constexpr (discrete) {
-                return A;
-            } else {
-                return detail::rk4_transition(A, Ts_);
-            }
-        }();
-        const ColVec<NX, T> x_next = [&] {
-            if constexpr (discrete) {
-                return ColVec<NX, T>(model_(x_, u));
-            } else {
-                return detail::rk4_step<NX, NU, T>(model_, x_, u, Ts_);
-            }
-        }();
-        const auto finite = [](T v) { return damp::isfinite(v); };
-        if (!mat::all_of(Phi, finite) || !mat::all_of(x_next, finite)) {
-            covariance_valid_ = false; // f or its Jacobian is not finite here: nothing to carry
+        propagate(u, Ts_, Gamma_);
+    }
+
+    /**
+     * @brief Propagates the estimate and its covariance over a step of `dt` with the input `u`: for a model
+     *        ticked by events, by time-stamped messages, or by a timer with jitter.
+     *
+     * The step is the one `predict(u)` takes over Ts, with dt in its place: the process noise added is
+     * Q_c·dt, from the factor of Q_c taken once. A dt that is not finite and positive changes nothing, and
+     * neither does a filter that is not valid(). A dt far above Ts can leave RK4's region of stability on a
+     * stiff model: split it.
+     *
+     * @param u  The input the plant holds over the step. The updates that follow pass it to h.
+     * @param dt The step [s], > 0.
+     */
+    constexpr void predict(const ColVec<NU, T>& u, T dt)
+        requires(!discrete)
+    {
+        if (!valid() || !damp::finite_positive(dt)) {
             return;
         }
-        x_ = x_next;
-        u_ = u;
-        if constexpr (!discrete) {
-            detail::sqrt_add_noise(S_, Gamma_);
-        }
-        detail::sqrt_time_update<true>(S_, Phi, Gamma_);
+        propagate(u, dt, detail::noise_factor_over(Gamma_, dt, Ts_));
     }
 
     /**
      * @brief Corrects the estimate with a reading of any size, given the function that predicts it.
      *
-     * A refused reading changes nothing, and `last_status()` says so. The filter keeps no innovation: it is
-     * y − h(x̂, u) at the estimate before the update, which you can form with the same h.
+     * A refused reading changes nothing, and `last_status()` says so. The filter keeps no innovation, as
+     * readings differ in size: it is y − h(x̂, u) at the estimate before the update, or h's residual(y, ŷ),
+     * which you can form with the same h. `nis()` and `log_likelihood()` read what the update made of it.
      *
-     * @param h Callable h(x, u) that returns the predicted reading, with an optional `jacobian(x, u)`.
+     * @param h Callable h(x, u) that returns the predicted reading, with an optional `jacobian(x, u)` and an optional `residual(y, y_hat)`.
      * @param y The reading, NY entries.
      * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
     constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R) {
-        if (!valid()) {
-            record(false);
-            return;
-        }
-        const auto noise = detail::reading_noise_factor(R); // an R that is not a covariance is refused below
-        record(detail::correct_estimate(x_, [this, &h, y, &noise](ColVec<NX, T>& xhat) {
-            const ColVec<NY, T> nu = y - h(xhat, u_);
-            if constexpr (PatternMeasurement<H, NX, NU, NY, T>) {
-                return detail::sqrt_measurement_update(S_, xhat, nu, h.jacobian(xhat, u_), noise);
-            } else {
-                const Matrix<NY, NX, T> C = detail::measurement_state_jacobian<NX, NU, NY, T>(h, xhat, u_, detail::default_jacobian_step<T>());
-                return detail::sqrt_measurement_update(S_, xhat, nu, C, noise);
-            }
-        }));
+        correct(h, y, R, detail::NoGate{});
+    }
+
+    /**
+     * @brief Corrects the estimate with a reading unless its NIS passes the gate's threshold.
+     *
+     * A reading the gate rejects changes nothing, `last_status()` is `rejected`, and `nis()` gives the NIS
+     * that failed. The update forms the NIS before it applies any row of the reading.
+     *
+     * @param h    Callable h(x, u) that returns the predicted reading, as `update(h, y, R)` takes it.
+     * @param y    The reading, NY entries.
+     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings of 3 entries.
+     */
+    template<typename H, size_t NY>
+        requires Measurement<H, NX, NU, NY, T>
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const InnovationGate<T>& gate) {
+        correct(h, y, R, gate);
+    }
+
+    /**
+     * @brief Runs one tick with one reading: predicts with the input applied over the last period, then corrects.
+     *
+     * When the reading is refused the prediction stands, and `last_status()` says so. A filter with several
+     * readings calls `predict` and an update for each.
+     *
+     * @param h The function that predicts the reading, as `update(h, y, R)` takes it.
+     * @param y The reading taken now.
+     * @param R Covariance of the reading's noise, positive semidefinite.
+     * @param u The input applied over the period before the reading.
+     * @return The estimate, as `state()` gives it.
+     */
+    template<typename H, size_t NY>
+        requires Measurement<H, NX, NU, NY, T>
+    constexpr const ColVec<NX, T>& step(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u) {
+        predict(u);
+        update(h, y, R);
+        return state();
+    }
+
+    /** @brief Runs one tick over a step of `dt`: `predict(u, dt)`, then the update with the reading. */
+    template<typename H, size_t NY>
+        requires Measurement<H, NX, NU, NY, T>
+    constexpr const ColVec<NX, T>& step(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, T dt) {
+        predict(u, dt);
+        update(h, y, R);
+        return state();
     }
 
     /** @brief Returns the estimate of the state. */
     [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x_; }
-    /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`), with the estimate and the covariance unchanged. */
+    /** @brief Returns whether the last update took its reading (`ok`), refused it (`refused`), or its gate rejected it (`rejected`), with the estimate and the covariance unchanged. */
     constexpr UpdateStatus last_status() const { return last_status_; }
+    /** @brief Returns the normalized innovation squared νᵀ·S⁻¹·ν of the last reading taken or rejected, S = C·P·Cᵀ + R: 0 before any. */
+    [[nodiscard]] constexpr T nis() const { return fit_.nis; }
+    /** @brief Returns the Gaussian log-likelihood of the last reading taken or rejected, −½(NIS + log det S + NY·log 2π): 0 before any. */
+    [[nodiscard]] constexpr T log_likelihood() const { return fit_.log_likelihood(); }
+
     /**
      * @brief Returns true when the filter runs: its sample time and its covariances are usable, and every
      *        `predict` since the last reset gave a finite state.
@@ -329,6 +372,28 @@ struct ExtendedKalmanFilter {
     [[nodiscard]] constexpr T sample_time() const { return Ts_; }
 
     /**
+     * @brief Replaces the process noise, for an adaptive Q or tuning on the device.
+     *
+     * Q is factored once, here. One that is not positive semidefinite and finite is refused: false, and
+     * nothing changed. The estimate, the covariance, and `valid()` are kept.
+     *
+     * @param Q The noise as the constructor takes it, NX × NX, positive semidefinite: a density on ẋ, or a covariance per step on a discrete model.
+     * @return true when the density was taken.
+     */
+    [[nodiscard]] constexpr bool set_process_noise(const Matrix<NX, NX, T>& Q) {
+        bool taken = false;
+        if constexpr (discrete) {
+            taken = detail::process_noise_factor(Matrix<NX, NX, T>::identity(), Q, Gamma_);
+        } else {
+            taken = detail::half_step_noise_factor(Q, Ts_, Gamma_);
+        }
+        if (taken) {
+            Qc_ = Q;
+        }
+        return taken;
+    }
+
+    /**
      * @brief Overwrites the estimate, with the covariance and the last input kept.
      *
      * Use it between updates to clamp the estimate to a physical bound or to wrap an angle. With readings
@@ -337,10 +402,11 @@ struct ExtendedKalmanFilter {
      */
     constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = x_new; }
 
-    /** @brief Forgets the last input and the last status, with the estimate and its covariance kept. */
+    /** @brief Forgets the last input, the last status, and the last reading's NIS, with the estimate and its covariance kept. */
     constexpr void reset() {
         u_ = ColVec<NU, T>{};
         last_status_ = UpdateStatus::ok;
+        fit_ = detail::InnovationFit<T>{};
     }
 
     /**
@@ -367,19 +433,73 @@ private:
         S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
     }
 
-    /** @brief Keep an update's outcome for last_status(). */
-    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
+    /** @brief The step of `predict` over @p dt, with Γ for it (Γ Γᵀ = Q_c·dt/2, or Q_d on a discrete model): the estimate by RK4 or the model's own step, the factor through Φ. */
+    constexpr void propagate(const ColVec<NU, T>& u, T dt, const Matrix<NX, NX, T>& Gamma) {
+        // One Jacobian, at the step's start: the truncated series I + M + M²/2 would leave out the same O(Ts²)
+        // term as the whole one, and the stage-by-stage RK4 Jacobian would keep it at four evaluations per
+        // tick. S ← the factor of [S, Γ], then of [Φ S, Γ], Γ Γᵀ = Q_c·dt/2: the trapezoidal rule, where a
+        // matrix exponential per tick would cost more than the rest of the update for an error far inside any
+        // density's uncertainty. A discrete model is its own step: Φ = ∂f/∂x, and S ← the factor of [Φ S, Γ],
+        // Γ Γᵀ = Q_d.
+        const Matrix<NX, NX, T> A = detail::dynamics_state_jacobian<NX, NU, T>(model_, x_, u, detail::default_jacobian_step<T>());
+        const Matrix<NX, NX, T> Phi = [&] {
+            if constexpr (discrete) {
+                return A;
+            } else {
+                return detail::rk4_transition(A, dt);
+            }
+        }();
+        const ColVec<NX, T> x_next = [&] {
+            if constexpr (discrete) {
+                return ColVec<NX, T>(model_(x_, u));
+            } else {
+                return detail::rk4_step<NX, NU, T>(model_, x_, u, dt);
+            }
+        }();
+        const auto finite = [](T v) { return damp::isfinite(v); };
+        if (!mat::all_of(Phi, finite) || !mat::all_of(x_next, finite)) {
+            covariance_valid_ = false; // f or its Jacobian is not finite here: nothing to carry
+            return;
+        }
+        x_ = x_next;
+        u_ = u;
+        if constexpr (!discrete) {
+            detail::sqrt_add_noise(S_, Gamma);
+        }
+        detail::sqrt_time_update<true>(S_, Phi, Gamma);
+    }
 
-    Model             model_{};                       ///< Dynamics ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ)
-    ColVec<NX, T>     x_{};                           ///< Estimate
-    Matrix<NX, NX, T> S_{};                           ///< Lower-triangular factor of the estimate covariance, P = S Sᵀ
-    Matrix<NX, NX, T> Qc_{};                          ///< Process-noise density on ẋ, or covariance per step on a discrete model
-    Matrix<NX, NX, T> Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, or Q_d on a discrete model, lower triangular, factored once
-    T                 Ts_{};                          ///< Sample time [s]
-    UpdateStatus      last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    ColVec<NU, T>     u_{};                           ///< The input the last predict held, for the readings' h
-    bool              model_valid_{false};            ///< A Ts finite and positive and a density that factors
-    bool              covariance_valid_{true};        ///< P₀ factored, at construction or the last reset(x0, P0), and every predict since carried
+
+    /** @brief The update with the reading's residual and Carlson's rows, its fit kept, behind @p gate (detail::NoGate or an InnovationGate). */
+    template<typename H, size_t NY, typename Gate>
+    constexpr void correct(const H& h, const ColVec<NY, T>& y, const Matrix<NY, NY, T>& R, const Gate& gate) {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        const auto noise = detail::reading_noise_factor(R); // an R that is not a covariance is refused below
+        last_status_ = detail::correct_estimate(x_, [this, &h, y, &noise, &gate](ColVec<NX, T>& xhat) {
+            const ColVec<NY, T> nu = detail::measurement_residual(h, y, ColVec<NY, T>(h(xhat, u_)));
+            if constexpr (PatternMeasurement<H, NX, NU, NY, T>) {
+                return detail::sqrt_measurement_update(S_, xhat, nu, h.jacobian(xhat, u_), noise, fit_, gate);
+            } else {
+                const Matrix<NY, NX, T> C = detail::measurement_state_jacobian<NX, NU, NY, T>(h, xhat, u_, detail::default_jacobian_step<T>());
+                return detail::sqrt_measurement_update(S_, xhat, nu, C, noise, fit_, gate);
+            }
+        });
+    }
+
+    Model                    model_{};                       ///< Dynamics ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ)
+    ColVec<NX, T>            x_{};                           ///< Estimate
+    Matrix<NX, NX, T>        S_{};                           ///< Lower-triangular factor of the estimate covariance, P = S Sᵀ
+    Matrix<NX, NX, T>        Qc_{};                          ///< Process-noise density on ẋ, or covariance per step on a discrete model
+    Matrix<NX, NX, T>        Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, or Q_d on a discrete model, lower triangular, factored once
+    T                        Ts_{};                          ///< Sample time [s]
+    UpdateStatus             last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    detail::InnovationFit<T> fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
+    ColVec<NU, T>            u_{};                           ///< The input the last predict held, for the readings' h
+    bool                     model_valid_{false};            ///< A Ts finite and positive and a density that factors
+    bool                     covariance_valid_{true};        ///< P₀ factored, at construction or the last reset(x0, P0), and every predict since carried
 };
 
 /** @brief Deduce the filter from its model, a struct or a captureless lambda: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}}`. */

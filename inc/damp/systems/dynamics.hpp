@@ -185,6 +185,16 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename H>
     }
 }
 
+/** @brief The innovation of a reading, y less ŷ: the Measurement's residual(y, y_hat) when it has one (ResidualMeasurement), else y − ŷ. */
+template<size_t NY, typename T, typename H>
+[[nodiscard]] constexpr ColVec<NY, T> measurement_residual(const H& h, const ColVec<NY, T>& y, const ColVec<NY, T>& y_hat) {
+    if constexpr (ResidualMeasurement<H, NY, T>) {
+        return h.residual(y, y_hat);
+    } else {
+        return y - y_hat;
+    }
+}
+
 /**
  * @brief x(t + Ts) of ẋ = f(x, u) with u held: one classical RK4 step, four evaluations of f
  *

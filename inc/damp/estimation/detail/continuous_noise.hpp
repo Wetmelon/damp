@@ -55,6 +55,29 @@ constexpr Matrix<NX, NX, T> half_step_noise_factor(const Matrix<NX, NX, T>& Qc, 
     return process_noise_factor(Matrix<NX, NX, T>::identity(), Qc) * damp::sqrt(Ts * T{0.5});
 }
 
+/**
+ * @brief half_step_noise_factor() into @p Gamma, for a setter: false, and Gamma unchanged, when Q_c
+ *        is not positive semidefinite and finite. Q_c is factored once.
+ */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr bool half_step_noise_factor(const Matrix<NX, NX, T>& Qc, T Ts, Matrix<NX, NX, T>& Gamma) {
+    Matrix<NX, NX, T> W{};
+    if (!process_noise_factor(Matrix<NX, NX, T>::identity(), Qc, W)) {
+        return false;
+    }
+    Gamma = damp::finite_positive(Ts) ? Matrix<NX, NX, T>(W * damp::sqrt(Ts * T{0.5})) : Matrix<NX, NX, T>{};
+    return true;
+}
+
+/**
+ * @brief Γ for a step of @p dt from Γ for the sample time @p Ts: Γ·√(dt/Ts), the factor of
+ *        (dt/2)·Q_c, with no factorization
+ */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr Matrix<NX, NX, T> noise_factor_over(const Matrix<NX, NX, T>& Gamma, T dt, T Ts) {
+    return Gamma * damp::sqrt(dt / Ts);
+}
+
 } // namespace damp::detail
 
 /** @brief The smoother on a filter's log takes a continuous filter's step noise as the filter does (sim::smooth). */

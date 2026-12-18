@@ -15,6 +15,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
@@ -602,6 +603,11 @@ struct ConstantKalman {
  * R that is not positive semidefinite, or an innovation covariance C·P·Cᵀ + R that is singular.
  * `last_status()` says whether the last reading was taken.
  *
+ * `nis()` reads the normalized innovation squared of the last reading, νᵀ S⁻¹ ν with S = C·P·Cᵀ + R, and
+ * `log_likelihood()` its Gaussian log-likelihood. Every update takes an InnovationGate after its R,
+ * `kf.update(y, C, R, {.max_nis = 11.34F})`, and rejects a reading whose NIS passes it (`rejected`, nothing
+ * changed). `set_process_noise(Q)` replaces Q at run time, except on `Law<kRes, T>::Recursive`.
+ *
  * The initial covariance, Q, and R may be singular: a state known exactly, or a noise input with no variance.
  * A reading with no noise of its own is a perfect measurement, and the estimate then agrees with it to
  * rounding. It is refused only where the state it reads is already known exactly.
@@ -758,6 +764,7 @@ struct KalmanFilter {
           R_(other.R_.template as<T>()),
           Gamma_(other.Gamma_.template as<T>()),
           Lr_(other.Lr_.template as<T>()),
+          fit_{static_cast<T>(other.fit_.nis), static_cast<T>(other.fit_.inv_spread), static_cast<T>(other.fit_.entries)},
           model_valid_(other.model_valid_),
           covariance_valid_(other.covariance_valid_) {
         if constexpr (Store::point) {
@@ -795,18 +802,18 @@ struct KalmanFilter {
      *
      * @param y The reading.
      */
-    constexpr void update(const ColVec<NY, T>& y) {
-        if (!valid()) {
-            record(false);
-            return;
-        }
-        const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(reading(y) - ((sys.C * xhat) + (sys.D * deviation(u_prev_)))); };
-        if constexpr (Store::constant) {
-            record(on_estimate<true>(innovation, sys.C, Store::kReadingFactor));
-        } else {
-            record(on_estimate<true>(innovation, sys.C, Lr_));
-        }
-    }
+    constexpr void update(const ColVec<NY, T>& y) { correct_own(y, detail::NoGate{}); }
+
+    /**
+     * @brief Corrects the estimate with the model's own reading unless its NIS passes the gate's threshold.
+     *
+     * A reading the gate rejects changes nothing, `last_status()` is `rejected`, and `nis()` gives the NIS
+     * that failed. The update forms the NIS before it applies any row of the reading.
+     *
+     * @param y    The reading.
+     * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom: `{.max_nis = 9.21F}` rejects 1 % of good readings of 2 entries.
+     */
+    constexpr void update(const ColVec<NY, T>& y, const InnovationGate<T>& gate) { correct_own(y, gate); }
 
     /**
      * @brief Corrects the estimate with a reading of any size, y = C·x + v, such as a second sensor's.
@@ -820,7 +827,7 @@ struct KalmanFilter {
      */
     template<size_t NY2>
     constexpr void update(const ColVec<NY2, T>& y, const Matrix<NY2, NX, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R);
+        correct_reading(y, C, R, detail::NoGate{});
     }
 
     /**
@@ -840,7 +847,7 @@ struct KalmanFilter {
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R);
+        correct_reading(y, C, D, R, detail::NoGate{});
     }
 
     /**
@@ -854,7 +861,7 @@ struct KalmanFilter {
      */
     template<const auto& Pattern, size_t NY2>
     constexpr void update(const ColVec<NY2, T>& y, const PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R);
+        correct_reading(y, C, R, detail::NoGate{});
     }
 
     /** @brief Corrects the estimate with a reading y = C·x + D·u + v whose C has zeros and ones known at compile time. */
@@ -865,7 +872,37 @@ struct KalmanFilter {
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R);
+        correct_reading(y, C, D, R, detail::NoGate{});
+    }
+
+    /**
+     * @brief Corrects the estimate with a reading y = C·x + v unless its NIS passes the gate's threshold.
+     *
+     * A reading the gate rejects changes nothing, `last_status()` is `rejected`, and `nis()` gives the NIS
+     * that failed. C is dense or on a PatternMatrix, as in the update without a gate.
+     *
+     * @param y    The reading, NY2 entries.
+     * @param C    Output matrix of the reading on the filter's states (NY2 × NX), dense or on its pattern.
+     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param gate The largest NIS taken, a χ² quantile for NY2 degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings of 3 entries.
+     */
+    template<size_t NY2, typename CMatrix>
+        requires(damp::is_same_v<CMatrix, Matrix<NY2, NX, T>> || detail::pattern_matrix_of<CMatrix, NY2, NX, T>)
+    constexpr void update(const ColVec<NY2, T>& y, const CMatrix& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R, const InnovationGate<T>& gate) {
+        correct_reading(y, C, R, gate);
+    }
+
+    /** @brief Corrects the estimate with a reading y = C·x + D·u + v unless its NIS passes the gate's threshold, C dense or on its pattern. */
+    template<size_t NY2, typename CMatrix>
+        requires(damp::is_same_v<CMatrix, Matrix<NY2, NX, T>> || detail::pattern_matrix_of<CMatrix, NY2, NX, T>)
+    constexpr void update(
+        const ColVec<NY2, T>&                             y,
+        const CMatrix&                                    C,
+        const Matrix<NY2, NU, T>&                         D,
+        const damp::type_identity_t<Matrix<NY2, NY2, T>>& R,
+        const InnovationGate<T>&                          gate
+    ) {
+        correct_reading(y, C, D, R, gate);
     }
 
     using Estimate = damp::conditional_t<Store::point, ColVec<NX, T>, const ColVec<NX, T>&>; ///< What step() and state() return: the estimate the filter holds, by const reference, or about an operating point its absolute value, formed on the call
@@ -960,8 +997,21 @@ struct KalmanFilter {
         return d;
     }
 
-    /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`), with the estimate and the covariance unchanged. */
+    /** @brief Returns whether the last update took its reading (`ok`), refused it (`refused`), or its gate rejected it (`rejected`), with the estimate and the covariance unchanged. */
     constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Returns the normalized innovation squared νᵀ·S⁻¹·ν of the last reading taken or rejected, S = C·P·Cᵀ + R: 0 before any. */
+    [[nodiscard]] constexpr T nis() const { return fit_.nis; }
+
+    /**
+     * @brief Returns the Gaussian log-likelihood of the last reading taken or rejected, −½(NIS + log det S + n·log 2π) for a reading of n entries: 0 before any.
+     *
+     * Summed over a log, it is what the prediction-error method maximizes to identify a parameter or to tune Q
+     * and R. The update keeps √det S as a product of the rows' standard deviations, so a reading whose det S
+     * is past the scalar's range (far below 10⁻³⁸ in float, as from many rows of microradian noise) gives
+     * the NIS term alone.
+     */
+    [[nodiscard]] constexpr T log_likelihood() const { return fit_.log_likelihood(); }
 
     /**
      * @brief Returns the innovation y − C·x̂ − D·u of the last `update(y)` that was taken.
@@ -1010,6 +1060,26 @@ struct KalmanFilter {
     }
 
     /**
+     * @brief Replaces the process-noise covariance Q per step, on the inputs of G, for an adaptive Q or tuning on the device.
+     *
+     * Q is factored once, here. One that is not positive semidefinite and finite is refused: false, and nothing
+     * changed. The estimate, the covariance, and `valid()` are kept. It does not compile on
+     * `Law<kRes, T>::Recursive`, whose noise is a constant of the type.
+     *
+     * @param Q The covariance added per step on the inputs of G, NW × NW, positive semidefinite.
+     * @return true when the covariance was taken.
+     */
+    [[nodiscard]] constexpr bool set_process_noise(const Matrix<NW, NW, T>& Q)
+        requires(!Store::constant)
+    {
+        if (!detail::process_noise_factor(sys.G, Q, Gamma_)) {
+            return false;
+        }
+        Q_ = Q;
+        return true;
+    }
+
+    /**
      * @brief Overwrites the estimate, as `state()` reports it, with the covariance and the last input kept.
      *
      * Use it between updates to clamp the estimate to a physical bound or to wrap an angle.
@@ -1017,13 +1087,14 @@ struct KalmanFilter {
     constexpr void set_state(const ColVec<NX, T>& x_new) { x = stored(x_new); }
 
     /**
-     * @brief Forgets the last input and the last status, with the estimate and its covariance kept.
+     * @brief Forgets the last input, the last status, and the last reading's NIS, with the estimate and its covariance kept.
      *
      * The input returns to 0, or to the operating point's.
      */
     constexpr void reset() {
         u_prev_ = start_input();
         last_status_ = UpdateStatus::ok;
+        fit_ = detail::InnovationFit<T>{};
     }
 
     /**
@@ -1042,6 +1113,7 @@ struct KalmanFilter {
         u_prev_ = start_input();
         innov_ = ColVec<NY, T>{};
         last_status_ = UpdateStatus::ok;
+        fit_ = detail::InnovationFit<T>{};
     }
 
 private:
@@ -1219,14 +1291,41 @@ private:
         S_ = S.template as<T>();
     }
 
-    /** @brief The update with the innovation @p innovation(x̂), output matrix C (dense or on its pattern) and reading covariance R, factored here. */
-    template<typename Innovation, typename CMatrix, size_t NYS>
-    constexpr void correct(Innovation innovation, const CMatrix& C, const Matrix<NYS, NYS, T>& R) {
+    /** @brief The update with the model's own reading, behind @p gate (detail::NoGate or an InnovationGate). */
+    template<typename Gate>
+    constexpr void correct_own(const ColVec<NY, T>& y, const Gate& gate) {
         if (!valid()) {
-            record(false);
+            last_status_ = UpdateStatus::refused;
             return;
         }
-        record(on_estimate<false>(innovation, C, detail::reading_noise_factor(R))); // an R that is not a covariance: fail closed
+        const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(reading(y) - ((sys.C * xhat) + (sys.D * deviation(u_prev_)))); };
+        if constexpr (Store::constant) {
+            last_status_ = on_estimate<true>(innovation, sys.C, Store::kReadingFactor, gate);
+        } else {
+            last_status_ = on_estimate<true>(innovation, sys.C, Lr_, gate);
+        }
+    }
+
+    /** @brief The update with a reading y = C·x + v, C dense or on its pattern, behind @p gate. */
+    template<size_t NY2, typename CMatrix, typename Gate>
+    constexpr void correct_reading(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NY2, T>& R, const Gate& gate) {
+        correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R, gate);
+    }
+
+    /** @brief The update with a reading y = C·x + D·u + v, C dense or on its pattern, behind @p gate. */
+    template<size_t NY2, typename CMatrix, typename Gate>
+    constexpr void correct_reading(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D, const Matrix<NY2, NY2, T>& R, const Gate& gate) {
+        correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R, gate);
+    }
+
+    /** @brief The update with the innovation @p innovation(x̂), output matrix C (dense or on its pattern) and reading covariance R, factored here, behind @p gate. */
+    template<typename Innovation, typename CMatrix, size_t NYS, typename Gate>
+    constexpr void correct(Innovation innovation, const CMatrix& C, const Matrix<NYS, NYS, T>& R, const Gate& gate) {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        last_status_ = on_estimate<false>(innovation, C, detail::reading_noise_factor(R), gate); // an R that is not a covariance: fail closed
     }
 
     /**
@@ -1236,22 +1335,19 @@ private:
      *
      * @tparam Keep The model's own reading: its innovation is kept for innovation() when taken
      */
-    template<bool Keep, typename Innovation, typename CMatrix, size_t NYS>
-    [[nodiscard]] constexpr bool on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise) {
-        return detail::correct_estimate(x, [this, innovation, &C, &noise](ColVec<NX, T>& xhat) {
+    template<bool Keep, typename Innovation, typename CMatrix, size_t NYS, typename Gate>
+    constexpr UpdateStatus on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise, const Gate& gate) {
+        return detail::correct_estimate(x, [this, innovation, &C, &noise, &gate](ColVec<NX, T>& xhat) {
             const ColVec<NYS, T> nu = innovation(xhat);
-            const bool           taken = detail::sqrt_measurement_update(S_, xhat, nu, C, noise);
+            const UpdateStatus   status = detail::sqrt_measurement_update(S_, xhat, nu, C, noise, fit_, gate);
             if constexpr (Keep) {
-                if (taken) {
-                    innov_ = nu; // a refused reading leaves the last one
+                if (status == UpdateStatus::ok) {
+                    innov_ = nu; // a refused or rejected reading leaves the last one
                 }
             }
-            return taken;
+            return status;
         });
     }
-
-    /** @brief Keep an update's outcome for last_status(). */
-    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     [[no_unique_address]] Store::Model         sys{};                          ///< The filter's model
     ColVec<NX, T>                              x{};                            ///< Estimate as stored: a deviation from the operating point about one
@@ -1262,6 +1358,7 @@ private:
     [[no_unique_address]] Store::ReadingNoise  R_{};                           ///< Measurement noise covariance of the model's own reading
     [[no_unique_address]] Store::ProcessFactor Gamma_{};                       ///< Γ, Γ Γᵀ = G Q Gᵀ, factored once
     [[no_unique_address]] Store::ReadingFactor Lr_{};                          ///< H R Hᵀ factored once; not valid when it is not a covariance, and update(y) then refuses
+    detail::InnovationFit<T>                   fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
     UpdateStatus                               last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     bool                                       model_valid_{Store::constant};  ///< Built from a successful design, or a discrete model whose noise factors; a constant store does not compile otherwise
     bool                                       covariance_valid_{true};        ///< P₀, at construction or the last reset(x0, P0), factored

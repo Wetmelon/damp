@@ -398,4 +398,24 @@ concept AnalyticMeasurement = Measurement<H, NX, NU, NY, T> && requires(const H&
     { h.jacobian(x, u) } -> damp::convertible_to<MeasurementJacobian<NX, NU, NY, T>>;
 };
 
+/**
+ * @brief A Measurement that forms its own innovation: h.residual(y, y_hat) → the reading's y less the
+ *        predicted y_hat, as a ColVec<NY, T>
+ *
+ * For a reading that wraps, a heading or a bearing, where y − ŷ near ±π is off by 2π. The
+ * ExtendedKalmanFilter and UnscentedKalmanFilter updates take the innovation from it, and the UKF
+ * takes the differences of its sigma points' images from it too. Without the member they subtract.
+ *
+ * @code
+ * struct Bearing {
+ *     constexpr ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>&) const { return {damp::atan2(x[1], x[0])}; }
+ *     constexpr ColVec<1, float> residual(const ColVec<1, float>& y, const ColVec<1, float>& y_hat) const { return {wrap_pi(y[0] - y_hat[0])}; }
+ * };
+ * @endcode
+ */
+template<typename H, size_t NY, typename T>
+concept ResidualMeasurement = requires(const H& h, const ColVec<NY, T>& y) {
+    { h.residual(y, y) } -> damp::convertible_to<ColVec<NY, T>>;
+};
+
 } // namespace damp
