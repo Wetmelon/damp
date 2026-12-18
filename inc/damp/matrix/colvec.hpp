@@ -72,7 +72,7 @@ struct [[nodiscard]] ColVec : public detail::VectorEntries<Matrix<N, 1, T>, T, d
     // ColVec<N>{a, b, …} is VectorEntries': exactly N entries. A one-element vector reads its
     // scalar, implicitly, as Matrix<1, 1>'s: a SISO bound reads `.lower = -12.0`.
 
-    // Constructor from damp::array<T, N> - enables CTAD
+    /** @brief Makes a vector from a `damp::array` of its N entries, the size and the scalar deduced. */
     constexpr ColVec(const damp::array<T, N>& arr) : Base(detail::Passthrough{}, arr) {}
 
     /**
@@ -154,15 +154,13 @@ struct [[nodiscard]] ColVec : public detail::VectorEntries<Matrix<N, 1, T>, T, d
         return result;
     }
 
-    // Cross product for 3D vectors
-    template<size_t D = N>
     /**
      * @brief Returns the cross product of this 3-vector and `other`.
      * @param other The other 3-vector
      * @return This × other
      */
     constexpr ColVec<3, T> cross(const ColVec<3, T>& other) const
-        requires(D == 3)
+        requires(N == 3)
     {
         return ColVec<3, T>{
             this->data_[1] * other.data_[2] - this->data_[2] * other.data_[1],

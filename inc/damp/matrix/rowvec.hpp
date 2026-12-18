@@ -39,12 +39,13 @@ namespace damp {
  * | --- | --- |
  * | RowVec{a, b, …} | the vector of its entries, the size and the scalar deduced |
  * | x(i), x[i] | entry i, counted from 0; writable on a vector that is not const |
- * | x.segment<L>(i) | a view of L entries from entry i |
+ * | x.size() | the number of entries, N |
+ * | x.segment<L>(i), x.head<L>(), x.tail<L>() | views of L entries: from entry i, the first L, and the last L |
  * | dot(x, y), x.norm() | the inner product, x conjugated; the Euclidean length |
  * | x * A | a row times a matrix, a row |
  * | x.cross(y) | the cross product, for N = 3 |
  * | x.normalized() | x over its length, or x itself where the length is 0 |
- * | x.as<U>() | a copy in the scalar U, a 1×N `Matrix` |
+ * | x.as<U>() | a copy in the scalar U |
  *
  * @tparam N Number of entries
  * @tparam T Scalar, double by default
@@ -69,6 +70,19 @@ struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, d
     constexpr ~RowVec() = default;
 
     // RowVec<N>{a, b, …} is VectorEntries': exactly N entries.
+
+    /** @brief Makes a vector from a `damp::array` of its N entries, the size and the scalar deduced. */
+    constexpr RowVec(const damp::array<T, N>& arr) : Base(detail::Passthrough{}, arr) {}
+
+    /**
+     * @brief Makes a vector from a C array of exactly N entries, implicitly.
+     *
+     * It takes `T[N]` and not a pointer, so a buffer of another length does not compile.
+     */
+    // Constrained as a function template so RowVec<0> never forms the zero-length array T[0].
+    template<size_t M>
+        requires(M == N && M > 0)
+    constexpr RowVec(const T (&arr)[M]) : Base(detail::Passthrough{}, Matrix<1, N, T>::flat_elements_of(arr)) {}
 
     // Same-precision wrap of a 1×N matrix is a no-op (identical shape and
     // storage), so it is implicit. Cross-precision conversions stay explicit
@@ -134,15 +148,13 @@ struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, d
         return result;
     }
 
-    // Cross product for 3D vectors
-    template<size_t D = N>
     /**
      * @brief Returns the cross product of this 3-vector and `other`.
      * @param other The other 3-vector
      * @return This × other
      */
     constexpr RowVec<3, T> cross(const RowVec<3, T>& other) const
-        requires(D == 3)
+        requires(N == 3)
     {
         return RowVec<3, T>{
             this->data_[1] * other.data_[2] - this->data_[2] * other.data_[1],
@@ -160,6 +172,9 @@ struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, d
      * @return The unit vector along this one
      */
     constexpr RowVec normalized() const { return detail::normalized_vector(*this); }
+
+    /** @brief Returns the number of entries, N. */
+    [[nodiscard]] constexpr size_t size() const { return N; }
 
     /**
      * @brief Returns a view of the Len entries from `start`, which reads and writes them in place.
@@ -194,6 +209,51 @@ struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, d
     template<size_t Len>
     constexpr RowVec<Len, T> segment(size_t start) const&& {
         return RowVec<Len, T>{static_cast<const RowVec&>(*this).template segment<Len>(start)};
+    }
+
+    /** @brief Returns a view of the first Len entries, as `segment<Len>(0)` does. */
+    template<size_t Len>
+    [[nodiscard]] constexpr Block<1, Len, N, T> head() & {
+        return segment<Len>(0);
+    }
+
+    /** @brief Returns a read-only view of the first Len entries. */
+    template<size_t Len>
+    [[nodiscard]] constexpr Block<1, Len, N, const T> head() const& {
+        return segment<Len>(0);
+    }
+
+    /** @brief Returns a copy of the first Len entries, since a view of a temporary would dangle. */
+    template<size_t Len>
+    constexpr RowVec<Len, T> head() const&& {
+        return static_cast<const RowVec&&>(*this).template segment<Len>(0);
+    }
+
+    /** @brief Returns a view of the last Len entries, as `segment<Len>(N - Len)` does. */
+    template<size_t Len>
+    [[nodiscard]] constexpr Block<1, Len, N, T> tail() & {
+        static_assert(Len <= N, "tail length exceeds vector dimension");
+        return segment<Len>(N - Len);
+    }
+
+    /** @brief Returns a read-only view of the last Len entries. */
+    template<size_t Len>
+    [[nodiscard]] constexpr Block<1, Len, N, const T> tail() const& {
+        static_assert(Len <= N, "tail length exceeds vector dimension");
+        return segment<Len>(N - Len);
+    }
+
+    /** @brief Returns a copy of the last Len entries, since a view of a temporary would dangle. */
+    template<size_t Len>
+    constexpr RowVec<Len, T> tail() const&& {
+        static_assert(Len <= N, "tail length exceeds vector dimension");
+        return static_cast<const RowVec&&>(*this).template segment<Len>(N - Len);
+    }
+
+    /** @brief Converts to the scalar U, a `RowVec<N, U>`: the one way to change precision. */
+    template<typename U>
+    constexpr RowVec<N, U> as() const {
+        return RowVec<N, U>(*this);
     }
 
     // Type-preserving compound assignment (base returns Matrix&)
@@ -270,6 +330,9 @@ RowVec(Matrix<1, M, U>) -> RowVec<M, U>;
 
 template<typename T, size_t N>
 RowVec(const damp::array<T, N>&) -> RowVec<N, T>;
+
+template<typename T, size_t N>
+RowVec(const T (&)[N]) -> RowVec<N, T>;
 
 template<typename T>
 using RowVec2 = RowVec<2, T>;

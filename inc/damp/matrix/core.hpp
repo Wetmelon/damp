@@ -1250,7 +1250,7 @@ public:
     /**
      * @brief Returns a view of the first NewRows rows, which reads and writes them in place.
      *
-     * On a vector, the first NewRows entries: `x.head<2>()`. On a temporary it returns a copy.
+     * On a column vector, the first NewRows entries: `x.head<2>()`; a `RowVec`'s `head` counts entries too. On a temporary it returns a copy.
      *
      * @tparam NewRows Number of rows, at most Rows
      * @return A `Block` of the first NewRows rows
@@ -1286,7 +1286,7 @@ public:
     /**
      * @brief Returns a view of the last NewRows rows, which reads and writes them in place.
      *
-     * On a vector, the last NewRows entries: `x.tail<2>()`. On a temporary it returns a copy.
+     * On a column vector, the last NewRows entries: `x.tail<2>()`; a `RowVec`'s `tail` counts entries too. On a temporary it returns a copy.
      *
      * @tparam NewRows Number of rows, at most Rows
      * @return A `Block` of the last NewRows rows
@@ -1468,6 +1468,28 @@ template<MatrixLike A, MatrixLike B>
 [[nodiscard]] constexpr auto operator-(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
     return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) - static_cast<T>(y); });
+}
+
+/**
+ * @brief Multiplies two matrices or views of the same shape and precision entry by entry, the Hadamard product.
+ *
+ * Entry (i, j) of the result is @f$a_{ij} b_{ij}@f$. The shapes must be equal, as for `+`, and two
+ * vectors of one type give that type: `hadamard(w, x)` weighs each state of x by its entry of w.
+ * `A * B` is the matrix product.
+ *
+ * @code
+ * const ColVec w{1.0, 0.5, 0.0};
+ * const ColVec x{2.0, 4.0, 8.0};
+ * const ColVec y = hadamard(w, x); // {2, 2, 0}
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s A .* B (times).
+ */
+template<MatrixLike A, MatrixLike B>
+    requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
+[[nodiscard]] constexpr auto hadamard(const A& a, const B& b) {
+    using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
+    return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) * static_cast<T>(y); });
 }
 
 /**

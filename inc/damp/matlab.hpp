@@ -651,6 +651,17 @@ template<size_t NX, size_t NU, typename T = double, typename F, typename H>
 /** @brief MATLAB® spellings of core size-deducing vocabulary (see matrix/concat.hpp). */
 using damp::blkdiag;
 using damp::diag;
+using damp::kron;
+
+/**
+ * @brief MATLAB® spelling of the entry-wise product, damp::hadamard.
+ * @note Compare with MATLAB®'s times(A, B), or A .* B.
+ */
+template<MatrixLike A, MatrixLike B>
+    requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
+[[nodiscard]] constexpr auto times(const A& a, const B& b) {
+    return damp::hadamard(a, b);
+}
 
 /**
  * @brief Create an identity matrix of size n x n

@@ -27,9 +27,10 @@
  * constexpr auto   Aa = vcat(hcat(A, Matrix<2, 1>{}), hcat(-C, Matrix<1, 1>{})); // 3×3
  * @endcode
  *
- * An argument is a `Matrix`, a vector, or a view; give them one scalar. There is no entry-wise
- * product of two matrices and no Kronecker product yet: `mat::transform` covers a function of one
- * matrix's entries.
+ * An argument is a `Matrix`, a vector, or a view, all of one scalar: a float block and a double
+ * one do not compile, as for the operators. `kron(A, B)` places a copy of B scaled by each entry of
+ * A, the Kronecker product. The entry-wise product of two matrices is `hadamard(A, B)`, and
+ * `mat::transform` applies a function to each entry of one.
  */
 
 
@@ -47,6 +48,28 @@ concept diag_scalar = is_matrix_element_v<T> || damp::is_integral_v<T>;
 template<typename Common>
 using diag_scalar_t = damp::conditional_t<is_matrix_element_v<Common>, Common, double>;
 
+/** @brief Whether the entry type @p A mixes with each of @p Ts without rounding: an integer, or of the same precision as each that is not one. */
+template<typename A, typename... Ts>
+inline constexpr bool diag_agrees_with = damp::is_integral_v<A> || ((damp::is_integral_v<Ts> || SamePrecision<A, Ts>) && ...);
+
+/** @brief Whether diag's entries are of one precision: integers, and floating-point entries that SamePrecision lets mix. */
+template<typename... Ts>
+concept diag_one_precision = (diag_agrees_with<Ts, Ts...> && ...);
+
+/** @brief The scalar of a concatenation of blocks of one precision: theirs, or its complex where a real block joins a complex one. */
+template<typename T0, typename... Ts>
+struct concat_scalar {
+    using type = damp::remove_cv_t<T0>; ///< The scalar
+};
+
+/** @brief concat_scalar of three or more, folded from the left. */
+template<typename T0, typename T1, typename... Ts>
+struct concat_scalar<T0, T1, Ts...> : concat_scalar<common_element_t<T0, T1>, Ts...> {};
+
+/** @brief concat_scalar's type. */
+template<typename... Ts>
+using concat_scalar_t = concat_scalar<Ts...>::type;
+
 template<size_t R, size_t C, typename T, MatrixLike M>
 constexpr void copy_block(Matrix<R, C, T>& dest, size_t r0, size_t c0, const M& src) {
     for (size_t i = 0; i < M::rows(); ++i) {
@@ -63,12 +86,13 @@ constexpr void copy_block(Matrix<R, C, T>& dest, size_t r0, size_t c0, const M& 
  * @ingroup linear_algebra
  *
  * The size is the number of arguments. Integer arguments give a double matrix, so
- * `diag(10, 1, 100)` is a valid Q.
+ * `diag(10, 1, 100)` is a valid Q, and beside a float they give a float one. A float and a double
+ * do not mix: write both in one precision.
  *
  * @note Compare with MATLAB®'s diag([a b …]).
  */
 template<detail::diag_scalar... Ts>
-    requires(sizeof...(Ts) >= 1)
+    requires(sizeof...(Ts) >= 1 && detail::diag_one_precision<Ts...>)
 [[nodiscard]] constexpr auto diag(Ts... xs) noexcept {
     using T = detail::diag_scalar_t<damp::common_type_t<Ts...>>;
     constexpr size_t N = sizeof...(Ts);
@@ -155,16 +179,18 @@ template<MatrixLike M>
  * @ingroup linear_algebra
  *
  * The blocks need not be square: the result has as many rows as theirs add up to, and as many
- * columns.
+ * columns. The blocks share one scalar, as the operators' operands do: a float block and a double
+ * one do not compile, so convert one with `.as<U>()`. A real block beside a complex one of its
+ * precision gives a complex result.
  *
  * @note Compare with MATLAB®'s blkdiag.
  */
-template<MatrixLike... Ms>
-    requires(sizeof...(Ms) >= 1)
-[[nodiscard]] constexpr auto blkdiag(const Ms&... ms) noexcept {
-    constexpr size_t R = (Ms::rows() + ...);
-    constexpr size_t C = (Ms::cols() + ...);
-    using T = damp::common_type_t<typename Ms::value_type...>;
+template<MatrixLike M0, MatrixLike... Ms>
+    requires((SamePrecision<typename M0::value_type, typename Ms::value_type>) && ...)
+[[nodiscard]] constexpr auto blkdiag(const M0& m0, const Ms&... ms) noexcept {
+    constexpr size_t R = (M0::rows() + ... + Ms::rows());
+    constexpr size_t C = (M0::cols() + ... + Ms::cols());
+    using T = detail::concat_scalar_t<typename M0::value_type, typename Ms::value_type...>;
     Matrix<R, C, T> result{};
     size_t          r0 = 0;
     size_t          c0 = 0;
@@ -173,6 +199,7 @@ template<MatrixLike... Ms>
         r0 += m.rows();
         c0 += m.cols();
     };
+    put(m0);
     (put(ms), ...);
     return result;
 }
@@ -181,14 +208,16 @@ template<MatrixLike... Ms>
  * @brief Places matrices with the same number of rows side by side: `hcat(A, B)` is [A B].
  * @ingroup linear_algebra
  *
+ * The blocks share one scalar, as for `blkdiag`.
+ *
  * @note Compare with MATLAB®'s horzcat, or [A B].
  */
 template<MatrixLike M0, MatrixLike... Ms>
-    requires((Ms::rows() == M0::rows()) && ...)
+    requires(((Ms::rows() == M0::rows()) && ...) && (SamePrecision<typename M0::value_type, typename Ms::value_type> && ...))
 [[nodiscard]] constexpr auto hcat(const M0& m0, const Ms&... ms) noexcept {
     constexpr size_t R = M0::rows();
     constexpr size_t C = (M0::cols() + ... + Ms::cols());
-    using T = damp::common_type_t<typename M0::value_type, typename Ms::value_type...>;
+    using T = detail::concat_scalar_t<typename M0::value_type, typename Ms::value_type...>;
     Matrix<R, C, T> result{};
     size_t          c0 = 0;
     auto            put = [&](const auto& m) {
@@ -204,14 +233,16 @@ template<MatrixLike M0, MatrixLike... Ms>
  * @brief Stacks matrices with the same number of columns, the first on top: `vcat(A, B)` is [A; B].
  * @ingroup linear_algebra
  *
+ * The blocks share one scalar, as for `blkdiag`.
+ *
  * @note Compare with MATLAB®'s vertcat, or [A; B].
  */
 template<MatrixLike M0, MatrixLike... Ms>
-    requires((Ms::cols() == M0::cols()) && ...)
+    requires(((Ms::cols() == M0::cols()) && ...) && (SamePrecision<typename M0::value_type, typename Ms::value_type> && ...))
 [[nodiscard]] constexpr auto vcat(const M0& m0, const Ms&... ms) noexcept {
     constexpr size_t R = (M0::rows() + ... + Ms::rows());
     constexpr size_t C = M0::cols();
-    using T = damp::common_type_t<typename M0::value_type, typename Ms::value_type...>;
+    using T = detail::concat_scalar_t<typename M0::value_type, typename Ms::value_type...>;
     Matrix<R, C, T> result{};
     size_t          r0 = 0;
     auto            put = [&](const auto& m) {
@@ -220,6 +251,42 @@ template<MatrixLike M0, MatrixLike... Ms>
     };
     put(m0);
     (put(ms), ...);
+    return result;
+}
+
+/**
+ * @brief Returns the Kronecker product A ⊗ B: each entry of A times the whole of B, a block each.
+ * @ingroup linear_algebra
+ *
+ * An m × n A and a p × q B give an mp × nq `Matrix` whose block (i, j) is @f$a_{ij} B@f$. It
+ * assembles the matrices of a lifted model: `kron(Matrix<N, N>::identity(), A)` repeats A down the
+ * diagonal, and `kron(A, Matrix<2, 2>::identity())` gives each entry of A to two axes. A and B share
+ * one scalar, as the operators' operands do.
+ *
+ * @code
+ * constexpr Matrix A{{1.0, 2.0}, {3.0, 4.0}};
+ * constexpr auto   K = kron(A, Matrix<2, 2>::identity()); // 4×4: [1·I 2·I; 3·I 4·I]
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s kron(A, B).
+ */
+template<MatrixLike A, MatrixLike B>
+    requires SamePrecision<typename A::value_type, typename B::value_type>
+[[nodiscard]] constexpr auto kron(const A& a, const B& b) noexcept {
+    using T = detail::concat_scalar_t<typename A::value_type, typename B::value_type>;
+    constexpr size_t                        P = B::rows();
+    constexpr size_t                        Q = B::cols();
+    Matrix<A::rows() * P, A::cols() * Q, T> result{detail::unfilled}; // every entry written
+    for (size_t i = 0; i < A::rows(); ++i) {
+        for (size_t j = 0; j < A::cols(); ++j) {
+            const T aij = static_cast<T>(a(i, j));
+            for (size_t k = 0; k < P; ++k) {
+                for (size_t l = 0; l < Q; ++l) {
+                    result((i * P) + k, (j * Q) + l) = aij * static_cast<T>(b(k, l));
+                }
+            }
+        }
+    }
     return result;
 }
 

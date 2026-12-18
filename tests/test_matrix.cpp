@@ -1121,11 +1121,17 @@ template<typename A, typename B>
 concept Multipliable = requires(const A& a, const B& b) { a * b; };
 template<typename A, typename B>
 concept AddAssignable = requires(A& a, const B& b) { a += b; };
+template<typename A, typename B>
+concept Hadamardable = requires(const A& a, const B& b) { hadamard(a, b); };
 
 using Md = Matrix<2, 2, double>;
 using Mf = Matrix<2, 2, float>;
 using Mz = Matrix<2, 2, damp::complex<double>>;
 using Mzf = Matrix<2, 2, damp::complex<float>>;
+
+// The entry-wise product takes one precision and one shape, as + does.
+static_assert(Hadamardable<Md, Md> && Hadamardable<Md, Mz> && !Hadamardable<Md, Mf> && !Hadamardable<Mf, Md>);
+static_assert(!Hadamardable<Md, Matrix<2, 1, double>>);
 
 // double ↔ float never converts implicitly, in either direction.
 static_assert(!std::is_convertible_v<Md, Mf>);
@@ -1319,4 +1325,22 @@ TEST_CASE("an array converts to a matrix only explicitly") {
     const damp::array<double, 4> a{1.0, 2.0, 3.0, 4.0};
     const Matrix<2, 2, double>   M{a};
     CHECK(M == Matrix{{1.0, 2.0}, {3.0, 4.0}});
+}
+
+TEST_CASE_TEMPLATE("hadamard multiplies entry by entry and keeps a vector's type", T, float, double) {
+    constexpr Matrix<2, 3, T> A{{T{1}, T{2}, T{3}}, {T{-1}, T{0}, T{4}}};
+    constexpr Matrix<2, 3, T> B{{T{2}, T{0.5}, T{-1}}, {T{3}, T{7}, T{0.25}}};
+    constexpr auto            H = hadamard(A, B);
+    static_assert(std::is_same_v<decltype(H), const Matrix<2, 3, T>>);
+    for (size_t i = 0; i < 2; ++i) {
+        for (size_t j = 0; j < 3; ++j) {
+            CHECK(H(i, j) == A(i, j) * B(i, j));
+        }
+    }
+    constexpr ColVec<3, T> w{T{1}, T{0.5}, T{0}};
+    constexpr ColVec<3, T> x{T{2}, T{4}, T{8}};
+    constexpr auto         y = hadamard(w, x);
+    static_assert(std::is_same_v<decltype(y), const ColVec<3, T>>);
+    static_assert(y == ColVec<3, T>{T{2}, T{2}, T{0}});
+    CHECK(hadamard(A.row(0), RowVec<3, T>{T{1}, T{1}, T{2}}) == Matrix<1, 3, T>{{T{1}, T{2}, T{6}}}); // a row of a matrix and a vector
 }
