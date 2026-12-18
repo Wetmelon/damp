@@ -183,7 +183,8 @@ constexpr FOPDTFitResult<T> fit_fopdt(const damp::array<T, N>& t, const damp::ar
     const T t_ar = (t[N - 1] - t_s) - detail::rise_area(t, y, k, y0, dy, t[N - 1]);
     const T tau = damp::numbers::e_v<T> * detail::rise_area(t, y, k, y0, dy, t_s + t_ar);
     const T L = t_ar - tau;
-    if (!(t_ar > T{0}) || !(tau > T{0}) || !(L >= -spacing) || !(t[N - 1] - t_s >= damp::max(L, T{0}) + (T{4} * tau))) {
+    // Finite first: a response divided by a step that rounds to almost nothing can overflow the areas
+    if (!damp::finite_positive(t_ar) || !damp::finite_positive(tau) || L < -spacing || t[N - 1] - t_s < damp::max(L, T{0}) + (T{4} * tau)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     Result out{
