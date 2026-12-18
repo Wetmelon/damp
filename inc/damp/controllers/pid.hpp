@@ -165,20 +165,31 @@ struct PIDIntegral {
     static constexpr bool kHeld = Limited && damp::is_same_v<Fixed, void>;  ///< The limits are members
     using Limits = maybe<kHeld, Bounds<1, T>, PidSlot::pid_integral_limit>; ///< The limits on I, where held as members
 
-    [[no_unique_address]] Limits lim{};       ///< The limits on I (u's units): none where the structure leaves them out or they are the type's
+    [[no_unique_address]] Limits lim{};       ///< The limits on I (u's units), less u_op on a law about an operating point: none where the structure leaves them out or they are the type's
     T                            value{T{0}}; ///< The integral term I (u's units)
     T                            base{T{0}};  ///< I before the last tick added to it: what a clamp holds it back toward when T_t = 0 (the step is value − base)
 
     /** @brief @p v clamped into the limits on I, where held. */
     [[nodiscard]] constexpr T clamp(T v) const {
         if constexpr (Limited) {
-            return limits().saturate(v);
+            return box().saturate(v);
         } else {
             return v;
         }
     }
 
-    /** @brief The limits on I as limits() reports them: unbounded where none is held. */
+    /** @brief The box the I term is clamped into: the limits less u_op on a law about an operating point, unbounded where none is held. */
+    [[nodiscard]] constexpr Bounds<1, T> box() const {
+        if constexpr (!Limited) {
+            return Bounds<1, T>{};
+        } else if constexpr (kHeld) {
+            return lim;
+        } else {
+            return Fixed::integral_about;
+        }
+    }
+
+    /** @brief The limits on I as the law holds them: the members (less u_op about a point), or the type's absolute constants. */
     [[nodiscard]] constexpr Bounds<1, T> limits() const {
         if constexpr (!Limited) {
             return Bounds<1, T>{};
@@ -907,6 +918,9 @@ public:
             k_.set.point = detail::pid_point_of<GainSet, T>(r);
             k_.set.fade = detail::pid_fade_of<GainSet, T>(r);
         }
+        if constexpr (kIntegralLimit && kLimitsHeld) {
+            i_.lim = about_point(i_.lim); // the design's limits are absolute: held less u_op
+        }
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a non-finite gain, Tf or tracking_time below 0, or a limit that is not a box
         }
@@ -930,6 +944,9 @@ public:
         valid_ = o.valid_ && admits(o.limits().template as<T>()) && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()));
         if constexpr (kPoint) {
             k_.set.point = {.u = static_cast<T>(o.k_->point.u), .y = static_cast<T>(o.k_->point.y)};
+        }
+        if constexpr (kIntegralLimit && kLimitsHeld) {
+            i_.lim = about_point(i_.lim); // o's limits() are absolute: held less u_op
         }
         if constexpr (kHO) {
             k_.set.fade = {.time = static_cast<T>(o.k_->fade.time), .decay = static_cast<T>(o.k_->fade.decay)};
@@ -1149,6 +1166,9 @@ public:
         lim.actuator_rate = cmd_.actuator_rate();
         if constexpr (kI) {
             lim.integral = i_.limits();
+            if constexpr (kPoint && kIntegralLimit && kLimitsHeld) {
+                lim.integral = detail::bounds_less(lim.integral, ColVec<1, T>{-k_->point.u}); // held less u_op: absolute again
+            }
         }
         return lim;
     }
@@ -1172,7 +1192,7 @@ public:
             return false;
         }
         if constexpr (kIntegralLimit) {
-            i_.lim = Bounds<1, T>(lim.integral);
+            i_.lim = about_point(Bounds<1, T>(lim.integral)); // absolute, held less u_op
             const Clamped<T> held = damp::clamp_with_side(i_.value, i_.lim.lower(0), i_.lim.upper(0));
             i_.value = held.value;
             if (held.side != ClampSide::none) {
@@ -1215,10 +1235,16 @@ public:
         if (!detail::point_finite(op)) {
             return false;
         }
+        const Bounds<1, T> integral = limits().integral; // absolute: stays where it is, held less the new u_op
         if constexpr (GU == 1) {
             k_.set.point.u = static_cast<T>(op.u(0));
         } else {
             k_.set.point.u = T{0};
+        }
+        if constexpr (kIntegralLimit && kLimitsHeld) {
+            i_.lim = about_point(integral);
+        } else {
+            static_cast<void>(integral);
         }
         k_.set.point.y = static_cast<T>(op.y(0));
         return true;
@@ -1485,6 +1511,15 @@ private:
             return Reading{detail::formed(r - k_->point.y), detail::formed(y - k_->point.y)};
         } else {
             return Reading{r, y};
+        }
+    }
+
+    /** @brief The absolute limits @p lim on I as the I term reads them: less u_op about an operating point, formed where the limit or the point is set; as they are without one. */
+    [[nodiscard]] constexpr Bounds<1, T> about_point(const Bounds<1, T>& lim) const {
+        if constexpr (kPoint) {
+            return detail::bounds_less(lim, ColVec<1, T>{k_->point.u});
+        } else {
+            return lim;
         }
     }
 

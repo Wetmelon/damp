@@ -62,6 +62,13 @@ constexpr auto kPdFar = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .ph
 constexpr auto kPdHand = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .phase_margin = 100.0, .mode = PIDMode::PD}, design::DerivativeFilter{.Tf = 0.02}, kLimitsHand);
 static_assert(kPiFar.success && kPiHand.success && kPidFar.success && kPidHand.success && kPdFar.success && kPdHand.success);
 
+// AntiWindup::limits about the point are absolute, the bounds of u_op + I: the hand-offset design's are those less u_op.
+constexpr design::AntiWindup kIntegralFar{.limits = {.lower = {4090.0}, .upper = {4097.0}}};
+constexpr design::AntiWindup kIntegralHand{.limits = {.lower = {4090.0 - 4096.0}, .upper = {4097.0 - 4096.0}}};
+constexpr auto               kPiClampedFar = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kWeights, kLimits, kIntegralFar, kFar);
+constexpr auto               kPiClampedHand = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kWeights, kLimitsHand, kIntegralHand);
+static_assert(kPiClampedFar.success && kPiClampedHand.success);
+
 // Pay for use: no point, no Handover, the type it had.
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPiHand)>, design::PIDResult<double>>);
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPiFar)>, design::PIDResult<double, true>>);
@@ -127,6 +134,35 @@ TEST_SUITE("PID about an operating point") {
             PIDController law{kPidFar.as<float>()};
             PIDController hand{kPidHand.as<float>()};
             check_far(law, hand);
+        }
+    }
+
+    TEST_CASE("AntiWindup::limits about the point bound u_op + I, as the hand-offset design's bound I") {
+        SUBCASE("its own Law") {
+            Law<kPiClampedFar, float>  law;
+            Law<kPiClampedHand, float> hand;
+            check_far(law, hand);
+            CHECK(law.limits().integral.upper(0) == 4097.0f);
+        }
+        SUBCASE("its ::Tunable") {
+            Law<kPiClampedFar, float>::Tunable  law;
+            Law<kPiClampedHand, float>::Tunable hand;
+            check_far(law, hand);
+        }
+        SUBCASE("the runtime from the result: limits() reads them absolute, and set_limits and set_operating_point keep them so") {
+            PIDController law{kPiClampedFar.as<float>()};
+            PIDController hand{kPiClampedHand.as<float>()};
+            check_far(law, hand);
+            CHECK(law.limits().integral.lower(0) == 4090.0f);
+            CHECK(law.limits().integral.upper(0) == 4097.0f);
+            auto lim = law.limits();
+            lim.integral = Bounds<1, float>{.lower = {4091.0f}, .upper = {4099.0f}};
+            REQUIRE(law.set_limits(lim));
+            CHECK(law.limits().integral.lower(0) == 4091.0f);
+            CHECK(law.i_term() <= 4099.0f - 4096.0f);
+            REQUIRE(law.set_operating_point(design::OperatingPoint{.x = {4000.0f}, .u = {4000.0f}, .y = {4000.0f}}));
+            CHECK(law.limits().integral.lower(0) == 4091.0f);
+            CHECK(law.limits().integral.upper(0) == 4099.0f);
         }
     }
 

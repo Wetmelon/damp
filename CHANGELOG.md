@@ -39,6 +39,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- A PID about an operating point holds its `AntiWindup::limits` absolute, as the bounds of u_op + I, as it does the command's; they bounded the I term alone, so u_op = 50 with limits of 0 to 100 let the command sit at 50 + P after an overshoot.
 - `design::close_loop` on a PID or a Smith predictor designed about an operating point carries its point, so an outer design on the model is absolute, where a Smith predictor's loop came out as if its deviations were absolute and a PID's did not compile; on a plant without a point either is refused with a message (#530).
 - A float `Biquad` or `BiquadCascade` far below its sample rate settles to its gain at DC on every build, where it settled up to 25% off (#519): a section runs as the direct form written around z = 1, which also keeps a double design's gain in float.
 - A notch, peaking section, or shelf designed in float settles to its gain at DC far below the sample rate, where its taps alone lost up to 15% at fs/10⁴ (#528): `BiquadResult` carries its sums at z = 1, `b_dc` and `a_dc`, which the filter runs on.
