@@ -197,10 +197,25 @@ struct InnerLaw<R> {
 template<typename R>
 inline constexpr bool law_has_point = false;
 
-/** @brief An LQ law's or an MPC's. */
+/** @brief An LQ law's, an MPC's, or a PID's. */
 template<typename R>
     requires requires { R::kPoint; }
 inline constexpr bool law_has_point<R> = R::kPoint;
+
+/** @brief A Smith predictor's: its packed PID's. */
+template<typename R>
+    requires(!requires { R::kPoint; }) && requires { damp::remove_cvref_t<decltype(damp::declval<const R&>().pid)>::kPoint; }
+inline constexpr bool law_has_point<R> = damp::remove_cvref_t<decltype(damp::declval<const R&>().pid)>::kPoint;
+
+/** @brief The operating point the inner law @p r was designed about: its own, or its packed PID's (a Smith predictor's). */
+template<typename R>
+[[nodiscard]] constexpr const auto& law_point(const R& r) {
+    if constexpr (requires { r.operating_point; }) {
+        return r.operating_point;
+    } else {
+        return r.pid.operating_point;
+    }
+}
 
 /** @brief An operating point's sizes, read at compile time. */
 template<typename P>
@@ -222,7 +237,7 @@ template<typename P, typename R, size_t NZ>
     if constexpr (!law_has_point<R>) {
         return true;
     } else {
-        using Point = point_shape<damp::remove_cvref_t<decltype(damp::declval<const R&>().operating_point)>>;
+        using Point = point_shape<damp::remove_cvref_t<decltype(law_point(damp::declval<const R&>()))>>;
         if constexpr (!carries_point<P>()) {
             return Point::NX == plant_states<P> && Point::NY == plant_outputs<P>;
         } else {
@@ -255,7 +270,8 @@ consteval bool check_close_loop() {
         constexpr bool   kFeeds = listed_by<kind::DrivenReferences, Opts...> <= NR;
         constexpr bool   kMeasures = listed_by<kind::MeasuredOutputs, Opts...> <= NY;
         constexpr bool   kPoints = !carries_point<P>() || law_has_point<R> || NR == Law::NY;
-        constexpr bool   kPlaced = places_point<P, R, NZ>();
+        constexpr bool   kHeld = !siso_law_result<R> || !law_has_point<R> || carries_point<P>();
+        constexpr bool   kPlaced = !kHeld || places_point<P, R, NZ>();
         static_assert(kInputs, "The inner law commands the plant's inputs: its design and the plant given to close_loop have the same number of them.");
         static_assert(kState, "The inner law reads the state of its model: give close_loop the plant it was designed on and the same InputDelay, and no OutputDelay, which only a filter carries.");
         static_assert(kOutputs, "The inner law reads fewer outputs than the plant has: name them with TrackedOutputs{i}, the plant outputs the inner loop holds at its r, one per reading.");
@@ -263,8 +279,9 @@ consteval bool check_close_loop() {
         static_assert(kFeeds, "DrivenReferences lists more references than the inner law has.");
         static_assert(kMeasures, "MeasuredOutputs lists more outputs than the plant has.");
         static_assert(kPoints, "The plant is linearized about a point and the inner law was designed about none: design the inner law on the same linearization.");
+        static_assert(kHeld, "The inner law was designed about an operating point, its u_op and y_op, which holds none of the plant's states: give close_loop the linearization of the plant about the same point, which carries them.");
         static_assert(kPlaced, "The inner law was designed about a point of another plant, in its states or its outputs: give close_loop the linearization of the whole plant, which carries its own point, or the plant the inner law was designed on.");
-        return kInputs && kState && kOutputs && kTrackedRead && kFeeds && kMeasures && kPoints && kPlaced;
+        return kInputs && kState && kOutputs && kTrackedRead && kFeeds && kMeasures && kPoints && kHeld && kPlaced;
     }
 }
 
@@ -280,7 +297,7 @@ template<typename P, typename T, typename R, size_t NZ>
         return plant.operating_point.template as<T>();
     } else {
         static_cast<void>(plant);
-        const auto given = inner.operating_point.template as<T>();
+        const auto given = law_point(inner).template as<T>();
         auto       op = given;
         if constexpr (InnerLaw<R>::reads_state) {
             static_cast<void>(reads);
@@ -302,8 +319,8 @@ template<typename P, typename T, typename R, size_t NZ>
 template<typename R, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
 [[nodiscard]] constexpr bool rests_at(const R& inner, const OperatingPoint<NX, NU, NY, T>& op, const Matrix<NY, NX, T>& C, const damp::array<size_t, NZ>& reads) {
     if constexpr (law_has_point<R>) {
-        using U = damp::remove_cvref_t<decltype(inner.operating_point.u(0))>;
-        const auto own = inner.operating_point.template as<T>();
+        using U = damp::remove_cvref_t<decltype(law_point(inner).u(0))>;
+        const auto own = law_point(inner).template as<T>();
         const T    tol = T{16} * damp::max(eps<T>(), static_cast<T>(eps<U>()));
         const auto same = [tol](T a, T b, T terms) { return damp::abs(a - b) <= tol * (damp::abs(a) + damp::abs(b) + terms); };
         bool       rests = true;
@@ -349,7 +366,11 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
     if constexpr (law_has_point<R>) {
         static_cast<void>(law);
         static_cast<void>(reads);
-        out.u = ColVec<NR, T>(inner.reference_map.template as<T>() * inner.operating_point.y.template as<T>());
+        if constexpr (siso_law_result<R>) {
+            out.u(0) = static_cast<T>(law_point(inner).y(0)); // r − y_op and y − y_op: r = y_op
+        } else {
+            out.u = ColVec<NR, T>(inner.reference_map.template as<T>() * inner.operating_point.y.template as<T>());
+        }
         return out;
     } else {
         static_cast<void>(inner);
@@ -414,8 +435,11 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * law, which is exact while no constraint is active.
  *
  * A single-loop inner law (PID, PR, lead-lag, ADRC, or Smith predictor) reads one output. On a plant
- * with several, name that output with `TrackedOutputs`. An inner design or a linearization that
- * failed is refused with its own status.
+ * with several, name that output with `TrackedOutputs`. One designed about an operating point (a
+ * PID or a Smith predictor with an `OperatingPoint`) holds only its `u_op` and `y_op`, so its plant
+ * is the linearization about the same point, and the model carries it, with `y_op` as the
+ * reference's value there. An inner design or a linearization that failed is refused with its own
+ * status.
  *
  * @code
  * constexpr double kTs = 1e-4;

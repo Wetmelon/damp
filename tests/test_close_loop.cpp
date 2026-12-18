@@ -563,6 +563,59 @@ TEST_SUITE("close_loop") {
         CHECK(law.step(ColVec{2.0}, ColVec{2.0}) == doctest::Approx(2.0));
     }
 
+    TEST_CASE_TEMPLATE("a PID or a Smith predictor designed about a point carries it, and the model is its absolute tick on the plant", T, double, float) {
+        // ẋ = −x + x³/4 + u rests at x = 1, u = 3/4; its sensor reads 2x: about the point, 8/(4s + 1), here behind three periods.
+        const auto f = [](const ColVec<1, T>& x, const ColVec<1, T>& u) { return ColVec<1, T>{-x[0] + (static_cast<T>(0.25) * x[0] * x[0] * x[0]) + u[0]}; };
+        const auto h = [](const ColVec<1, T>& x, const ColVec<1, T>& /*u*/) { return ColVec<1, T>{T{2} * x[0]}; };
+        const auto plant = design::linearize(f, h, design::OperatingPoint{.x = ColVec<1, T>{T{1}}, .u = ColVec<1, T>{static_cast<T>(0.75)}});
+        REQUIRE(plant.success);
+        const T                      Ts = static_cast<T>(0.05);
+        const auto                   delay = design::InputDelay<4>{static_cast<T>(0.15)};
+        const design::OperatingPoint point{.x = {}, .u = {static_cast<T>(0.75)}, .y = {T{2}}};
+        const design::FOPDT<T>       fopdt{.K = T{8}, .tau = T{4}};
+        const auto                   smith = design::smith_predictor(fopdt, Ts, delay, design::SIMC{.tau_c = T{1}}, point);
+        const auto                   hand = design::smith_predictor(fopdt, Ts, delay, design::SIMC{.tau_c = T{1}});
+        REQUIRE(smith.success);
+
+        const auto model = design::close_loop(plant, smith, delay);
+        const auto deviations = design::close_loop(plant.to_state_space(), hand, delay);
+        REQUIRE(model.status == design::DesignStatus::ok);
+        REQUIRE(deviations.status == design::DesignStatus::ok);
+        static_assert(decltype(model)::about_point && !decltype(deviations)::about_point);
+        CHECK(model.loop.A == deviations.loop.A);
+        CHECK(static_cast<double>(model.operating_point.x[0]) == doctest::Approx(1.0));
+        CHECK(static_cast<double>(model.operating_point.u[0]) == doctest::Approx(2.0)); // r = y_op
+        CHECK(static_cast<double>(model.operating_point.y[0]) == doctest::Approx(2.0));
+
+        // The predictor ticks in absolute units on the plant at its point; the model, in deviations from its own.
+        const auto                                sampled = *discretize(plant.to_state_space(), Ts, delay);
+        const auto&                               op = model.operating_point;
+        ColVec<decltype(sampled.A)::rows(), T>    x{};
+        ColVec<decltype(model.loop.A)::rows(), T> xm = op.x; // at rest at the point
+        SmithPredictor                            law{smith};
+        double                                    worst = 0.0;
+        for (size_t k = 0; k < 120; ++k) {
+            const T r = op.u[0] + ((k < 60) ? static_cast<T>(0.5) : static_cast<T>(-0.25));
+            const T y = op.y[0] + ColVec<1, T>(sampled.C * x)[0];
+            worst = std::max(worst, std::abs(static_cast<double>(y - (op.y[0] + ColVec<1, T>(model.loop.C * (xm - op.x))[0]))));
+            x = (sampled.A * x) + (sampled.B * ColVec<1, T>{law.step(r, y) - static_cast<T>(0.75)});
+            xm = op.x + (model.loop.A * (xm - op.x)) + (model.loop.B * ColVec<1, T>{r - op.u[0]});
+        }
+        CHECK(worst < kTol<T>);
+
+        // A PID designed on the linearization is about its point too: at rest its integrator is 0, and r = y_op.
+        const auto tuned = design::pid(plant, Ts, design::LoopShape{.wc = T{1}, .mode = PIDMode::PI});
+        static_assert(decltype(tuned)::kPoint);
+        const auto on_pid = design::close_loop(plant, tuned);
+        REQUIRE(on_pid.status == design::DesignStatus::ok);
+        CHECK(static_cast<double>(on_pid.operating_point.u[0]) == doctest::Approx(2.0));
+        CHECK(on_pid.operating_point.x[1] == T{0});
+
+        // A point other than the plant's is refused.
+        const auto elsewhere = design::smith_predictor(fopdt, Ts, delay, design::SIMC{.tau_c = T{1}}, design::OperatingPoint{.x = {}, .u = {static_cast<T>(0.75)}, .y = {T{3}}});
+        CHECK(design::close_loop(plant, elsewhere, delay).status == design::DesignStatus::invalid_parameter);
+    }
+
     // [i; ω] of a motor with a drag ω²/2, at rest at i = 1/2, ω = 10, v = 3/4; its sensors read [ω; i].
     constexpr auto kDragged = [](const auto& x, const auto& u) {
         using T = std::remove_cvref_t<decltype(x[0])>;

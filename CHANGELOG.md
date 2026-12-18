@@ -34,6 +34,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `design::close_loop` on a PID or a Smith predictor designed about an operating point carries its point, so an outer design on the model is absolute, where a Smith predictor's loop came out as if its deviations were absolute and a PID's did not compile; on a plant without a point either is refused with a message (#530).
 - A float `Biquad` or `BiquadCascade` far below its sample rate settles to its gain at DC on every build, where it settled up to 25% off (#519): a section runs as the direct form written around z = 1, which also keeps a double design's gain in float.
 - A notch, peaking section, or shelf designed in float settles to its gain at DC far below the sample rate, where its taps alone lost up to 15% at fs/10⁴ (#528): `BiquadResult` carries its sums at z = 1, `b_dc` and `a_dc`, which the filter runs on.
 - A float `FirstOrderSection` far below its sample rate settles to its gain at DC, where it stalled up to 16% off at fs/10⁷ (#529): the tick feeds the rounding of its output into the next sample, which costs a few additions and one word of state.
