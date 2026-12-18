@@ -48,6 +48,21 @@ template<typename Result, size_t NK, size_t NU, typename T>
 }
 
 /**
+ * @brief The input weight @p R as the LQ gain takes it: finite, positive definite for the gain of a
+ *        continuous plant (@p continuous_gain: the CARE's gain divides by R), and positive
+ *        semidefinite on a discrete or sampled plant, where the gain divides by R + BᵀSB, which
+ *        detail::discrete_lqr checks (a singular R solves on dare_qz). The rest of the weights are
+ *        detail::solve_dare's to check (riccati_weights_valid).
+ */
+template<size_t NU, typename T>
+[[nodiscard]] constexpr bool input_weight_valid(const Matrix<NU, NU, T>& R, bool continuous_gain) {
+    if (!mat::all_of(R, [](T v) { return damp::isfinite(v); })) {
+        return false;
+    }
+    return continuous_gain ? mat::cholesky(R).has_value() : damp::detail::is_psd(R);
+}
+
+/**
  * @brief The law on a measured state: the gain on [x; xi] for the cost of @p w, and the
  *        integrators @p integ (NI > 0), in the design's @p Result. A continuous plant with no Ts
  *        and no integrators gets the continuous law (CARE). @p model is the plant's model,
@@ -62,8 +77,8 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
     const SampledModel<NX, NU, NY, T, NW, NV>* model = nullptr
 ) {
     const auto& Ci = integ.Ci;
-    if (!mat::cholesky(w.R).has_value()) {
-        return refused<Result>(DesignStatus::bad_weights); // R not positive definite, on every route
+    if (!input_weight_valid(w.R, (D == Domain::plant) && NI == 0 && sys.is_continuous())) {
+        return refused<Result>(DesignStatus::bad_weights); // R not finite, indefinite, or singular for a continuous gain
     }
     if constexpr ((D == Domain::plant) && NI == 0) {
         if (sys.is_continuous()) {
@@ -125,8 +140,8 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
     const SampledModel<NX + (N * NU), NU, NY, T, NW, NV>* model = nullptr
 ) {
     const auto& Ci = integ.Ci;
-    if (!mat::cholesky(w.R).has_value()) {
-        return refused<Result>(DesignStatus::bad_weights); // R not positive definite
+    if (!input_weight_valid(w.R, false)) {
+        return refused<Result>(DesignStatus::bad_weights); // R not finite or indefinite: the gain is sampled
     }
     if constexpr (NI > 0) {
         if (!mat::cholesky(integ.Q).has_value()) {

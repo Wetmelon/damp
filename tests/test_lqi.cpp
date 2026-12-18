@@ -782,8 +782,13 @@ TEST_CASE("a lone R sizes Q too: the cost of a plant with as many states as inpu
     REQUIRE(lone.success);
     CHECK(lone.K.norm() <= 1e-12);
     CHECK(spelled.K.norm() <= 1e-12);
-    //! Q alone leaves R zero, which no design takes.
-    CHECK(design::state_feedback(plant, design::LQRCost{.Q = Matrix<2, 2>::identity()}).status == design::DesignStatus::bad_weights);
+    //! Q alone leaves R zero: cheap control on a discrete plant, here deadbeat with B = I, K = A (#485),
+    //! and refused on a continuous plant's gain, which divides by R.
+    const auto cheap = design::state_feedback(plant, design::LQRCost{.Q = Matrix<2, 2>::identity()});
+    REQUIRE(cheap.success);
+    CHECK((cheap.K - plant.A).norm() <= 1e-12);
+    const StateSpace continuous{.A = Matrix{{-0.8, 0.0}, {0.0, -0.5}}, .B = Matrix<2, 2>::identity(), .C = Matrix{{1.0, 1.0}}};
+    CHECK(design::state_feedback(continuous, design::LQRCost{.Q = Matrix<2, 2>::identity()}).status == design::DesignStatus::bad_weights);
 }
 
 // The reference's feedforward beside the integrators (#391): IntegralAction::reference_weight.

@@ -1766,7 +1766,7 @@ namespace detail {
  * @param A  State transition matrix (NX × NX)
  * @param B  Input matrix (NX × NU)
  * @param S  DARE solution (NX × NX, symmetric positive semidefinite)
- * @param R  Input cost matrix (NU × NU, positive definite)
+ * @param R  Input cost matrix (NU × NU, positive semidefinite, with R + BᵀSB positive definite)
  * @param N  Cross-term cost matrix (NX × NU, default: zero)
  * @return Optimal gain K (NU × NX) or damp::nullopt if the Cholesky solve fails
  */
@@ -1804,7 +1804,7 @@ template<size_t NX, size_t NU, typename T = double>
  * @param A  State transition matrix (NX × NX)
  * @param B  Control input matrix (NX × NU)
  * @param Q  State cost matrix (NX × NX, positive semidefinite)
- * @param R  Input cost matrix (NU × NU, positive definite)
+ * @param R  Input cost matrix (NU × NU, positive semidefinite: a singular one solves on dare_qz)
  * @param N  Cross-term cost matrix (NX × NU, default: zero)
  * @return LQRResult with gain K, Riccati solution S, closed-loop poles, and status
  */
@@ -1817,10 +1817,7 @@ constexpr LQRResult<NX, NU, T> discrete_lqr(
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
     LQRResult<NX, NU, T> out{.discrete = true};
-    if (!mat::cholesky(R).has_value()) {
-        return set_status(out, DesignStatus::bad_weights); // R not positive definite, as continuous_lqr
-    }
-    const auto sol = solve_dare(A, B, Q, R, N, DareMethod::Auto);
+    const auto           sol = solve_dare(A, B, Q, R, N, DareMethod::Auto);
     if (sol.status != DesignStatus::ok) {
         return set_status(out, sol.status);
     }

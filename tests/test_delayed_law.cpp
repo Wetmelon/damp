@@ -221,12 +221,12 @@ TEST_SUITE("Delayed laws") {
         }
     }
 
-    TEST_CASE("refusals: a discrete plant, a delay past the delay states, an input cost that is not positive definite") {
+    TEST_CASE("refusals: a discrete plant, a delay past the delay states, an indefinite input cost") {
         const design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = Matrix{{0.1}}};
         const auto                  discrete = discretize(plant(), kTs).value();
         CHECK(design::state_feedback(discrete, kTs, w, design::InputDelay<2>{kTheta}).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(plant(), kTs, w, design::InputDelay<1>{kTheta}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(plant(), kTs, design::LQRCost{.Q = w.Q, .R = Matrix{{0.0}}}, design::InputDelay<2>{kTheta}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(plant(), kTs, design::LQRCost{.Q = w.Q, .R = Matrix{{-0.01}}}, design::InputDelay<2>{kTheta}).status == design::DesignStatus::bad_weights);
     }
 }
 

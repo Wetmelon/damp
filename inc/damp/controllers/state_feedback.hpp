@@ -551,9 +551,12 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   and the result carries it (`StateFeedbackResult::operating_point`).
  *
  * @par Errors
- * - `bad_weights`: `R` is not positive definite, `Q` or the joint cost `[Q, N; Nᵀ, R]` is not
- *   positive semidefinite, or the cost does not see a mode on the stability boundary. Also an entry
- *   of `A`, `B`, `C`, `D`, `G`, or `H` that is not finite on a discrete plant, and a cross term `N`
+ * - `bad_weights`: `R` has an entry that is not finite or is not positive semidefinite, `Q` or the
+ *   joint cost `[Q, N; Nᵀ, R]` is not positive semidefinite, or the cost does not see a mode on the
+ *   stability boundary. A singular `R`, `R = 0` for cheap control included, is taken on a discrete
+ *   plant where `R + BᵀSB` is positive definite; the gain alone of a continuous plant divides by `R`
+ *   and needs it positive definite. Also an input with no weight in `R` that moves no state, an
+ *   entry of `A`, `B`, `C`, `D`, `G`, or `H` that is not finite on a discrete plant, and a cross term `N`
  *   on a delayed input (it pairs `x(t)` with a delay state that carries no input cost). `N` on an
  *   input with no delay is exact.
  * - `bad_output_lists`: an option lists an output out of range or twice, an `IntegralAction` or a
@@ -654,7 +657,8 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: `sys` is already discrete, or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of `A`, `B`, `C`, `D`, `G`, or `H` is not finite.
+ * - `bad_weights`: an entry of `A`, `B`, `C`, `D`, `G`, or `H` is not finite. A singular `R`,
+ *   `R = 0` included, is taken: the sampled cost weighs the input through `Q` over the period.
  * - `not_converged`: the model overflows within one sample period.
  *
  * @note Compare with MATLAB®'s `lqrd(sys, Q, R, Ts)` (`matlab::lqrd`), `place(A, B, exp(p·Ts))` on

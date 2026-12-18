@@ -30,6 +30,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `LoopShape` on a continuous plant certifies the loop as it runs, sampled at `Ts` with its delay, so a crossover near the Nyquist frequency that passed before may now be refused with `not_stabilizable` (#359).
 - Breaking: `Law` is in `damp/law.hpp`, not `damp/controllers/law.hpp`. Every runtime's header and `control.hpp` still bring it, and a filter or an estimator no longer pulls in the controllers' headers (#498).
 - Breaking: internals a user had no use for left the public API (#517): `at_command()` and `anchor_from_point` on the filters, `SmithPredictor`'s model and command ring, the SISO laws' `holds_actuator_limit`, `holds_move_limit`, and `actuator_move()`, the INS patterns, `ins_error_jacobian`, `ins_inject`, and `ins_apply_correction`, and `continuous_lpf_exact_step`, and `Biquad::set_last_output` is gone. `design::extract_modes`, `extract_valleys`, and `extract_frf_features` take the table's length last, deduced: `extract_modes<2>(table)`.
+- `design::state_feedback` takes a singular `R` on a discrete or sampled plant, `R = 0` for cheap control included, where `R + BᵀSB` is positive definite, so a `BrysonWeights` input at +∞ now designs; the gain alone of a continuous plant still needs `R` positive definite (#485).
 - `Matrix`, `ColVec`, `RowVec`, and the status enums (`DesignStatus`, `QPStatus`, `UpdateStatus`, and the others) are `[[nodiscard]]` types, so discarding one that any function returns now warns, where only some functions did (#518).
 
 ### Fixed

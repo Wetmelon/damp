@@ -179,8 +179,16 @@ TEST_SUITE("BrysonWeights") {
         CHECK(design::state_feedback(cart<double>(), kTs, design::BrysonWeights{.x_max = {1e-200, 0.5}, .u_max = {1.5}}).status == design::DesignStatus::bad_weights);
     }
 
-    TEST_CASE("an input or an integrator at +Inf is unweighted, and refused") {
-        CHECK(design::state_feedback(cart<double>(), kTs, design::BrysonWeights{.x_max = {0.02, 0.5}, .u_max = {runtime_inf<double>()}}).status == design::DesignStatus::bad_weights);
-        CHECK(design::state_feedback(cart<double>(), kTs, design::BrysonWeights{.x_max = {0.02, 0.5}, .u_max = {1.5}}, design::IntegralAction{.integral_max = runtime_inf<double>()}).status == design::DesignStatus::bad_weights);
+    TEST_CASE_TEMPLATE("an input at +Inf is unweighted: cheap control where the plant is discrete or sampled, refused on a continuous gain (#485)", T, float, double) {
+        constexpr T kTsT = static_cast<T>(0.01);
+        const T     x0 = static_cast<T>(0.02);
+        const T     x1 = static_cast<T>(0.5);
+        const auto  free_input = design::BrysonWeights{.x_max = {x0, x1}, .u_max = {runtime_inf<T>()}};
+        const auto  cheap = design::LQRCost{.Q = diag(weight(x0), weight(x1)), .R = T{0}};
+        check_same(design::state_feedback(cart<T>(), kTsT, free_input), design::state_feedback(cart<T>(), kTsT, cheap));
+        check_same(design::state_feedback(discrete_cart<T>(), free_input), design::state_feedback(discrete_cart<T>(), cheap));
+        CHECK(design::state_feedback(cart<T>(), free_input).status == design::DesignStatus::bad_weights); // the CARE's gain divides by R
+        // An integrator at +Inf is a mode at z = 1 the cost does not see.
+        CHECK(design::state_feedback(cart<T>(), kTsT, design::BrysonWeights{.x_max = {x0, x1}, .u_max = {static_cast<T>(1.5)}}, design::IntegralAction{.integral_max = runtime_inf<T>()}).status == design::DesignStatus::bad_weights);
     }
 }

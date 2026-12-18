@@ -1086,17 +1086,66 @@ TEST_SUITE("Riccati refusals") {
         }
     }
 
-    TEST_CASE("discrete_lqr and design::state_feedback refuse an R that is not positive definite, as continuous_lqr does") {
-        const auto disc = design::detail::discrete_lqr(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}});
-        CHECK(disc.status == design::DesignStatus::bad_weights);
-        const auto cont = design::detail::continuous_lqr(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}});
-        CHECK(cont.status == design::DesignStatus::bad_weights);
-        const StateSpace plant{.A = Matrix{{0.95}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = 0.1};
-        CHECK(design::state_feedback(plant, design::LQRCost{.Q = 1.0, .R = 0.0}).status == design::DesignStatus::bad_weights);
-        const StateSpace plant_c{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
-        CHECK(design::state_feedback(plant_c, 0.1, design::LQRCost{.Q = 1.0, .R = 0.0}).status == design::DesignStatus::bad_weights);
+    TEST_CASE_TEMPLATE("design::state_feedback takes a singular R on a discrete or sampled plant, and a continuous gain refuses it (#485)", T, float, double) {
+        using enum design::DesignStatus;
+        using test::runtime_inf;
+        using test::runtime_nan;
+        using test::within_ulps;
+        const auto m = [](double v) { return Matrix{{static_cast<T>(v)}}; };
+        // Cheap control on a scalar plant is deadbeat: S = Q, K = A/B, the pole at 0.
+        const auto disc = design::detail::discrete_lqr(m(0.95), m(2.0), m(1.0), m(0.0));
+        REQUIRE(disc.status == ok);
+        CHECK(within_ulps(disc.K(0, 0), static_cast<T>(0.475), 8));
+        CHECK(within_ulps(disc.S(0, 0), T{1}, 8));
+        CHECK(static_cast<double>(damp::abs(disc.e[0])) <= 16.0 * static_cast<double>(eps<T>()));
+        const StateSpace scalar{.A = m(0.95), .B = m(2.0), .C = m(1.0), .Ts = static_cast<T>(0.1)};
+        const auto       law = design::state_feedback(scalar, design::LQRCost{.Q = T{1}, .R = T{0}});
+        REQUIRE(law.status == ok);
+        CHECK(within_ulps(law.K(0, 0), static_cast<T>(0.475), 8));
+
+        // A double integrator, discrete and sampled: R = 0 against the double design at R = 10⁻¹², the
+        // limit it converges to.
+        const double                 h = 0.1;
+        const StateSpace<2, 1, 1, T> di_c{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{0}, T{0}}}, .B = Matrix<2, 1, T>{{T{0}}, {T{1}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
+        const StateSpace<2, 1, 1>    di_c_ref{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+        const StateSpace<2, 1, 1, T> di_d{.A = Matrix<2, 2, T>{{T{1}, static_cast<T>(h)}, {T{0}, T{1}}}, .B = Matrix<2, 1, T>{{static_cast<T>(h * h / 2)}, {static_cast<T>(h)}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}, .Ts = static_cast<T>(h)};
+        const StateSpace<2, 1, 1>    di_d_ref{.A = Matrix{{1.0, h}, {0.0, 1.0}}, .B = Matrix{{h * h / 2}, {h}}, .C = Matrix{{1.0, 0.0}}, .Ts = h};
+        const auto                   cheap = design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = T{0}};
+        const auto                   near = design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1e-12};
+        const double                 tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
+        const auto                   close = [tol](const auto& got, const auto& ref) {
+            REQUIRE(got.status == ok);
+            REQUIRE(ref.status == ok);
+            for (size_t j = 0; j < 2; ++j) {
+                CAPTURE(j);
+                CHECK(std::abs(static_cast<double>(got.K(0, j)) - ref.K(0, j)) <= tol * ref.K.norm());
+            }
+            CHECK(got.is_stable());
+        };
+        close(design::state_feedback(di_d, cheap), design::state_feedback(di_d_ref, near));
+        close(design::state_feedback(di_c, static_cast<T>(h), cheap), design::state_feedback(di_c_ref, h, near));
+        // With integrators, and with an input delay that the sampled cost spreads over two periods.
+        CHECK(design::state_feedback(di_d, cheap, design::IntegralAction{.Q = T{1}}).status == ok);
+        CHECK(design::state_feedback(di_c, static_cast<T>(h), cheap, design::InputDelay<2>{static_cast<T>(0.15)}).is_stable());
+
+        // The gain alone of a continuous plant divides by R.
+        CHECK(design::state_feedback(di_c, cheap).status == bad_weights);
+        CHECK(design::detail::continuous_lqr(m(-1.0), m(1.0), m(1.0), m(0.0)).status == bad_weights);
+        // An indefinite R, one that is not finite, and an input neither R nor the plant feels are refused on
+        // every route: the sampled cost's R_d would be positive definite at a small negative R.
+        for (const T r : {static_cast<T>(-1e-4), runtime_nan<T>(), runtime_inf<T>()}) {
+            CAPTURE(static_cast<double>(r));
+            const auto bad = design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = r};
+            CHECK(design::state_feedback(di_d, bad).status == bad_weights);
+            CHECK(design::state_feedback(di_c, static_cast<T>(h), bad).status == bad_weights);
+            CHECK(design::state_feedback(di_c, static_cast<T>(h), bad, design::InputDelay<2>{static_cast<T>(0.15)}).status == bad_weights);
+            CHECK(design::state_feedback(di_c, bad).status == bad_weights);
+        }
+        CHECK(design::detail::discrete_lqr(m(0.95), m(1.0), m(1.0), m(-1.0)).status == bad_weights);
+        const StateSpace<2, 2, 1, T> dead{.A = di_d.A, .B = Matrix<2, 2, T>{{static_cast<T>(h * h / 2), T{0}}, {static_cast<T>(h), T{0}}}, .C = di_d.C, .Ts = static_cast<T>(h)};
+        CHECK(design::state_feedback(dead, design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<2, 2, T>{}}).status == bad_weights);
         // dare() itself keeps R ≥ 0 for the estimator dual.
-        CHECK(dare(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}).has_value());
+        CHECK(dare(m(0.95), m(1.0), m(1.0), m(0.0)).has_value());
     }
 
     TEST_CASE("CARE refuses an indefinite joint cost, as the DARE does") {

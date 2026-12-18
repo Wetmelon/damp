@@ -36,9 +36,13 @@ namespace damp::design {
  * A lone weight, `Q` or `R`, is square either way, so it sizes both: `LQRCost{.R = diag(1.0, 2.0)}`
  * is an `LQRCost<2, 2>` with `Q` zero, a cost for a plant with as many states as inputs. On any
  * other plant give both weights, or name the type: `LQRCost<3, 2>{.R = diag(1.0, 2.0)}`. `Q` alone
- * leaves `R` zero, which every design refuses.
+ * leaves `R` zero: cheap control on a discrete or sampled plant, and refused on a continuous one's
+ * gain.
  *
- * An `R` that is not positive definite is refused with `DesignStatus::bad_weights`. The
+ * `R` is positive semidefinite. A singular one is the gain's only on a discrete or sampled plant,
+ * where `R + BᵀSB` is what the gain divides by; the gain alone of a continuous plant divides by `R`
+ * and needs it positive definite. An `R` that is indefinite, or not finite, is refused with
+ * `DesignStatus::bad_weights`. The
  * integrators' cost is not here but in `IntegralAction{.Q, …}`, and the command's limits are in
  * `ActuatorLimits`, both among the design's options. `design::discretize_lqr_cost` returns the
  * discrete cost of a continuous one as an `LQRCost`.
@@ -49,7 +53,7 @@ struct LQRCost {
     static constexpr size_t states = NX; ///< Number of weighted states (rows of Q)
     static constexpr size_t inputs = NU; ///< Number of weighted inputs (rows of R)
     Matrix<NX, NX, T>       Q{};         ///< State cost weight on x (NX × NX, positive semidefinite; default 0)
-    Matrix<NU, NU, T>       R{};         ///< Input cost weight on u (NU × NU, positive definite; required, default 0 is refused)
+    Matrix<NU, NU, T>       R{};         ///< Input cost weight on u (NU × NU, positive semidefinite; positive definite for a continuous plant's gain; default 0)
     Matrix<NX, NU, T>       N{};         ///< Weight on the cross term 2xᵀNu (NX × NU; default 0)
 
     /** @brief The cost in another scalar. */
