@@ -7,7 +7,22 @@
 
 /**
  * @file damp/math/split_real.hpp
- * @brief Holds a real number with an exact integer part, so its resolution is the same over any range. */
+ * @brief Holds a real number with an exact integer part, so its resolution is the same over any range.
+ *
+ * `SplitReal` is `MultiTurn`'s idea in any unit: an exact count of whole units and a fraction of
+ * one. An encoder counts in it, periods of a scale or turns of a shaft (`AxisPosition`,
+ * `PhaseUnwrapper`), and so can odometry in metres or energy in joules, where a `float` total would
+ * stop taking small steps.
+ *
+ * @par Example
+ * @code
+ * SplitReal<float>       odometer{};             // metres travelled
+ * odometer += 1e-4f;                             // each tick: 0.1 mm, at the same resolution at any distance
+ * const SplitReal<float> start = odometer;
+ * odometer += 2.5f;
+ * const float            leg = odometer - start; // 2.5 m, a plain float
+ * @endcode
+ */
 
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp" // damp::floor, damp::ceil, damp::abs, damp::isfinite
@@ -15,7 +30,7 @@
 namespace damp {
 
 /**
- * @brief A real number split into an exact integer part and a floating-point remainder.
+ * @brief Holds a real number as an exact integer part and a floating-point remainder.
  *
  * For quantities that accumulate small steps over a large range: a multi-turn shaft
  * angle (turns), a multi-period encoder or linear-scale position (periods), odometry
@@ -44,25 +59,27 @@ namespace damp {
  */
 template<typename T = float>
 struct SplitReal {
-    int64_t whole{0}; ///< exact integer part
-    T       frac{0};  ///< remainder in [−0.5, 0.5)
+    int64_t whole{0}; ///< Exact integer part.
+    T       frac{0};  ///< Remainder, in [−0.5, 0.5).
 
     constexpr SplitReal() noexcept = default;
 
-    /** @brief From a plain value: split into integer part + remainder. Implicit by design (lossless). */
+    /** @brief Splits a plain value into its integer part and remainder; implicit, since nothing is lost. */
     constexpr SplitReal(T value) noexcept : frac(value) { normalize(); } // NOLINT(google-explicit-constructor)
 
-    /** @brief From an integer part and a remainder (any range; normalized). */
+    /** @brief Makes a value of an integer part and a remainder of any size, normalized. */
     constexpr SplitReal(int64_t whole_in, T frac_in) noexcept : whole(whole_in), frac(frac_in) { normalize(); }
 
-    /** @brief The value as one number. Lossy for large magnitudes; prefer differences. */
+    /** @brief Returns the value as one number: lossy for large magnitudes, so prefer differences. */
     [[nodiscard]] constexpr T value() const { return static_cast<T>(whole) + frac; }
 
+    /** @brief Adds a step in place, carrying whole units into the integer part. */
     constexpr SplitReal& operator+=(T step) {
         frac += step;
         normalize();
         return *this;
     }
+    /** @brief Subtracts a step in place, borrowing whole units from the integer part. */
     constexpr SplitReal& operator-=(T step) { return *this += -step; }
 
     /** @brief Adds a step, carrying whole units into the integer part. */
@@ -70,7 +87,7 @@ struct SplitReal {
     /** @brief Subtracts a step, borrowing whole units from the integer part. */
     [[nodiscard]] friend constexpr SplitReal operator-(SplitReal r, T step) { return r -= step; }
 
-    /** @brief Difference @p a − @p b as a plain number. */
+    /** @brief Returns the difference @p a − @p b as a plain number. */
     [[nodiscard]] friend constexpr T operator-(const SplitReal& a, const SplitReal& b) {
         // Modular difference: defined for any two values (a signed subtraction could overflow).
         const auto dw = static_cast<int64_t>(static_cast<uint64_t>(a.whole) - static_cast<uint64_t>(b.whole));
@@ -80,6 +97,7 @@ struct SplitReal {
     /** @brief Compares two values exactly, part for part. */
     [[nodiscard]] friend constexpr bool operator==(const SplitReal&, const SplitReal&) = default;
 
+    /** @brief Returns the same value with its remainder in @p U. */
     template<typename U>
     [[nodiscard]] constexpr SplitReal<U> as() const {
         return {whole, static_cast<U>(frac)};

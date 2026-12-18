@@ -7,7 +7,33 @@
 
 /**
  * @file decomposition.hpp
- * @brief Factors a matrix: Cholesky, LDLᵀ with rook pivoting, LU with partial pivoting, and thin and full QR by Householder reflections. */
+ * @brief Factors a matrix: Cholesky, LDLᵀ with rook pivoting, LU with partial pivoting, and thin and full QR by Householder reflections.
+ *
+ * Factor a matrix yourself when you need the factor, or when you solve with one matrix many
+ * times. A Cholesky factor L of a covariance P = L Lᵀ draws correlated noise and is the square
+ * root a square-root filter carries; LDLᵀ counts a symmetric matrix's negative eigenvalues; QR
+ * gives an orthonormal basis of a matrix's columns and solves least squares; LU and Cholesky,
+ * factored once, solve for each new right-hand side with two substitutions.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{2.0, 1.0, 1.0}, {4.0, 3.0, 3.0}, {8.0, 7.0, 9.0}};
+ * constexpr auto   lu = mat::lu_decomposition(A); // optional: P·A = L·U
+ * static_assert(lu.has_value());
+ * constexpr auto   L = damp::get<0>(lu.value()); // unit lower triangular
+ * constexpr auto   U = damp::get<1>(lu.value()); // upper triangular
+ * constexpr auto   piv = damp::get<2>(lu.value()); // row i of P·A is row piv[i] of A
+ *
+ * constexpr Matrix P{{4.0, 2.0}, {2.0, 3.0}};
+ * constexpr auto   C = mat::cholesky(P); // optional: P = C·Cᵀ, empty unless P is positive definite
+ * @endcode
+ *
+ * Each factorization returns an optional, empty when the matrix cannot be factored stably:
+ * singular to working precision, not positive definite for Cholesky, or holding a NaN or ±Inf.
+ * The tests are relative to the entries, so scaling the matrix does not change the verdict. None
+ * of them is a rank test: decide rank with `mat::rank`. The factorizations do not iterate: each
+ * runs a fixed number of steps set by the sizes, in float, double, or `damp::complex`.
+ */
 
 
 #include "damp/backend.hpp"
@@ -111,12 +137,15 @@ template<size_t N, typename T>
 } // namespace detail
 
 /**
- * @brief True if A equals its transpose (real) or conjugate transpose (complex)
+ * @brief Tests whether A equals its transpose (real) or its conjugate transpose (complex), to roundoff.
  *
- * Each pair may differ by N·64·eps times its own scale
- * max(|aᵢⱼ|, |aⱼᵢ|, √|aᵢᵢ aⱼⱼ|), so the test is invariant to scaling A and to
- * graded (diagonally scaled) matrices. A matrix with a NaN or ±Inf entry is not
- * symmetric.
+ * Each pair may differ by N·64·ε times its own scale max(|aᵢⱼ|, |aⱼᵢ|, √|aᵢᵢ aⱼⱼ|), so the
+ * test does not depend on the scale of A, and a graded (diagonally scaled) matrix passes. A matrix
+ * with a NaN or ±Inf entry is not symmetric. `cholesky()`, `ldlt()`, and `symmetric_eigen()`
+ * read only the lower triangle: test with this first when the upper one may differ.
+ *
+ * @param A Square matrix
+ * @return Whether A is symmetric (Hermitian) to roundoff
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool is_symmetric_or_hermitian(const Matrix<N, N, T>& A) {
@@ -124,43 +153,36 @@ template<size_t N, typename T>
 }
 
 /**
- * @brief Cholesky decomposition for positive-definite matrices
+ * @brief Factors a symmetric (Hermitian) positive definite A as L Lᴴ, with L lower triangular.
  *
- * For real matrices, computes L such that A = LLᵀ (A must be symmetric).
- * For complex matrices, computes L such that A = LLᴴ (A must be Hermitian).
+ * For a covariance A, L·w has covariance A when w is white with unit variance: that is how
+ * correlated noise is drawn, and L is the square root a square-root filter carries. The strict
+ * upper triangle of L is zero.
  *
- * Reads only the lower triangle and assumes the upper mirrors it; symmetry is
- * not checked. Callers that may pass a non-symmetric matrix should gate on
- * is_symmetric_or_hermitian() first, as solve() does.
- *
- * Returns damp::nullopt when a pivot aᵢᵢ − Σₖ|lᵢₖ|² does not exceed 16·(i+1)·eps times
- * |aᵢᵢ| + Σₖ|lᵢₖ|², the magnitude of the i+1 terms that formed it. A singular
- * positive-semidefinite matrix leaves a roundoff-sized last pivot of either sign, and a
- * positive one would factor into entries of 1/√eps. The floor grows with each pivot's own
- * term count, not with N: the early pivots of a large graded matrix (an MPC Hessian, whose
- * first-move diagonal is 10⁴ times the last) carry only a few terms' roundoff, and an
- * N-wide floor refused them in float. No floor separates singular from positive definite
- * exactly, since the last pivot of a singular matrix also carries the forward error of the
- * leading block: about 3 % of random singular Gram matrices clear this one, against half
- * for a positivity test. Decide rank with mat::rank. The test is invariant to scaling A.
- * LAPACK's xPOTRF tests only positivity.
- *
- * A NaN or ±Inf in the lower triangle reaches a pivot (an off-diagonal one through lᵢⱼ and
- * |lᵢⱼ|²), and a pivot that is not finite is refused by its bit pattern (damp::isfinite)
- * before the floor is read. The floor test alone does not refuse it: under
- * -ffinite-math-only GCC folds the negated comparison into ≤, which a NaN fails, so a NaN
- * pivot factored and cholesky_solve() returned NaN.
- *
- * An entry below the diagonal is divided by its pivot, not multiplied by the pivot's reciprocal:
- * the reciprocal rounds once more, and in a factor that a solve then reads, the error compounds
- * (expm()'s Padé solve in float, on a symmetric A, came out up to 1.45 times less accurate).
- * A solve takes the reciprocals of the pivots instead (cholesky_solve()), once each.
+ * Reads only the lower triangle of A and assumes the upper mirrors it: symmetry is not checked.
+ * When A may not be symmetric, test it with `is_symmetric_or_hermitian()` first, as `solve()`
+ * does. Returns damp::nullopt when A is not positive definite to working precision, or a NaN or
+ * ±Inf reaches a pivot, under -ffast-math too. A singular positive semidefinite A is usually
+ * refused, since its factor would hold entries near 1/√ε, but not always: the refusal is no rank
+ * test. Decide rank with `mat::rank`.
  *
  * @note Compare with MATLAB®'s chol(A, 'lower').
- * @see Golub & Van Loan, "Matrix Computations" (4th ed., 2013), §4.2
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §4.2
  *
  * @param A Symmetric positive-definite (real) or Hermitian positive-definite (complex) matrix
  * @return Lower-triangular L, or damp::nullopt if A is not positive definite
+ *
+ * @par Algorithm
+ * The Cholesky–Banachiewicz recursion, row by row. A pivot @f$ a_{ii} - \sum_k |l_{ik}|^2 @f$
+ * is refused when it does not exceed 16·(i+1)·ε times @f$ |a_{ii}| + \sum_k |l_{ik}|^2 @f$, the
+ * magnitude of the i+1 terms that formed it. A singular positive semidefinite matrix leaves a
+ * roundoff-sized last pivot of either sign, and a positive one would factor into entries of
+ * 1/√ε. The floor grows with each pivot's own term count, not with N, so the early pivots of a
+ * large graded matrix (an MPC Hessian, whose first-move diagonal is 10⁴ times the last) are not
+ * refused for roundoff they do not carry. No floor separates singular from positive definite
+ * exactly, since the last pivot of a singular matrix also carries the forward error of the
+ * leading block. The test does not depend on the scale of A. A pivot that is not finite is
+ * refused by its bit pattern (`damp::isfinite`) before the floor is read.
  */
 template<size_t N, typename T>
 constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A);
@@ -240,6 +262,10 @@ template<bool Reciprocals, size_t N, typename T>
             for (size_t k = 0; k < j; ++k) {
                 sum -= L(i, k) * damp::conj(L(j, k));
             }
+            // Divided by its pivot, not multiplied by the pivot's reciprocal: the reciprocal rounds
+            // once more, and in a factor that a solve then reads the error compounds (expm()'s Padé
+            // solve in float, on a symmetric A, came out up to 1.45 times less accurate). A solve
+            // takes the reciprocals of the pivots instead (cholesky_solve()), once each.
             L(i, j) = sum / L(j, j);
         }
         T      sum = A(i, i);
@@ -255,7 +281,12 @@ template<bool Reciprocals, size_t N, typename T>
         } else {
             diag_val = damp::real(sum);
         }
-        // Finiteness first: -ffinite-math-only folds !(d > floor) into d ≤ floor, false for a NaN d.
+        // Finiteness first: -ffinite-math-only folds !(d > floor) into d ≤ floor, false for a NaN d,
+        // so a NaN pivot factored and cholesky_solve() returned NaN. A NaN or ±Inf in the lower
+        // triangle reaches a pivot (an off-diagonal one through lᵢⱼ and |lᵢⱼ|²).
+        // The floor: about 3 % of random singular Gram matrices clear it, against half for the
+        // positivity test alone, which is all LAPACK's xPOTRF makes. An N-wide floor refused the
+        // early pivots of a graded MPC Hessian in float.
         if (!is_finite_entry(sum) || !(diag_val > real_t{16} * static_cast<real_t>(i + 1) * eps<T>() * mag)) {
             return false;
         }
@@ -314,7 +345,7 @@ constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A) {
 }
 
 /**
- * @brief LDLᴴ factors with symmetric pivoting: P·A·Pᵀ = L·D·Lᴴ, D block diagonal with 1×1 and 2×2 blocks
+ * @brief Holds the factors of P·A·Pᵀ = L·D·Lᴴ, with D block diagonal in 1×1 and 2×2 blocks.
  *
  * D is Hermitian with real diagonal d. A 2×2 block on rows k, k+1 keeps its off-diagonal
  * D(k+1, k) in e[k], the block's largest entry in magnitude and never zero; every other
@@ -328,7 +359,7 @@ struct [[nodiscard]] LDLT {
     damp::array<T, N>                e{};    ///< Subdiagonal of D: e[k] = D(k+1, k), nonzero only on the first row of a 2×2 block
     damp::array<size_t, N>           perm{}; ///< Row i of P·A·Pᵀ is row perm[i] of A
 
-    /** @brief The same factors in the scalar @p U (real matrices). */
+    /** @brief Converts the factors to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
     constexpr LDLT<N, U> as() const {
@@ -574,10 +605,29 @@ struct LDLTWork {
 } // namespace detail
 
 /**
- * @brief Symmetric indefinite LDLᴴ with rook pivoting: P·A·Pᵀ = L·D·Lᴴ, D block diagonal (1×1 and 2×2)
+ * @brief Factors a symmetric (Hermitian) A, definite or not, as P·A·Pᵀ = L·D·Lᴴ, with D block diagonal in 1×1 and 2×2 blocks.
  *
- * Factors any symmetric (Hermitian) matrix that is nonsingular to working precision, definite
- * or not, without square roots. Each step takes a 1×1 or a 2×2 pivot by the rook search of
+ * Factors any symmetric matrix that is nonsingular to working precision, without square roots:
+ * the saddle-point and KKT matrices `cholesky()` refuses, for `ldlt_solve()`. Every 2×2 block of
+ * D has a negative determinant, so A has as many negative eigenvalues as D has negative 1×1 pivots
+ * plus 2×2 blocks (Sylvester's law of inertia): a test of definiteness that needs no eigenvalues.
+ *
+ * Reads only the lower triangle and assumes the upper mirrors it. Returns damp::nullopt when A is
+ * singular to working precision, or for a NaN or ±Inf entry, under -ffast-math too.
+ *
+ * @note Compare with MATLAB®'s [L, D, P] = ldl(A), whose P'·A·P = L·D·L' makes its P the Pᵀ here.
+ * @see "Accurate Symmetric Indefinite Linear Equation Solvers" (Ashcraft, Grimes & Lewis, 1998), §2–3
+ * @see "Some Stable Methods for Calculating Inertia and Solving Symmetric Linear Systems" (Bunch & Kaufman, 1977)
+ * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), §11.1
+ * @see "Stability of the Diagonal Pivoting Method with Partial Pivoting" (Higham, 1997)
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §4.4
+ * @see ldlt_solve(), cholesky()
+ *
+ * @param A Symmetric (real) or Hermitian (complex) matrix
+ * @return L, D (d, e), and P (perm), or damp::nullopt for a singular or non-finite A
+ *
+ * @par Algorithm
+ * Each step takes a 1×1 or a 2×2 pivot by the rook search of
  * Ashcraft, Grimes, and Lewis (their bounded Bunch–Kaufman) with Bunch and Kaufman's
  * @f$ \alpha = (1 + \sqrt{17})/8 \approx 0.64 @f$. With @f$ \omega_i @f$ the largest
  * off-diagonal magnitude in column i of the active matrix, the search starts at the next
@@ -604,39 +654,24 @@ struct LDLTWork {
  * at the second column: D grows no faster, but |L| is unbounded. On
  * @f$ \begin{bmatrix} \delta^2 & \delta & 0 \\ \delta & 0 & 1 \\ 0 & 1 & 1 \end{bmatrix} @f$
  * it takes the 1×1 pivot δ² and l = 1/δ, and Higham (1997) bounds its |L||D||Lᵀ| in norm only,
- * through small entries of D offsetting large ones of L. On random indefinite 7×7 matrices
- * in float, the rook search kept max |L| at 1.8 against Bunch–Kaufman's 8.0 and
- * ‖|L||D||Lᵀ|‖/‖A‖ at 6.0 against 14, scanning 1.7 columns per step against 1.5.
+ * through small entries of D offsetting large ones of L.
  *
- * An entry of the active matrix that does not exceed 16·(k+1)·eps of the magnitude of the
- * k+1 terms that formed it is cancellation roundoff (the floor of cholesky() and
- * lu_decomposition()): the search counts it as zero, and one too large for the bound on L is
- * eliminated as zero, a perturbation within its rounding bound. Returns damp::nullopt when a
- * column of the active matrix is roundoff throughout (A is singular to working precision), or
- * for a non-finite entry of the lower triangle or of the active matrix (overflow); finiteness
- * is tested on the bit pattern, so a NaN is refused under -ffast-math. The tests compare
- * entries to the terms that formed them and so are invariant to scaling A; the pivot choice
- * compares absolute sizes, so a graded matrix pivots on its large-unit entries first.
+ * An entry of the active matrix that does not exceed 16·(k+1)·ε of the magnitude of the
+ * k+1 terms that formed it is cancellation roundoff (the floor of `cholesky()` and
+ * `lu_decomposition()`): the search counts it as zero, and one too large for the bound on L is
+ * eliminated as zero, a perturbation within its rounding bound. A column of the active matrix
+ * that is roundoff throughout makes A singular to working precision. Finiteness is tested on the
+ * bit pattern, so a NaN is refused under -ffast-math. The tests compare entries to the terms that
+ * formed them and so do not depend on the scale of A; the pivot choice compares absolute sizes,
+ * so a graded matrix pivots on its large-unit entries first.
  *
- * A 2×2 block is solved scaled by its off-diagonal (detail::LDLTBlock): neither its
- * determinant nor |w|² is formed. Every 2×2 block has det E < 0, so A has as many negative
- * eigenvalues as D has negative 1×1 pivots plus 2×2 blocks (Sylvester's law of inertia).
- *
- * Reads only the lower triangle and assumes the upper mirrors it.
- *
- * @note Compare with MATLAB®'s [L, D, P] = ldl(A), whose P'·A·P = L·D·L' makes its P the Pᵀ here.
- * @see "Accurate Symmetric Indefinite Linear Equation Solvers" (Ashcraft, Grimes & Lewis, 1998), §2–3
- * @see "Some Stable Methods for Calculating Inertia and Solving Symmetric Linear Systems" (Bunch & Kaufman, 1977)
- * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), §11.1
- * @see "Stability of the Diagonal Pivoting Method with Partial Pivoting" (Higham, 1997)
- * @see "Matrix Computations" (Golub & Van Loan, 2013), §4.4
- * @see ldlt_solve(), cholesky()
- *
- * @param A Symmetric (real) or Hermitian (complex) matrix
- * @return L, D (d, e), and P (perm), or damp::nullopt for a singular or non-finite A
+ * A 2×2 block is solved scaled by its off-diagonal: neither its determinant nor |w|² is formed.
  */
 template<size_t N, typename T>
 constexpr damp::optional<LDLT<N, T>> ldlt(const Matrix<N, N, T>& A) {
+    // On random indefinite 7×7 matrices in float, the rook search kept max |L| at 1.8 against
+    // Bunch–Kaufman's 8.0 and ‖|L||D||Lᵀ|‖/‖A‖ at 6.0 against 14, scanning 1.7 columns per step
+    // against 1.5. The 2×2 blocks are detail::LDLTBlock.
     detail::LDLTWork<N, T> w{};
     if (!w.load(A)) {
         return damp::nullopt;
@@ -660,34 +695,41 @@ constexpr damp::optional<LDLT<N, T>> ldlt(const Matrix<N, N, T>& A) {
 }
 
 /**
- * @brief LU decomposition with partial pivoting
+ * @brief Factors PA = LU with partial pivoting: L unit lower triangular, U upper triangular.
  *
- * Factors @f$ P A = L U @f$ where @f$ L @f$ is unit lower-triangular,
- * @f$ U @f$ is upper-triangular, and @f$ P @f$ is encoded by the pivot vector
- * (@c piv[i] is the original row moved into position @c i).
+ * Factor once with this and solve for each new right-hand side as it comes; for one solve,
+ * `lu_solve()` does both steps. P is held as the pivot vector piv: row i of PA is row `piv[i]` of
+ * A. U is exactly upper triangular. Returns damp::nullopt when A is singular to working
+ * precision, for a NaN or ±Inf entry, or when the elimination overflows.
  *
+ * @code
+ * constexpr Matrix A{{1.0, 2.0}, {3.0, 4.0}};
+ * constexpr auto   lu = mat::lu_decomposition(A);
+ * constexpr auto   U = damp::get<1>(lu.value()); // {{3, 4}, {0, 2/3}}: row 1 of A pivots first
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s [L, U, P] = lu(A) (row-permutation form).
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §3.2, §3.3.1
+ *
+ * @param A Square matrix
+ * @return The tuple (L, U, piv), in that order: `damp::get<0>(lu.value())` is L,
+ *         `damp::get<1>(lu.value())` is U, and `damp::get<2>(lu.value())` is piv; damp::nullopt
+ *         for a singular or non-finite A
+ *
+ * @par Algorithm
  * Each entry of the active column at step i is measured against the magnitude
- * mᵢⱼ = |aᵢⱼ| + Σₖ|lᵢₖ||uₖⱼ| of the i+1 terms that formed it. An entry that does not exceed
- * 16·(i+1)·eps·mᵢⱼ (the rounding bound of those terms, the floor cholesky() uses) is
- * cancellation roundoff: it is not a pivot candidate, and when it is larger than the pivot
- * it is taken as zero. The pivot is the largest entry that is not roundoff, eliminated with
- * |lᵢⱼ| ≤ 1, and damp::nullopt is returned when it does not exceed N·64·eps·mᵢⱼ (the column
- * is lost to cancellation, or an entry that still carries digits is too small to pivot on),
- * for a non-finite entry of A, or for a pivot that the elimination overflowed to a non-finite
- * value.
- * The roundoff test is invariant to row and column scaling, so graded but well-posed systems
- * such as [[1, 10¹⁶], [0, 1]] still factor when their cancellation residues stay within the
- * 16·(i+1)·eps bound, and a row whose largest entry is cancellation roundoff does not hide a
- * genuine pivot below it. The pivot choice by absolute size is not: in a row-graded matrix,
- * an entry that carries a few digits and outranks a clean pivot in a smaller row is refused.
- * U is stored exactly upper-triangular.
- *
- * The matrices are read and written through their storage, not operator(): g++'s constant
- * evaluator inlines nothing and counts every call, which on a design's factorizations cost more
- * than the arithmetic.
- *
- * @note Compare with MATLAB®'s [L,U,P] = lu(A) (row-permutation form).
- * @see Golub & Van Loan, "Matrix Computations" (4th ed., 2013), §3.2, §3.3.1
+ * @f$ m_{ij} = |a_{ij}| + \sum_k |l_{ik}||u_{kj}| @f$ of the i+1 terms that formed it. An entry
+ * that does not exceed @f$ 16 (i+1)\,\varepsilon\, m_{ij} @f$ (the rounding bound of those terms,
+ * the floor `cholesky()` uses) is cancellation roundoff: it is not a pivot candidate, and when it
+ * is larger than the pivot it is taken as zero. The pivot is the largest entry that is not
+ * roundoff, eliminated with |lᵢⱼ| ≤ 1, and A is refused when the pivot does not exceed
+ * @f$ 64 N \varepsilon\, m_{ij} @f$ (the column is lost to cancellation, or an entry that still
+ * carries digits is too small to pivot on), or when the elimination overflowed it to a non-finite
+ * value. The roundoff test does not depend on row and column scaling, so graded but well-posed
+ * systems such as [[1, 10¹⁶], [0, 1]] still factor when their cancellation residues stay within
+ * the bound, and a row whose largest entry is cancellation roundoff does not hide a genuine pivot
+ * below it. The pivot choice by absolute size does: in a row-graded matrix, an entry that carries
+ * a few digits and outranks a clean pivot in a smaller row is refused.
  */
 template<size_t N, typename T>
 constexpr damp::optional<damp::tuple<Matrix<N, N, T>, Matrix<N, N, T>, damp::array<size_t, N>>>
@@ -701,11 +743,14 @@ lu_decomposition(const Matrix<N, N, T>& A) {
         }
     }
 
+    // L, U, and mag are read and written through their storage, not operator(): g++'s constant
+    // evaluator inlines nothing and counts every call, which on a design's factorizations cost more
+    // than the arithmetic.
     Matrix<N, N, T>        L = Matrix<N, N, T>::identity();
     Matrix<N, N, T>        U = A;
     Matrix<N, N, real_t>   mag; // |A| + Σ|l||u|: the size of the terms behind each U entry
     damp::array<size_t, N> piv;
-    T* const               l = L.data(); // read through storage, as the Doxygen says
+    T* const               l = L.data();
     T* const               u = U.data();
     real_t* const          m = mag.data();
     for (size_t i = 0; i < N; ++i) {
@@ -837,12 +882,12 @@ constexpr void apply_householder_left(Matrix<N, C, T>& X, const damp::array<T, N
 } // namespace detail
 
 /**
- * @brief Thin QR factorization A = QR (Householder)
+ * @brief Holds a thin QR factorization A = QR: Q with orthonormal columns, R upper triangular.
  *
  * @f$ Q @f$ is @f$ N \times M @f$ with orthonormal columns; @f$ R @f$ is
  * @f$ M \times M @f$ upper-triangular with a real, non-negative diagonal.
  *
- * @see Golub & Van Loan, "Matrix Computations" (4th ed., 2013), §5.2.1–5.2.2
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §5.2.1–5.2.2
  * @see full_qr() for the full unitary factor
  */
 template<typename T, size_t N, size_t M>
@@ -850,7 +895,7 @@ struct [[nodiscard]] QRDecomposition {
     Matrix<N, M, T> Q{}; ///< Orthonormal columns (thin Q)
     Matrix<M, M, T> R{}; ///< Upper-triangular factor
 
-    /** @brief The same factors in the scalar @p U (real matrices). */
+    /** @brief Converts the factors to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
     constexpr QRDecomposition<U, N, M> as() const {
@@ -859,38 +904,44 @@ struct [[nodiscard]] QRDecomposition {
 };
 
 /**
- * @brief Thin QR via Householder reflections
+ * @brief Factors A = QR with a thin Q, by Householder reflections.
  *
- * Reduces A to upper-triangular form by reflections H₀…H_{s−1}, s = min(M, N−1), and forms
- * the thin Q = H₀⋯H_{s−1}·[I; 0] by backward accumulation. Q is orthonormal to working
- * precision whatever the conditioning of A: ‖QᴴQ − I‖ is a modest multiple of ε. Modified
- * Gram–Schmidt, used here before, loses orthogonality in proportion to κ(A)·ε, so a
- * conditioning of 10⁸ left columns of Q 10⁻⁸ away from orthogonal.
+ * For an N × M matrix A with N ≥ M, Q is N × M with orthonormal columns and R is M × M upper
+ * triangular with a real, non-negative diagonal. Use it to solve least squares, more equations
+ * than unknowns: x = `mat::solve(qr.R.upper_triangle(), qr.Q.transpose() * b)` minimizes
+ * ‖A x − b‖ (`Q.conjugate_transpose()` for a complex A). Q's columns are an orthonormal basis of
+ * the range of A when A has full column rank. Q is orthonormal to working precision whatever the
+ * conditioning of A.
  *
- * Each column of Q and row of R is then rotated by the phase of its diagonal entry, so R has
- * a real, non-negative diagonal (the convention Gram–Schmidt produces) and QR is unchanged.
+ * When the part of column j orthogonal to the columns before it, |R(j, j)|, is at most
+ * `rel_tol` times ‖A(:, j)‖, it is roundoff and R(j, j) is stored as zero, so a triangular solve
+ * on R returns an empty optional instead of dividing by it. That zero is not a rank test: without
+ * column pivoting a near-dependency can hide in the column order. Decide rank with `mat::rank`,
+ * and solve a problem that may lose rank with `mat::pseudo_inverse`. Columns past N (M > N) have
+ * R(j, j) = 0 and a zero Q column.
  *
- * The roundoff test is scale-invariant per column: when |R(j, j)|, the part of column j
- * orthogonal to the columns before it, is at most rel_tol times ‖A(:, j)‖, it is roundoff and
- * R(j, j) is stored as zero, so a triangular solve on R refuses instead of dividing by it. Q keeps an
- * orthonormal column there, so QR reconstructs A to within that dropped roundoff. Columns past
- * N (M > N) have R(j, j) = 0 and a zero Q column.
- *
- * That zero is not a rank test. Without column pivoting each column is measured against the
- * ones before it only, so a near-dependency can hide in the column order: for
- * A = [a₀, a₀ + 10⁻⁴·a₂, a₂] with σ₃/σ₁ = 10⁻¹⁷ every |R(j, j)| clears its floor, while the same
- * columns in the order [a₀, a₂, a₀ + 10⁻⁴·a₂] zero the last one. Decide rank with mat::rank.
- *
- * @note Compare with MATLAB®'s [Q,R] = qr(A, 0) (economy size).
- * @see Golub & Van Loan, "Matrix Computations" (4th ed., 2013), §5.1.6 (backward accumulation) and §5.2.2
+ * @note Compare with MATLAB®'s [Q, R] = qr(A, 0) (economy size).
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §5.1.6 (backward accumulation) and §5.2.2
  * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), §19.3 (Householder QR) and §19.8 (MGS orthogonality loss)
  *
  * @tparam T   Element type
  * @tparam N   Rows
  * @tparam M   Columns
  * @param A        Input matrix
- * @param rel_tol  Relative column-norm floor below which R(j, j) is roundoff (default N·64·eps)
+ * @param rel_tol  Relative column-norm floor below which R(j, j) is roundoff (default N·64·ε)
  * @return Thin QR factors
+ *
+ * @par Algorithm
+ * A is reduced to upper-triangular form by reflections @f$ H_0 \cdots H_{s-1} @f$,
+ * @f$ s = \min(M, N-1) @f$, and the thin @f$ Q = H_0 \cdots H_{s-1} \begin{bmatrix} I \\ 0 \end{bmatrix} @f$
+ * is formed by backward accumulation. @f$ \|Q^H Q - I\| @f$ is a modest multiple of ε, where
+ * modified Gram–Schmidt loses orthogonality in proportion to κ(A)·ε. Each column of Q and row of R
+ * is then rotated by the phase of its diagonal entry, so R has a real, non-negative diagonal (the
+ * convention Gram–Schmidt produces) and QR is unchanged. Q keeps an orthonormal column where
+ * R(j, j) is dropped as roundoff, so QR reconstructs A to within that roundoff. Without column
+ * pivoting each column is measured against the ones before it only: for
+ * A = [a₀, a₀ + 10⁻⁴·a₂, a₂] with σ₃/σ₁ = 10⁻¹⁷ every |R(j, j)| clears its floor, while the same
+ * columns in the order [a₀, a₂, a₀ + 10⁻⁴·a₂] zero the last one.
  */
 template<typename T, size_t N, size_t M>
 constexpr QRDecomposition<T, N, M> qr_decompose(
@@ -955,20 +1006,19 @@ constexpr QRDecomposition<T, N, M> qr_decompose(
 }
 
 /**
- * @brief Result of a full (complete) QR factorization.
+ * @brief Holds a full QR factorization A = QR: Q square and unitary, R upper triangular.
  *
- * A = Q·R with Q an N×N unitary (orthogonal, for real T) matrix and R N×M
- * upper-triangular. Unlike qr_decompose (thin, N×M Q), this retains the *full*
- * unitary factor: its leading rank columns span the
- * range of A and its trailing columns span the orthogonal complement (the kernel
- * of Aᴴ). Those complement columns are what robust pole placement needs.
+ * A = Q·R with Q an N×N unitary (orthogonal, for real T) matrix and R N×M upper-triangular.
+ * Unlike `qr_decompose` (thin, N×M Q), this keeps the full unitary factor: for A of full column
+ * rank, its first M columns span the range of A and its last N − M columns the orthogonal
+ * complement, the null space of Aᴴ.
  */
 template<typename T, size_t N, size_t M>
 struct [[nodiscard]] FullQR {
     Matrix<N, N, T> Q{}; ///< Unitary factor (full N×N).
     Matrix<N, M, T> R{}; ///< Upper-triangular factor (N×M).
 
-    /** @brief The same factors in the scalar @p U (real matrices). */
+    /** @brief Converts the factors to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
     constexpr FullQR<U, N, M> as() const {
@@ -977,16 +1027,28 @@ struct [[nodiscard]] FullQR {
 };
 
 /**
- * @brief Full QR factorization via Householder reflections (real or complex T).
+ * @brief Factors A = QR with a square unitary Q, by Householder reflections.
  *
- * Numerically robust (unitary reflections, not Gram-Schmidt). For A with full
- * column rank M ≤ N, columns 0..M−1 of Q form an orthonormal basis of range(A)
- * and columns M..N−1 an orthonormal basis of its complement (Qᴴ_⊥·A = 0). The
- * Householder vector uses a complex phase so v[k] avoids cancellation; for real
- * T this reduces to the usual sign choice and the reflector to I − 2·v·vᵀ/(vᵀv).
+ * For A with full column rank M ≤ N, the first M columns of Q are an orthonormal basis of the
+ * range of A and the last N − M columns an orthonormal basis of its complement: each of those is
+ * orthogonal to every column of A. Use it for that complement; `qr_decompose` is cheaper when the
+ * thin Q is enough. Takes real or `damp::complex` T, and does not iterate.
  *
- * @see Golub & Van Loan, "Matrix Computations" (4th ed., 2013), §5.2 and §5.1.13
- *      (complex Householder)
+ * @code
+ * constexpr Matrix B{{1.0}, {1.0}, {0.0}};
+ * constexpr auto   f = mat::full_qr(B); // f.Q's columns 1 and 2: an orthonormal basis orthogonal to B
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s [Q, R] = qr(A).
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §5.2 and §5.1.13 (complex Householder)
+ *
+ * @param A Input matrix
+ * @return Q (N × N) and R (N × M)
+ *
+ * @par Algorithm
+ * Unitary reflections, not Gram–Schmidt, so Q is orthonormal to working precision. The
+ * Householder vector uses a complex phase so v[k] avoids cancellation; for real T this reduces to
+ * the usual sign choice and the reflector to I − 2·v·vᵀ/(vᵀv).
  */
 template<typename T, size_t N, size_t M>
 constexpr FullQR<T, N, M> full_qr(const Matrix<N, M, T>& A) {

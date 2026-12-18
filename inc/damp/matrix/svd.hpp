@@ -7,18 +7,46 @@
 
 /**
  * @file svd.hpp
- * @brief Computes the singular value decomposition by one-sided Jacobi, and from it the pseudoinverse and an orthonormal null space.
+ * @brief Computes the singular value decomposition by one-sided Jacobi, and from it the rank, the pseudoinverse, and an orthonormal null space.
  *
- * The one-sided Jacobi SVD is chosen over the bidiagonal Golub–Kahan SVD because
- * it is simple, constexpr-friendly, and computes small singular values with high
- * relative accuracy — exactly the property that makes rank, null-space, and
- * pseudoinverse robust. For the matrix sizes typical of control design (n ≲ 20)
- * its O(n³) per sweep cost is negligible.
+ * The singular values of a matrix of any shape measure how far it is from losing rank: the ratio
+ * of the largest to the smallest is its condition number, and the count above a tolerance is its
+ * numerical rank. Which call for which question:
+ * - the singular values alone, for a condition number or a rank: `mat::singular_values`, or
+ *   `mat::rank` and `mat::two_norm`;
+ * - the full decomposition A = U·Σ·Vᴴ: `mat::svd`;
+ * - least squares that may lose rank, the minimum-norm solution: `mat::pseudo_inverse`;
+ * - the directions A sends to zero: `mat::null_space`;
+ * - several of these from one decomposition: `mat::svd` once, then `mat::rank_from_svd`,
+ *   `mat::pseudo_inverse_from_svd`, and `mat::null_space_from_svd`.
  *
- * @see Golub & Van Loan, "Matrix Computations" (4th ed., 2013), §8.6 (Jacobi SVD)
- * @see J. Demmel, K. Veselić, "Jacobi's method is more accurate than QR,"
- *      SIAM J. Matrix Anal. Appl. 13(4), 1992,
- *      https://doi.org/10.1137/0613074
+ * @par Example
+ * @code
+ * constexpr Matrix M{{1.0, 2.0}, {2.0, 4.0}}; // rank 1: the second row is twice the first
+ * constexpr auto   s = mat::svd(M);           // s.singular_values: 5 and 0; s.singular_U, s.singular_V
+ * static_assert(s.success && mat::rank_from_svd(s) == 1);
+ * constexpr auto   ker = mat::null_space_from_svd(s); // ker->dim == 1: the last column of ker->vectors
+ * @endcode
+ *
+ * A singular value counts as zero when it is at most `rel_tol` times the largest, max(M, N)·ε by
+ * default, as MATLAB® does. Each call reports `success`, or returns an empty optional, for a NaN or
+ * ±Inf entry or when the sweeps did not converge. The sweeps iterate, a number that depends on the
+ * data, under a fixed cap: call these in a design or an analysis, not on a tick. The small singular
+ * values of a graded matrix keep their relative accuracy, in float as in double.
+ *
+ * @par Algorithm
+ * The one-sided Jacobi SVD is chosen over the bidiagonal Golub–Kahan SVD because it is simple,
+ * constexpr-friendly, and computes small singular values with high relative accuracy, the property
+ * that makes the rank, the null space, and the pseudoinverse robust. A tall matrix is first reduced
+ * by Householder QR with sorted rows and pivoted columns, and the sweeps run on the triangular
+ * factor. For the matrix sizes typical of control design (n ≲ 20) its O(n³) cost per sweep is
+ * negligible.
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §8.6 (Jacobi SVD)
+ * @see "Jacobi's method is more accurate than QR" (Demmel & Veselić, 1992), SIAM J. Matrix Anal.
+ *      Appl. 13(4), https://doi.org/10.1137/0613074
+ * @see "New Fast and Accurate Jacobi SVD Algorithm: I" (Drmač & Veselić, 2008), SIAM J. Matrix
+ *      Anal. Appl. 29(4)
  */
 
 
@@ -35,9 +63,9 @@ namespace damp {
 namespace mat {
 
 /**
- * @brief Result of a full singular value decomposition A = U·Σ·Vᴴ.
+ * @brief Holds a full singular value decomposition A = U·Σ·Vᴴ.
  *
- * U (M×M) and V (N×N) are unitary; singular_values holds the min(M,N) diagonal
+ * U (M×M) and V (N×N) are unitary; `singular_values` holds the min(M, N) diagonal
  * entries of Σ in non-increasing order. For real T, "unitary" means orthogonal
  * and Vᴴ = Vᵀ.
  */
@@ -48,10 +76,10 @@ struct [[nodiscard]] SVDResult {
     Matrix<N, N, T>                                singular_V{};      ///< Right singular vectors.
     bool                                           success{false};    ///< Finite input, the Jacobi sweeps converged, and every σ fits in T.
 
-    /** @brief True for finite input whose Jacobi sweeps converged to singular values that fit in T. */
+    /** @brief Returns `success`: finite input whose Jacobi sweeps converged to singular values that fit in T. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same decomposition in the scalar @p U (real matrices). */
+    /** @brief Converts the decomposition to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
     constexpr SVDResult<M, N, U> as() const {
@@ -60,7 +88,7 @@ struct [[nodiscard]] SVDResult {
 };
 
 /**
- * @brief Result of a values-only singular value computation.
+ * @brief Holds the singular values of a matrix, without U and V.
  *
  * Holds the min(M, N) singular values in non-increasing order, skipping the
  * accumulation of left and right singular vectors U and V.
@@ -70,10 +98,10 @@ struct [[nodiscard]] SingularValuesResult {
     damp::array<scalar_type_t<T>, (M < N ? M : N)> singular_values{}; ///< Descending, ≥ 0.
     bool                                           success{false};    ///< Finite input, the Jacobi sweeps converged, and every σ fits in T.
 
-    /** @brief True for finite input whose Jacobi sweeps converged to singular values that fit in T. */
+    /** @brief Returns `success`: finite input whose Jacobi sweeps converged to singular values that fit in T. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same singular values in the scalar @p U (real matrices). */
+    /** @brief Converts the singular values to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
     constexpr SingularValuesResult<M, N, U> as() const {
@@ -516,11 +544,18 @@ template<size_t M, size_t N, typename T>
 } // namespace detail
 
 /**
- * @brief Singular values of a matrix without forming the singular vectors U and V.
+ * @brief Computes the singular values of a matrix, without the singular vectors U and V.
  *
- * Uses the same QR-preconditioned one-sided Jacobi algorithm as svd(), skipping
- * right-rotation accumulation and left-vector completion. Intended for rank,
- * spectral norm, and conditioning checks where only the singular values are needed.
+ * For a rank, a spectral norm, or a condition number σₘₐₓ/σₘᵢₙ, where only the singular values
+ * are needed: the same algorithm as `svd()`, without accumulating the vectors.
+ *
+ * @code
+ * constexpr Matrix A{{3.0, 0.0}, {0.0, 0.5}};
+ * constexpr auto   sv = mat::singular_values(A); // 3 and 0.5: condition number 6
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s svd(A) (single output).
+ * @warning Iterative (data-dependent sweep count): design-time analysis, not a tick.
  *
  * @tparam M Rows
  * @tparam N Columns
@@ -528,8 +563,6 @@ template<size_t M, size_t N, typename T>
  * @param A Input matrix (any shape)
  * @return SingularValuesResult with descending singular values; success is false
  *         for non-finite input, unconverged sweeps, or a singular value above max(T).
- *
- * @note Compare with MATLAB®'s svd(A) (single output).
  */
 template<size_t M, size_t N, typename T>
 constexpr SingularValuesResult<M, N, T> singular_values(const Matrix<M, N, T>& A) {
@@ -545,19 +578,27 @@ constexpr SingularValuesResult<M, N, T> singular_values(const Matrix<M, N, T>& A
 }
 
 /**
- * @brief Full singular value decomposition A = U·Σ·Vᴴ (one-sided Jacobi).
+ * @brief Computes the full singular value decomposition A = U·Σ·Vᴴ, by one-sided Jacobi.
+ *
+ * For a matrix of any shape: U is M × M and V is N × N, both unitary (orthogonal for real T), and
+ * the min(M, N) singular values come in descending order. The columns of V past the rank span the
+ * null space of A, and the columns of U up to the rank its range. Read `success` before the
+ * factors: a NaN or ±Inf entry gives success = false with every factor zero, and a singular value
+ * above the largest value of T gives success = false too. No NaN marks a failure.
+ *
+ * @note Compare with MATLAB®'s [U, S, V] = svd(A).
+ * @warning Iterative (data-dependent sweep count): design-time analysis, not a tick.
  *
  * @tparam M Rows
  * @tparam N Columns
  * @tparam T Element type (float/double or damp::complex thereof)
  * @param A Input matrix (any shape).
- * @return SVDResult with unitary U (M×M), descending singular values, unitary
- *         V (N×N). Wide inputs (M < N) are handled by decomposing Aᴴ internally.
- *         A NaN or ±Inf entry returns success = false with every factor zero; a singular
- *         value above the largest value of T returns success = false too, that value not
- *         finite. success is the test: no NaN marks a failure.
+ * @return SVDResult with unitary U (M×M), descending singular values, unitary V (N×N), and `success`
  *
- * @note Compare with MATLAB®'s [U, S, V] = svd(A).
+ * @par Algorithm
+ * One-sided Jacobi rotations of the columns. A tall A is first reduced by a row-sorted,
+ * column-pivoted Householder QR, and the sweeps run on its triangular factor. A wide A (M < N) is
+ * decomposed as Aᴴ and the factors swapped.
  */
 template<size_t M, size_t N, typename T>
 constexpr SVDResult<M, N, T> svd(const Matrix<M, N, T>& A) {
@@ -576,9 +617,13 @@ constexpr SVDResult<M, N, T> svd(const Matrix<M, N, T>& A) {
 }
 
 /**
- * @brief Numerical rank from a precomputed SVD result.
+ * @brief Counts the singular values of an SVD above rel_tol·σₘₐₓ: the numerical rank.
+ *
+ * `mat::rank(A)` on a decomposition already made, for a caller that reads the same SVD for more.
+ * Does not iterate.
+ *
  * @param result SVD of the matrix.
- * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®).
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®).
  * @return The rank; 0 for a failed SVD (a non-finite entry, or the sweeps did not converge), so a
  *         full-rank test refuses it.
  */
@@ -591,10 +636,12 @@ template<size_t M, size_t N, typename T>
 }
 
 /**
- * @brief Moore–Penrose pseudoinverse A⁺ from a precomputed SVD result of A: as pseudo_inverse(A),
- *        for a caller that reads the same SVD for more (the rank, the null space).
+ * @brief Forms the Moore–Penrose pseudoinverse A⁺ from an SVD of A, as `pseudo_inverse(A)` does.
+ *
+ * For a caller that reads the same SVD for more (the rank, the null space). Does not iterate.
+ *
  * @param s SVD of the matrix.
- * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®): rank_from_svd's.
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®), as in `rank_from_svd`.
  * @return Pseudoinverse (N×M), or damp::nullopt for a failed SVD.
  */
 template<size_t M, size_t N, typename T>
@@ -627,20 +674,28 @@ template<size_t M, size_t N, typename T>
 }
 
 /**
- * @brief Moore–Penrose pseudoinverse A⁺ via SVD.
+ * @brief Computes the Moore–Penrose pseudoinverse A⁺ of a matrix of any shape, by the SVD.
  *
- * A⁺ = V·Σ⁺·Uᴴ, where Σ⁺ inverts each singular value above the tolerance and
- * zeros the rest. Gives the least-squares minimum-norm solution: for an
- * overdetermined system x = A⁺·b minimizes ‖A·x − b‖; for an underdetermined
- * one it returns the smallest-norm solution. Reduces to A⁻¹ when A is square and
- * nonsingular.
+ * A⁺ = V·Σ⁺·Uᴴ, where Σ⁺ inverts each singular value above the tolerance and zeros the rest.
+ * x = A⁺·b is the least-squares solution of smallest norm: for an overdetermined system it
+ * minimizes ‖A·x − b‖, and for an underdetermined one it is the solution of smallest norm. It
+ * stays defined where A loses rank, where a solve on QR returns an empty optional. For a square
+ * nonsingular A, `mat::solve` is cheaper and does not iterate.
  *
- * @param A Input matrix (any shape).
- * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®).
- * @return Pseudoinverse (N×M), or damp::nullopt when the SVD fails (a non-finite entry in A, or
- *         the sweeps did not converge).
+ * @code
+ * constexpr Matrix A{{1.0, 0.0}, {1.0, 1.0}, {1.0, 2.0}};
+ * constexpr ColVec y{1.0, 2.9, 5.1};
+ * constexpr auto   Ap = mat::pseudo_inverse(A); // optional: 2 × 3
+ * constexpr auto   c = Ap.value() * y;          // the least-squares line through the readings
+ * @endcode
  *
  * @note Compare with MATLAB®'s pinv(A).
+ * @warning Iterative (data-dependent sweep count): design-time analysis, not a tick.
+ *
+ * @param A Input matrix (any shape).
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®).
+ * @return Pseudoinverse (N×M), or damp::nullopt when the SVD fails (a non-finite entry in A, or
+ *         the sweeps did not converge).
  */
 template<size_t M, size_t N, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> pseudo_inverse(
@@ -650,13 +705,13 @@ template<size_t M, size_t N, typename T>
     return pseudo_inverse_from_svd(svd(A), rel_tol);
 }
 
-/** @brief Orthonormal basis for the null space (kernel) of a matrix. */
+/** @brief Holds an orthonormal basis of the null space (kernel) of a matrix: the last `dim` columns of `vectors`. */
 template<size_t N, typename T>
 struct [[nodiscard]] NullSpace {
     Matrix<N, N, T> vectors{}; ///< Kernel basis = the last `dim` columns.
     size_t          dim = 0;   ///< Nullity (number of basis vectors).
 
-    /** @brief The same basis in the scalar @p U (real matrices). */
+    /** @brief Converts the basis to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
     constexpr NullSpace<N, U> as() const {
@@ -665,10 +720,12 @@ struct [[nodiscard]] NullSpace {
 };
 
 /**
- * @brief Orthonormal basis for the null space of a matrix from a precomputed SVD result of it: as
- *        null_space(A), for a caller that reads the same SVD for more (the pseudoinverse).
+ * @brief Finds an orthonormal basis of the null space of a matrix from its SVD, as `null_space(A)` does.
+ *
+ * For a caller that reads the same SVD for more (the pseudoinverse). Does not iterate.
+ *
  * @param s SVD of the matrix.
- * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®): rank_from_svd's.
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®), as in `rank_from_svd`.
  * @return NullSpace whose last `dim` columns form an orthonormal kernel basis, or damp::nullopt for a failed SVD.
  */
 template<size_t M, size_t N, typename T>
@@ -686,18 +743,20 @@ template<size_t M, size_t N, typename T>
 }
 
 /**
- * @brief Orthonormal basis for the null space {x : A·x = 0} via SVD.
+ * @brief Finds an orthonormal basis of the null space {x : A·x = 0} of a matrix, by the SVD.
  *
- * The right singular vectors with zero singular value span the kernel. Because
- * the singular values are sorted descending, those vectors are the trailing
- * columns of V — so the basis is the last `dim` columns of the returned matrix.
- *
- * @param A Input matrix (any shape).
- * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®).
- * @return NullSpace whose last `dim` columns form an orthonormal kernel basis, or damp::nullopt
- *         when the SVD fails (a non-finite entry in A, or the sweeps did not converge).
+ * The right singular vectors whose singular value counts as zero span the kernel. The singular
+ * values come in descending order, so those vectors are the trailing columns of V: the basis is
+ * the last `dim` columns of `vectors`, and `dim` is 0 when A has full column rank. For a real
+ * eigenvalue λ of a square A, `null_space(A - lambda * I)` gives its eigenvectors.
  *
  * @note Compare with MATLAB®'s null(A) (which returns those columns directly).
+ * @warning Iterative (data-dependent sweep count): design-time analysis, not a tick.
+ *
+ * @param A Input matrix (any shape).
+ * @param rel_tol Singular values ≤ rel_tol·σₘₐₓ are treated as zero (default max(M, N)·ε, as MATLAB®).
+ * @return NullSpace whose last `dim` columns form an orthonormal kernel basis, or damp::nullopt
+ *         when the SVD fails (a non-finite entry in A, or the sweeps did not converge).
  */
 template<size_t M, size_t N, typename T>
 [[nodiscard]] constexpr damp::optional<NullSpace<N, T>> null_space(

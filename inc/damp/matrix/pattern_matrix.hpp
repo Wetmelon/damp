@@ -8,13 +8,38 @@
 
 /**
  * @file pattern_matrix.hpp
- * @brief Holds a matrix whose zeros and ones are known at compile time, its other entries run-time values or constants of the type.
+ * @brief Holds a matrix whose zeros and ones are known at compile time, so a product with it skips them.
  *
- * One SparsityPattern describes every matrix whose structure is known at compile time, and one
- * class holds it: PatternMatrix, its values held as members (a Jacobian filled every tick, the gains
- * of a `constexpr` design's Law<kRes, T>::Tunable) or as constants of the type (Law<kRes, T>). Two
- * kernels read that one layout: the masked product with a vector (detail::sparse_mul), and the
- * covariance products (quadratic_form, times_transpose, and A S and C S of a square-root filter).
+ * Use a `PatternMatrix` for a matrix whose numbers change at run time but whose shape does not: a
+ * filter's Jacobian, such as an error-state transition that depends on the attitude, or a
+ * measurement matrix that reads a few states. A `SparsityPattern` says at compile time which
+ * entries are exactly 0, which are exactly 1, and which are values; the matrix stores the values
+ * alone. A product then has no term for a 0 and no multiply for a 1, under any floating-point
+ * flags, and neither costs RAM.
+ *
+ * @par Example
+ * @code
+ * // F = [1 dt; 0 1], a constant-velocity model whose period dt is measured each tick
+ * inline constexpr auto kF = SparsityPattern<2, 2>::identity().value_diagonal(0, 1, 1);
+ *
+ * PatternMatrix<kF, float> F; // one float of storage, F(0, 1)
+ * F.at<0, 1>() = dt;
+ * const auto x1 = F * x;                // x₀ + dt·x₁ and x₁: one multiply
+ * const auto P1 = quadratic_form(F, P); // F P Fᵀ, exactly symmetric
+ * @endcode
+ *
+ * Pass one where a filter takes a Jacobian: `eskf.predict(F, dt)`,
+ * `eskf.update_innovation(nu, H, R)`, `kf.update(y, C, R)`, or an EKF measurement whose
+ * `jacobian(x, u)` returns one. The pattern must have static storage, such as an `inline constexpr`
+ * at namespace scope, since the matrix's type names it. `F(i, j)` and `to_matrix()` read entries
+ * for a check or a display, not in a tick.
+ *
+ * @par Algorithm
+ * The product with a vector is expanded at compile time over each row's nonzero entries: a 1 is
+ * its column's entry, a value is a load (or a literal) times it, and a 0 is no code. A row with no
+ * nonzero entry is exactly 0, even where the vector holds an ∞ or a NaN in the columns it does not
+ * read. `quadratic_form(F, S)` forms @f$W = F S@f$ only where @f$F S F^\top@f$ reads it, then the
+ * lower triangle of @f$W F^\top@f$, mirrored; a unit row of F copies a row of S.
  */
 
 #include "damp/backend.hpp"
@@ -24,7 +49,7 @@
 
 namespace damp {
 
-/** @brief What an entry of a sparsity pattern is known to be at compile time. */
+/** @brief Says what an entry of a sparsity pattern is known to be at compile time. */
 enum class PatternEntry : uint8_t {
     zero,  ///< Exactly 0: no term
     one,   ///< Exactly 1: no multiply
@@ -45,10 +70,12 @@ namespace detail {
 } // namespace detail
 
 /**
- * @brief Which entries of an R × C matrix are exactly 0, exactly 1, or known only at run time
+ * @brief Says which entries of an R × C matrix are exactly 0, exactly 1, or values known only at run time.
  *
- * Built at compile time by chaining, starting from all zeros or the identity:
+ * Build one at compile time by chaining, from all zeros, `SparsityPattern<R, C>{}`, or from the
+ * identity. Each call returns the pattern with a part changed:
  * @code
+ * // 4 states: two positions, two velocities. F = [I  dt·I; A₂₁ I], dt and A₂₁ known at run time
  * inline constexpr auto kF = SparsityPattern<4, 4>::identity().value_diagonal(0, 2, 2).values(2, 0, 2, 2);
  * @endcode
  *
@@ -57,20 +84,20 @@ namespace detail {
  */
 template<size_t R, size_t C>
 struct SparsityPattern {
-    damp::array<PatternEntry, R * C> entries{}; ///< By row
+    damp::array<PatternEntry, R * C> entries{}; ///< What each entry is, row by row
 
-    /** @brief Rows. */
+    /** @brief Returns the number of rows. */
     [[nodiscard]] static constexpr size_t rows() { return R; }
-    /** @brief Columns. */
+    /** @brief Returns the number of columns. */
     [[nodiscard]] static constexpr size_t cols() { return C; }
 
-    /** @brief One entry. */
+    /** @brief Returns what entry (r, c) is known to be. */
     [[nodiscard]] constexpr PatternEntry operator()(size_t r, size_t c) const { return entries[(r * C) + c]; }
 
-    /** @brief Ones on the main diagonal, zeros elsewhere. */
+    /** @brief Returns the identity's pattern: ones on the main diagonal, zeros elsewhere. */
     [[nodiscard]] static constexpr SparsityPattern identity() { return SparsityPattern{}.unit_diagonal(0, 0, (R < C) ? R : C); }
 
-    /** @brief Exact ones on @p n entries of a diagonal starting at (@p r0, @p c0). */
+    /** @brief Returns this pattern with exact ones on @p n entries of a diagonal from (@p r0, @p c0). */
     [[nodiscard]] constexpr SparsityPattern unit_diagonal(size_t r0, size_t c0, size_t n) const {
         SparsityPattern p = *this;
         if (!detail::pattern_block_inside(r0, c0, n, n, R, C)) {
@@ -82,7 +109,7 @@ struct SparsityPattern {
         return p;
     }
 
-    /** @brief Runtime values on @p n entries of a diagonal starting at (@p r0, @p c0). */
+    /** @brief Returns this pattern with run-time values on @p n entries of a diagonal from (@p r0, @p c0). */
     [[nodiscard]] constexpr SparsityPattern value_diagonal(size_t r0, size_t c0, size_t n) const {
         SparsityPattern p = *this;
         if (!detail::pattern_block_inside(r0, c0, n, n, R, C)) {
@@ -94,7 +121,7 @@ struct SparsityPattern {
         return p;
     }
 
-    /** @brief Runtime values on a whole @p nr × @p nc block at (@p r0, @p c0). */
+    /** @brief Returns this pattern with run-time values on the whole @p nr × @p nc block at (@p r0, @p c0). */
     [[nodiscard]] constexpr SparsityPattern values(size_t r0, size_t c0, size_t nr, size_t nc) const {
         SparsityPattern p = *this;
         if (!detail::pattern_block_inside(r0, c0, nr, nc, R, C)) {
@@ -108,7 +135,7 @@ struct SparsityPattern {
         return p;
     }
 
-    /** @brief Runtime values off the diagonal of an @p n × @p n block at (@p r0, @p c0), its diagonal left as it is. */
+    /** @brief Returns this pattern with run-time values off the diagonal of the @p n × @p n block at (@p r0, @p c0), its diagonal as it was. */
     [[nodiscard]] constexpr SparsityPattern values_off_diagonal(size_t r0, size_t c0, size_t n) const {
         SparsityPattern p = *this;
         if (!detail::pattern_block_inside(r0, c0, n, n, R, C)) {
@@ -124,7 +151,7 @@ struct SparsityPattern {
         return p;
     }
 
-    /** @brief How many entries are runtime values. */
+    /** @brief Returns how many entries are run-time values: the numbers a `PatternMatrix` on it stores. */
     [[nodiscard]] constexpr size_t value_count() const {
         size_t n = 0;
         for (size_t i = 0; i < R * C; ++i) {
@@ -133,7 +160,7 @@ struct SparsityPattern {
         return n;
     }
 
-    /** @brief Whether row @p r is exactly the unit vector eᵣ: that row of F·P is that row of P. */
+    /** @brief Returns whether row @p r is exactly the unit row eᵣ, so that row of F·P is row r of P. */
     [[nodiscard]] constexpr bool unit_row(size_t r) const {
         for (size_t c = 0; c < C; ++c) {
             if ((*this)(r, c) != ((c == r) ? PatternEntry::one : PatternEntry::zero)) {
@@ -492,29 +519,29 @@ constexpr void sandwich(const PatternMatrix<P, T, V>& F, Matrix<N, N, T>& S, con
 } // namespace detail
 
 /**
- * @brief A matrix on a sparsity pattern: an entry the pattern knows has no storage, and in a product
- *        it has no term (a 0) or no multiply (a 1); the other entries are its values
+ * @brief Holds a matrix on a sparsity pattern, storing its values alone, so a product has no term for a 0 and no multiply for a 1.
  *
  * For a matrix whose numbers change every tick but whose shape does not: an error-state Jacobian
- * that depends on the attitude, a measurement Jacobian. A matrix whose numbers are known as well
- * is ConstMatrix. There is deliberately no `value_type`, so the dense `operator*` for MatrixLike
- * operands cannot pick this up: a product is this one or it does not compile.
+ * that depends on the attitude, or a measurement Jacobian. Set a value with `F.at<i, j>() = v`, or
+ * a block of them with `set_block`; an entry the pattern knows has no storage to set. A matrix
+ * whose numbers are known at compile time as well is a `ConstMatrix`. It is not a `Matrix`: it
+ * multiplies a `ColVec` or a `Matrix` (`F * x`, `F * M`), and `to_matrix()` gives the dense matrix
+ * for anything else.
  *
  * @code
  * inline constexpr auto kF = SparsityPattern<2, 2>::identity().value_diagonal(0, 1, 1);
  * PatternMatrix<kF, float> F;
  * F.at<0, 1>() = dt;
- * ColVec<2, float> y = F * x; // y₀ = x₀ + dt·x₁, y₁ = x₁
+ * const auto y = F * x; // y₀ = x₀ + dt·x₁, y₁ = x₁
  * @endcode
  *
- * The same class is the store of every matrix of a `constexpr` design's Law: its ::Tunable holds
- * the design's nonzeros as members (detail::MaskedOf), and the Law holds them as constants of the
- * type (detail::ConstantMasked, @p Values a detail::ConstantValues), which every product reads as
- * literals.
+ * A `constexpr` design's `Law` stores its matrices this way: the `Law` holds the design's nonzeros
+ * as constants of its type, which every product reads as literals, and its `::Tunable` holds them
+ * as members, which `set_gains` retunes.
  *
  * @tparam P      The pattern, with static storage and usable in constant expressions
- * @tparam T      Scalar
- * @tparam Values Where the values live: members (detail::PatternValues, the default) or constants of the type (detail::ConstantValues)
+ * @tparam T      Scalar, float by default
+ * @tparam Values Where the values live: members, the default, or constants of the type, as a `Law` holds them
  */
 template<const auto& P, typename T, typename Values>
 struct PatternMatrix {
@@ -532,9 +559,11 @@ struct PatternMatrix {
     constexpr PatternMatrix() = default;
 
     /**
-     * @brief From `m`: its values. An entry the pattern knows has no place: one that is not what
-     *        the pattern says (0 or 1) does not compile when constant-evaluated, and is left out at
-     *        run time (check fits() first, as a set_gains does).
+     * @brief Makes the matrix from a dense `m`, keeping the entries the pattern holds as values.
+     *
+     * An entry the pattern knows has no place: one of `m` that is not what the pattern says, 0 or
+     * 1, does not compile when constant-evaluated, and is left out at run time. Check `fits(m)`
+     * first, as a `set_gains` does.
      */
     constexpr explicit PatternMatrix(const Matrix<NR, NC, T>& m)
         requires(!constant)
@@ -554,16 +583,13 @@ struct PatternMatrix {
         }
     }
 
-    /** @brief Rows. */
+    /** @brief Returns the number of rows. */
     [[nodiscard]] static constexpr size_t rows() { return NR; }
 
-    /** @brief Columns. */
+    /** @brief Returns the number of columns. */
     [[nodiscard]] static constexpr size_t cols() { return NC; }
 
-    /**
-     * @brief Whether @p m can be stored here: every entry finite (damp::isfinite, on the bits), and
-     *        every entry the pattern knows exactly what it says, 0 or 1
-     */
+    /** @brief Returns whether @p m can be stored here: every entry finite, and each entry the pattern knows exactly its 0 or 1. */
     [[nodiscard]] static constexpr bool fits(const Matrix<NR, NC, T>& m) {
         for (size_t r = 0; r < NR; ++r) {
             for (size_t c = 0; c < NC; ++c) {
@@ -575,7 +601,7 @@ struct PatternMatrix {
         return true;
     }
 
-    /** @brief The storage of entry (@p R, @p C), which has to be a value: values held as members only. */
+    /** @brief Returns entry (@p R, @p C) to write, which must be a value of the pattern: `F.at<0, 1>() = dt;`. */
     template<size_t R, size_t C>
     [[nodiscard]] constexpr T& at()
         requires(!constant)
@@ -585,7 +611,7 @@ struct PatternMatrix {
         return values[detail::pattern_slots<P>[(R * NC) + C]];
     }
 
-    /** @brief The value of entry (@p R, @p C), which has to be a value: a constant expression where the values are constants of the type. */
+    /** @brief Returns entry (@p R, @p C), which must be a value of the pattern: a constant expression where the values are constants of the type. */
     template<size_t R, size_t C>
     [[nodiscard]] constexpr T at() const {
         static_assert(R < NR && C < NC, "That entry is outside the pattern.");
@@ -593,7 +619,7 @@ struct PatternMatrix {
         return value<detail::pattern_slots<P>[(R * NC) + C]>();
     }
 
-    /** @brief One entry, read at run time: for checks and display, not for a tick. */
+    /** @brief Returns entry (r, c), read at run time, for a check or a display rather than a tick. */
     [[nodiscard]] constexpr T operator()(size_t r, size_t c) const {
         switch (P(r, c)) {
             case PatternEntry::zero:
@@ -609,7 +635,7 @@ struct PatternMatrix {
         }
     }
 
-    /** @brief The whole matrix, dense: for checks and display, not for a tick. */
+    /** @brief Returns the whole matrix, dense, for a check or a display rather than a tick. */
     constexpr Matrix<NR, NC, T> to_matrix() const {
         Matrix<NR, NC, T> m{};
         for (size_t r = 0; r < NR; ++r) {
@@ -620,7 +646,7 @@ struct PatternMatrix {
         return m;
     }
 
-    /** @brief Write the runtime values of a block at (@p R0, @p C0) from `block`: entries the pattern knows are left out. */
+    /** @brief Writes the values of the block at (@p R0, @p C0) from `block`, skipping the entries the pattern knows. */
     template<size_t R0, size_t C0, size_t BR, size_t BC>
     constexpr void set_block(const Matrix<BR, BC, T>& block)
         requires(!constant)
@@ -629,7 +655,7 @@ struct PatternMatrix {
         detail::pattern_set_block<R0, C0>(*this, block, damp::make_index_sequence<BR>{});
     }
 
-    /** @brief Entry (@p R, @p C) times `v`: no multiply for a one, and 0 for a zero. */
+    /** @brief Returns entry (@p R, @p C) times `v`: `v` itself for a 1, with no multiply, and 0 for a 0. */
     template<size_t R, size_t C>
     [[nodiscard]] constexpr T times(T v) const {
         static_assert(R < NR && C < NC, "That entry is outside the pattern.");
@@ -643,18 +669,20 @@ struct PatternMatrix {
     }
 
     /**
-     * @brief Row @p R times a vector read through @p read, called with each column as an
-     *        integral_constant: a sum of the row's nonzero terms and nothing else
+     * @brief Returns row @p R times a vector that `read` gives entry by entry: the sum of the row's nonzero terms alone.
+     *
+     * `read` is called with each column the row reads, as an `integral_constant`, so it can form
+     * the entry from parts with no vector built.
      */
     template<size_t R, typename Read>
     [[nodiscard]] constexpr T row_dot(const Read& read) const {
         return row_read<R>(read, damp::make_index_sequence<detail::nonzero_columns<P, R>.n>{});
     }
 
-    /** @brief This matrix times a vector: the masked product (detail::sparse_mul), its nonzero terms and nothing else. */
+    /** @brief Multiplies a vector by this matrix, with a term for each nonzero entry alone. */
     constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const { return detail::sparse_mul(*this, x); }
 
-    /** @brief This matrix times a dense one, column by column: a loop over the columns, the pattern's terms in each. */
+    /** @brief Multiplies a dense matrix by this one, column by column, with the pattern's terms alone. */
     template<size_t K>
     constexpr Matrix<NR, K, T> operator*(const Matrix<NC, K, T>& m) const {
         Matrix<NR, K, T> out{detail::unfilled}; // every entry written
@@ -690,7 +718,7 @@ private:
     }
 };
 
-/** @brief A dense matrix times Hᵀ for a sparse H: A Hᵀ. */
+/** @brief Returns A Hᵀ for a dense A and a `PatternMatrix` H, with H's terms alone. */
 template<const auto& P, typename T, typename V, size_t K, size_t NC>
 constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T, V>& h) {
     static_assert(NC == PatternMatrix<P, T, V>::NC, "A Hᵀ needs A with as many columns as H.");
@@ -703,15 +731,17 @@ constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<
 }
 
 /**
- * @brief @p S ← F S Fᵀ in place, for a symmetric S: every multiply the pattern can skip, skipped
+ * @brief Replaces a symmetric S with F S Fᵀ in place, skipping every multiply the pattern can.
  *
- * S has to be exactly symmetric, as quadratic_form's X: entries are read from either triangle.
+ * S must be exactly symmetric, as `quadratic_form`'s X: its entries are read from either triangle.
+ * The result is exactly symmetric, and no copy of S is made.
  *
- * W = F·S is computed first, only where it is read, and only then is S written, so no copy of S
- * is needed. A unit row of F has no row of W: it is that row of S. Only the lower triangle is
- * computed, and the result is exactly symmetric. An entry of the result in a unit row l and another
- * row i is W(i, l), which other rows usually read anyway, and an entry in two unit rows is the one
- * already there. That sharing is most of what a symbolic common-subexpression pass finds.
+ * @par Algorithm
+ * @f$W = F S@f$ is computed first, only where it is read, and only then is S written. A unit row
+ * of F has no row of W: it is that row of S. Only the lower triangle is computed. An entry of the
+ * result in a unit row l and another row i is @f$W_{il}@f$, which other rows usually read anyway,
+ * and an entry in two unit rows is the one already there. That sharing is most of what a symbolic
+ * common-subexpression pass finds.
  *
  * @tparam P F's pattern, square
  */
@@ -793,7 +823,7 @@ inline constexpr bool is_pattern_matrix<PatternMatrix<P, T, V>> = true;
 
 } // namespace detail
 
-/** @brief F S Fᵀ for a symmetric S (quadratic_form_in_place, on a copy). */
+/** @brief Returns F S Fᵀ for a symmetric S, exactly symmetric, as `quadratic_form_in_place` makes it on a copy. */
 template<const auto& P, typename V, size_t N, typename T>
 constexpr Matrix<N, N, T> quadratic_form(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
     Matrix<N, N, T> out = S;

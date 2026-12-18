@@ -7,7 +7,22 @@
 
 /**
  * @file solve.hpp
- * @brief Solves linear systems on the factorizations of decomposition.hpp: triangular substitution, Cholesky, LDLᵀ, and LU solves, and a solve() that picks one.
+ * @brief Solves the linear system AX = B: `mat::solve` picks Cholesky or LU, and the Cholesky, LDLᵀ, LU, and triangular solves can be called by name.
+ *
+ * Use a solve wherever a formula has an inverse in it. @f$ A^{-1} b @f$ is a solve, not an
+ * inverse and a product: the solve does less work and loses fewer digits. Solve, don't invert.
+ * Which call for which problem:
+ * - a square A: `mat::solve(A, B)`, which takes Cholesky when A is symmetric positive definite
+ *   and LU with partial pivoting otherwise;
+ * - a symmetric positive definite A, such as a covariance or a cost Hessian:
+ *   `mat::cholesky_solve(A, B)`, about half the work of LU;
+ * - a symmetric A that is not definite, such as a KKT system: `mat::ldlt_solve(A, B)`;
+ * - many right-hand sides that arrive at different times: factor once with `mat::cholesky` or
+ *   `mat::lu_decomposition`, then solve each with the substitutions, `mat::forward_substitute`
+ *   and `mat::backward_substitute_transpose` on a Cholesky factor;
+ * - more equations than unknowns, in the least-squares sense: `mat::qr_decompose(A)`, then
+ *   `mat::solve(qr.R.upper_triangle(), qr.Q.transpose() * b)`, or `mat::pseudo_inverse(A)` when
+ *   A may lose rank.
  *
  * @par Example
  * @code
@@ -15,7 +30,20 @@
  * constexpr ColVec b{1.0, 2.0};
  * constexpr auto   x = mat::solve(K, b);          // optional: empty where K is singular
  * constexpr auto   xc = mat::cholesky_solve(K, b); // K symmetric positive definite: half the work
+ * static_assert(x.has_value() && xc.has_value());
+ *
+ * // A line y = c0 + c1·t through three readings, in the least-squares sense
+ * constexpr Matrix A{{1.0, 0.0}, {1.0, 1.0}, {1.0, 2.0}};
+ * constexpr ColVec y{1.0, 2.9, 5.1};
+ * constexpr auto   qr = mat::qr_decompose(A);
+ * constexpr auto   c = mat::solve(qr.R.upper_triangle(), qr.Q.transpose() * y); // optional: c0, c1
  * @endcode
+ *
+ * Every solve returns a `damp::optional`, empty when A is singular to working precision or holds
+ * a NaN or ±Inf: test it with `if (x)` before reading `x.value()`. No solve returns a matrix of
+ * NaN. The solves do not iterate: each runs a fixed number of steps set by the sizes, so they are
+ * as safe on a tick as in a design, in float, double, or `damp::complex`. `mat::inverse` is there
+ * for the rare case where the inverse matrix itself is the result.
  */
 
 #include "damp/backend.hpp"
@@ -47,12 +75,16 @@ template<typename M, typename Fill>
 } // namespace detail
 
 /**
- * @brief Forward substitution for Lx = b
+ * @brief Solves Lx = b by forward substitution, without checking L's diagonal.
  *
- * Assumes a nonsingular lower-triangular @f$ L @f$ (unit diagonal from LU, or
- * positive diagonal from Cholesky). Does not check pivots — use the
- * optional-returning solve(const LowerTriangle&) overload when the factor
- * may be singular. Call only after a successful factorization.
+ * For a factor already accepted: the L of `mat::cholesky`, or the unit lower-triangular L of
+ * `mat::lu_decomposition`. Only the lower triangle and the diagonal are read. A zero diagonal entry
+ * divides by zero; when the factor may be singular, call `mat::solve(L.lower_triangle(), b)`,
+ * which returns an empty optional instead.
+ *
+ * @param L Nonsingular lower-triangular factor
+ * @param b Right-hand side
+ * @return x with Lx = b
  */
 template<size_t N, typename T>
 constexpr ColVec<N, T> forward_substitute(const Matrix<N, N, T>& L, const ColVec<N, T>& b) {
@@ -75,12 +107,21 @@ constexpr ColVec<N, T> forward_substitute(const Matrix<N, N, T>& L, const ColVec
 }
 
 /**
- * @brief Backward substitution for Lᴴx = b (Lᵀx = b for real T)
+ * @brief Solves Lᴴx = b (Lᵀx = b for real T) by backward substitution on a lower factor L, without checking its diagonal.
  *
- * Solves using the lower factor stored in @p L by walking the conjugate-transpose
- * pattern (@c conj(L(j,i)) for @c j > i), so it pairs with forward_substitute() to
- * solve LLᴴx = b on a Cholesky factor. Caller must ensure nonzero diagonal
- * (post-Cholesky).
+ * Reads Lᴴ(i, j) as `conj(L(j, i))`, so no transposed copy is made. With `forward_substitute()`
+ * it solves L Lᴴ x = b on a Cholesky factor, one right-hand side at a time:
+ * @code
+ * constexpr Matrix P{{4.0, 1.0}, {1.0, 3.0}};
+ * constexpr auto   L = mat::cholesky(P); // factor once
+ * constexpr ColVec b{1.0, 2.0};
+ * constexpr auto   x = mat::backward_substitute_transpose(L.value(), mat::forward_substitute(L.value(), b)); // P x = b
+ * @endcode
+ * L must come from a successful `mat::cholesky`: a zero diagonal entry divides by zero.
+ *
+ * @param L Nonsingular lower-triangular factor
+ * @param b Right-hand side
+ * @return x with Lᴴx = b
  */
 template<size_t N, typename T>
 constexpr ColVec<N, T> backward_substitute_transpose(const Matrix<N, N, T>& L, const ColVec<N, T>& b) {
@@ -265,21 +306,26 @@ template<size_t N, size_t M, typename T>
 } // namespace detail
 
 /**
- * @brief Solve lower-triangular system LX = B via forward substitution
+ * @brief Solves LX = B for a lower-triangular L by forward substitution.
  *
- * Requires nonsingular lower-triangular @p L. Returns damp::nullopt if any diagonal entry is
- * exactly zero or is not finite (tested on its bits, which -ffinite-math-only cannot fold away).
- * The result is built in its optional, with no zero-fill.
+ * Pass the lower triangle of a named matrix as `M.lower_triangle()`: only the lower triangle and
+ * the diagonal are read. On a temporary, `lower_triangle()` returns a full copy, which the general
+ * `solve(A, B)` takes instead. Returns damp::nullopt when a diagonal entry is zero or not finite,
+ * under -ffast-math too.
  *
- * Each entry is divided by its pivot, not multiplied by the pivot's reciprocal as
- * cholesky_solve() does: x·(1/d) rounds twice, and the back substitutions of an LU solve
- * compound it, as in expm()'s Padé solve in float, where it took sinh and cosh past the double
- * angle's error. A Cholesky factor's pivots are square roots, whose reciprocals the solve reads
- * N·M times on a tick.
+ * @param L Lower-triangular view, `M.lower_triangle()`
+ * @param B Right-hand sides, one per column
+ * @return X, or damp::nullopt for a zero or non-finite diagonal entry
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, damp::remove_const_t<T>>>
 solve(const LowerTriangle<N, T>& L, const Matrix<N, M, damp::remove_const_t<T>>& B) {
+    // The pivots are tested on their bits, which -ffinite-math-only cannot fold away, and the result
+    // is built in its optional, with no zero-fill. Each entry is divided by its pivot, not multiplied
+    // by the pivot's reciprocal as cholesky_solve() does on a tick: x·(1/d) rounds twice, and the
+    // back substitutions of an LU solve compound it, as in expm()'s Padé solve in float, where it
+    // took sinh and cosh past the double angle's error. A Cholesky factor's pivots are square
+    // roots, whose reciprocals a tick's solve reads N·M times.
     if (!detail::usable_pivots<N>(L)) {
         return damp::nullopt;
     }
@@ -287,15 +333,21 @@ solve(const LowerTriangle<N, T>& L, const Matrix<N, M, damp::remove_const_t<T>>&
 }
 
 /**
- * @brief Solve upper-triangular system UX = B via backward substitution
+ * @brief Solves UX = B for an upper-triangular U by backward substitution.
  *
- * Returns damp::nullopt if any diagonal entry is exactly zero or is not finite (tested on its
- * bits, which -ffinite-math-only cannot fold away). The result is built in its optional, with no
- * zero-fill; each entry is divided by its pivot, as in solve() on a LowerTriangle.
+ * Pass the upper triangle of a named matrix as `M.upper_triangle()`, such as the R of
+ * `mat::qr_decompose`: only the upper triangle and the diagonal are read. On a temporary,
+ * `upper_triangle()` returns a full copy, which the general `solve(A, B)` takes instead. Returns
+ * damp::nullopt when a diagonal entry is zero or not finite, under -ffast-math too.
+ *
+ * @param U Upper-triangular view, `M.upper_triangle()`
+ * @param B Right-hand sides, one per column
+ * @return X, or damp::nullopt for a zero or non-finite diagonal entry
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, damp::remove_const_t<T>>>
 solve(const UpperTriangle<N, T>& U, const Matrix<N, M, damp::remove_const_t<T>>& B) {
+    // As solve() on a LowerTriangle: pivots tested on their bits, each entry divided by its pivot.
     if (!detail::usable_pivots<N>(U)) {
         return damp::nullopt;
     }
@@ -303,22 +355,26 @@ solve(const UpperTriangle<N, T>& U, const Matrix<N, M, damp::remove_const_t<T>>&
 }
 
 /**
- * @brief Solve AX = B via Cholesky (A = LLᴴ)
+ * @brief Solves AX = B for a symmetric (Hermitian) positive definite A, by Cholesky, A = L Lᴴ.
  *
- * @p A must be Hermitian positive definite. Returns damp::nullopt if Cholesky
- * fails (cholesky()'s test).
- *
- * L Y = B is swept into the result, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j): one
- * N × M array, built in its optional, and no copy of L. Every pivot cholesky() accepts is
- * positive and finite, so neither sweep tests it again. Each entry is divided by its pivot; a
- * tick's gain multiplies by the pivots' reciprocals instead
- * (detail::cholesky_solve_by_reciprocals(), which says what that costs a design).
+ * About half the work of `lu_solve()`, for a covariance, a Gramian, or a cost Hessian. Only the
+ * lower triangle of A is read. Returns damp::nullopt when `cholesky()` refuses A: not positive
+ * definite to working precision, or a NaN or ±Inf entry.
  *
  * @note Prefer this over forming @f$ A^{-1} @f$ then multiplying.
  * @see cholesky(), solve()
+ *
+ * @param A Symmetric (Hermitian) positive definite matrix
+ * @param B Right-hand sides, one per column
+ * @return X, or damp::nullopt when A is not positive definite
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, T>> cholesky_solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
+    // L Y = B is swept into the result, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j): one
+    // N × M array, built in its optional, and no copy of L. Every pivot cholesky() accepts is
+    // positive and finite, so neither sweep tests it again. Each entry is divided by its pivot; a
+    // tick's gain multiplies by the pivots' reciprocals instead (detail::cholesky_solve_by_reciprocals(),
+    // which says what that costs a design).
     Matrix<N, N, T>                  L{detail::unfilled}; // its strict upper triangle is neither written nor read
     damp::array<scalar_type_t<T>, N> inv{};
     if (!detail::cholesky_lower<false>(A, L, inv)) {
@@ -328,15 +384,23 @@ constexpr damp::optional<Matrix<N, M, T>> cholesky_solve(const Matrix<N, N, T>& 
 }
 
 /**
- * @brief Solve AX = B via pivoted LDLᴴ (P·A·Pᵀ = L·D·Lᴴ, symmetric indefinite)
+ * @brief Solves AX = B for a symmetric (Hermitian) A that need not be definite, by pivoted LDLᴴ.
  *
- * For the symmetric matrices cholesky_solve() refuses: saddle-point / KKT systems
- * @f$ \begin{bmatrix} H & A^\top \\ A & -E \end{bmatrix} @f$ and any other nonsingular
- * indefinite matrix. Each column is permuted, swept through L, D (a 2×2 block solved scaled
- * by its off-diagonal) and Lᴴ, and permuted back. Returns damp::nullopt if ldlt() refuses A.
+ * For the symmetric matrices `cholesky_solve()` refuses: saddle-point and KKT systems
+ * @f$ \begin{bmatrix} H & A^\top \\ A & -E \end{bmatrix} @f$, and any other nonsingular
+ * indefinite matrix. Only the lower triangle of A is read. Returns damp::nullopt when `ldlt()`
+ * refuses A: singular to working precision, or a NaN or ±Inf entry.
  *
  * @note Prefer this over forming @f$ A^{-1} @f$ then multiplying.
  * @see ldlt(), solve()
+ *
+ * @param A Symmetric (Hermitian) nonsingular matrix
+ * @param B Right-hand sides, one per column
+ * @return X, or damp::nullopt when A is singular or not finite
+ *
+ * @par Algorithm
+ * A is factored as P·A·Pᵀ = L·D·Lᴴ (`ldlt()`). Each column of B is permuted, swept through L, D
+ * (a 2×2 block solved scaled by its off-diagonal), and Lᴴ, and permuted back.
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, T>> ldlt_solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
@@ -437,12 +501,17 @@ template<size_t N, size_t M, typename T>
 } // namespace detail
 
 /**
- * @brief Solve AX = B via LU with partial pivoting
+ * @brief Solves AX = B for a square A by LU with partial pivoting.
  *
- * Returns damp::nullopt if the factorization or a triangular solve fails.
+ * Takes any square A, symmetric or not. Returns damp::nullopt when `lu_decomposition()` refuses
+ * A: singular to working precision, or a NaN or ±Inf entry.
  *
  * @note Prefer this over forming @f$ A^{-1} @f$ then multiplying.
  * @see lu_decomposition(), solve()
+ *
+ * @param A Square matrix
+ * @param B Right-hand sides, one per column
+ * @return X, or damp::nullopt when A is singular or not finite
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
@@ -454,23 +523,35 @@ constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, con
 }
 
 /**
- * @brief Solve AX = B — Cholesky when Hermitian, else LU
+ * @brief Solves AX = B for a square A, by Cholesky when A is symmetric (Hermitian) and by LU otherwise.
  *
- * Primary entry for linear solves. Prefer this over inverse() when
- * the goal is @f$ A^{-1} B @f$ rather than the inverse matrix itself.
+ * The one call for a square system. Use it wherever a formula reads @f$ A^{-1} B @f$: it is
+ * cheaper and more accurate than `inverse()` and a product. B holds one right-hand side per
+ * column, a `ColVec` for one. Returns damp::nullopt when A is singular to working precision or
+ * holds a NaN or ±Inf.
  *
- * Cholesky reads only the lower triangle, so its backward error includes the
- * asymmetry of A. The Cholesky path is therefore taken only when each pair
- * aᵢⱼ, conj(aⱼᵢ) agrees to 4·eps of its scale (the tolerance of
- * is_symmetric_or_hermitian() is N·64·eps, meant for validating inputs); any other
- * A goes to LU, which is backward stable. A Hermitian A that Cholesky refuses falls
- * back to LU. An A Hermitian only to N·64·eps (a product such as C·P·Cᵀ + R) that LU
- * refuses falls back to Cholesky, whose per-pivot floor 16·(i+1)·eps is up to 4N times
- * looser than LU's N·64·eps; its backward error is then bounded by that asymmetry.
+ * @code
+ * constexpr Matrix A{{2.0, 1.0}, {1.0, 3.0}};
+ * constexpr ColVec b{3.0, 5.0};
+ * constexpr auto   x = mat::solve(A, b); // optional: x = (0.8, 1.4)
+ * static_assert(x.has_value());
+ * @endcode
  *
- * @return Solution X, or damp::nullopt if both factorizations refuse A
- * @note Compare with MATLAB®'s A \\ B.
+ * @note Compare with MATLAB®'s mldivide(A, B) and linsolve(A, B).
  * @see cholesky_solve(), lu_solve()
+ *
+ * @param A Square matrix
+ * @param B Right-hand sides, one per column
+ * @return X, or damp::nullopt if both factorizations refuse A
+ *
+ * @par Algorithm
+ * Cholesky reads only the lower triangle, so its backward error includes the asymmetry of A. The
+ * Cholesky path is therefore taken only when each pair aᵢⱼ, conj(aⱼᵢ) agrees to 4·ε of its
+ * scale (the tolerance of `is_symmetric_or_hermitian()` is N·64·ε, meant for validating inputs);
+ * any other A goes to LU, which is backward stable. A symmetric A that Cholesky refuses falls back
+ * to LU. An A symmetric only to N·64·ε (a product such as C·P·Cᵀ + R) that LU refuses falls back
+ * to Cholesky, whose per-pivot floor 16·(i+1)·ε is up to 4N times looser than LU's N·64·ε; its
+ * backward error is then bounded by that asymmetry.
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, T>> solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
@@ -489,13 +570,13 @@ constexpr damp::optional<Matrix<N, M, T>> solve(const Matrix<N, N, T>& A, const 
 }
 
 /**
- * @brief Inverse A⁻¹ of a square matrix, by mat::solve(A, I)
+ * @brief Inverts a square matrix by solving AX = I.
  *
- * Solves @f$ A X = I @f$: Cholesky when A is Hermitian positive definite, else LU with partial
- * pivoting, as solve() does. Prefer solve() (or cholesky_solve() and lu_solve()) wherever the
- * inverse is only a step to a product, @f$ A^{-1} b @f$ or @f$ A^{-1} B @f$: a solve is cheaper
- * and more accurate than forming the inverse and multiplying by it. Use this only when the
- * inverse matrix itself is the deliverable.
+ * Solves @f$ A X = I @f$ as `solve()` does: Cholesky when A is symmetric positive definite, else
+ * LU with partial pivoting. Prefer `solve()` (or `cholesky_solve()` and `lu_solve()`) wherever
+ * the inverse is only a step to a product, @f$ A^{-1} b @f$ or @f$ A^{-1} B @f$: a solve is
+ * cheaper and more accurate than forming the inverse and multiplying by it. Use this only when the
+ * inverse matrix itself is the result.
  *
  * @param A Square matrix
  * @return A⁻¹, or damp::nullopt if both factorizations refuse A (A singular or not finite)

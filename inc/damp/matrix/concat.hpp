@@ -8,17 +8,28 @@
 
 /**
  * @file concat.hpp
- * @brief Assembles matrices with deduced sizes: diag, blkdiag, hcat, and vcat.
+ * @brief Assembles matrices from entries and blocks, the sizes deduced: diag, blkdiag, hcat, and vcat.
  *
- * These are the assembly words for weights and augmented plants. They live
- * here (reachable from control.hpp) so firmware does not pull workbench.hpp.
+ * Use these to write a weight, a noise covariance, or an augmented plant as you would on paper,
+ * with no size spelled. `diag` puts entries on a diagonal, and `blkdiag` puts matrices on one.
+ * `hcat` puts matrices side by side, and `vcat` stacks them. Each returns a `Matrix` whose size the
+ * compiler adds up from its arguments, so a block of the wrong size does not compile. They work in
+ * a `constexpr` design and at run time, and come with `control.hpp`, so firmware has them too.
  *
  * @par Example
  * @code
- * constexpr auto Q = diag(1.0, 10.0);                                  // 2×2 weights
- * constexpr auto W = blkdiag(Q, Matrix{{0.5}});                        // 3×3, the sizes deduced
- * constexpr auto M = hcat(Matrix{{1.0}, {2.0}}, Matrix{{3.0}, {4.0}}); // 2×2, side by side
+ * constexpr auto Q = diag(1.0, 10.0);           // 2×2 weights
+ * constexpr auto W = blkdiag(Q, Matrix{{0.5}}); // 3×3, the sizes deduced
+ *
+ * // A plant with an integrator on its output: [A 0; −C 0]
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};
+ * constexpr Matrix C{{1.0, 0.0}};
+ * constexpr auto   Aa = vcat(hcat(A, Matrix<2, 1>{}), hcat(-C, Matrix<1, 1>{})); // 3×3
  * @endcode
+ *
+ * An argument is a `Matrix`, a vector, or a view; give them one scalar. There is no entry-wise
+ * product of two matrices and no Kronecker product yet: `mat::transform` covers a function of one
+ * matrix's entries.
  */
 
 
@@ -48,10 +59,11 @@ constexpr void copy_block(Matrix<R, C, T>& dest, size_t r0, size_t c0, const M& 
 } // namespace detail
 
 /**
- * @brief Square diagonal matrix from scalars: diag(10.0, 0.1, 100.0, 10.0)
+ * @brief Builds a square diagonal matrix from its diagonal entries, `diag(10.0, 0.1, 100.0)`.
  * @ingroup linear_algebra
  *
- * Integral arguments become double so `diag(10, 1, 100)` is a valid Q.
+ * The size is the number of arguments. Integer arguments give a double matrix, so
+ * `diag(10, 1, 100)` is a valid Q.
  *
  * @note Compare with MATLAB®'s diag([a b …]).
  */
@@ -69,7 +81,7 @@ template<detail::diag_scalar... Ts>
 }
 
 /**
- * @brief Square diagonal matrix from an array of diagonal entries
+ * @brief Builds a square diagonal matrix from a `damp::array` of its diagonal entries.
  * @ingroup linear_algebra
  *
  * @note Compare with MATLAB®'s diag(v).
@@ -81,8 +93,13 @@ constexpr Matrix<N, N, T> diag(const damp::array<T, N>& d) noexcept {
 }
 
 /**
- * @brief Square diagonal matrix from a column vector (N ≠ 1; 1×1 uses extract)
+ * @brief Builds a square diagonal matrix from a column vector of two or more entries.
  * @ingroup linear_algebra
+ *
+ * A vector of one entry is a 1×1 matrix, which is square, so `diag` of it returns its diagonal:
+ * the same one entry.
+ *
+ * @note Compare with MATLAB®'s diag(v).
  */
 template<MatrixLike M>
     requires(M::cols() == 1 && M::rows() != 1)
@@ -97,8 +114,10 @@ template<MatrixLike M>
 }
 
 /**
- * @brief Square diagonal matrix from a row vector (N ≠ 1)
+ * @brief Builds a square diagonal matrix from a row vector of two or more entries.
  * @ingroup linear_algebra
+ *
+ * @note Compare with MATLAB®'s diag(v).
  */
 template<MatrixLike M>
     requires(M::rows() == 1 && M::cols() != 1)
@@ -113,8 +132,10 @@ template<MatrixLike M>
 }
 
 /**
- * @brief Main diagonal of a square matrix as a column vector
+ * @brief Returns the diagonal of a square matrix as a column vector, a copy.
  * @ingroup linear_algebra
+ *
+ * `A.diagonal()` is the same entries as a view, which writes them in place.
  *
  * @note Compare with MATLAB®'s diag(A).
  */
@@ -130,8 +151,11 @@ template<MatrixLike M>
 }
 
 /**
- * @brief Block-diagonal assembly of MatrixLike arguments
+ * @brief Places matrices along a diagonal, zeros elsewhere: `blkdiag(Q, R)` is [Q 0; 0 R].
  * @ingroup linear_algebra
+ *
+ * The blocks need not be square: the result has as many rows as theirs add up to, and as many
+ * columns.
  *
  * @note Compare with MATLAB®'s blkdiag.
  */
@@ -154,10 +178,10 @@ template<MatrixLike... Ms>
 }
 
 /**
- * @brief Horizontal concatenation (same row count)
+ * @brief Places matrices with the same number of rows side by side: `hcat(A, B)` is [A B].
  * @ingroup linear_algebra
  *
- * @note Compare with MATLAB®'s [A B] / horzcat.
+ * @note Compare with MATLAB®'s horzcat, or [A B].
  */
 template<MatrixLike M0, MatrixLike... Ms>
     requires((Ms::rows() == M0::rows()) && ...)
@@ -177,10 +201,10 @@ template<MatrixLike M0, MatrixLike... Ms>
 }
 
 /**
- * @brief Vertical concatenation (same column count)
+ * @brief Stacks matrices with the same number of columns, the first on top: `vcat(A, B)` is [A; B].
  * @ingroup linear_algebra
  *
- * @note Compare with MATLAB®'s [A; B] / vertcat.
+ * @note Compare with MATLAB®'s vertcat, or [A; B].
  */
 template<MatrixLike M0, MatrixLike... Ms>
     requires((Ms::cols() == M0::cols()) && ...)

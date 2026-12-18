@@ -7,7 +7,44 @@
 
 /**
  * @file transforms.hpp
- * @brief Transforms three-phase quantities between reference frames (Clarke and Park). */
+ * @brief Transforms three-phase quantities between the abc, αβ, and dq frames (Clarke and Park), and gives their instantaneous power and symmetrical components.
+ *
+ * Clarke, Park, and their inverses map between the frames of field-oriented control (FOC) and of a
+ * grid-tied converter's synchronization:
+ *
+ *   - abc, the three phases, a `ColVec<3, T>`;
+ *   - αβ, two stationary axes, an `AlphaBeta`;
+ *   - dq, two axes that turn with the rotor or the grid, a `DirectQuadrature`;
+ *   - zero, the common mode of the three phases, a scalar (`zero_sequence`), which the inverse
+ *     transforms take for a four-wire system.
+ *
+ * @par Example
+ * @code
+ * const ColVec i_abc{1.0f, -0.5f, -0.5f};                          // phase currents [A]
+ * const float  theta = 0.3f;                                         // rotor electrical angle [rad]
+ * const auto   i_dq = park_transform(clarke_transform(i_abc), theta); // abc → αβ → dq: i_dq.d, i_dq.q
+ * const DirectQuadrature<float> v_dq{.d = 0.0f, .q = 2.0f};         // the current loops' command [V]
+ * const ColVec v_abc = inverse_park_clarke_transform(v_dq, theta);  // dq → αβ → abc
+ * @endcode
+ *
+ * `clarke_park_transform` does the first two steps in one call. θ is in radians and each Park
+ * transform takes its sine and cosine with `damp::sincos`; an angle kept as a `TurnPhase` converts
+ * with `theta.turns() * (2.0f * numbers::pi_v<float>)`.
+ *
+ * The αβ and dq pairs are named structs, so their two components are never swapped, and each
+ * behaves as a complex number, α + jβ or d + jq. The scaling convention, amplitude-invariant by
+ * default or power-invariant, is part of their type: the compiler refuses to mix the two, so power
+ * from a voltage and a current of different conventions does not compile, and the motor pack's
+ * `svm_duty_cycles` (damp/motor/) takes amplitude-invariant volts only. A transform from abc takes
+ * the convention as a template argument; everything after it deduces it from its operand.
+ *
+ * `instantaneous_power` gives p and q from αβ or dq voltages and currents, and
+ * `symmetrical_components` resolves three phasors into their zero, positive, and negative
+ * sequences, for an unbalanced grid or a fault.
+ *
+ * @see https://en.wikipedia.org/wiki/Alpha%E2%80%93beta_transformation
+ * @see https://en.wikipedia.org/wiki/Direct-quadrature-zero_transformation
+ */
 
 
 #include "damp/backend.hpp"
@@ -18,102 +55,71 @@
 namespace damp {
 
 /**
- * @brief Clarke/Park and related three-phase frame transforms (abc, αβ, dq)
- *
  * @defgroup transforms Reference-Frame Transforms
- * @brief Clarke/Park and related three-phase frame transforms (abc, αβ, dq)
- *
- * Clarke, Park, and their inverses map between the reference frames used in
- * field-oriented control (FOC) and grid-tie synchronization:
- *
- *   - abc  three-phase stationary frame (@c ColVec\<3, T\>)
- *   - αβ   two-phase stationary frame (@ref AlphaBeta)
- *   - dq   rotor-synchronous rotating frame (@ref DirectQuadrature)
- *   - zero scalar common-mode / zero-sequence (@ref zero_sequence) — not a third
- *     frame type; optional on the inverse path for four-wire reconstruction
- *
- * Phase quantities live in a @c ColVec\<3, T\> so they compose with the rest of
- * the linear-algebra library; the αβ and dq pairs use named structs so the two
- * orthogonal components never get silently swapped.
- *
- * The scaling convention is part of the αβ/dq type (a template parameter), so
- * the compiler refuses to mix amplitude-invariant and power-invariant quantities
- * — e.g. forming power from a voltage and current of different conventions is a
- * compile error, and SVM accepts only amplitude-invariant volts. Transforms
- * starting from raw abc take the convention as a (defaulted) template argument;
- * everything downstream deduces it from the typed operand.
- *
- * Also provides the phasor-domain symmetrical-component (Fortescue) transform for
- * unbalanced / fault analysis.
- *
- * @see https://en.wikipedia.org/wiki/Alpha%E2%80%93beta_transformation
- * @see https://en.wikipedia.org/wiki/Direct-quadrature-zero_transformation
+ * @brief Groups the three-phase transforms of transforms.hpp: Clarke, Park, and their inverses.
  */
 
 /**
- * @brief Scaling convention for the Clarke/Park family
+ * @brief Selects the scaling of the Clarke and Park transforms, amplitude-invariant or power-invariant.
  * @ingroup transforms
  *
- * Selects the magnitude normalisation of the αβ/dq transforms:
- *   - AmplitudeInvariant (2/3): αβ/dq magnitude equals the peak phase
- *     amplitude. The default; three-phase power is @f$ \frac{3}{2}(v_\alpha i_\alpha
- *     + v_\beta i_\beta) @f$.
- *   - PowerInvariant (√(2/3), "Concordia"): the transform is orthonormal on the
- *     αβ plane, so power is preserved directly — @f$ p = v_\alpha i_\alpha +
- *     v_\beta i_\beta @f$ with no 3/2 factor.
+ * Amplitude-invariant, the default, scales Clarke by 2/3, so the length of αβ and of dq is the
+ * phases' peak, and three-phase power is @f$ \tfrac{3}{2}(v_\alpha i_\alpha + v_\beta i_\beta) @f$.
+ * Power-invariant (Concordia) scales it by √(2/3), which makes the transform orthonormal, so
+ * power is @f$ v_\alpha i_\alpha + v_\beta i_\beta @f$ with no 3/2.
  *
  * @see https://en.wikipedia.org/wiki/Alpha%E2%80%93beta_transformation
  */
 enum class Convention : uint8_t {
-    AmplitudeInvariant,
-    PowerInvariant,
+    AmplitudeInvariant, ///< Keeps the amplitude: |αβ| = |dq| = the phase peak; p = 3/2·(vα·iα + vβ·iβ).
+    PowerInvariant,     ///< Keeps the power (Concordia): |αβ| = √(3/2) × the phase peak; p = vα·iα + vβ·iβ.
 };
 
 /**
- * @brief Direct-quadrature (rotor-frame) component pair
+ * @brief Holds a quantity's d and q components, on axes that turn with the rotor or the grid.
  * @ingroup transforms
  *
- * Behaves as the complex number @f$ d + jq @f$: abs() / arg() give its polar form,
- * conj() / the complex operator* treat it as a phasor, and the additive operators
- * act component-wise. The @p C scaling convention is carried in the type so dq
- * quantities of different conventions cannot be combined.
+ * It behaves as the complex number @f$ d + jq @f$: `abs()` and `arg()` give its polar form,
+ * `conj()` and the product of two pairs treat it as a phasor, and addition and subtraction act on
+ * each component. Its scaling convention @p C is part of the type, so dq quantities of different
+ * conventions cannot be combined.
  */
 template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 struct DirectQuadrature {
     T d{}; ///< d-axis (direct) component
     T q{}; ///< q-axis (quadrature) component
 
-    /** @brief The scaling convention this quantity was produced with. */
+    /** @brief Names the scaling convention this quantity was produced with. */
     static constexpr Convention convention = C;
 
-    /** @brief Phase angle atan2(q, d) [rad]. */
+    /** @brief Returns the angle atan2(q, d) [rad]. */
     [[nodiscard]] constexpr T arg() const { return damp::atan2(q, d); }
 
-    /** @brief Magnitude √(d² + q²). */
+    /** @brief Returns the magnitude √(d² + q²). */
     [[nodiscard]] constexpr T abs() const { return damp::hypot(d, q); }
 
-    /** @brief Component-wise add. */
+    /** @brief Adds @p o to each component in place. */
     constexpr DirectQuadrature& operator+=(const DirectQuadrature& o) {
         d += o.d;
         q += o.q;
         return *this;
     }
 
-    /** @brief Component-wise subtract. */
+    /** @brief Subtracts @p o from each component in place. */
     constexpr DirectQuadrature& operator-=(const DirectQuadrature& o) {
         d -= o.d;
         q -= o.q;
         return *this;
     }
 
-    /** @brief Scale both components by @p s. */
+    /** @brief Scales both components by @p s in place. */
     constexpr DirectQuadrature& operator*=(T s) {
         d *= s;
         q *= s;
         return *this;
     }
 
-    /** @brief Divide both components by `s`: one division, its reciprocal scaling both. */
+    /** @brief Divides both components by @p s in place: one division, its reciprocal scaling both. */
     constexpr DirectQuadrature& operator/=(T s) {
         const T inv = T{1} / s;
         d *= inv;
@@ -121,24 +127,24 @@ struct DirectQuadrature {
         return *this;
     }
 
-    /** @brief Negation (d → −d, q → −q). */
+    /** @brief Negates both components, (−d, −q). */
     [[nodiscard]] constexpr DirectQuadrature operator-() const { return {-d, -q}; }
 
-    /** @brief Complex conjugate d − jq. */
+    /** @brief Returns the complex conjugate d − jq. */
     [[nodiscard]] constexpr DirectQuadrature conj() const { return {d, -q}; }
 
-    /** @brief Component-wise sum. */
+    /** @brief Adds two pairs, component by component. */
     [[nodiscard]] friend constexpr DirectQuadrature operator+(DirectQuadrature a, const DirectQuadrature& b) { return a += b; }
-    /** @brief Component-wise difference. */
+    /** @brief Subtracts two pairs, component by component. */
     [[nodiscard]] friend constexpr DirectQuadrature operator-(DirectQuadrature a, const DirectQuadrature& b) { return a -= b; }
-    /** @brief Scale by @p s. */
+    /** @brief Scales both components by @p s. */
     [[nodiscard]] friend constexpr DirectQuadrature operator*(DirectQuadrature v, T s) { return v *= s; }
-    /** @brief Scale by @p s. */
+    /** @brief Scales both components by @p s, on the left. */
     [[nodiscard]] friend constexpr DirectQuadrature operator*(T s, DirectQuadrature v) { return v *= s; }
-    /** @brief Divide by @p s. */
+    /** @brief Divides both components by @p s. */
     [[nodiscard]] friend constexpr DirectQuadrature operator/(DirectQuadrature v, T s) { return v /= s; }
 
-    /** @brief Complex product, treating both operands as d + jq. */
+    /** @brief Multiplies two pairs as the complex numbers d + jq. */
     [[nodiscard]] friend constexpr DirectQuadrature operator*(const DirectQuadrature& x, const DirectQuadrature& y) {
         return {
             (x.d * y.d) - (x.q * y.q),
@@ -146,52 +152,52 @@ struct DirectQuadrature {
         };
     }
 
-    /** @brief Exact component-wise equality. */
+    /** @brief Compares both components exactly. */
     [[nodiscard]] friend constexpr bool operator==(const DirectQuadrature&, const DirectQuadrature&) = default;
 };
 
 /**
- * @brief Alpha-beta (stationary-frame) component pair
+ * @brief Holds a quantity's α and β components, on two stationary axes.
  * @ingroup transforms
  *
- * Behaves as the complex number @f$ \alpha + j\beta @f$: abs() / arg() give its
- * polar form, conj() / the complex operator* treat it as a phasor, and the
- * additive operators act component-wise. The @p C scaling convention is carried in
- * the type so αβ quantities of different conventions cannot be combined.
+ * It behaves as the complex number @f$ \alpha + j\beta @f$: `abs()` and `arg()` give its polar
+ * form, `conj()` and the product of two pairs treat it as a phasor, and addition and subtraction act
+ * on each component. Its scaling convention @p C is part of the type, so αβ quantities of different
+ * conventions cannot be combined.
  */
 template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 struct AlphaBeta {
     T alpha{}; ///< α-axis component (aligned with phase a)
     T beta{};  ///< β-axis component (leads α by 90°)
 
-    /** @brief The scaling convention this quantity was produced with. */
+    /** @brief Names the scaling convention this quantity was produced with. */
     static constexpr Convention convention = C;
 
-    /** @brief Phase angle atan2(β, α) [rad]. */
+    /** @brief Returns the angle atan2(β, α) [rad]. */
     [[nodiscard]] constexpr T arg() const { return damp::atan2(beta, alpha); }
 
-    /** @brief Magnitude √(α² + β²). */
+    /** @brief Returns the magnitude √(α² + β²). */
     [[nodiscard]] constexpr T abs() const { return damp::hypot(alpha, beta); }
 
-    /** @brief Component-wise add. */
+    /** @brief Adds @p o to each component in place. */
     constexpr AlphaBeta& operator+=(const AlphaBeta& o) {
         alpha += o.alpha;
         beta += o.beta;
         return *this;
     }
-    /** @brief Component-wise subtract. */
+    /** @brief Subtracts @p o from each component in place. */
     constexpr AlphaBeta& operator-=(const AlphaBeta& o) {
         alpha -= o.alpha;
         beta -= o.beta;
         return *this;
     }
-    /** @brief Scale both components by @p s. */
+    /** @brief Scales both components by @p s in place. */
     constexpr AlphaBeta& operator*=(T s) {
         alpha *= s;
         beta *= s;
         return *this;
     }
-    /** @brief Divide both components by `s`: one division, its reciprocal scaling both. */
+    /** @brief Divides both components by @p s in place: one division, its reciprocal scaling both. */
     constexpr AlphaBeta& operator/=(T s) {
         const T inv = T{1} / s;
         alpha *= inv;
@@ -199,24 +205,24 @@ struct AlphaBeta {
         return *this;
     }
 
-    /** @brief Negation (α → −α, β → −β). */
+    /** @brief Negates both components, (−α, −β). */
     [[nodiscard]] constexpr AlphaBeta operator-() const { return {-alpha, -beta}; }
 
-    /** @brief Complex conjugate α − jβ. */
+    /** @brief Returns the complex conjugate α − jβ. */
     [[nodiscard]] constexpr AlphaBeta conj() const { return {alpha, -beta}; }
 
-    /** @brief Component-wise sum. */
+    /** @brief Adds two pairs, component by component. */
     [[nodiscard]] friend constexpr AlphaBeta operator+(AlphaBeta a, const AlphaBeta& b) { return a += b; }
-    /** @brief Component-wise difference. */
+    /** @brief Subtracts two pairs, component by component. */
     [[nodiscard]] friend constexpr AlphaBeta operator-(AlphaBeta a, const AlphaBeta& b) { return a -= b; }
-    /** @brief Scale by @p s. */
+    /** @brief Scales both components by @p s. */
     [[nodiscard]] friend constexpr AlphaBeta operator*(AlphaBeta v, T s) { return v *= s; }
-    /** @brief Scale by @p s. */
+    /** @brief Scales both components by @p s, on the left. */
     [[nodiscard]] friend constexpr AlphaBeta operator*(T s, AlphaBeta v) { return v *= s; }
-    /** @brief Divide by @p s. */
+    /** @brief Divides both components by @p s. */
     [[nodiscard]] friend constexpr AlphaBeta operator/(AlphaBeta v, T s) { return v /= s; }
 
-    /** @brief Complex product, treating both operands as α + jβ. */
+    /** @brief Multiplies two pairs as the complex numbers α + jβ. */
     [[nodiscard]] friend constexpr AlphaBeta operator*(const AlphaBeta& x, const AlphaBeta& y) {
         return {
             (x.alpha * y.alpha) - (x.beta * y.beta),
@@ -224,15 +230,15 @@ struct AlphaBeta {
         };
     }
 
-    /** @brief Exact component-wise equality. */
+    /** @brief Compares both components exactly. */
     [[nodiscard]] friend constexpr bool operator==(const AlphaBeta&, const AlphaBeta&) = default;
 };
 
 /**
- * @brief Zero-sequence (common-mode) scalar of a three-phase set
+ * @brief Returns the zero-sequence (common-mode) part of a three-phase set.
  * @ingroup transforms
  *
- * Projection onto the all-ones axis. Amplitude-invariant (default):
+ * The projection onto the all-ones axis. Amplitude-invariant (default):
  * @f$ v_0 = (a + b + c) / 3 @f$. Power-invariant (Concordia):
  * @f$ v_0 = (a + b + c) / \sqrt{3} @f$.
  *
@@ -256,10 +262,10 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 }
 
 /**
- * @brief Clarke transform (abc → αβ)
+ * @brief Transforms three phase quantities abc into the stationary αβ frame (Clarke).
  * @ingroup transforms
  *
- * Rank-2 projection orthogonal to common mode. Amplitude-invariant by default:
+ * A projection onto the plane orthogonal to the common mode. Amplitude-invariant by default:
  * @f[
  *   \alpha = \frac{2a - b - c}{3}, \qquad \beta = \frac{b - c}{\sqrt{3}}
  * @f]
@@ -290,11 +296,11 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 }
 
 /**
- * @brief Inverse Clarke transform (αβ → abc)
+ * @brief Transforms αβ quantities back into three phases abc (inverse Clarke).
  * @ingroup transforms
  *
  * Reconstructs three phases from αβ and an optional zero-sequence scalar
- * (default 0 — three-wire). Convention is taken from the αβ type.
+ * (default 0, three-wire). The convention is the αβ type's.
  * Amplitude-invariant adds @p zero to every phase; power-invariant uses the
  * transpose of the orthonormal forward matrix.
  *
@@ -327,12 +333,12 @@ constexpr ColVec<3, T> inverse_clarke_transform(const AlphaBeta<T, C>& ab, T zer
 }
 
 /**
- * @brief Park transform (αβ → dq)
+ * @brief Rotates αβ quantities into the dq frame at the electrical angle θ (Park).
  * @ingroup transforms
  *
- * Rotates the stationary αβ frame into the rotor-synchronous dq frame (the
- * rotation is independent of the amplitude/power scaling, so the scaling
- * convention passes through on the type):
+ * Rotates the stationary αβ frame into the rotor-synchronous dq frame, at the cost of one
+ * `damp::sincos` and four products. The rotation does not depend on the scaling, so the
+ * convention passes through on the type:
  * @f[
  *   d =  \alpha\cos\theta + \beta\sin\theta, \qquad
  *   q = -\alpha\sin\theta + \beta\cos\theta
@@ -362,10 +368,10 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 }
 
 /**
- * @brief Inverse Park transform (dq → αβ)
+ * @brief Rotates dq quantities back into the stationary αβ frame (inverse Park).
  * @ingroup transforms
  *
- * Exact inverse of @ref park_transform under the same d-axis / +90° q-lead
+ * The exact inverse of `park_transform`, under the same d-axis / +90° q-lead
  * convention:
  * @f[
  *   \alpha = d\cos\theta - q\sin\theta, \qquad
@@ -389,11 +395,11 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 }
 
 /**
- * @brief Fused Clarke-Park transform (abc → dq)
+ * @brief Transforms three phase quantities abc into the dq frame, Clarke then Park.
  * @ingroup transforms
  *
- * Clarke then Park: maps three-phase stationary quantities to the rotor frame;
- * the usual measurement-side step of an FOC loop.
+ * Maps three-phase stationary quantities to the rotor frame: the measurement side of an FOC
+ * loop.
  *
  * @tparam C  Scaling convention (default amplitude-invariant)
  * @param abc   Phase quantities {a, b, c}
@@ -406,13 +412,12 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 }
 
 /**
- * @brief Fused inverse Park-Clarke transform (dq → abc)
+ * @brief Transforms dq quantities back into three phases abc, inverse Park then inverse Clarke.
  * @ingroup transforms
  *
- * Inverse Park then inverse Clarke: maps rotor-frame quantities to three
- * phases; the usual command-side step of an FOC loop. Convention taken
- * from the input type. Optional @p zero is the same scalar as
- * @ref inverse_clarke_transform (default 0).
+ * Maps rotor-frame quantities to three phases: the command side of an FOC loop. The convention is
+ * the input type's, and the optional @p zero is the same scalar as `inverse_clarke_transform`
+ * takes (default 0).
  *
  * @param dq    dq components
  * @param theta Rotor electrical angle [rad]
@@ -427,51 +432,60 @@ constexpr ColVec<3, T> inverse_park_clarke_transform(
 }
 
 /**
- * @brief Instantaneous active and reactive power
+ * @brief Holds the instantaneous active power p and reactive power q of a three-phase set.
  * @ingroup transforms
  *
- * Three-phase instantaneous power by the Akagi p–q theory. From the αβ voltage
- * and current vectors:
- * @f[
- *   p = k\,(v_\alpha i_\alpha + v_\beta i_\beta), \qquad
- *   q = k\,(v_\beta i_\alpha - v_\alpha i_\beta)
- * @f]
- * @f$ p @f$ is the real power transferred; @f$ q @f$ is the (Akagi) imaginary
- * power that circulates between phases without net transfer. The scale factor
- * @f$ k @f$ is fixed by the operands' convention — @f$ 3/2 @f$ for
- * amplitude-invariant (so the result is true three-phase watts/VAr), @f$ 1 @f$
- * for power-invariant — and voltage and current must share that convention (the
- * type system enforces it).
- *
- * @f$ q @f$ has the complex-power sign @f$ \operatorname{Im}(V I^*) @f$, positive
- * for an inductive load. The 1984 paper defines @f$ q @f$ with the opposite sign;
- * the sign here is the one used by Akagi, Watanabe, and Aredes (2007).
- *
- * @see "Instantaneous Power Theory and Applications to Power Conditioning"
- *      (Akagi, Watanabe, Aredes, 2007)
- * @see H. Akagi, Y. Kanazawa, A. Nabae, "Instantaneous reactive power
- *      compensators comprising switching devices without energy storage
- *      components," IEEE Trans. Ind. Appl., vol. IA-20, no. 3, pp. 625-630, 1984.
+ * `instantaneous_power` gives it from αβ or dq voltages and currents; `abs()`, `arg()`, and
+ * `power_factor()` give the apparent power S, the angle φ, and cos φ. With amplitude-invariant
+ * operands it is in true three-phase watts and VAr.
  */
 template<typename T = float>
 struct InstantaneousPower {
-    T p = {}; ///< [W]   instantaneous active (real) power
-    T q = {}; ///< [VAr] instantaneous reactive (Akagi imaginary) power
+    T p = {}; ///< [W] Instantaneous active (real) power.
+    T q = {}; ///< [VAr] Instantaneous reactive (Akagi imaginary) power, positive for an inductive load.
 
-    /** @brief Apparent power S = √(p² + q²) [VA] — the complex-power magnitude. */
+    /** @brief Returns the apparent power S = √(p² + q²) [VA], the complex power's magnitude. */
     [[nodiscard]] constexpr T abs() const { return damp::hypot(p, q); }
 
-    /** @brief Power-factor angle φ = atan2(q, p) [rad]. */
+    /** @brief Returns the power-factor angle φ = atan2(q, p) [rad]. */
     [[nodiscard]] constexpr T arg() const { return damp::atan2(q, p); }
 
-    /** @brief Power factor cos φ = p / S in [-1, 1] (0 when S = 0). */
+    /** @brief Returns the power factor cos φ = p / S, in [−1, 1] (0 where S = 0). */
     [[nodiscard]] constexpr T power_factor() const {
         const T s = abs();
         return s > T{0} ? p / s : T{0};
     }
 };
 
-/** @copydoc InstantaneousPower */
+/**
+ * @brief Computes the instantaneous active and reactive power of αβ voltages and currents (Akagi's p–q theory).
+ * @ingroup transforms
+ *
+ * From the αβ voltage and current vectors:
+ * @f[
+ *   p = k\,(v_\alpha i_\alpha + v_\beta i_\beta), \qquad
+ *   q = k\,(v_\beta i_\alpha - v_\alpha i_\beta)
+ * @f]
+ * @f$ p @f$ is the real power transferred; @f$ q @f$ is the (Akagi) imaginary
+ * power that circulates between phases without net transfer. The scale factor
+ * @f$ k @f$ is fixed by the operands' convention: @f$ 3/2 @f$ for
+ * amplitude-invariant, so the result is true three-phase watts and VAr, and @f$ 1 @f$
+ * for power-invariant. Voltage and current must share that convention, which their types
+ * enforce.
+ *
+ * @f$ q @f$ has the complex-power sign @f$ \operatorname{Im}(V I^*) @f$, positive
+ * for an inductive load. The 1984 paper defines @f$ q @f$ with the opposite sign;
+ * the sign here is the one used by Akagi, Watanabe, and Aredes (2007).
+ *
+ * @param v αβ voltages
+ * @param i αβ currents, of the same convention
+ * @return p [W] and q [VAr]
+ *
+ * @see "Instantaneous Power Theory and Applications to Power Conditioning"
+ *      (Akagi, Watanabe, Aredes, 2007)
+ * @see "Instantaneous Reactive Power Compensators Comprising Switching Devices without Energy
+ *      Storage Components" (Akagi, Kanazawa, Nabae, 1984), IEEE Trans. Ind. Appl. IA-20(3)
+ */
 template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 [[nodiscard]] constexpr InstantaneousPower<T> instantaneous_power(const AlphaBeta<T, C>& v, const AlphaBeta<T, C>& i) {
     constexpr T k = (C == Convention::PowerInvariant) ? T{1} : static_cast<T>(1.5);
@@ -481,10 +495,10 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 }
 
 /**
- * @brief Instantaneous active and reactive power from dq quantities
+ * @brief Computes the instantaneous active and reactive power of dq voltages and currents.
  * @ingroup transforms
  *
- * The rotor/synchronous-frame form of instantaneous_power():
+ * The rotor-frame form of `instantaneous_power` on αβ:
  * @f[
  *   p = k\,(v_d i_d + v_q i_q), \qquad q = k\,(v_q i_d - v_d i_q)
  * @f]
@@ -501,7 +515,7 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 }
 
 /**
- * @brief Symmetrical (sequence) components of a three-phase phasor set
+ * @brief Holds the zero-, positive-, and negative-sequence phasors of a three-phase set.
  * @ingroup transforms
  *
  * The Fortescue decomposition resolves an unbalanced set of three complex phasors
@@ -518,7 +532,7 @@ struct SequenceComponents {
 };
 
 /**
- * @brief Forward symmetrical-component (Fortescue) transform (abc → 012)
+ * @brief Resolves three phase phasors into their zero-, positive-, and negative-sequence components (Fortescue).
  * @ingroup transforms
  *
  * Decomposes three complex phase phasors into zero/positive/negative sequence
@@ -534,9 +548,8 @@ struct SequenceComponents {
  * @return Sequence components {zero, positive, negative}
  *
  * @see https://en.wikipedia.org/wiki/Symmetrical_components
- * @see C. L. Fortescue, "Method of symmetrical co-ordinates applied to the
- *      solution of polyphase networks," Trans. AIEE, vol. 37, no. 2, pp.
- *      1027-1140, 1918.
+ * @see "Method of Symmetrical Co-ordinates Applied to the Solution of Polyphase Networks"
+ *      (Fortescue, 1918), Trans. AIEE 37(2)
  */
 template<typename T = float>
 [[nodiscard]] constexpr SequenceComponents<T> symmetrical_components(const ColVec<3, complex<T>>& abc) {
@@ -552,7 +565,7 @@ template<typename T = float>
 }
 
 /**
- * @brief Inverse symmetrical-component transform (012 → abc)
+ * @brief Recombines zero-, positive-, and negative-sequence components into three phase phasors.
  * @ingroup transforms
  *
  * Recombines sequence components back into phase phasors:

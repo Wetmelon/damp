@@ -8,7 +8,11 @@
 
 /**
  * @file const_matrix.hpp
- * @brief Holds a matrix known at compile time, whose product with a vector multiplies only its nonzeros. */
+ * @brief Holds a matrix known at compile time, whose product with a vector multiplies only its nonzeros.
+ *
+ * Use a `ConstMatrix` for a matrix you know when you compile, in a tick you write yourself. A
+ * `constexpr` design's `Law` already stores its own matrices this way.
+ */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -71,19 +75,22 @@ constexpr void const_rows_times(ColVec<NR, T>& out, const ColVec<NC, T>& x, damp
 } // namespace detail
 
 /**
- * @brief A matrix that is a constant of its type: no storage, and a product with a vector that has
- *        no term for an entry that is exactly 0.
+ * @brief Holds a matrix known at compile time as a constant of its type, so a product with a vector has no term for an exact 0.
  *
- * @p M is an object with static storage, usable in constant expressions. A runtime that holds this
- * in place of a Matrix reads the same, `A * x`, and the compiler sees every coefficient: a 0 is no
- * code, a 1 needs no multiply. Only exact zeros go; an entry of 1e-20 from a matrix exponential is
- * a term like any other. There is deliberately no `value_type`, so the dense `operator*` for
- * MatrixLike operands cannot pick this up: a product is this one or it does not compile.
+ * Use it in a tick you write, in place of a `Matrix` member that never changes: a fixed
+ * transform, a mixer, or a model. It reads the same, `A * x`, costs no RAM, and the compiler sees
+ * every coefficient: a 0 is no code, and a 1 needs no multiply. Only exact zeros go; an entry of
+ * 1e-20 from a matrix exponential is a term like any other. @p M is a `Matrix` with static
+ * storage, usable in constant expressions. A matrix whose numbers change at run time on a fixed
+ * shape is a `PatternMatrix`.
+ *
+ * It is not a `Matrix`: it multiplies a `ColVec`, and converts to the `Matrix` it holds for
+ * anything else.
  *
  * @code
  * static constexpr Matrix kA{{1.0f, 0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}};
  * ConstMatrix<kA> A;
- * ColVec<2, float> y = A * x; // y₀ = 1·x₀ + 0.5·x₁, y₁ = x₂
+ * const auto y = A * x; // y₀ = x₀ + 0.5·x₁, y₁ = x₂
  * @endcode
  *
  * @tparam M The matrix
@@ -93,19 +100,20 @@ struct ConstMatrix {
     using Stored = damp::remove_cvref_t<decltype(M)>; ///< The matrix's type
     using Scalar = Stored::value_type;                ///< Its scalar
 
-    /** @brief Rows. */
+    /** @brief Returns the number of rows. */
     [[nodiscard]] static constexpr size_t rows() { return Stored::rows(); }
 
-    /** @brief Columns. */
+    /** @brief Returns the number of columns. */
     [[nodiscard]] static constexpr size_t cols() { return Stored::cols(); }
 
-    /** @brief One entry. */
+    /** @brief Returns entry (r, c). */
     [[nodiscard]] constexpr Scalar operator()(size_t r, size_t c) const { return M(r, c); }
 
-    /** @brief The matrix itself, for anything that reads a Matrix. */
+    /** @brief Reads as the matrix itself, for anything that takes a `Matrix`. */
     constexpr operator const Stored&() const { return M; } // NOLINT(google-explicit-constructor): reads as the matrix it is
 
-    /** @brief The nonzero terms of each row, and nothing else. Each store has a constant index, so a small result stays in registers. */
+    // Each store has a constant index, so a small result stays in registers.
+    /** @brief Multiplies a vector by this matrix, with a term for each nonzero entry alone. */
     constexpr ColVec<Stored::rows(), Scalar> operator*(const ColVec<Stored::cols(), Scalar>& x) const {
         ColVec<Stored::rows(), Scalar> out{};
         detail::const_rows_times<M>(out, x, damp::make_index_sequence<Stored::rows()>{});

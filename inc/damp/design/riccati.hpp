@@ -7,20 +7,37 @@
 
 /**
  * @file riccati.hpp
- * @brief Solves the discrete and continuous algebraic Riccati equations, dare and care, and samples a continuous LQ cost (design::discretize_lqr_cost).
+ * @brief Solves the discrete and continuous algebraic Riccati equations, `damp::dare` and `damp::care`, for their stabilizing solutions.
  *
- * dare and care are math tools: they return the stabilizing solution X, certified, and no gain.
- * The LQ law on a plant is design::state_feedback (controllers/state_feedback.hpp, its runtimes in
- * controllers/), which solves through them; MATLAB®'s bare gains [K, S, e] are matlab::lqr, dlqr
- *, and lqry (design::LQRResult).
+ * The algebraic Riccati equations are the steady state of an LQ regulator and of a Kalman filter:
+ * their stabilizing solution X is the cost-to-go matrix of the one and the error covariance of the
+ * other. `dare` and `care` are math tools: they return X, certified, and no gain. To design an LQ
+ * law on a plant, call `design::state_feedback`, which solves through them and returns the gain
+ * and the runtime; for a filter, `design::kalman`. MATLAB®'s bare gains [K, S, e] are
+ * `matlab::lqr`, `matlab::dlqr`, and `matlab::lqry`.
+ *
+ * The solvers are `damp::dare` and `damp::care`, in namespace damp, not `design::`, although the
+ * header is in design/.
  *
  * @par Example
  * @code
- * constexpr Matrix A{{1.0, 0.01}, {0.0, 1.0}};
- * constexpr Matrix B{{0.0}, {0.01}};
- * constexpr auto   S = dare(A, B, Matrix<2, 2>::identity(), Matrix{{1.0}}); // optional: the DARE's solution
- * constexpr auto   X = lyap(Matrix{{0.0, 1.0}, {-2.0, -3.0}}, Matrix<2, 2>::identity()); // A X + X Aᵀ + I = 0
+ * constexpr double kTs = 0.01;
+ * constexpr Matrix A{{1.0, kTs}, {0.0, 1.0}}; // a double integrator, sampled at kTs
+ * constexpr Matrix B{{kTs * kTs / 2.0}, {kTs}};
+ * constexpr Matrix Q{{1.0, 0.0}, {0.0, 1.0}};
+ * constexpr Matrix R{{1.0}};
+ * constexpr auto   X = dare(A, B, Q, R); // optional: the stabilizing solution
+ * static_assert(X.has_value());
+ *
+ * constexpr Matrix Ac{{0.0, 1.0}, {0.0, 0.0}}; // the same plant, continuous
+ * constexpr Matrix Bc{{0.0}, {1.0}};
+ * constexpr auto   Xc = care(Ac, Bc, Q, R);
  * @endcode
+ *
+ * Each returns an empty optional when the weights are not valid, the plant is not stabilizable,
+ * or no solution passes the certificate: a matrix that does not solve the equation is never
+ * returned. The solvers iterate, a number of steps that depends on the data, under fixed caps:
+ * call them in a design, not on a tick. They work in float and in double.
  */
 
 
@@ -1120,7 +1137,7 @@ constexpr design::DesignStatus riccati_failure(
 
 } // namespace detail
 
-/** @brief DARE solver selection for dare(). */
+/** @brief Selects the solver `dare()` uses. */
 enum class DareMethod : uint8_t {
     Auto, ///< SDA when R > 0, QZ when R is singular or SDA fails, then Newton steps from the solution for Q = 0
     SDA,  ///< Structure-preserving doubling: needs R > 0
@@ -1238,52 +1255,36 @@ constexpr RiccatiSolution<NX, T> solve_dare(
 } // namespace detail
 
 /**
- * @brief Solve the Discrete Algebraic Riccati Equation (DARE): a math tool, X and no gain
+ * @brief Solves the discrete algebraic Riccati equation (DARE) for its stabilizing solution X, without a gain.
  *
- * Finds the unique stabilizing solution X to the control-form equation:
+ * Finds the unique stabilizing solution X of the control-form equation
+ * @f[
+ *   A^\top X A - X - (A^\top X B + N)(R + B^\top X B)^{-1}(B^\top X A + N^\top) + Q = 0,
+ * @f]
+ * the cost-to-go matrix of the LQ regulator with weights Q, R, and N. The LQ law around it, its
+ * gain and its runtime, is `design::state_feedback`'s; this is the equation alone.
  *
- *     AᵀXA − X − (AᵀXB + N)(R + BᵀXB)⁻¹(BᵀXA + Nᵀ) + Q = 0
+ * The steady-state Kalman filter solves the same equation on the dual plant. For
+ * @f$ x_{k+1} = A x_k + G w_k @f$ and @f$ y_k = C x_k + v_k @f$, with w of covariance W and v of
+ * covariance V, `dare(A.transpose(), C.transpose(), G * W * G.transpose(), V)` returns P, the
+ * steady-state covariance of the predicted estimate. `design::kalman` returns P with the filter's
+ * gain; call the dual form only when P itself is the goal.
  *
- * The LQ law's own DARE (X = S, B the control input matrix) is design::state_feedback's, which
- * forms the gain and the law around it; this is the equation alone.
- *
- * Filter / estimator DARE (dual). The steady-state Kalman covariance P
- * satisfies the filter Riccati. It is the same solver on the dual plant:
- *
- *     dare(Aᵀ, Cᵀ, Q_eff, R_eff)  →  P
- *
- * with Q_eff = G Q Gᵀ (process) and R_eff = H R Hᵀ (measurement). Prefer
- * design::kalman when the deliverable is the estimator gain L as well as P;
- * call this dual form only when the Riccati matrix itself is the goal.
- *
- * Preconditions (checked internally):
- * - Q symmetric positive semidefinite (Q − N R⁻¹ Nᵀ when R > 0)
- * - R symmetric positive semidefinite (positive definite for SDA), and the joint weight
- *   [[Q, N], [Nᵀ, R]] positive semidefinite
- * - (A, B) stabilizable, and no mode on the unit circle unseen by Q
- *
- * Either method's answer is Newton-polished (riccati_newton_polish(), Hewer's iteration) to the
- * n·ε rounding floor of the residual. With Auto, an SDA whose answer does not certify on a
- * stabilizable pair (a tiny R, or Q = 0 with an unstable A) is retried with QZ, and where QZ's does
- * not either (in float, a large R on an unstable plant) with Hewer's iteration from the solution for Q = 0.
- *
- * The result is certified: the relative residual must be at most 32·n·ε times its
- * rounding floor (riccati_residual_certified()), and A − BK must be Schur stable with no
- * pole on the unit circle to within roundoff (closed_loop_certified()), so a
- * non-stabilizing fixed point (e.g. SDA's X = 0 for Q = 0 with an unstable A, or the maximal solution when Q
- * does not see a marginal mode) returns damp::nullopt. A Schur-stable A − BK is itself the
- * proof that (A, B) is stabilizable; only a closed-loop pole within √eps of the unit circle
- * gets the PBH rank tests, on (A, B) and on the cost's dual, so an uncontrollable marginal
- * mode, or one Q does not see, is rejected wherever roundoff puts its pole in that band,
- * without an eigen/rank pass per open-loop pole.
+ * Returns damp::nullopt, never an X that does not solve the equation, when:
+ * - Q is not symmetric positive semidefinite (Q − N R⁻¹ Nᵀ when R > 0);
+ * - R is not symmetric positive semidefinite (positive definite for SDA), or the joint weight [[Q, N], [Nᵀ, R]] is not positive semidefinite;
+ * - (A, B) is not stabilizable, or a mode on the unit circle is unseen by Q;
+ * - no answer passes the certificate: a small residual and a Schur-stable closed loop A − BK.
  *
  * @note Compare with MATLAB®'s idare(A, B, Q, R, N).
+ * @warning Iterative (data-dependent step count): design time, not a tick.
  *
- * @see dare_sda() — quadratic convergence, requires R > 0
- * @see dare_qz() — the extended symplectic pencil's ordered Schur form, handles R ≥ 0 and a singular A
- * @see design::kalman — filter DARE + steady-state gain L (uses this dual)
- * @see design::state_feedback — the LQ law: the control DARE, its gain K and the runtime
+ * @see design::kalman — the filter's DARE and its steady-state gain (this dual)
+ * @see design::state_feedback — the LQ law: the control DARE, its gain K, and the runtime
  * @see "Optimal Control" (Anderson & Moore, 1990), Chapter 4
+ * @see "Structure-Preserving Algorithms for Periodic Discrete-Time Algebraic Riccati Equations" (Chu et al., 2004)
+ * @see "A Generalized Eigenvalue Approach for Solving Riccati Equations" (Van Dooren, 1981), SIAM J. Sci. Stat. Comput. 2(2)
+ * @see "An iterative technique for the computation of the steady state gains for the discrete optimal regulator" (Hewer, 1971)
  *
  * @param A       State transition matrix (NX × NX)
  * @param B       Input matrix (NX × NU); for the filter dual, pass Cᵀ
@@ -1294,6 +1295,25 @@ constexpr RiccatiSolution<NX, T> solve_dare(
  *                DareMethod::SDA forces SDA (requires R positive definite).
  *                DareMethod::QZ forces QZ (handles R positive semidefinite).
  * @return Solution matrix X (NX × NX, positive semidefinite) or damp::nullopt on failure
+ *
+ * @par Algorithm
+ * Two solvers, each doing what the other does not. SDA, the structure-preserving doubling
+ * algorithm, converges quadratically and needs R > 0. QZ finds the stable deflating subspace of
+ * the extended symplectic pencil by its ordered generalized Schur form; it inverts neither R nor
+ * A, so it takes a singular or tiny R and a singular A. Either answer is polished by Newton steps
+ * (Hewer's iteration) to the n·ε rounding floor of the residual. With `DareMethod::Auto`, an SDA
+ * answer that does not certify on a stabilizable pair (a tiny R, or Q = 0 with an unstable A) is
+ * retried with QZ, and where QZ's does not either (in float, a large R on an unstable plant), with
+ * Hewer's iteration from the solution for Q = 0.
+ *
+ * The result is certified: its relative residual must be at most 32·n·ε times its rounding floor,
+ * and A − BK must be Schur stable with no pole on the unit circle to within roundoff, so a
+ * non-stabilizing fixed point (SDA's X = 0 for Q = 0 with an unstable A, or the maximal solution
+ * when Q does not see a marginal mode) is refused. A Schur-stable A − BK is itself the proof that
+ * (A, B) is stabilizable; only a closed-loop pole within √ε of the unit circle gets the PBH rank
+ * tests, on (A, B) and on the cost's dual, so an uncontrollable marginal mode, or one Q does not
+ * see, is refused wherever roundoff puts its pole in that band, without a rank test per open-loop
+ * pole.
  */
 template<size_t NX, size_t NU, typename T = double>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> dare(
@@ -1344,32 +1364,29 @@ constexpr RiccatiSolution<NX, T> solve_care(
 } // namespace detail
 
 /**
- * @brief Solve the Continuous-time Algebraic Riccati Equation (CARE): a math tool, X and no gain
+ * @brief Solves the continuous algebraic Riccati equation (CARE) for its stabilizing solution X, without a gain.
  *
- * Finds the unique stabilizing solution X to:
+ * Finds the unique stabilizing solution X of
+ * @f[
+ *   A^\top X + X A - (X B + N) R^{-1} (B^\top X + N^\top) + Q = 0,
+ * @f]
+ * the continuous-time counterpart of `dare()`. It gives the continuous gain of
+ * `design::state_feedback` on a continuous plant with no Ts (and `matlab::lqr`); the sampled LQ
+ * designs (LQR, LQI, LQG, and LQGI) discretize the plant and solve `dare()` instead.
  *
- *     AᵀX + XA − (XB + N)R⁻¹(BᵀX + Nᵀ) + Q = 0
+ * Returns damp::nullopt, never an X that does not solve the equation, when:
+ * - Q is not symmetric positive semidefinite, or Q − N R⁻¹ Nᵀ is not;
+ * - R is not symmetric positive definite;
+ * - no stabilizing solution exists ((A, B) not stabilizable, or a mode on the imaginary axis unseen by Q), or none passes the certificate: a small residual and a Hurwitz closed loop A − BK.
  *
- * This is the continuous-time counterpart of dare(). It underpins the continuous gain of
- * design::state_feedback on a continuous plant with no Ts (and matlab::lqr); the sampled LQ
- * designs (LQR/LQI/LQG/LQGI) discretize the plant and use dare() instead.
+ * @note Compare with MATLAB®'s icare(A, B, Q, R) and care(A, B, Q, R).
+ * @warning Iterative (data-dependent iteration count): design time, not a tick.
  *
- * Preconditions (checked internally):
- * - Q symmetric positive semidefinite, and Q − N R⁻¹ Nᵀ positive semidefinite
- * - R symmetric positive definite (CARE forms G = B R⁻¹ Bᵀ)
- *
- * Existence of the stabilizing solution additionally requires (A, B)
- * stabilizable and no mode on the imaginary axis unseen by Q; those are not
- * pre-screened, only used to classify a failure. care() returns damp::nullopt when
- * the Schur reduction does not converge, the stable subspace cannot be isolated,
- * or the computed X fails the residual or closed-loop certificate. A matrix
- * that does not solve the equation is not returned.
- *
- * @note Compare with MATLAB®'s icare(A, B, Q, R) / care(A, B, Q, R).
- *
- * @see care_schur() — ordered Schur (Laub) with symplectic balancing (Benner)
  * @see dare() — the discrete-time counterpart
  * @see "Optimal Control" (Anderson & Moore, 1990), §3.3
+ * @see "A Schur method for solving algebraic Riccati equations" (Laub, 1979), IEEE TAC, https://doi.org/10.1109/TAC.1979.1102178
+ * @see "Symplectic Balancing of Hamiltonian Matrices" (Benner, 2001), SIAM J. Sci. Comput. 22(5), https://doi.org/10.1137/S1064827500367993
+ * @see "On an iterative technique for Riccati equation computations" (Kleinman, 1968)
  *
  * @param A  State matrix (NX × NX)
  * @param B  Input matrix (NX × NU)
@@ -1378,6 +1395,17 @@ constexpr RiccatiSolution<NX, T> solve_care(
  * @param N  Cross-term matrix (NX × NU, default: zero)
  * @return Stabilizing solution X (NX × NX, symmetric positive semidefinite) or
  *         damp::nullopt on failure
+ *
+ * @par Algorithm
+ * Laub's Schur method: the Hamiltonian
+ * @f$ H = \begin{bmatrix} A & -G \\ -Q & -A^\top \end{bmatrix} @f$, @f$ G = B R^{-1} B^\top @f$
+ * (the cross term N folded into A and Q first), is balanced by Benner's symplectic scaling,
+ * reduced to real Schur form, and reordered so its NX stable eigenvalues lead. The leading Schur
+ * vectors @f$ [U_{11}; U_{21}] @f$ span the stabilizing subspace, and
+ * @f$ X = U_{21} U_{11}^{-1} @f$, mapped back from the balanced scaling. X is then polished by
+ * Newton steps (Kleinman's iteration) to the n·ε rounding floor of its residual, and certified as
+ * `dare()`'s is: a relative residual at most 32·n·ε times its rounding floor, and a Hurwitz
+ * A − BK with no pole on the imaginary axis to within roundoff.
  */
 template<size_t NX, size_t NU, typename T = double>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> care(
