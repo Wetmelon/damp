@@ -27,6 +27,7 @@ and [known limitations](docs/known_limitations.md)).
 - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` report each reading's `nis()` and `log_likelihood()`, take an `InnovationGate{.max_nis}` after a reading's `R` that rejects an outlier with nothing changed (`UpdateStatus::rejected`), and take a new process noise with `set_process_noise(Q)`; the EKF and UKF also take `predict(u, dt)` for a step of their own (#532).
 - `ExtendedKalmanFilter` and `UnscentedKalmanFilter` form a reading's innovation with its `Measurement`'s `residual(y, y_hat)` when it has one, so a heading or a bearing near ±π updates the short way round, and `step(h, y, R, u)` predicts and updates in one call (#536).
 - `design::state_feedback` takes `design::DemandLimits{DemandLimit{…}, DemandLimit{…}}`, nested caps on what the gain's terms ask of one state, so a balancer's integral can be held to a share of its lean cap without designing twice; a single cap keeps its type and tick (#254).
+- `FirstOrderSection`, `LowPass`, and `BiquadCascade` return their last output with `last_output()`, as `Biquad` does (#551).
 
 ### Changed
 
@@ -36,7 +37,10 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: internals a user had no use for left the public API (#517): `at_command()` and `anchor_from_point` on the filters, `SmithPredictor`'s model and command ring, the SISO laws' `holds_actuator_limit`, `holds_move_limit`, and `actuator_move()`, the INS patterns, `ins_error_jacobian`, `ins_inject`, and `ins_apply_correction`, and `continuous_lpf_exact_step`, and `Biquad::set_last_output` is gone. `design::extract_modes`, `extract_valleys`, and `extract_frf_features` take the table's length last, deduced: `extract_modes<2>(table)`.
 - `design::state_feedback` takes a singular `R` on a discrete or sampled plant, `R = 0` for cheap control included, where `R + BᵀSB` is positive definite, so a `BrysonWeights` input at +∞ now designs; the gain alone of a continuous plant still needs `R` positive definite (#485).
 - `Matrix`, `ColVec`, `RowVec`, and the status enums (`DesignStatus`, `QPStatus`, `UpdateStatus`, and the others) are `[[nodiscard]]` types, so discarding one that any function returns now warns, where only some functions did (#518).
+- Breaking: `design::lowpass<N>({.cutoff}, Ts)` gives the Butterworth's sections, at any order, and `LowPass` runs them as `Biquad` sections: `LowPassResult` is a `SecondOrderSectionsResult` with the order in its type, which a `BiquadCascade` runs too, and its `.b` and `.a` are gone (#551).
 - Breaking: `ResonanceSpec`'s `.Q` is required, so a notch, a band-pass, or an all-pass whose braces leave it out does not compile, where it was refused at run time (#551).
+- Breaking: a default-constructed `Biquad` or `BiquadCascade` outputs 0 until it has a design, as a `FirstOrderSection`, a `LowPass`, and a refused design do, where it passed its input (#551).
+- Breaking: `BiquadCascade::section(i)` is `section<I>()`, which does not compile for an `I` past the last section, where `i` was not checked, and also returns a section of a `Law` (#551).
 
 ### Fixed
 
@@ -50,6 +54,7 @@ and [known limitations](docs/known_limitations.md)).
 - A float `Biquad` or `BiquadCascade` far below its sample rate settles to its gain at DC within a few ulps, where a second-order section held it to 7e-5 at fs/10⁴ and a first-order one to 0.7% at fs/10⁶ (#531): every section feeds the rounding of its output back, on the 1 − a2 that `BiquadResult` now carries beside its sums.
 - `design::mhe(...).as<float>()` deploys a design whose window factor holds in float, such as one with a small Q/R on every channel, where it refused every design whose Hessian did not factor in float though the runtime never factors it; one whose factor keeps less than half of float's digits is still refused (#501).
 - Pole placement (`Poles`, `JordanPoles`, `ObserverPoles`, `matlab::place`) places a plant whose states' or inputs' units are far apart, where float refused up to a third of such requests or called a B of full rank singular (#510): it places on the plant rescaled by powers of two, so multi-input gains change.
+- A float `LowPass` far below its sample rate settles within a few ulps of its gain at DC, where its one difference equation of order 2 settled up to 6% off and a lower cutoff was refused (#551).
 
 ## [0.6.1] — 2026-12-17
 

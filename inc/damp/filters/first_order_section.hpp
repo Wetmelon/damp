@@ -403,6 +403,9 @@ public:
         e1_ = T{0};
     }
 
+    /** @brief Returns the last output, y[n−1] of the delay line. */
+    [[nodiscard]] constexpr T last_output() const { return y1_; }
+
 private:
     static constexpr bool kB0 = detail::section_holds<Store, T>(&Store::Set::b0);    ///< b₀ is a term
     static constexpr bool kBdc = detail::section_holds<Store, T>(&Store::Set::b_dc); ///< β is

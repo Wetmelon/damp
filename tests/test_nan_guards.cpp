@@ -205,7 +205,7 @@ TEST_SUITE("NaN guards") {
         fir.b[4] = big;
         CHECK(FirFilter<16, float>{fir}.step(1.0f) == 0.0f);
         auto lpf = design::lowpass<2>({.cutoff = 100.0}, 1e-3);
-        lpf.b[0] = big;
+        lpf.sections[0].b0 = big;
         CHECK(LowPass<2, float>{lpf}.step(1.0f) == 0.0f);
         auto first = design::highpass_1st({.cutoff = 10.0}, 1e-3);
         first.b0 = big;

@@ -14,8 +14,8 @@
  *
  * | Need | Design | Runtime | Header |
  * | ---- | ------ | ------- | ------ |
- * | Low-pass (Butterworth), order 1–4, one direct form | `design::lowpass<N>({.cutoff = fc}, Ts)` | `LowPass` | iir_design.hpp |
- * | The same low-pass, any order, in sections | `design::lowpass_sections<N>({.cutoff = fc}, Ts)` | `BiquadCascade` | iir_design.hpp |
+ * | Low-pass (Butterworth), any order | `design::lowpass<N>({.cutoff = fc}, Ts)` | `LowPass` | iir_design.hpp |
+ * | The same low-pass, its sections retuned one at a time | `design::lowpass_sections<N>({.cutoff = fc}, Ts)` | `BiquadCascade` | iir_design.hpp |
  * | High-pass / washout or low-pass, order 1 | `design::highpass_1st({.cutoff = fc}, Ts)`, `design::lowpass_1st({.cutoff = fc}, Ts)` | `FirstOrderSection` | iir_design.hpp |
  * | High-pass, any order (Butterworth) | `design::highpass_sections<N>({.cutoff = fc}, Ts)` | `BiquadCascade` | iir_design.hpp |
  * | One second-order shape | `design::lowpass_2nd`, `highpass_2nd`, `bandpass`, `notch`, `allpass`, `peaking`, `lowshelf`, `highshelf` | `Biquad` | iir_design.hpp |
@@ -33,8 +33,8 @@
  * | A tone's frequency, tracked | `design::sogi_fll({.frequency = f0}, Ts)` | `SOGIFLL` | sogi.hpp |
  * | One frequency's amplitude and phase | | `Goertzel`, `HarmonicAnalyzer` | spectral.hpp |
  *
- * Above second order, run a filter as sections rather than one direct form: rounding in a
- * direct form's coefficients moves poles near z = 1 far more than it moves them in a section.
+ * Every IIR runtime runs sections, of first or second order: rounding in one direct form's coefficients
+ * moves poles near z = 1 far more than it moves them in a section.
  * An IIR runtime's own header (biquad.hpp, first_order_section.hpp, lowpass.hpp) holds it and its
  * design's result, and reaches no design. The phase-locked loops (pll.hpp) close a PI loop, so they
  * are exported by control.hpp.

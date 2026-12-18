@@ -174,7 +174,7 @@ private:
 namespace detail {
 
 /**
- * @brief A biquad's coefficients as its tick runs them, and its period: the members a Biquad holds, or the constants of a `constexpr` design's Law<kRes, T>. The default passes its input.
+ * @brief A biquad's coefficients as its tick runs them, and its period: the members a Biquad holds, or the constants of a `constexpr` design's Law<kRes, T>. The default outputs 0, as a refused design does.
  *
  * The numerator and the denominator at z = 1 in place of b1 and a1, and 1 − a2 in place of a2: each small where
  * the poles are next to the unit circle, and held with its own relative precision (Biquad).
@@ -183,19 +183,13 @@ template<typename T, bool Checked = false>
 struct BiquadSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
-    T b0{T{1}};           ///< On x[n] − x[n−1]
+    T b0{T{0}};           ///< On x[n] − x[n−1]
     T b2{T{0}};           ///< On −(x[n−1] − x[n−2])
-    T b_dc{T{1}};         ///< b0 + b1 + b2, the numerator at z = 1, on x[n−1]
+    T b_dc{T{0}};         ///< b0 + b1 + b2, the numerator at z = 1, on x[n−1]
     T a_dc{T{1}};         ///< 1 + a1 + a2, the denominator at z = 1, on −y[n−1]
     T one_minus_a2{T{1}}; ///< 1 − a2, on −(y[n] − y[n−1]) in the value the section holds
     T Ts{T{0}};           ///< [s] The sample time
 };
-
-/** @brief The set of a refused design at @p Ts: it outputs 0. */
-template<typename T, bool Checked>
-[[nodiscard]] constexpr BiquadSet<T, Checked> silent_biquad_set(T Ts) {
-    return {.b0 = T{0}, .b_dc = T{0}, .Ts = Ts};
-}
 
 /**
  * @brief 1 − a2 as a section runs it: the result's own where it agrees with a2 to 16 ε of the taps, else 1 − a2
@@ -344,7 +338,7 @@ class Biquad {
     static constexpr bool kFed = detail::section_holds<Store, T>(&Store::Set::one_minus_a2); ///< The rounding of y is fed back: on a `constexpr` design's Law where a₂ is not 1, which a section on the circle is
 
 public:
-    /** @brief Constructs a filter with no design: it returns its input and is not valid() until set_gains installs one. */
+    /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr Biquad() = default;
 
     /** @brief Constructs the filter from a design in another scalar: its sums at z = 1 are formed in that scalar and rounded once. */
@@ -380,7 +374,7 @@ public:
         k_.set = {.b0 = static_cast<T>(o.k_->b0), .b2 = static_cast<T>(o.k_->b2), .b_dc = static_cast<T>(o.k_->b_dc), .a_dc = static_cast<T>(o.k_->a_dc), .one_minus_a2 = static_cast<T>(o.k_->one_minus_a2), .Ts = static_cast<T>(o.k_->Ts)};
         valid_ = detail::biquad_set<T>(o.gains()).has_value(); // not one whose coefficients overflow this scalar, or whose poles it loses
         if (o.valid() && !valid_) {
-            k_.set = detail::silent_biquad_set<T, Store::Set::checked>(k_.set.Ts); // a refused design outputs 0
+            k_.set = {.Ts = k_.set.Ts}; // a refused design outputs 0
         }
     }
 
@@ -473,9 +467,7 @@ private:
     template<typename U>
     constexpr void construct(const design::BiquadResult<U>& c) {
         if constexpr (kHeld) {
-            if (!detail::design_runs(c.success, c.status, set_gains(c))) {
-                k_.set = detail::silent_biquad_set<T, Store::Set::checked>(k_.set.Ts); // a refused design outputs 0, not its input
-            }
+            static_cast<void>(detail::design_runs(c.success, c.status, set_gains(c))); // a refused design leaves the default coefficients: the output is 0
         } else {
             static_cast<void>(detail::design_runs(c.success, c.status));
         }
@@ -524,8 +516,8 @@ Biquad(const design::BiquadResult<T>&) -> Biquad<T>;
  * The delay lines start at 0, as if the input had been 0 before the first sample. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
  * the filter outputs 0 and valid() is false.
  *
- * `set_gains`, `set_section`, `section(i)`, and `step(x, n_active)` need the coefficients as members, so
- * `Law<kRes, T>` does not have them.
+ * `set_gains`, `set_section`, and `step(x, n_active)` need the coefficients as members, so `Law<kRes, T>`
+ * does not have them. `section<I>()` returns one section, on every spelling.
  *
  * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
  *       every output, until reset(). Check the readings before the filter, with damp::isfinite.
@@ -563,7 +555,7 @@ class BiquadCascade {
     };
 
 public:
-    /** @brief Constructs a cascade with no design: it returns its input and is not valid() until every section has a design. */
+    /** @brief Constructs a cascade with no design: it outputs 0 and is not valid() until every section has a design. */
     constexpr BiquadCascade() = default;
 
     /** @brief Constructs the cascade from a design in another scalar: each section's sums are formed in that scalar and rounded once (Biquad). */
@@ -612,7 +604,7 @@ public:
     }
 
     /** @brief Returns the sample time its design was made for [s]. */
-    [[nodiscard]] constexpr T sample_time() const { return section_at<0>().sample_time(); }
+    [[nodiscard]] constexpr T sample_time() const { return section<0>().sample_time(); }
 
     /** @brief Filters one sample through every section and returns the output. */
     constexpr T step(T x) {
@@ -682,26 +674,45 @@ public:
     }
 
     /**
-     * @brief Returns section i, to reset it alone, for example.
+     * @brief Returns section I, to reset it alone, for example.
      *
-     * i must be below NSections: it is not checked.
+     * An I past the last section does not compile: `cascade.section<1>().reset()`.
+     *
+     * @tparam I The section, from 0.
      */
-    [[nodiscard]] constexpr Biquad<T>& section(size_t i)
-        requires kHeld
-    {
-        return sections_[i];
+    template<size_t I>
+        requires(I < NSections)
+    [[nodiscard]] constexpr auto& section() {
+        if constexpr (kHeld) {
+            return sections_[I];
+        } else {
+            return damp::get<I>(sections_);
+        }
     }
 
     /**
-     * @brief Returns section i, to read its coefficients.
+     * @brief Returns section I, to read its coefficients or its last output.
      *
-     * i must be below NSections: it is not checked.
+     * An I past the last section does not compile.
+     *
+     * @tparam I The section, from 0.
      */
-    [[nodiscard]] constexpr const Biquad<T>& section(size_t i) const
-        requires kHeld
-    {
-        return sections_[i];
+    template<size_t I>
+        requires(I < NSections)
+    [[nodiscard]] constexpr const auto& section() const {
+        if constexpr (kHeld) {
+            return sections_[I];
+        } else {
+            return damp::get<I>(sections_);
+        }
     }
+
+    /**
+     * @brief Returns the last output, y[n−1] of the last section: what the last step(x) returned.
+     *
+     * A step(x, n_active) that skips the last section leaves it where it was.
+     */
+    [[nodiscard]] constexpr T last_output() const { return section<NSections - 1>().last_output(); }
 
     /** @brief Clears every section's delay line and keeps the coefficients. */
     constexpr void reset() {
@@ -721,9 +732,7 @@ private:
     template<typename U>
     constexpr void construct(const design::SecondOrderSectionsResult<NSections, U>& result) {
         if constexpr (kHeld) {
-            if (!detail::design_runs(result.success, result.status, set_gains(result))) {
-                sections_[0] = Biquad<T>(detail::refused<design::BiquadResult<T>>(design::DesignStatus::invalid_parameter)); // a refused design outputs 0, not its input
-            }
+            static_cast<void>(detail::design_runs(result.success, result.status, set_gains(result))); // a refused design leaves sections with no design: the output is 0
         } else {
             static_cast<void>(detail::design_runs(result.success, result.status));
         }
@@ -739,17 +748,7 @@ private:
     /** @brief Each section's coefficients, in order. */
     template<size_t... I>
     [[nodiscard]] constexpr damp::array<design::BiquadResult<T>, NSections> section_gains(damp::index_sequence<I...> /*sections*/) const {
-        return {section_at<I>().gains()...};
-    }
-
-    /** @brief Section @p I, from the array or the tuple. */
-    template<size_t I>
-    [[nodiscard]] constexpr const auto& section_at() const {
-        if constexpr (kHeld) {
-            return sections_[I];
-        } else {
-            return damp::get<I>(sections_);
-        }
+        return {section<I>().gains()...};
     }
 
     Sections sections_{}; ///< Each section: its coefficients, members or constants of the type, and its delay line

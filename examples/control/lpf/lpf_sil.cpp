@@ -19,8 +19,8 @@
 using namespace damp;
 using namespace damp::examples_lpf;
 
-static constinit LowPass lpf{coeffs1.as<float>()};  // the sketch's filter
-static constinit LowPass lpf2{coeffs2.as<float>()}; // the second-order Butterworth
+static constinit Law<coeffs1, float> lpf;  // the sketch's filter
+static constinit Law<coeffs2, float> lpf2; // the second-order Butterworth
 
 namespace {
 

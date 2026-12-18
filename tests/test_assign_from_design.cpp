@@ -91,7 +91,7 @@ TEST_SUITE("assign from design") {
     TEST_CASE("a double design converts into a float runtime under constinit") {
         CHECK(pid.gains().Kp == doctest::Approx(2.0f));
         CHECK(observer.valid());
-        CHECK(static_cast<double>(lowpass.step(1.0f)) == doctest::Approx(kLowPass.b[0]).epsilon(1e-6));
+        CHECK(static_cast<double>(lowpass.step(1.0f)) == doctest::Approx(kLowPass.sections[0].b0).epsilon(1e-6));
         CHECK(static_cast<double>(highpass.step(1.0f)) == doctest::Approx(kHighPass.b0).epsilon(1e-6));
         CHECK(static_cast<double>(notch.step(1.0f)) == doctest::Approx(kNotch.b0).epsilon(1e-6));
         const Chirp chirp_d{kChirp}; // deduces Chirp<double>

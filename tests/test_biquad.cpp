@@ -38,6 +38,10 @@ double biquad_mag(const design::BiquadResult<double>& c, double f, double Ts) {
 
 constexpr double Ts = 1.0 / 1000.0; // 1 kHz
 
+/// Whether the cascade @p C has a section @p I to return.
+template<typename C, size_t I>
+concept has_section = requires(C& c) { c.template section<I>(); };
+
 // Closed-form gains at the band edges, evaluated from the *stored* coefficients
 // the way the difference equation does (z = +1 at DC, z = −1 at Nyquist). These
 // are the exact identities a fast-math reassociation could disturb.
@@ -302,17 +306,17 @@ TEST_SUITE("Second-order sections") {
         }
     }
 
-    TEST_CASE("lowpass_sections<4> matches the direct-form design::lowpass<4>") {
-        const auto sos = design::lowpass_sections<4>({.cutoff = 30.0}, Ts);
-        const auto df = design::lowpass<4>({.cutoff = 30.0}, Ts);
-        REQUIRE(sos.success);
-        REQUIRE(df.success);
-        BiquadCascade      cascade{sos};
-        LowPass<4, double> direct{df};
+    TEST_CASE("a cascade runs design::lowpass<4> as LowPass does") {
+        const auto lp = design::lowpass<4>({.cutoff = 30.0}, Ts);
+        REQUIRE(lp.success);
+        BiquadCascade cascade{lp}; // a LowPassResult is its sections
+        static_assert(std::is_same_v<decltype(cascade), BiquadCascade<2, double>>);
+        LowPass low{lp};
         for (size_t n = 0; n < 400; ++n) {
             const double x = (n < 200) ? 1.0 : -0.5;
-            CHECK(cascade.step(x) == doctest::Approx(direct.step(x)).epsilon(1e-9)); // its sections multiplied out
+            CHECK(cascade.step(x) == doctest::Approx(low.step(x)).epsilon(1e-12));
         }
+        CHECK(cascade.last_output() == doctest::Approx(low.last_output()).epsilon(1e-12));
     }
 
     TEST_CASE("Butterworth sections run from the lowest Q to the highest") {
@@ -455,7 +459,8 @@ TEST_SUITE("Second-order sections") {
         BiquadCascade<2, double> cascade{};
         CHECK_FALSE(cascade.valid());
         CHECK(cascade.set_section(0, at(Ts)));
-        CHECK_FALSE(cascade.valid()); // the second section has no design yet: it passes its input
+        CHECK_FALSE(cascade.valid()); // the second section has no design yet: it outputs 0
+        CHECK(cascade.step(1.0) == 0.0);
         CHECK_FALSE(cascade.set_section(1, at(2.0 * Ts)));
         CHECK(cascade.set_section(1, at(Ts)));
         CHECK(cascade.valid());
@@ -463,6 +468,26 @@ TEST_SUITE("Second-order sections") {
         CHECK_FALSE(BiquadCascade<2, double>{damp::array<design::BiquadResult<double>, 2>{at(Ts), at(2.0 * Ts)}}.valid());
         CHECK(cascade.set_gains(design::lowpass_sections<4>({.cutoff = 50.0}, 2.0 * Ts))); // a redesign of both moves it
         CHECK(cascade.sample_time() == 2.0 * Ts);
+    }
+
+    TEST_CASE("section<I>() returns one section, on members and on a Law, and an I past the last does not compile") {
+        static constexpr auto    sos = design::lowpass_sections<4>({.cutoff = 50.0}, 1e-3);
+        BiquadCascade<2, double> cascade{sos};
+        Law<sos, double>         law;
+        for (int k = 0; k < 10; ++k) {
+            CHECK(cascade.step(1.0) == doctest::Approx(law.step(1.0)).epsilon(1e-12));
+        }
+        CHECK(cascade.section<1>().last_output() == cascade.last_output());
+        CHECK(law.section<1>().last_output() == doctest::Approx(cascade.last_output()).epsilon(1e-12));
+        CHECK(cascade.section<0>().gains().a2 == doctest::Approx(sos.sections[0].a2).epsilon(1e-15));
+        cascade.section<0>().reset();
+        law.section<0>().reset();
+        CHECK(cascade.section<0>().last_output() == 0.0);
+        CHECK(law.section<0>().last_output() == 0.0);
+        CHECK(cascade.section<1>().last_output() > 0.0); // the other kept its delay line
+        static_assert(has_section<BiquadCascade<2, double>, 1>);
+        static_assert(!has_section<BiquadCascade<2, double>, 2>);
+        static_assert(!has_section<Law<sos, double>, 2>);
     }
 
     TEST_CASE("designs and cascades are constexpr; a cascade deduces from its design") {

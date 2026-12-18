@@ -736,9 +736,8 @@ constexpr TransferFunctionResult<3, 3, T> lowpass_2nd(const SecondOrderSpec<T>& 
  * A cutoff far below the sample rate needs care in float. The denominator at DC, 1 + a1 + a2, is about
  * (2π·fc·Ts)², the small remainder of terms of size 2. At fc·Ts = 1e-4 float holds it to about 15 %, which
  * moves the cutoff by up to 7 %. Below about 5e-5 half of it can be lost, and the design is refused, made in
- * float or converted with `.as<float>()`. A section designed in double and converted has a DC gain as far off
- * as that remainder. A design made in float keeps the DC gain at 1, and so does `design::lowpass`, which
- * rescales its numerator when it is converted. Run a cutoff that low in double.
+ * float or converted with `.as<float>()`. The DC gain stays 1 either way: the result carries its sums at z = 1,
+ * rounded once, which Biquad runs on. Run a cutoff that low in double.
  *
  * @param spec The cutoff [Hz], inside (0, Nyquist), and Q, finite and positive.
  * @param Ts The sample time [s], finite and positive.
@@ -1160,12 +1159,8 @@ constexpr BiquadResult<T> first_order_section(const FirstOrderSectionResult<T>& 
  * flat, the gain at the cutoff is −3 dB exactly, and above it the filter rolls off at 20·N dB per decade.
  * The DC gain of each section is 1.
  *
- * `design::lowpass` designs the same filter for orders 1 to 4 as one difference equation. Choose the
- * sections instead in two cases:
- * - The order is above 4.
- * - The order is 3 or 4, the filter runs in float, and the cutoff is below about a hundredth of the
- *   sample rate. The rounding of one difference equation then moves its poles far enough to distort the
- *   filter or make it unstable. Each section holds only its own pole pair, which the rounding moves little.
+ * `design::lowpass` designs the same sections with the order in the result's type, which LowPass runs.
+ * Choose `lowpass_sections` for a BiquadCascade, to retune its sections one at a time or run some of them.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -1292,16 +1287,16 @@ constexpr void multiply_section(damp::array<T, N>& p, T c1, T c2) {
 /**
  * @brief Designs the continuous Butterworth low-pass of order N, for an analysis in s.
  *
- * Designs a Butterworth low-pass of order 1 to 4, the filter with the flattest passband for its order.
- * The DC gain is 1, the gain at the cutoff is −3 dB, and above it the filter rolls off at 20·N dB per
- * decade. For a higher order, or a low cutoff in float, use `design::lowpass_sections`.
+ * Designs a Butterworth low-pass, the filter with the flattest passband for its order. The DC gain is 1,
+ * the gain at the cutoff is −3 dB, and above it the filter rolls off at 20·N dB per decade.
  *
- * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
+ * The result is a transfer function in s, of order 1 to 4, to analyze a loop with. Give `Ts` for a filter
+ * to run, of any order.
  *
  * @tparam N The order of the filter, 1 to 4.
  * @param spec The cutoff [Hz], finite and positive.
  * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
- *         coefficients of the sampled filter, in a LowPassResult.
+ *         sections of the sampled filter, in a LowPassResult.
  *
  * @par Errors
  * - `invalid_parameter`: the cutoff is not finite and positive.
@@ -1335,10 +1330,11 @@ constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& s
 }
 
 /**
- * @brief Designs the sampled Butterworth low-pass of order N as one difference equation, which LowPass
- *        runs.
+ * @brief Designs the sampled Butterworth low-pass of order N, which LowPass runs in sections.
  *
- * With `Ts`, the gain at the cutoff is −3 dB exactly, however close the cutoff is to Nyquist.
+ * With `Ts`, the gain at the cutoff is −3 dB exactly, however close the cutoff is to Nyquist. The filter is
+ * the sections of `design::lowpass_sections`, which LowPass runs as Biquad sections, at any order: in float,
+ * far below the sample rate too.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -1346,65 +1342,29 @@ constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& s
  * static constinit Law<kSmooth, float> smooth; // each tick: y = smooth.step(x);
  * @endcode
  *
- * `design::lowpass_sections` designs the same filter as a cascade of sections. Choose it for an order
- * above 4, and for order 3 or 4 in float with a cutoff below about a hundredth of the sample rate. The
- * rounding of one difference equation moves poles near z = 1 far more than it moves them in a section.
- * In float, an order-3 design can be refused below about fc·Ts = 1e-3, and an order-4 design below about
- * 4e-3.
+ * `design::lowpass_sections` designs the same sections for a BiquadCascade, which can retune them one at a
+ * time and run some of them.
  *
- * @tparam N The order of the filter, 1 to 4.
+ * @tparam N The order of the filter, 1 or more.
  * @param spec The cutoff [Hz], inside (0, Nyquist).
  * @param Ts The sample time [s], finite and positive.
- * @return The coefficients of the difference equation and its sample time (@ref LowPassResult).
+ * @return The sections, (N + 1)/2 of them, and their sample time (@ref LowPassResult).
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so close to 0 or to Nyquist that
- *   the coefficients rounded to `T` do not give a stable filter.
+ * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so far below the sample rate that
+ *   `T` does not hold the poles of a section (`design::lowpass_2nd` gives the limit).
  *
  * @par Algorithm
- * The sampled filter is the cascade of `design::lowpass_sections` with its denominators multiplied out.
- * The bilinear transform puts every zero at @f$z = -1@f$, so the numerator is @f$g\,(1 + z^{-1})^N@f$, and
- * @f$g@f$ is set from the rounded denominator for a DC gain of 1. The design then checks that the rounded
- * denominator has every root inside the unit circle.
+ * The sections are those of `design::lowpass_sections`: the prewarped Tustin design of each pole pair, and of
+ * the real pole for an odd order, each with a DC gain of 1.
  *
- * @note Compare with MATLAB®'s `butter(N, 2 * fc * Ts)`.
+ * @note Compare with MATLAB®'s `[z, p, k] = butter(N, 2 * fc * Ts); sos = zp2sos(z, p, k)`.
  */
 template<size_t N, typename T = double>
-    requires(N >= 1 && N <= 4)
+    requires(N >= 1)
 constexpr LowPassResult<N, T> lowpass(const CutoffSpec<T>& spec, T Ts) {
-    using Result = LowPassResult<N, T>;
-    const auto sos = lowpass_sections<N>(spec, Ts);
-    if (!sos.success) {
-        return detail::refused<Result>(sos.status);
-    }
-    damp::array<T, N + 1> den{T{1}};
-    for (const auto& c : sos.sections) {
-        detail::multiply_section(den, c.a1, c.a2);
-    }
-    // Certify the coefficients as rounded to T: near fc = 0 or Nyquist a float direct form
-    // cannot hold the poles inside the unit circle, even from exact coefficients.
-    if (!detail::schur_stable(den)) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter);
-    }
-    // b = g·(1 + z⁻¹)^N with Σb = 1 + Σa: unit DC gain by construction, as in lowpass_2nd.
-    // Summed in double: 1 + Σa nearly cancels, and in float -ffast-math's summation order alone
-    // moves the DC gain by a percent.
-    double dc_sum = 0.0;
-    for (const T d : den) {
-        dc_sum += static_cast<double>(d);
-    }
-    const T g = static_cast<T>(dc_sum / static_cast<double>(size_t{1} << N));
-    Result  out{.Ts = Ts};
-    T       binomial{1};
-    for (size_t k = 0; k <= N; ++k) {
-        out.b[k] = binomial * g;
-        binomial = binomial * static_cast<T>(N - k) / static_cast<T>(k + 1);
-    }
-    for (size_t k = 0; k < N; ++k) {
-        out.a[k] = den[k + 1];
-    }
-    return detail::set_status(out, DesignStatus::ok);
+    return LowPassResult<N, T>{lowpass_sections<N>(spec, Ts)};
 }
 
 // ---- Audio EQ (RBJ cookbook): peaking, low shelf, high shelf ---------------
