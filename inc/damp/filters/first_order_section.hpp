@@ -54,15 +54,15 @@ template<typename Store, typename T>
 }
 
 /** @brief A section's β·x[n−1] + b₀·Δx[n], without a term whose coefficient is not held (section_holds): exactly 0 on a `constexpr` design's Law. */
-template<bool Bdc, bool B0, typename T>
+template<bool Bdc, bool HasB0, typename T>
 [[nodiscard]] constexpr T section_rise(T b_dc, T b0, T x1, T dx) {
-    if constexpr (Bdc && B0) {
+    if constexpr (Bdc && HasB0) {
         return (b_dc * x1) + (b0 * dx);
     } else if constexpr (Bdc) {
         static_cast<void>(b0);
         static_cast<void>(dx);
         return b_dc * x1;
-    } else if constexpr (B0) {
+    } else if constexpr (HasB0) {
         static_cast<void>(b_dc);
         static_cast<void>(x1);
         return b0 * dx;
