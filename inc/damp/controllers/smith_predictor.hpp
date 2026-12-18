@@ -206,8 +206,11 @@ struct [[nodiscard]] SmithPredictorResult {
 
 namespace detail {
 
-/** @brief The options design::smith_predictor takes after its primary: its PID's, which it forwards to design::pid and its check. */
-using smith_predictor_options = pid_options;
+/**
+ * @brief The options design::smith_predictor takes after its primary: its PID's but the InputDelay,
+ *        which is the predictor's own positional argument. It forwards them to design::pid and its check.
+ */
+using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
 
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>
@@ -357,8 +360,13 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
         "or the gains you have, Parallel{...} or Standard{...}. Its options follow it, smith_predictor(model, Ts, delay, primary, opts...); "
         "the form without a primary (SIMC's PI, tau_c = tau) takes none."
     );
+    constexpr bool kSecondDelay = detail::option_count<kind::InputDelay, Opts...> > 0;
+    static_assert(
+        !kSecondDelay,
+        "A Smith predictor's delay is its third argument, smith_predictor(model, Ts, InputDelay<N>{theta}, primary, opts...): its primary is tuned on the delay-free plant and takes none."
+    );
     const T seconds = detail::channel_seconds<T>(delay.seconds, 0);
-    if constexpr (kAmigo || !kPrimary) {
+    if constexpr (kAmigo || !kPrimary || kSecondDelay) {
         static_cast<void>(primary); // the message says why: nothing further
         (static_cast<void>(opts), ...);
         return SmithPredictorResult<T, N>{};

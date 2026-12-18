@@ -191,6 +191,7 @@ struct LoopSpec {
     T       b{T{1}};                 ///< Proportional setpoint weight
     T       c{T{1}};                 ///< Derivative setpoint weight
     T       Ts{T{0}};                ///< [s] The sampled law's period on a discrete plant; 0: the continuous law
+    T       delay{T{0}};             ///< [s] The loop's input delay θ on a continuous plant, in the fit as e^{−jωθ}; 0: none
 };
 
 /** @brief The spec's scalar domain: 0 < PM < 180°, Tf ≥ 0, b and c finite (ωc is the caller's to check). */
@@ -250,16 +251,21 @@ template<typename T>
 }
 
 /**
- * @brief The plant's response at ω, or nullopt where there is none: P(jω) of a continuous plant, at
- *        z = e^{jωT_s} of a discrete one. A discrete reading is taken before the tick's command, so
- *        its feedthrough is of the command before: C(zI − A)⁻¹B + D z⁻¹.
+ * @brief The plant's response at ω, or nullopt where there is none: P(jω)e^{−jωθ} of a continuous
+ *        plant behind the input delay θ = @p delay, at z = e^{jωT_s} of a discrete one. A discrete
+ *        reading is taken before the tick's command, so its feedthrough is of the command before:
+ *        C(zI − A)⁻¹B + D z⁻¹.
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<damp::complex<T>> plant_response(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, T w) {
+[[nodiscard]] constexpr damp::optional<damp::complex<T>> plant_response(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, T w, T delay) {
     using Cplx = damp::complex<T>;
     if (sys.Ts == T{0}) {
         const auto P = damp::eval_frf(sys, Cplx{T{0}, w});
-        return P ? damp::optional<Cplx>{(*P)(0, 0)} : damp::nullopt;
+        if (!P) {
+            return damp::nullopt;
+        }
+        const auto [sn, cs] = damp::sincos(w * delay); // e^{−jωθ}, exact: no Padé term
+        return damp::optional<Cplx>{(*P)(0, 0) * Cplx{cs, -sn}};
     }
     const auto [sn, cs] = damp::sincos(w * sys.Ts);
     const auto P = damp::eval_frf(StateSpace<NX, 1, 1, T>{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = sys.Ts}, Cplx{cs, sn});
@@ -272,15 +278,15 @@ template<size_t NX, typename T, size_t NW, size_t NV>
     return (sys.Ts > T{0}) ? (static_cast<T>(0.99) * damp::numbers::pi_v<T> / sys.Ts) : damp::numeric_limits<T>::max();
 }
 
-/** @brief |T_yr(jω)|, T_yr = C_ff P/(1 + C_fb P), or nullopt where P is missing or a closed-loop pole sits on jω. */
+/** @brief |T_yr(jω)|, T_yr = C_ff P/(1 + C_fb P) with P behind the input delay @p delay, or nullopt where P is missing or a closed-loop pole sits on jω. */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::optional<T>
-tracking_mag(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const PIDGains<T>& pid, T w) {
+tracking_mag(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const PIDGains<T>& pid, T w, T delay) {
     using Cplx = damp::complex<T>;
     if (!(w > T{0})) {
         return damp::nullopt;
     }
-    const auto response = plant_response(sys, w);
+    const auto response = plant_response(sys, w, delay);
     if (!response) {
         return damp::nullopt;
     }
@@ -293,22 +299,22 @@ tracking_mag(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const PIDGains<T>
     return damp::abs((pid_response(pid, w, sys.Ts, pid.b, pid.c) * P) / den);
 }
 
-/** @brief The −3 dB bandwidth of T_yr, by bisection on a log grid about @p w_hint, or nullopt if it has none there. */
+/** @brief The −3 dB bandwidth of T_yr, P behind the input delay @p delay, by bisection on a log grid about @p w_hint, or nullopt if it has none there. */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::optional<T>
-tracking_bandwidth(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const PIDGains<T>& pid, T w_hint) {
+tracking_bandwidth(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const PIDGains<T>& pid, T w_hint, T delay) {
     const T    w_ref = (w_hint > T{0}) ? w_hint : T{1};
-    const auto mag_dc = tracking_mag(sys, pid, w_ref * static_cast<T>(1e-3));
+    const auto mag_dc = tracking_mag(sys, pid, w_ref * static_cast<T>(1e-3), delay);
     if (!mag_dc || !(*mag_dc > T{0})) {
         return damp::nullopt;
     }
     const T thresh = *mag_dc / damp::sqrt(T{2});
     T       lo = w_ref * static_cast<T>(1e-3);
     T       hi = damp::min(w_ref * static_cast<T>(1e3), search_limit(sys));
-    auto    mag_hi = tracking_mag(sys, pid, hi);
+    auto    mag_hi = tracking_mag(sys, pid, hi, delay);
     for (int k = 0; k < 8 && sys.Ts == T{0} && mag_hi && (*mag_hi >= thresh); ++k) {
         hi *= T{4};
-        mag_hi = tracking_mag(sys, pid, hi);
+        mag_hi = tracking_mag(sys, pid, hi, delay);
         if (hi > (w_ref * static_cast<T>(1e6))) {
             return damp::nullopt;
         }
@@ -318,7 +324,7 @@ tracking_bandwidth(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const PIDGa
     }
     for (int k = 0; k < 16; ++k) {
         const T    mid = damp::sqrt(lo * hi);
-        const auto m = tracking_mag(sys, pid, mid);
+        const auto m = tracking_mag(sys, pid, mid, delay);
         if (!m || (*m >= thresh)) {
             lo = mid;
         } else {
@@ -412,7 +418,7 @@ template<typename T>
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr PIDTuning<T>
 fit_at_crossover(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopSpec<T>& spec, T sigma) noexcept {
-    const auto P = plant_response(sys, spec.wc);
+    const auto P = plant_response(sys, spec.wc, spec.delay);
     if (!P) {
         return refused<PIDTuning<T>>(DesignStatus::singular);
     }
@@ -532,7 +538,7 @@ template<size_t NX, typename T, size_t NW, size_t NV, typename Certificate>
     PIDTuning<T> best = fitted;
     bool         scored = false;
     T            best_rel = T{0};
-    const auto   bw0 = tracking_bandwidth(sys, fitted.gains, spec.wc);
+    const auto   bw0 = tracking_bandwidth(sys, fitted.gains, spec.wc, spec.delay);
     if (bw0 && (target > T{0})) {
         best_rel = damp::abs(*bw0 - target) / target;
         scored = true;
@@ -546,7 +552,7 @@ template<size_t NX, typename T, size_t NW, size_t NV, typename Certificate>
         if (!r.success || !stable(r.gains)) {
             break;
         }
-        const auto bw = tracking_bandwidth(sys, r.gains, spec.wc);
+        const auto bw = tracking_bandwidth(sys, r.gains, spec.wc, spec.delay);
         if (!bw || !(target > T{0})) {
             break;
         }
@@ -598,7 +604,7 @@ fit_certified(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopSpec<T
     spec1.b = T{1};
     spec1.c = T{1};
     const auto one_dof = fit_at_crossover(sys, spec1, sigma);
-    auto       target = tracking_bandwidth(sys, one_dof.gains, spec.wc);
+    auto       target = tracking_bandwidth(sys, one_dof.gains, spec.wc, spec.delay);
     if (!target) {
         target = spec.wc;
     }
@@ -606,7 +612,9 @@ fit_certified(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopSpec<T
 }
 
 /**
- * @brief The loop-shaping law on a continuous SISO plant: the crossover and phase margin of @p spec, certified
+ * @brief The loop-shaping law on a continuous SISO plant: the crossover and phase margin of @p spec,
+ *        certified on the continuous loop without a delay (matlab::pidtune's, which has no Ts;
+ *        design::pid certifies the sampled loop, loop_shape_deployed)
  *
  * Chooses C_fb(jω) so |C_fb P| = 1 and arg(C_fb P) = −π + PM (fit_to_response), the PID with
  * Tᵢ = 4T_d. For 1-DOF (b = c = 1) that frequency is spec.wc. When b or c is not 1, the loop
@@ -645,13 +653,38 @@ template<size_t NX, typename T, size_t NW, size_t NV>
 }
 
 /**
+ * @brief The certificate of the sampled loop on the discrete plant @p sys: the gains' closed loop,
+ *        with the runtime's own law at the plant's period, holds what it reads
+ *
+ * The law is PIDResult::to_state_space, its backward-Euler integral and backward-difference
+ * derivative, exactly as the tick computes it. The plant gets its last command as a state, which a
+ * feedthrough reads: a reading is taken before the tick's command. Every eigenvalue of the closed
+ * loop is inside the unit circle, but for a mode y does not show, which may sit on it
+ * (holds_what_it_reads).
+ */
+template<size_t NX, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr auto sampled_loop_certificate(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+    Matrix<NX + 1, NX + 1, T> A{};
+    Matrix<NX + 1, 1, T>      B{};
+    Matrix<1, NX + 1, T>      C{};
+    A.template block<NX, NX>(0, 0) = sys.A;
+    B.template block<NX, 1>(0, 0) = sys.B;
+    B(NX, 0) = T{1};
+    C.template block<1, NX>(0, 0) = sys.C;
+    C(0, NX) = sys.D(0, 0);
+    return [A, B, C, Ts = sys.Ts](const PIDGains<T>& g) {
+        const PIDResult<T> law{.gains = g, .Ts = Ts, .success = true, .status = DesignStatus::ok};
+        return holds_what_it_reads<HiddenModes::at_rest, 1>(A, B, C, law.to_state_space());
+    };
+}
+
+/**
  * @brief The loop-shaping law on a discrete SISO plant: loop_shape with the sampled law, at the plant's period
  *
  * The fit, the bandwidth match of the setpoint weights and the certificate are on the runtime's own
  * law, its backward-Euler integral and backward-difference derivative (PIDResult::to_state_space),
- * so the crossover and the phase margin are the sampled loop's, exact at T_s. The certificate is the
- * closed loop's eigenvalues, every one inside the unit circle but for a mode y does not show, which
- * may sit on it (holds_what_it_reads). The gains' first sign is the plant's
+ * so the crossover and the phase margin are the sampled loop's, exact at T_s. The certificate is
+ * sampled_loop_certificate's. The gains' first sign is the plant's
  * numerator's at a real z just outside z = 1, its DC gain's, or an integrator's.
  *
  * Refused as loop_shape is, and with invalid_parameter for a crossover above 0.99 of Nyquist (search_limit).
@@ -662,23 +695,38 @@ template<size_t NX, typename T, size_t NW, size_t NV>
         return pid_invalid<T>();
     }
     spec.Ts = sys.Ts;
-    //! The plant with its last command as a state, which a feedthrough reads.
-    Matrix<NX + 1, NX + 1, T> A{};
-    Matrix<NX + 1, 1, T>      B{};
-    Matrix<1, NX + 1, T>      C{};
-    A.template block<NX, NX>(0, 0) = sys.A;
-    B.template block<NX, 1>(0, 0) = sys.B;
-    B(NX, 0) = T{1};
-    C.template block<1, NX>(0, 0) = sys.C;
-    C(0, NX) = sys.D(0, 0);
-    const auto stable = [&](const PIDGains<T>& g) {
-        const PIDResult<T> law{.gains = g, .Ts = sys.Ts, .success = true, .status = DesignStatus::ok};
-        return holds_what_it_reads<HiddenModes::at_rest, 1>(A, B, C, law.to_state_space());
-    };
     const T    near_one = T{1} + (static_cast<T>(1e-3) * spec.wc * sys.Ts);
     const auto low = damp::eval_frf(sys, damp::complex<T>{near_one, T{0}});
     const T    first = (low && (*low)(0, 0).real() < T{0}) ? T{-1} : T{1};
-    return fit_certified(sys, spec, first, stable);
+    return fit_certified(sys, spec, first, sampled_loop_certificate(sys));
+}
+
+/**
+ * @brief The loop-shaping law on a continuous SISO plant deployed at a period: loop_shape's fit on
+ *        P(jω)e^{−jωθ}, certified on the sampled loop
+ *
+ * The fit and the bandwidth match of the setpoint weights are loop_shape's, on the continuous law
+ * and the plant behind the input delay θ = spec.delay, its exact phase −ωθ with no Padé term. The
+ * certificate is of the loop the firmware runs (sampled_loop_certificate): @p sampled is the plant
+ * discretized at the law's period, with the delay's states (discretize with an InputDelay), and the
+ * law is the runtime's at that period. A loop that the delay or the sampling destabilizes is
+ * refused, though its continuous loop without them is stable.
+ *
+ * Refused as loop_shape is, but for the certificate: not_stabilizable when the sampled loop is not.
+ */
+template<size_t NX, typename T, size_t NW, size_t NV, size_t NS>
+[[nodiscard]] constexpr PIDTuning<T>
+loop_shape_deployed(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopSpec<T>& spec, const damp::StateSpace<NS, 1, 1, T, NW, NV>& sampled) {
+    if (!damp::finite_positive(spec.wc) || !valid_loop_spec(spec) || !damp::finite_non_negative(spec.delay)) {
+        return pid_invalid<T>();
+    }
+    if (!damp::isfinite(sys.Ts) || sys.Ts != T{0} || !damp::finite_positive(sampled.Ts)) {
+        return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
+    }
+    const auto modes = shown_modes(StateSpace<NX, 1, 1, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, -spec.wc);
+    const auto shown = ::damp::ss2tf(modes.shown);
+    const T    first = (shown.num[NX] < T{0}) ? T{-1} : T{1}; // sign of num(0), den monic
+    return fit_certified(sys, spec, first, sampled_loop_certificate(sampled));
 }
 
 /**

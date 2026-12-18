@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cmath>
+#include <complex>
 #include <limits>
 #include <numbers>
 #include <type_traits>
@@ -85,6 +86,27 @@ constexpr StateSpace kLag1{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
 /// 1/(s + 1)³: ultimate frequency √3, ultimate gain 8.
 constexpr StateSpace kLag3{.A = {{-1.0, 1.0, 0.0}, {0.0, -1.0, 1.0}, {0.0, 0.0, -1.0}}, .B = {{0.0}, {0.0}, {1.0}}, .C = {{1.0, 0.0, 0.0}}};
 
+
+/// R–L current loop, 1/(L s + R) with R = 0.1 Ω and L = 1 mH: 1000/(s + 100), its FOPDT K = 10, τ = 10 ms.
+constexpr StateSpace kCoil{.A = {{-100.0}}, .B = {{1000.0}}, .C = {{1.0}}};
+
+/// The loop (Kp + Kᵢ/s)·P(jω)·e^{−jωθ} of a PI on kCoil, continuous, the delay exact (std:: as the oracle).
+std::complex<double> coil_loop(double Kp, double Ki, double w, double theta) {
+    const std::complex<double> s{0.0, w};
+    return (Kp + (Ki / s)) * (1000.0 / (s + 100.0)) * std::exp(-s * theta);
+}
+
+/// The phase margin [deg] of that loop at its one crossover, found by bisection on |L| = 1, in (−180, 180].
+double coil_phase_margin(double Kp, double Ki, double theta) {
+    double lo = 1.0;
+    double hi = 1e7;
+    for (int k = 0; k < 200; ++k) {
+        const double mid = std::sqrt(lo * hi);
+        (std::abs(coil_loop(Kp, Ki, mid, theta)) > 1.0 ? lo : hi) = mid;
+    }
+    const double pm = 180.0 + (std::arg(coil_loop(Kp, Ki, lo, theta)) * 180.0 / std::numbers::pi);
+    return (pm > 180.0) ? (pm - 360.0) : pm;
+}
 } // namespace
 
 /**
@@ -334,11 +356,12 @@ TEST_SUITE("PID Design - LoopShape") {
 
     TEST_CASE("LoopShape's certificate does not depend on the time unit") {
         // 1/(s+1)³ with time scaled by 1000 has every closed-loop root scaled by 1000. The Routh
-        // test compared the leading coefficient with c[n] ~ ωc³ and refused the fast copy.
+        // test compared the leading coefficient with c[n] ~ ωc³ and refused the fast copy. The
+        // sampled loop is certified, so the fast copy is sampled a thousand times faster too.
         constexpr double     a = 1000.0;
         constexpr StateSpace fast{.A = {{-a, a, 0.0}, {0.0, -a, a}, {0.0, 0.0, -a}}, .B = {{0.0}, {0.0}, {a}}, .C = {{1.0, 0.0, 0.0}}};
         const auto           slow_g = design::pid(kLag3, kTs, design::LoopShape{.wc = 0.5}, design::DerivativeFilter{.Tf = 0.2});
-        const auto           fast_g = design::pid(fast, kTs, design::LoopShape{.wc = 500.0}, design::DerivativeFilter{.Tf = 2e-4});
+        const auto           fast_g = design::pid(fast, kTs / a, design::LoopShape{.wc = 500.0}, design::DerivativeFilter{.Tf = 2e-4});
         REQUIRE(slow_g.success);
         REQUIRE(fast_g.success);
         CHECK(fast_g.gains.Kp == doctest::Approx(slow_g.gains.Kp).epsilon(1e-9));
@@ -513,6 +536,100 @@ TEST_SUITE("PID Design - LoopShape") {
         }
         // An unfiltered derivative is not proper.
         CHECK_FALSE(design::PIDGains{.Kp = 2.0, .Ki = 4.0, .Kd = 0.5}.to_continuous_state_space().has_value());
+    }
+}
+
+TEST_SUITE("PID Design - The loop's delay (InputDelay)") {
+    // A PI on a power-electronics loop ticked in the PWM interrupt: its delay is the computation
+    // and the hold, about 1.5 Ts, so it scales with the switching period (#359).
+    constexpr design::FOPDT kCoilModel{.K = 10.0, .L = 0.0, .tau = 0.01};
+
+    /// SIMC with τc = θ on the coil behind θ = 1.5 Ts, the delay given as the design's InputDelay.
+    design::PIDResult<double> simc_at(double f_sw) {
+        const double Ts = 1.0 / f_sw;
+        return design::pid(kCoilModel, Ts, design::SIMC{.tau_c = 1.5 * Ts}, design::InputDelay<2>{1.5 * Ts});
+    }
+
+    TEST_CASE("SIMC and AMIGO add the InputDelay to the FOPDT's dead time") {
+        const double Ts = 1.0 / 20e3;
+        const auto   delayed = simc_at(20e3);
+        const auto   in_L = design::pid(design::FOPDT{.K = 10.0, .L = 1.5 * Ts, .tau = 0.01}, Ts, design::SIMC{.tau_c = 1.5 * Ts});
+        REQUIRE(delayed.success);
+        REQUIRE(in_L.success);
+        CHECK(delayed.gains.Kp == doctest::Approx(in_L.gains.Kp).epsilon(1e-12));
+        CHECK(delayed.gains.Ki == doctest::Approx(in_L.gains.Ki).epsilon(1e-12));
+        // AMIGO adds it to a dead time of its own.
+        const design::FOPDT plant{.K = 2.0, .L = 0.3, .tau = 3.0};
+        const auto          amigo = design::pid(plant, kTs, design::AMIGO{}, design::InputDelay<2>{0.015});
+        const auto          amigo_L = design::pid(design::FOPDT{.K = 2.0, .L = 0.315, .tau = 3.0}, kTs, design::AMIGO{});
+        REQUIRE(amigo.success);
+        CHECK(amigo.gains.Kp == doctest::Approx(amigo_L.gains.Kp).epsilon(1e-12));
+        CHECK(amigo.gains.Ki == doctest::Approx(amigo_L.gains.Ki).epsilon(1e-12));
+        // A delay longer than its N·Ts, negative, or not finite is refused, as discretize refuses it.
+        CHECK(design::pid(kCoilModel, Ts, design::SIMC{.tau_c = 1.5 * Ts}, design::InputDelay{1.5 * Ts}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(kCoilModel, Ts, design::SIMC{.tau_c = Ts}, design::InputDelay{-Ts}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(kCoilModel, Ts, design::SIMC{.tau_c = Ts}, design::InputDelay{runtime_nan()}).status == DesignStatus::invalid_parameter);
+    }
+
+    TEST_CASE("the issue's table: SIMC gains designed at one switching frequency, run at another") {
+        // Phase margins of the continuous loop with the exact delay 1.5 Ts of the frequency it runs at.
+        const auto at20 = simc_at(20e3);
+        const auto at10 = simc_at(10e3);
+        REQUIRE(at20.success);
+        REQUIRE(at10.success);
+        const double theta20 = 1.5 / 20e3;
+        const double theta10 = 1.5 / 10e3;
+        const double theta5 = 1.5 / 5e3;
+        CHECK(coil_phase_margin(at20.gains.Kp, at20.gains.Ki, theta20) == doctest::Approx(48.0).epsilon(0.01));
+        CHECK(coil_phase_margin(at20.gains.Kp, at20.gains.Ki, theta10) == doctest::Approx(18.0).epsilon(0.02));
+        CHECK(coil_phase_margin(at10.gains.Kp, at10.gains.Ki, theta10) == doctest::Approx(48.0).epsilon(0.02));
+        CHECK(coil_phase_margin(at20.gains.Kp, at20.gains.Ki, theta5) < 0.0); // unstable
+    }
+
+    TEST_CASE_TEMPLATE("LoopShape fits the loop behind the delay, exact, and certifies it at Ts", T, float, double) {
+        // At 10 kHz, the crossover SIMC gives there with the margin of the table's matched rows.
+        constexpr StateSpace coil{.A = {{T{-100}}}, .B = {{T{1000}}}, .C = {{T{1}}}};
+        constexpr T          Ts = T{1} / T{10000};
+        constexpr T          theta = static_cast<T>(1.5) * Ts;
+        const auto           res = design::pid(coil, Ts, design::LoopShape<T>{.wc = T{3400}, .phase_margin = T{48}, .mode = PIDMode::PI}, design::InputDelay<2>{theta});
+        REQUIRE(res.success);
+        const auto L = coil_loop(static_cast<double>(res.gains.Kp), static_cast<double>(res.gains.Ki), 3400.0, static_cast<double>(theta));
+        CHECK(std::abs(L) == doctest::Approx(1.0).epsilon(std::is_same_v<T, float> ? 1e-4 : 1e-10));
+        CHECK(180.0 + (std::arg(L) * 180.0 / std::numbers::pi) == doctest::Approx(48.0).epsilon(std::is_same_v<T, float> ? 1e-4 : 1e-10));
+        // The 20 kHz crossover, run at 5 kHz: a PI cannot add the lead its delay would need.
+        constexpr T slow = T{1} / T{5000};
+        CHECK_FALSE(design::pid(coil, slow, design::LoopShape<T>{.wc = T{6860}, .phase_margin = T{48}, .mode = PIDMode::PI}, design::InputDelay<2>{static_cast<T>(1.5) * slow}).success);
+    }
+
+    TEST_CASE_TEMPLATE("a PI stable without the delay and unstable with it is refused, and passes at a lower crossover", T, float, double) {
+        // At 10 kHz, ωc = 6000 rad/s with 15° asked: the fit holds 15° on the continuous loop with
+        // the delay, and the hold and the sampled law take more than that. The same loop without the
+        // delay holds; with it, it is refused; at half the crossover it holds again.
+        constexpr StateSpace           coil{.A = {{T{-100}}}, .B = {{T{1000}}}, .C = {{T{1}}}};
+        constexpr T                    Ts = T{1} / T{10000};
+        const design::InputDelay<2, T> delay{static_cast<T>(1.5) * Ts};
+        const design::LoopShape<T>     fast{.wc = T{6000}, .phase_margin = T{15}, .mode = PIDMode::PI};
+        const design::LoopShape<T>     slower{.wc = T{3000}, .phase_margin = T{15}, .mode = PIDMode::PI};
+        CHECK(design::pid(coil, Ts, fast).success);
+        CHECK(design::pid(coil, Ts, fast, delay).status == DesignStatus::not_stabilizable);
+        CHECK(design::pid(coil, Ts, slower, delay).success);
+        // The continuous certificate, which leaves the hold out, would have passed the refused fit.
+        auto spec = design::detail::LoopSpec<T>{.wc = T{6000}, .phase_margin_deg = T{15}, .mode = PIDMode::PI};
+        spec.delay = delay.seconds;
+        CHECK(design::detail::loop_shape(coil, spec).success);
+        // A transfer function takes the delay as its realization does.
+        const TransferFunction<1, 2, T> tf{.num = {T{1000}}, .den = {T{1}, T{100}}};
+        CHECK(design::pid(tf, Ts, fast, delay).status == DesignStatus::not_stabilizable);
+        CHECK(design::pid(tf, Ts, slower, delay).success);
+    }
+
+    TEST_CASE("LoopShape certifies the sampled loop without a delay too: a crossover near Nyquist is refused") {
+        // 1/(s + 1) at 100 Hz: a PI at 250 rad/s (0.8 of Nyquist) with 20° is stable in continuous
+        // time and not at Ts, where the hold and the law's own phase take the margin.
+        const design::LoopShape<double> near_nyquist{.wc = 250.0, .phase_margin = 20.0, .mode = PIDMode::PI};
+        CHECK(design::detail::loop_shape(kLag1, design::detail::LoopSpec<double>{.wc = 250.0, .phase_margin_deg = 20.0, .mode = PIDMode::PI}).success);
+        CHECK(design::pid(kLag1, kTs, near_nyquist).status == DesignStatus::not_stabilizable);
+        CHECK(design::pid(kLag1, kTs / 10.0, near_nyquist).success);
     }
 }
 

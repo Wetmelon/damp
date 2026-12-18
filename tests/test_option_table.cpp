@@ -130,15 +130,15 @@ inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::Obser
 // SISO laws
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>);
+static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay>);
 static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics>);
 static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits>); // lead, lag, lead_lag, lead_lag_direct
 static_assert(takes_exactly<detail::repetitive_options>);                                               // repetitive, repetitive_binomial: an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
-static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>); // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
-static_assert(std::is_same_v<detail::smith_predictor_options, detail::pid_options>);                 // forwarded to its primary's design::pid
+static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>);                                                                            // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
+static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>); // its primary's design::pid's, the InputDelay positional
 
 // ---------------------------------------------------------------------------------------------
 // LQ and MPC

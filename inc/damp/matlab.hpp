@@ -1371,9 +1371,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 /**
  * @brief Plant-aware PID tune at crossover ωc (MATLAB® pidtune spelling): a 60° PID, the continuous gains
  *
- * The fit of design::LoopShape{.wc = wc} on @p sys (design::detail::loop_shape), its closed loop
- * certified; nullopt where that design refuses (its status says why: design::pid(sys, Ts,
- * design::LoopShape{.wc = wc})). Deploy with matlab::c2d(*gains, Ts). The design's own spelling,
+ * The fit of design::LoopShape{.wc = wc} on @p sys (design::detail::loop_shape), its continuous
+ * closed loop certified, as there is no Ts; nullopt where that refuses. design::pid(sys, Ts,
+ * design::LoopShape{.wc = wc}) certifies the loop sampled at Ts instead, and refuses a crossover too
+ * near the Nyquist frequency that this accepts. Deploy with matlab::c2d(*gains, Ts). The design's own spelling,
  * at Ts with the phase margin, the law, a filter, and the setpoint weights, is design::pid with
  * LoopShape.
  *

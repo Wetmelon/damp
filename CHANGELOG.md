@@ -9,7 +9,13 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Added
+
+- `design::pid` takes the loop's delay, `design::InputDelay<N>{θ}`: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits the loop behind it, exact, with no Padé term (#359).
+
 ### Changed
+
+- Breaking: `LoopShape` on a continuous plant certifies the loop as it runs, sampled at `Ts` with its delay, so a crossover near the Nyquist frequency that passed before may now be refused with `not_stabilizable` (#359).
 
 - Breaking: `Law` is in `damp/law.hpp`, not `damp/controllers/law.hpp`. Every runtime's header and `control.hpp` still bring it, and a filter or an estimator no longer pulls in the controllers' headers (#498).
 - Breaking: internals a user had no use for left the public API (#517): `at_command()` and `anchor_from_point` on the filters, `SmithPredictor`'s model and command ring, the SISO laws' `holds_actuator_limit`, `holds_move_limit`, and `actuator_move()`, the INS patterns, `ins_error_jacobian`, `ins_inject`, and `ins_apply_correction`, and `continuous_lpf_exact_step`, and `Biquad::set_last_output` is gone. `design::extract_modes`, `extract_valleys`, and `extract_frf_features` take the table's length last, deduced: `extract_modes<2>(table)`.

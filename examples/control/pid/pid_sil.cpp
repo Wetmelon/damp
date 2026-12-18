@@ -97,9 +97,9 @@ void check_variant() {
     const double    r = 0.25 * m.K * m.v_max;
     const Response  res = step_to<speed_pi_of<V>>(m, r, 1.0);
     print_case({.name = fmt::format("{:.0f} V motor, r = {:.0f} rad/s", m.v_max, r), .value = res});
-    // SIMC sets the same shape on every row: 63 % at L + τ_c, no overshoot to speak of
+    // SIMC sets the same shape on every row: 63 % at L + θ + τ_c, no overshoot to speak of
     check(res.success, "a variant's simulation reaches the end");
-    check(damp::abs(res.t63 - (m.L + closed_loop_time(m))) <= 2.0 * Ts, "each variant reaches 63 % within two periods of its own L + tau_c");
+    check(damp::abs(res.t63 - (m.L + kLoopDelay + closed_loop_time(m))) <= 2.0 * Ts, "each variant reaches 63 % within two periods of its own L + theta + tau_c");
     check(res.overshoot < 5.0, "each variant overshoots under 5 %");
 }
 
@@ -124,9 +124,9 @@ int main() {
 
     check(sim.success, "the simulation reaches the end");
     // SIMC's promise: with Tᵢ = τ the PI's zero cancels the motor's pole, and the setpoint response
-    // is about e^{−Ls}/(τ_c s + 1), 63 % at L + τ_c. The sample and the hold add up to a period
-    // each; the loop's phase margin, about 70°, leaves a few % of overshoot at most.
-    check(damp::abs(t63 - (motor.L + tau_c)) <= 2.0 * Ts, "the first step reaches 63 % within two periods of L + tau_c");
+    // is about e^{−(L + θ)s}/(τ_c s + 1), θ the loop's delay, 63 % at L + θ + τ_c. The sample adds up
+    // to a period; the loop's phase margin, about 70°, leaves a few % of overshoot at most.
+    check(damp::abs(t63 - (motor.L + kLoopDelay + tau_c)) <= 2.0 * Ts, "the first step reaches 63 % within two periods of L + theta + tau_c");
     check(low.overshoot < 5.0, "the first step overshoots under 5 %");
     // The second step asks for 21 V: the law's own clamp holds it at the supply, and the integral
     // holds against the clamp, so the law leaves it with nothing to unwind.
@@ -164,8 +164,8 @@ int main() {
     }
     fmt::print("  worst overshoot {:.1f} % at {}; slowest {:.3f} s at {}\n", overshoots->value.overshoot, overshoots->name, slowest->value.settling, slowest->name);
     // The worst corner for overshoot has the most gain per second, K/τ 1.7 times the nameplate's, and the
-    // longest delay: the crossover rises to 1.7/(τ_c + L) = 24 rad/s, where 1.5 L and the hold's
-    // half period leave about 40° of phase margin, the overshoot of a second order with ζ = 0.4, 25 %.
+    // longest delay: the crossover rises to 1.7/(τ_c + L + θ) = 23 rad/s, where 1.5 L and the hold's
+    // half period leave about 45° of phase margin, the overshoot of a second order with ζ = 0.4, 25 %.
     check(overshoots->value.overshoot < 35.0, "the worst corner overshoots under 35 %");
     // No corner may be slower than the motor on its own, τ ln 50 to 2 %: the loop would not be worth closing.
     check(slowest->value.settling < motor.tau * damp::log(50.0), "every corner settles faster than the motor without the loop");

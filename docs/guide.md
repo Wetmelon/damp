@@ -78,6 +78,7 @@ A delay is an option of a design on the continuous plant with `Ts`, not a parame
 - An `MHE` holds them too, and its window reads them as known inputs, so its QP is the plant's size.
 - With an `InputDisturbance`, the disturbance adds to `u` on its way through the delay states, so the `MHE`'s window estimates the delay states too.
 - For a delay of many samples, use a slower `Ts` or a `SmithPredictor`.
+- `design::pid` takes it as the loop's delay, and its law holds no delay states: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits the loop behind it and certifies it sampled at `Ts`. A loop ticked in a PWM interrupt waits for its computation and the hold, about 1.5 `Ts`: `design::InputDelay<2>{1.5 * kTs}`. The library adds no delay of its own.
 - You can also build the delay into a discrete model, `discretize(sys, Ts, design::InputDelay<N>{θ})`, and design on it as on any plant. Its delay states are then part of the measured state, and its noise names `G`, because no noise drives the delay states.
 
 **Measurement delay (`OutputDelay`):**

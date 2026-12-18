@@ -100,13 +100,15 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ActuatorLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
 | `OperatingPointLimits` |  |  |  |  |  |  |  | ✓ |  |
+| `InputDelay` | ✓ |  |  |  |  |  |  |  |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |
 | `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
 <!-- /option-matrix -->
 
-- `smith_predictor`'s column is the list of its primary's `design::pid`, to which its four-argument form forwards its options; its `InputDelay` is positional.
+- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument; its four-argument form forwards the rest to `design::pid`.
+- `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it.
 
 ### LQ and MPC
 

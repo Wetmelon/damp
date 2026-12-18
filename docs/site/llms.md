@@ -42,6 +42,7 @@ static constinit Law<kNotch, float> notch; // each sample: y = notch.step(x);
 - Every design call has one shape: `design::fn(plant, [Ts,] spec, options...)`. Options are types, such as `design::ActuatorLimits{...}`. They go last, in any order, with at most one of each kind. There is no options struct.
 - Give a continuous plant and `Ts`. The design discretizes the plant, the cost, and the noise itself, so don't scale `Q` or `R` by `Ts`.
 - On a continuous plant, `KalmanNoise`'s `.Q` is a noise density and `.R` is the variance of one reading.
+- A loop's delay is an option of the design, `design::InputDelay<N>{θ}` in seconds with θ ≤ N·Ts, never an argument of the tick. `design::pid` takes it too. A loop ticked in a PWM interrupt waits about 1.5 Ts for its computation and the hold: `design::InputDelay<2>{1.5 * kTs}`.
 - Put limits in the design, with `ActuatorLimits` and `ActuatorRateLimits`. The law then clamps its command, and its memory holds against the clamp. Rate limits are per second, not per tick. If a later stage clamps the command, report it with `law.back_calculate(u_sat)`.
 - A plain LQR or MPC is a regulator: `step(x)`. It takes a `y_ref` only with `TrackedOutputs`, an `IntegralAction`, or a disturbance model.
 - `step` returns a number when the law has one input, and a `ColVec` otherwise.

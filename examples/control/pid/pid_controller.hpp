@@ -43,8 +43,12 @@ inline constexpr Motor kMotors[] = {
 inline constexpr size_t kVariant = 0; // the motor this build drives: its row of kMotors
 inline constexpr double Ts = 0.01;    // 100 Hz control
 
-/// SIMC's one number for a motor, the closed loop's time constant: 2.5 L, robust to the half period the
-/// sample and hold add to the dead time
+/// The loop's own delay, which the bump test does not see: the hold's half period, as the sketch writes
+/// its voltage in the tick that reads the speed. A loop ticked in a PWM interrupt, whose command takes
+/// effect at the next period, waits for its computation too: about 1.5 Ts, design::InputDelay<2>{1.5 * Ts}.
+inline constexpr double kLoopDelay = 0.5 * Ts;
+
+/// SIMC's one number for a motor, the closed loop's time constant: 2.5 L, robust to the motor's tolerances
 [[nodiscard]] constexpr double closed_loop_time(const Motor& m) {
     return 2.5 * m.L;
 }
@@ -52,14 +56,16 @@ inline constexpr double Ts = 0.01;    // 100 Hz control
 /**
  * @brief Skogestad's SIMC PI on a motor, the voltage clamped to its supply
  *
- * The motor as the bump test sees it is K·e^{−Ls}/(τs + 1). Kp = τ/(K(τ_c + L)),
- * Tᵢ = min(τ, 4(τ_c + L)), discretized at Ts. The law clamps its voltage
+ * The motor as the bump test sees it is K·e^{−Ls}/(τs + 1), and the loop adds its own delay, the
+ * InputDelay, which SIMC adds to L. Kp = τ/(K(τ_c + L + θ)), Tᵢ = min(τ, 4(τ_c + L + θ)),
+ * discretized at Ts. The law clamps its voltage
  * into the ActuatorLimits and holds its integral while the clamp is against it, so the tick is
  * law.step(r, y) with no clamp after it.
  */
 [[nodiscard]] constexpr auto speed_pi_for(const Motor& m) {
     return design::pid(
-        design::FOPDT{.K = m.K, .L = m.L, .tau = m.tau}, Ts, design::SIMC{.tau_c = closed_loop_time(m)}, design::ActuatorLimits{.lower = {-m.v_max}, .upper = {m.v_max}}
+        design::FOPDT{.K = m.K, .L = m.L, .tau = m.tau}, Ts, design::SIMC{.tau_c = closed_loop_time(m)}, design::InputDelay{kLoopDelay},
+        design::ActuatorLimits{.lower = {-m.v_max}, .upper = {m.v_max}}
     );
 }
 

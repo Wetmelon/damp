@@ -577,6 +577,9 @@ namespace design {
  * adds to `u`, so it reaches the plant through the delay states. For a load on the plant itself,
  * which acts at once, use `CustomDisturbance{.Bd = sys.B, .Cd = sys.D}` or a `PlantDisturbance`.
  *
+ * `design::pid` takes it as the loop's delay, and its law holds no delay states: the delay is in
+ * the design's fit and its certificate only. `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`.
+ *
  * @tparam N Delay states per input, the longest delay the model can hold in samples (≥ 1)
  * @tparam S Type of the delay: a scalar, the same on every input, or `ColVec<NU, T>`, one per input
  */
