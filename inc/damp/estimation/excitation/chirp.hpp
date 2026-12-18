@@ -101,7 +101,9 @@ struct [[nodiscard]] ChirpResult {
  *
  * Designs a chirp, a sine whose frequency sweeps from one value to another over a set time. Use it to
  * excite a plant over a band of frequencies while you identify it, with a `FirstOrderPlantEstimator`
- * for example. The sweep is linear or logarithmic in time. Deploy the result as
+ * for example. To measure a frequency response, excite the plant with a `design::stepped_sine` or a
+ * `design::multi_sine` instead, whose spec designs a `FrequencyResponseEstimator`. The sweep is linear
+ * or logarithmic in time. Deploy the result as
  * `Chirp excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
  *
  * @code

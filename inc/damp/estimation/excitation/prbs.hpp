@@ -153,8 +153,10 @@ struct [[nodiscard]] PRBSResult {
  *
  * Designs a pseudo-random binary sequence (PRBS), which switches a command between two opposite levels
  * in a fixed, repeatable pattern. Use it to excite a plant while you identify it, with a
- * `FirstOrderPlantEstimator` for example. Deploy the result as `PRBS excitation{res.as<float>()}`, and
- * call `step()` once per tick until `done()`.
+ * `FirstOrderPlantEstimator` for example. To measure a frequency response, excite the plant with a
+ * `design::stepped_sine` or a `design::multi_sine` instead, whose spec designs a
+ * `FrequencyResponseEstimator`. Deploy the result as `PRBS excitation{res.as<float>()}`, and call
+ * `step()` once per tick until `done()`.
  *
  * The sequence is of maximal length: an order `n` gives @f$2^n - 1@f$ chips before it repeats. The
  * level can change only every `clock_period`, one chip.
