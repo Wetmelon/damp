@@ -164,6 +164,12 @@
     if (side) {
         const on = side.querySelector("a.on");
         if (on && on.offsetTop + on.offsetHeight > side.clientHeight) side.scrollTop = on.offsetTop - side.clientHeight / 2; // only when it is out of view
+        // An option's or a spec's page, which many topics share, keeps open the topic of the page the reader came from.
+        if (/(?:^|\/)(?:option|spec)\.[^/]*$/.test(location.pathname) && document.referrer) {
+            const from = new URL(document.referrer).pathname.split("/").pop();
+            const a = from && [...side.querySelectorAll("#tree a")].find(l => l.getAttribute("href") === from);
+            for (let d = a && a.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
+        }
     }
     if (side && q) {
         const tree = document.getElementById("tree"), box = document.getElementById("qres");
