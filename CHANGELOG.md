@@ -43,6 +43,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::fit_fopdt(t, u, y)` fits a first-order-plus-dead-time model to a recorded step test by the area method, refusing a record that is not one step, and its `.model` and `.point` go to `design::pid` as they are (#553).
 - `FirstOrderPlantEstimator::model()` gives its estimate as the `design::FOPDT` that `design::pid` tunes on (#553).
 - `AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}}` deduces its count and scalar from the largest steps (#553).
+- `PIDController::set_gains(res)` installs another `design::pid` result, such as the one on a relay test's `Ultimate`, with its point and handover, keeping the integral and the limits, as `RLS::set_gains(res)` does (#553).
 
 ### Changed
 

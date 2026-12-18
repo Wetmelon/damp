@@ -851,6 +851,7 @@ using ::damp::detail::pid_gain_set;
  * | track(u, r, y), track(u, r, y, dt) | in place of each `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | the gains in force (`design::PIDGains`); changes them at run time |
+ * | set_gains(res) | installs another design of `design::pid`, such as one on a relay test's point, at the same sample period |
  * | limits(), set_limits(lim) | the limits on the command, its move, and the integral (`design::PIDLimits`); changes them at run time |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | i_term(), d_term(), set_i_term(value) | the integral and the derivative terms, in u's units; sets the integral term |
@@ -1173,6 +1174,40 @@ public:
             return false;
         }
         valid_ = valid_ || (damp::finite_non_negative(k_->Ts) && admits(limits())); // gains, a period, and limits: the whole law
+        return true;
+    }
+
+    /**
+     * @brief Installs another design of `design::pid`, in any scalar: its gains, and its operating point and handover where the law has them.
+     *
+     * The limits, the integral, and the last command stay, so the command does not jump. A law that is
+     * not `valid()`, such as one default-constructed, starts as one built from the design, with its
+     * limits and its sample period. A relay test's design goes in this way:
+     * @code
+     * if (out.status == RelayAutotuneStatus::Done) {
+     *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0});
+     *     if (!pid.set_gains(res)) { } // refused: the loop keeps its gains
+     * }
+     * @endcode
+     *
+     * @return false, nothing changed, for a failed design, one at another sample period, or gains
+     *         `set_gains(g)` refuses
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::PIDResult<U, About, HO>& result) {
+        const auto design = result.template as<T>();
+        if (!detail::install_redesign(*this, design)) {
+            return false;
+        }
+        if constexpr (kPoint) {
+            k_.set.point = detail::pid_point_of<GainSet, T>(design);
+        }
+        if constexpr (kHO) {
+            k_.set.fade = detail::pid_fade_of<GainSet, T>(design);
+        }
         return true;
     }
 
