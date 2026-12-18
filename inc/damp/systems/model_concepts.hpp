@@ -16,7 +16,8 @@
  * without them the consumers take central differences. A DiscreteDynamics steps
  * xₖ₊₁ = f(xₖ, uₖ) instead, and a ResidualMeasurement forms its own innovation.
  *
- * Conformance is enforced by static_asserts in tests/test_concepts.cpp.
+ * The static_asserts of tests/test_dynamics_model.cpp, test_discrete_model.cpp, test_ekf.cpp, and
+ * test_pattern_matrix.cpp pin them.
  */
 
 
