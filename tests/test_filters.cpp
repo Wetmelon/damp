@@ -1177,3 +1177,68 @@ TEST_SUITE("Coeff <-> StateSpace conversion") {
         }
     }
 }
+TEST_SUITE("Section sums against their taps") {
+    //! A sum at z = 1 off its taps by more than rounding is taken from the taps: taps changed after the design, or set
+    //! one by one, run as written (detail::kept_sums), and a design's own sums are kept.
+    const auto settled = [](auto filter) {
+        float y = 0.0F;
+        for (int k = 0; k < 20000; ++k) {
+            y = filter.step(1.0F);
+        }
+        return y;
+    };
+    const auto taps_gain = [](const auto& g) {
+        const double b = static_cast<double>(g.b0) + static_cast<double>(g.b1) + static_cast<double>(g.b2);
+        const double a = 1.0 + static_cast<double>(g.a1) + static_cast<double>(g.a2);
+        return b / a;
+    };
+
+    TEST_CASE("a Biquad retuned through its gains() runs the taps it was given") {
+        Biquad<float> f{design::lowpass_2nd({.cutoff = 10.0F}, 1e-3F)};
+        auto          g = f.gains();
+        g.a1 *= 0.99F;
+        g.a2 = -1.0F - g.a1 + 0.01F; // a stable section with 1 + a1 + a2 = 0.01, whose DC gain is the taps' sum over it
+        REQUIRE(f.set_gains(g));
+        CHECK(settled(f) == doctest::Approx(taps_gain(g)).epsilon(1e-3));
+        CHECK(f.gains().a1 == doctest::Approx(g.a1).epsilon(1e-6));
+    }
+
+    TEST_CASE("a BiquadResult filled member by member runs its taps' sums") {
+        const auto              d = design::lowpass_2nd({.cutoff = 10.0F}, 1e-3F);
+        design::BiquadResult<float> r{};
+        r.b0 = d.b0;
+        r.b1 = d.b1;
+        r.b2 = d.b2;
+        r.a1 = d.a1;
+        r.a2 = d.a2;
+        r.Ts = d.Ts;
+        Biquad<float> f{r};
+        REQUIRE(f.valid());
+        CHECK(settled(f) == doctest::Approx(1.0).epsilon(2e-3));
+    }
+
+    TEST_CASE("a design's own sums are kept where its taps agree with them") {
+        const auto d = design::notch({.center = 0.2F, .Q = 2.0F}, 1e-3F); // fc·Ts = 2e-4: the taps alone lose the gain at DC
+        REQUIRE(d.success);
+        Biquad<float> f{d};
+        CHECK(f.gains().b_dc == d.b_dc);
+        CHECK(f.gains().a_dc == d.a_dc);
+    }
+
+    TEST_CASE("a FirstOrderSection retuned through its gains(), or filled member by member, runs its taps") {
+        FirstOrderSection<float> f{design::lowpass_1st({.cutoff = 10.0F}, 1e-3F)};
+        auto                     g = f.gains();
+        g.a1 = -0.98F; // 1 + a1 = 0.02
+        REQUIRE(f.set_gains(g));
+        const double gain = (static_cast<double>(g.b0) + static_cast<double>(g.b1)) / (1.0 + static_cast<double>(g.a1));
+        CHECK(settled(f) == doctest::Approx(gain).epsilon(1e-3));
+
+        design::FirstOrderSectionResult<float> r{};
+        r.b0 = 0.01F;
+        r.a1 = -0.99F;
+        r.Ts = 1e-3F;
+        FirstOrderSection<float> h{r};
+        REQUIRE(h.valid());
+        CHECK(settled(h) == doctest::Approx(1.0).epsilon(1e-3));
+    }
+} // TEST_SUITE

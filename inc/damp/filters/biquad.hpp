@@ -60,15 +60,15 @@ namespace design {
  * a_dc = 1 + a1 + a2, which Biquad runs on. Far below the sample rate both are small sums of taps near 1 and
  * 2, which the rounded taps hold only to ε: a float notch, peaking section, or shelf at fc = fs/10⁴ lost 15%
  * of its gain at DC to them (#528). The designs form both sums without that rounding, and `as<U>()` rounds
- * each once. Taps of your own need no sums: left out, they are the taps'. Taps changed after the design
- * need their sums changed too: the filter's gain at DC is b_dc/a_dc.
+ * each once. Taps of your own need no sums: left out, they are the taps'. Sums that disagree with their taps by
+ * more than rounding, as after the taps are changed, are taken from the taps (detail::kept_sums).
  */
 template<typename T = float>
 struct [[nodiscard]] BiquadResult {
     T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ b2{0}, /**< Coefficient of x[n−2] */ a1{0}, /**< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹ + a2·z⁻²: the recursion subtracts a1·y[n−1] */ a2{0}; ///< Coefficient of z⁻² in the denominator: the recursion subtracts a2·y[n−2]
 
-    T b_dc{detail::dc_numerator(b0, b1, b2)}; ///< b0 + b1 + b2, the numerator at z = 1, as the design forms it without the taps' rounding. Left out, the taps' sum; change it with them
-    T a_dc{detail::dc_denominator(a1, a2)};   ///< 1 + a1 + a2, the denominator at z = 1, as the design forms it without the taps' rounding. Left out, the taps' sum; change it with them
+    T b_dc{detail::dc_numerator(b0, b1, b2)}; ///< b0 + b1 + b2, the numerator at z = 1, as the design forms it without the taps' rounding. Left out, or off its taps by more than rounding, the taps' sum
+    T a_dc{detail::dc_denominator(a1, a2)};   ///< 1 + a1 + a2, the denominator at z = 1, as the design forms it without the taps' rounding. Left out, or off its taps by more than rounding, the taps' sum
 
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
@@ -208,7 +208,8 @@ template<typename T, bool Checked = false, typename U>
     const auto                  margins = section_margins(design.a1, design.a2);
     const T                     a2 = static_cast<T>(design.a2);
     const bool                  first_order = (a2 == T{0}); // feeds the rounding of y back in place of a2·d, which is 0
-    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(design.b_dc), .a_dc = static_cast<T>(design.a_dc), .fb = first_order ? T{1} : a2, .ef = first_order ? T{1} : T{0}, .Ts = static_cast<T>(design.Ts)};
+    const auto                  sums = kept_sums(design);
+    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .fb = first_order ? T{1} : a2, .ef = first_order ? T{1} : T{0}, .Ts = static_cast<T>(design.Ts)};
     const U                     nyquist = assoc_barrier(U{2} * assoc_barrier(U{1} + static_cast<U>(assoc_barrier(a2)))) - static_cast<U>(assoc_barrier(set.a_dc));
     const bool                  finite = damp::isfinite(set.b0) && damp::isfinite(set.b2) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc) && damp::isfinite(a2);
     const bool                  runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(margins.nyquist, nyquist);

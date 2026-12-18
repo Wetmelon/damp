@@ -137,15 +137,15 @@ using ::damp::detail::within_half;
  * Beside the taps it carries the numerator and the denominator at z = 1, b_dc = b0 + b1 and a_dc = 1 + a1,
  * which FirstOrderSection runs on. Far below the sample rate 1 + a1 is small and a1 near −1, so the rounded
  * a1 holds 1 + a1 only to ε/(1 + a1); the design forms both sums without that rounding. Taps of your own
- * need no sums: left out, they are the taps'. Taps changed after the design need their sums changed too:
- * the filter's gain at DC is b_dc/a_dc.
+ * need no sums: left out, they are the taps'. Sums that disagree with their taps by more than rounding, as after
+ * the taps are changed, are taken from the taps (detail::kept_sums); the filter's gain at DC is b_dc/a_dc.
  */
 template<typename T = float>
 struct [[nodiscard]] FirstOrderSectionResult {
     T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ a1{0}; ///< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹: the tick subtracts a1·y[n−1]
 
-    T b_dc{detail::dc_numerator(b0, b1)};     ///< b0 + b1, the numerator at z = 1, as the design forms it without the taps' rounding. Left out, the taps' sum; change it with them
-    T a_dc{detail::dc_denominator(a1, T{0})}; ///< 1 + a1, the denominator at z = 1, as the design forms it without the taps' rounding. Left out, the taps' sum; change it with them
+    T b_dc{detail::dc_numerator(b0, b1)};     ///< b0 + b1, the numerator at z = 1, as the design forms it without the taps' rounding. Left out, or off its taps by more than rounding, the taps' sum
+    T a_dc{detail::dc_denominator(a1, T{0})}; ///< 1 + a1, the denominator at z = 1, as the design forms it without the taps' rounding. Left out, or off its taps by more than rounding, the taps' sum
 
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
@@ -190,6 +190,47 @@ struct [[nodiscard]] FirstOrderSectionResult {
 namespace detail {
 
 /**
+ * @brief The sums at z = 1 a section runs on: the result's own b_dc and a_dc where they agree with its taps
+ *        to the taps' rounding, else the taps' sums (taps changed after the design, or set one by one)
+ *
+ * A design forms the sums without its taps' rounding, which a float section far below the sample rate needs
+ * (#528). Taps changed after it, `g.a1 *= 0.99f`, or a result filled member by member, would otherwise run on
+ * sums that are not theirs, and the filter would keep a gain at DC its taps do not have. The tolerance is 16 ε
+ * of the taps' magnitudes, far past what rounding a design's taps leaves and far below any change a user
+ * makes to them; the numerator's at the scale of the gain at DC too, as a low-pass forms its numerator's taps
+ * from its denominator's. Scaling the numerator of a section far below the sample rate stays within it:
+ * scale b_dc with them.
+ *
+ * @param d A BiquadResult or a FirstOrderSectionResult
+ * @return The two sums, b and a, in the result's scalar
+ */
+template<typename R>
+[[nodiscard]] constexpr auto kept_sums(const R& d) {
+    using U = damp::remove_cvref_t<decltype(d.b0)>;
+    U b = d.b0 + d.b1;
+    U a = U{1} + d.a1;
+    U nb = damp::abs(d.b0) + damp::abs(d.b1);
+    U na = U{1} + damp::abs(d.a1);
+    if constexpr (requires { d.b2; }) {
+        b = b + d.b2;
+        a = a + d.a2;
+        nb = nb + damp::abs(d.b2);
+        na = na + damp::abs(d.a2);
+    }
+    const U tol = U{16} * damp::numeric_limits<U>::epsilon();
+    // The numerator's taps may be formed from the denominator's (a low-pass's b0 = b1 = (1 + a1)/2): their sum then
+    // carries the denominator's rounding at the gain's scale, b_dc/a_dc. Compared multiplied through by a_dc: no
+    // division, and a pole at z = 1 (a_dc = 0) compares the numerator alone.
+    const U    gain_scale = damp::abs(d.b_dc) * na;
+    const bool kept = damp::abs(d.a_dc - a) <= tol * na && damp::abs(d.b_dc - b) * damp::abs(d.a_dc) <= tol * ((nb * damp::abs(d.a_dc)) + gain_scale);
+    struct Sums {
+        U b; ///< b0 + b1 (+ b2)
+        U a; ///< 1 + a1 (+ a2)
+    };
+    return kept ? Sums{d.b_dc, d.a_dc} : Sums{b, a};
+}
+
+/**
  * @brief A first-order section's coefficients as its tick runs them, and its period: the members a FirstOrderSection holds, or the constants of a `constexpr` design's Law<kRes, T>.
  *
  * The numerator and the denominator at z = 1 in place of b1 and a1, as in BiquadSet.
@@ -212,7 +253,8 @@ struct FirstOrderSet {
  */
 template<typename T, bool Checked = false, typename U>
 [[nodiscard]] constexpr damp::optional<FirstOrderSet<T, Checked>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
-    const FirstOrderSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b_dc = static_cast<T>(design.b_dc), .a_dc = static_cast<T>(design.a_dc), .Ts = static_cast<T>(design.Ts)};
+    const auto                      sums = kept_sums(design);
+    const FirstOrderSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .Ts = static_cast<T>(design.Ts)};
     const U                         nyquist = U{2} - static_cast<U>(assoc_barrier(set.a_dc));
     const bool                      finite = damp::isfinite(set.b0) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc);
     const bool                      runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(design.a1, U{0}).nyquist, nyquist);
