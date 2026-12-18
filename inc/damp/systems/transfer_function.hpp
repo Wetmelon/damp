@@ -133,6 +133,7 @@ struct TransferFunction {
     damp::array<T, Nnum> num{}; ///< Numerator coefficients, highest power of s first
     damp::array<T, Nden> den{}; ///< Denominator coefficients, highest power of s first
 
+    /** @brief Converts the coefficients to the scalar U. */
     template<typename U>
     [[nodiscard]] constexpr TransferFunction<Nnum, Nden, U> as() const {
         return detail::convert<T, U>(*this);

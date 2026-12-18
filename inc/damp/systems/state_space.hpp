@@ -166,6 +166,7 @@ struct StateSpace {
 
     T Ts = T{0}; ///< Sampling period (0 for continuous, > 0 for discrete)
 
+    /** @brief Converts the matrices and Ts to the scalar U. */
     template<typename U>
     [[nodiscard]] constexpr StateSpace<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);

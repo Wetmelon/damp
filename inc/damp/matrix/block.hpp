@@ -8,7 +8,15 @@
 
 /**
  * @file block.hpp
- * @brief Reads and writes a block of a matrix in place, without a copy. */
+ * @brief Reads and writes a block of a matrix in place, without a copy.
+ *
+ * @par Example
+ * @code
+ * Matrix<3, 3> P{};
+ * P.block<2, 2>(0, 0) = Matrix{{1.0, 0.1}, {0.1, 2.0}}; // writes into P, no copy
+ * P.row(2) = RowVec{0.0, 0.0, 5.0};                    // and a row, or a column with col(j)
+ * @endcode
+ */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/core.hpp"

@@ -43,6 +43,7 @@ Usage (from repo root):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import functools
 import glob
 import html
@@ -86,6 +87,9 @@ NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
 DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec"}
+# The types every user writes, each with a page of its own at the top of its topic, above its designs: placed under
+# CATEGORIES["runtime"] for the page, and shown as types, not runtimes.
+CORE_TYPES = ["Matrix", "ColVec", "RowVec", "StateSpace", "TransferFunction", "ZPK"]
 
 # A public type with member functions in one of these folders is a runtime, and needs its place in CATEGORIES["runtime"].
 RUNTIME_DIRS = {"controllers", "estimation", "filters", "design"}
@@ -119,7 +123,8 @@ BLOCKS: dict[str, list[str]] = {
     "Integrators and cached ZOH": ["simulation/integrator.hpp", "simulation/solver.hpp", "simulation/cached_zoh.hpp"],
     "Noise and quantization": ["simulation/noise.hpp", "simulation/quantize.hpp"],
     "Recording, export, and sweeps": ["simulation/recorder.hpp", "simulation/npy_export.hpp", "simulation/trace_export.hpp", "simulation/sweep.hpp", "simulation/smoother.hpp"],
-    "Matrices and vectors": ["matrix/core.hpp", "matrix/colvec.hpp", "matrix/rowvec.hpp", "matrix/block.hpp", "matrix/views.hpp", "matrix/concat.hpp"],
+    "Views and blocks": ["matrix/block.hpp", "matrix/views.hpp"],
+    "Assembly and arithmetic": ["matrix/concat.hpp", "matrix/core.hpp", "matrix/colvec.hpp", "matrix/rowvec.hpp"],
     "Factorizations and linear solves": ["matrix/solve.hpp", "matrix/decomposition.hpp"],
     "Eigenvalues and singular values": ["matrix/eigen.hpp", "matrix/generalized_eigen.hpp", "matrix/svd.hpp"],
     "Matrix functions": ["matrix/functions.hpp"],
@@ -152,7 +157,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 }
 MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: models, laws, and estimators"]
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
-MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Matrices and vectors", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
+MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Views and blocks", "Assembly and arithmetic", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 
 # The MATLAB® names page (matlab.html), grouped as python-control's MATLAB compatibility page is: each matlab:: name in
 # one group. A name matlab.hpp takes from another namespace with a using-declaration (bode, step) shows that function.
@@ -214,6 +219,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
     ],
     "runtime": [
+        ("Matrices and matrix equations", ["Matrix", "ColVec", "RowVec"]),
+        ("Models", ["StateSpace", "TransferFunction", "ZPK"]),
         ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "ADRCController", "SmithPredictor", "RepetitiveController", "Cascade", "SwitchedController"]),
         ("State feedback (MIMO)", ["Law", "StateFeedback", "StateFeedforward", "OutputInverse"]),
         ("MPC", ["MPC", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
@@ -228,7 +235,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
-        ("Matrices and matrix equations", ["Matrices and vectors", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations"]),
+        ("Matrices and matrix equations", ["Views and blocks", "Assembly and arithmetic", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations"]),
         ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
         ("Models", MODEL_BLOCKS + ["Stability tests"]),
         ("Attitude and navigation", ["Strapdown mechanization"]),
@@ -487,6 +494,20 @@ def code_tables(text: str) -> str:
     return CODE_TABLE.sub(r" * @code\n\1 * @endcode\n", text)
 
 
+def mrdocs_key(mrdocs: Path) -> str:
+    """What MrDocs's XML depends on, hashed: every header as MrDocs reads it, MrDocs itself, and the code here that prepares and runs it."""
+    import hashlib
+    import inspect
+
+    h = hashlib.sha256(str(mrdocs.resolve()).encode())
+    for f in (mask_brackets, code_tables, code_words, page_headers, run_mrdocs):
+        h.update(inspect.getsource(f).encode())
+    h.update(repr((sorted(SKIP_DIRS), sorted(SKIP_FILES))).encode())
+    for p in sorted(INC.rglob("*.hpp")):
+        h.update(p.relative_to(INC).as_posix().encode() + b"\0" + p.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def run_mrdocs(mrdocs: Path, work: Path) -> Path:
     """Runs MrDocs on a copy of inc/damp (mask_brackets) with its bundled libc++ and returns the XML's path."""
     work.mkdir(parents=True, exist_ok=True)
@@ -578,16 +599,21 @@ class Corpus:
             e = p
         return "::".join(out)
 
-    def symbols_of(self, header: str, tags: tuple[str, ...]) -> list[ET.Element]:
-        """The public symbols a header of inc/damp declares outside design::, at namespace scope, in its order; a template once."""
-        out = []
+    @functools.cached_property
+    def by_header(self) -> dict[str, list[ET.Element]]:
+        """The public symbols at namespace scope outside design:: and detail, by the header that declares them, each in its order; a template once. Formed once: symbols_of reads it for every block."""
+        out: dict[str, list[ET.Element]] = {}
         for e in self.by_id.values():
-            if e.tag not in tags or header_of(e) != f"damp/{header}" or e.find("template/primary") is not None:
+            if e.find("template/primary") is not None:
                 continue
             parent = self.by_id.get(e.findtext("parent") or "", ET.Element("x"))
             if parent.tag == "namespace" and not {"detail", "design"} & set(self.scope(e).split("::")):
-                out.append(e)
-        return sorted(out, key=line_of)
+                out.setdefault(header_of(e), []).append(e)
+        return {h: sorted(es, key=line_of) for h, es in out.items()}
+
+    def symbols_of(self, header: str, tags: tuple[str, ...]) -> list[ET.Element]:
+        """The public symbols a header of inc/damp declares outside design::, at namespace scope, in its order; a template once."""
+        return [e for e in self.by_header.get(f"damp/{header}", []) if e.tag in tags]
 
     def members(self, rec: ET.Element, what: str) -> list[ET.Element]:
         """A record's public members of one kind, in the order the header declares them."""
@@ -1115,8 +1141,9 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     for t in tree:
         topics += [f"## {t.title}", "", *(line(page, f"design::{n}" if page.startswith("design.") else n, about) for page, n, about in t.links)]
         topics += [line(page, f"design::{n}" if page.startswith("design.") else n, about) for _, ls in t.folded for page, n, about in ls] + [""]
-    # The rules first, then the docs, then each page without what only a reader of the method needs.
-    skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples|Designs|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
+    # The rules first, then the docs, then each page without what only a reader of the method needs. A design's
+    # Options are left out and each option's Designs kept: the same notes, once, from the option's side.
+    skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples|Options|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
     order = [page for _, _, page in DOCS[:START_DOCS] if page != "examples.html"] + [page_file(k, n) for k in ("design", "option", "spec") for _, ns in CATEGORIES[k] for n in ns if n not in MORE]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -1164,12 +1191,21 @@ def nobody(t: tarfile.TarInfo) -> tarfile.TarInfo:
 
 def package(pages: list[tuple[str, str, str]]) -> None:
     """The site as damp-docs.zip and damp-docs.tar.gz, in a damp-docs/ folder: every page, the stylesheet, the script, and the vendored fonts and MathJax."""
-    files = [f for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2")]
-    with zipfile.ZipFile(BUILD / f"{ARCHIVE}.zip", "w", zipfile.ZIP_DEFLATED) as z, tarfile.open(BUILD / f"{ARCHIVE}.tar.gz", "w:gz") as t:
-        for f in files:
-            name = f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()
-            z.write(f, name)
-            t.add(f, name, filter=nobody)
+    files = [(f, f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()) for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2")]
+
+    def zip_() -> None:
+        with zipfile.ZipFile(BUILD / f"{ARCHIVE}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            for f, name in files:
+                z.write(f, name)
+
+    def tar_() -> None:
+        with tarfile.open(BUILD / f"{ARCHIVE}.tar.gz", "w:gz") as t:
+            for f, name in files:
+                t.add(f, name, filter=nobody)
+
+    with concurrent.futures.ThreadPoolExecutor() as pool:  # zlib releases the GIL: the two archives build at once
+        for done in [pool.submit(zip_), pool.submit(tar_)]:
+            done.result()
 
 
 def vendor() -> None:
@@ -1309,9 +1345,10 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
     for cat, names in CATEGORIES["design"]:
         main, more = functions([n for n in names if n not in MORE]), functions([n for n in names if n in MORE])
         pages = [(page_file("block", n), n, ", ".join(e.findtext("name") or "" for e in block_symbols(n, c))) for n in in_topic("block", cat)]
-        runtimes = [(page_file("runtime", n), n, plain_text(brief(c.records[n][0], c))) for n in in_topic("runtime", cat)]
-        # Pages of blocks are what the Toolbox is for, and a detail of any topic with designs.
-        tree.append(Topic(cat, main or pages, [("Runtimes", runtimes), ("More functions", more + pages if main else more)], list(own.get(cat, {}).items())))
+        types = [(page_file("runtime", n), n, plain_text(brief(c.records[n][0], c))) for n in in_topic("runtime", cat) if n in CORE_TYPES]
+        runtimes = [(page_file("runtime", n), n, plain_text(brief(c.records[n][0], c))) for n in in_topic("runtime", cat) if n not in CORE_TYPES]
+        # Pages of blocks are what the Toolbox is for, and a detail of any topic with designs. A topic's core types lead it.
+        tree.append(Topic(cat, types + (main or pages), [("Runtimes", runtimes), ("More functions", more + pages if main else more)], list(own.get(cat, {}).items())))
     return tree
 
 
@@ -2310,8 +2347,9 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
         section(id_, title, table([head, "What it does"], rs, "cat") if rs else "", toc, body)
 
     blocks_ = [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in in_topic("block", cat)]
+    listed("types", "Types", "Type", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat) if n in CORE_TYPES])
     listed("designs", "Designs", "Design", rows([n for n in names if n not in MORE]))
-    listed("runtimes", "Runtimes", "Runtime", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat)])
+    listed("runtimes", "Runtimes", "Runtime", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat) if n not in CORE_TYPES])
     listed("blocks", "Blocks", "Block", blocks_)
     listed("more", "More functions", "Function", rows([n for n in names if n in MORE]))
     for heading, ls in t.types:
@@ -2438,8 +2476,17 @@ def main() -> int:
         c = Corpus(Path(args.xml))
     else:
         BUILD.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="mrdocs-", dir=BUILD) as work:  # one per run: two runs at once don't share it
-            c = Corpus(run_mrdocs(find_mrdocs(args.mrdocs), Path(work)))
+        mrdocs = find_mrdocs(args.mrdocs)
+        cache = ROOT / "build" / "mrdocs"  # outside docs/site/build, which site-publish copies whole
+        cache.mkdir(parents=True, exist_ok=True)
+        cached = cache / f"{mrdocs_key(mrdocs)}.xml"  # what MrDocs reads is unchanged: its XML as it was (a docs edit runs in seconds)
+        if not cached.is_file():
+            with tempfile.TemporaryDirectory(prefix="mrdocs-", dir=BUILD) as work:  # one per run: two runs at once don't share it
+                xml = run_mrdocs(mrdocs, Path(work))
+                for old in cache.glob("*.xml"):
+                    old.unlink(missing_ok=True)
+                shutil.copyfile(xml, cached)
+        c = Corpus(cached)
     check_design_calls(c)
     check_blocks(c)
     topics = [cat for cat, _ in CATEGORIES["design"]]

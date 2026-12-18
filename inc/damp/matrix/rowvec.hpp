@@ -84,6 +84,7 @@ struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, d
      * @return Const reference to element
      */
     constexpr const T& operator[](size_t idx) const { return this->data_[idx]; }
+    /** @brief Returns entry @p idx, as operator[] does. */
     constexpr const T& operator()(size_t idx) const { return this->data_[idx]; }
 
     /**
@@ -92,6 +93,7 @@ struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, d
      * @return Reference to element
      */
     constexpr T& operator[](size_t idx) { return this->data_[idx]; }
+    /** @brief Returns entry @p idx, writable, as operator[] does. */
     constexpr T& operator()(size_t idx) { return this->data_[idx]; }
 
     /**

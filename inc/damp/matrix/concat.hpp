@@ -12,6 +12,13 @@
  *
  * These are the assembly words for weights and augmented plants. They live
  * here (reachable from control.hpp) so firmware does not pull workbench.hpp.
+ *
+ * @par Example
+ * @code
+ * constexpr auto Q = diag(1.0, 10.0);                                  // 2×2 weights
+ * constexpr auto W = blkdiag(Q, Matrix{{0.5}});                        // 3×3, the sizes deduced
+ * constexpr auto M = hcat(Matrix{{1.0}, {2.0}}, Matrix{{3.0}, {4.0}}); // 2×2, side by side
+ * @endcode
  */
 
 

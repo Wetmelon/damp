@@ -8,7 +8,15 @@
 
 /**
  * @file views.hpp
- * @brief Views a matrix as its transpose, its diagonal, or a triangle, without a copy. */
+ * @brief Views a matrix as its transpose, its diagonal, or a triangle, without a copy.
+ *
+ * @par Example
+ * @code
+ * P.diagonal()(2) = 5.0;            // P(2, 2), through the diagonal
+ * const double p01 = P.t()(1, 0);   // the transpose, read in place: P(0, 1)
+ * const auto   top = P.upper_triangle();
+ * @endcode
+ */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/core.hpp"

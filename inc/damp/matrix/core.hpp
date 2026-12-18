@@ -9,16 +9,6 @@
 /**
  * @file core.hpp
  * @brief Holds a fixed-size matrix on the stack, Matrix<R, C, T>, with its arithmetic.
- *
- * @par Example
- * @code
- * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}}; // 2×2 double, written by rows
- * constexpr ColVec x{1.0, 0.5};                 // a column, written flat
- * constexpr auto   y = A * x;                   // ColVec<2>
- * constexpr auto   P = (A.transpose() * A) + Matrix<2, 2>::identity();
- * constexpr double tr = P.trace();
- * const auto       row = A.block<1, 2>(0, 0); // the first row, a view of A
- * @endcode
  */
 
 #include "damp/backend.hpp"
@@ -479,6 +469,16 @@ template<typename T>
  * The class has the entries, the products, the transpose, the trace, blocks and views; the linear
  * algebra is in its modules (`solve`, the factorizations, `eigen`, `svd`, the matrix functions),
  * which solve where you might invert: `mat::solve(A, b)`, not an inverse times b.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}}; // 2×2 double, written by rows
+ * constexpr ColVec x{1.0, 0.5};                 // a column, written flat
+ * constexpr auto   y = A * x;                   // ColVec<2>
+ * constexpr auto   P = (A.transpose() * A) + Matrix<2, 2>::identity();
+ * constexpr double tr = P.trace();
+ * const auto       row = A.block<1, 2>(0, 0); // the first row, a view of A
+ * @endcode
  *
  * @tparam Rows Number of rows
  * @tparam Cols Number of columns

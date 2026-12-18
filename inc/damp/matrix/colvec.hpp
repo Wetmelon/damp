@@ -104,6 +104,7 @@ struct [[nodiscard]] ColVec : public detail::VectorEntries<Matrix<N, 1, T>, T, d
      * @return Const reference to element
      */
     constexpr const T& operator[](size_t idx) const { return this->data_[idx]; }
+    /** @brief Returns entry @p idx, as operator[] does. */
     constexpr const T& operator()(size_t idx) const { return this->data_[idx]; }
 
     /**
@@ -112,6 +113,7 @@ struct [[nodiscard]] ColVec : public detail::VectorEntries<Matrix<N, 1, T>, T, d
      * @return Reference to element
      */
     constexpr T& operator[](size_t idx) { return this->data_[idx]; }
+    /** @brief Returns entry @p idx, writable, as operator[] does. */
     constexpr T& operator()(size_t idx) { return this->data_[idx]; }
 
     /**
@@ -160,6 +162,7 @@ struct [[nodiscard]] ColVec : public detail::VectorEntries<Matrix<N, 1, T>, T, d
      */
     constexpr ColVec normalized() const { return detail::normalized_vector(*this); }
 
+    /** @brief Returns the number of entries, N. */
     [[nodiscard]] constexpr size_t size() const { return N; }
 
     /**
@@ -197,6 +200,7 @@ struct [[nodiscard]] ColVec : public detail::VectorEntries<Matrix<N, 1, T>, T, d
         return ColVec<Len, T>{static_cast<const ColVec&>(*this).template segment<Len>(start)};
     }
 
+    /** @brief Converts the entries to the scalar U. */
     template<typename U>
     constexpr ColVec<N, U> as() const {
         return ColVec<N, U>(*this);
