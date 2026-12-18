@@ -24,18 +24,19 @@
  * TurnPhase<float>   theta{};                                      // an oscillator's or a rotor's angle
  * theta += kStep;                                                  // each tick: one integer addition
  * const auto [s, c] = sincos_turns(theta.electrical(7));           // the electrical angle of 7 pole pairs
- * const float rad = theta.turns() * (2.0f * numbers::pi_v<float>); // in radians, for a call that takes them
+ * const float rad = theta.radians();                               // in radians, for a call that takes them
  * @endcode
  *
  * A speed measured each tick converts each tick, `theta += TurnStep{w * Ts}` with the speed `w`
- * [turns/s] and `Ts` in `float`, which costs no library call on a single-precision FPU.
+ * [turns/s] and `Ts` in `float`, or `TurnStep::from_radians(w * Ts)` with `w` in rad/s, which
+ * costs no library call on a single-precision FPU.
  *
- * The rest of Damp takes an angle in radians: `damp::sin` and `damp::sincos`, `wrap_pi`, the
- * rotations `DCM`, `Euler`, and `Quaternion`, `park_transform` and its inverse, and a PLL's
- * `phase()`. Read a `TurnPhase` in radians as `theta.turns() * (2.0f * numbers::pi_v<float>)`, and
- * make one from radians as `TurnPhase<float>{rad * (0.5f * numbers::inv_pi_v<float>)}`. Each
- * conversion rounds once, so keep the angle in turns where it is integrated, convert it where it is
- * read, and take its sine and cosine with `sincos_turns`, which reduces it exactly.
+ * Most of the rest of Damp takes an angle in radians: `damp::sin` and `damp::sincos`, `wrap_pi`,
+ * the rotations `DCM`, `Euler`, and `Quaternion`, and a PLL's `phase()`. Read a `TurnPhase` in
+ * radians with `theta.radians()`, and make one from radians with `TurnPhase<float>::from_radians(rad)`.
+ * Each conversion rounds once, so keep the angle in turns where it is integrated, convert it where
+ * it is read, and take its sine and cosine with `sincos_turns`, which reduces it exactly. The Park
+ * transforms take a `TurnPhase` as it is, and reduce it that way.
  *
  * `encoder/` counts in a `SplitReal`, in turns or any other unit. A `MultiTurn` converts to one and
  * back, `shaft.split()` and `MultiTurn{position}`; an `AxisPosition`'s `periods()` is such a
@@ -49,6 +50,18 @@
 #include "damp/math/split_real.hpp"
 
 namespace damp {
+
+namespace detail {
+
+/** @brief 1/(2π): turns in a radian, rounded once to @p T. */
+template<typename T>
+inline constexpr T turns_per_radian = static_cast<T>(0.5 * damp::numbers::inv_pi_v<double>);
+
+/** @brief 2π·2⁻³²: radians in a count of 2⁻³² turn, rounded once to @p T (2π rounded, scaled exactly). */
+template<typename T>
+inline constexpr T radians_per_count = static_cast<T>(damp::numbers::pi_v<double> * 0x1p-31);
+
+} // namespace detail
 
 /**
  * @brief Holds an angle increment as an integer count of 2⁻³² turn, the step `TurnPhase` and `MultiTurn` take.
@@ -110,6 +123,13 @@ struct TurnStep {
         return step;
     }
 
+    /** @brief Makes a step of @p rad radians, a speed in rad/s times the sample time: `TurnStep::from_radians(w * Ts)`. */
+    template<typename T>
+        requires damp::is_floating_point_v<T>
+    [[nodiscard]] static constexpr TurnStep from_radians(T rad) {
+        return TurnStep{rad * detail::turns_per_radian<T>};
+    }
+
     /** @brief Compares two steps exactly, count for count. */
     [[nodiscard]] friend constexpr bool operator==(const TurnStep&, const TurnStep&) = default;
 };
@@ -139,8 +159,14 @@ struct TurnPhase {
         return phase;
     }
 
+    /** @brief Makes the phase of @p rad radians, any finite angle, its whole turns dropped (0 for ±Inf or NaN). */
+    [[nodiscard]] static constexpr TurnPhase from_radians(T rad) { return TurnPhase{rad * detail::turns_per_radian<T>}; }
+
     /** @brief Returns the angle in turns, in [−½, ½]: a count within `T`'s resolution of ½ reads as ½. */
     [[nodiscard]] constexpr T turns() const { return static_cast<T>(static_cast<int32_t>(count)) * static_cast<T>(0x1p-32); }
+
+    /** @brief Returns the angle in radians, in [−π, π], for a call that takes radians: one rounding of the count. */
+    [[nodiscard]] constexpr T radians() const { return static_cast<T>(static_cast<int32_t>(count)) * detail::radians_per_count<T>; }
 
     /** @brief Returns the same angle, read out in @p U: `theta.as<double>()` for a double sine, or a difference from a double phase. */
     template<typename U>
@@ -172,7 +198,7 @@ struct TurnPhase {
 };
 
 /**
- * @brief Returns the sine and cosine of a `TurnPhase`, {sin(2πθ), cos(2πθ)}.
+ * @brief Returns the sine and cosine of a `TurnPhase`, sin(2πθ) and cos(2πθ), `.sin` and `.cos`.
  *
  * The quadrant is the count's top bits and the remainder an integer, so the reduction is exact and
  * needs no floating-point rounding step. The remainder's rounding to `T` adds to the error of
@@ -180,12 +206,13 @@ struct TurnPhase {
  * turn. A platform with trig hardware overrides `MathBackend<T>::sincos_phase`.
  */
 template<typename T>
-constexpr damp::pair<T, T> sincos_turns(TurnPhase<T> phase) {
+constexpr SinCos<T> sincos_turns(TurnPhase<T> phase) {
     if (damp::is_constant_evaluated()) {
         const auto sc = detail::sincos_phase<T>(phase.count);
         return {sc.sin, sc.cos};
     }
-    return MathBackend<T>::sincos_phase(phase.count);
+    const auto sc = MathBackend<T>::sincos_phase(phase.count);
+    return {sc.first, sc.second};
 }
 
 /**
@@ -222,6 +249,9 @@ struct MultiTurn {
         return angle;
     }
 
+    /** @brief Makes the angle of @p rad radians, rounded to 2⁻³² turn (0 for an angle that is not finite, or of 2³⁰ turns or more). */
+    [[nodiscard]] static constexpr MultiTurn from_radians(T rad) { return MultiTurn{rad * detail::turns_per_radian<T>}; }
+
     /** @brief Returns the angle on its last turn, exact. */
     [[nodiscard]] constexpr TurnPhase<T> phase() const { return TurnPhase<T>::from_count(static_cast<uint32_t>(count)); }
 
@@ -251,6 +281,9 @@ struct MultiTurn {
         const T       whole = static_cast<T>(below ^ sign) * static_cast<T>(sign | 1);
         return whole + (static_cast<T>(rest) * static_cast<T>(0x1p-32));
     }
+
+    /** @brief Returns the angle in radians as one number, `turns()` times 2π: lossy for large angles, so prefer differences. */
+    [[nodiscard]] constexpr T radians() const { return turns() * (T{2} * damp::numbers::pi_v<T>); }
 
     /** @brief Advances the angle by a step in place, carrying whole turns. */
     constexpr MultiTurn& operator+=(TurnStep step) {

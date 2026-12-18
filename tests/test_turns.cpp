@@ -90,14 +90,14 @@ TEST_SUITE("Turns") {
     TEST_CASE("sincos_turns keeps its relative accuracy next to 0") {
         for (const float t : {1e-30f, 1e-7f, 1e-4f, 3e-3f}) {
             const double s = 2.0 * std::numbers::pi * static_cast<double>(t);
-            CHECK(std::fabs(static_cast<double>(damp::sincos_turns(t).first) - std::sin(s)) <= 1.8e-7 * std::sin(s));
+            CHECK(std::fabs(static_cast<double>(damp::sincos_turns(t).sin) - std::sin(s)) <= 1.8e-7 * std::sin(s));
         }
     }
 
     TEST_CASE("sincos_turns of a value that is not finite is not finite") {
-        CHECK_FALSE(damp::isfinite(damp::sincos_turns(test::runtime_nan<float>()).first));
-        CHECK_FALSE(damp::isfinite(damp::sincos_turns(test::runtime_nan<double>()).second));
-        CHECK_FALSE(damp::isfinite(damp::sincos_turns(test::runtime_inf<float>()).first));
+        CHECK_FALSE(damp::isfinite(damp::sincos_turns(test::runtime_nan<float>()).sin));
+        CHECK_FALSE(damp::isfinite(damp::sincos_turns(test::runtime_nan<double>()).cos));
+        CHECK_FALSE(damp::isfinite(damp::sincos_turns(test::runtime_inf<float>()).sin));
     }
 
     TEST_CASE("TurnStep rounds to the nearest 2^-32 turn over its whole range") {
@@ -131,7 +131,7 @@ TEST_SUITE("Turns") {
         static_assert(phase.as<double>().turns() == 0x12345679 * 0x1p-32); // past a float's digits
         static_assert(phase.as<double>() - TurnPhase<double>::from_count(0x12345678U) == 0x1p-32);
         static_assert(MultiTurn<float>::from_count(0x512345679).as<double>().turns() == 0x512345679 * 0x1p-32);
-        CHECK(sincos_turns(phase.as<double>()).first == sincos_turns(TurnPhase<double>::from_count(0x12345679U)).first);
+        CHECK(sincos_turns(phase.as<double>()).sin == sincos_turns(TurnPhase<double>::from_count(0x12345679U)).sin);
     }
 
     TEST_CASE_TEMPLATE("MultiTurn and SplitReal are one angle, both ways", T, float, double) {
@@ -168,9 +168,9 @@ TEST_SUITE("Turns") {
     }
 
     TEST_CASE("sincos_turns of a TurnPhase is that of its angle, and exact at each quarter turn") {
-        static_assert(sincos_turns(TurnPhase<float>{0.25f}) == damp::pair<float, float>{1.0f, 0.0f});
-        static_assert(sincos_turns(TurnPhase<float>{0.5f}) == damp::pair<float, float>{0.0f, -1.0f});
-        static_assert(sincos_turns(TurnPhase<double>{-0.25}) == damp::pair<double, double>{-1.0, 0.0});
+        static_assert(sincos_turns(TurnPhase<float>{0.25f}) == SinCos<float>{1.0f, 0.0f});
+        static_assert(sincos_turns(TurnPhase<float>{0.5f}) == SinCos<float>{0.0f, -1.0f});
+        static_assert(sincos_turns(TurnPhase<double>{-0.25}) == SinCos<double>{-1.0, 0.0});
         long double worst = 0.0L;
         for (uint32_t i = 0; i < 100000; ++i) {
             const auto phase = TurnPhase<float>::from_count(i * 2654435769U); // golden-ratio steps
@@ -234,6 +234,26 @@ TEST_SUITE("Turns") {
                 const double exact = static_cast<double>(edge + k) * 0x1p-32;
                 CHECK(std::fabs(static_cast<double>(MultiTurn<float>::from_count(count).turns()) - exact) <= std::fabs(exact) * 0x1p-23);
             }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("radians() and from_radians convert a phase, an angle, and a step with 2π rounded once", T, float, double) {
+        constexpr T kPi = std::numbers::pi_v<T>;
+        static_assert(TurnPhase<T>{T{0.25}}.radians() == kPi / T{2});
+        static_assert(TurnPhase<T>{T{-0.5}}.radians() == -kPi); // −½ turn reads as −π
+        static_assert(TurnPhase<T>::from_radians(kPi / T{2}) == TurnPhase<T>{T{0.25}});
+        static_assert(TurnPhase<T>::from_radians(T{5} * kPi).turns() == T{-0.5}); // whole turns dropped
+        static_assert(MultiTurn<T>::from_radians(T{6} * kPi).turns() == T{3});
+        static_assert(MultiTurn<T>::from_count(int64_t{3} << 31).radians() == T{3} * kPi);
+        static_assert(TurnStep::from_radians(kPi) == TurnStep{T{0.5}});
+        CHECK(TurnPhase<T>::from_radians(test::runtime_nan<T>()).count == 0);
+        CHECK(TurnStep::from_radians(test::runtime_inf<T>()).count == 0);
+        for (uint32_t i = 0; i < 1000; ++i) {
+            const auto   phase = TurnPhase<T>::from_count(i * 2654435769U);
+            const double exact = static_cast<double>(static_cast<int32_t>(phase.count)) * 0x1p-31 * std::numbers::pi;
+            CHECK(std::fabs(static_cast<double>(phase.radians()) - exact) <= 4.0 * std::fabs(exact) * static_cast<double>(std::numeric_limits<T>::epsilon()));
+            const auto back = TurnPhase<T>::from_radians(phase.radians());
+            CHECK(std::fabs(static_cast<double>(back - phase)) <= 4.0 * static_cast<double>(std::numeric_limits<T>::epsilon()));
         }
     }
 }

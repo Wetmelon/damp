@@ -217,7 +217,30 @@ constexpr T sin(T x) {
 }
 
 /**
- * @brief Returns the sine and cosine of an angle x in radians, {sin(x), cos(x)}, from one call.
+ * @brief Holds the sine and cosine of one angle, each by its name, so the two are never swapped.
+ *
+ * `sincos` and `sincos_turns` return one, and the Park transforms take one, so a tick that rotates
+ * at one angle twice takes its sine and cosine once:
+ * @code
+ * const auto sc   = sincos_turns(theta.electrical(kPolePairs)); // one sine and cosine per tick
+ * const auto i_dq = park_transform(clarke_transform(i_abc), sc);
+ * const auto v_ab = inverse_park_transform(v_dq, sc);
+ * @endcode
+ * `const auto [s, c] = sincos(x);` reads both.
+ *
+ * @tparam T Scalar
+ */
+template<typename T>
+struct [[nodiscard]] SinCos {
+    T sin{T{0}}; ///< The sine of the angle
+    T cos{T{1}}; ///< The cosine of the angle; with `sin`, the angle 0 by default
+
+    /** @brief Compares both exactly. */
+    [[nodiscard]] friend constexpr bool operator==(const SinCos&, const SinCos&) = default;
+};
+
+/**
+ * @brief Returns the sine and cosine of an angle x in radians, `.sin` and `.cos`, from one call.
  *
  * Prefer it to `sin` and `cos` where both are needed, as `park_transform` does: a backend that
  * reduces the angle once for both, as Damp's own does, costs about half of two calls. The default
@@ -227,16 +250,17 @@ constexpr T sin(T x) {
  * @param x Angle in radians
  */
 template<typename T>
-constexpr damp::pair<T, T> sincos(T x) {
+constexpr SinCos<T> sincos(T x) {
     if (damp::is_constant_evaluated()) {
         const auto sc = detail::sincos(x);
         return {sc.sin, sc.cos};
     }
-    return MathBackend<T>::sincos(x);
+    const auto sc = MathBackend<T>::sincos(x);
+    return {sc.first, sc.second};
 }
 
 /**
- * @brief Returns the sine and cosine of an angle t in turns, {sin(2πt), cos(2πt)}.
+ * @brief Returns the sine and cosine of an angle t in turns, sin(2πt) and cos(2πt), `.sin` and `.cos`.
  *
  * An angle in turns wraps at 1, which is exact, and its reduction to a quadrant is exact too, so the
  * result is as accurate at 10⁶ turns as the angle itself, and exactly 0 and ±1 at every quarter
@@ -253,12 +277,13 @@ constexpr damp::pair<T, T> sincos(T x) {
  * @see damp::TurnPhase for an angle in turns that is integrated without drift
  */
 template<typename T>
-constexpr damp::pair<T, T> sincos_turns(T t) {
+constexpr SinCos<T> sincos_turns(T t) {
     if (damp::is_constant_evaluated()) {
         const auto sc = detail::sincos_turns(t);
         return {sc.sin, sc.cos};
     }
-    return MathBackend<T>::sincos_turns(t);
+    const auto sc = MathBackend<T>::sincos_turns(t);
+    return {sc.first, sc.second};
 }
 
 /**

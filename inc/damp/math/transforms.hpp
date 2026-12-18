@@ -27,9 +27,15 @@
  * const ColVec v_abc = inverse_park_clarke_transform(v_dq, theta);  // dq → αβ → abc
  * @endcode
  *
- * `clarke_park_transform` does the first two steps in one call. θ is in radians and each Park
- * transform takes its sine and cosine with `damp::sincos`; an angle kept as a `TurnPhase` converts
- * with `theta.turns() * (2.0f * numbers::pi_v<float>)`.
+ * `clarke_park_transform` does the first two steps in one call. Each Park transform takes the
+ * angle in one of three forms: θ in radians, whose sine and cosine it takes with `damp::sincos`; a
+ * `TurnPhase`, which it reduces exactly with `sincos_turns`; or a `SinCos` already taken, so a tick
+ * that rotates its currents into dq and its voltages back takes one sine and cosine for both:
+ * @code
+ * const auto sc   = sincos_turns(theta.electrical(kPolePairs)); // TurnPhase<float> theta
+ * const auto i_dq = clarke_park_transform(i_abc, sc);
+ * const auto v_abc = inverse_park_clarke_transform(v_dq, sc);
+ * @endcode
  *
  * The αβ and dq pairs are named structs, so their two components are never swapped, and each
  * behaves as a complex number, α + jβ or d + jq. The scaling convention, amplitude-invariant by
@@ -50,6 +56,7 @@
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/math/turns.hpp"
 #include "damp/matrix/colvec.hpp"
 
 namespace damp {
@@ -359,12 +366,51 @@ constexpr ColVec<3, T> inverse_clarke_transform(const AlphaBeta<T, C>& ab, T zer
  */
 template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 [[nodiscard]] constexpr DirectQuadrature<T, C> park_transform(const AlphaBeta<T, C>& ab, T theta) {
-    const auto [s, c] = damp::sincos(theta);
+    return park_transform(ab, damp::sincos(theta));
+}
 
+/**
+ * @brief Rotates αβ quantities into the dq frame at the angle whose sine and cosine are already taken (Park).
+ * @ingroup transforms
+ *
+ * Four products and no trigonometry: take `sincos` or `sincos_turns` once per tick and pass it to
+ * this and to `inverse_park_transform`, so the tick computes one sine and cosine for both.
+ *
+ * @code
+ * const auto sc   = sincos_turns(theta.electrical(kPolePairs));
+ * const auto i_dq = park_transform(clarke_transform(i_abc), sc);
+ * // ... the current loops give v_dq
+ * const auto v_ab = inverse_park_transform(v_dq, sc);
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s Park Transform block, which takes sin θ and cos θ by default.
+ *
+ * @param ab αβ components
+ * @param sc The sine and cosine of the d-axis electrical angle
+ * @return dq components (same convention as @p ab)
+ */
+template<typename T = float, Convention C = Convention::AmplitudeInvariant>
+[[nodiscard]] constexpr DirectQuadrature<T, C> park_transform(const AlphaBeta<T, C>& ab, const SinCos<T>& sc) {
     return {
-        .d = (ab.alpha * c) + (ab.beta * s),
-        .q = (-ab.alpha * s) + (ab.beta * c),
+        .d = (ab.alpha * sc.cos) + (ab.beta * sc.sin),
+        .q = (-ab.alpha * sc.sin) + (ab.beta * sc.cos),
     };
+}
+
+/**
+ * @brief Rotates αβ quantities into the dq frame at an angle kept in turns (Park).
+ * @ingroup transforms
+ *
+ * Takes the sine and cosine with `sincos_turns`, whose reduction of the angle is exact, so no 2π
+ * is multiplied in and none rounds.
+ *
+ * @param ab    αβ components
+ * @param theta Rotor / d-axis electrical angle, in turns
+ * @return dq components (same convention as @p ab)
+ */
+template<typename T = float, Convention C = Convention::AmplitudeInvariant>
+[[nodiscard]] constexpr DirectQuadrature<T, C> park_transform(const AlphaBeta<T, C>& ab, TurnPhase<T> theta) {
+    return park_transform(ab, sincos_turns(theta));
 }
 
 /**
@@ -386,12 +432,42 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
  */
 template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 [[nodiscard]] constexpr AlphaBeta<T, C> inverse_park_transform(const DirectQuadrature<T, C>& dq, T theta) {
-    const auto [s, c] = damp::sincos(theta);
+    return inverse_park_transform(dq, damp::sincos(theta));
+}
 
+/**
+ * @brief Rotates dq quantities back into the stationary αβ frame at the angle whose sine and cosine are already taken (inverse Park).
+ * @ingroup transforms
+ *
+ * Four products and no trigonometry: pass the `sincos` that `park_transform` took in the same tick.
+ *
+ * @note Compare with MATLAB®'s Inverse Park Transform block, which takes sin θ and cos θ by default.
+ *
+ * @param dq dq components
+ * @param sc The sine and cosine of the d-axis electrical angle
+ * @return αβ components (same convention as @p dq)
+ */
+template<typename T = float, Convention C = Convention::AmplitudeInvariant>
+[[nodiscard]] constexpr AlphaBeta<T, C> inverse_park_transform(const DirectQuadrature<T, C>& dq, const SinCos<T>& sc) {
     return {
-        .alpha = (dq.d * c) - (dq.q * s),
-        .beta = (dq.d * s) + (dq.q * c),
+        .alpha = (dq.d * sc.cos) - (dq.q * sc.sin),
+        .beta = (dq.d * sc.sin) + (dq.q * sc.cos),
     };
+}
+
+/**
+ * @brief Rotates dq quantities back into the stationary αβ frame at an angle kept in turns (inverse Park).
+ * @ingroup transforms
+ *
+ * Takes the sine and cosine with `sincos_turns`, whose reduction of the angle is exact.
+ *
+ * @param dq    dq components
+ * @param theta Rotor / d-axis electrical angle, in turns
+ * @return αβ components (same convention as @p dq)
+ */
+template<typename T = float, Convention C = Convention::AmplitudeInvariant>
+[[nodiscard]] constexpr AlphaBeta<T, C> inverse_park_transform(const DirectQuadrature<T, C>& dq, TurnPhase<T> theta) {
+    return inverse_park_transform(dq, sincos_turns(theta));
 }
 
 /**
@@ -412,6 +488,34 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
 }
 
 /**
+ * @brief Transforms three phase quantities abc into the dq frame at the angle whose sine and cosine are already taken, Clarke then Park.
+ * @ingroup transforms
+ *
+ * @tparam C  Scaling convention (default amplitude-invariant)
+ * @param abc Phase quantities {a, b, c}
+ * @param sc  The sine and cosine of the rotor electrical angle, from `sincos` or `sincos_turns`
+ * @return dq components tagged with convention @p C
+ */
+template<typename T = float, Convention C = Convention::AmplitudeInvariant>
+[[nodiscard]] constexpr DirectQuadrature<T, C> clarke_park_transform(const ColVec<3, T>& abc, const SinCos<T>& sc) {
+    return park_transform(clarke_transform<T, C>(abc), sc);
+}
+
+/**
+ * @brief Transforms three phase quantities abc into the dq frame at an angle kept in turns, Clarke then Park.
+ * @ingroup transforms
+ *
+ * @tparam C  Scaling convention (default amplitude-invariant)
+ * @param abc   Phase quantities {a, b, c}
+ * @param theta Rotor electrical angle, in turns, its sine and cosine taken with `sincos_turns`
+ * @return dq components tagged with convention @p C
+ */
+template<typename T = float, Convention C = Convention::AmplitudeInvariant>
+[[nodiscard]] constexpr DirectQuadrature<T, C> clarke_park_transform(const ColVec<3, T>& abc, TurnPhase<T> theta) {
+    return park_transform(clarke_transform<T, C>(abc), sincos_turns(theta));
+}
+
+/**
  * @brief Transforms dq quantities back into three phases abc, inverse Park then inverse Clarke.
  * @ingroup transforms
  *
@@ -429,6 +533,34 @@ constexpr ColVec<3, T> inverse_park_clarke_transform(
     const DirectQuadrature<T, C>& dq, T theta, T zero = T{0}
 ) {
     return inverse_clarke_transform(inverse_park_transform(dq, theta), zero);
+}
+
+/**
+ * @brief Transforms dq quantities back into three phases abc at the angle whose sine and cosine are already taken, inverse Park then inverse Clarke.
+ * @ingroup transforms
+ *
+ * @param dq   dq components
+ * @param sc   The sine and cosine of the rotor electrical angle, from `sincos` or `sincos_turns`
+ * @param zero Zero-sequence under the same convention as @p dq (default 0)
+ * @return Phase quantities {a, b, c}
+ */
+template<typename T = float, Convention C = Convention::AmplitudeInvariant>
+constexpr ColVec<3, T> inverse_park_clarke_transform(const DirectQuadrature<T, C>& dq, const SinCos<T>& sc, T zero = T{0}) {
+    return inverse_clarke_transform(inverse_park_transform(dq, sc), zero);
+}
+
+/**
+ * @brief Transforms dq quantities back into three phases abc at an angle kept in turns, inverse Park then inverse Clarke.
+ * @ingroup transforms
+ *
+ * @param dq    dq components
+ * @param theta Rotor electrical angle, in turns, its sine and cosine taken with `sincos_turns`
+ * @param zero  Zero-sequence under the same convention as @p dq (default 0)
+ * @return Phase quantities {a, b, c}
+ */
+template<typename T = float, Convention C = Convention::AmplitudeInvariant>
+constexpr ColVec<3, T> inverse_park_clarke_transform(const DirectQuadrature<T, C>& dq, TurnPhase<T> theta, T zero = T{0}) {
+    return inverse_clarke_transform(inverse_park_transform(dq, sincos_turns(theta)), zero);
 }
 
 /**

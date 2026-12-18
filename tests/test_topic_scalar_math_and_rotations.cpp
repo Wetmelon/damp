@@ -28,11 +28,14 @@ TurnPhase<float> rotor{};    // the rotor's angle in turns, exact however long i
 float            i_q = 0.0f; // the torque current, smoothed [A]
 
 void tick(const ColVec<3, float>& i_abc) {
-    rotor += kStep;                                                                  // one integer addition
-    const float theta = rotor.electrical(4).turns() * (2.0f * numbers::pi_v<float>); // 4 pole pairs, in radians
-    const auto  i_dq = park_transform(clarke_transform(i_abc), theta);               // abc → αβ → dq
+    rotor += kStep;                                                               // one integer addition
+    const TurnPhase<float> theta = rotor.electrical(4);                           // 4 pole pairs, still in turns
+    const auto             i_dq = park_transform(clarke_transform(i_abc), theta); // abc → αβ → dq, its sine exact
     i_q += kAlpha * (i_dq.q - i_q);
 }
+
+// An angle for a call that takes radians
+float rotor_radians() { return rotor.radians(); } // in [−π, π]
 
 // An attitude: the body's x axis in the world frame after 30° of yaw
 const auto q_yaw = Quaternion<float>::from_axis_angle(Vec3<float>{0.0f, 0.0f, 1.0f}, damp::deg2rad(30.0f));
@@ -46,6 +49,7 @@ TEST_CASE("Topic example: scalar math and rotations") {
 
     tick(ColVec{0.0f, 0.0f, 0.0f});
     CHECK(rotor.turns() == doctest::Approx(120.0 * kTs).epsilon(1e-6));
+    CHECK(rotor_radians() == doctest::Approx(2.0 * std::numbers::pi * 120.0 * kTs).epsilon(1e-6));
     CHECK(i_q == 0.0f);
 
     REQUIRE(q_yaw.has_value());

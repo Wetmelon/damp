@@ -21,8 +21,8 @@
 using namespace damp;
 
 // Constant evaluation stays on the portable kernels, which are exact here.
-static_assert(damp::sincos_turns(0.25f).first == 1.0f && damp::sincos_turns(0.25f).second == 0.0f);
-static_assert(damp::sincos_turns(TurnPhase<float>{0.5f}).second == -1.0f);
+static_assert(damp::sincos_turns(0.25f).sin == 1.0f && damp::sincos_turns(0.25f).cos == 0.0f);
+static_assert(damp::sincos_turns(TurnPhase<float>{0.5f}).cos == -1.0f);
 
 extern "C" {
 
@@ -31,6 +31,14 @@ void current_tick(AlphaBeta<float>* v, const AlphaBeta<float>* i, const DirectQu
     const DirectQuadrature<float> i_dq = park_transform(*i, theta);
     const DirectQuadrature<float> v_dq{.d = gain * (ref->d - i_dq.d), .q = gain * (ref->q - i_dq.q)};
     *v = inverse_park_transform(v_dq, theta);
+}
+
+// The same tick on an angle in turns: one sine and cosine, taken once, for both rotations (#340)
+void turn_current_tick(AlphaBeta<float>* v, const AlphaBeta<float>* i, const DirectQuadrature<float>* ref, float gain, TurnPhase<float> theta) {
+    const SinCos<float>           sc = sincos_turns(theta.electrical(4));
+    const DirectQuadrature<float> i_dq = park_transform(*i, sc);
+    const DirectQuadrature<float> v_dq{.d = gain * (ref->d - i_dq.d), .q = gain * (ref->q - i_dq.q)};
+    *v = inverse_park_transform(v_dq, sc);
 }
 
 // A rotor angle integrated as a count and its electrical angle's sine and cosine
@@ -74,7 +82,7 @@ void one_floor(float* out, float x) { *out = damp::floor(x); }
 void one_ceil(float* out, float x) { *out = damp::ceil(x); }
 // The backend's own, flattened: it is too long to inline by itself, and the check reads this body
 [[gnu::flatten]] void one_fmod(float* out, float x, float y) { *out = damp::MathBackend<float>::fmod(x, y); }
-void one_wrap_pi(float* out, float x) { *out = damp::wrap_pi(x); }
-void one_wrap_turn(float* out, float x) { *out = damp::wrap(x, 0.0f, 0.7f); }
+void                  one_wrap_pi(float* out, float x) { *out = damp::wrap_pi(x); }
+void                  one_wrap_turn(float* out, float x) { *out = damp::wrap(x, 0.0f, 0.7f); }
 
 } // extern "C"

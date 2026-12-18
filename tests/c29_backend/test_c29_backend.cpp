@@ -88,7 +88,7 @@ TEST_SUITE("c29_backend") {
         constexpr float kSin = damp::sin(0.5f);
         constexpr auto  kTurn = damp::sincos_turns(damp::TurnPhase<float>{0.25f});
         CHECK(double{kSin} == doctest::Approx(0.479425539));
-        CHECK(kTurn.first == 1.0f);
+        CHECK(kTurn.sin == 1.0f);
         CHECK(damp::sin(0.5) == doctest::Approx(0.479425538604203).epsilon(1e-14));
         CHECK(calls == 0);
 
