@@ -14,7 +14,7 @@
  * constexpr double kTs = 1e-4;
  * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
  * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
- * // each tick: tracker.predict(Ts); on a reading: tracker.update(counts, dt);
+ * // each tick, dt after the last: tracker.predict(dt); on a reading, dt_read after the last: tracker.update(counts, dt_read);
  * @endcode
  */
 
@@ -61,7 +61,8 @@ struct EncoderTrackerSpec {
  *
  * The estimate moves smoothly within a count instead of in one-count steps. Use it for a position
  * loop whose gain turns a one-count step into too much torque ripple. The estimate lags the shaft by
- * @f$a / k_i@f$ while the shaft accelerates at @f$a@f$. Without this option, `position()` is the
+ * @f$a / \omega_{bw}^2@f$ while the shaft accelerates at @f$a@f$, with @f$\omega_{bw}@f$ the loop's
+ * bandwidth (`EncoderTrackerSpec`). Without this option, `position()` is the
  * last reading plus the speed estimate times the time since that reading.
  */
 struct InterpolatePosition {
@@ -154,8 +155,9 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * comes from a second-order tracking loop on the reading, the encoder PLL, critically damped at its
  * bandwidth. Position is the last reading, extrapolated by the speed estimate between readings, or
  * the loop's own estimate with `InterpolatePosition`. Deploy the result as
- * `EncoderTracker tracker{res.as<float>()}` or `Law<kRes, float>`. Call `tracker.predict(Ts)` each
- * tick, and `tracker.update(counts, dt)` on a reading.
+ * `EncoderTracker tracker{res.as<float>()}` or `Law<kRes, float>`. Call `tracker.predict(dt)` each
+ * tick, with dt the time since the last tick, and `tracker.update(counts, dt)` on a reading, with dt
+ * the time since the last reading.
  *
  * The gains are @f$k_p = 2\omega_{bw}@f$ and @f$k_i = \omega_{bw}^2@f$. The loop is type 2, so it has
  * no lag at constant speed. The speed estimate is the shaft speed through
@@ -167,7 +169,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * constexpr double kTs = 1e-4;
  * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
  * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
- * // each tick: tracker.predict(Ts); on a reading: tracker.update(counts, dt);
+ * // each tick, dt after the last: tracker.predict(dt); on a reading, dt_read after the last: tracker.update(counts, dt_read);
  * @endcode
  *
  * @param spec Tracking-loop bandwidth ωbw [rad/s].

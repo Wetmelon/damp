@@ -18,7 +18,7 @@
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kDob = design::dob({.bandwidth = 50.0}, kTs);
- * static constinit DOB<float> dob{kDob.as<float>()}; // a failed design does not compile
+ * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
  * // each tick: dob.update(y_model, y); u = dob.compensate(u_nominal);
  * @endcode
  */
@@ -216,18 +216,40 @@ template<typename T, typename... Opts>
  * model's prediction. Each update moves the estimate d̂ by a share of the innovation ν = y − ŷ, which the
  * caller forms. When the caller's prediction ŷ carries d̂, d̂ follows d as a first-order lag at the bandwidth. This observer
  * takes no plant model, where `design::classical_dob` inverts a nominal plant. The result runs on DOB,
- * `DOB<float> dob{res.as<float>()}` or `Law<kRes, float>`: each tick `dob.update(y_model, y)`, then
+ * `DOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick `dob.update(y_model, y)`, then
  * `u = dob.compensate(u_nominal)`.
+ *
+ * `compensate` subtracts d̂ from the command as it is, so d̂, the prediction, and the reading are all in
+ * the command's units. Form them from one period of your model, scaled to those units. For a motor's
+ * speed, @f$J \dot\omega = u + d@f$, one period reads
+ * @f$(J/T_s)\,\omega_k = (J/T_s)\,\omega_{k-1} + u_{k-1} + d@f$. The reading is then
+ * @f$(J/T_s)\,\omega_k@f$ and the prediction @f$(J/T_s)\,\omega_{k-1} + u_{k-1} + \hat d@f$, both in
+ * N·m, and the innovation is @f$d - \hat d@f$.
  *
  * Each update is d̂ ← (1 − leak)·d̂ + innovation_weight·ν. The weight comes from the bandwidth ωb, and the
  * lag is exact for a d held over the period. The leak comes from the time constant τ, `leak_time`. With
  * τ = 0 (the default) or unbounded there is no leak, and the observer is an integrator.
  *
  * @code
+ * // A motor's speed: J ω̇ = u + d, with u the torque command and d the torque the model leaves out [N·m]
  * constexpr double kTs = 1e-3;
- * constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
- * static constinit DOB<float> dob{kDob.as<float>()}; // a failed design does not compile
- * // each tick: dob.update(y_model, y); u = dob.compensate(u_nominal);
+ * constexpr double kJ = 2e-4; // [kg·m²]
+ * constexpr auto   kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+ * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
+ *
+ * // The prediction and the reading in the command's units, N·m: the speed times J/Ts
+ * constexpr float kScale = static_cast<float>(kJ / kTs);
+ * float           speed_last = 0.0F; // the last reading [rad/s]
+ * float           u_last = 0.0F;     // the torque applied over the last period [N·m]
+ *
+ * // Each tick, with the speed read and the speed loop's command
+ * float tick(float speed, float u_nominal) {
+ *     dob.update(kScale * speed_last + u_last + dob.state().disturbance_hat, kScale * speed); // ν = d − d̂
+ *     const float u = dob.compensate(u_nominal); // u_nominal − d̂: the load cancelled
+ *     speed_last = speed;
+ *     u_last = u;
+ *     return u;
+ * }
  * @endcode
  *
  * @param spec The tuning: the bandwidth and the leak time.
@@ -408,7 +430,7 @@ struct [[nodiscard]] ClassicalDOBResult {
     damp::array<T, NQd>    fu_den{};                                ///< Input filter Fu denominator Qd (in z⁻¹)
     damp::array<T, NBn>    pn_num{};                                ///< Nominal plant numerator Bn (in z⁻¹, one-sample delay stripped); denominator of Pₙ⁻¹
     damp::array<T, NAn>    pn_den{};                                ///< Nominal plant denominator An (in z⁻¹); numerator of Pₙ⁻¹
-    T                      q_step{};                                ///< Per-section smoothing step 1 − p for each of the NQd − 1 Q sections: s ← s + (1 − p)·(x − s)
+    T                      q_step{};                                ///< The smoothing step 1 − p of each of Q's first-order sections, one fewer than Qd's coefficients: s ← s + (1 − p)·(x − s)
     T                      Ts{};                                    ///< The period the filters run at [s]: the discrete plant's own, or the one a continuous plant was sampled at
     DOBLimits<T>           limits{};                                ///< Clamp box applied to d̂ (from DisturbanceLimits; unbounded if omitted)
     bool                   success{false};                          ///< True when status == DesignStatus::ok
@@ -762,14 +784,16 @@ struct DOBState {
  * constexpr double kTs = 1e-3;
  * constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
  * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
- * // each tick:
+ * // each tick, with y_model your model's prediction (d̂ in it) and y the reading, in the command's units:
  * dob.update(y_model, y);
  * u = dob.compensate(u_nominal);
  * @endcode
  *
  * The estimate, `state().disturbance_hat`, settles at the disturbance only when your prediction includes it.
  * It is in the units of the innovation, and `compensate` subtracts it as it is: give the prediction and the
- * reading in the command's units.
+ * reading in the command's units. For a motor's speed, @f$J \dot\omega = u + d@f$, the reading is
+ * @f$(J/T_s)\,\omega_k@f$ and the prediction @f$(J/T_s)\,\omega_{k-1} + u_{k-1} + \hat d@f$, both in N·m;
+ * `design::dob` shows that tick whole.
  *
  * | Member | What it is |
  * | --- | --- |

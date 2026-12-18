@@ -140,15 +140,21 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  * next, or where readings arrive at no fixed rate.
  *
  * @code
- * constexpr double kTs = 0.01;
- * constexpr auto kRes = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2});
+ * // A cart: x = [position, speed], u = force per unit mass, y = position
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * constexpr auto       kRes = design::kalman(kCart, kTs, design::KalmanNoise{.Q = diag(0.0, 0.5), .R = 1e-6});
  * static constinit FixedGainObserver obs{kRes.as<float>()}; // a failed design does not compile
- * // each tick:
- * const auto& x_hat = obs.step(y, u_previous);
- * // or, for low latency:
- * obs.update(y);
- * u = law.step(obs.state());
- * obs.predict(u);
+ *
+ * // Each tick, for low latency: the reading, a law on the estimate, then the prediction with its command
+ * float tick(float position) {
+ *     obs.update(ColVec{position});
+ *     const float u = (-4.0F * obs.state()[0]) - (3.0F * obs.state()[1]);
+ *     obs.predict(ColVec{u});
+ *     return u;
+ * }
+ * // Or both in one call, with the command applied over the last period:
+ * // const auto x_hat = obs.step(ColVec{position}, ColVec{u_last});
  * @endcode
  *
  * `predict(u)` takes the input the plant receives over the period, and `update(y)` the reading at its end.

@@ -1337,7 +1337,7 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * - `bad_weights`: an entry of the model, the noise, or a measured channel is not finite; there is a
  *   feedthrough, D ≠ 0; a covariance is zero; a StateLimits softness is negative or not finite; or a
  *   disturbance model's `walk` is not positive definite.
- * - `invalid_parameter`: a StateLimits index is past the plant's states or listed twice; an end of a
+ * - `invalid_parameter`: an index in StateLimits is past the plant's states or listed twice; an end of a
  *   StateLimits or a DisturbanceLimits is NaN or ±Inf, or a lower end is above its upper one; the
  *   budget is `QPIterations{0}`; or the operating point has an entry that is not finite.
  * - `not_detectable`: the readings do not detect the disturbance model's d: the rank of
@@ -1483,15 +1483,22 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * Call `step(y, u)` once per sample, with the reading and the input applied over the period before it:
  *
  * @code
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}};
- * constexpr auto kRes = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level);
+ * // A tank: its level h [m] falls by 5 %/s through the outlet and rises 0.1 m/s per unit of inflow u
+ * constexpr double     kTs = 0.1;
+ * constexpr StateSpace kTank{.A = Matrix{{-0.05}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}};
+ * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}}; // the level is never below 0
+ * constexpr auto kRes = design::mhe<8>(kTank, kTs, design::KalmanNoise{.Q = 1e-4, .R = 1e-4}, level);
  * static constinit MHE estimator{kRes.as<float>()}; // a failed design does not compile
- * // each tick:
- * const auto& x_hat = estimator.step(y, u_previous);
- * // or, for low latency:
- * estimator.update(y);
- * u = law.step(estimator.state());
- * estimator.predict(u);
+ *
+ * // Each tick, for low latency: the reading, a law on the estimate, then the prediction with its command
+ * float tick(float level_read, float level_ref) {
+ *     estimator.update(ColVec{level_read});
+ *     const float u = 2.0F * (level_ref - estimator.state()[0]);
+ *     estimator.predict(ColVec{u});
+ *     return u;
+ * }
+ * // Or both in one call, with the inflow applied over the last period:
+ * // const auto x_hat = estimator.step(ColVec{level_read}, ColVec{u_last});
  * @endcode
  *
  * `predict(u)` takes the input applied now, held over the coming period, and `update(y)` the reading at its
@@ -1547,10 +1554,11 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * @par Operating point
  * About an operating point (a design on a linearization, or with an OperatingPoint option) the window
  * works in deviations from the point, and everything the estimator takes or reports is absolute:
- * predict and step take the absolute input, update and step the absolute reading, and state(),
- * state_estimate(), window_state(), reset(x0), limits(), and set_limits() are absolute. On the model the
- * point is u_op in each input delay state, y_op in each late reading's, and 0 on d. The estimate starts
- * at the point, and returns there after reset(). set_operating_point(op) moves the point and keeps the
+ * `predict` and `step` take the absolute input, `update` and `step` the absolute reading, and `state()`,
+ * `state_estimate()`, `window_state()`, `reset(x0)`, `limits()`, and `set_limits()` are absolute. On the
+ * model the point is u_op in each input delay state, y_op in each late reading's, and 0 on d. The
+ * estimate starts at the point, and returns there after `reset()`. `set_operating_point(op)` moves the
+ * point and keeps the
  * window's data where they are, in absolute units. The point is a member, as the QP's data are, and a
  * design without a point has none.
  *

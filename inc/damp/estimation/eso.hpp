@@ -211,7 +211,7 @@ using eso_options = option_set<>;
  * @tparam NX The plant's order n: 1 or 2, another does not compile. The observer estimates NX + 1 states.
  * @param gains The observer bandwidth ωo [rad/s] and the plant's high-frequency gain b₀.
  * @param Ts The runtime's sample period [s], finite and positive.
- * @param opts None: an option does not compile.
+ * @param opts No option yet: the pack keeps the shape every design shares, and an option given here does not compile.
  * @return The design, an @ref ESOResult, with β, Φ, Γ, L, and the status.
  *
  * @par Errors

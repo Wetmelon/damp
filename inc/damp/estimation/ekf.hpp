@@ -57,12 +57,19 @@ namespace damp {
  * // the encoder reads the angle
  * constexpr auto angle = [](const ColVec<2, float>& x, const ColVec<1, float>&) { return ColVec{x[0]}; };
  *
- * constexpr float kTs = 0.01F;
- * static constinit ExtendedKalmanFilter ekf{Pendulum{}, kTs, {.Q = Qc}, x0, P0};
- * // each tick:
- * ekf.update(angle, y, 1e-6F); // the reading, what predicts it, and its variance
- * u = law.step(ekf.state());
- * ekf.predict(u);              // to the next sample, with the input applied now
+ * constexpr float  kTs = 0.01F;
+ * constexpr Matrix kQc{{0.0F, 0.0F}, {0.0F, 0.1F}}; // a density on θ̈ [(rad/s²)²·s]
+ * constexpr ColVec kX0{0.1F, 0.0F};                 // the estimate it starts from
+ * constexpr Matrix kP0{{0.01F, 0.0F}, {0.0F, 0.1F}}; // and its covariance
+ * static constinit ExtendedKalmanFilter ekf{Pendulum{}, kTs, {.Q = kQc}, kX0, kP0};
+ *
+ * // Each tick: the encoder's angle, a law on the estimate, then the prediction with its command
+ * float tick(float theta) {
+ *     ekf.update(angle, ColVec{theta}, 1e-6F); // the reading, what predicts it, and its variance
+ *     const float u = (-20.0F * ekf.state()[0]) - (5.0F * ekf.state()[1]);
+ *     ekf.predict(ColVec{u}); // to the next sample, with the input applied now
+ *     return u;
+ * }
  * @endcode
  *
  * @par Passing a model

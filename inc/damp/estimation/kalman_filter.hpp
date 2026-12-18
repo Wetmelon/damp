@@ -178,6 +178,50 @@ template<typename M, NoiseField F>
  * On a discrete plant both are covariances per sample: `Q` is the covariance added per step, and `R`
  * is as above. The meaning of `Q` follows the plant's time domain, as that of LQRCost does.
  *
+ * `design::kalman`, `design::observer`, and `design::mhe` take the noise as the argument after the
+ * plant (and Ts): `design::kalman(plant, kTs, KalmanNoise{.Q = Qc, .R = 0.01})`.
+ * `design::state_feedback` and `design::mpc` take it among their trailing options, where it selects a
+ * law that runs on a Kalman filter. The noise deduces its sizes from its fields: a matrix gives its own
+ * size, and a scalar is 1 × 1, so `KalmanNoise{.Q = diag(1e-6, 1e-2), .R = 0.01}` is a
+ * `KalmanNoise<2, 1>`. The design converts its scalar to the plant's. A noise not sized to the plant
+ * does not compile.
+ *
+ * @code
+ * // A double integrator read by its position: x = [position, speed]
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * // Q: a density, none on the position and 0.5 (m/s²)²·s on the speed; R: 1 mm RMS, a variance [m²]
+ * constexpr auto kKf = design::kalman(plant, kTs, design::KalmanNoise{.Q = diag(0.0, 0.5), .R = 1e-6});
+ * // The same R from a datasheet: 30 µm/√Hz behind a filter whose noise bandwidth is 1 kHz
+ * constexpr double kR = reading_variance(30e-6, 1000.0); // 9·10⁻⁷ m², about 1 mm RMS
+ * @endcode
+ *
+ * Both fields are required, and braces that leave one out do not compile. No value could stand for it:
+ * Q = 0 is a model with no error, and R = 0 a perfect reading. The exception is a field with no entries,
+ * such as an ExtendedKalmanFilter's `R`.
+ *
+ * With a disturbance model (a filter on [x; d]), the random walk of d is the model's own `walk`
+ * (`InputDisturbance{.walk = q}`), not the noise's. The same KalmanNoise passes to a design with a
+ * disturbance model or without one.
+ *
+ * Both matrices are symmetric and positive semidefinite, else the design refuses them
+ * (`DesignStatus::bad_weights`). A singular `R` is a reading, or a combination of readings, with no noise
+ * of its own. It is accepted as long as the innovation covariance S = CPCᵀ + HRHᵀ, which the gain
+ * inverts, is not singular, and refused when it is (`DesignStatus::singular`).
+ *
+ * @par Checking the noise
+ * No design can tell a density from a variance, and the result does not show a mistake. A wrong kind is
+ * a factor of Ts in Q/R, 1000 at 1 kHz. The filter's bandwidth moves with a root of Q/R, the fourth
+ * root on a double integrator, so the filter comes out a few times faster or slower, which is still a
+ * plausible filter. Check the noise against the sensor instead:
+ *
+ * - At rest, the variance of a log of the readings is the diagonal of `R`.
+ * - Running, the innovations y − ŷ of a filter with the right noise are white, with the covariance
+ *   S = CPCᵀ + HRHᵀ of its design. `innovation()` reads the last one on FixedGainObserver and
+ *   KalmanFilter; the MHE has none. A variance well above S says `Q` or `R` was given too small, and
+ *   one well below S too large.
+ *
+ * @par Why neither field takes the other's kind
  * Neither field can take the other's kind without a model the design does not have:
  *
  * - A density for `R` becomes a variance only through the sensor's noise bandwidth, which the design
@@ -195,44 +239,6 @@ template<typename M, NoiseField F>
  * `discretize_process_noise` for `Q` are the two steps the continuous form takes. The continuous form
  * also integrates a delay and a disturbance's walk into the period's noise, which those two steps alone
  * do not.
- *
- * No design can tell a density from a variance, and the result does not show a mistake. A wrong kind is
- * a factor of Ts in Q/R, 1000 at 1 kHz. The filter's bandwidth moves with a root of Q/R, the fourth
- * root on a double integrator, so the filter comes out a few times faster or slower, which is still a
- * plausible filter. Check the noise against the sensor instead:
- *
- * - At rest, the variance of a log of the readings is the diagonal of `R`.
- * - Running, the innovations y − ŷ of a filter with the right noise are white, with the covariance
- *   S = CPCᵀ + HRHᵀ of its design. `innovation()` reads the last one on FixedGainObserver and
- *   KalmanFilter; the MHE has none. A variance well above S says `Q` or `R` was given too small, and
- *   one well below S too large.
- *
- * `design::kalman`, `design::observer`, and `design::mhe` take the noise as the argument after the
- * plant (and Ts): `design::kalman(plant, kTs, KalmanNoise{.Q = Qc, .R = 0.01})`.
- * `design::state_feedback` and `design::mpc` take it among their trailing options, where it selects a
- * law that runs on a Kalman filter. The noise deduces its sizes from its fields: a matrix gives its own
- * size, and a scalar is 1 × 1, so `KalmanNoise{.Q = diag(1e-6, 1e-2), .R = 0.01}` is a
- * `KalmanNoise<2, 1>`. The design converts its scalar to the plant's. A noise not sized to the plant
- * does not compile.
- *
- * Both fields are required, and braces that leave one out do not compile. No value could stand for it:
- * Q = 0 is a model with no error, and R = 0 a perfect reading. The exception is a field with no entries,
- * such as an ExtendedKalmanFilter's `R`.
- *
- * @code
- * constexpr double kTs = 0.01;
- * static constexpr auto kKf = design::kalman(continuous_sys, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2});
- * static constexpr auto kKfD = design::kalman(discrete_sys, design::KalmanNoise{.Q = Qd, .R = sigma2});
- * @endcode
- *
- * With a disturbance model (a filter on [x; d]), the random walk of d is the model's own `walk`
- * (`InputDisturbance{.walk = q}`), not the noise's. The same KalmanNoise passes to a design with a
- * disturbance model or without one.
- *
- * Both matrices are symmetric and positive semidefinite, else the design refuses them
- * (`DesignStatus::bad_weights`). A singular `R` is a reading, or a combination of readings, with no noise
- * of its own. It is accepted as long as the innovation covariance S = CPCᵀ + HRHᵀ, which the gain
- * inverts, is not singular, and refused when it is (`DesignStatus::singular`).
  *
  * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which takes both as densities and passes Rn/Ts
  *       as the reading's variance. matlab::kalmd keeps that convention.
@@ -585,19 +591,41 @@ struct ConstantKalman {
  * reading:
  *
  * @code
- * constexpr double kTs = 0.01;
- * constexpr auto kRes = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2});
+ * // A cart: x = [position, speed], u = force per unit mass, y = its position from a rangefinder
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * constexpr auto       kRes = design::kalman(kCart, kTs, design::KalmanNoise{.Q = diag(0.0, 0.5), .R = 1e-4});
  * static constinit KalmanFilter kf{kRes.as<float>()}; // a failed design does not compile
- * // each tick:
- * kf.update(y);               // the model's own reading, with its C, D and R
- * kf.update(theta, C_enc, r); // a second sensor, y = C·x + v, when it has a reading
- * u = law.step(kf.state());
- * kf.predict(u);              // to the next sample
+ *
+ * // Each tick: the rangefinder, a wheel's speed when one arrived, then the force for the next period
+ * float tick(float range, bool wheel_read, float wheel_speed) {
+ *     kf.update(ColVec{range}); // the model's own reading, with its C, D, and R
+ *     if (wheel_read) {
+ *         kf.update(ColVec{wheel_speed}, Matrix{{0.0F, 1.0F}}, Matrix{{0.01F}}); // another sensor: y = C·x + v, its R
+ *     }
+ *     const float u = (-4.0F * kf.state()[0]) - (3.0F * kf.state()[1]); // a law on the estimate
+ *     kf.predict(ColVec{u});                                              // to the next sample
+ *     return u;
+ * }
  * @endcode
  *
  * `step(y, u)` is both in one call: predict with the input applied over the last period, then update.
  * Without a design, build the filter from a discrete model and its noise:
  * `KalmanFilter kf{sys, {.Q = Q, .R = R}, x0, P0}`.
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | predict(u) | carries the estimate and its covariance over one period, with the input applied over it |
+ * | update(y), update(y, gate) | corrects with the model's own reading, with its C, D, and R; with a gate, rejects one whose NIS passes it |
+ * | update(y, C, R), update(y, C, D, R) | corrects with another reading, y = C·x + v or C·x + D·u + v, C dense or a PatternMatrix; an InnovationGate may follow R |
+ * | step(y, u) | one tick: predicts with the input applied over the last period, updates with the model's own reading, and returns the estimate |
+ * | state(), state_estimate(), disturbance_estimate() | the estimate of every state, of the model's states, and of the disturbance |
+ * | covariance(), covariance_factor() | the error covariance P, and its triangular factor S, P = S·Sᵀ |
+ * | innovation(), nis(), log_likelihood(), last_status() | the last reading's innovation, its NIS and log-likelihood, and whether it was taken, refused, or rejected |
+ * | model(), process_noise_covariance(), measurement_noise_covariance(), set_process_noise(Q) | the discrete model, Q, and R; Q replaced at run time |
+ * | set_state(x), reset(), reset(x0, P0) | the estimate overwritten; the last input and status forgotten; a restart from an estimate and its covariance |
+ * | operating_point(), set_operating_point(op) | the plant's point the filter runs about, and the point moved with the estimate kept |
+ * | valid() | whether the filter runs: its design succeeded, or its model and noise are usable |
  *
  * An update is refused, with the estimate and the covariance unchanged, for a reading that is not finite, an
  * R that is not positive semidefinite, or an innovation covariance C·P·Cᵀ + R that is singular.

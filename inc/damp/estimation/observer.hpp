@@ -70,7 +70,7 @@ namespace design {
  * finite is refused (`DesignStatus::invalid_parameter`).
  *
  * The poles are in the plant's own time domain: s-plane poles [rad/s] on a continuous plant, mapped to
- * z = e^{s·Ts}, and z-plane poles on a discrete one. Complex poles come as adjacent conjugate pairs,
+ * @f$z = e^{s T_s}@f$, and z-plane poles on a discrete one. Complex poles come as adjacent conjugate pairs,
  * `ObserverPoles{damp::complex{-30.0, 20.0}, damp::complex{-30.0, -20.0}}`, and a real entry converts.
  * The count is deduced from the list, and the scalar from its first entry.
  *
@@ -479,17 +479,31 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * - The process noise of a KalmanNoise is a density, which the design integrates over the period (Van
  *   Loan). Its R is the covariance of each sample's readings, used as it is (see
  *   `design::kalman(plant, Ts, …)`).
- * - ObserverPoles and ObserverJordanPoles are in rad/s, mapped to z = e^{s·Ts}, so the same poles give the
+ * - ObserverPoles and ObserverJordanPoles are in rad/s, mapped to @f$z = e^{s T_s}@f$, so the same poles give the
  *   same error dynamics at any rate.
  * - An ObserverGain is the exception: its M is the gain on the sampled model.
  *
  * The options are the discrete form's and mean the same, and this form also takes the delays.
  *
  * @code
- * constexpr double kTs = 0.01;
- * constexpr auto kKf = design::observer(plant, kTs, design::KalmanNoise{.Q = Qc, .R = 1e-4}, design::InputDelay<3>{0.022});
- * constexpr auto kObs = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<3>{0.022});
- * constexpr auto kLate = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, design::OutputDelay{0.004});
+ * // A mass on a spring, its position read: x = [position, speed], u = force per unit mass
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace kPlant{.A = Matrix{{0.0, 1.0}, {-4.0, -0.4}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * // The error poles in rad/s: one per state, then one for the load that an InputDisturbance adds to u
+ * constexpr auto kRes = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ * static constinit FixedGainObserver obs{kRes.as<float>()}; // a failed design does not compile
+ *
+ * // Each tick: correct with the reading, cancel the load the estimate holds, then predict with the command
+ * float tick(float position, float u_nominal) {
+ *     obs.update(ColVec{position});
+ *     const float u = u_nominal - obs.disturbance_estimate()[0];
+ *     obs.predict(ColVec{u});
+ *     return u;
+ * }
+ *
+ * // The same form takes the delays: the force 22 ms late, or the reading 4 ms late
+ * constexpr auto kDriven = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<3>{0.022});
+ * constexpr auto kLate = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0}, design::OutputDelay{0.004});
  * @endcode
  *
  * @param sys The continuous plant, a StateSpace or a linearization that carries its operating point.
