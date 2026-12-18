@@ -32,7 +32,7 @@ You call the same `design::` functions in every case. The line that declares the
   - Every design caps its iterations and reports `success` and a `DesignStatus`. Check `success` before the first tick, and keep `design::` calls out of the ISR.
   - A design made at run time has no constants to fold, so its `Law<kRes, float>` does not compile. The message names the runtime it deploys as, `Law<kRes, float>::Dense law{kRes.as<float>()};`. The runtime's own name works too, `LQR law{res.as<float>()};`.
   - You can assign a new design of the same shape to that law. [`examples/control/pendulum/`](../examples/control/pendulum/) starts upright and redesigns at startup for an angle it learns then.
-  - A repetitive controller's design takes its buffer size as a template argument, `design::repetitive<MaxPeriod>(spec, Ts)`.
+  - A repetitive controller's design takes its buffer size as a template argument, `design::repetitive<MaxPeriod>(spec, Ts)`. A `constexpr` design that names one gives its `Law` that buffer too, so `set_frequency()` can lengthen its period.
 
 An exact 0 costs nothing by construction, not because of compiler flags. On a `Law` or a `::Tunable`, every product with a matrix of the design is expanded at compile time over the design's nonzero entries, so the term of a zero is never in the code. In a dense product, the compiler can drop a multiplication by a constant 0 only under `-ffinite-math-only -fno-signed-zeros`, because 0·∞ is NaN. The expanded product needs neither flag, and it also holds under strict IEEE arithmetic.
 
@@ -174,7 +174,7 @@ The tables below list what each runtime measures, the references and limits it t
 | `PController` | `step(r, y)` or `step(r, y, dt)` | `r`, with setpoint weight `b` | `actuator`, `actuator_rate` | `back_calculate()` only sets the input the next move starts from; `track(u, r, y)` |
 | `LeadLagController` (1 section), `LeadLagController<T, 2>` (`lead_lag`: lead then lag) | `step(e)` or `step(r, y)` | Error `e` or `(r, y)` | `actuator`, `actuator_rate` | The last section's recursion runs on the clamped output; `back_calculate()`; `track(u, r, y)`, `track(u, e)` |
 | `PRController` (1 resonance), `PRController<T, NH>` (`Harmonics{1, 5, 7}`) | `step(e)` or `step(r, y)` | Error `e` or `(r, y)` | `actuator`, `actuator_rate`, `resonant` | Resonant terms hold (`tracking_time = 0`) in listed order, or unwind over `AntiWindup{.tracking_time}`, with their sum bounded by `AntiWindup{.limits}`; `back_calculate()`; `track(u, r, y)`, `track(u, e)`; `set_frequency()` |
-| `RepetitiveController` | `step(e)` | Error `e` | None (it adds to another law's command: the clamp is on the sum) | `back_calculate()`; `track(u, e)` |
+| `RepetitiveController` | `step(e)` | Error `e` | None (it adds to another law's command: the clamp is on the sum) | `back_calculate()`; `track(u, e)`; `set_frequency()` |
 | `SmithPredictor` | `step(r, y)` | `r` | The primary law's: `limits()` and `set_limits()` forward to it | `back_calculate()` reaches the internal models and the primary law; `track(u, r, y)` |
 | `ADRCController` | `step(r, y)` | `r` | `actuator`, `actuator_rate` | The observer runs on the clamped command; `back_calculate()`; `track(u, r, y)` runs the observer on `u` |
 | `SMCController` | `step(r, y)` | `r` | `actuator`, `actuator_rate` (the output is also within `±k/b₀`) | `back_calculate()` only sets the input the next move starts from; `track(u, r, y)` |
@@ -197,6 +197,7 @@ The tables below list what each runtime measures, the references and limits it t
 - `PRController` and `LeadLagController` read and set their limits the same way, as a `design::PRLimits` or a `design::LeadLagLimits`. Both hold `actuator` and `actuator_rate`, from the design's `ActuatorLimits` and `ActuatorRateLimits`. `PRLimits` also holds `resonant`, the limit on the sum of the resonant terms, from `AntiWindup{.limits}`.
 - They read and set their gains with `gains()` and `set_gains()`: a `design::PRGains`, or a `design::LeadLagGains` per section. A `PRGains` carries the `tracking_time` of the design's `AntiWindup`, as a `PIDGains` does. `set_frequency()` sets a PR law's ω₀ alone.
 - `SMCController`, `STSMCController`, `ADRCController`, and `ExtremumSeekingController` read and set their limits the same way. SMC, STSMC, and ADRC have `actuator` and `actuator_rate`, and ESC has `actuator` and `operating_point` (the limit on `û`). ESC takes no move limit, because one would clip its dither. SMC, STSMC, and ADRC also have `gains()` and `set_gains()`.
+- `RepetitiveController` has no limits, and reads and sets its gains with `gains()` and `set_gains()`, a `design::RepetitiveGains`. `set_frequency()` moves its period to a fundamental that drifts, within its buffer: name one with room, `design::repetitive<MaxPeriod>(spec, Ts)`, to follow a frequency that drops.
 - A `SmithPredictor`'s limits are its primary law's, and a `Cascade`'s are its inner law's.
 
 ### Composition and safety filter

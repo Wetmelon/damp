@@ -35,23 +35,23 @@ TEST_SUITE("repetitive") {
         SUBCASE("valid: 50 Hz at 1 kHz -> N=20") {
             const auto r = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.98, .lead = 1.0 / 1000.0}, 1.0 / 1000.0);
             CHECK(r.success);
-            CHECK(r.config.period == 20);
-            CHECK(r.config.gain == doctest::Approx(1.0));
-            CHECK(r.config.q_filter == doctest::Approx(0.98));
-            CHECK(r.config.lead_samples == 1);
+            CHECK(r.gains.period == 20);
+            CHECK(r.gains.gain == doctest::Approx(1.0));
+            CHECK(r.gains.q_filter == doctest::Approx(0.98));
+            CHECK(r.gains.lead_samples == 1);
         }
         SUBCASE("rounds to nearest period") {
-            CHECK(design::repetitive({.w0 = hz(49.0)}, 1.0 / 1000.0).config.period == 20); // 1000/49 = 20.4
-            CHECK(design::repetitive({.w0 = hz(47.0)}, 1.0 / 1000.0).config.period == 21); // 1000/47 = 21.3
+            CHECK(design::repetitive({.w0 = hz(49.0)}, 1.0 / 1000.0).gains.period == 20); // 1000/49 = 20.4
+            CHECK(design::repetitive({.w0 = hz(47.0)}, 1.0 / 1000.0).gains.period == 21); // 1000/47 = 21.3
         }
         SUBCASE("the lead is a time, rounded to whole samples, and the result says how many") {
             const auto at = [](double lead, double ts) { return design::repetitive({.w0 = hz(50.0), .lead = lead}, ts); };
-            CHECK(at(3e-3, 1e-3).config.lead_samples == 3); // 3e-3/1e-3 rounds below 3 in double: read as 3
-            CHECK(at(1.4e-3, 1e-3).config.lead_samples == 1);
-            CHECK(design::repetitive({.w0 = hz(0.5), .lead = 0.375}, 0.25).config.lead_samples == 2); // a half (exact in binary) rounds up
-            CHECK(at(1.6e-3, 1e-3).config.lead_samples == 2);
-            CHECK(at(3e-3, 0.5e-3).config.lead_samples == 6); // the same lead at twice the rate: twice the samples
-            CHECK(at(0.0, 1e-3).config.lead_samples == 0);
+            CHECK(at(3e-3, 1e-3).gains.lead_samples == 3); // 3e-3/1e-3 rounds below 3 in double: read as 3
+            CHECK(at(1.4e-3, 1e-3).gains.lead_samples == 1);
+            CHECK(design::repetitive({.w0 = hz(0.5), .lead = 0.375}, 0.25).gains.lead_samples == 2); // a half (exact in binary) rounds up
+            CHECK(at(1.6e-3, 1e-3).gains.lead_samples == 2);
+            CHECK(at(3e-3, 0.5e-3).gains.lead_samples == 6); // the same lead at twice the rate: twice the samples
+            CHECK(at(0.0, 1e-3).gains.lead_samples == 0);
             CHECK(at(-1e-3, 1e-3).status == design::DesignStatus::invalid_parameter);
             CHECK(at(20e-3, 1e-3).status == design::DesignStatus::invalid_parameter); // a whole period: m < N
             CHECK(at(runtime_nan(), 1e-3).status == design::DesignStatus::invalid_parameter);
@@ -71,7 +71,7 @@ TEST_SUITE("repetitive") {
         constexpr size_t N = 20;
         const auto       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 1.0, .lead = 1.0 / 1000.0}, 1.0 / 1000.0);
         REQUIRE(design.success);
-        REQUIRE(design.config.period == N);
+        REQUIRE(design.gains.period == N);
 
         RepetitiveController<64, double> rc(design);
 
@@ -104,7 +104,7 @@ TEST_SUITE("repetitive") {
         constexpr size_t N = 24;
         const auto       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 1.0, .lead = 1.0 / 1200.0}, 1.0 / 1200.0);
         REQUIRE(design.success);
-        REQUIRE(design.config.period == N);
+        REQUIRE(design.gains.period == N);
 
         RepetitiveController<64, double> rc(design);
         auto                             disturbance = [](size_t k) {
@@ -160,7 +160,7 @@ TEST_SUITE("repetitive") {
             for (size_t k = 0; k < 11; ++k) {
                 last = rc.step(1.0);
             }
-            return d.success && d.config.period == 10 && damp::abs(last - 1.0) < 1e-9;
+            return d.success && d.gains.period == 10 && damp::abs(last - 1.0) < 1e-9;
         }();
         static_assert(ok, "repetitive controller must work at compile time");
         CHECK(ok);
@@ -177,8 +177,8 @@ TEST_SUITE("repetitive") {
 
         RepetitiveController<64, float> rf(rc); // double -> float converting ctor
         CHECK(rf.valid() == rc.valid());
-        CHECK(rf.config().period == rc.config().period);
-        CHECK(rf.config().gain == doctest::Approx(static_cast<float>(rc.config().gain)));
+        CHECK(rf.gains().period == rc.gains().period);
+        CHECK(rf.gains().gain == doctest::Approx(static_cast<float>(rc.gains().gain)));
 
         // The learned buffer carried over: the next correction matches within
         // float precision (a freshly-built rf would instead emit a stale value).
@@ -190,8 +190,8 @@ TEST_SUITE("repetitive") {
 
     TEST_CASE("repetitive design rejects a fundamental whose period overflows size_t") {
         CHECK_FALSE(design::repetitive({.w0 = hz(1e-300)}, 1.0 / 1e300).success);
-        CHECK(design::repetitive({.w0 = hz(50.0)}, 1.0 / 10000.0).config.period == 200);
-        CHECK(design::repetitive_binomial<2>({.w0 = static_cast<float>(hz(50.0))}, 1e-4f).success); // float taps still sum to ≤ 1
+        CHECK(design::repetitive({.w0 = hz(50.0)}, 1.0 / 10000.0).gains.period == 200);
+        CHECK(design::repetitive({.w0 = static_cast<float>(hz(50.0))}, 1e-4f, design::BinomialFilter{.half_width = 2}).success); // float taps still sum to ≤ 1
     }
 }
 
@@ -228,20 +228,20 @@ double closed_loop_peak(Rc& rc, int delay, double g, int steps) {
 TEST_SUITE("repetitive FIR Q") {
     TEST_CASE("binomial Q taps are correct and unity-DC-gain") {
         SUBCASE("M=1 -> [1,2,1]/4") {
-            const auto r = design::repetitive_binomial<1>({.w0 = hz(50.0)}, 1.0 / 1000.0);
+            const auto r = design::repetitive({.w0 = hz(50.0)}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 1});
             REQUIRE(r.success);
-            CHECK(r.config.q_half == 1);
-            CHECK(r.config.q_filter == doctest::Approx(0.5));    // 2/4
-            CHECK(r.config.q_side[0] == doctest::Approx(0.25));  // 1/4
-            CHECK(r.config.q_dc_gain() == doctest::Approx(1.0)); // 0.5 + 2*0.25
+            CHECK(r.gains.q_half == 1);
+            CHECK(r.gains.q_filter == doctest::Approx(0.5));    // 2/4
+            CHECK(r.gains.q_side[0] == doctest::Approx(0.25));  // 1/4
+            CHECK(r.gains.q_dc_gain() == doctest::Approx(1.0)); // 0.5 + 2*0.25
         }
         SUBCASE("M=2 -> [1,4,6,4,1]/16") {
-            const auto r = design::repetitive_binomial<2>({.w0 = hz(50.0)}, 1.0 / 1000.0);
+            const auto r = design::repetitive({.w0 = hz(50.0)}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 2});
             REQUIRE(r.success);
-            CHECK(r.config.q_filter == doctest::Approx(6.0 / 16.0));
-            CHECK(r.config.q_side[0] == doctest::Approx(4.0 / 16.0));
-            CHECK(r.config.q_side[1] == doctest::Approx(1.0 / 16.0));
-            CHECK(r.config.q_dc_gain() == doctest::Approx(1.0));
+            CHECK(r.gains.q_filter == doctest::Approx(6.0 / 16.0));
+            CHECK(r.gains.q_side[0] == doctest::Approx(4.0 / 16.0));
+            CHECK(r.gains.q_side[1] == doctest::Approx(1.0 / 16.0));
+            CHECK(r.gains.q_dc_gain() == doctest::Approx(1.0));
         }
     }
 
@@ -251,9 +251,9 @@ TEST_SUITE("repetitive FIR Q") {
         // rejection) but deliberately rolls off the higher ones (robustness), so
         // rejection is strong but not perfect — unlike the scalar Q=1 case.
         constexpr size_t N = 24;
-        const auto       art = design::repetitive_binomial<1>({.w0 = hz(50.0), .gain = 1.0, .lead = 1.0 / 1200.0}, 1.0 / 1200.0);
+        const auto       art = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .lead = 1.0 / 1200.0}, 1.0 / 1200.0, design::BinomialFilter{.half_width = 1});
         REQUIRE(art.success);
-        REQUIRE(art.config.period == N);
+        REQUIRE(art.gains.period == N);
         RepetitiveController<64, double, 1> rc(art);
         REQUIRE(rc.valid());
 
@@ -285,7 +285,7 @@ TEST_SUITE("repetitive FIR Q") {
         const int    steps = 4000;
 
         RepetitiveController<64, double, 0> scalar_q(design::repetitive({.w0 = hz(50.0), .gain = 0.5, .q = 1.0, .lead = 0.0}, 1.0 / 1000.0));
-        RepetitiveController<64, double, 2> fir_q(design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 0.5, .lead = 0.0}, 1.0 / 1000.0));
+        RepetitiveController<64, double, 2> fir_q(design::repetitive({.w0 = hz(50.0), .gain = 0.5, .lead = 0.0}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 2}));
         REQUIRE(scalar_q.valid());
         REQUIRE(fir_q.valid());
 
@@ -298,19 +298,19 @@ TEST_SUITE("repetitive FIR Q") {
     }
 
     TEST_CASE("as<float>() carries the FIR taps") {
-        const auto art = design::repetitive_binomial<2>({.w0 = hz(50.0)}, 1.0 / 1000.0);
+        const auto art = design::repetitive({.w0 = hz(50.0)}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 2});
         const auto af = art.template as<float>();
         CHECK(af.success);
-        CHECK(af.config.q_half == 2);
-        CHECK(af.config.q_filter == doctest::Approx(6.0f / 16.0f));
-        CHECK(af.config.q_side[1] == doctest::Approx(1.0f / 16.0f));
+        CHECK(af.gains.q_half == 2);
+        CHECK(af.gains.q_filter == doctest::Approx(6.0f / 16.0f));
+        CHECK(af.gains.q_side[1] == doctest::Approx(1.0f / 16.0f));
         RepetitiveController<64, float, 2> rc(af);
         CHECK(rc.valid());
     }
 
     TEST_CASE("FIR-Q repetitive is constexpr-evaluable") {
         constexpr bool ok = []() consteval {
-            auto                                art = design::repetitive_binomial<1>({.w0 = hz(100.0), .gain = 1.0, .lead = 0.0}, 1.0 / 1000.0);
+            auto                                art = design::repetitive({.w0 = hz(100.0), .gain = 1.0, .lead = 0.0}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 1});
             RepetitiveController<32, double, 1> rc(art);
             double                              last = 0.0;
             for (int k = 0; k < 40; ++k) {
@@ -327,7 +327,7 @@ TEST_SUITE("repetitive FIR Q") {
         // |1 − k_rc·G| > 1. With Q on both the memory and the output, the loop condition is
         // |Q·(1 − k_rc·G)| < 1 (max 0.77 here); with Q on the memory only it was
         // |Q − k_rc·G| < 1 (max 1.34), and |e| grew past 1e21 in 40000 ticks.
-        RepetitiveController<256, double, 2> rc(design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 0.5}, 1.0 / 10000.0));
+        RepetitiveController<256, double, 2> rc(design::repetitive({.w0 = hz(50.0), .gain = 0.5}, 1.0 / 10000.0, design::BinomialFilter{.half_width = 2}));
         REQUIRE(rc.valid());
         double y1 = 0.0;
         double y2 = 0.0;
@@ -351,8 +351,8 @@ TEST_SUITE("repetitive FIR Q") {
 
     TEST_CASE("the output tap's FIR window must lie in the past; NaN rates are refused") {
         // N = 20, M = 2: lead + M must stay below N.
-        CHECK(design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 1.0, .lead = 17.0 / 1000.0}, 1.0 / 1000.0).success);
-        const auto late = design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 1.0, .lead = 18.0 / 1000.0}, 1.0 / 1000.0);
+        CHECK(design::repetitive({.w0 = hz(50.0), .gain = 1.0, .lead = 17.0 / 1000.0}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 2}).success);
+        const auto late = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .lead = 18.0 / 1000.0}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 2});
         CHECK_FALSE(late.success);
         CHECK(late.status == design::DesignStatus::invalid_parameter);
 
@@ -408,7 +408,7 @@ TEST_SUITE("repetitive FIR Q") {
     TEST_CASE("back_calculate with no lead: a clamp a ring ago does not stop this period's learning") {
         const auto design = design::repetitive({.w0 = hz(250.0), .gain = 1.0, .q = 1.0, .lead = 0.0}, 1.0 / 1000.0); // N = 4: the ring is the period
         REQUIRE(design.success);
-        REQUIRE(design.config.period == 4);
+        REQUIRE(design.gains.period == 4);
         RepetitiveController<4, double> rc(design);
         static_cast<void>(rc.step(1.0));
         rc.back_calculate(-1.0); // cut off from above: tick 0's error is not learned
@@ -424,8 +424,8 @@ TEST_SUITE("repetitive FIR Q") {
 }
 
 namespace {
-constexpr auto kRep = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.98, .lead = 1e-3}, 1e-3); // N = 20
-constexpr auto kBinomial = design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 0.5}, 1e-4);         // N = 200, M = 2
+constexpr auto kRep = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.98, .lead = 1e-3}, 1e-3);                      // N = 20
+constexpr auto kBinomial = design::repetitive({.w0 = hz(50.0), .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2}); // N = 200, M = 2
 } // namespace
 
 TEST_SUITE("repetitive: the runtime contract") {
@@ -434,15 +434,15 @@ TEST_SUITE("repetitive: the runtime contract") {
         for (const double Ts : {0.0, -1e-3, runtime_inf(), runtime_nan()}) {
             CAPTURE(Ts);
             CHECK(design::repetitive({.w0 = hz(50.0)}, Ts).status == design::DesignStatus::invalid_sample_time);
-            CHECK(design::repetitive_binomial<1>({.w0 = hz(50.0)}, Ts).status == design::DesignStatus::invalid_sample_time);
+            CHECK(design::repetitive({.w0 = hz(50.0)}, Ts, design::BinomialFilter{.half_width = 1}).status == design::DesignStatus::invalid_sample_time);
         }
-        CHECK(design::repetitive({.w0 = hz(50.0)}, 1e-4).config.period == 200);
-        CHECK(design::repetitive({.w0 = hz(60.0)}, 1.0 / 12000.0).config.period == 200);
+        CHECK(design::repetitive({.w0 = hz(50.0)}, 1e-4).gains.period == 200);
+        CHECK(design::repetitive({.w0 = hz(60.0)}, 1.0 / 12000.0).gains.period == 200);
         // The spec's q scales the binomial filter, so q = 1 is the binomial filter itself.
-        const auto scaled = design::repetitive_binomial<1>({.w0 = hz(50.0), .q = 0.9}, 1e-3);
+        const auto scaled = design::repetitive({.w0 = hz(50.0), .q = 0.9}, 1e-3, design::BinomialFilter{.half_width = 1});
         REQUIRE(scaled.success);
-        CHECK(scaled.config.q_dc_gain() == doctest::Approx(0.9));
-        CHECK(scaled.config.q_side[0] == doctest::Approx(0.9 * 0.25));
+        CHECK(scaled.gains.q_dc_gain() == doctest::Approx(0.9));
+        CHECK(scaled.gains.q_side[0] == doctest::Approx(0.9 * 0.25));
     }
 
     TEST_CASE("track: the internal model is held and kept in phase, the error not learned, u recorded") {
@@ -487,7 +487,7 @@ TEST_SUITE("Repetitive Law") {
     TEST_CASE("Law<kRes, T>::Tunable of a constexpr repetitive design: the design's buffer, its tuning a member") {
         //! The structure is the buffer the design's period needs: the Law is the runtime of that
         //! buffer, its design checked where it is declared (valid() is true, no flag), and ::Dense is
-        //! the runtime of that buffer. Neither has a set_gains: a new period is a new buffer.
+        //! the runtime of that buffer. Both retune within it (set_gains, set_frequency).
         static_assert(std::is_base_of_v<RepetitiveController<202, float, 2, detail::ConstantGainSet<kBinomial, float>>, Law<kBinomial, float>>);
         static_assert(std::is_same_v<Law<kBinomial, float>::Dense, RepetitiveController<202, float, 2>>);
         static_assert(sizeof(Law<kBinomial, float>::Tunable) <= sizeof(Law<kBinomial, float>::Dense));
@@ -495,8 +495,8 @@ TEST_SUITE("Repetitive Law") {
 
         static constinit Law<kBinomial, float>::Tunable law;
         static constinit Law<kBinomial, float>::Dense   same{kBinomial};
-        CHECK(law.config().period == 200);
-        CHECK(law.config().gain == 0.5f);
+        CHECK(law.gains().period == 200);
+        CHECK(law.gains().gain == 0.5f);
         for (size_t k = 0; k < 600; ++k) {
             const float e = static_cast<float>(std::sin(2.0 * pi * static_cast<double>(k) / 200.0));
             const float u = law.step(e);
@@ -513,9 +513,9 @@ TEST_SUITE("Repetitive Law") {
 
         static constinit Law<kBinomial, float>        law;
         static constinit Law<kBinomial, float>::Dense same{kBinomial};
-        CHECK(law.config().period == 200);
-        CHECK(law.config().q_half == 2);
-        CHECK(law.config().gain == 0.5f);
+        CHECK(law.gains().period == 200);
+        CHECK(law.gains().q_half == 2);
+        CHECK(law.gains().gain == 0.5f);
         const auto e_at = [](size_t k) { return static_cast<float>(std::sin(2.0 * pi * static_cast<double>(k) / 200.0) + (0.3 * std::sin(2.0 * pi * static_cast<double>(k) / 40.0))); };
         for (size_t k = 0; k < 2000; ++k) {
             const float e = e_at(k);
@@ -532,7 +532,7 @@ TEST_SUITE("Repetitive Law") {
         //! The Law's learned model carries over to a ::Dense.
         Law<kBinomial, float>::Dense copied{law};
         CHECK(copied.valid());
-        CHECK(copied.config().period == 200);
+        CHECK(copied.gains().period == 200);
         for (size_t k = 2000; k < 2400; ++k) {
             const float e = e_at(k);
             const auto  a = copied.step(e);
@@ -550,19 +550,105 @@ TEST_SUITE("Repetitive Law") {
         Law<kAtInit, float>::Dense      law{kAtInit};
         RepetitiveController<64, float> same{kAtInit};
         REQUIRE(law.valid());
-        CHECK(law.config().period == 20);
+        CHECK(law.gains().period == 20);
         for (size_t k = 0; k < 200; ++k) {
             const float e = static_cast<float>(std::sin(2.0 * pi * static_cast<double>(k) / 20.0));
             CHECK(law.step(e) == doctest::Approx(same.step(e)).epsilon(1e-6));
         }
         law = RepetitiveController<64, float>{design::repetitive<64>({.w0 = hz(60.0), .gain = 0.5}, 1.0 / 1000.0)}; // a runtime of the same buffer replaces it
-        CHECK(law.config().period == 17);
+        CHECK(law.gains().period == 17);
         //! A period past the buffer named is refused by the design call, binomial taps included.
         CHECK(design::repetitive<16>({.w0 = hz(50.0)}, 1.0 / 1000.0).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::repetitive_binomial<2, 21>({.w0 = hz(50.0)}, 1.0 / 1000.0).status == design::DesignStatus::invalid_parameter); // N + M = 22
-        CHECK(design::repetitive_binomial<2, 22>({.w0 = hz(50.0)}, 1.0 / 1000.0).success);
-        //! A constexpr design's Law sizes its buffer from its own period, a MaxPeriod named or not.
+        CHECK(design::repetitive<21>({.w0 = hz(50.0)}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 2}).status == design::DesignStatus::invalid_parameter); // N + M = 22
+        CHECK(design::repetitive<22>({.w0 = hz(50.0)}, 1.0 / 1000.0, design::BinomialFilter{.half_width = 2}).success);
+        //! A constexpr design's Law sizes its buffer from its own period, or from the MaxPeriod named
+        //! where that is larger: the room set_frequency needs to follow a frequency that drops.
         static constexpr auto kNamed = design::repetitive<64>({.w0 = hz(50.0), .gain = 0.5}, 1.0 / 1000.0);
-        static_assert(std::is_same_v<Law<kNamed, float>::Dense, RepetitiveController<20, float>>);
+        static_assert(std::is_same_v<Law<kNamed, float>::Dense, RepetitiveController<64, float>>);
+        static_assert(std::is_same_v<Law<kRep, float>::Dense, RepetitiveController<20, float>>);
+    }
+}
+
+namespace {
+/** @brief A law that retunes: set_gains takes what gains() returns. */
+template<typename L>
+concept Retunable = requires(L& l) { l.set_gains(l.gains()); };
+} // namespace
+
+TEST_SUITE("Repetitive: the filter as an option, and retuning (#546)") {
+    TEST_CASE("design::repetitive takes its binomial filter as an option, its half-width a field") {
+        //! The filter was a second function whose half-width was a template argument,
+        //! repetitive_binomial<M>(spec, Ts). It is design::BinomialFilter{.half_width = M} now.
+        const auto one = design::repetitive({.w0 = hz(50.0), .q = 0.9}, 1e-3, design::BinomialFilter{});
+        REQUIRE(one.success);
+        static_assert(decltype(one)::q_half_max == 4); // the default room: 9 taps
+        CHECK(one.gains.q_half == 1);                  // [1, 2, 1]/4 by default
+        CHECK(one.gains.q_filter == doctest::Approx(0.9 * 0.5));
+        CHECK(one.gains.q_side[0] == doctest::Approx(0.9 * 0.25));
+        CHECK(one.gains.q_dc_gain() == doctest::Approx(0.9));
+        const auto scalar = design::repetitive({.w0 = hz(50.0), .q = 0.9}, 1e-3, design::BinomialFilter{.half_width = 0});
+        CHECK(scalar.gains.q_filter == doctest::Approx(0.9)); // half-width 0: the scalar Q
+        CHECK(design::repetitive({.w0 = hz(50.0)}, 1e-3, design::BinomialFilter{.half_width = 5}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::repetitive({.w0 = hz(50.0)}, 1e-3, design::BinomialFilter<8>{.half_width = 5}).success);
+        //! A constexpr design's Law holds the taps it has, not the option's room.
+        static_assert(std::is_same_v<Law<kBinomial, float>::Dense, RepetitiveController<202, float, 2>>);
+        //! A runtime takes a design whose half-width fits its own MaxQHalf, whatever room the design held.
+        CHECK(RepetitiveController<64, double, 1>{one}.valid());
+        CHECK_FALSE((RepetitiveController<64, double, 1>{design::repetitive({.w0 = hz(50.0)}, 1e-3, design::BinomialFilter{.half_width = 2})}.valid()));
+    }
+
+    TEST_CASE_TEMPLATE("set_gains retunes and keeps what was learned; set_frequency follows a drifting fundamental", T, float, double) {
+        //! RepetitiveController had no gains() and set_gains(), and no way to follow a grid frequency
+        //! that drifts, which PRController has. 50 Hz at 1 kHz is N = 20; 49 Hz is 20.4, still 20;
+        //! 47 Hz is 21.3, 21; 52.5 Hz is 19.05, 19.
+        RepetitiveController<32, T, 2> rc{design::repetitive({.w0 = hz(50.0), .gain = 0.5}, 1e-3, design::BinomialFilter{.half_width = 1})};
+        REQUIRE(rc.valid());
+        CHECK(rc.sample_time() == static_cast<T>(1e-3));
+        for (size_t k = 0; k < 40; ++k) {
+            static_cast<void>(rc.step(static_cast<T>(std::sin(2.0 * pi * static_cast<double>(k) / 20.0))));
+        }
+        const T before = rc.step(T{0});
+        REQUIRE(before != T{0}); // it has learned
+
+        auto g = rc.gains();
+        g.gain = static_cast<T>(0.25);
+        REQUIRE(rc.set_gains(g));
+        CHECK(rc.gains().gain == static_cast<T>(0.25));
+        CHECK(rc.step(T{0}) != T{0}); // the memory kept
+
+        CHECK(rc.set_frequency(static_cast<T>(hz(49.0))));
+        CHECK(rc.gains().period == 20);
+        CHECK(rc.set_frequency(static_cast<T>(hz(47.0))));
+        CHECK(rc.gains().period == 21);
+        CHECK(rc.set_frequency(static_cast<T>(hz(52.5))));
+        CHECK(rc.gains().period == 19);
+        CHECK(rc.gains().gain == static_cast<T>(0.25)); // the gain, the filter and the lead stay
+
+        //! Refused, nothing changed: a period past the buffer (32 holds N + 1 ≤ 32), a frequency that
+        //! is not finite and positive, gains that do not run.
+        CHECK_FALSE(rc.set_frequency(static_cast<T>(hz(30.0)))); // N = 33
+        CHECK_FALSE(rc.set_frequency(runtime_nan<T>()));
+        CHECK_FALSE(rc.set_frequency(T{0}));
+        CHECK(rc.gains().period == 19);
+        auto bad = rc.gains();
+        bad.gain = T{3};
+        CHECK_FALSE(rc.set_gains(bad));
+        bad = rc.gains();
+        bad.q_half = 3; // past MaxQHalf
+        CHECK_FALSE(rc.set_gains(bad));
+        CHECK(rc.gains().gain == static_cast<T>(0.25));
+        CHECK_FALSE(RepetitiveController<32, T>{}.set_gains(design::RepetitiveGains<T>{.period = 20}));
+    }
+
+    TEST_CASE("Law<kRes, T>::Tunable retunes within its buffer, a MaxPeriod named giving it room to follow a lower frequency") {
+        static constexpr auto kRoomy = design::repetitive<24>({.w0 = hz(50.0), .gain = 0.5}, 1e-3, design::BinomialFilter{});
+        static_assert(Retunable<Law<kRoomy, float>::Tunable> && !Retunable<Law<kRoomy, float>>);
+        static constinit Law<kRoomy, float>::Tunable law;
+        static constinit Law<kRep, float>::Tunable   tight;     // its buffer is its period, 20
+        CHECK(law.set_frequency(static_cast<float>(hz(45.0)))); // N = 22, N + 1 ≤ 24
+        CHECK(law.gains().period == 22);
+        CHECK_FALSE(tight.set_frequency(static_cast<float>(hz(45.0))));
+        CHECK(tight.set_frequency(static_cast<float>(hz(55.0)))); // N = 18 fits
+        CHECK(tight.gains().period == 18);
     }
 }

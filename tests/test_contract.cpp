@@ -205,8 +205,8 @@ inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kPrFaded = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::Handover{.fade_time = 0.01}); // #522
-inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                            // its pole at z = 0 (#523)
-inline constexpr auto kRepetitive = design::repetitive_binomial<2>({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4);
+inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                                   // its pole at z = 0 (#523)
+inline constexpr auto kRepetitive = design::repetitive({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
 inline constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
 inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
 inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
@@ -248,7 +248,7 @@ static_assert(ram_ordered<kSmc> && retunes_as_its_runtime<kSmc> && Retunable<Law
 static_assert(ram_ordered<kStsmc> && retunes_as_its_runtime<kStsmc> && Retunable<Law<kStsmc, float>::Tunable>);
 static_assert(ram_ordered<kAdrc> && retunes_as_its_runtime<kAdrc> && Retunable<Law<kAdrc, float>::Tunable>);
 static_assert(ram_ordered<kEsc> && retunes_as_its_runtime<kEsc> && Retunable<Law<kEsc, float>::Tunable>);
-static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> && !Retunable<Law<kRepetitive, float>::Tunable>);
+static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> && Retunable<Law<kRepetitive, float>::Tunable>);
 static_assert(ram_ordered<kSmith> && retunes_as_its_runtime<kSmith> && !Retunable<Law<kSmith, float>::Tunable>);
 static_assert(Retunable<primary_t<Law<kSmith, float>::Tunable>> && Retunable<primary_t<Law<kSmith, float>::Dense>>);
 static_assert(!Retunable<primary_t<Law<kSmith, float>>>); // the primary's gains are the type's too

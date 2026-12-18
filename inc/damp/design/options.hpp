@@ -87,6 +87,7 @@ struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filte
 struct SetpointWeights {};       ///< SetpointWeights: a PID's setpoint weights
 struct AntiWindup {};            ///< AntiWindup: a PID's or a PR's tracking time and the limits on its memory
 struct Harmonics {};             ///< Harmonics: a PR law's resonances at harmonics of its fundamental
+struct RobustnessFilter {};      ///< BinomialFilter: a repetitive controller's robustness filter on its internal model
 struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight, propagated each tick
 struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
@@ -514,6 +515,8 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "DerivativeFilter and SetpointWeights are options of design::pid, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::AntiWindup>) {
         static_assert(option_of_kinds<Given, Kinds...>, "AntiWindup is an option of design::pid and pr, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::RobustnessFilter>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "BinomialFilter is an option of design::repetitive, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::Harmonics>) {
         static_assert(option_of_kinds<Given, Kinds...>, "Harmonics is an option of design::pr, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::ArrivalCost>) {

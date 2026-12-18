@@ -133,7 +133,7 @@ inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::Obser
 static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover>);
 static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics, kind::Handover>);
 static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay>); // lead, lag, lead_lag: an InputDelay on a continuous plant alone
-static_assert(takes_exactly<detail::repetitive_options>);                                                                                 // repetitive, repetitive_binomial: an add-on, clamped with its law
+static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>);                                                         // repetitive: its robustness filter; an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);

@@ -141,7 +141,7 @@ static_assert([] {
 // A const U converts to its unqualified type, as the results a runtime of a const scalar reads.
 static_assert(damp::is_same_v<decltype(design::FirResult<4, double>{}.as<const float>()), design::FirResult<4, float>>);
 // A struct whose scalar is not T converts on its own scalar: a repetitive law on a complex signal.
-static_assert(design::RepetitiveConfig<damp::complex<double>, 1>{.gain = 0.5, .q_side = {0.25}}.as<damp::complex<float>>().q_side[0] == 0.25f);
+static_assert(design::RepetitiveGains<damp::complex<double>, 1>{.gain = 0.5, .q_side = {0.25}}.as<damp::complex<float>>().q_side[0] == 0.25f);
 
 } // namespace
 

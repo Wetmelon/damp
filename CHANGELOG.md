@@ -47,6 +47,7 @@ and [known limitations](docs/known_limitations.md)).
 - Two examples, each with a SIL that runs the sketch's ticks: `examples/control/relay_autotune/`, a relay test whose PID is installed in the running loop, and `examples/estimation/resonance_notch/`, a resonance measured with a stepped sine and notched out (#553).
 - `Cascade` takes `design::InnerTicks{N}` and runs its outer law on one tick in N, the timing `design::close_loop` models with the same option, and refuses an outer law whose period is not N times the inner law's (#546).
 - `design::lead`, `lag`, and `lead_lag` take the plant, `lead(plant, kTs, LeadSpec{…})` or a discrete plant without `Ts`, and set the gain so the loop crosses at `wc`, behind an `InputDelay` where one is given, certifying the loop as it runs as `LoopShape` does for `pid` (#546).
+- `RepetitiveController` reads and sets its gains with `gains()` and `set_gains(g)`, and follows a drifting grid frequency with `set_frequency(w0)` as `PRController` does, within its buffer; a `constexpr` design that names `MaxPeriod` gives its `Law` that room (#546).
 
 ### Changed
 
@@ -74,6 +75,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: the `CascadePPI` alias is gone: it was `Cascade` under a narrower name (#546).
 - Breaking: `design::lead_lag_direct` is `design::lead_lag(LeadLagGains{.K, .z, .p}, Ts)`, an overload of `lead_lag` as `pid(Parallel{…}, Ts)` is of `pid` (#546).
 - Breaking: `LagSpec`'s fields are `.wc`, `.dc_gain_boost`, `.margin_factor`, in the order `LeadLagSpec` has them, so `lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs)` is now `lag({.wc = 20.0, .dc_gain_boost = 10.0}, kTs)` (#546).
+- Breaking: `design::repetitive_binomial<M>(spec, Ts)` is `design::repetitive(spec, Ts, design::BinomialFilter{.half_width = M})`, its half-width a field; `RepetitiveConfig` is `RepetitiveGains`, and the result's `.config` and the runtime's `config()` are `.gains` and `gains()` (#546).
 
 ### Fixed
 
