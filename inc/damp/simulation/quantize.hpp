@@ -7,7 +7,7 @@
 
 /**
  * @file quantize.hpp
- * @brief Uniform ADC quantizer for host SIL measurements
+ * @brief Quantizes host SIL measurements as a uniform ADC does.
  *
  * Host-only SIL helper, reachable from @ref workbench.hpp (not @ref control.hpp).
  * A SIL reads the plant's continuous signals; a target reads ADC codes and scales

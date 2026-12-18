@@ -8,8 +8,7 @@
 
 /**
  * @file colvec.hpp
- * @brief Column vector type
- */
+ * @brief Holds a column vector, ColVec<N, T>. */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/core.hpp"

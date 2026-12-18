@@ -7,7 +7,7 @@
 
 /**
  * @file time_response.hpp
- * @brief Step / impulse / lsim, and the measures of a response: step_info and response_info (host-only)
+ * @brief Simulates step, impulse, and arbitrary-input (lsim) responses, and measures them with step_info and response_info (host-only).
  *
  * Host tooling: result storage uses @c std::vector. Not part of the embeddable
  * @c control.hpp surface — pull via @c workbench.hpp or this header directly.
@@ -40,7 +40,7 @@ namespace analysis {
 /**
  * @brief Multi-channel time-domain response sampled on a time grid
  *
- * For a system with NU inputs and NY outputs, `y[k](i, j)` is output i at time
+ * For a system with NU inputs and NY outputs, entry (i, j) of `y[k]` is output i at time
  * step k in response to a canonical input (unit step / unit impulse) applied to
  * input channel j alone. This mirrors MATLAB®'s (Nt × Ny × Nu) response array.
  *
@@ -50,7 +50,7 @@ namespace analysis {
 template<size_t NY, size_t NU, typename T = double>
 struct TimeResponse {
     std::vector<T>                 t; ///< Time points (s)
-    std::vector<Matrix<NY, NU, T>> y; ///< y[k](i,j): output i from a canonical input on channel j
+    std::vector<Matrix<NY, NU, T>> y; ///< y[k], entry (i, j): output i from a canonical input on channel j
 };
 
 /**
@@ -151,7 +151,7 @@ void set_column(TimeResponse<NY, NU, T>& r, size_t j, const std::vector<ColVec<N
  * @brief Step response of a (MIMO) state-space system
  *
  * Applies a unit step to each input channel in turn (others held at zero) from
- * zero initial state and records every output, so `y[k](i, j)` is output i at
+ * zero initial state and records every output, so entry (i, j) of `y[k]` is output i at
  * step k due to a step on input j. Continuous systems are ZOH-discretized on the
  * (uniform) time grid; discrete systems are iterated directly. MATLAB®
  * equivalent: `step(sys, t)`.
@@ -530,7 +530,7 @@ template<typename T = double>
  *
  * Runs `step(sys, time)` and summarizes the single output. The steady-state
  * value is taken as the last sample. For MIMO systems, extract the desired
- * `y[k](i, j)` channel and call the signal overload.
+ * channel, entry (i, j) of each `y[k]`, and call the signal overload.
  *
  * @note Compare with MATLAB®'s stepinfo(sys): matlab::stepinfo.
  */

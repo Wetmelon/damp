@@ -7,8 +7,7 @@
 
 /**
  * @file poles.hpp
- * @brief Open-loop poles, damping/natural frequency, pole-zero maps, root locus
- */
+ * @brief Computes open-loop poles, damping and natural frequency, pole-zero maps, and the root locus. */
 
 #include <cstddef>
 #include <limits>

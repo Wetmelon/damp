@@ -7,10 +7,7 @@
 
 /**
  * @file eigen.hpp
- * @brief Eigenvalues of a real square matrix and its real Schur form: compute_eigenvalues(), by
- *        balancing, Hessenberg reduction, and the Francis double-shift QR iteration. Of a symmetric
- *        (Hermitian) one, real and with orthonormal vectors: symmetric_eigen(), by Jacobi rotations.
- */
+ * @brief Computes the eigenvalues and the real Schur form of a real square matrix, by balancing, Hessenberg reduction, and Francis double-shift QR. */
 
 
 #include "damp/backend.hpp"

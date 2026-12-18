@@ -7,7 +7,7 @@
 
 /**
  * @file state_space.hpp
- * @brief State-space representation for linear time-invariant systems
+ * @brief Holds a linear time-invariant model as state-space matrices, continuous or discrete.
  *
  * Shared LTI type: continuous (@c Ts == 0) or discrete (@c Ts > 0), with
  * optional process/measurement noise channels @c G/@c H preserved through

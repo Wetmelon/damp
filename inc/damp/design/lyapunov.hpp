@@ -7,7 +7,7 @@
 
 /**
  * @file lyapunov.hpp
- * @brief Lyapunov equation solvers: Bartels–Stewart for X, Hammarling for its Cholesky factor
+ * @brief Solves Lyapunov equations: Bartels–Stewart for X, and Hammarling for its Cholesky factor.
  *
  * Both reduce A once to the complex Schur form A = D·U·S·Uᴴ·D⁻¹ (D the balancing diagonal,
  * U unitary, S upper triangular) and then solve column by column on S, so every pivot is a

@@ -69,7 +69,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import option_table  # noqa: E402
 
 # Every design option_table.py knows: each lists its options in one place, so each gets a page.
-# The sampled simulations' list is no design's, and MrDocs does not read simulation/ (SKIP_DIRS).
+# The sampled simulations' list is no design's: its options' pages list the simulations under Analysis and simulation.
 DESIGNS = sorted(set(option_table.lists()) - {"simulate_sampled"})
 
 # The design calls that check their options against another design's list, by the design whose
@@ -106,6 +106,25 @@ BLOCKS: dict[str, list[str]] = {
     "Encoder decoding": ["encoder/quadrature.hpp", "encoder/sincos.hpp", "encoder/unwrap.hpp", "encoder/gate.hpp", "encoder/axis_position.hpp"],
     "Trajectory types": ["trajectory/trajectory_types.hpp"],
     "Strapdown mechanization": ["estimation/ins_mechanization.hpp"],
+    "LTI models": ["systems/state_space.hpp", "systems/transfer_function.hpp", "systems/zpk.hpp"],
+    "Discretization": ["systems/discretization.hpp"],
+    "Realizations and zeros": ["systems/realization.hpp", "systems/zeros.hpp"],
+    "Nonlinear models": ["systems/dynamics.hpp", "systems/friction.hpp"],
+    "Riccati and Lyapunov equations": ["design/riccati.hpp", "design/lyapunov.hpp"],
+    "Stability tests": ["design/stability.hpp"],
+    "Frequency response and margins": ["analysis/frequency.hpp", "analysis/disk_margin.hpp", "analysis/sensitivity.hpp", "analysis/norms.hpp", "analysis/poles.hpp"],
+    "Time response and metrics": ["analysis/time_response.hpp", "analysis/run_metrics.hpp", "analysis/linspace.hpp"],
+    "Simulation": ["simulation/simulate.hpp", "simulation/hybrid.hpp", "simulation/multirate.hpp", "simulation/sampled_options.hpp"],
+    "Integrators and cached ZOH": ["simulation/integrator.hpp", "simulation/solver.hpp", "simulation/cached_zoh.hpp"],
+    "Noise and quantization": ["simulation/noise.hpp", "simulation/quantize.hpp"],
+    "Recording, export, and sweeps": ["simulation/recorder.hpp", "simulation/npy_export.hpp", "simulation/trace_export.hpp", "simulation/sweep.hpp"],
+    "Matrices and vectors": ["matrix/core.hpp", "matrix/colvec.hpp", "matrix/rowvec.hpp", "matrix/block.hpp", "matrix/views.hpp", "matrix/concat.hpp"],
+    "Factorizations and linear solves": ["matrix/decomposition.hpp", "matrix/solve.hpp"],
+    "Eigenvalues and singular values": ["matrix/eigen.hpp", "matrix/generalized_eigen.hpp", "matrix/svd.hpp"],
+    "Matrix functions": ["matrix/functions.hpp"],
+    "Scalar math": ["math/math.hpp", "math/trig.hpp", "math/complex.hpp"],
+    "Angles in turns": ["math/turns.hpp", "math/split_real.hpp"],
+    "Rotations and frames": ["math/geometry.hpp", "math/transforms.hpp"],
 }
 
 # The call builder's rows, in order: each kind of option in one, a group of kinds that exclude each other in its
@@ -122,12 +141,16 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Estimate": ["ComplementaryEstimate"],
     "More": [],
 }
+MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models"]
+HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
+MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Matrices and vectors", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
+
 BUILDER_ROW = {k: r for r, ks in BUILDER_ROWS.items() for k in ks}  # a design page's Options list has the same groups; style.css colors each (.g-limits)
 
 # Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
 # redefine MathBackend when compiled alone.
-SKIP_DIRS = {"simulation"}
-SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29_backend.hpp", "matlab.hpp", "workbench.hpp"}
+SKIP_DIRS: set[str] = set()
+SKIP_FILES = {"plot_plotly.hpp", "series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29_backend.hpp", "matlab.hpp", "workbench.hpp"}
 
 GITHUB = "https://github.com/Wetmelon/damp"
 SITE_URL = "https://wetmelon.github.io/damp/"  # where make site-publish puts it
@@ -156,6 +179,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Models", ["linearize", "trim", "minreal", "minreal_zpk", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
         ("QP solvers and safety filters", ["solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "project_affine", "cbf_relative_degree_1", "unbounded_bound"]),
+        ("Matrices, math, and solvers", []),
+        ("Analysis and simulation", []),
         ("Toolbox", ["steinhart_hart", "thermistor_beta"]),
     ],
     "runtime": [
@@ -169,7 +194,13 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
         ("QP solvers and safety filters", ["ActionGovernor", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
     ],
-    "block": [("Attitude and navigation", ["Strapdown mechanization"]), ("Toolbox", [b for b in BLOCKS if b != "Strapdown mechanization"])],
+    "block": [
+        ("Attitude and navigation", ["Strapdown mechanization"]),
+        ("Models", MODEL_BLOCKS),
+        ("Matrices, math, and solvers", MATH_BLOCKS),
+        ("Analysis and simulation", HOST_BLOCKS),
+        ("Toolbox", [b for b in BLOCKS if b != "Strapdown mechanization" and b not in MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS]),
+    ],
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "FrequencyLimits"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
@@ -186,6 +217,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Complementary filters", ["OrientationEstimate", "ScalarEstimate"]),
     ],
     "spec": [
+        ("Simulation options", ["LogStride", "TickJitter"]),
         ("LQ and MPC specs", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain", "MPCCost"]),
         ("PID rules, gains and models", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate"]),
         ("Single-loop specs", ["PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "SMCGains", "STSMCSpec", "STSMCGains", "ADRCGains", "RepetitiveSpec", "ESCSpec"]),
@@ -234,8 +266,11 @@ CATEGORY_NOTES = {
     "PLLs and signal analysis": "Phase- and frequency-locked loops, quadrature generators, exact differentiation, and the amplitude and harmonics of a tone.",
     "Identification": "Recursive least squares, first-order plants, friction, relay autotuning, and frequency-response measurement.",
     "Test signals": "Steps, ramps, impulses, chirps, binary sequences, and sine sweeps to excite a plant with.",
-    "Models": "Linearization at an operating point, equilibrium (trim) finding, model reduction, and Padé delays.",
+    "Models": "State-space, transfer-function, and zero-pole-gain models, discretization, linearization at an operating point, equilibrium (trim) finding, model reduction, and Padé delays.",
     "QP solvers and safety filters": "Quadratic programs, continuous and mixed-integer, and the projection of a command onto constraints.",
+    "Simulation options": "How often a sampled simulation logs, and how late its ticks run.",
+    "Analysis and simulation": "On the host: frequency responses, margins, and norms, step and run metrics, simulations of a law on its plant, single- or multi-rate, with noise and quantization, and their recording and export.",
+    "Matrices, math, and solvers": "Riccati and Lyapunov equations, stability tests, fixed-size matrices and vectors, factorizations and solves, eigenvalues and singular values, matrix functions, fast scalar math, angles in turns, and rotations.",
     "Toolbox": "Signal conditioning, scaling, lookup tables, timers and logic, operator inputs, thermistors, and encoder decoding.",
     "Limits": "Bounds on actuator commands and slew rates, outputs, states, disturbances, operating points, parameters, and inner-state demand.",
     "Reference and handover": "Reference tracking (integral action, tracked outputs, setpoint weights) and bumpless handover after track().",
@@ -2171,7 +2206,7 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
             add(page_file(kind, r.findtext("name") or ""), r.findtext("name") or "", SECTION_TITLES[kind][:-1], brief(r, c))
     functions(more=True)
     for title in BLOCKS:
-        add(page_file("block", title), title, "Toolbox", " ".join(file_brief(h) for h in BLOCKS[title]))
+        add(page_file("block", title), title, next(c for c, ns in CATEGORIES["block"] if title in ns), " ".join(file_brief(h) for h in BLOCKS[title]))
     for title in BLOCKS:
         for e in block_symbols(title, c):
             n = e.findtext("name") or ""

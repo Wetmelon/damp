@@ -7,7 +7,7 @@
 
 /**
  * @file math.hpp
- * @brief Public scalar math: dispatches between compile-time and runtime paths.
+ * @brief Gives the scalar math functions, each choosing a compile-time or a run-time path.
  *
  * Each function uses std::is_constant_evaluated() to choose:
  * - At compile time: the constexpr series / Newton-Raphson bodies in

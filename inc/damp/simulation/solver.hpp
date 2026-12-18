@@ -7,7 +7,7 @@
 
 /**
  * @file solver.hpp
- * @brief ODE solver wrappers (host)
+ * @brief Wraps the ODE integrators as solvers for the simulations (host).
  *
  * @defgroup solver ODE Solver Wrappers
  * @brief Host fixed- and adaptive-step ODE solvers (RK4, DP45, events) over integrators

@@ -7,7 +7,7 @@
 
 /**
  * @file recorder.hpp
- * @brief Named signals a tick records while a sampled simulation runs, and the names of a run's signals
+ * @brief Records named signals from a tick while a sampled simulation runs, and names a run's signals.
  *
  * Host-only: the storage is @c std::vector.
  */

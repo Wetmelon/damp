@@ -7,7 +7,7 @@
 
 /**
  * @file linspace.hpp
- * @brief Sample axes for host analysis: linspace, geomspace, arange
+ * @brief Builds sample axes for host analysis: linspace, geomspace, and arange.
  *
  * A logarithmic frequency grid takes endpoint values, geomspace(0.01, 100.0, n); matlab::logspace
  * takes decade exponents, as MATLAB®'s.

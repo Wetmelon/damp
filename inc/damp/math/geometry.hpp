@@ -7,7 +7,7 @@
 
 /**
  * @file geometry.hpp
- * @brief 3D rotations and homogeneous transforms: DCM, Quaternion, Euler, Transform4
+ * @brief Represents 3D rotations and homogeneous transforms: DCM, Quaternion, Euler angles, and Transform4.
  *
  * Working attitude types for estimation and robotics. Rigid-body pose
  * composition uses @c Quaternion + translation (@ref damp::Pose in @c pose.hpp);

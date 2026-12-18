@@ -7,8 +7,7 @@
 
 /**
  * @file disk_margin.hpp
- * @brief Disk margins: the simultaneous gain and phase variation a loop tolerates, SISO and loop-at-a-time MIMO (host-only)
- */
+ * @brief Computes disk margins, the gain and phase variation a loop tolerates at once, SISO and loop-at-a-time MIMO (host-only). */
 
 #include <cstddef>
 #include <limits>

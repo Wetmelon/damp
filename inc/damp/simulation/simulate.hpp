@@ -7,7 +7,7 @@
 
 /**
  * @file simulate.hpp
- * @brief Closed-loop simulation helpers (host-only)
+ * @brief Simulates a law closed around its plant (host-only).
  *
  * @defgroup simulate Closed-Loop Simulation
  * @brief Host closed-loop simulation of plants with continuous or sampled controllers

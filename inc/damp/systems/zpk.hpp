@@ -7,7 +7,7 @@
 
 /**
  * @file zpk.hpp
- * @brief Zero-pole-gain (ZPK) form of a SISO LTI system, and its conversions
+ * @brief Holds a SISO LTI model as its zeros, poles, and gain, and converts it to and from the other forms.
  *
  * # Upgrade path (TF / SS / ZPK)
  *

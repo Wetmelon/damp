@@ -7,8 +7,7 @@
 
 /**
  * @file frequency.hpp
- * @brief Bode, Nyquist, Nichols, sigma, margins, loop metrics, impedance / Middlebrook
- */
+ * @brief Computes frequency responses and margins: Bode, Nyquist, Nichols, singular values, loop metrics, and Middlebrook's impedance test. */
 
 #include <cstddef>
 #include <limits>

@@ -7,7 +7,7 @@
 
 /**
  * @file trace_export.hpp
- * @brief A simulation's whole trace to a CSV or a .npy file in one call (host-only)
+ * @brief Writes a simulation's whole trace to a CSV or a .npy file in one call (host-only).
  *
  * One row per recorded sample, one column per signal, in the order
  * - the time,

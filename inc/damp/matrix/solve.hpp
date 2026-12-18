@@ -7,10 +7,7 @@
 
 /**
  * @file solve.hpp
- * @brief Linear-system solvers built on the factorizations in decomposition.hpp:
- *        triangular substitution, Cholesky/LDLᵀ/LU solves, the SPD-aware generic
- *        solve(), and inverse().
- */
+ * @brief Solves linear systems on the factorizations of decomposition.hpp: triangular substitution, Cholesky, LDLᵀ, and LU solves, and a solve() that picks one. */
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"

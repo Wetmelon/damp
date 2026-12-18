@@ -8,8 +8,7 @@
 
 /**
  * @file block.hpp
- * @brief Non-owning matrix block views
- */
+ * @brief Reads and writes a block of a matrix in place, without a copy. */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/core.hpp"

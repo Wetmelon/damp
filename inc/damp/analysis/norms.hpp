@@ -7,8 +7,7 @@
 
 /**
  * @file norms.hpp
- * @brief DC gain and H2 / H∞ norms for state-space systems
- */
+ * @brief Computes the DC gain and the H2 and H∞ norms of a state-space model. */
 
 #include <cstddef>
 #include <limits>

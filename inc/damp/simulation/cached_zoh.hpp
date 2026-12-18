@@ -7,7 +7,7 @@
 
 /**
  * @file cached_zoh.hpp
- * @brief Cached ZOH maps for continuous LTI plants (expm once, step many times)
+ * @brief Steps a continuous LTI plant with a cached ZOH map: the matrix exponential once, then many steps.
  *
  * Exact recomputes the augmented matrix exponential on every call. When the
  * sample period @c h is fixed and the input is held (ZOH) — the usual case for

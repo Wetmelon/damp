@@ -8,7 +8,7 @@
 
 /**
  * @file trig.hpp
- * @brief Fast float and double sine, cosine, and inverse trig, with Cody–Waite reduction
+ * @brief Computes sine, cosine, and the inverse trig functions fast in float and double, with Cody–Waite reduction.
  *
  * Measured absolute error, float: sin 8.9e-7 and cos 3.0e-7 for |x| ≤ 2.5e4 rad
  * (8.8e-7 and 2.7e-7 on [0, 2π]; past it the angle's own ulp, as a 24-bit 1/π cannot count the

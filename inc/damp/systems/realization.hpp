@@ -7,7 +7,7 @@
 
 /**
  * @file realization.hpp
- * @brief State-coordinate changes of a StateSpace: similarity, balancing, canonical and staircase forms
+ * @brief Changes a StateSpace's state coordinates: similarity transforms, balancing, and canonical and staircase forms.
  *
  * Every function here keeps the input-output behaviour and changes only the state basis,
  * z = T·x (T is MATLAB®'s transform): a general similarity, diagonal balancing, the real

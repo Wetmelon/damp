@@ -8,8 +8,7 @@
 
 /**
  * @file core.hpp
- * @brief Fixed-size stack-allocated matrix type
- */
+ * @brief Holds a fixed-size matrix on the stack, Matrix<R, C, T>, with its arithmetic. */
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"

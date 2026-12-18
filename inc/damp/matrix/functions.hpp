@@ -7,9 +7,7 @@
 
 /**
  * @file functions.hpp
- * @brief Matrix norms, determinant, and rank, and matrix functions (expm, sqrt, log,
- *        pow, sin/cos, sinh/cosh)
- */
+ * @brief Computes matrix norms, the determinant, and the rank, and matrix functions: expm, sqrt, log, pow, sin and cos, and sinh and cosh. */
 
 
 #include "damp/backend.hpp"

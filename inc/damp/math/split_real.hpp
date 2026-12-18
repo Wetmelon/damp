@@ -7,8 +7,7 @@
 
 /**
  * @file damp/math/split_real.hpp
- * @brief Real number with an exact integer part: constant resolution over any range.
- */
+ * @brief Holds a real number with an exact integer part, so its resolution is the same over any range. */
 
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp" // damp::floor, damp::ceil, damp::abs, damp::isfinite

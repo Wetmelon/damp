@@ -7,7 +7,7 @@
 
 /**
  * @file npy_export.hpp
- * @brief Host-only NumPy .npy writer for dense simulation traces
+ * @brief Writes dense simulation traces as NumPy .npy files (host-only).
  *
  * Dense hybrid / multi-rate runs (resonant tanks, high-rate IMU dumps) should
  * not go to Plotly HTML. Write planar or (N,C) float64 arrays here, or a run whole

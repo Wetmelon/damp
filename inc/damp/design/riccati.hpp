@@ -7,8 +7,7 @@
 
 /**
  * @file riccati.hpp
- * @brief Algebraic Riccati equation solvers, dare and care, and the sampled-data cost
- *        (design::discretize_lqr_cost)
+ * @brief Solves the discrete and continuous algebraic Riccati equations, dare and care, and samples a continuous LQ cost (design::discretize_lqr_cost).
  *
  * dare and care are math tools: they return the stabilizing solution X, certified, and no gain.
  * The LQ law on a plant is design::state_feedback (controllers/state_feedback.hpp, its runtimes in

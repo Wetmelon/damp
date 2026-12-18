@@ -7,7 +7,7 @@
 
 /**
  * @file generalized_eigen.hpp
- * @brief Generalized eigenvalues of a real square pencil A − λB by the QZ algorithm
+ * @brief Computes the generalized eigenvalues of a real square pencil A − λB by the QZ algorithm.
  *
  * The pencil is reduced to Hessenberg–triangular form (A upper Hessenberg, B upper triangular)
  * by Householder reflections and plane rotations, then the implicit double-shift QZ iteration

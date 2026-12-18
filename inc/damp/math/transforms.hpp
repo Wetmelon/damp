@@ -7,8 +7,7 @@
 
 /**
  * @file transforms.hpp
- * @brief Three-phase reference-frame transforms (Clarke/Park)
- */
+ * @brief Transforms three-phase quantities between reference frames (Clarke and Park). */
 
 
 #include "damp/backend.hpp"

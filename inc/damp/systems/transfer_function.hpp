@@ -7,7 +7,7 @@
 
 /**
  * @file transfer_function.hpp
- * @brief SISO polynomial transfer function G(s) or G(z) = num/den
+ * @brief Holds a SISO transfer function G(s) or G(z) as numerator and denominator polynomials.
  *
  * Coefficients are highest power first, as MATLAB® writes them and as a characteristic
  * equation reads: num = {b_m, …, b_1, b_0} is b_m s^m + … + b_1 s + b_0.

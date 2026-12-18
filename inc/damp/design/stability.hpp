@@ -7,7 +7,7 @@
 
 /**
  * @file stability.hpp
- * @brief Stability analysis helpers
+ * @brief Tests the stability of linear models.
  *
  * @defgroup stability_analysis Stability Analysis
  * @brief Controllability, observability, and related structural stability checks

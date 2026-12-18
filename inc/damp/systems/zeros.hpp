@@ -7,8 +7,7 @@
 
 /**
  * @file zeros.hpp
- * @brief Invariant zeros of a state-space model, any number of inputs and outputs:
- *        transmission_zeros (MATLAB®'s tzero)
+ * @brief Finds the invariant zeros of a state-space model with any number of inputs and outputs, `transmission_zeros` (MATLAB®'s tzero).
  *
  * The zeros are the finite λ at which the system matrix
  * @f[

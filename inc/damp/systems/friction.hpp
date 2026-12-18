@@ -7,7 +7,7 @@
 
 /**
  * @file friction.hpp
- * @brief Friction: the static Stribeck curve and the LuGre dynamic model.
+ * @brief Models friction: the static Stribeck curve and the dynamic LuGre model.
  *
  * Unit-agnostic: force and speed (N, m/s) for a linear axis, torque and speed (N·m,
  * rad/s, or turns/s) for a rotary one; keep the parameters in the same units.

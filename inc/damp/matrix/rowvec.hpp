@@ -8,8 +8,7 @@
 
 /**
  * @file rowvec.hpp
- * @brief Row vector type
- */
+ * @brief Holds a row vector, RowVec<N, T>. */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/core.hpp"

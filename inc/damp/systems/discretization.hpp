@@ -7,8 +7,7 @@
 
 /**
  * @file discretization.hpp
- * @brief c2d / d2d: discretize a plant; InputDelay and OutputDelay in N delay states; Tustin pre-warp
- */
+ * @brief Discretizes a plant (c2d) or resamples a discrete one (d2d), with input and output delays as delay states and Tustin pre-warping. */
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"

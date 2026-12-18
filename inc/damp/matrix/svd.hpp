@@ -7,10 +7,7 @@
 
 /**
  * @file svd.hpp
- * @brief Singular value decomposition via the one-sided Jacobi method, plus the
- *        two routines it underpins: the Moore–Penrose pseudoinverse and an
- *        orthonormal null-space basis. Works for real and complex matrices of
- *        any shape (tall, wide, square, rank-deficient).
+ * @brief Computes the singular value decomposition by one-sided Jacobi, and from it the pseudoinverse and an orthonormal null space.
  *
  * The one-sided Jacobi SVD is chosen over the bidiagonal Golub–Kahan SVD because
  * it is simple, constexpr-friendly, and computes small singular values with high

@@ -7,11 +7,7 @@
 
 /**
  * @file decomposition.hpp
- * @brief Matrix factorizations: Cholesky, LDLᵀ (rook pivoting), LU (partial pivoting), and thin
- *        and full QR (Householder), plus the symmetry/Hermitian predicate used to
- *        choose between them. Linear-system solvers built on these live in
- *        solve.hpp; the eigensolver in eigen.hpp.
- */
+ * @brief Factors a matrix: Cholesky, LDLᵀ with rook pivoting, LU with partial pivoting, and thin and full QR by Householder reflections. */
 
 
 #include "damp/backend.hpp"

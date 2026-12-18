@@ -7,7 +7,7 @@
 
 /**
  * @file hybrid.hpp
- * @brief Event-driven piecewise-LTI simulation (Exact ZOH between events)
+ * @brief Simulates a piecewise-LTI plant driven by events, with an exact ZOH between them.
  *
  * Host-only — not embeddable (`std::vector` result storage). Pull via
  * @c workbench.hpp on the workstation; never into target firmware.

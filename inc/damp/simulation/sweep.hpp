@@ -7,7 +7,7 @@
 
 /**
  * @file sweep.hpp
- * @brief One SIL over many cases: the corners of a tolerance table, hardware variants, operating points
+ * @brief Runs one SIL over many cases: the corners of a tolerance table, hardware variants, or operating points.
  *
  * Host-only. A sweep is a list of named cases and a function that runs one and returns its
  * measures: @ref damp::sim::sweep runs them all, and @ref damp::sim::Sweep::worst names the case

@@ -7,7 +7,7 @@
 
 /**
  * @file noise.hpp
- * @brief Seeded random numbers that repeat on every toolchain, and an output map read with noise
+ * @brief Generates seeded random numbers that repeat on every toolchain, and reads an output map with noise.
  *
  * Host-only SIL helper, reachable from @ref workbench.hpp. The algorithm of
  * `std::normal_distribution` is the standard library's choice, so one seed gives another trace under

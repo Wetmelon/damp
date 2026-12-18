@@ -7,8 +7,7 @@
 
 /**
  * @file sensitivity.hpp
- * @brief Gang of four and gang of seven: the closed-loop maps of a plant and its controller, as state-space models (host-only)
- */
+ * @brief Forms the gang of four and gang of seven, the closed-loop maps of a plant and its controller, as state-space models (host-only). */
 
 #include <cstddef>
 

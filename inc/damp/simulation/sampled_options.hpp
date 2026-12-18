@@ -7,7 +7,7 @@
 
 /**
  * @file sampled_options.hpp
- * @brief The trailing options of the sampled simulations: how much is logged, and a tick that fires late
+ * @brief Sets what a sampled simulation logs, and makes its ticks fire late.
  *
  * Host-only. @c simulate_sampled, @c simulate_lti_siso, @c simulate_multirate, and the two-rate
  * simulations take them after the time span, in any order, at most one of each kind, with

@@ -7,7 +7,7 @@
 
 /**
  * @file multirate.hpp
- * @brief Multi-rate closed-loop simulation harness
+ * @brief Simulates a closed loop whose laws tick at different rates.
  *
  * Host-only (`std::vector` result storage) — not embeddable.
  *

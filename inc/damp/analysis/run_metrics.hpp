@@ -7,7 +7,7 @@
 
 /**
  * @file run_metrics.hpp
- * @brief Measures of a simulation's run: a response on a channel and a window, its error, and the command
+ * @brief Measures a simulation's run: a response on a channel and a window, its error, and the command.
  *
  * Host-only. Each takes the run, the channel, and a window, so a SIL reads a second step or
  * a disturbance without copying a trace out: `step_info(sim, 0, {1.0, 3.0}, r)`. The channel is an

@@ -7,7 +7,7 @@
 
 /**
  * @file dynamics.hpp
- * @brief Evaluating a Dynamics / Measurement model: its Jacobians and one RK4 step over a sample time
+ * @brief Evaluates a nonlinear Dynamics or Measurement model: its Jacobians, and one RK4 step over a sample time.
  *
  * The shared machinery behind design::linearize, ExtendedKalmanFilter, and
  * UnscentedKalmanFilter; the model concepts are in concepts.hpp. A Jacobian comes from the

@@ -7,7 +7,7 @@
 
 /**
  * @file turns.hpp
- * @brief Angles in turns on an integer count: TurnPhase (one turn), MultiTurn, and the step both take
+ * @brief Holds an angle in turns on an integer count: TurnPhase within one turn, MultiTurn across many, and the step both take.
  *
  * An angle integrated from a speed should not be a float. Each addition to one rounds, and at
  * 10 kHz the roundings of a float phase add up to about 4e-7 turn per revolution, 0.4 turn after

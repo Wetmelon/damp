@@ -8,8 +8,7 @@
 
 /**
  * @file views.hpp
- * @brief Matrix view types (transpose, diagonal, triangles)
- */
+ * @brief Views a matrix as its transpose, its diagonal, or a triangle, without a copy. */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/core.hpp"

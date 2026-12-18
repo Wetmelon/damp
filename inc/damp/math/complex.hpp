@@ -7,8 +7,7 @@
 
 /**
  * @file complex.hpp
- * @brief Complex number type for Damp math
- */
+ * @brief Holds a complex number, complex<T>, for Damp's math. */
 
 #include "damp/math/math.hpp"
 

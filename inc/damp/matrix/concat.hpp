@@ -8,7 +8,7 @@
 
 /**
  * @file concat.hpp
- * @brief Size-deducing matrix vocabulary: diag, blkdiag, hcat, vcat.
+ * @brief Assembles matrices with deduced sizes: diag, blkdiag, hcat, and vcat.
  *
  * These are the assembly words for weights and augmented plants. They live
  * here (reachable from control.hpp) so firmware does not pull workbench.hpp.
