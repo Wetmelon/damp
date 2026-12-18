@@ -78,6 +78,9 @@ nav.side .docs a:hover,nav.side .docs a.on{background:var(--soft)}
 nav.side .docs a.on{box-shadow:inset 2px 0 0 var(--red)}
 nav.side details.sub{margin-left:13px;border-left:1px solid var(--rule)}
 nav.side details.sub>summary{font-size:13px;color:var(--mute)}
+nav.side details.grp>summary{font-weight:600}
+nav.side details.grp>details.cat{margin-left:10px}
+h3.grp{margin:22px 0 8px;font:600 15px Inter,sans-serif}
 nav.side [hidden]{display:none!important}
 nav.side .none{color:var(--mute);margin:14px 2px}
 /* A topic: its name opens its page, its arrow folds it. A design's plain name stands beside it */

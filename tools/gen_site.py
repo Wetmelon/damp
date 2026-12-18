@@ -195,37 +195,45 @@ LIBRARY = f"{LATEST}/download/damp-library"  # .zip or .tar.gz: make release-lib
 # design or an option type missing here, or a name here with no page, stops the run.
 CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
-        ("State feedback and MPC", ["state_feedback", "mpc", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost", "suggest_mpc_horizon", "maximal_invariant_set"]),
-        ("PID and single-loop control", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
-        ("Estimation", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob", "encoder_tracker", "state_variable_filter", "discretize_process_noise"]),
-        ("Attitude and navigation", ["complementary", "madgwick", "mahony", "eskf_imu", "eskf_marg", "ins_eskf"]),
-        ("Filters", ["lowpass_1st", "lowpass_2nd", "lowpass", "lowpass_sections", "highpass_1st", "highpass_2nd", "highpass_sections", "bandpass", "notch", "peaking", "lowshelf", "highshelf", "allpass", "fir", "second_order_sections", "to_coeffs"]),
-        ("PLLs and signal analysis", ["pll", "sogi_fll", "sogi", "mstogi", "exact_differentiator"]),
-        ("Identification", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test", "fit_friction", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
-        ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
+        ("Matrices and solvers", []),
+        ("Scalar math and rotations", []),
         ("Models", ["linearize", "trim", "minreal", "minreal_zpk", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
-        ("QP solvers and safety filters", ["solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "project_affine", "cbf_relative_degree_1", "unbounded_bound"]),
-        ("Matrices, math, and solvers", []),
+        ("Classical SISO", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
+        ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
+        ("MPC", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "unbounded_bound"]),
+        ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt", "project_affine", "cbf_relative_degree_1"]),
+        ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob", "encoder_tracker", "state_variable_filter", "discretize_process_noise"]),
+        ("Attitude and navigation", ["complementary", "madgwick", "mahony", "eskf_imu", "eskf_marg", "ins_eskf"]),
+        ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
+        ("Biquads and cascades", ["lowpass_2nd", "lowpass", "lowpass_sections", "highpass_2nd", "highpass_sections", "bandpass", "notch", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
+        ("FIR and averages", ["fir"]),
+        ("PLLs and SOGI", ["pll", "sogi_fll", "sogi", "mstogi", "exact_differentiator"]),
+        ("Identification and adaptation", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test", "fit_friction", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
+        ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
-        ("Toolbox", ["steinhart_hart", "thermistor_beta"]),
+        ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
     ],
     "runtime": [
-        ("State feedback and MPC", ["Law", "StateFeedback", "MPC", "StateFeedforward", "OutputInverse"]),
-        ("PID and single-loop control", ["PIDController", "PRController", "LeadLagController", "SMCController", "STSMCController", "ADRCController", "SmithPredictor", "RepetitiveController", "ExtremumSeekingController", "Cascade", "SwitchedController"]),
-        ("Estimation", ["KalmanFilter", "FixedGainObserver", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "ClassicalDOB", "EncoderTracker", "StateVariableFilter"]),
+        ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "ADRCController", "SmithPredictor", "RepetitiveController", "Cascade", "SwitchedController"]),
+        ("State feedback (MIMO)", ["Law", "StateFeedback", "StateFeedforward", "OutputInverse"]),
+        ("MPC", ["MPC", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
+        ("Nonlinear", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
+        ("Kalman filters and observers", ["KalmanFilter", "FixedGainObserver", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "ClassicalDOB", "EncoderTracker", "StateVariableFilter"]),
         ("Attitude and navigation", ["ComplementaryFilter", "MadgwickFilter", "MahonyFilter", "ESKFOrientationFilter", "InsNavigator"]),
-        ("Filters", ["FirstOrderSection", "Biquad", "BiquadCascade", "LowPass", "FirFilter", "NlmsFilter", "MovingAverage", "MedianFilter", "Delay"]),
-        ("PLLs and signal analysis", ["PLL", "ThreePhasePLL", "SinglePhasePLL", "DSOGIPLL", "SOGIFLL", "SOGI", "MSTOGI", "RobustExactDifferentiator", "Goertzel", "HarmonicAnalyzer"]),
-        ("Identification", ["RLS", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate", "RelayAutotuner", "FrequencyResponseEstimator", "LuGre"]),
+        ("First order", ["FirstOrderSection"]),
+        ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
+        ("FIR and averages", ["FirFilter", "NlmsFilter", "MovingAverage", "MedianFilter", "Delay"]),
+        ("PLLs and SOGI", ["PLL", "ThreePhasePLL", "SinglePhasePLL", "DSOGIPLL", "SOGIFLL", "SOGI", "MSTOGI", "RobustExactDifferentiator", "Goertzel", "HarmonicAnalyzer"]),
+        ("Identification and adaptation", ["RLS", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate", "RelayAutotuner", "FrequencyResponseEstimator", "LuGre"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
-        ("QP solvers and safety filters", ["ActionGovernor", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
     ],
     "block": [
+        ("Matrices and solvers", ["Matrices and vectors", "Sparse and constant matrices", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations"]),
+        ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
+        ("Models", MODEL_BLOCKS + ["Stability tests"]),
         ("Attitude and navigation", ["Strapdown mechanization"]),
-        ("Models", MODEL_BLOCKS),
-        ("Matrices, math, and solvers", MATH_BLOCKS),
         ("Analysis and simulation", HOST_BLOCKS),
-        ("Toolbox", [b for b in BLOCKS if b != "Strapdown mechanization" and b not in MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS]),
+        ("Embedded toolbox", [b for b in BLOCKS if b != "Strapdown mechanization" and b not in MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS]),
     ],
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
@@ -282,22 +290,39 @@ SLOT_TYPES = {
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
     ("smith_predictor", "primary"): ["SIMC", "Parallel", "Standard"],
 }
+# The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
+# one. A group of one topic shows as that topic; a pack's group goes near the end.
+TOPIC_GROUPS: list[tuple[str, list[str]]] = [
+    ("Linear algebra", ["Matrices and solvers", "Scalar math and rotations"]),
+    ("Models", ["Models"]),
+    ("Control", ["Classical SISO", "State feedback (MIMO)", "MPC", "Nonlinear"]),
+    ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
+    ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and SOGI"]),
+    ("Identification", ["Identification and adaptation", "Test signals"]),
+    ("Analysis and simulation", ["Analysis and simulation"]),
+    ("Embedded toolbox", ["Embedded toolbox"]),
+]
+GROUP_OF = {t: g for g, ts in TOPIC_GROUPS for t in ts}
 # What each category holds, one line: its card on the front page and its lede on designs.html and options.html.
 CATEGORY_NOTES = {
-    "State feedback and MPC": "LQ controllers, model-predictive control, model inverses for reference trajectory generation, and inner loops closed for a cascade.",
-    "Estimation": "Kalman filters, fixed-gain observers, moving-horizon estimation, extended-state and disturbance observers, and encoder velocity tracking.",
+    "Matrices and solvers": "Fixed-size matrices and vectors, sparse and constant ones, factorizations and solves, eigenvalues and singular values, matrix functions, and the Riccati and Lyapunov equations.",
+    "Scalar math and rotations": "Fast scalar math, complex numbers, angles in turns, rotations and frames, and the three-phase transforms.",
+    "Models": "State-space, transfer-function, and zero-pole-gain models, discretization, the shapes a model takes, linearization at an operating point, equilibrium (trim) finding, model reduction, stability tests, and Padé delays.",
+    "Classical SISO": "PID and PR controllers, lead-lag compensators, ADRC, Smith predictors, repetitive control, and cascades of them.",
+    "State feedback (MIMO)": "LQ controllers on every state, with tracking, integrators, filters, delays, and limits, model inverses for feedforward, and inner loops closed for a cascade.",
+    "MPC": "Model-predictive control and the QP solvers it runs on, continuous and mixed-integer.",
+    "Nonlinear": "Sliding mode, extremum-seeking control, and the safety filters that project a command onto its constraints.",
+    "Kalman filters and observers": "Kalman filters, linear, extended, and unscented, fixed-gain observers, moving-horizon estimation, extended-state and disturbance observers, and encoder velocity tracking.",
     "Attitude and navigation": "Orientation from an IMU with or without a magnetometer, and strapdown inertial navigation with aiding.",
-    "PID and single-loop control": "PID and PR controllers, lead-lag compensators, sliding mode, ADRC, Smith predictors, repetitive control, and extremum-seeking control.",
-    "Filters": "IIR and FIR low-pass, high-pass, band-pass, notch, and shelving designs, and the sections, averages, and delays that run them.",
-    "PLLs and signal analysis": "Phase- and frequency-locked loops, quadrature generators, exact differentiation, and the amplitude and harmonics of a tone.",
-    "Identification": "Recursive least squares, first-order plants, friction, relay autotuning, and frequency-response measurement.",
+    "First order": "First-order low-pass and high-pass sections, and the conversion of a first-order model of your own.",
+    "Biquads and cascades": "Second-order low-pass, high-pass, band-pass, notch, peaking, shelving, and all-pass sections, and the cascades of higher-order designs.",
+    "FIR and averages": "FIR designs, adaptive FIR, moving averages, medians, and delays.",
+    "PLLs and SOGI": "Phase- and frequency-locked loops, quadrature generators, exact differentiation, and the amplitude and harmonics of a tone.",
+    "Identification and adaptation": "Recursive least squares, first-order plants, friction, drift monitoring, relay autotuning, and frequency-response measurement.",
     "Test signals": "Steps, ramps, impulses, chirps, binary sequences, and sine sweeps to excite a plant with.",
-    "Models": "State-space, transfer-function, and zero-pole-gain models, discretization, linearization at an operating point, equilibrium (trim) finding, model reduction, and Padé delays.",
-    "QP solvers and safety filters": "Quadratic programs, continuous and mixed-integer, and the projection of a command onto constraints.",
     "Simulation options": "How often a sampled simulation logs, and how late its ticks run.",
-    "Analysis and simulation": "On the host: frequency responses, margins, and norms, step and run metrics, simulations of a law on its plant, single- or multi-rate, with noise and quantization, and their recording and export.",
-    "Matrices, math, and solvers": "Riccati and Lyapunov equations, stability tests, fixed-size matrices and vectors, factorizations and solves, eigenvalues and singular values, matrix functions, fast scalar math, angles in turns, and rotations.",
-    "Toolbox": "Signal conditioning, scaling, lookup tables, timers and logic, operator inputs, thermistors, and encoder decoding.",
+    "Analysis and simulation": "On the host: frequency responses, margins, and norms, step and run metrics, simulations of a law on its plant, single- or multi-rate, with noise and quantization, smoothing, and recording and export.",
+    "Embedded toolbox": "Signal conditioning, scaling, lookup tables, timers and logic, operator inputs, actuators, thermistors, and encoder decoding.",
     "Limits": "Bounds on actuator commands and slew rates, outputs, states, disturbances, operating points, parameters, and inner-state demand.",
     "Reference and handover": "Reference tracking (integral action, tracked outputs, setpoint weights) and bumpless handover after track().",
     "Disturbances": "Unmeasured disturbance models estimated by the filter, and measured disturbances fed forward directly.",
@@ -1259,8 +1284,9 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
         for cat, names in CATEGORIES[kind]:
             for n in names:
                 topics = {topic_of[d] for d in takers.get(n, {})}
-                if len(topics) == 1:
-                    own.setdefault(topics.pop(), {}).setdefault(SECTION_TITLES[kind], []).append((page_file(kind, n), n))
+                if len({GROUP_OF[t] for t in topics}) == 1:  # one group's topics alone take it (CutoffSpec: first order and biquads): on each of their pages
+                    for t in sorted(topics):
+                        own.setdefault(t, {}).setdefault(SECTION_TITLES[kind], []).append((page_file(kind, n), n))
 
     def functions(names: list[str]) -> list[tuple[str, str, str]]:
         return [(page_file("design", n), n, plain_text(lede_sentence(designs[n]))) for n in names]
@@ -1291,14 +1317,24 @@ def nav_html(current: str, tree: list[Topic]) -> str:
 
     out = ['<input id="q" type="search" placeholder="Search (press /)" aria-label="Search the docs" autocomplete="off"><div id="qres" hidden></div><div id="tree">',
            docs("Start here", [*DOCS[:START_DOCS], ("Get help", "", "index.html#help")]), '<div class="navsec"><a class="navh" href="designs.html">Topics</a>']
-    for t in tree:
+    by_title = {t.title: t for t in tree}
+
+    def topic(t: Topic) -> tuple[str, bool]:
         folded, inside = "", topic_file(t.title) == current
         for heading, ls in t.folded:
             on = any(page == current for page, _, _ in ls)
             inside = inside or on
             folded += f'<details class="cat sub"{" open" if on else ""}><summary>{heading}</summary>{"".join(link(*ln) for ln in ls)}</details>' if ls else ""
-        is_open = " open" if inside or any(page == current for page, _, _ in t.links) else ""
-        out.append(f'<details class="cat" name="topic"{is_open}><summary>{link(topic_file(t.title), t.title)}</summary>{"".join(link(*ln) for ln in t.links)}{folded}</details>')
+        inside = inside or any(page == current for page, _, _ in t.links)
+        return f'<details class="cat" name="topic"{" open" if inside else ""}><summary>{link(topic_file(t.title), t.title)}</summary>{"".join(link(*ln) for ln in t.links)}{folded}</details>', inside
+
+    for group, titles in TOPIC_GROUPS:
+        shown = [topic(by_title[t]) for t in titles]
+        if len(shown) == 1:
+            out.append(shown[0][0])  # a group of one topic shows as that topic
+        else:
+            is_open = " open" if any(inside for _, inside in shown) else ""
+            out.append(f'<details class="cat grp" name="group"{is_open}><summary>{esc(group)}</summary>{"".join(html_ for html_, _ in shown)}</details>')
     lists = [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [("MATLAB® names", "", MATLAB_PAGE)] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
     out += ["</div>", docs("Full list", lists), docs("Releases", DOCS[START_DOCS:]), "</div>"]
     return "".join(out)
@@ -1306,7 +1342,9 @@ def nav_html(current: str, tree: list[Topic]) -> str:
 
 def crumb_html(kind: str, cat: str) -> str:
     if SECTION_HOME[kind] == "designs.html":
-        return f'<a href="designs.html">Topics</a> › <a href="{topic_file(cat)}">{esc(cat)}</a>'
+        group = GROUP_OF.get(cat, cat)
+        via = f' › <a href="designs.html#{slug(group)}">{esc(group)}</a>' if group != cat else ""
+        return f'<a href="designs.html">Topics</a>{via} › <a href="{topic_file(cat)}">{esc(cat)}</a>'
     return f'<a href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a> › <a href="{SECTION_HOME[kind]}#{slug(cat)}">{esc(cat)}</a>'
 
 
@@ -2216,13 +2254,12 @@ def counted(cat: str) -> str:
 
 
 def topic_cards() -> str:
-    """The topics as a grid of cards, each its name, its note, and its count, a link to its page."""
-    cards = "".join(
-        f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
-        f'<small>{counted(cat)}</small></a>'
-        for cat, names in CATEGORIES["design"]
-    )
-    return f'<div class="cards">{cards}</div>'
+    """The topics by group, each group a heading over a grid of cards: each topic's name, its note, and its count, a link to its page."""
+    out = ""
+    for group, titles in TOPIC_GROUPS:
+        cards = "".join(f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span><small>{counted(cat)}</small></a>' for cat in titles)
+        out += f'<h3 id="{slug(group)}" class="grp">{esc(group)}</h3><div class="cards">{cards}</div>'
+    return out
 
 
 def topics_index() -> tuple[str, list[tuple[str, str]]]:
@@ -2372,6 +2409,9 @@ def main() -> int:
             c = Corpus(run_mrdocs(find_mrdocs(args.mrdocs), Path(work)))
     check_design_calls(c)
     check_blocks(c)
+    topics = [cat for cat, _ in CATEGORIES["design"]]
+    if loose := [t for t in topics if t not in GROUP_OF] + [t for t in GROUP_OF if t not in topics]:
+        sys.exit(f"gen_site: TOPIC_GROUPS in tools/gen_site.py and CATEGORIES['design'] disagree on {', '.join(loose)}")
     lists = {d: NO_OPTIONS for d in c.design_calls} | option_table.lists()
     lists.update({m: lists[d] for m, d in FAMILIES.items()})  # a family's design calls take its list
     labels, meanings = option_table.kinds()
@@ -2444,7 +2484,9 @@ def main() -> int:
     write("index.html", "", "", landing(), "home")
     write("designs.html", "Topics", "", topics_index(), "design")
     for t in tree:
-        write(topic_file(t.title), t.title, '<a href="designs.html">Topics</a>', topic_page(t, designs, c), "design")
+        group = GROUP_OF[t.title]
+        via = f' › <a href="designs.html#{slug(group)}">{esc(group)}</a>' if group != t.title else ""
+        write(topic_file(t.title), t.title, f'<a href="designs.html">Topics</a>{via}', topic_page(t, designs, c), "design")
     headings: list[tuple[str, str, str]] = []
     for _, src, page in DOCS:
         title, body, toc = doc_page(src)
