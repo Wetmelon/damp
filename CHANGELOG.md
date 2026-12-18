@@ -56,6 +56,7 @@ and [known limitations](docs/known_limitations.md)).
 - An example, `examples/control/servo_cascade/`, designs a motor's position LQGI on its current loop closed with `design::close_loop`, and its SIL checks the cascade on the motor against that model, a load, and the current limit (#547).
 - An example, `examples/control/trajectory_feedforward/`, feeds a planned move forward through `design::state_feedforward` into an LQR's `x_ref` and `u_ref`, and its SIL checks the tracking error with and without it, on the model's axis and on a heavier one (#547).
 - `StateFeedforward::Command`, `StateFeedback::State` and `Measurement`, and the same on `MPC` name the types the ticks take and return, so the pages show `control(const State& x_ref, â€¦)` and a declaration can spell them (#547).
+- `ErrorStateKalmanFilter::predict(F, dt)` takes the transition you formed, and `predict({.F, .G}, dt)` its noise input too, without a callable around them (#549).
 
 ### Changed
 

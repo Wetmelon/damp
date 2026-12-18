@@ -412,7 +412,7 @@ struct ErrorStateKalmanFilterConfig {
  * accurate, and an orientation's error is three numbers without a singularity. Each sample takes these steps:
  *
  * - Form the transition F of the error at the nominal state, and integrate the nominal state over dt.
- * - Call `predict` with F and dt.
+ * - Call `predict` with F and dt: `predict(F, dt)`, or a callable that forms F when the filter runs it.
  * - For each reading, call `update_innovation` with the innovation y − h(x), the Jacobian H of h with
  *   respect to δx, and the reading's covariance R. A reading can have any size.
  * - Add the error to the nominal state, and call `reset_error_state`.
@@ -422,7 +422,7 @@ struct ErrorStateKalmanFilterConfig {
  * // each sample:
  * const Matrix<6, 6, float> F = error_transition(x_nom, imu, dt);
  * x_nom = integrate(x_nom, imu, dt);
- * eskf.predict([&](float) { return F; }, dt);
+ * eskf.predict(F, dt);
  * // each reading:
  * eskf.update_innovation(y - h(x_nom), H, R);
  * if (eskf.last_status() == UpdateStatus::ok) {
@@ -546,6 +546,41 @@ struct ErrorStateKalmanFilter {
             const Matrix<NDX, NDX, T>& F = jacobian;
             propagate(F, Qc * (dt * T{0.5}));
         }
+    }
+
+    /**
+     * @brief Propagates the error state and its covariance over one step of `dt`, with the transition F you formed.
+     *
+     * It is the callable's form with F given: `eskf.predict(F, dt)`. The noise is on the rate of the error state
+     * (G = I). A filter that is not valid(), and a `dt` that is negative or not finite, are refused as there.
+     *
+     * @param F  The transition of the error state over the step, ∂(δx[k+1])/∂(δx[k]).
+     * @param dt Step the noise density is integrated over [s], ≥ 0.
+     */
+    constexpr void predict(const Matrix<NDX, NDX, T>& F, const T dt) {
+        if (!valid() || !detail::period_usable(dt)) {
+            record(false);
+            return;
+        }
+        propagate(F, Qc * (dt * T{0.5}));
+    }
+
+    /**
+     * @brief Propagates the error state and its covariance over one step of `dt`, with the transition F and the
+     *        noise input G you formed.
+     *
+     * It is the callable's form with F and G given: `eskf.predict({.F = F, .G = G}, dt)`. A filter that is not
+     * valid(), and a `dt` that is negative or not finite, are refused as there.
+     *
+     * @param jacobian The transition F of the error state over the step, and the input G the density enters through.
+     * @param dt       Step the noise density is integrated over [s], ≥ 0.
+     */
+    constexpr void predict(const ErrorStateJacobian<T, NDX>& jacobian, const T dt) {
+        if (!valid() || !detail::period_usable(dt)) {
+            record(false);
+            return;
+        }
+        propagate(jacobian.F, quadratic_form(jacobian.G, Qc) * (dt * T{0.5}));
     }
 
     /**
