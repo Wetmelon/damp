@@ -118,9 +118,9 @@ int main() {
             nav.predict(ImuSample<float>{.gyro = imu.gyro.as<float>(), .accel = imu.accel.as<float>()}, static_cast<float>(kTs));
             if (k % fix_every == 0) {
                 const Vec3<double> gps = truth.p + white(kPositionStd);
-                const double       heading = ins_heading(truth, kFrame) + rng.normal(kHeadingStd);
+                const double       psi = heading(truth.q, kFrame) + rng.normal(kHeadingStd);
                 nav.update_position(gps.as<float>());
-                nav.update_heading(static_cast<float>(heading), heading_variance);
+                nav.update_heading(static_cast<float>(psi), heading_variance);
                 if (t >= t_settled) {
                     const double fix_error = (gps - truth.p).norm();
                     fix_sq += fix_error * fix_error;
@@ -136,7 +136,7 @@ int main() {
             error_sq += error * error;
             ++error_count;
             error_max = damp::max(error_max, error);
-            heading_max = damp::max(heading_max, damp::abs(damp::wrap_pi(static_cast<double>(nav.heading()) - ins_heading(truth, kFrame))));
+            heading_max = damp::max(heading_max, damp::abs(damp::wrap_pi(static_cast<double>(nav.heading()) - heading(truth.q, kFrame))));
         }
         free_max = damp::max(free_max, (free_run.p - truth.p).norm());
 

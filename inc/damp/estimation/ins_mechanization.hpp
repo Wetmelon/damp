@@ -35,11 +35,7 @@
  *
  * ## Frames
  *
- * | NavFrame | Axes (x, y, z) | Gravity @f$ g_n @f$ |
- * | ------------- | -------------- | ------------------- |
- * | NED | North, East, Down | @f$ (0,0,+g) @f$ |
- * | ENU | East, North, Up | @f$ (0,0,-g) @f$ |
- *
+ * NavFrame, gravity_nav, and the two frames' table are in damp/estimation/navigation.hpp.
  * Orientation @c q is body → nav: @c q.rotate(v_body) yields nav components.
  * IMU samples are body-frame (rad/s, m/s² specific force). With
  * @f$ a_n = R(q)\,a_b + g_n @f$, rest requires @f$ a_b = -R(q)^\top g_n @f$
@@ -63,59 +59,11 @@
 
 #include "damp/backend.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/navigation.hpp" // IWYU pragma: export
 #include "damp/math/geometry.hpp"
 #include "damp/matrix/colvec.hpp"
 
 namespace damp {
-
-/**
- * @brief Selects the local level navigation frame: NED or ENU
- *
- * Selects gravity direction and axis labeling only. One code path for NED and ENU
- * (MATLAB-style option; default documentation uses NED).
- */
-enum class NavFrame : uint8_t {
-    NED, ///< North, east, down: gravity is (0, 0, +g)
-    ENU, ///< East, north, up: gravity is (0, 0, −g)
-};
-
-/** @brief Standard gravity magnitude [m/s²] (CGPM conventional value). */
-template<typename T = double>
-inline constexpr T kStandardGravity = static_cast<T>(9.80665);
-
-/**
- * @brief Returns the gravity vector in the local level frame [m/s²]
- *
- * @param frame NED or ENU
- * @param g     gravity magnitude (default @ref kStandardGravity)
- */
-template<typename T = double>
-constexpr Vec3<T> gravity_nav(NavFrame frame, T g = kStandardGravity<T>) {
-    if (frame == NavFrame::NED) {
-        return Vec3<T>{T{0}, T{0}, g};
-    }
-    return Vec3<T>{T{0}, T{0}, -g};
-}
-
-/**
- * @brief Converts an ENU vector to NED
- *
- * ENU @f$ (E,N,U) @f$ → NED @f$ (N,E,D) = (N,E,-U) @f$.
- */
-template<typename T = double>
-constexpr Vec3<T> ned_from_enu(const Vec3<T>& enu) {
-    return Vec3<T>{enu[1], enu[0], -enu[2]};
-}
-
-/**
- * @brief Converts a NED vector to ENU
- *
- * NED @f$ (N,E,D) @f$ → ENU @f$ (E,N,U) = (E,N,-D) @f$.
- */
-template<typename T = double>
-constexpr Vec3<T> enu_from_ned(const Vec3<T>& ned) {
-    return Vec3<T>{ned[1], ned[0], -ned[2]};
-}
 
 /**
  * @brief Holds one IMU sample in the body frame

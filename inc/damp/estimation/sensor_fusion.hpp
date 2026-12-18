@@ -22,6 +22,12 @@
  * failed one where it is constant-evaluated and is not valid() at run time. Every step takes its
  * own dt, so no design holds a sample time.
  *
+ * Every filter estimates the orientation body to a navigation frame, NED by default: a
+ * `design::ReferenceFrame` among the options of `design::complementary`, `madgwick`, or `mahony`
+ * picks ENU, and ESKFOrientationFilter takes gravity and the field in its frame. Madgwick and Mahony
+ * also run without a magnetometer, `step(accel, gyro, dt)`. `set_orientation(q)` starts a filter at an
+ * orientation, such as `align_orientation(accel, mag)` from navigation.hpp.
+ *
  * @see "An efficient orientation filter for inertial and inertial/magnetic
  *      sensor arrays" (Madgwick, 2010)
  * @see "Nonlinear Complementary Filters on the Special Orthogonal Group"
@@ -37,7 +43,7 @@
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/detail/estimate_box.hpp"
 #include "damp/estimation/eskf.hpp"
-#include "damp/estimation/ins_mechanization.hpp"
+#include "damp/estimation/navigation.hpp"      // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/geometry.hpp"
@@ -51,7 +57,7 @@ namespace detail {
 
 /** @brief Which of the Mahony filter's optional members an Off stands in for (Off, maybe). */
 enum class MahonySlot : uint8_t {
-    mahony_integral, ///< MahonyFilter's integral of the error (a design with Ki = 0)
+    mahony_bias, ///< MahonyFilter's estimate of the gyroscope's bias (a design with Ki = 0)
 };
 
 } // namespace detail
@@ -83,6 +89,33 @@ template<typename T>
 template<typename T>
 [[nodiscard]] constexpr bool gyro_sample_usable(const Vec3<T>& gyro, T dt) {
     return entries_finite(gyro) && period_usable(dt);
+}
+
+/** @brief An orientation filter's gain set: its design's gains @p G and navigation frame, members of the runtime or constants of a `constexpr` design's Law. */
+template<typename G, bool Checked = false>
+struct AttitudeGainSet {
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+
+    G        gains{};              ///< The gains
+    NavFrame frame{NavFrame::NED}; ///< The navigation frame the orientation is in
+};
+
+/** @brief The tilt part of an orientation filter's error, in the body frame: the measured up @p a_norm (a unit specific force, or 0 to leave it out) × the up that @p q predicts in @p frame. */
+template<typename T>
+[[nodiscard]] constexpr Vec3<T> tilt_error(const Quaternion<T>& q, const Vec3<T>& a_norm, NavFrame frame) {
+    return a_norm.cross(q.conjugate().rotate(nav_up<T>(frame)));
+}
+
+/**
+ * @brief An orientation filter's error from an accelerometer and a magnetometer (measured × predicted, in the
+ *        body frame), for a body-to-@p frame @p q: tilt_error, plus the heading's from @p m_norm, whose
+ *        reference is the reading in the navigation frame with its horizontal part turned to north
+ *        (north_reference). A zero a_norm or m_norm drops its term.
+ */
+template<typename T>
+[[nodiscard]] constexpr Vec3<T> attitude_field_error(const Quaternion<T>& q, const Vec3<T>& a_norm, const Vec3<T>& m_norm, NavFrame frame) {
+    const Vec3<T> m_est = q.conjugate().rotate(north_reference(q.rotate(m_norm), frame));
+    return tilt_error(q, a_norm, frame) + m_norm.cross(m_est);
 }
 
 } // namespace detail
@@ -135,10 +168,48 @@ struct OrientationEstimate {
     using option_kind = kind::ComplementaryEstimate; ///< Design option kind (complementary estimate type)
 };
 
+/**
+ * @struct ReferenceFrame
+ * @brief Sets the navigation frame an orientation filter estimates in: NED, the default, or ENU.
+ *
+ * The frame sets which way is up, so what the accelerometer reads at rest and level, and which axis is
+ * magnetic north:
+ *
+ * | Frame | Up | Magnetic north | Body axes at the identity | The accelerometer at rest and level |
+ * | --- | --- | --- | --- | --- |
+ * | `NavFrame::NED` (default) | −z | +x | forward, right, down | (0, 0, −g) |
+ * | `NavFrame::ENU` | +z | +y | forward, left, up | (0, 0, +g) |
+ *
+ * Without it a filter is in NED, as InsNavigator and ESKFOrientationFilter are by default, and as
+ * MATLAB®'s ahrsfilter and imufilter are. The runtime's `frame()` says which, and a redesign in the other
+ * frame is refused, since the estimate it keeps would be in the wrong one.
+ *
+ * @code
+ * constexpr auto kDesign = design::mahony({.Kp = 1.0, .Ki = 0.1}, design::ReferenceFrame{NavFrame::ENU});
+ * @endcode
+ */
+struct ReferenceFrame {
+    using option_kind = kind::ReferenceFrame; ///< Design option kind (navigation frame)
+
+    NavFrame frame{NavFrame::NED}; ///< The navigation frame: NavFrame::NED (default) or NavFrame::ENU
+};
+
 namespace detail {
 
-/** @brief The options design::complementary takes: what it estimates. */
-using complementary_options = option_set<kind::ComplementaryEstimate>;
+/** @brief The options design::complementary takes: what it estimates, and an orientation's frame. */
+using complementary_options = option_set<kind::ComplementaryEstimate, kind::ReferenceFrame>;
+
+/** @brief The options design::madgwick takes: the frame. */
+using madgwick_options = option_set<kind::ReferenceFrame>;
+
+/** @brief The options design::mahony takes: the frame. */
+using mahony_options = option_set<kind::ReferenceFrame>;
+
+/** @brief The navigation frame among @p opts: NED when none names one. */
+template<typename... Opts>
+[[nodiscard]] constexpr NavFrame reference_frame(const Opts&... opts) {
+    return detail::option<kind::ReferenceFrame>(ReferenceFrame{}, opts...).frame;
+}
 
 } // namespace detail
 
@@ -155,6 +226,7 @@ using complementary_options = option_set<kind::ComplementaryEstimate>;
 template<typename T = double, typename Estimate = OrientationEstimate>
 struct [[nodiscard]] ComplementaryResult {
     ComplementarySpec<T> gains{};                                 ///< Crossover time constant τ
+    NavFrame             frame{NavFrame::NED};                    ///< Navigation frame of an orientation (a ScalarEstimate has none: NED)
     bool                 success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus         status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
@@ -181,7 +253,11 @@ struct [[nodiscard]] ComplementaryResult {
  *
  * @param spec Crossover time constant τ [s].
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return Design result (@ref ComplementaryResult) holding τ and status.
+ * @return Design result (@ref ComplementaryResult) holding τ, the frame, and status.
+ *
+ * @par Options
+ * - `ReferenceFrame`: the frame of an orientation, NED by default. A ScalarEstimate has none, and refuses
+ *   one at compile time.
  *
  * @par Errors
  * - `invalid_parameter`: `tau` is not finite and positive.
@@ -191,8 +267,12 @@ struct [[nodiscard]] ComplementaryResult {
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr auto complementary(const ComplementarySpec<T>& spec, const Opts&... opts) {
     detail::complementary_options::check<Opts...>();
-    (static_cast<void>(opts), ...);
-    ComplementaryResult<T, detail::option_t<kind::ComplementaryEstimate, OrientationEstimate, Opts...>> out{.gains = spec};
+    using Estimate = detail::option_t<kind::ComplementaryEstimate, OrientationEstimate, Opts...>;
+    static_assert(
+        !damp::is_same_v<Estimate, ScalarEstimate> || detail::option_count<kind::ReferenceFrame, Opts...> == 0,
+        "design::complementary: a ScalarEstimate has no navigation frame, so it takes no ReferenceFrame."
+    );
+    ComplementaryResult<T, Estimate> out{.gains = spec, .frame = detail::reference_frame(opts...)};
     return detail::set_status(out, damp::finite_positive(spec.tau) ? DesignStatus::ok : DesignStatus::invalid_parameter);
 }
 
@@ -246,6 +326,7 @@ struct MadgwickGains {
 template<typename T = double>
 struct [[nodiscard]] MadgwickResult {
     MadgwickGains<T> gains{};                                 ///< Gain β
+    NavFrame         frame{NavFrame::NED};                    ///< Navigation frame of the orientation
     bool             success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus     status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
@@ -263,32 +344,38 @@ struct [[nodiscard]] MadgwickResult {
  * @brief Designs a Madgwick filter from the gain β you choose.
  *
  * Designs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a
- * magnetometer. Each step integrates the gyroscope's rates, and turns the estimate toward the directions
- * that the accelerometer and the magnetometer give, at a rate the gain β sets. It has one gain and no
- * estimate of the gyroscope's bias. For a bias estimate, see `design::mahony`, and for a covariance too,
- * `design::eskf_marg`. The result runs on MadgwickFilter, `MadgwickFilter filt{res.as<float>()}` or
- * `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)` takes its own dt, so the design takes no sample
- * time.
+ * magnetometer, or from the first two alone. Each step integrates the gyroscope's rates, and turns the
+ * estimate toward the directions that the accelerometer and the magnetometer give, at a rate the gain β
+ * sets. It has one gain and no estimate of the gyroscope's bias. For a bias estimate, see
+ * `design::mahony`, and for a covariance too, `design::eskf_marg`. The result runs on MadgwickFilter,
+ * `MadgwickFilter filt{res.as<float>()}` or `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)`, or
+ * `step(accel, gyro, dt)` without a magnetometer, takes its own dt, so the design takes no sample time.
  *
  * This form takes β itself, `design::madgwick({.beta = 0.1})`. The other form sets it from the
  * gyroscope's error.
  *
  * @param gains The gain β, a MadgwickGains.
- * @return The design, a @ref MadgwickResult, with the gain β.
+ * @param opts  Trailing options, in any order, at most one of each kind.
+ * @return The design, a @ref MadgwickResult, with the gain β and the frame.
+ *
+ * @par Options
+ * - `ReferenceFrame`: the frame of the orientation, NED by default.
  *
  * @par Errors
  * - `invalid_parameter`: `beta` is not finite and positive.
  *
  * @par Algorithm
  * With @f$a@f$ and @f$m@f$ the directions the accelerometer and the magnetometer read, in the body frame,
- * and @f$R@f$ the rotation of the estimate @f$\hat q@f$, body to world, the orientation error is
+ * and @f$R@f$ the rotation of the estimate @f$\hat q@f$, body to navigation frame, the orientation error is
  * @f[
- *   e = a \times R^\top z + m \times R^\top b, \qquad
- *   h = R\,m, \qquad b = \begin{bmatrix} 0 & \sqrt{h_x^2 + h_y^2} & h_z \end{bmatrix}^\top ,
+ *   e = a \times R^\top u + m \times R^\top b, \qquad
+ *   h = R\,m, \qquad b = \sqrt{h_x^2 + h_y^2}\;n + h_z\,\hat z ,
  * @f]
- * with @f$z@f$ up in the world frame. The magnetic field's reference @f$b@f$ is the reading itself with its
- * horizontal part turned to the y axis, so an error in the field's dip has no effect. The gradient of the
- * error is normalized, and the step integrates
+ * with @f$u@f$ up and @f$n@f$ north in the navigation frame: @f$u = -\hat z@f$ and @f$n = \hat x@f$ in NED,
+ * @f$u = \hat z@f$ and @f$n = \hat y@f$ in ENU. The magnetic field's reference @f$b@f$ is the reading itself
+ * with its horizontal part turned north, so an error in the field's dip has no effect. Without a
+ * magnetometer, the second term is left out. The gradient of the error is normalized, and the step
+ * integrates
  * @f[
  *   \dot{\hat q} = \tfrac12\,\hat q \otimes \omega + \beta\,\frac{g}{\lVert g \rVert}, \qquad
  *   g = \tfrac12\,\hat q \otimes e ,
@@ -298,9 +385,10 @@ struct [[nodiscard]] MadgwickResult {
  * @see "An efficient orientation filter for inertial and inertial/magnetic sensor arrays"
  *      (Madgwick, 2010)
  */
-template<typename T = double>
-constexpr MadgwickResult<T> madgwick(const MadgwickGains<T>& gains) {
-    MadgwickResult<T> out{.gains = gains};
+template<typename T = double, typename... Opts>
+constexpr MadgwickResult<T> madgwick(const MadgwickGains<T>& gains, const Opts&... opts) {
+    detail::madgwick_options::check<Opts...>();
+    MadgwickResult<T> out{.gains = gains, .frame = detail::reference_frame(opts...)};
     return detail::set_status(out, damp::finite_positive(gains.beta) ? DesignStatus::ok : DesignStatus::invalid_parameter);
 }
 
@@ -317,14 +405,15 @@ constexpr MadgwickResult<T> madgwick(const MadgwickGains<T>& gains) {
  * @endcode
  *
  * @param spec The gyroscope's error, a MadgwickSpec.
- * @return The design, a @ref MadgwickResult, with the gain β.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return The design, a @ref MadgwickResult, with the gain β and the frame.
  *
  * @par Errors
  * - `invalid_parameter`: `gyro_error` is not finite and positive.
  */
-template<typename T = double>
-constexpr MadgwickResult<T> madgwick(const MadgwickSpec<T>& spec) {
-    return madgwick(MadgwickGains<T>{.beta = damp::sqrt(static_cast<T>(0.75)) * spec.gyro_error});
+template<typename T = double, typename... Opts>
+constexpr MadgwickResult<T> madgwick(const MadgwickSpec<T>& spec, const Opts&... opts) {
+    return madgwick(MadgwickGains<T>{.beta = damp::sqrt(static_cast<T>(0.75)) * spec.gyro_error}, opts...);
 }
 
 /**
@@ -367,6 +456,7 @@ struct MahonyGains {
 template<typename T = double>
 struct [[nodiscard]] MahonyResult {
     MahonyGains<T> gains{};                                 ///< Gains Kp and Ki
+    NavFrame       frame{NavFrame::NED};                    ///< Navigation frame of the orientation
     bool           success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus   status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
@@ -384,14 +474,15 @@ struct [[nodiscard]] MahonyResult {
  * @brief Designs a Mahony filter from its proportional and integral gains.
  *
  * Designs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a
- * gyroscope, an accelerometer, and a magnetometer. It is the complementary filter on rotations: a
- * proportional-integral correction turns the gyroscope's rates toward the directions that the
- * accelerometer and the magnetometer give. The result runs on MahonyFilter,
- * `MahonyFilter filt{res.as<float>()}` or `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)` takes its
- * own dt, so the design takes no sample time. For a covariance, see `design::eskf_marg`.
+ * gyroscope, an accelerometer, and a magnetometer, or from the first two alone. It is the complementary
+ * filter on rotations: a proportional-integral correction turns the gyroscope's rates toward the
+ * directions that the accelerometer and the magnetometer give. The result runs on MahonyFilter,
+ * `MahonyFilter filt{res.as<float>()}` or `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)`, or
+ * `step(accel, gyro, dt)` without a magnetometer, takes its own dt, so the design takes no sample time.
+ * For a covariance, see `design::eskf_marg`.
  *
- * On a `constexpr` design with Ki = 0, the `Law<kRes, T>` holds no integral, and its `::Tunable` refuses a
- * Ki other than 0.
+ * On a `constexpr` design with Ki = 0, the `Law<kRes, T>` holds no bias estimate, and its `::Tunable`
+ * refuses a Ki other than 0.
  *
  * @code
  * constexpr auto kDesign = design::mahony({.Kp = 1.0, .Ki = 0.1});
@@ -400,31 +491,39 @@ struct [[nodiscard]] MahonyResult {
  * @endcode
  *
  * @param gains The gains Kp and Ki, a MahonyGains.
- * @return The design, a @ref MahonyResult, with the gains.
+ * @param opts  Trailing options, in any order, at most one of each kind.
+ * @return The design, a @ref MahonyResult, with the gains and the frame.
+ *
+ * @par Options
+ * - `ReferenceFrame`: the frame of the orientation, NED by default.
  *
  * @par Errors
  * - `invalid_parameter`: `Kp` is not finite and positive, or `Ki` is negative or not finite.
  *
  * @par Algorithm
  * With @f$a@f$ and @f$m@f$ the directions the accelerometer and the magnetometer read, in the body frame,
- * and @f$R@f$ the rotation of the estimate @f$\hat q@f$, body to world, the orientation error is
+ * and @f$R@f$ the rotation of the estimate @f$\hat q@f$, body to navigation frame, the orientation error is
  * @f[
- *   e = a \times R^\top z + m \times R^\top b, \qquad
- *   h = R\,m, \qquad b = \begin{bmatrix} 0 & \sqrt{h_x^2 + h_y^2} & h_z \end{bmatrix}^\top ,
+ *   e = a \times R^\top u + m \times R^\top b, \qquad
+ *   h = R\,m, \qquad b = \sqrt{h_x^2 + h_y^2}\;n + h_z\,\hat z ,
  * @f]
- * with @f$z@f$ up in the world frame. The magnetic field's reference @f$b@f$ is the reading itself with its
- * horizontal part turned to the y axis. The step integrates the corrected rates over dt:
+ * with @f$u@f$ up and @f$n@f$ north in the navigation frame: @f$u = -\hat z@f$ and @f$n = \hat x@f$ in NED,
+ * @f$u = \hat z@f$ and @f$n = \hat y@f$ in ENU. The magnetic field's reference @f$b@f$ is the reading itself
+ * with its horizontal part turned north. Without a magnetometer, the second term is left out. The step
+ * integrates the bias estimate @f$\hat b@f$ and the corrected rates over dt:
  * @f[
- *   \dot{\hat q} = \tfrac12\,\hat q \otimes \Bigl(\omega + K_p\,e + K_i \int e\,dt\Bigr),
+ *   \dot{\hat b} = -K_i\,e, \qquad
+ *   \dot{\hat q} = \tfrac12\,\hat q \otimes \bigl(\omega - \hat b + K_p\,e\bigr),
  * @f]
  * with @f$\omega@f$ the gyroscope's rates.
  *
  * @see "Nonlinear Complementary Filters on the Special Orthogonal Group" (Mahony, Hamel &
  *      Pflimlin, 2008), IEEE TAC 53(5)
  */
-template<typename T = double>
-constexpr MahonyResult<T> mahony(const MahonyGains<T>& gains) {
-    MahonyResult<T> out{.gains = gains};
+template<typename T = double, typename... Opts>
+constexpr MahonyResult<T> mahony(const MahonyGains<T>& gains, const Opts&... opts) {
+    detail::mahony_options::check<Opts...>();
+    MahonyResult<T> out{.gains = gains, .frame = detail::reference_frame(opts...)};
     const bool      in_domain = damp::finite_positive(gains.Kp) && damp::finite_non_negative(gains.Ki);
     return detail::set_status(out, in_domain ? DesignStatus::ok : DesignStatus::invalid_parameter);
 }
@@ -465,12 +564,14 @@ constexpr MahonyResult<T> mahony(const MahonyGains<T>& gains) {
  * const float angle = tilt.step(inclinometer, gyro_rate, dt);
  * @endcode
  *
- * The orientation is body to world: `q.rotate(v_body)` is in the world frame, with z up. `accel` is the
- * specific force in the body frame, which is the accelerometer's output: (0, 0, +g) at rest and level.
- * The accelerometer does not observe yaw, so the gyroscope alone carries it.
+ * The orientation is body to navigation frame: `q.rotate(v_body)` is in the frame of the design's
+ * ReferenceFrame, NED by default. `accel` is the specific force in the body frame, which is the
+ * accelerometer's output: (0, 0, −g) at rest and level in NED, (0, 0, +g) in ENU. The accelerometer does not
+ * observe yaw, so the gyroscope alone carries it.
  *
  * The first usable reading sets the estimate outright, so it does not ramp from 0 or from the identity.
- * `reset()` waits for the next one. A reading that cannot be used (not finite, or an accelerometer that
+ * `reset()` waits for the next one, and `set_orientation(q)` sets the estimate, its yaw included, from
+ * which the next reading blends. A reading that cannot be used (not finite, or an accelerometer that
  * reads 0) skips the blend, and the rate alone carries the estimate. A rate or a dt that is not finite, or
  * a negative dt, refuses the whole step, and the estimate is held. `last_status()` is refused in each of
  * these cases.
@@ -498,17 +599,18 @@ class ComplementaryFilter;
  * a spherical interpolation of dt/(τ + dt), which is 1 − α, as ComplementaryFilter<T, T> blends. The yaw
  * is the gyroscope's alone.
  *
- * Conventions, shared by @ref MadgwickFilter and @ref MahonyFilter: `orientation()` is body to world
- * (`q.rotate(v_body)` is in the world frame, z up), the same as @ref ESKFOrientationFilter and
- * @ref InsState. `accel` is the specific force in the body frame, the accelerometer's output, as for
- * @ref ESKFOrientationFilter and @ref ImuSample: (0, 0, +g) at rest and level.
+ * Conventions, shared by @ref MadgwickFilter and @ref MahonyFilter: `orientation()` is body to navigation
+ * frame (`q.rotate(v_body)` is in the navigation frame, NED unless the design's ReferenceFrame says ENU),
+ * the same as @ref ESKFOrientationFilter and @ref InsState. `accel` is the specific force in the body
+ * frame, the accelerometer's output, as for @ref ESKFOrientationFilter and @ref ImuSample: (0, 0, −g) at
+ * rest and level in NED, (0, 0, +g) in ENU.
  *
  * @tparam T Scalar type (default: float)
  */
 template<typename T, typename Gains>
 class ComplementaryFilter<T, Quaternion<T>, Gains> {
-    using Store = detail::gain_store_t<Gains, detail::PlainGainSet<design::ComplementarySpec<T>>>; ///< The gains' storage
-    static constexpr bool kHeld = !Store::constant;                                                ///< The gains are members: set_gains changes them
+    using Store = detail::gain_store_t<Gains, detail::AttitudeGainSet<design::ComplementarySpec<T>>>; ///< The gains' storage
+    static constexpr bool kHeld = !Store::constant;                                                   ///< The gains are members: set_gains changes them
 
     [[no_unique_address]] Store                                 k_{}; ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
     Quaternion<T>                                               q{Quaternion<T>::identity()};
@@ -526,6 +628,7 @@ public:
         : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.tau)))) {
         if constexpr (kHeld) {
             k_.set.gains = design.gains.template as<T>();
+            k_.set.frame = design.frame;
         }
     }
 
@@ -539,7 +642,7 @@ public:
      * @param accel Specific force in the body frame, in any unit: only its direction is used.
      * @param gyro  Angular rate in the body frame [rad/s].
      * @param dt    Time since the previous sample [s].
-     * @return The orientation estimate, body to world, as `orientation()` gives it.
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
      */
     constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
         if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
@@ -554,12 +657,12 @@ public:
             return q;
         }
 
-        // Specific force in body for body→world ZYX attitude (ψ, θ, φ):
-        // Rᵀ·[0,0,1] = [−sinθ, sinφ·cosθ, cosφ·cosθ]. Invert for roll/pitch;
-        // the pitch denominator is the horizontal (y,z) magnitude.
-        const Vec3<T> a_norm = accel / a_mag;
-        const T       roll = damp::atan2(a_norm[1], a_norm[2]);
-        const T       pitch = damp::atan2(-a_norm[0], damp::hypot(a_norm[1], a_norm[2]));
+        // Specific force in body for body→nav ZYX attitude (ψ, θ, φ) reads up, so the frame's +z in the
+        // body is z_b = ±a/|a| (+ in ENU, − in NED): Rᵀ·[0,0,1] = [−sinθ, sinφ·cosθ, cosφ·cosθ]. Invert
+        // for roll/pitch; the pitch denominator is the horizontal (y,z) magnitude.
+        const Vec3<T> z_b = accel * (detail::nav_up<T>(k_->frame)[2] / a_mag);
+        const T       roll = damp::atan2(z_b[1], z_b[2]);
+        const T       pitch = damp::atan2(-z_b[0], damp::hypot(z_b[1], z_b[2]));
 
         const T weight = seeded ? (T{1} - detail::complementary_alpha(k_->gains.tau, dt)) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
         seeded = true;
@@ -573,8 +676,22 @@ public:
         return q;
     }
 
-    /** @brief Returns the orientation estimate, body to world. */
+    /** @brief Returns the orientation estimate, body to navigation frame. */
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; }
+
+    /** @brief Returns the navigation frame of the estimate, the design's ReferenceFrame: NED by default. */
+    [[nodiscard]] constexpr NavFrame frame() const { return k_->frame; }
+
+    /**
+     * @brief Overwrites the orientation estimate with `q`, body to navigation frame, normalized.
+     *
+     * The next usable accelerometer reading blends toward its tilt from there, as from any estimate, and the
+     * yaw stays the one given until the gyroscope moves it.
+     */
+    constexpr void set_orientation(const Quaternion<T>& q_new) {
+        q = q_new.normalized();
+        seeded = true;
+    }
 
     /** @brief Returns the crossover time constant τ in force. */
     [[nodiscard]] constexpr design::ComplementarySpec<T> gains() const { return k_->gains; }
@@ -603,8 +720,8 @@ public:
      * On a filter that is not valid() it starts the filter, as the constructor does.
      *
      * @param result The design.
-     * @return True when it is in force. False, with nothing changed, for a failed design or a τ that this scalar
-     *         cannot hold.
+     * @return True when it is in force. False, with nothing changed, for a failed design, a τ that this scalar
+     *         cannot hold, or, on a running filter, a design in another frame.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -775,21 +892,6 @@ ComplementaryFilter(const design::ComplementaryResult<T, design::ScalarEstimate>
 
 namespace detail {
 
-/**
- * Mahony-style field-alignment error (measured × estimated, body frame) for a
- * body→world `q`: up from @p a_norm (unit specific force) and heading from
- * @p m_norm, whose world-frame reference is flattened to north = +Y. A zero
- * a_norm or m_norm drops its term.
- */
-template<typename T>
-constexpr Vec3<T> attitude_field_error(const Quaternion<T>& q, const Vec3<T>& a_norm, const Vec3<T>& m_norm) {
-    const Vec3<T>& up_meas = a_norm;
-    const Vec3<T>  up_est = q.conjugate().rotate(Vec3<T>{T{0}, T{0}, T{1}});
-    const Vec3<T>  h = q.rotate(m_norm);
-    const Vec3<T>  m_est = q.conjugate().rotate(Vec3<T>{T{0}, damp::hypot(h[0], h[1]), h[2]});
-    return up_meas.cross(up_est) + m_norm.cross(m_est);
-}
-
 /** @brief A field reading's direction and whether it is one: usable_direction()'s result. */
 template<typename T>
 struct FieldDirection {
@@ -818,21 +920,27 @@ constexpr UpdateStatus field_readings_status(const FieldDirection<T>& a, const F
 
 /**
  * @brief Runs a Madgwick filter, which estimates an orientation from a gyroscope, an accelerometer, and a
- *        magnetometer by gradient descent.
+ *        magnetometer, or the first two alone, by gradient descent.
  *
  * Call `step` at every IMU sample, with the time since the previous one:
  *
  * @code
  * constexpr auto kDesign = design::madgwick({.gyro_error = 0.05});
  * static constinit MadgwickFilter filt{kDesign.as<float>()};
+ * // at start-up, at rest: start from the readings rather than the identity
+ * if (const auto q0 = align_orientation(accel, mag)) {
+ *     filt.set_orientation(*q0);
+ * }
  * // each sample:
- * const Quaternion<float>& q = filt.step(accel, gyro, mag, dt);
+ * const Quaternion<float>& q = filt.step(accel, gyro, mag, dt); // or step(accel, gyro, dt) without a magnetometer
  * @endcode
  *
- * The orientation is body to world: `q.rotate(v_body)` is in the world frame, with z up and y toward
- * magnetic north. `accel` is the specific force in the body frame, the accelerometer's output: (0, 0, +g)
- * at rest and level. The filter starts at the identity, and turns toward the readings at no more than
- * 2β rad/s.
+ * The orientation is body to navigation frame: `q.rotate(v_body)` is in the frame of the design's
+ * ReferenceFrame, NED by default (x toward magnetic north, z down) or ENU (y toward magnetic north, z up).
+ * `accel` is the specific force in the body frame, the accelerometer's output: (0, 0, −g) at rest and level
+ * in NED, (0, 0, +g) in ENU. The filter starts at the identity, and turns toward the readings at no more
+ * than 2β rad/s. Without a magnetometer, `step(accel, gyro, dt)` corrects the tilt alone, and the
+ * gyroscope alone carries the heading.
  *
  * An accelerometer or a magnetometer reading that is 0 or not finite is left out of the correction, and
  * the other one still corrects. A gyroscope reading or a dt that is not finite, or a negative dt, refuses
@@ -840,6 +948,8 @@ constexpr UpdateStatus field_readings_status(const FieldDirection<T>& a, const F
  *
  * A failed design does not compile when constant-evaluated, and the error names its status. At run time
  * `valid()` is false and a step changes nothing.
+ *
+ * @note Compare with MATLAB®'s ahrsfilter and imufilter, which are Kalman filters: see ESKFOrientationFilter.
  *
  * @see "An efficient orientation filter for inertial and inertial/magnetic
  *      sensor arrays" (Madgwick, 2010)
@@ -850,48 +960,19 @@ constexpr UpdateStatus field_readings_status(const FieldDirection<T>& a, const F
  */
 template<typename T = float, typename Gains = void>
 class MadgwickFilter {
-    using Store = detail::gain_store_t<Gains, detail::PlainGainSet<design::MadgwickGains<T>>>; ///< The gains' storage
-    static constexpr bool kHeld = !Store::constant;                                            ///< The gains are members: set_gains changes them
+    using Store = detail::gain_store_t<Gains, detail::AttitudeGainSet<design::MadgwickGains<T>>>; ///< The gains' storage
+    static constexpr bool kHeld = !Store::constant;                                               ///< The gains are members: set_gains changes them
 
     [[no_unique_address]] Store                                 k_{}; ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
     Quaternion<T>                                               q{Quaternion<T>::identity()};
     UpdateStatus                                                last_status_{UpdateStatus::ok};
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false}; ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 
-public:
-    /** @brief Constructs a filter with no design, which is not `valid()` until it is assigned one. */
-    constexpr MadgwickFilter() = default;
-
-    /** @brief Constructs the filter from its design, in any scalar, at the identity. */
-    template<typename U>
-    constexpr MadgwickFilter(const design::MadgwickResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.beta)))) {
-        if constexpr (kHeld) {
-            k_.set.gains = design.gains.template as<T>();
-        }
-    }
-
-    /**
-     * @brief Integrates the gyroscope's rates over `dt`, with a correction toward the accelerometer's and the magnetometer's directions.
-     *
-     * @param accel Specific force in the body frame, in any unit: only its direction is used.
-     * @param gyro  Angular rate in the body frame [rad/s].
-     * @param mag   Magnetic field in the body frame, in any unit: only its direction is used.
-     * @param dt    Time since the previous sample [s].
-     * @return The orientation estimate, body to world, as `orientation()` gives it.
-     */
-    constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
-        if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
-            last_status_ = UpdateStatus::refused;
-            return q;
-        }
-        const auto    a_dir = detail::usable_direction(accel);
-        const auto    m_dir = detail::usable_direction(mag);
-        const Vec3<T> a_norm = a_dir.dir;
-        const Vec3<T> m_norm = m_dir.dir;
-        last_status_ = detail::field_readings_status(a_dir, m_dir);
-        detail::correct_estimate(q, [this, a_norm, m_norm, gyro, dt](Quaternion<T>& qhat) {
-            const Vec3<T> e = detail::attitude_field_error(qhat, a_norm, m_norm);
+    /** @brief Integrates the gyroscope's rates and the normalized gradient of the error @p error(q̂) over @p dt, on one stored q̂. */
+    template<typename Error>
+    constexpr void correct(const Vec3<T>& gyro, T dt, const Error& error) {
+        detail::correct_estimate(q, [this, &error, gyro, dt](Quaternion<T>& qhat) {
+            const Vec3<T> e = error(qhat);
 
             // q̇_gyro = ½ q ⊗ ω
             const Quaternion<T> q_dot_gyro = static_cast<T>(0.5) * qhat * Quaternion<T>{T{0}, gyro[0], gyro[1], gyro[2]};
@@ -907,11 +988,77 @@ public:
             const Quaternion<T> q_dot = Quaternion<T>(q_dot_gyro + k_->gains.beta * grad);
             qhat = (qhat + q_dot * dt).normalized();
         });
+    }
+
+public:
+    /** @brief Constructs a filter with no design, which is not `valid()` until it is assigned one. */
+    constexpr MadgwickFilter() = default;
+
+    /** @brief Constructs the filter from its design, in any scalar, at the identity. */
+    template<typename U>
+    constexpr MadgwickFilter(const design::MadgwickResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.beta)))) {
+        if constexpr (kHeld) {
+            k_.set.gains = design.gains.template as<T>();
+            k_.set.frame = design.frame;
+        }
+    }
+
+    /**
+     * @brief Integrates the gyroscope's rates over `dt`, with a correction toward the accelerometer's and the magnetometer's directions.
+     *
+     * @param accel Specific force in the body frame, in any unit: only its direction is used.
+     * @param gyro  Angular rate in the body frame [rad/s].
+     * @param mag   Magnetic field in the body frame, in any unit: only its direction is used.
+     * @param dt    Time since the previous sample [s].
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
+     */
+    constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
+        if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
+            last_status_ = UpdateStatus::refused;
+            return q;
+        }
+        const auto     a_dir = detail::usable_direction(accel);
+        const auto     m_dir = detail::usable_direction(mag);
+        const Vec3<T>  a_norm = a_dir.dir;
+        const Vec3<T>  m_norm = m_dir.dir;
+        const NavFrame f = frame();
+        last_status_ = detail::field_readings_status(a_dir, m_dir);
+        correct(gyro, dt, [a_norm, m_norm, f](const Quaternion<T>& qhat) { return detail::attitude_field_error(qhat, a_norm, m_norm, f); });
         return q;
     }
 
-    /** @brief Returns the orientation estimate, body to world. */
+    /**
+     * @brief Integrates the gyroscope's rates over `dt`, with a correction toward the accelerometer's direction, for an IMU without a magnetometer.
+     *
+     * The accelerometer corrects roll and pitch, and the gyroscope alone carries the heading.
+     *
+     * @param accel Specific force in the body frame, in any unit: only its direction is used.
+     * @param gyro  Angular rate in the body frame [rad/s].
+     * @param dt    Time since the previous sample [s].
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
+     */
+    constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
+        if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
+            last_status_ = UpdateStatus::refused;
+            return q;
+        }
+        const auto     a_dir = detail::usable_direction(accel);
+        const Vec3<T>  a_norm = a_dir.dir;
+        const NavFrame f = frame();
+        last_status_ = a_dir.usable ? UpdateStatus::ok : UpdateStatus::refused;
+        correct(gyro, dt, [a_norm, f](const Quaternion<T>& qhat) { return detail::tilt_error(qhat, a_norm, f); });
+        return q;
+    }
+
+    /** @brief Returns the orientation estimate, body to navigation frame. */
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; }
+
+    /** @brief Returns the navigation frame of the estimate, the design's ReferenceFrame: NED by default. */
+    [[nodiscard]] constexpr NavFrame frame() const { return k_->frame; }
+
+    /** @brief Overwrites the orientation estimate with `q`, body to navigation frame, normalized: the next step corrects from there. */
+    constexpr void set_orientation(const Quaternion<T>& q_new) { q = q_new.normalized(); }
 
     /** @brief Returns the gain β in force. */
     [[nodiscard]] constexpr design::MadgwickGains<T> gains() const { return k_->gains; }
@@ -940,8 +1087,8 @@ public:
      * On a filter that is not valid() it starts the filter, as the constructor does.
      *
      * @param result The design.
-     * @return True when it is in force. False, with nothing changed, for a failed design or a β that this scalar
-     *         cannot hold.
+     * @return True when it is in force. False, with nothing changed, for a failed design, a β that this scalar
+     *         cannot hold, or, on a running filter, a design in another frame.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -956,14 +1103,18 @@ public:
     /**
      * @brief Returns what the last step did with its readings.
      *
-     * @return `ok` when the accelerometer and the magnetometer both corrected the estimate. `refused` when one of
-     *         them was 0 or not finite and was left out, or when the whole step was refused.
+     * @return `ok` when every reading the step took corrected the estimate. `refused` when one of them was 0 or
+     *         not finite and was left out, or when the whole step was refused.
      */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Returns the estimate to the identity, with the gain kept. */
-    constexpr void reset() {
-        q = Quaternion<T>::identity();
+    /**
+     * @brief Restarts the filter at an orientation, with the gain kept.
+     *
+     * @param q0 Orientation, body to navigation frame, normalized here (default: the identity).
+     */
+    constexpr void reset(const Quaternion<T>& q0 = Quaternion<T>::identity()) {
+        q = q0.normalized();
         last_status_ = UpdateStatus::ok;
     }
 };
@@ -974,37 +1125,49 @@ MadgwickFilter(const design::MadgwickResult<T>&) -> MadgwickFilter<T>;
 
 namespace detail {
 
-/** @brief A MahonyFilter's gains: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>, whose structure leaves the integral out at Ki = 0. */
+/** @brief A MahonyFilter's gains and frame: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>, whose structure leaves the bias estimate out at Ki = 0. */
 template<typename T, bool Integral = true, bool Checked = false>
 struct MahonyGainSet {
     static constexpr bool checked = Checked;   ///< A `constexpr` design's, checked where its Law is declared: valid() is true
-    static constexpr bool integral = Integral; ///< The integral of the error is held
+    static constexpr bool integral = Integral; ///< The estimate of the gyroscope's bias is held
 
-    design::MahonyGains<T> gains{}; ///< Kp and Ki
+    design::MahonyGains<T> gains{};              ///< Kp and Ki
+    NavFrame               frame{NavFrame::NED}; ///< The navigation frame the orientation is in
 };
 
 } // namespace detail
 
 /**
  * @brief Runs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a
- *        gyroscope, an accelerometer, and a magnetometer.
+ *        gyroscope, an accelerometer, and a magnetometer, or the first two alone.
  *
  * Call `step` at every IMU sample, with the time since the previous one:
  *
  * @code
  * constexpr auto kDesign = design::mahony({.Kp = 1.0, .Ki = 0.1});
  * static constinit MahonyFilter filt{kDesign.as<float>()};
+ * // at start-up, at rest: start from the readings rather than the identity
+ * if (const auto q0 = align_orientation(accel, mag)) {
+ *     filt.set_orientation(*q0);
+ * }
  * // each sample:
- * const Quaternion<float>& q = filt.step(accel, gyro, mag, dt);
+ * const Quaternion<float>& q = filt.step(accel, gyro, mag, dt); // or step(accel, gyro, dt) without a magnetometer
+ * const Vec3<float>        b = filt.gyro_bias();                // [rad/s]
  * @endcode
  *
- * The orientation is body to world: `q.rotate(v_body)` is in the world frame, with z up and y toward
- * magnetic north. `accel` is the specific force in the body frame, the accelerometer's output: (0, 0, +g)
- * at rest and level. The filter starts at the identity, with no bias.
+ * The orientation is body to navigation frame: `q.rotate(v_body)` is in the frame of the design's
+ * ReferenceFrame, NED by default (x toward magnetic north, z down) or ENU (y toward magnetic north, z up).
+ * `accel` is the specific force in the body frame, the accelerometer's output: (0, 0, −g) at rest and level
+ * in NED, (0, 0, +g) in ENU. The filter starts at the identity, with no bias. Without a magnetometer,
+ * `step(accel, gyro, dt)` corrects the tilt alone: the heading and the bias about the vertical drift.
+ *
+ * `gyro_bias()` is the estimate of the gyroscope's bias, which the filter takes off its rates, and
+ * `set_gyro_bias(b)` sets it, from a calibration at rest, say. With Ki = 0 the filter does not move it: a
+ * runtime holds the bias it is given, and a `constexpr` design's Law holds none.
  *
  * An accelerometer or a magnetometer reading that is 0 or not finite is left out of the correction, and
  * the other one still corrects. A gyroscope reading or a dt that is not finite, or a negative dt, refuses
- * the whole step, and the estimate and the integral are held. `last_status()` is refused in each of these
+ * the whole step, and the estimate and the bias are held. `last_status()` is refused in each of these
  * cases.
  *
  * A failed design does not compile when constant-evaluated, and the error names its status. At run time
@@ -1021,24 +1184,39 @@ template<typename T = float, typename Gains = void>
 class MahonyFilter {
     using Store = detail::gain_store_t<Gains, detail::MahonyGainSet<T>>; ///< The gains' storage
     static constexpr bool kHeld = !Store::constant;                      ///< The gains are members: set_gains changes them
-    static constexpr bool kIntegral = Store::Set::integral;              ///< The integral of the error is held: the runtime's, or a design's with Ki > 0
+    static constexpr bool kIntegral = Store::Set::integral;              ///< The bias estimate is held: the runtime's, or a design's with Ki > 0
 
-    [[no_unique_address]] Store                                                                  k_{};             ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
-    [[no_unique_address]] detail::maybe<kIntegral, Vec3<T>, detail::MahonySlot::mahony_integral> integral_error{}; ///< ∫e dt: none on a `constexpr` design's Law with Ki = 0
-    Quaternion<T>                                                                                q{Quaternion<T>::identity()};
-    UpdateStatus                                                                                 last_status_{UpdateStatus::ok};
-    [[no_unique_address]] detail::Validity<Store::Set::checked>                                  valid_{false}; ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    [[no_unique_address]] Store                                                              k_{};    ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] detail::maybe<kIntegral, Vec3<T>, detail::MahonySlot::mahony_bias> bias_{}; ///< b̂, the gyroscope's bias: none on a `constexpr` design's Law with Ki = 0
+    Quaternion<T>                                                                            q{Quaternion<T>::identity()};
+    UpdateStatus                                                                             last_status_{UpdateStatus::ok};
+    [[no_unique_address]] detail::Validity<Store::Set::checked>                              valid_{false}; ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+
+    /** @brief Integrates the bias by −Ki·e and the corrected rates ω − b̂ + Kp·e over @p dt, on one stored q̂, with e = @p error(q̂). */
+    template<typename Error>
+    constexpr void correct(const Vec3<T>& gyro, T dt, const Error& error) {
+        detail::correct_estimate(q, [this, &error, gyro, dt](Quaternion<T>& qhat) {
+            const Vec3<T> e = error(qhat);
+            Vec3<T>       omega = gyro + k_->gains.Kp * e;
+            if constexpr (kIntegral) {
+                bias_ = bias_ - (k_->gains.Ki * dt) * e;
+                omega = omega - bias_;
+            }
+            qhat = qhat.integrate_body_rates(omega, dt);
+        });
+    }
 
 public:
     /** @brief Constructs a filter with no design, which is not `valid()` until it is assigned one. */
     constexpr MahonyFilter() = default;
 
-    /** @brief Constructs the filter from its design, in any scalar, at the identity. */
+    /** @brief Constructs the filter from its design, in any scalar, at the identity with no bias. */
     template<typename U>
     constexpr MahonyFilter(const design::MahonyResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.Kp)) && damp::finite_non_negative(static_cast<T>(design.gains.Ki)))) {
         if constexpr (kHeld) {
             k_.set.gains = design.gains.template as<T>();
+            k_.set.frame = design.frame;
         }
     }
 
@@ -1049,39 +1227,82 @@ public:
      * @param gyro  Angular rate in the body frame [rad/s].
      * @param mag   Magnetic field in the body frame, in any unit: only its direction is used.
      * @param dt    Time since the previous sample [s].
-     * @return The orientation estimate, body to world, as `orientation()` gives it.
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
      */
     constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
         if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
             last_status_ = UpdateStatus::refused;
             return q;
         }
-        // Without the magnetometer term yaw drift is uncorrected.
-        const auto    a_dir = detail::usable_direction(accel);
-        const auto    m_dir = detail::usable_direction(mag);
-        const Vec3<T> a_norm = a_dir.dir;
-        const Vec3<T> m_norm = m_dir.dir;
+        const auto     a_dir = detail::usable_direction(accel);
+        const auto     m_dir = detail::usable_direction(mag);
+        const Vec3<T>  a_norm = a_dir.dir;
+        const Vec3<T>  m_norm = m_dir.dir;
+        const NavFrame f = frame();
         last_status_ = detail::field_readings_status(a_dir, m_dir);
-        detail::correct_estimate(q, [this, a_norm, m_norm, gyro, dt](Quaternion<T>& qhat) {
-            const Vec3<T> error = detail::attitude_field_error(qhat, a_norm, m_norm);
-            Vec3<T>       omega = gyro + k_->gains.Kp * error;
-            if constexpr (kIntegral) {
-                integral_error += error * dt;
-                omega = omega + k_->gains.Ki * integral_error;
-            }
-            qhat = qhat.integrate_body_rates(omega, dt);
-        });
+        correct(gyro, dt, [a_norm, m_norm, f](const Quaternion<T>& qhat) { return detail::attitude_field_error(qhat, a_norm, m_norm, f); });
         return q;
     }
 
-    /** @brief Returns the orientation estimate, body to world. */
+    /**
+     * @brief Integrates the gyroscope's rates over `dt`, corrected toward the accelerometer's direction, for an IMU without a magnetometer.
+     *
+     * The accelerometer corrects roll and pitch, and the bias about the two horizontal axes. The heading and
+     * the bias about the vertical are the gyroscope's alone.
+     *
+     * @param accel Specific force in the body frame, in any unit: only its direction is used.
+     * @param gyro  Angular rate in the body frame [rad/s].
+     * @param dt    Time since the previous sample [s].
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
+     */
+    constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
+        if (!valid() || !detail::gyro_sample_usable(gyro, dt)) {
+            last_status_ = UpdateStatus::refused;
+            return q;
+        }
+        const auto     a_dir = detail::usable_direction(accel);
+        const Vec3<T>  a_norm = a_dir.dir;
+        const NavFrame f = frame();
+        last_status_ = a_dir.usable ? UpdateStatus::ok : UpdateStatus::refused;
+        correct(gyro, dt, [a_norm, f](const Quaternion<T>& qhat) { return detail::tilt_error(qhat, a_norm, f); });
+        return q;
+    }
+
+    /** @brief Returns the orientation estimate, body to navigation frame. */
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; }
+
+    /** @brief Returns the navigation frame of the estimate, the design's ReferenceFrame: NED by default. */
+    [[nodiscard]] constexpr NavFrame frame() const { return k_->frame; }
+
+    /** @brief Returns the estimate of the gyroscope's bias, in the body frame [rad/s]: 0 on a `constexpr` design's Law with Ki = 0, which holds none. */
+    [[nodiscard]] constexpr Vec3<T> gyro_bias() const {
+        if constexpr (kIntegral) {
+            return bias_;
+        } else {
+            return Vec3<T>{};
+        }
+    }
+
+    /** @brief Overwrites the orientation estimate with `q`, body to navigation frame, normalized. The bias stays. */
+    constexpr void set_orientation(const Quaternion<T>& q_new) { q = q_new.normalized(); }
+
+    /**
+     * @brief Overwrites the estimate of the gyroscope's bias [rad/s], which the filter takes off its rates.
+     *
+     * With Ki = 0 the filter holds it as given. A `constexpr` design's Law with Ki = 0 holds no bias, and does not
+     * have this function.
+     */
+    constexpr void set_gyro_bias(const Vec3<T>& b)
+        requires kIntegral
+    {
+        bias_ = b;
+    }
 
     /** @brief Returns the gains Kp and Ki in force. */
     [[nodiscard]] constexpr design::MahonyGains<T> gains() const { return k_->gains; }
 
     /**
-     * @brief Changes the gains Kp and Ki, with the estimate and the integral kept.
+     * @brief Changes the gains Kp and Ki, with the estimate and the bias kept.
      *
      * @param g The new gains, a MahonyGains.
      * @return True when they are in force. False, with nothing changed, on a filter that is not valid(), for gains
@@ -1100,13 +1321,14 @@ public:
     }
 
     /**
-     * @brief Installs another design, in any scalar, with the estimate and the integral kept.
+     * @brief Installs another design, in any scalar, with the estimate and the bias kept.
      *
      * On a filter that is not valid() it starts the filter, as the constructor does.
      *
      * @param result The design.
      * @return True when it is in force. False, with nothing changed, for a failed design, for gains that this scalar
-     *         cannot hold, and, on a `constexpr` design's `::Tunable`, for a Ki that its design left out.
+     *         cannot hold, on a `constexpr` design's `::Tunable` for a Ki that its design left out, and on a running
+     *         filter for a design in another frame.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -1121,15 +1343,19 @@ public:
     /**
      * @brief Returns what the last step did with its readings.
      *
-     * @return `ok` when the accelerometer and the magnetometer both corrected the estimate. `refused` when one of
-     *         them was 0 or not finite and was left out, or when the whole step was refused.
+     * @return `ok` when every reading the step took corrected the estimate. `refused` when one of them was 0 or
+     *         not finite and was left out, or when the whole step was refused.
      */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Returns the estimate to the identity and clears the integral, with the gains kept. */
-    constexpr void reset() {
-        q = Quaternion<T>::identity();
-        integral_error = {};
+    /**
+     * @brief Restarts the filter at an orientation with no bias, with the gains kept.
+     *
+     * @param q0 Orientation, body to navigation frame, normalized here (default: the identity).
+     */
+    constexpr void reset(const Quaternion<T>& q0 = Quaternion<T>::identity()) {
+        q = q0.normalized();
+        bias_ = {};
         last_status_ = UpdateStatus::ok;
     }
 };
@@ -1140,45 +1366,50 @@ MahonyFilter(const design::MahonyResult<T>&) -> MahonyFilter<T>;
 
 namespace detail {
 
-/** @brief design::complementary's deploys as the ComplementaryFilter of its estimate, an orientation or with a ScalarEstimate a scalar; ::Tunable's set_gains retunes τ. */
+/** @brief design::complementary's deploys as the ComplementaryFilter of its estimate, an orientation in its frame or with a ScalarEstimate a scalar; ::Tunable's set_gains retunes τ. */
 template<typename U, typename E>
 struct law_family<design::ComplementaryResult<U, E>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
     using runtime = ComplementaryFilter<T, damp::conditional_t<damp::is_same_v<E, design::ScalarEstimate>, T, Quaternion<T>>, Gains>; ///< The runtime on a gain store
-    /** @brief The design's set. */
+    /** @brief The design's set: τ, and an orientation's frame. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = PlainGainSet<design::ComplementarySpec<T>, true>;
         const auto gains = Res.gains.template as<T>();
-        return damp::finite_positive(gains.tau) ? damp::optional<Set>{Set{.gains = gains}} : damp::nullopt;
+        if constexpr (damp::is_same_v<E, design::ScalarEstimate>) {
+            using Set = PlainGainSet<design::ComplementarySpec<T>, true>;
+            return damp::finite_positive(gains.tau) ? damp::optional<Set>{Set{.gains = gains}} : damp::nullopt;
+        } else {
+            using Set = AttitudeGainSet<design::ComplementarySpec<T>, true>;
+            return damp::finite_positive(gains.tau) ? damp::optional<Set>{Set{.gains = gains, .frame = Res.frame}} : damp::nullopt;
+        }
     }
 };
 
-/** @brief design::madgwick's deploys as MadgwickFilter; ::Tunable's set_gains retunes β. */
+/** @brief design::madgwick's deploys as MadgwickFilter in its frame; ::Tunable's set_gains retunes β. */
 template<typename U>
 struct law_family<design::MadgwickResult<U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
     using runtime = MadgwickFilter<T, Gains>; ///< The runtime on a gain store
-    /** @brief The design's set. */
+    /** @brief The design's set: β and the frame. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = PlainGainSet<design::MadgwickGains<T>, true>;
+        using Set = AttitudeGainSet<design::MadgwickGains<T>, true>;
         const auto g = Res.gains.template as<T>();
-        return damp::finite_positive(g.beta) ? damp::optional<Set>{Set{.gains = g}} : damp::nullopt;
+        return damp::finite_positive(g.beta) ? damp::optional<Set>{Set{.gains = g, .frame = Res.frame}} : damp::nullopt;
     }
 };
 
-/** @brief design::mahony's deploys as MahonyFilter: at Ki = 0 it holds no integral of the error, and ::Tunable's set_gains refuses a Ki. */
+/** @brief design::mahony's deploys as MahonyFilter in its frame: at Ki = 0 it holds no bias estimate, and ::Tunable's set_gains refuses a Ki. */
 template<typename U>
 struct law_family<design::MahonyResult<U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
     using runtime = MahonyFilter<T, Gains>; ///< The runtime on a gain store
-    /** @brief The design's set. */
+    /** @brief The design's set: Kp, Ki, and the frame. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         using Set = MahonyGainSet<T, (Res.gains.Ki != U{0}), true>;
         const auto g = Res.gains.template as<T>();
-        return (damp::finite_positive(g.Kp) && damp::finite_non_negative(g.Ki)) ? damp::optional<Set>{Set{.gains = g}} : damp::nullopt;
+        return (damp::finite_positive(g.Kp) && damp::finite_non_negative(g.Ki)) ? damp::optional<Set>{Set{.gains = g, .frame = Res.frame}} : damp::nullopt;
     }
 };
 
@@ -1322,16 +1553,17 @@ constexpr void eskf_tick_marg(
  *                                             .accel_std = 0.3, .mag_std = 3.0});
  * static constinit ESKFOrientationFilter filt{kDesign.as<float>()}; // NY = 6, deduced from the design
  *
- * const Vec3<float> gravity = gravity_nav(NavFrame::ENU, kStandardGravity<float>);
- * const Vec3<float> field{0.0F, 20.0F, -45.0F}; // the local magnetic field in ENU [µT]
+ * const Vec3<float> gravity = gravity_nav(NavFrame::NED, kStandardGravity<float>);
+ * const Vec3<float> field{20.0F, 0.0F, 45.0F}; // the local magnetic field in NED [µT]
  * // each sample:
  * const Quaternion<float>& q = filt.step(accel, gyro, mag, dt, gravity, field);
  * @endcode
  *
- * The orientation is body to world: `q.rotate(v_body)` is in the navigation frame, ENU by default. `accel`
- * is the specific force in the body frame, the accelerometer's output in m/s²: (0, 0, +g) at rest and level
- * in ENU. The estimated bias, `gyro_bias()`, is taken off the gyroscope's rates. `covariance()` is the
- * covariance of the orientation's error (a rotation in the body frame, in rad), then of the bias's.
+ * The orientation is body to navigation frame: `q.rotate(v_body)` is in the frame of `g_nav` and `m_nav`,
+ * NED by default. `accel` is the specific force in the body frame, the accelerometer's output in m/s²:
+ * (0, 0, −g) at rest and level in NED, (0, 0, +g) in ENU. The estimated bias, `gyro_bias()`, is taken off
+ * the gyroscope's rates. `covariance()` is the covariance of the orientation's error (a rotation in the
+ * body frame, in rad), then of the bias's.
  *
  * The accelerometer reads gravity plus the body's acceleration, which tilts the estimate under motion.
  * `set_accel_gate` skips the readings whose magnitude is far from gravity. The gate does not apply to the
@@ -1406,7 +1638,7 @@ public:
         return ESKFOrientationFilter<U, NY>(*this);
     }
 
-    /** @brief Returns the orientation estimate, body to world. */
+    /** @brief Returns the orientation estimate, body to navigation frame. */
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q_nom_; }
     /** @brief Returns the estimate of the gyroscope's bias, in the body frame [rad/s]. */
     [[nodiscard]] constexpr const Vec3<T>& gyro_bias() const { return b_g_nom_; }
@@ -1435,7 +1667,7 @@ public:
     /** @brief Returns the accelerometer gate, as a fraction of gravity (0: off). */
     [[nodiscard]] constexpr T accel_gate() const { return accel_gate_; }
 
-    /** @brief Overwrites the orientation estimate with `q`, body to world, normalized. The covariance stays. */
+    /** @brief Overwrites the orientation estimate with `q`, body to navigation frame, normalized. The covariance stays. */
     constexpr void set_orientation(const Quaternion<T>& q) { q_nom_ = q.normalized(); }
     /** @brief Overwrites the estimate of the gyroscope's bias [rad/s]. The covariance stays. */
     constexpr void set_gyro_bias(const Vec3<T>& b) { b_g_nom_ = b; }
@@ -1490,7 +1722,7 @@ public:
      *
      * The noise and the accelerometer gate stay, and the last status is forgotten.
      *
-     * @param q0   Orientation, body to world, normalized here.
+     * @param q0   Orientation, body to navigation frame, normalized here.
      * @param b_g0 Gyroscope bias [rad/s].
      * @param P0   Covariance of the error state, as `set_covariance` takes it.
      */
@@ -1510,14 +1742,14 @@ public:
      * @param accel Specific force in the body frame [m/s²].
      * @param gyro  Angular rate in the body frame [rad/s].
      * @param dt    Time since the previous sample [s].
-     * @param g_nav Gravity in the navigation frame [m/s²] (default: (0, 0, −g), ENU).
-     * @return The orientation estimate, body to world, as `orientation()` gives it.
+     * @param g_nav Gravity in the navigation frame [m/s²] (default: (0, 0, +g), NED).
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
      */
     constexpr const Quaternion<T>& step(
         const Vec3<T>& accel,
         const Vec3<T>& gyro,
         T              dt,
-        const Vec3<T>& g_nav = gravity_nav(NavFrame::ENU, kStandardGravity<T>)
+        const Vec3<T>& g_nav = gravity_nav(NavFrame::NED, kStandardGravity<T>)
     )
         requires(NY == 3)
     {
@@ -1542,9 +1774,9 @@ public:
      * @param gyro  Angular rate in the body frame [rad/s].
      * @param mag   Magnetic field in the body frame, in the units of `m_nav`.
      * @param dt    Time since the previous sample [s].
-     * @param g_nav Gravity in the navigation frame [m/s²], such as `gravity_nav(NavFrame::ENU, kStandardGravity<float>)`.
-     * @param m_nav Local magnetic field in the navigation frame, such as (0, 20, −45) µT in ENU at a mid-latitude.
-     * @return The orientation estimate, body to world, as `orientation()` gives it.
+     * @param g_nav Gravity in the navigation frame [m/s²], such as `gravity_nav(NavFrame::NED, kStandardGravity<float>)`.
+     * @param m_nav Local magnetic field in the navigation frame, such as (20, 0, 45) µT in NED at a mid-latitude.
+     * @return The orientation estimate, body to navigation frame, as `orientation()` gives it.
      */
     constexpr const Quaternion<T>& step(
         const Vec3<T>& accel,

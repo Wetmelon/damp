@@ -578,12 +578,12 @@ TEST_CASE("design::eskf_imu / eskf_marg refuse a reading with no noise, and a no
     CHECK(design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4}).status == design::DesignStatus::bad_weights);
     CHECK_FALSE(design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .mag_std = 0.3}).success);
     CHECK_FALSE(design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}).success);
-    CHECK(design::eskf_imu({.accel_std = 0.3}).success);                  // zero process noise is a valid model
-    CHECK(design::eskf_imu({.accel_std = 0.3, .mag_std = -1.0}).success); // eskf_imu reads no magnetometer
+    CHECK(design::eskf_imu({.gyro_density = 0.0, .accel_std = 0.3}).success);                    // zero process noise, given, is a valid model
+    CHECK(design::eskf_imu({.gyro_density = 0.003, .accel_std = 0.3, .mag_std = -1.0}).success); // eskf_imu reads no magnetometer
     for (const double bad : {runtime_nan(), runtime_inf(), -1.0}) {
         CHECK(design::eskf_imu({.gyro_density = bad, .accel_std = 0.3}).status == design::DesignStatus::bad_weights);
-        CHECK(design::eskf_imu({.accel_std = 0.3, .initial_attitude_std = bad}).status == design::DesignStatus::bad_weights);
-        CHECK(design::eskf_marg({.accel_std = 0.3, .mag_std = bad}).status == design::DesignStatus::bad_weights);
+        CHECK(design::eskf_imu({.gyro_density = 0.003, .accel_std = 0.3, .initial_attitude_std = bad}).status == design::DesignStatus::bad_weights);
+        CHECK(design::eskf_marg({.gyro_density = 0.003, .accel_std = 0.3, .mag_std = bad}).status == design::DesignStatus::bad_weights);
     }
 }
 

@@ -83,8 +83,9 @@ struct Validity<true> {
  *        runtime's scalar, with its memory and its limits kept
  *
  * A runtime that is not valid() has neither to keep: it starts on the design, as one built from it.
- * @return false, nothing changed, for a failed design, one set_gains(g) refuses, or one for another
- *         sample_time() than a running one's, where the design has a period
+ * @return false, nothing changed, for a failed design, one set_gains(g) refuses, one for another
+ *         sample_time() than a running one's, where the design has a period, or one in another frame()
+ *         than a running one's, where the runtime has a navigation frame
  */
 template<typename Runtime, typename Result>
 [[nodiscard]] constexpr bool install_redesign(Runtime& runtime, const Result& design) {
@@ -101,6 +102,11 @@ template<typename Runtime, typename Result>
     }
     if constexpr (requires { design.Ts; }) {
         if (design.Ts != runtime.sample_time()) {
+            return false;
+        }
+    }
+    if constexpr (requires { design.frame == runtime.frame(); }) {
+        if (design.frame != runtime.frame()) {
             return false;
         }
     }

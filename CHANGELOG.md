@@ -11,6 +11,11 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- `MadgwickFilter` and `MahonyFilter` take `step(accel, gyro, dt)` for an IMU without a magnetometer, whose `last_status()` is `ok`, where passing `{}` for the field read `refused` on every step (#550).
+- The complementary, Madgwick, and Mahony filters take `set_orientation(q)`, and `MahonyFilter` reads and sets its bias with `gyro_bias()` and `set_gyro_bias(b)`, so a filter can start where the vehicle is and from a calibrated gyroscope (#550).
+- `align_orientation(accel, mag, frame)` gives the orientation of one accelerometer and magnetometer reading at rest (TRIAD, MATLAB®'s `ecompass`), to start any attitude filter from (#550).
+- `heading(q, frame, body_axis)` gives the compass heading of a body axis from any orientation, and replaces `ins_heading`, which took an `InsState` (#550).
+- `ned_from_geodetic`, `enu_from_geodetic`, and `ecef_from_geodetic` place a GNSS fix on WGS-84 in the local frame about an origin, exactly, as MATLAB®'s `lla2ned` and `lla2enu` do, for `InsNavigator::update_position` (#550).
 - `IntegralAction{.paired_inputs = {j, …}}` pairs each integrator of an LQI or LQGI with one input, so a clamp on an input holds its own integrator alone and a channel whose input is free settles with no steady error while another input stays on its limit (#418).
 - `sim::smooth(filter, u, readings)` runs a `KalmanFilter`, an `ExtendedKalmanFilter`, or an `UnscentedKalmanFilter` over a log and smooths it back (Rauch–Tung–Striebel), giving the estimate at each step from every reading, which `sim::write_csv` exports (#535).
 - `design::pid` takes the loop's delay, `design::InputDelay<N>{θ}`: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits the loop behind it, exact, with no Padé term (#359).
@@ -36,6 +41,9 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- Breaking: the complementary, Madgwick, and Mahony filters and `ESKFOrientationFilter`'s gravity default to NED, as `InsNavigator` and MATLAB®'s filters do, where they were ENU; `design::ReferenceFrame{NavFrame::ENU}` among the options of the first three keeps ENU (#550).
+- Breaking: `design::AttitudeNoise::gyro_density` and `design::InsNoise`'s `gyro_density` and `accel_density` are required, since a density left at 0 let the covariance collapse; their convention, the datasheet's one-sided density, is unchanged and documented against MATLAB®, Kalibr, and IEEE 952 (#550).
+- `MahonyFilter` holds its bias estimate itself, so a retune of `Ki` keeps the bias where it scaled the integral before (#550).
 - Breaking: `design::pid` on a linearization about a point gives a law about it, `PIDResult<T, true>`, where it ignored the point: a P or a PD there now commands `u_op` at the point, and a PI's integral starts at 0 there (#475).
 - Breaking: `LoopShape` on a continuous plant certifies the loop as it runs, sampled at `Ts` with its delay, so a crossover near the Nyquist frequency that passed before may now be refused with `not_stabilizable` (#359).
 - Breaking: `Law` is in `damp/law.hpp`, not `damp/controllers/law.hpp`. Every runtime's header and `control.hpp` still bring it, and a filter or an estimator no longer pulls in the controllers' headers (#498).

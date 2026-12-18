@@ -89,6 +89,7 @@ struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps i
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
 struct InnovationDeadband {};    ///< InnovationDeadband: the size below which a DOB ignores an innovation
 struct ComplementaryEstimate {}; ///< ScalarEstimate or OrientationEstimate: what a complementary filter estimates
+struct ReferenceFrame {};        ///< ReferenceFrame: the navigation frame, NED or ENU, an orientation filter estimates in
 struct FrequencyLimits {};       ///< FrequencyLimits: the frequency band a SOGI-FLL or a PLL tracks in
 struct PLLInput {};              ///< SinglePhase, ThreePhase, or PositiveSequence: the signal a PLL locks to
 struct InterpolatePosition {};   ///< InterpolatePosition: an EncoderTracker's position() returns its loop's sub-count estimate

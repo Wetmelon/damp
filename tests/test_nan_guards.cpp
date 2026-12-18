@@ -120,6 +120,19 @@ void step_marg(F& f, const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& m
     }
 }
 
+/// One step of an orientation filter without a magnetometer, in ENU: the ESKF is given ENU's gravity, the others are designed in ENU.
+template<typename F, typename T>
+void step_imu(F& f, const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
+    if constexpr (requires { f.step(accel, gyro, dt, gravity_nav(NavFrame::ENU, kStandardGravity<T>)); }) {
+        f.step(accel, gyro, dt, gravity_nav(NavFrame::ENU, kStandardGravity<T>));
+    } else {
+        f.step(accel, gyro, dt);
+    }
+}
+
+/// The frame the classic orientation filters' tests read their sensors in: ENU, as step_marg and step_imu.
+constexpr design::ReferenceFrame kEnu{NavFrame::ENU};
+
 /// The bits of a float or double, to check a value was left exactly as it was.
 template<typename T>
 auto bits_of(T x) {
@@ -944,7 +957,7 @@ TEST_SUITE("NaN guards") {
                 if constexpr (decltype(with_mag)::value) {
                     step_marg(f, a, w, Vec3<T>{s[6], s[7], s[8]}, s[9]);
                 } else {
-                    f.step(a, w, s[9]);
+                    step_imu(f, a, w, s[9]);
                 }
             };
             for (size_t entry = 0; entry < 10; ++entry) {
@@ -992,9 +1005,11 @@ TEST_SUITE("NaN guards") {
         };
 
         const design::AttitudeNoise<T> noise{.gyro_density = static_cast<T>(0.003), .gyro_bias_walk = static_cast<T>(1e-4), .accel_std = static_cast<T>(0.3), .mag_std = static_cast<T>(0.05)};
-        recovers("complementary", ComplementaryFilter<T>{design::complementary({.tau = 0.5})}, damp::false_type{});
-        recovers("Madgwick", MadgwickFilter<T>{design::madgwick({.beta = 0.1})}, damp::true_type{});
-        recovers("Mahony", MahonyFilter<T>{design::mahony({.Kp = 2.0, .Ki = 0.1})}, damp::true_type{});
+        recovers("complementary", ComplementaryFilter<T>{design::complementary({.tau = 0.5}, kEnu)}, damp::false_type{});
+        recovers("Madgwick", MadgwickFilter<T>{design::madgwick({.beta = 0.1}, kEnu)}, damp::true_type{});
+        recovers("Madgwick, IMU", MadgwickFilter<T>{design::madgwick({.beta = 0.1}, kEnu)}, damp::false_type{});
+        recovers("Mahony", MahonyFilter<T>{design::mahony({.Kp = 2.0, .Ki = 0.1}, kEnu)}, damp::true_type{});
+        recovers("Mahony, IMU", MahonyFilter<T>{design::mahony({.Kp = 2.0, .Ki = 0.1}, kEnu)}, damp::false_type{});
         recovers("ESKF, IMU", ESKFOrientationFilter<T, 3>{design::eskf_imu(noise)}, damp::false_type{});
         recovers("ESKF, MARG", ESKFOrientationFilter<T, 6>{design::eskf_marg(noise)}, damp::true_type{});
     }
@@ -1084,13 +1099,15 @@ TEST_SUITE("NaN guards") {
             step(f, T{0});
             CHECK(f.last_status() == UpdateStatus::ok);
         };
-        const auto imu = [&](auto& f, T h) { f.step(accel, gyro, h); };
+        const auto imu = [&](auto& f, T h) { step_imu(f, accel, gyro, h); };
         const auto marg = [&](auto& f, T h) { step_marg(f, accel, gyro, mag, h); };
 
         const design::AttitudeNoise<T> noise{.gyro_density = static_cast<T>(0.003), .gyro_bias_walk = static_cast<T>(1e-4), .accel_std = static_cast<T>(0.3), .mag_std = static_cast<T>(0.05)};
-        holds("complementary", ComplementaryFilter<T>{design::complementary({.tau = 0.5})}, imu);
-        holds("Madgwick", MadgwickFilter<T>{design::madgwick({.beta = 0.1})}, marg);
-        holds("Mahony", MahonyFilter<T>{design::mahony({.Kp = 2.0, .Ki = 0.1})}, marg);
+        holds("complementary", ComplementaryFilter<T>{design::complementary({.tau = 0.5}, kEnu)}, imu);
+        holds("Madgwick", MadgwickFilter<T>{design::madgwick({.beta = 0.1}, kEnu)}, marg);
+        holds("Madgwick, IMU", MadgwickFilter<T>{design::madgwick({.beta = 0.1}, kEnu)}, imu);
+        holds("Mahony", MahonyFilter<T>{design::mahony({.Kp = 2.0, .Ki = 0.1}, kEnu)}, marg);
+        holds("Mahony, IMU", MahonyFilter<T>{design::mahony({.Kp = 2.0, .Ki = 0.1}, kEnu)}, imu);
         holds("ESKF, IMU", ESKFOrientationFilter<T, 3>{design::eskf_imu(noise)}, imu);
         holds("ESKF, MARG", ESKFOrientationFilter<T, 6>{design::eskf_marg(noise)}, marg);
 

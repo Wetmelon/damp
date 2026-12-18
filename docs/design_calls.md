@@ -174,28 +174,29 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob classical_dob pll sogi_fll exact_differentiator encoder_tracker complementary relay_test -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `classical_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `relay_test` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `DisturbanceLimits` |  |  | ✓ |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |
-| `InnovationDeadband` |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
-| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |
-| `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |
-| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
-| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |
-| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob classical_dob pll sogi_fll exact_differentiator encoder_tracker complementary madgwick mahony relay_test -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `classical_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `madgwick` | `mahony` | `relay_test` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `DisturbanceLimits` |  |  | ✓ |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InnovationDeadband` |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |
+| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
+| `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |
+| `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
+| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
+| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
@@ -269,7 +270,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::trim`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `trim(f, h, opts...)`, `trim(f, opts...)` | none: its `operating_point` is the point `linearize` takes | [design/trim.hpp](../inc/damp/design/trim.hpp) |
 | [`design::eskf_imu`, `eskf_marg`](../REFERENCE.md#observers--estimators) | `eskf_imu(noise)`, `eskf_marg(noise)` | `ErrorStateKalmanFilter`, `ESKFOrientationFilter` | [estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp), [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
 | [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `InsNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |
-| [`design::complementary`, `madgwick`, `mahony`](../REFERENCE.md#observers--estimators) | `complementary(spec, opts...)`, `madgwick(spec)`, `mahony(gains)` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter` | [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
+| [`design::complementary`, `madgwick`, `mahony`](../REFERENCE.md#observers--estimators) | `complementary(spec, opts...)`, `madgwick(spec, opts...)`, `mahony(gains, opts...)` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter` | [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
 
 - The EKF and the UKF have no design call, because the model is the design: `ExtendedKalmanFilter(model, kTs, noise)` and `UnscentedKalmanFilter(model, kTs, noise)` ([estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp), [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp)).
 - [matlab.hpp](../inc/damp/matlab.hpp) lists the `matlab::` aliases, host only, and the design each one calls.

@@ -129,18 +129,6 @@ inline constexpr auto kInsHeadingPattern = SparsityPattern<1, kInsErrorDim>{}.va
 
 
 /**
- * Horizontal heading from a nav-frame direction.
- * ENU (E,N,U): ψ = atan2(E, N). NED (N,E,D): ψ = atan2(E, N).
- */
-template<typename T>
-[[nodiscard]] constexpr T heading_from_forward_nav(const Vec3<T>& f, NavFrame frame) {
-    if (frame == NavFrame::NED) {
-        return damp::atan2(f[1], f[0]); // E, N
-    }
-    return damp::atan2(f[0], f[1]); // E, N with (E,N,U)
-}
-
-/**
  * ∂ψ/∂f (1×3) for the heading convention of @p frame (horizontal only).
  *
  * Zero when @p f is (numerically) vertical: the horizontal projection is then
@@ -174,12 +162,15 @@ namespace design {
  *        uncertainty.
  *
  * - `gyro_density` and `accel_density` are densities, since the IMU drives the estimate between aiding
- *   readings. Take them from the datasheet's noise densities N, one-sided amplitude densities. Each white
- *   noise has the intensity N²/2, and its angle or velocity random walk, the Allan deviation at 1 s, is
- *   N/√2.
+ *   readings, and both are required. Take them from the datasheet's noise densities N, one-sided amplitude
+ *   densities: each white noise has the intensity N²/2, as in `design::AttitudeNoise`, and as MATLAB®'s
+ *   `gyroparams` and `accelparams` read `NoiseDensity` with their default `NoiseType`. Kalibr's noise
+ *   densities and IEEE 952's angle and velocity random walks, the Allan deviation at τ = 1 s, are N/√2:
+ *   give √2 times them. No value stands for one left out: 0 is a perfect sensor, whose covariance collapses.
  * - `gyro_bias_walk` and `accel_bias_walk` are the random-walk coefficients K of the two biases, with the
- *   intensity K². The navigator integrates the densities over each step's dt, so one design runs at any
- *   rate.
+ *   intensity K²: IEEE 952's rate random walk and Kalibr's `gyroscope_random_walk` and
+ *   `accelerometer_random_walk`. 0, the default, is a bias that does not move. The navigator integrates the
+ *   densities over each step's dt, so one design runs at any rate.
  * - `position_std` is the standard deviation of one position reading, not scaled by the sample time.
  * - The fields that start with `initial_` are one standard deviation of the error at start-up.
  *
@@ -193,16 +184,16 @@ namespace design {
  */
 template<typename T = double>
 struct InsNoise {
-    T gyro_density{};                              ///< White noise of the gyroscope, the datasheet's one-sided amplitude density [rad/s/√Hz], ≥ 0 (default 0)
-    T accel_density{};                             ///< White noise of the accelerometer, the datasheet's one-sided amplitude density [m/s²/√Hz], ≥ 0 (default 0)
-    T gyro_bias_walk{};                            ///< Random-walk coefficient K of the gyroscope's bias [rad/s/√s], ≥ 0 (default 0): the bias drifts by K·√t in t seconds, 1σ
-    T accel_bias_walk{};                           ///< Random-walk coefficient K of the accelerometer's bias [m/s²/√s], ≥ 0 (default 0): the bias drifts by K·√t in t seconds, 1σ
-    T position_std{T{1}};                          ///< Noise of one position reading, 1σ per axis [m], > 0 (default 1), used by an update_position without a covariance of its own
-    T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial error of the orientation, 1σ per axis [rad], ≥ 0 (default 0.1)
-    T initial_velocity_std{T{1}};                  ///< Initial error of the velocity, 1σ per axis [m/s], ≥ 0 (default 1)
-    T initial_position_std{T{10}};                 ///< Initial error of the position, 1σ per axis [m], ≥ 0 (default 10)
-    T initial_gyro_bias_std{static_cast<T>(0.01)}; ///< Initial error of the gyroscope's bias, 1σ per axis [rad/s], ≥ 0 (default 0.01)
-    T initial_accel_bias_std{static_cast<T>(0.1)}; ///< Initial error of the accelerometer's bias, 1σ per axis [m/s²], ≥ 0 (default 0.1)
+    T gyro_density = detail::required_density<T, detail::DensityField::gyro>();   ///< White noise of the gyroscope, the datasheet's one-sided amplitude density [rad/s/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan deviation at 1 s
+    T accel_density = detail::required_density<T, detail::DensityField::accel>(); ///< White noise of the accelerometer, the datasheet's one-sided amplitude density [m/s²/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan deviation at 1 s
+    T gyro_bias_walk{};                                                           ///< Random-walk coefficient K of the gyroscope's bias [rad/s/√s], ≥ 0 (default 0, a bias that does not move): the bias drifts by K·√t in t seconds, 1σ
+    T accel_bias_walk{};                                                          ///< Random-walk coefficient K of the accelerometer's bias [m/s²/√s], ≥ 0 (default 0, a bias that does not move): the bias drifts by K·√t in t seconds, 1σ
+    T position_std{T{1}};                                                         ///< Noise of one position reading, 1σ per axis [m], > 0 (default 1), used by an update_position without a covariance of its own
+    T initial_attitude_std{static_cast<T>(0.1)};                                  ///< Initial error of the orientation, 1σ per axis [rad], ≥ 0 (default 0.1)
+    T initial_velocity_std{T{1}};                                                 ///< Initial error of the velocity, 1σ per axis [m/s], ≥ 0 (default 1)
+    T initial_position_std{T{10}};                                                ///< Initial error of the position, 1σ per axis [m], ≥ 0 (default 10)
+    T initial_gyro_bias_std{static_cast<T>(0.01)};                                ///< Initial error of the gyroscope's bias, 1σ per axis [rad/s], ≥ 0 (default 0.01)
+    T initial_accel_bias_std{static_cast<T>(0.1)};                                ///< Initial error of the accelerometer's bias, 1σ per axis [m/s²], ≥ 0 (default 0.1)
 };
 
 /**
@@ -434,25 +425,6 @@ constexpr Vec3<T> ins_aid_position(
 }
 
 /**
- * @brief Computes the horizontal heading [rad] of a body axis, from north toward east
- *
- * Default body axis is +x (vehicle forward). Dual-antenna baseline should match
- * the body vector used here (see @ref heading_from_baseline_nav).
- *
- * @param x          nominal state
- * @param frame      NED or ENU (defines atan2 axes)
- * @param body_axis  unit (or any non-zero) direction in the body frame
- */
-template<typename T = double>
-[[nodiscard]] constexpr T ins_heading(
-    const InsState<T>& x,
-    NavFrame           frame,
-    const Vec3<T>&     body_axis = Vec3<T>{T{1}, T{0}, T{0}}
-) {
-    return detail::heading_from_forward_nav(x.q.rotate(body_axis), frame);
-}
-
-/**
  * @brief Computes the heading [rad] of a baseline between two antennas, from north toward east
  *
  * @param baseline_nav  p_secondary − p_primary in the nav frame (along the body baseline)
@@ -546,7 +518,7 @@ constexpr void ins_update_zupt(
  *
  * @param eskf       filter
  * @param x          nominal state
- * @param psi_meas   measured heading [rad] (same convention as @ref ins_heading)
+ * @param psi_meas   measured heading [rad] (the convention of `heading`)
  * @param R_psi      1×1 heading variance [rad²]
  * @param frame      NED or ENU
  * @param body_axis  body direction of the antenna baseline
@@ -999,7 +971,7 @@ public:
      * @param body_axis Direction in the body frame, of any length (default: +x, forward).
      */
     [[nodiscard]] constexpr T heading(const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) const {
-        return ins_heading(x_, frame_, body_axis);
+        return damp::heading(x_.q, frame_, body_axis);
     }
 
     /** @brief Overwrites the state. The covariance stays. */

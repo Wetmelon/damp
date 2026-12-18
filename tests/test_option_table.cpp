@@ -258,7 +258,9 @@ static_assert(takes_exactly<detail::relay_test_options, kind::ActuatorLimits, ki
 static_assert(takes_exactly<detail::pll_options, kind::FrequencyLimits, kind::PLLInput>); // the band it tracks in, and SinglePhase, ThreePhase or PositiveSequence
 static_assert(takes_exactly<detail::sogi_fll_options, kind::FrequencyLimits>);            // the band it tracks in
 static_assert(takes_exactly<detail::exact_differentiator_options>);
-static_assert(takes_exactly<detail::complementary_options, kind::ComplementaryEstimate>);
+static_assert(takes_exactly<detail::complementary_options, kind::ComplementaryEstimate, kind::ReferenceFrame>);
+static_assert(takes_exactly<detail::madgwick_options, kind::ReferenceFrame>);
+static_assert(takes_exactly<detail::mahony_options, kind::ReferenceFrame>);
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);

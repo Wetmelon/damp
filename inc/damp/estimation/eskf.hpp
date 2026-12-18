@@ -86,16 +86,54 @@ constexpr void refuse_update(ErrorStateKalmanFilter<N, U>& filter) {
 
 namespace design {
 
+namespace detail {
+
+/** @brief The density of an AttitudeNoise or an InsNoise that a required_density() initializer stands in for. */
+enum class DensityField : unsigned char {
+    gyro,  ///< The gyroscope's white noise, `gyro_density`
+    accel, ///< The accelerometer's white noise, `accel_density`
+};
+
+/**
+ * @brief The initializer of a sensor's white-noise density that the braces leave out: refused at
+ *        compile time where it is used, as required_noise() refuses a KalmanNoise's Q or R
+ *
+ * No value can stand for "left out": 0 is a perfect sensor, whose share of the covariance collapses
+ * so that the filter stops listening to the readings, and no other value is right for every sensor.
+ */
+template<typename T, DensityField F>
+[[nodiscard]] constexpr T required_density() {
+    static_assert(
+        F != DensityField::gyro,
+        "gyro_density is required: the gyroscope's rate noise density from its datasheet [rad/s/√Hz], a one-sided amplitude density. No value "
+        "stands for one left out (0 is a perfect gyroscope, whose covariance collapses): give it, {.gyro_density = ..., ...}."
+    );
+    static_assert(
+        F != DensityField::accel,
+        "accel_density is required: the accelerometer's noise density from its datasheet [m/s²/√Hz], a one-sided amplitude density. No value "
+        "stands for one left out (0 is a perfect accelerometer, whose covariance collapses): give it, {.accel_density = ..., ...}."
+    );
+    return T{};
+}
+
+} // namespace detail
+
 /**
  * @struct AttitudeNoise
  * @brief Gives an attitude filter the noise of its gyroscope, accelerometer, and magnetometer, and its
  *        initial uncertainty.
  *
  * - `gyro_density` and `gyro_bias_walk` are densities, since the gyroscope's noise drives the estimate
- *   between readings. Take the first from the datasheet's rate noise density N, a one-sided amplitude
- *   density. Its intensity is N²/2, and its angle random walk, the Allan deviation at 1 s, is N/√2. The
- *   second is the random-walk coefficient K of the bias, with the intensity K². The filter integrates both
- *   over each step's dt, so one design runs at any rate, and through a late or missed sample.
+ *   between readings. The filter integrates both over each step's dt, so one design runs at any rate, and
+ *   through a late or missed sample.
+ *   - `gyro_density` is required. It is the datasheet's rate noise density N, a one-sided amplitude density,
+ *     whose intensity is N²/2. MATLAB®'s `gyroparams` reads its `NoiseDensity` so with its default
+ *     `NoiseType`, `"double-sided"`. Kalibr's `gyroscope_noise_density` and IEEE 952's angle random walk,
+ *     the Allan deviation at τ = 1 s in rad/√s, are the intensity's square root, N/√2: give √2 times either.
+ *     No value stands for one left out: 0 is a perfect gyroscope, whose covariance collapses.
+ *   - `gyro_bias_walk` is the random-walk coefficient K of the bias, with the intensity K²: IEEE 952's rate
+ *     random walk, read on the Allan deviation's slope of +½ at τ = 3 s, and Kalibr's
+ *     `gyroscope_random_walk`. 0, the default, is a bias that does not move.
  * - `accel_std` and `mag_std` are the standard deviations of one reading, as the firmware gets it. Do not
  *   scale them by the sample time. Log the sensor at rest and take its standard deviation, or take
  *   σ = ASD·√B from a datasheet, with B the noise bandwidth of the sensor's configured filter
@@ -111,12 +149,12 @@ namespace design {
  */
 template<typename T = double>
 struct AttitudeNoise {
-    T gyro_density{};                              ///< White noise of the gyroscope, the datasheet's one-sided amplitude density [rad/s/√Hz], ≥ 0 (default 0)
-    T gyro_bias_walk{};                            ///< Random-walk coefficient K of the gyroscope's bias [rad/s/√s], ≥ 0 (default 0): the bias drifts by K·√t in t seconds, 1σ
-    T accel_std{};                                 ///< Noise of one accelerometer reading, 1σ per axis [m/s²], > 0
-    T mag_std{};                                   ///< Noise of one magnetometer reading, 1σ per axis, in the reading's units, > 0 (design::eskf_imu does not read it)
-    T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial error of the orientation, 1σ per axis [rad], ≥ 0 (default 0.1)
-    T initial_gyro_bias_std{static_cast<T>(0.01)}; ///< Initial error of the gyroscope's bias, 1σ per axis [rad/s], ≥ 0 (default 0.01)
+    T gyro_density = detail::required_density<T, detail::DensityField::gyro>(); ///< White noise of the gyroscope, the datasheet's rate noise density N, a one-sided amplitude density [rad/s/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan deviation at 1 s
+    T gyro_bias_walk{};                                                         ///< Random-walk coefficient K of the gyroscope's bias [rad/s/√s], ≥ 0 (default 0, a bias that does not move): the bias drifts by K·√t in t seconds, 1σ
+    T accel_std{};                                                              ///< Noise of one accelerometer reading, 1σ per axis [m/s²], > 0
+    T mag_std{};                                                                ///< Noise of one magnetometer reading, 1σ per axis, in the reading's units, > 0 (design::eskf_imu does not read it)
+    T initial_attitude_std{static_cast<T>(0.1)};                                ///< Initial error of the orientation, 1σ per axis [rad], ≥ 0 (default 0.1)
+    T initial_gyro_bias_std{static_cast<T>(0.01)};                              ///< Initial error of the gyroscope's bias, 1σ per axis [rad/s], ≥ 0 (default 0.01)
 
     /** @brief The same noise in another scalar. */
     template<typename U>

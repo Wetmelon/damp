@@ -111,6 +111,7 @@ BLOCKS: dict[str, list[str]] = {
     "Encoder decoding": ["encoder/quadrature.hpp", "encoder/sincos.hpp", "encoder/unwrap.hpp", "encoder/gate.hpp", "encoder/axis_position.hpp"],
     "Trajectory types": ["trajectory/trajectory_types.hpp"],
     "Strapdown mechanization": ["estimation/ins_mechanization.hpp"],
+    "Navigation frames, alignment, and geodetic coordinates": ["estimation/navigation.hpp"],
     "LTI models": ["systems/state_space.hpp", "systems/transfer_function.hpp", "systems/zpk.hpp"],
     "Discretization": ["systems/discretization.hpp"],
     "Realizations and zeros": ["systems/realization.hpp", "systems/zeros.hpp"],
@@ -146,7 +147,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Closed loop": ["DrivenReferences", "MeasuredOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
     "Input": ["PLLInput"],
-    "Estimate": ["ComplementaryEstimate"],
+    "Estimate": ["ComplementaryEstimate", "ReferenceFrame"],
     "More": [],
 }
 # Block pages whose functions are what a reader came for: the functions first, those named here leading, then the
@@ -157,6 +158,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
     "Matrix functions": ["expm", "sqrt", "log", "pow", "sin", "cos", "sincos", "sinh", "cosh", "det", "rank"],
     "Riccati and Lyapunov equations": ["dare", "care", "lyap", "dlyap"],
 }
+NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: models, laws, and estimators"]
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
@@ -240,9 +242,9 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Matrices and matrix operations", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
         ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
         ("Models", MODEL_BLOCKS + ["Stability tests"]),
-        ("Attitude and navigation", ["Strapdown mechanization"]),
+        ("Attitude and navigation", ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]),
         ("Analysis and simulation", HOST_BLOCKS),
-        ("Embedded toolbox", [b for b in BLOCKS if b != "Strapdown mechanization" and b not in MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS]),
+        ("Embedded toolbox", [b for b in BLOCKS if b not in NAVIGATION_BLOCKS + MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS]),
     ],
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
@@ -257,7 +259,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Experiments", ["LimitCycle", "Timeout"]),
         ("Encoders", ["InterpolatePosition"]),
         ("PLL inputs", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
-        ("Complementary filters", ["OrientationEstimate", "ScalarEstimate"]),
+        ("Attitude filters", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("Simulation options", ["LogStride", "TickJitter"]),
     ],
     "spec": [
@@ -352,7 +354,7 @@ CATEGORY_NOTES = {
     "MPC": "Model-predictive control and the QP solvers it runs on, continuous and mixed-integer.",
     "Nonlinear": "Sliding mode, extremum-seeking control, and the safety filters that project a command onto its constraints.",
     "Kalman filters and observers": "Kalman filters, linear, extended, and unscented, fixed-gain observers, moving-horizon estimation, extended-state and disturbance observers, and encoder velocity tracking.",
-    "Attitude and navigation": "Orientation from an IMU with or without a magnetometer, and strapdown inertial navigation with aiding.",
+    "Attitude and navigation": "Orientation from an IMU with or without a magnetometer, strapdown inertial navigation with aiding, and the navigation frames, a heading, an initial orientation, and GNSS coordinates in them.",
     "First order": "First-order low-pass and high-pass sections, and the conversion of a first-order model of your own.",
     "Biquads and cascades": "Second-order low-pass, high-pass, band-pass, notch, peaking, shelving, and all-pass sections, and the cascades of higher-order designs.",
     "FIR and averages": "FIR designs, adaptive FIR, moving averages, medians, and delays.",
@@ -374,7 +376,7 @@ CATEGORY_NOTES = {
     "Experiments": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
     "Encoders": "Sub-count position interpolation for the encoder tracker.",
     "PLL inputs": "Input configuration for a PLL: balanced three-phase, single-phase, or unbalanced positive-sequence extraction.",
-    "Complementary filters": "Select between 3D orientation estimation and scalar measurement-plus-rate blending.",
+    "Attitude filters": "What a complementary filter estimates, an orientation or one scalar, and the navigation frame, NED or ENU, of the complementary, Madgwick, and Mahony filters.",
     "LQ and MPC specs": "LQR and MPC cost weights, closed-loop pole placement, and user-supplied feedback gains.",
     "PID rules, gains and models": "PID tuning rules, parallel and standard (ISA) gain forms, and plant models used for tuning.",
     "Single-loop specs": "Tuning specs and gain structs for PR, lead-lag, sliding-mode, ADRC, repetitive, and extremum-seeking controllers.",
