@@ -50,6 +50,7 @@
 #include "damp/simulation/recorder.hpp"        // IWYU pragma: export  (a tick's named signals)
 #include "damp/simulation/sampled_options.hpp" // IWYU pragma: export  (TickJitter, LogStride)
 #include "damp/simulation/simulate.hpp"        // IWYU pragma: export  (closed-loop simulation)
+#include "damp/simulation/smoother.hpp"        // IWYU pragma: export  (RTS smoothing of a log)
 #include "damp/simulation/solver.hpp"          // IWYU pragma: export  (fixed/adaptive ODE solvers)
 #include "damp/simulation/sweep.hpp"           // IWYU pragma: export  (tolerance corners, the worst case)
 #include "damp/simulation/trace_export.hpp"    // IWYU pragma: export  (a run to CSV or .npy)

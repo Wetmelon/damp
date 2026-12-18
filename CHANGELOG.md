@@ -11,6 +11,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- `sim::smooth(filter, u, readings)` runs a `KalmanFilter`, an `ExtendedKalmanFilter`, or an `UnscentedKalmanFilter` over a log and smooths it back (Rauch–Tung–Striebel), giving the estimate at each step from every reading, which `sim::write_csv` exports (#535).
 - `design::pid` takes the loop's delay, `design::InputDelay<N>{θ}`: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits the loop behind it, exact, with no Padé term (#359).
 - `design::BrysonWeights{.x_max, .u_max}` (or `.y_max`) weighs an LQ design by the largest acceptable value of each state or output and input, the same design as the `LQRCost` it stands for, and `IntegralAction{.integral_max}` does the same for the integrators (#86).
 - `design::pid` on a plant takes an operating point, a linearization as the plant or an `OperatingPoint` option: `step(r, y)`, the limits, and `set_operating_point(op)` are in absolute units, and a P or a PD commands `u_op` at the point (#475).

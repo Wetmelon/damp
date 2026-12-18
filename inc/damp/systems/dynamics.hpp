@@ -281,4 +281,14 @@ using ::damp::detail::shaped_model;
 
 } // namespace design::detail
 
+/** @brief The smoother on a filter's log steps a model and takes its Jacobian as the filters do (sim::smooth). */
+namespace sim::detail {
+
+using ::damp::detail::default_jacobian_step;
+using ::damp::detail::dynamics_state_jacobian;
+using ::damp::detail::rk4_step;
+using ::damp::detail::rk4_transition;
+
+} // namespace sim::detail
+
 } // namespace damp

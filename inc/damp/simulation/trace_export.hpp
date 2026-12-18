@@ -84,12 +84,6 @@ template<typename Run>
             out.push_back({signal_name(given, letter, i), channel<T>(trace, i)});
         }
     };
-    const auto add_ticks = [&](const std::vector<std::string>& given, const char* letter, const char* what, const auto& trace) {
-        using V = damp::remove_cvref_t<decltype(trace)>::value_type;
-        for (std::size_t i = 0; i < V::rows(); ++i) {
-            out.push_back({signal_name(given, letter, i) + what, held_on(run.t, run.t_tick, channel<T>(trace, i))});
-        }
-    };
     out.push_back({"t", run.t});
     if constexpr (requires { run.mode; }) {
         std::vector<T> mode;
@@ -99,12 +93,22 @@ template<typename Run>
         out.push_back({"mode", mode});
     }
     add(names.x, "x", run.x);
-    add(names.y, "y", run.y);
-    add(names.u, "u", run.u);
+    if constexpr (requires { run.y; }) {
+        add(names.y, "y", run.y);
+    }
+    if constexpr (requires { run.u; }) {
+        add(names.u, "u", run.u);
+    }
     if constexpr (requires { run.r; }) {
         add({}, "r", run.r);
     }
     if constexpr (requires { run.t_tick; }) {
+        const auto add_ticks = [&](const std::vector<std::string>& given, const char* letter, const char* what, const auto& trace) {
+            using V = damp::remove_cvref_t<decltype(trace)>::value_type;
+            for (std::size_t i = 0; i < V::rows(); ++i) {
+                out.push_back({signal_name(given, letter, i) + what, held_on(run.t, run.t_tick, channel<T>(trace, i))});
+            }
+        };
         if (!run.t_tick.empty()) {
             add_ticks(names.y, "y", " (reading)", run.reading);
             add_ticks(names.u, "u", " (command)", run.command);
@@ -141,7 +145,7 @@ template<typename Run>
  * @endcode
  *
  * @param path  Output path
- * @param run   A SimulationResult, a TwoRateSimulationResult, or a HybridSimulationResult
+ * @param run   A SimulationResult, a TwoRateSimulationResult, a HybridSimulationResult, or a SmoothingResult
  * @param names The states', outputs', and inputs' names (default x0, y0, u0, …)
  * @return true when the file was written whole
  */
@@ -174,7 +178,7 @@ template<typename Run>
  * @brief Writes a run as one (samples, signals) float64 array, its columns those of write_csv without their names
  *
  * @param path Output path
- * @param run  A SimulationResult, a TwoRateSimulationResult, or a HybridSimulationResult
+ * @param run  A SimulationResult, a TwoRateSimulationResult, a HybridSimulationResult, or a SmoothingResult
  * @return true when the file was written whole (write_npy_f64)
  */
 template<typename Run>

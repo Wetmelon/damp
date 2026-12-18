@@ -56,3 +56,10 @@ constexpr Matrix<NX, NX, T> half_step_noise_factor(const Matrix<NX, NX, T>& Qc, 
 }
 
 } // namespace damp::detail
+
+/** @brief The smoother on a filter's log takes a continuous filter's step noise as the filter does (sim::smooth). */
+namespace damp::sim::detail {
+
+using ::damp::detail::half_step_noise_factor;
+
+} // namespace damp::sim::detail

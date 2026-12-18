@@ -1036,3 +1036,13 @@ template<size_t N, typename T>
 }
 
 } // namespace damp::detail
+
+/** @brief The smoother on a filter's log works on the filter's factors as the filters do (sim::smooth). */
+namespace damp::sim::detail {
+
+using ::damp::detail::covariance_of_factor;
+using ::damp::detail::process_noise_factor;
+using ::damp::detail::sqrt_add_noise;
+using ::damp::detail::triangularize;
+
+} // namespace damp::sim::detail
