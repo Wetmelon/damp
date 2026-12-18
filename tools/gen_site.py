@@ -173,7 +173,7 @@ MATLAB_GROUPS: dict[str, list[str]] = {
     "Compensator design": ["lqr", "dlqr", "lqrd", "lqry", "lqi", "lqg", "lqgreg", "lqgtrack", "reg", "place", "acker", "pidtune", "fir1"],
     "Estimator design": ["kalmd", "dlqe", "estim"],
     "State-space analysis": ["ctrb", "obsv", "ctrbf", "obsvf", "gram"],
-    "Matrix equations and linear algebra": ["lyap", "dlyap", "lyapchol", "dlyapchol", "expm", "logm", "sqrtm", "svd", "pinv", "null", "blkdiag", "diag", "eye", "ones"],
+    "Matrix equations and linear algebra": ["lyap", "dlyap", "lyapchol", "dlyapchol", "expm", "logm", "sqrtm", "svd", "pinv", "null", "blkdiag", "diag", "kron", "times", "eye", "ones"],
     "Linearization and optimization": ["linmod", "quadprog"],
 }
 MATLAB_PAGE = "matlab.html"

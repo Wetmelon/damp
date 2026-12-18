@@ -28,6 +28,11 @@ and [known limitations](docs/known_limitations.md)).
 - `ExtendedKalmanFilter` and `UnscentedKalmanFilter` form a reading's innovation with its `Measurement`'s `residual(y, y_hat)` when it has one, so a heading or a bearing near ±π updates the short way round, and `step(h, y, R, u)` predicts and updates in one call (#536).
 - `design::state_feedback` takes `design::DemandLimits{DemandLimit{…}, DemandLimit{…}}`, nested caps on what the gain's terms ask of one state, so a balancer's integral can be held to a share of its lean cap without designing twice; a single cap keeps its type and tick (#254).
 - `FirstOrderSection`, `LowPass`, and `BiquadCascade` return their last output with `last_output()`, as `Biquad` does (#551).
+- `hadamard(A, B)` multiplies two matrices entry by entry and `kron(A, B)` forms their Kronecker product, MATLAB®'s `.*` and `kron`, also as `matlab::times` and `matlab::kron` (#544).
+- The Park transforms take the angle as a `TurnPhase`, reduced exactly by `sincos_turns`, or as a `SinCos` already taken, so an FOC tick takes one sine and cosine for both its rotations (#544, #340).
+- `TurnPhase` and `MultiTurn` read out in radians with `radians()` and are made from radians with `from_radians(rad)`, as a `TurnStep` is with `TurnStep::from_radians(w * Ts)`, so no 2π is written by hand (#544).
+- `RowVec` has `ColVec`'s `size()`, `head<L>()`, `tail<L>()`, and constructors from an array, and its `as<U>()` returns a `RowVec` (#544).
+- `DCM::to_euler()` defaults to `ZYX`, yaw, pitch, and roll, as `Quaternion::to_euler()` does (#544).
 
 ### Changed
 
@@ -41,6 +46,10 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `ResonanceSpec`'s `.Q` is required, so a notch, a band-pass, or an all-pass whose braces leave it out does not compile, where it was refused at run time (#551).
 - Breaking: a default-constructed `Biquad` or `BiquadCascade` outputs 0 until it has a design, as a `FirstOrderSection`, a `LowPass`, and a refused design do, where it passed its input (#551).
 - Breaking: `BiquadCascade::section(i)` is `section<I>()`, which does not compile for an `I` past the last section, where `i` was not checked, and also returns a section of a `Law` (#551).
+- Breaking: `damp::sincos` and `sincos_turns` return a `SinCos{.sin, .cos}` instead of a pair: `const auto [s, c] = sincos(x);` still works, and `.first` and `.second` become `.sin` and `.cos` (#544, #340).
+- Breaking: `blkdiag`, `hcat`, `vcat`, and `diag` refuse a float and a double together, as the operators do, where they silently gave double: convert one with `.as<U>()` (#544).
+- Breaking: `ConstMatrix<kA>` is the store a `Law` holds its matrices in, a `PatternMatrix` of constants: a 1 needs no multiply, it multiplies a `Matrix` and goes where a filter takes a `PatternMatrix`, and `to_matrix()` replaces its conversion to the matrix (#544).
+- Breaking: `complex<T>`'s parts are private, read with `real()` and `imag()`, and 0 unless given (#544).
 
 ### Fixed
 

@@ -1,6 +1,6 @@
 Every matrix in Damp has its size in its type: `Matrix<R, C, T>`, `ColVec<N, T>`, and `RowVec<N, T>`, on the stack, with no heap. A literal gives every entry and deduces the size and the scalar, `Matrix{{1.0, 2.0}, {3.0, 4.0}}`, and the same code runs in a `constexpr` design and in a tick on the target.
 
-Parts of a matrix are views: `block`, `row`, `col`, `diagonal`, and `t()` read and write in place, with no copy. `diag`, `blkdiag`, `hcat`, and `vcat` assemble weights and augmented plants with their sizes deduced.
+Parts of a matrix are views: `block`, `row`, `col`, `diagonal`, and `t()` read and write in place, with no copy. `diag`, `blkdiag`, `hcat`, `vcat`, and `kron` assemble weights and augmented plants with their sizes deduced, and `hadamard` multiplies two matrices entry by entry.
 
 Solve, don't invert: `mat::solve(A, b)` factors A the way it suits (Cholesky where it is symmetric positive definite) and returns an empty optional where the system is singular. The eigenvalues, the SVD, `expm`, and the Riccati and Lyapunov solvers are what the designs call; call them yourself for analysis. Each solver returns a result or an optional that says whether it succeeded.
 
