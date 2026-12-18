@@ -238,7 +238,7 @@ TEST_CASE("mhe takes a MeasuredDisturbance as a known input after u, with or wit
     //! A channel that is not finite is refused, as design::kalman refuses it.
     Matrix<2, 1> bad{{0.0}, {0.5}};
     bad(1, 0) = runtime_nan<double>();
-    CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::MeasuredDisturbance{bad}).status == design::DesignStatus::non_finite_model);
 }
 
 TEST_CASE("A StateLimits on a delayed design bounds the plant's states at every window state, and refuses a delay state's index") {
@@ -252,7 +252,7 @@ TEST_CASE("A StateLimits on a delayed design bounds the plant's states at every 
     //! The model's indices 2 to 4 are delay states, which no StateLimits lists.
     for (const size_t index : {size_t{2}, size_t{4}}) {
         const design::StateLimits<1> on_delay{.states = {index}, .lower = {-0.05}};
-        CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::OutputDelay{0.05}, on_delay).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::OutputDelay{0.05}, on_delay).status == design::DesignStatus::bad_index_lists);
     }
 
     //! Twice the limit's speed, held by a constant force: the estimate's speed stays inside it.
@@ -704,7 +704,7 @@ TEST_CASE("Each disturbance model is design::kalman's, through the same checks, 
     const design::KalmanNoise<1, 1> tank_noise{.Q = 1e-4, .R = 2.5e-3};
     const design::CustomDisturbance bad{.Bd = Matrix{{runtime_nan<double>()}}, .walk = 1e-4};
     CHECK(design::mhe<8>(kTank, tank_noise, bad).status == design::kalman(kTank, tank_noise, bad).status);
-    CHECK(design::mhe<8>(kTank, tank_noise, bad).status == design::DesignStatus::bad_weights); // a channel that is not finite, as steady_state_target says
+    CHECK(design::mhe<8>(kTank, tank_noise, bad).status == design::DesignStatus::non_finite_model); // a channel that is not finite, as steady_state_target says
 }
 
 TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::kalman's filter on the same model") {
@@ -762,7 +762,7 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
 TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturbance bounds d̂ at every window state, hard") {
     //! d is the window's last state, never a StateLimits': index 2 is refused, as a delay state's.
     const design::StateLimits<1> on_d{.states = {2}, .lower = {-0.1}};
-    CHECK(design::mhe<8>(kCart, kTs, kCartLoadNoise, on_d, design::InputDisturbance{.walk = 1e-2}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mhe<8>(kCart, kTs, kCartLoadNoise, on_d, design::InputDisturbance{.walk = 1e-2}).status == design::DesignStatus::bad_index_lists);
 
     const design::StateLimits speed{.states = {1}, .lower = {-1.0}, .upper = {1.0}};
     const auto                art = design::mhe<10>(kCart, kTs, kCartLoadNoise, speed, design::InputDisturbance{.walk = 1e-2});

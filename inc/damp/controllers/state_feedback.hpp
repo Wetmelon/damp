@@ -292,7 +292,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         const auto integ = integrators_of<NY, T>(action);
         auto       out = design(integ ? *integ : Integrators<NI, NY, T>{}, tracked_of(opts...));
         if (!integ) {
-            out = refused<decltype(out)>(DesignStatus::bad_output_lists); // an integrated output out of range or listed twice
+            out = refused<decltype(out)>(DesignStatus::bad_index_lists); // an integrated output out of range or listed twice
         }
         return out;
     } else {
@@ -604,13 +604,15 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   joint cost `[Q, N; Nᵀ, R]` is not positive semidefinite, or the cost does not see a mode on the
  *   stability boundary. A singular `R`, `R = 0` for cheap control included, is taken on a discrete
  *   plant where `R + BᵀSB` is positive definite; the gain alone of a continuous plant divides by `R`
- *   and needs it positive definite. Also an input with no weight in `R` that moves no state, an
- *   entry of `A`, `B`, `C`, `D`, `G`, or `H` that is not finite on a discrete plant, and a cross term `N`
- *   on a delayed input (it pairs `x(t)` with a delay state that carries no input cost). `N` on an
- *   input with no delay is exact.
- * - `bad_output_lists`: an option lists an output out of range or twice, an `IntegralAction` or a
+ *   and needs it positive definite. Also an input with no weight in `R` that moves no state, and a
+ *   cross term `N` on a delayed input (it pairs `x(t)` with a delay state that carries no input cost).
+ *   `N` on an input with no delay is exact.
+ * - `non_finite_model`: an entry of `A`, `B`, `C`, `D`, `G`, or `H` is not finite on a discrete plant,
+ *   or of a disturbance model's or a `MeasuredDisturbance`'s `B_d` or `C_d`.
+ * - `bad_index_lists`: an option lists an output out of range or twice, an `IntegralAction` or a
  *   disturbance model lists one that the `TrackedOutputs` does not, both list the same one, or an
- *   `IntegralAction` lists every tracked output in another order than that of `y_ref`.
+ *   `IntegralAction` lists every tracked output in another order than that of `y_ref`, or pairs an
+ *   integrator with an input out of range, listed twice, or that it does not move.
  * - `not_stabilizable`: `(A, B)` is not stabilizable, the loop `A − B·K` of a `Gain`, integrators
  *   included, is not Schur stable (Hurwitz for the continuous gain), or the error dynamics
  *   `(I − M·C)·A` of an `ObserverGain` are not Schur stable.
@@ -710,7 +712,8 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: `sys` is already discrete, or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of `A`, `B`, `C`, `D`, `G`, or `H` is not finite. A singular `R`,
+ * - `non_finite_model`: an entry of `A`, `B`, `C`, `D`, `G`, or `H` is not finite.
+ * - `bad_weights`: the weights, sampled with the plant, as on a discrete plant. A singular `R`,
  *   `R = 0` included, is taken: the sampled cost weighs the input through `Q` over the period.
  * - `not_converged`: the model overflows within one sample period.
  *

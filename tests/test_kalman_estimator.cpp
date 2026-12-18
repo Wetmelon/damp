@@ -392,27 +392,27 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const design::CustomDisturbance bad{.Bd = Matrix<2, 1>{{0.0}, {runtime_nan()}}};
         const auto                      continuous = design::detail::steady_state_target(mass_spring(), kTs, bad);
         CHECK_FALSE(continuous.success);
-        CHECK(continuous.status == design::DesignStatus::bad_weights);
-        CHECK(design::detail::steady_state_target(plant_d(), bad).status == design::DesignStatus::bad_weights);
+        CHECK(continuous.status == design::DesignStatus::non_finite_model);
+        CHECK(design::detail::steady_state_target(plant_d(), bad).status == design::DesignStatus::non_finite_model);
         CHECK(design::detail::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).success);
         //! C_d left out (NY 0) is C_d zero on the plant's outputs: the same target.
         CHECK(within_ulps(design::detail::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).target_d, design::detail::steady_state_target(mass_spring(), kTs, design::CustomDisturbance<2, 1, 1>{.Bd = mass_spring().B}).target_d, 64.0));
     }
 
-    TEST_CASE("a non-finite CustomDisturbance B_d or C_d is refused with bad_weights by every filter design, as by the target") {
-        //! steady_state_target said bad_weights; the filter designs said whatever the NaN met first.
+    TEST_CASE("a non-finite CustomDisturbance B_d or C_d is refused with non_finite_model by every filter design, as by the target") {
+        //! steady_state_target said one status; the filter designs said whatever the NaN met first.
         const double                    nan = runtime_nan(); // at run time, so the guard is not folded
         const design::CustomDisturbance bad_bd{.Bd = Matrix<2, 1>{{0.0}, {nan}}, .Cd = Matrix<1, 1>{{0.0}}, .walk = 0.1};
         const design::CustomDisturbance bad_cd{.Bd = Matrix<2, 1>{{0.0}, {1.0}}, .Cd = Matrix<1, 1>{{nan}}, .walk = 0.1};
         const design::KalmanNoise<2, 1> noise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
         const design::LQRCost<2, 1>     w{.Q = Matrix<2, 2>::identity(), .R = Matrix<1, 1>{{1.0}}};
         for (const auto& bad : {bad_bd, bad_cd}) {
-            CHECK(design::kalman(mass_spring(), kTs, noise, bad).status == design::DesignStatus::bad_weights);
-            CHECK(design::kalman(kPlantD, noise, bad).status == design::DesignStatus::bad_weights);
-            CHECK(design::observer(mass_spring(), kTs, design::ObserverPoles{-20.0, -25.0, -30.0}, bad).status == design::DesignStatus::bad_weights);
-            CHECK(design::observer(kPlantD, design::ObserverGain{.M = Matrix<3, 1>{{0.5}, {1.0}, {0.1}}}, bad).status == design::DesignStatus::bad_weights);
-            CHECK(design::state_feedback(mass_spring(), kTs, w, noise, bad).status == design::DesignStatus::bad_weights);
-            CHECK(design::detail::steady_state_target(mass_spring(), kTs, bad).status == design::DesignStatus::bad_weights);
+            CHECK(design::kalman(mass_spring(), kTs, noise, bad).status == design::DesignStatus::non_finite_model);
+            CHECK(design::kalman(kPlantD, noise, bad).status == design::DesignStatus::non_finite_model);
+            CHECK(design::observer(mass_spring(), kTs, design::ObserverPoles{-20.0, -25.0, -30.0}, bad).status == design::DesignStatus::non_finite_model);
+            CHECK(design::observer(kPlantD, design::ObserverGain{.M = Matrix<3, 1>{{0.5}, {1.0}, {0.1}}}, bad).status == design::DesignStatus::non_finite_model);
+            CHECK(design::state_feedback(mass_spring(), kTs, w, noise, bad).status == design::DesignStatus::non_finite_model);
+            CHECK(design::detail::steady_state_target(mass_spring(), kTs, bad).status == design::DesignStatus::non_finite_model);
         }
     }
 
@@ -422,13 +422,13 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const double nan = runtime_nan();
         auto         nan_a = plant_d();
         nan_a.A(0, 0) = nan;
-        CHECK(design::detail::steady_state_target(nan_a, design::InputDisturbance{}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(nan_a, design::InputDisturbance{}).status == design::DesignStatus::non_finite_model);
         auto nan_b = plant_d();
         nan_b.B(1, 0) = nan;
-        CHECK(design::detail::steady_state_target(nan_b, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(nan_b, design::TrackedOutputs{}).status == design::DesignStatus::non_finite_model);
         auto nan_c = discretize(two_sensors(), kTs).value();
         nan_c.C(1, 1) = nan;
-        CHECK(design::detail::steady_state_target(nan_c, design::TrackedOutputs{{1}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(nan_c, design::TrackedOutputs{{1}}).status == design::DesignStatus::non_finite_model);
         CHECK(design::detail::steady_state_target(plant_d(), design::TrackedOutputs{}).success);
     }
 
@@ -477,7 +477,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         CHECK(undetectable.status == design::DesignStatus::not_detectable);
         CHECK(design::kalman(integrator, design::KalmanNoise{.Q = Matrix{{1e-4}}, .R = Matrix{{1e-6}}}, design::InputDisturbance{.walk = kQd}).success);
 
-        CHECK(design::detail::steady_state_target(kPlantD, design::InputDisturbance{{1}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::detail::steady_state_target(kPlantD, design::InputDisturbance{{1}}).status == design::DesignStatus::bad_index_lists);
         CHECK(design::kalman(mass_spring(), design::KalmanNoise{.Q = kQp, .R = kRn}, design::InputDisturbance{.walk = kQd}).status == design::DesignStatus::invalid_sample_time);
     }
 }
@@ -694,7 +694,7 @@ template<size_t N>
 struct Truth {
     StateSpace<N, 2, 4, double, 4, 4> m{};
     ColVec<N>                         x{};
-    ColVec<4>           y(const ColVec<2>& u) const { return (m.C * x) + (m.D * u); }
+    ColVec<4>                         y(const ColVec<2>& u) const { return (m.C * x) + (m.D * u); }
     void                              step(const ColVec<2>& u, const ColVec<2>& load) { x = (m.A * x) + (m.B * ColVec<2>(u + load)); }
 };
 

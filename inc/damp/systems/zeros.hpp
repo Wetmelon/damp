@@ -57,7 +57,7 @@ struct [[nodiscard]] TransmissionZerosResult {
     damp::array<damp::complex<T>, NX> zeros{};                                     ///< Finite zeros, the first n_zeros entries
     size_t                            n_zeros{0};                                  ///< Number of finite zeros
     bool                              success{false};                              ///< status == DesignStatus::ok
-    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, bad_weights (a non-finite entry), or not_converged (QZ)
+    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, non_finite_model (a non-finite entry), or not_converged (QZ)
 
     /** @brief True when the zeros were found (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -381,7 +381,7 @@ constexpr void transpose_system(SystemPencil<K, T>& P) {
  * A zero of a non-square model exists only for special data (a zero common to every output, a
  * decoupling zero); a generic non-square model has none.
  *
- * Statuses: DesignStatus::bad_weights for a non-finite entry; DesignStatus::not_converged when
+ * Statuses: DesignStatus::non_finite_model for a non-finite entry; DesignStatus::not_converged when
  * the QZ iteration does not converge.
  *
  * @note Compare with MATLAB®'s tzero(sys); matlab::tzero is the alias.
@@ -401,7 +401,7 @@ constexpr TransmissionZerosResult<NX, T> transmission_zeros(const StateSpace<NX,
     const auto finite_entry = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(sys.A, finite_entry) || !mat::all_of(sys.B, finite_entry) || !mat::all_of(sys.C, finite_entry)
         || !mat::all_of(sys.D, finite_entry)) {
-        return detail::refused<Result>(design::DesignStatus::bad_weights);
+        return detail::refused<Result>(design::DesignStatus::non_finite_model);
     }
     Result out{};
     if constexpr (NX == 0) {

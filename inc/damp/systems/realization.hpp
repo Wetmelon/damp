@@ -791,7 +791,7 @@ constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Ma
  * on the units of the input; the entries below that are set to zero. The transform is
  * certified by A and B reconstructing to those tolerances.
  *
- * Statuses: DesignStatus::bad_weights for a model with a non-finite entry;
+ * Statuses: DesignStatus::non_finite_model for a model with a non-finite entry;
  * DesignStatus::not_converged when the certificate fails.
  *
  * @note Compare with MATLAB®'s [Abar, Bbar, Cbar, T, k] = ctrbf(A, B, C), rank = sum(k);
@@ -807,7 +807,7 @@ constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> controllability_staircase(c
     const T                                    norm_a = sys.A.norm();
     const T                                    norm_b = sys.B.norm();
     if (!damp::isfinite(norm_a) || !damp::isfinite(norm_b)) {
-        return detail::set_status(out, design::DesignStatus::bad_weights);
+        return detail::set_status(out, design::DesignStatus::non_finite_model);
     }
     const T                           tol_a = static_cast<T>(NX) * eps<T>() * norm_a;
     const T                           tol_b = static_cast<T>(NX) * eps<T>() * norm_b;

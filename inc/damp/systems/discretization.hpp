@@ -320,7 +320,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
  *
  * Statuses: DesignStatus::invalid_sample_time when @p sampling_time is not finite and
  * positive, or @p sys is discrete at another sample time (or its Ts is negative or not
- * finite); DesignStatus::bad_weights when A, B, or G has a non-finite entry;
+ * finite); DesignStatus::non_finite_model when A, B, or G has a non-finite entry;
  * DesignStatus::singular when Tustin's bilinear factor @f$ I - A T_s/2 @f$ is singular (no
  * silent fallback to ZOH); DesignStatus::invalid_parameter when ω₀ is negative or not finite,
  * or ω₀Ts ≥ π; DesignStatus::not_converged when the discrete model overflows (an unstable
@@ -355,7 +355,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
         return detail::refused<Result>(DesignStatus::invalid_sample_time); // another rate: resample, not discretize
     }
     if (!detail::finite_dynamics(sys)) {
-        return detail::refused<Result>(DesignStatus::bad_weights);
+        return detail::refused<Result>(DesignStatus::non_finite_model);
     }
 
     const auto checked = [](const Result& r) {

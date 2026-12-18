@@ -158,7 +158,7 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
     REQUIRE(a.success);
     REQUIRE(b.success);
     static_assert(std::remove_cvref_t<decltype(a.mpc)>::NI == 8 + 12 && std::remove_cvref_t<decltype(b.mpc)>::NI == 8 + (12 * 2));
-    CHECK(design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::OutputLimits{.outputs = {3}}).status == design::DesignStatus::invalid_parameter); // three readings
+    CHECK(design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::OutputLimits{.outputs = {3}}).status == design::DesignStatus::bad_index_lists); // three readings
 
     MPC          la{a};
     MPC          lb{b};
@@ -625,7 +625,7 @@ TEST_CASE("offset-free MPC rejects an undetectable or unsupported general distur
     CHECK(damp::isfinite(u));
 
     // A controlled output out of range is refused.
-    CHECK(design::mpc<10, 4>(plant.sys, load_weights(), drive_noise(), design::InputDisturbance{.outputs = {3}, .walk = 1.0}).status == design::DesignStatus::bad_output_lists);
+    CHECK(design::mpc<10, 4>(plant.sys, load_weights(), drive_noise(), design::InputDisturbance{.outputs = {3}, .walk = 1.0}).status == design::DesignStatus::bad_index_lists);
 }
 
 namespace {

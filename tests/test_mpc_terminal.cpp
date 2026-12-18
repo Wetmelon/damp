@@ -406,10 +406,10 @@ TEST_CASE_TEMPLATE("maximal_invariant_set refuses a NaN or ±Inf in A, G0 or h0"
     const Matrix<2, 1, T> G0{{T{1}}, {T{-1}}};
     const ColVec<2, T>    h0{T{1}, T{1}};
     for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>(), -damp::test::runtime_inf<T>()}) {
-        CHECK(design::maximal_invariant_set<8>(Matrix<1, 1, T>{{bad}}, G0, h0).status == design::DesignStatus::bad_weights);
-        CHECK(design::maximal_invariant_set<8>(A, Matrix<2, 1, T>{{bad}, {T{-1}}}, h0).status == design::DesignStatus::bad_weights);
+        CHECK(design::maximal_invariant_set<8>(Matrix<1, 1, T>{{bad}}, G0, h0).status == design::DesignStatus::non_finite_model);
+        CHECK(design::maximal_invariant_set<8>(A, Matrix<2, 1, T>{{bad}, {T{-1}}}, h0).status == design::DesignStatus::invalid_parameter);
         const auto set = design::maximal_invariant_set<8>(A, G0, ColVec<2, T>{bad, T{1}});
-        CHECK(set.status == design::DesignStatus::bad_weights);
+        CHECK(set.status == design::DesignStatus::invalid_parameter);
         CHECK_FALSE(set.success);
     }
     CHECK(design::maximal_invariant_set<8>(A, G0, h0).success);

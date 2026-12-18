@@ -852,7 +852,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
 
         //! A Ci that does not pick one output per row is not an IntegralAction's list.
-        CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_index_lists);
 
         //! The bare gains are the design's, MATLAB®'s shape: [K, S, e] with no sample time.
         const auto dlqr = matlab::dlqr(bare.A, bare.B, Matrix<2, 2>::identity(), R);

@@ -256,7 +256,7 @@ TEST_CASE("mhe rejects invalid inputs") {
 
     StateSpace<1, 1, 1, double, 1, 1> nan_b = ok;
     nan_b.B(0, 0) = runtime_nan<double>();
-    CHECK(design::mhe<4>(nan_b, noise).status == design::DesignStatus::bad_weights);
+    CHECK(design::mhe<4>(nan_b, noise).status == design::DesignStatus::non_finite_model);
 
     //! Limits no window can meet: every tick would be infeasible and return a stale estimate.
     CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0}, .lower = {1.0}, .upper = {0.0}}).status == design::DesignStatus::invalid_parameter);
@@ -268,8 +268,8 @@ TEST_CASE("mhe rejects invalid inputs") {
     CHECK(design::mhe<4>(ok, noise, inf_limit).status == design::DesignStatus::invalid_parameter);
 
     //! A state past the plant's, or one listed twice, as design::mpc refuses them.
-    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {1}, .lower = {0.0}}).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0, 0}}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {1}, .lower = {0.0}}).status == design::DesignStatus::bad_index_lists);
+    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0, 0}}).status == design::DesignStatus::bad_index_lists);
 
     //! A softness below 0, or not a number, as design::mpc's.
     CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0}, .lower = {0.0}, .softness = {.lower = {-1.0}}}).status == design::DesignStatus::bad_weights);

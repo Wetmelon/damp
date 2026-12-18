@@ -1153,7 +1153,7 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous, and needs the overload that takes `Ts`.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a `LoopShape` `wc` above 0.99 of the Nyquist frequency π/Ts.
  * - `not_stabilizable`: the loop `LoopShape` fits is not stable on the modes the plant's output shows,
  *   or a mode the output does not show grows. A hidden mode that only integrates is not refused, such

@@ -303,10 +303,10 @@ TEST_SUITE("close_loop") {
         REQUIRE(swapped.success);
         CHECK(worst_error<2>(plant, swapped, tick) < kTol<T>);
 
-        CHECK(design::close_loop(plant, res, design::DrivenReferences{2}).status == design::DesignStatus::bad_weights);
-        CHECK(design::close_loop(plant, res, design::DrivenReferences{1, 1}).status == design::DesignStatus::bad_weights);
-        CHECK(design::close_loop(plant, res, design::MeasuredOutputs{2}).status == design::DesignStatus::bad_output_lists);
-        CHECK(design::close_loop(motor<T>(), current_pi<T>(), design::TrackedOutputs{2}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::close_loop(plant, res, design::DrivenReferences{2}).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::close_loop(plant, res, design::DrivenReferences{1, 1}).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::close_loop(plant, res, design::MeasuredOutputs{2}).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::close_loop(motor<T>(), current_pi<T>(), design::TrackedOutputs{2}).status == design::DesignStatus::bad_index_lists);
         CHECK(design::close_loop(plant, res, design::InnerTicks{0}).status == design::DesignStatus::invalid_parameter);
     }
 
@@ -385,7 +385,7 @@ TEST_SUITE("close_loop") {
         CHECK(design::pid(lag, design::LoopShape{.wc = 50.0}).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::pid(*discretize(lag, 1e-2), design::LoopShape{.wc = 400.0}).status == design::DesignStatus::invalid_parameter); // past Nyquist, 314 rad/s
         const auto refused = design::close_loop(motor<double>(), current_pi<double>(), design::TrackedOutputs{7}, design::MeasuredOutputs{1});
-        CHECK(design::pid(refused, design::LoopShape{.wc = 50.0}).status == design::DesignStatus::bad_output_lists); // the model's own status
+        CHECK(design::pid(refused, design::LoopShape{.wc = 50.0}).status == design::DesignStatus::bad_index_lists); // the model's own status
     }
 
     TEST_CASE_TEMPLATE("an outer PID leaves a mode its reading does not show, unless it grows", T, double, float) {

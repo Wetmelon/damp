@@ -39,14 +39,14 @@ enum class Domain : uint8_t {
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 struct SampledModel {
     StateSpace<NX, NU, NY, T, NW, NV> law{};                    ///< The discrete model
-    DesignStatus                      status{DesignStatus::ok}; ///< ok, invalid_sample_time, bad_weights or not_converged
+    DesignStatus                      status{DesignStatus::ok}; ///< ok, invalid_sample_time, non_finite_model, or not_converged
 };
 
 /**
  * @brief Whether a design takes `sys`: in its own time domain (@p domain plant) or continuous
  *        with a usable @p Ts (sampled), every entry finite.
  * @return invalid_sample_time for a plant in the other time domain or a Ts that is not finite and
- *         positive; bad_weights for a non-finite entry of A, B, C, D, G or H; else ok
+ *         positive; non_finite_model for a non-finite entry of A, B, C, D, G, or H; else ok
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 constexpr DesignStatus plant_status(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, Domain domain) {
@@ -56,7 +56,7 @@ constexpr DesignStatus plant_status(const StateSpace<NX, NU, NY, T, NW, NV>& sys
     const auto finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(sys.A, finite) || !mat::all_of(sys.B, finite) || !mat::all_of(sys.C, finite) || !mat::all_of(sys.D, finite)
         || !mat::all_of(sys.G, finite) || !mat::all_of(sys.H, finite)) {
-        return DesignStatus::bad_weights; // a non-finite plant entry, which discretize would not see on C, D or H
+        return DesignStatus::non_finite_model; // which discretize would not see on C, D, or H
     }
     return DesignStatus::ok;
 }

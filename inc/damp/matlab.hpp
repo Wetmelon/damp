@@ -557,7 +557,7 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> canon(const StateSpace<NX,
 /**
  * @brief MATLAB® canon(sys, type): 'modal' or 'companion' canonical form and its transform
  * @note Forwards to damp::modal_form or damp::companion_form (SISO only); any other type, or
- *       'companion' on a MIMO model, is refused with DesignStatus::bad_weights.
+ *       'companion' on a MIMO model, is refused with DesignStatus::invalid_parameter.
  *       Compare with MATLAB®'s [csys, T] = canon(sys, type).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -572,7 +572,7 @@ canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::string_view type) {
         }
     }
     StateTransformResult<NX, NU, NY, T, NW, NV> refused{};
-    return damp::detail::set_status(refused, design::DesignStatus::bad_weights);
+    return damp::detail::set_status(refused, design::DesignStatus::invalid_parameter);
 }
 
 /**
@@ -888,7 +888,7 @@ template<size_t NX, size_t NI, typename T>
  *        IntegralAction on the outputs @p outputs lists, Q_aug on [x; xi] split into the plant's
  *        weight and the integrators' .Q, and the @p filter given (a KalmanNoise: lqgtrack; none:
  *        lqi). Refused with bad_weights for x–xi cross weights, which design::state_feedback has no
- *        place for, and with bad_output_lists without @p outputs (a Ci that is not a selector).
+ *        place for, and with bad_index_lists without @p outputs (a Ci that is not a selector).
  */
 template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Filter>
 [[nodiscard]] constexpr auto integral_design(
@@ -1209,7 +1209,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * and the IntegralAction's .Q. Cross weights between x and xi are refused with
  * DesignStatus::bad_weights, as design::state_feedback weighs the two apart. Integrates every
  * output. To integrate a subset, add an index list, `lqi(sys, Q, R, {0, 3})`, or an NI×NY selector
- * Ci, one 1 per row and zeros elsewhere (another Ci is refused with bad_output_lists). The integrators
+ * Ci, one 1 per row and zeros elsewhere (another Ci is refused with bad_index_lists). The integrators
  * are unbounded and hold against a clamp (tracking_time 0), as design::state_feedback's
  * IntegralAction{.Q} without limits: a law with them is that call.
  *

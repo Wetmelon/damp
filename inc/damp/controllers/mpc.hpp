@@ -331,7 +331,7 @@ namespace design {
  *   `TrackedOutputs{}` is every output, and `TrackedOutputs{{0}}` on a plant with four outputs
  *   takes a scalar `y_ref`. Without it or a disturbance model the law is a regulator and takes no
  *   `y_ref`. The QP still weights every output, and pulls the ones not listed toward `C·x*`. A list
- *   of every output has to be in the plant's order (`bad_output_lists` otherwise), since the
+ *   of every output has to be in the plant's order (`bad_index_lists` otherwise), since the
  *   runtime then reads `y_ref` as the QP's reference on each. With as many outputs as inputs the
  *   steady state must be unique. With fewer it is the minimum-norm one that holds every `y_ref`.
  *   The design is refused with `singular` when there is none. More outputs than inputs do not
@@ -380,19 +380,18 @@ namespace design {
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete. For a continuous plant, call
  *   `mpc(plant, Ts, …)`.
- * - `bad_output_lists`: a `TrackedOutputs` or a disturbance model lists an output out of range or
- *   twice, a list of every output is not in the plant's order, or a disturbance model lists an
- *   output that the `TrackedOutputs` beside it does not.
- * - `bad_weights`: an entry of the plant, of `B_d`, or of `C_d` that is not finite. Feedthrough on
- *   an output the QP weights or bounds. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
+ * - `bad_index_lists`: a `TrackedOutputs`, a disturbance model, an `OutputLimits`, or a
+ *   `StateLimits` lists an index out of range or twice, a list of every output is not in the plant's
+ *   order, or a disturbance model lists an output that the `TrackedOutputs` beside it does not.
+ * - `non_finite_model`: an entry of the plant, of `B_d`, or of `C_d` that is not finite.
+ * - `bad_weights`: feedthrough on an output the QP weights or bounds. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
  *   that is not finite, symmetric, and positive semidefinite, or a `slack_weight` that is not finite
  *   and positive. `Rdu + Ru` not positive definite under the DARE cost, or a mode on the unit
  *   circle that no weight sees. A negative or non-finite softness. A noise or a `.walk` that
  *   `design::kalman` refuses.
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`
  *,   or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower end above its
- *   upper one). An `OutputLimits` or `StateLimits` index out of range or listed twice.
- *   `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
+ *   upper one). `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
  *   `ObserverPoles` or an entry of an `ObserverGain` that is not finite. An operating point with an
  *   entry that is not finite.
@@ -527,6 +526,7 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
  * - `invalid_sample_time`: the plant is already discrete, or `Ts` is not finite and positive.
  * - `invalid_parameter`: an `InputDelay` or an `OutputDelay` that is negative, not finite, or longer
  *   than its `N·Ts`.
+ * - `non_finite_model`: an entry of the plant that is not finite.
  * - `bad_weights`: a weight that is not finite once the plant is sampled.
  * - `not_converged`: the plant does not discretize, since the model overflows within one period.
  *

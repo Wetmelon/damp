@@ -480,7 +480,7 @@ template<typename Terms, typename... Opts>
  * `IntegralAction{.Q = 80.0, .outputs = {1}}` integrates output 1. Left out, every tracked output
  * is integrated, in order: those of a `TrackedOutputs` beside it, else every output of the plant. A
  * `.Q` whose size is not the number of integrated outputs does not compile, and an output out of
- * range or listed twice is refused with `DesignStatus::bad_output_lists`. The fields it sizes take
+ * range or listed twice is refused with `DesignStatus::bad_index_lists`. The fields it sizes take
  * braces.
  *
  * Beside a `TrackedOutputs`, the integrators are on every tracked output, in the order of `y_ref`,
@@ -490,7 +490,7 @@ template<typename Terms, typename... Opts>
  *
  * A disturbance model can take the offset off the other tracked outputs. It then lists its own
  * outputs, none of them listed here. An output listed here that is not tracked, or that the model
- * lists too, is refused with `DesignStatus::bad_output_lists`. So is a list of every tracked output
+ * lists too, is refused with `DesignStatus::bad_index_lists`. So is a list of every tracked output
  * in another order than that of `y_ref`, since integrator `i` then reads `y_ref(i)`.
  *
  * @par Limits and anti-windup
@@ -533,7 +533,7 @@ template<typename Terms, typename... Opts>
  * loop pairing of decentralized control: pair each integrator with the input that moves its output
  * most (the relative gain array, or the plant's own channels). Left out, the clamps go to every
  * integrator through the pseudo-inverse (see Algorithm). An input out of range or listed twice, or
- * one its integrator does not move, is refused with `DesignStatus::bad_weights`.
+ * one its integrator does not move, is refused with `DesignStatus::bad_index_lists`.
  *
  * @par Reference weight
  * The law also tracks `y_ref` in feedforward: `u = u* − K·[x − x*; ξ]`, where `(x*, u*)` is the

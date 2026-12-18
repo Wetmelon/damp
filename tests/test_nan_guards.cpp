@@ -719,8 +719,8 @@ TEST_SUITE("NaN guards") {
             for (const bool process : {false, true}) {
                 auto m = noisy;
                 (process ? m.G(1, 0) : m.H(0, 0)) = bad;
-                CHECK(design::balanced_realization(m).status == DesignStatus::bad_weights);
-                CHECK(design::balanced_reduction<1>(m).status == DesignStatus::bad_weights);
+                CHECK(design::balanced_realization(m).status == DesignStatus::non_finite_model);
+                CHECK(design::balanced_reduction<1>(m).status == DesignStatus::non_finite_model);
                 CHECK_FALSE(design::hankel_singular_values(m).has_value());
             }
         }
@@ -889,7 +889,7 @@ TEST_SUITE("NaN guards") {
             CHECK(design::classical_dob(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = bad}).status == DesignStatus::invalid_parameter);
             auto broken = plant;
             broken.A(0, 0) = bad;
-            CHECK(design::classical_dob(broken, Ts, design::ClassicalDOBSpec{.q_bandwidth = T{100}}).status == DesignStatus::bad_weights);
+            CHECK(design::classical_dob(broken, Ts, design::ClassicalDOBSpec{.q_bandwidth = T{100}}).status == DesignStatus::non_finite_model);
             const damp::array<T, 2> Bn{T{1}, static_cast<T>(0.5)};
             const damp::array<T, 2> An{T{1}, static_cast<T>(-0.9)};
             const damp::array<T, 1> Qn{static_cast<T>(0.1)};

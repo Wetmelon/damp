@@ -771,11 +771,14 @@ template<typename Result, typename... Opts>
     return option<kind::QPIterations>(QPIterations{10 * (Result::NZ + (2 * (Result::NIB + Result::NDB)) + Result::NS)}, opts...).budget;
 }
 
-/** @brief The listed states are the plant's, each once, inside a box (invalid_parameter), and their softness finite and ≥ 0 (bad_weights); else ok. */
+/** @brief The listed states are the plant's, each once (bad_index_lists), inside a box (invalid_parameter), and their softness finite and ≥ 0 (bad_weights); else ok. */
 template<size_t NX, size_t NXC, typename T>
 constexpr DesignStatus mhe_limits_status(const MHEStateSet<NXC, T>& set) {
-    if (!indices_valid<NX>(set.states) || !set.limits.state.valid()) {
-        return DesignStatus::invalid_parameter; // an index past the plant's states (a delay state's too) or listed twice, or a NaN, infinite, or inverted end
+    if (!indices_valid<NX>(set.states)) {
+        return DesignStatus::bad_index_lists; // an index past the plant's states (a delay state's too) or listed twice
+    }
+    if (!set.limits.state.valid()) {
+        return DesignStatus::invalid_parameter; // a NaN, infinite, or inverted end
     }
     if (!set.softness.valid()) {
         return DesignStatus::bad_weights; // as design::mpc's
@@ -1076,8 +1079,8 @@ template<typename Result, size_t NXE, size_t NU, size_t NY, typename T, size_t N
     if (!damp::finite_positive(model.Ts)) {
         return set_status(art, DesignStatus::invalid_sample_time); // a discrete plant here; a continuous one takes mhe(plant, Ts, …)
     }
-    if (!finite_filter_model(model, noise.Q, noise.R)) {
-        return set_status(art, DesignStatus::bad_weights);
+    if (const DesignStatus st = filter_model_status(model, noise.Q, noise.R); st != DesignStatus::ok) {
+        return set_status(art, st);
     }
     if (const auto st = mhe_limits_status<Result::nx>(set); st != DesignStatus::ok) {
         return set_status(art, st);
@@ -1092,7 +1095,7 @@ template<typename Result, size_t NXE, size_t NU, size_t NY, typename T, size_t N
         return set_status(art, DesignStatus::bad_weights); // feedthrough unsupported
     }
     if (!Bm) {
-        return set_status(art, DesignStatus::bad_weights); // a non-finite B_d
+        return set_status(art, DesignStatus::non_finite_model); // a non-finite B_d
     }
     const auto w = mhe_window_of<Result::nx, Result::nxd, Result::nxw, Result::nd>(model, noise, *Bm);
     if constexpr (Result::nod > 0) {
@@ -1334,12 +1337,14 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete. A continuous one takes `mhe<NH>(plant, Ts, …)`.
- * - `bad_weights`: an entry of the model, the noise, or a measured channel is not finite; there is a
- *   feedthrough, D ≠ 0; a covariance is zero; a StateLimits softness is negative or not finite; or a
- *   disturbance model's `walk` is not positive definite.
- * - `invalid_parameter`: an index in StateLimits is past the plant's states or listed twice; an end of a
- *   StateLimits or a DisturbanceLimits is NaN or ±Inf, or a lower end is above its upper one; the
- *   budget is `QPIterations{0}`; or the operating point has an entry that is not finite.
+ * - `non_finite_model`: an entry of the model or of a measured channel is not finite.
+ * - `bad_weights`: an entry of the noise is not finite; there is a feedthrough, D ≠ 0; a covariance
+ *   is zero; a StateLimits softness is negative or not finite; or a disturbance model's `walk` is not
+ *   positive definite.
+ * - `bad_index_lists`: an index in StateLimits is past the plant's states or listed twice.
+ * - `invalid_parameter`: an end of a StateLimits or a DisturbanceLimits is NaN or ±Inf, or a lower
+ *   end is above its upper one; the budget is `QPIterations{0}`; or the operating point has an entry
+ *   that is not finite.
  * - `not_detectable`: the readings do not detect the disturbance model's d: the rank of
  *   `[A − I, B_d; C, C_d]` is below NX + ND.
  * - `singular`: P∞ or the window Hessian is not positive definite; on `.as<U>()`, a window factor that

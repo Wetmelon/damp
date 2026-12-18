@@ -191,7 +191,7 @@ template<size_t NX, size_t NY, typename T>
  * @note Compare with MATLAB®'s L = place(A', C', p)' and the current estimator's Mx = A \ L.
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  *
- * @return L, M and e; status bad_weights for an entry of A or C that is not finite,
+ * @return L, M and e; status non_finite_model for an entry of A or C that is not finite,
  *         invalid_parameter for a pole that is not finite, not_placeable for an unobservable mode
  *         or a spectrum that cannot be placed (a complex pole without its conjugate, a structure
  *         the readings do not allow), singular for a rank-deficient C (or C A, on a
@@ -202,7 +202,7 @@ template<size_t NX, size_t NY, typename T>
     static_assert(NY <= NX, "A filter cannot place more poles than states (NY <= NX).");
     const auto finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(A, finite) || !mat::all_of(C, finite)) {
-        return refused<PlacedFilterGain<NX, NY, T>>(DesignStatus::bad_weights);
+        return refused<PlacedFilterGain<NX, NY, T>>(DesignStatus::non_finite_model);
     }
     PlacedFilterGain<NX, NY, T> out{};
     const auto                  dual = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), placed);

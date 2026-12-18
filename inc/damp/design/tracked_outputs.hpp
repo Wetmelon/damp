@@ -44,7 +44,7 @@ namespace design {
  *
  * A steady state holds at most one output per input. A list longer than the plant's inputs does not
  * compile, and neither does `TrackedOutputs{}` on a plant with more outputs than inputs. An index
- * out of range or listed twice is refused with `DesignStatus::bad_output_lists`.
+ * out of range or listed twice is refused with `DesignStatus::bad_index_lists`.
  *
  * `NZ` is deduced from the list, `TrackedOutputs{0, 2}` or `TrackedOutputs{{0, 2}}`.
  *

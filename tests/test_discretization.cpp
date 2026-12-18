@@ -201,10 +201,10 @@ TEST_SUITE("Control Design: Discretization") {
                 StateSpace<2, 1, 1, double, 1> in_G = in_B;
                 in_G.B(1, 0) = 1.0;
                 in_G.G(0, 0) = bad;
-                CHECK(discretize(in_A, 0.01, method).status == design::DesignStatus::bad_weights);
-                CHECK(discretize(in_B, 0.01, method).status == design::DesignStatus::bad_weights);
-                CHECK(discretize(in_G, 0.01, method).status == design::DesignStatus::bad_weights);
-                CHECK(discretize(in_A, 0.01, design::InputDelay{0.004}).status == design::DesignStatus::bad_weights);
+                CHECK(discretize(in_A, 0.01, method).status == design::DesignStatus::non_finite_model);
+                CHECK(discretize(in_B, 0.01, method).status == design::DesignStatus::non_finite_model);
+                CHECK(discretize(in_G, 0.01, method).status == design::DesignStatus::non_finite_model);
+                CHECK(discretize(in_A, 0.01, design::InputDelay{0.004}).status == design::DesignStatus::non_finite_model);
             }
         }
     }
@@ -347,8 +347,8 @@ TEST_SUITE("DiscretizationResult") {
         CHECK(discretize(sys, nan).status == DesignStatus::invalid_sample_time);
         CHECK(discretize(sys, inf, DiscretizationMethod::Tustin).status == DesignStatus::invalid_sample_time);
         const StateSpace nan_plant{.A = {{0.0, 1.0}, {-4.0, nan}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-        CHECK(discretize(nan_plant, 0.01).status == DesignStatus::bad_weights); // expm used to return I: Ad = I, Bd = 0
-        CHECK(discretize(nan_plant, 0.01, design::InputDelay{0.004}).status == DesignStatus::bad_weights);
+        CHECK(discretize(nan_plant, 0.01).status == DesignStatus::non_finite_model); // expm used to return I: Ad = I, Bd = 0
+        CHECK(discretize(nan_plant, 0.01, design::InputDelay{0.004}).status == DesignStatus::non_finite_model);
 
         //! Input delay.
         const auto fast = *discretize(sys, 0.1);

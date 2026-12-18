@@ -95,8 +95,9 @@ struct Softness {
  * `design::mhe`.
  *
  * A listed state with both ends left out still has its rows, so `set_limits()` can bound it at run
- * time, in the order of `.states`. An index out of range or listed twice, an end that is not
- * finite, or a lower end above its upper one is refused with `DesignStatus::invalid_parameter`. A
+ * time, in the order of `.states`. An index out of range or listed twice is refused with
+ * `DesignStatus::bad_index_lists`, and an end that is not finite, or a lower end above its upper
+ * one, with `DesignStatus::invalid_parameter`. A
  * negative or non-finite softness is refused with `DesignStatus::bad_weights`.
  */
 template<size_t NXC, typename T = double>

@@ -342,7 +342,7 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  *
  * @par Errors
  * - `invalid_sample_time`: the model is continuous (`Ts == 0`).
- * - `bad_weights`: an entry of the model is not finite.
+ * - `non_finite_model`: an entry of the model is not finite.
  * - `singular`: `B` does not have full column rank, or is too close to losing it (two inputs that
  *   act alike). The limit on its condition number, with columns scaled to unit length, is `1/√ε`:
  *   2900 in `float` and `6.7·10⁷` in `double`. Past it, more than half the digits of `u*` are
@@ -1041,7 +1041,7 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
         }
         const auto rows = selected_outputs<NY>(listed_outputs(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)));
         if (!rows) {
-            return refused<Result>(DesignStatus::bad_output_lists);
+            return refused<Result>(DesignStatus::bad_index_lists);
         }
         return inverse_on<NP>(m.law, *rows);
     }
@@ -1152,8 +1152,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  *
  * @par Errors
  * - `invalid_sample_time`: the model is continuous (`Ts == 0`).
- * - `bad_weights`: an entry of the model is not finite.
- * - `bad_output_lists`: a controlled output is out of range or listed twice.
+ * - `non_finite_model`: an entry of the model is not finite.
+ * - `bad_index_lists`: a controlled output is out of range or listed twice.
  * - `singular`: one of three cases. (1) No input reaches a controlled output. (2) The decoupling
  *   matrix is singular (the model has no vector relative degree for these outputs, or is not
  *   invertible), or its condition number, with rows then columns scaled to unit size, is above

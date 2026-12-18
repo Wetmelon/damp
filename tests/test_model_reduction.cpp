@@ -401,14 +401,14 @@ TEST_SUITE("balanced reduction of a model with negligible Hankel singular values
         }
     }
 
-    TEST_CASE("a non-finite model is refused with bad_weights") {
+    TEST_CASE("a non-finite model is refused with non_finite_model") {
         StateSpace sys{
             .A = Matrix{{-1.0, 0.0}, {0.0, -2.0}},
             .B = Matrix{{1.0}, {1.0}},
             .C = Matrix<1, 2>{{1.0, runtime_nan()}},
         };
-        CHECK(balanced_realization(sys).status == DesignStatus::bad_weights);
-        CHECK(balanced_reduction<1>(sys).status == DesignStatus::bad_weights);
+        CHECK(balanced_realization(sys).status == DesignStatus::non_finite_model);
+        CHECK(balanced_reduction<1>(sys).status == DesignStatus::non_finite_model);
         CHECK_FALSE(hankel_singular_values(sys).has_value());
     }
 } // TEST_SUITE

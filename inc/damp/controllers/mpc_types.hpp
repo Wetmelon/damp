@@ -161,9 +161,9 @@ struct MPCCost {
  * `Softness` gives the range that works.
  *
  * A listed output with both ends left out still has its rows, so `set_limits()` can bound it at run
- * time (`MPCLimits::output`, in the order of `.outputs`). An index out of range or listed twice, an
- * end that is not finite, or a lower end above its upper one is refused with
- * `DesignStatus::invalid_parameter`. A negative or non-finite softness is refused with
+ * time (`MPCLimits::output`, in the order of `.outputs`). An index out of range or listed twice is
+ * refused with `DesignStatus::bad_index_lists`, and an end that is not finite, or a lower end above
+ * its upper one, with `DesignStatus::invalid_parameter`. A negative or non-finite softness is refused with
  * `DesignStatus::bad_weights`.
  *
  * @note Compare with MATLAB®'s `mpc` `OutputVariables` `Min` and `Max`, with `MinECR` and `MaxECR`.

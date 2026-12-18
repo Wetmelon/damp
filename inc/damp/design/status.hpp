@@ -37,13 +37,14 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
     not_detectable,      ///< (A, C) cannot be detected (estimator designs, through the dual), or a disturbance model's augmented [x; d] cannot
     not_converged,       ///< Iteration cap reached, the Schur form did not isolate the stable subspace, or the result overflowed the range of T (a discretization whose unstable mode grows past it within one period)
     singular,            ///< Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance, a target with no unique steady state
-    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, a state, input, or reference index out of range or listed twice, an IntegralAction::paired_inputs entry whose integrator does not move its input, a model or noise entry that is not finite
+    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, a weight or noise entry that is not finite
     not_placeable,       ///< Pole placement cannot assign the requested spectrum
     invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
     invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping, or bandwidth; a limit that is not a box
-    bad_output_lists,    ///< A list of outputs (TrackedOutputs, an .outputs) holds an index outside [0, NY) or one twice, an IntegralAction's or a disturbance model's .outputs lists an output a TrackedOutputs beside it does not, both list the same one, or an IntegralAction lists every tracked output in another order, or an MPC's TrackedOutputs lists every output in another order than the plant's
+    bad_index_lists,     ///< A list of indices (TrackedOutputs, MeasuredOutputs, DrivenReferences, FixedStates, FixedInputs, the .states or .outputs of a limit, an .outputs, an IntegralAction's .paired_inputs) holds an index past what it indexes or one twice; an IntegralAction's or a disturbance model's .outputs lists an output a TrackedOutputs beside it does not, both list the same one, or an IntegralAction lists every tracked output in another order; an MPC's TrackedOutputs lists every output in another order than the plant's; an IntegralAction pairs an integrator with an input it does not move
     not_at_rest,         ///< The plant is a linearization whose point is not an equilibrium of its model, ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would hold a point the plant leaves. design::trim finds a point at rest
     output_offset,       ///< The plant is a linearization about no point (no OperatingPoint, so at the origin) whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about no point reads y as it is and would take that offset for a deviation. OperatingPoint{} names the origin as the point, and its law subtracts it
+    non_finite_model,    ///< An entry of the model is NaN or ±Inf: A, B, C, D, G, or H, a disturbance model's B_d or C_d, a measured disturbance's B_d, or a nonlinear model's f, h, or Jacobian at the point
 };
 
 } // namespace design
@@ -130,7 +131,7 @@ inline void singular() noexcept {
     refuse_failed_design();
 }
 
-/** @brief Refused: the weights are inconsistent (Q / R not symmetric, Q not PSD, R not PD, …), or the model has a non-finite entry. */
+/** @brief Refused: the weights are inconsistent (Q / R not symmetric, Q not PSD, R not PD, …), or one is not finite. */
 inline void bad_weights() noexcept {
     refuse_failed_design();
 }
@@ -157,13 +158,17 @@ inline void invalid_parameter() noexcept {
 }
 
 /**
- * @brief Refused: a list of outputs is out of range or lists one twice, or the .outputs of an IntegralAction and of a disturbance model do not share out the tracked outputs.
+ * @brief Refused: a list of indices holds one past what it indexes or one twice, or two lists do not share out the tracked outputs.
  *
- * Beside a TrackedOutputs each of the two lists outputs the TrackedOutputs beside it lists (every output without one), none listed by
- * both, and an IntegralAction that integrates every tracked output lists them in the
- * TrackedOutputs' order, or leaves .outputs out.
+ * A TrackedOutputs, MeasuredOutputs, DrivenReferences, FixedStates, FixedInputs, a limit's .states or
+ * .outputs, an .outputs, and an IntegralAction's .paired_inputs each list indices into the plant's
+ * outputs, states, or inputs. Beside a TrackedOutputs each of the .outputs of an IntegralAction and of a
+ * disturbance model lists outputs the TrackedOutputs beside it lists (every output without one), none
+ * listed by both, and an IntegralAction that integrates every tracked output lists them in the
+ * TrackedOutputs' order, or leaves .outputs out. An IntegralAction pairs each integrator with an input it
+ * moves.
  */
-inline void bad_output_lists() noexcept {
+inline void bad_index_lists() noexcept {
     refuse_failed_design();
 }
 
@@ -189,6 +194,11 @@ inline void not_at_rest() noexcept {
  * linearizes about the origin as a point, and its law subtracts that output.
  */
 inline void output_offset() noexcept {
+    refuse_failed_design();
+}
+
+/** @brief Refused: an entry of the model is NaN or ±Inf (A, B, C, D, G, H, a disturbance's channels, or a nonlinear model at the point). */
+inline void non_finite_model() noexcept {
     refuse_failed_design();
 }
 
@@ -226,14 +236,17 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
         case design::DesignStatus::invalid_parameter:
             design_refused::invalid_parameter();
             return;
-        case design::DesignStatus::bad_output_lists:
-            design_refused::bad_output_lists();
+        case design::DesignStatus::bad_index_lists:
+            design_refused::bad_index_lists();
             return;
         case design::DesignStatus::not_at_rest:
             design_refused::not_at_rest();
             return;
         case design::DesignStatus::output_offset:
             design_refused::output_offset();
+            return;
+        case design::DesignStatus::non_finite_model:
+            design_refused::non_finite_model();
             return;
         case design::DesignStatus::ok:
         default:

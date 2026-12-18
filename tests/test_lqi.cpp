@@ -190,7 +190,7 @@ TEST_SUITE("LQI") {
 
         // An index past the last output is an inconsistent design input.
         constexpr auto bad = design::state_feedback(sys2, w, design::IntegralAction{.Q = 500.0, .outputs = {2}});
-        static_assert(!bad.success && bad.status == design::DesignStatus::bad_output_lists);
+        static_assert(!bad.success && bad.status == design::DesignStatus::bad_index_lists);
         // A zero Q on the integrators: they are modes at z = 1 the cost does not see (the DARE
         // would give Kᵢ = 0 and closed-loop poles on the unit circle).
         constexpr auto unweighted = design::state_feedback(sys2, design::LQRCost{.Q = w.Q, .R = w.R}, design::IntegralAction{.Q = 0.0, .outputs = {0}});
@@ -334,7 +334,7 @@ TEST_SUITE("LQI status") {
         CHECK(ok.as<float>().Ts == 0.1f);
 
         constexpr auto bad_index = design::state_feedback(make_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}});
-        static_assert(!bad_index.success && bad_index.status == design::DesignStatus::bad_output_lists);
+        static_assert(!bad_index.success && bad_index.status == design::DesignStatus::bad_index_lists);
     }
 }
 
@@ -467,7 +467,7 @@ TEST_SUITE("LQI sampled-data (continuous plant, Ts)") {
         constexpr auto by_index = design::state_feedback(plant, 1e-3, continuous_weights(), design::IntegralAction{.Q = continuous_integral().Q, .outputs = {0}});
         constexpr auto every = design::state_feedback(plant, 1e-3, continuous_weights(), continuous_integral()); // Ci = I on the one output
         static_assert(by_index.success && every.success && by_index.K == every.K);
-        static_assert(design::state_feedback(plant, 1e-3, continuous_weights(), design::IntegralAction{.Q = continuous_integral().Q, .outputs = {1}}).status == design::DesignStatus::bad_output_lists);
+        static_assert(design::state_feedback(plant, 1e-3, continuous_weights(), design::IntegralAction{.Q = continuous_integral().Q, .outputs = {1}}).status == design::DesignStatus::bad_index_lists);
         CHECK(design::state_feedback(plant.as<float>(), 1e-3f, design::LQRCost{.Q = continuous_weights().Q.as<float>(), .R = 1.0f}, design::IntegralAction{.Q = static_cast<float>(continuous_integral().Q)}).success);
 
         //! The discrete-plant form integrates with forward Euler at the plant's Ts, as MATLAB®'s lqi does.
@@ -1254,14 +1254,14 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
             return paired(kPairNoise, design::TrackedOutputs{{0, 1}}, design::IntegralAction{.Q = 5.0, .outputs = {integrated}}, design::InputDisturbance{.outputs = {modelled}, .walk = kPairLoad.walk}).status;
         };
         static_assert(status(0, 1) == ok && status(1, 0) == ok);
-        static_assert(status(0, 0) == bad_output_lists); // both
-        CHECK(status(1, 1) == bad_output_lists);
-        CHECK(status(2, 1) == bad_output_lists); // out of range, as on any list
-        CHECK(status(0, 5) == bad_output_lists);
-        static_assert(paired(design::TrackedOutputs{{1}}, design::IntegralAction{.Q = 5.0, .outputs = {0}}).status == bad_output_lists); // not tracked
-        CHECK(paired(kPairNoise, design::TrackedOutputs{{0}}, design::InputDisturbance{.outputs = {1}, .walk = kPairLoad.walk}).status == bad_output_lists);
+        static_assert(status(0, 0) == bad_index_lists); // both
+        CHECK(status(1, 1) == bad_index_lists);
+        CHECK(status(2, 1) == bad_index_lists); // out of range, as on any list
+        CHECK(status(0, 5) == bad_index_lists);
+        static_assert(paired(design::TrackedOutputs{{1}}, design::IntegralAction{.Q = 5.0, .outputs = {0}}).status == bad_index_lists); // not tracked
+        CHECK(paired(kPairNoise, design::TrackedOutputs{{0}}, design::InputDisturbance{.outputs = {1}, .walk = kPairLoad.walk}).status == bad_index_lists);
         constexpr design::IntegralAction swapped{.Q = Matrix{{5.0, 0.0}, {0.0, 5.0}}, .outputs = {1, 0}};
-        CHECK(paired(design::TrackedOutputs{{0, 1}}, swapped).status == bad_output_lists); // every one, in another order than r's
+        CHECK(paired(design::TrackedOutputs{{0, 1}}, swapped).status == bad_index_lists); // every one, in another order than r's
         CHECK(paired(design::TrackedOutputs{{1, 0}}, swapped).success);
         CHECK(paired(swapped).success); // alone, its list is r's order
         // without a TrackedOutputs the two share every output, r in y's order

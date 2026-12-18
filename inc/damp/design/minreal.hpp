@@ -291,7 +291,7 @@ constexpr Matrix<NY, N, T> restrict_C(
  *         the number of states removed.
  *
  * @par Errors
- * - `bad_weights`: an entry of the model is not finite.
+ * - `non_finite_model`: an entry of the model is not finite.
  * - `not_converged`: a singular value decomposition did not converge.
  *
  * @par Algorithm
@@ -330,7 +330,7 @@ minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>(
     const auto finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(sys.A, finite) || !mat::all_of(sys.B, finite) || !mat::all_of(sys.C, finite) || !mat::all_of(sys.D, finite)
         || !mat::all_of(sys.G, finite) || !mat::all_of(sys.H, finite)) {
-        return detail::refused<Result>(DesignStatus::bad_weights);
+        return detail::refused<Result>(DesignStatus::non_finite_model);
     }
 
     // --- Balance the states: the staircases and the projection run on D⁻¹AD, D⁻¹B, CD, D⁻¹G --

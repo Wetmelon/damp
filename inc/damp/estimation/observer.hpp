@@ -435,7 +435,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   [0, 1], or is below 1 with no objective to weight (`Separated`); an entry of a given gain is not
  *   finite; or the operating point has an entry that is not finite.
  * - `invalid_sample_time`: the plant is not discrete. A continuous one takes `observer(plant, Ts, …)`.
- * - `bad_weights`: an entry of the model or of a measured channel is not finite.
+ * - `non_finite_model`: an entry of the model or of a measured channel is not finite.
  * - `not_placeable`: the poles are on a mode the readings do not observe, a disturbance model's d among
  *   them, or a complex pole comes without its conjugate. With ObserverJordanPoles, also more blocks at a
  *   pole than readings, or a structure the plant does not admit.

@@ -1282,7 +1282,7 @@ private:
 
     /**
      * @brief Whether a model and its noise run: a successful design (@p success, or a model) on a
-     *        Ts finite and positive, with a finite G and a Q, an R, and an H R Hᵀ that factor.
+     *        Ts finite and positive, with a finite G and H and a Q, an R, and an H R Hᵀ that factor.
      *        Otherwise it does not compile when constant-evaluated (the error names the status).
      */
     template<typename U>
@@ -1295,12 +1295,15 @@ private:
     ) {
         const auto finite = [](U v) { return damp::isfinite(v); };
         const bool discrete = damp::finite_positive(model.Ts);
-        const bool factors = mat::all_of(model.G, finite) && detail::factorable_covariance(Q) && detail::factorable_covariance(R)
-                          && detail::factorable_covariance(quadratic_form(model.H, R));
-        const bool ok = success && discrete && factors;
+        const bool finite_g = mat::all_of(model.G, finite) && mat::all_of(model.H, finite); // the model's noise inputs
+        const bool factors = detail::factorable_covariance(Q) && detail::factorable_covariance(R) && detail::factorable_covariance(quadratic_form(model.H, R));
+        const bool ok = success && discrete && finite_g && factors;
         if (!ok && damp::is_constant_evaluated()) {
-            // constant-evaluated (constinit / constexpr): a failed design, a continuous model, or a noise that is not a covariance does not compile
-            detail::refuse_failed_design(!success ? status : (discrete ? design::DesignStatus::bad_weights : design::DesignStatus::invalid_sample_time));
+            // constant-evaluated (constinit / constexpr): a failed design, a continuous model, a G or H that is not finite, or a noise that is not a covariance does not compile
+            detail::refuse_failed_design(
+                !success ? status
+                         : (!discrete ? design::DesignStatus::invalid_sample_time : (finite_g ? design::DesignStatus::bad_weights : design::DesignStatus::non_finite_model))
+            );
         }
         return ok;
     }

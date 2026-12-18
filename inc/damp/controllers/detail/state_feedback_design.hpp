@@ -231,7 +231,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Matrix<NS, NY, T>&                                                 corrected
 ) {
     if (!Bm) {
-        return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::bad_weights); // a non-finite B_d
+        return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::non_finite_model); // a non-finite B_d
     }
     return held_target<D>(sys, Ts, spec, delay, *Bm, &model, corrected);
 }
@@ -329,7 +329,7 @@ constexpr SteadyStateTargetResult<NXF, NU, ND, NZ, T> integrators_share(
  *         or ±Inf, or a lower end above its upper one), a negative tracking time or a fade time
  *         that is not finite and positive; not_converged when the law has integrators and the
  *         pseudo-inverse of its gain on them, which both anti-windups move ξ through, has no SVD;
- *         bad_weights for a pairing with an input out of range or listed twice, or one its
+ *         bad_index_lists for a pairing with an input out of range or listed twice, or one its
  *         integrator does not move (paired_map); else @p law, a failed one as it is
  */
 template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t NDU, size_t NC, typename Fade, size_t NY = 0>
@@ -363,7 +363,7 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
             if (const auto map = paired_map(law.K, pairing.paired_inputs)) {
                 law.integral.paired = *map; // both anti-windups take each input's excess off its own integrator
             } else {
-                return refused<Result>(DesignStatus::bad_weights); // an input out of range or twice, or one its integrator does not move
+                return refused<Result>(DesignStatus::bad_index_lists); // an input out of range or twice, or one its integrator does not move
             }
         }
     }

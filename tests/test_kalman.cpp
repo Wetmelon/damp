@@ -738,9 +738,9 @@ TEST_CASE("design::kalman status: undetectable, continuous, ok") {
         }
         const auto plain = design::kalman(bad, design::KalmanNoise{.Q = Q, .R = R});
         CHECK_FALSE(plain.success);
-        CHECK(plain.status == design::DesignStatus::bad_weights);
+        CHECK(plain.status == design::DesignStatus::non_finite_model);
         const auto with_disturbance = design::kalman(bad, design::KalmanNoise{.Q = Q, .R = R}, design::InputDisturbance{.walk = 1e-3});
-        CHECK(with_disturbance.status == design::DesignStatus::bad_weights);
+        CHECK(with_disturbance.status == design::DesignStatus::non_finite_model);
     }
 }
 
@@ -939,13 +939,13 @@ TEST_CASE("kalman(sys, Ts, noise) dispatch: one discretization, at a valid Ts") 
     //! The plant takes discretize's status: a non-finite entry, or a model past the range of T.
     auto bad = sys;
     bad.B(1, 0) = runtime_nan();
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::non_finite_model);
     bad = sys;
     bad.G(1, 0) = runtime_nan();
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::non_finite_model);
     bad = sys;
     bad.C(0, 0) = runtime_nan(); // not sampled: refused before the DARE
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::non_finite_model);
     bad = sys;
     bad.A = Matrix{{1000.0, 1.0}, {0.0, 1000.0}};
     CHECK(design::kalman(bad, 10.0, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::not_converged);
@@ -976,10 +976,10 @@ TEST_CASE("A plant with no noise inputs takes noise on every state and reading: 
     //! A non-finite entry in the plant is refused on this path too.
     auto bad = bare_d;
     bad.B(1, 0) = runtime_nan(); // a run-time NaN (see the status test above)
-    CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, noise).status == design::DesignStatus::non_finite_model);
     bad = bare_d;
     bad.D(0, 0) = runtime_nan();
-    CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, noise).status == design::DesignStatus::non_finite_model);
 
     //! A plant that declares its noise inputs keeps them: one process input, as written.
     constexpr auto one_input = design::kalman(make_continuous_oscillator(), Ts, design::KalmanNoise{.Q = 0.3, .R = 0.2});

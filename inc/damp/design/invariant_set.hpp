@@ -265,7 +265,8 @@ template<size_t NT_max, size_t NX, typename T>
  *         them only when `success` is true: the rows of a failed design are not an invariant set.
  *
  * @par Errors
- * - `bad_weights`: an entry of `A`, `G0`, or `h0` is NaN or ±Inf.
+ * - `non_finite_model`: an entry of `A` is NaN or ±Inf.
+ * - `invalid_parameter`: an entry of `G0` or `h0` is NaN or ±Inf.
  * - `not_converged`: the limits leave no set with an interior, the set needs more than `NT_max`
  *   facets, or the iteration did not close in `K_max` steps.
  *
@@ -288,8 +289,11 @@ maximal_invariant_set(const Matrix<NX, NX, T>& A, const Matrix<NG, NX, T>& G0, c
     Result out{};
     detail::set_unbounded_offsets(out.h);
     // By its bits: under -ffinite-math-only the sentinel test below may read a NaN hᵢ as unbounded.
-    if (!detail::all_finite(A) || !detail::all_finite(G0) || !detail::all_finite(h0)) {
-        return detail::set_status(out, DesignStatus::bad_weights);
+    if (!detail::all_finite(A)) {
+        return detail::set_status(out, DesignStatus::non_finite_model);
+    }
+    if (!detail::all_finite(G0) || !detail::all_finite(h0)) {
+        return detail::set_status(out, DesignStatus::invalid_parameter); // a limit that is not finite
     }
 
     T g_scale{0}; // the largest live row of G₀ (‖·‖₁): a zero row is zero relative to it

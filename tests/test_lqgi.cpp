@@ -200,7 +200,7 @@ TEST_SUITE("LQGI") {
 
         const auto bad = design::state_feedback(sys2, kW, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, design::IntegralAction{.Q = kIntegral.Q, .outputs = {5}});
         CHECK_FALSE(bad.success);
-        CHECK(bad.status == design::DesignStatus::bad_output_lists);
+        CHECK(bad.status == design::DesignStatus::bad_index_lists);
     }
 
     TEST_CASE("predict holds the integrator against the clamp") {
@@ -347,7 +347,7 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         CHECK(twice.observer.status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(make_continuous_plant(), 0.0, kContinuousWeights, kNoise, kContinuousIntegral).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(make_continuous_plant(), -kTs, kContinuousWeights, kNoise, kContinuousIntegral).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kNoise, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {2}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kNoise, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {2}}).status == design::DesignStatus::bad_index_lists);
     }
 }
 

@@ -185,7 +185,7 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
 - **Steady-state target:** a law that holds `y_ref` through a target holds at most one output per input.
   - A design whose target would hold more does not compile. That is a `TrackedOutputs` or a disturbance model's `.outputs` longer than the number of inputs, or one that lists nothing on a plant with more outputs than inputs. MATLAB® takes the weighted least-squares compromise there, which holds none of them.
   - A regulator (an LQR or an MPC with no `TrackedOutputs` and no disturbance model) holds nothing at `y_ref` and needs no list, unless a `MeasuredDisturbance` makes it hold every output at 0.
-  - An MPC that holds every output takes `y_ref` in the plant's order. A full list in another order is refused (`bad_output_lists`).
+  - An MPC that holds every output takes `y_ref` in the plant's order. A full list in another order is refused (`bad_index_lists`).
   - An MPC or an LQG with a disturbance model always takes `y_ref`, on the model's outputs, and has no regulator form.
 - **MPC, the feedforward `x_ref`, `u_ref`:**
   - It is one point, not a preview. The plan carries it forward on the model over the horizon. A planned trajectory that leaves the model's path, such as a stop the plan has not reached yet, is seen one tick at a time.

@@ -240,7 +240,7 @@ template<size_t NI, size_t NS, size_t NZ, size_t NY, typename T>
 struct OffsetFreeShare {
     damp::array<size_t, NI> integrated{};             ///< The entry of y_ref integrator i reads: the tracked output it is on
     Matrix<NS, NY, T>       corrected{};              ///< The outputs the target holds under d̂, as a map of y (NS = 0: every tracked one)
-    DesignStatus            status{DesignStatus::ok}; ///< bad_output_lists where a list is out of range or has an output twice, or the lists do not share the tracked outputs out
+    DesignStatus            status{DesignStatus::ok}; ///< bad_index_lists where a list is out of range or has an output twice, or the lists do not share the tracked outputs out
 };
 
 /**
@@ -268,7 +268,7 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
             if constexpr (outputs_listed<damp::remove_cvref_t<decltype(option)>> > 0) {
                 const auto rows = selected_outputs<NY>(listed_outputs(option));
                 if (!rows) {
-                    out.status = DesignStatus::bad_output_lists; // out of range or listed twice, as a TrackedOutputs'
+                    out.status = DesignStatus::bad_index_lists; // out of range or listed twice, as a TrackedOutputs'
                     return;
                 }
                 for (size_t i = 0; i < rows->size(); ++i) {
@@ -277,7 +277,7 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
                         ++z;
                     }
                     if (z == NZ || taken[z]) {
-                        out.status = DesignStatus::bad_output_lists; // not tracked, or the other option's
+                        out.status = DesignStatus::bad_index_lists; // not tracked, or the other option's
                         return;
                     }
                     taken[z] = true;
@@ -296,7 +296,7 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
                     out.corrected(i, (*tracked)[z]) = T{1};
                 }
                 if (NI == NZ && i != z) {
-                    out.status = DesignStatus::bad_output_lists; // every tracked output in another order: the integrators read y_ref as it is
+                    out.status = DesignStatus::bad_index_lists; // every tracked output in another order: the integrators read y_ref as it is
                 }
             });
         }
@@ -440,11 +440,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
     const auto rows = selected_outputs<NY>(listed_outputs(spec));
     if (!rows) {
-        return refused<Result>(DesignStatus::bad_output_lists); // a controlled output out of range or listed twice
+        return refused<Result>(DesignStatus::bad_index_lists); // a controlled output out of range or listed twice
     }
     const auto ch = on_late_readings(spec, disturbance_channels(spec, sys, m.law, Ts), sys, Ts, delay); // the filter's: d on a late reading as it was when taken
     if (!mat::all_of(ch.Bd, [](T v) { return damp::isfinite(v); }) || !mat::all_of(ch.Cd, [](T v) { return damp::isfinite(v); })) {
-        return refused<Result>(DesignStatus::bad_weights); // a non-finite B_d or C_d
+        return refused<Result>(DesignStatus::non_finite_model); // a non-finite B_d or C_d
     }
 
     //! [A − I, B; C_z, D_z]: z the listed rows of the law's model, C_{d,z} the same rows of C_d
@@ -599,7 +599,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     using Result = held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>;
     if (!channel) {
         const auto m = sampled_model(sys, Ts, D, delay);
-        return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::bad_weights); // the model's refusal first, as the designs'; else a non-finite B_d
+        return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::non_finite_model); // the model's refusal first, as the designs'; else a non-finite B_d
     }
     using Model = SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>;
     return held_target<D>(sys, Ts, spec, delay, *channel, static_cast<const Model*>(nullptr), corrected);
@@ -613,8 +613,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        every design with the same options holds. Without one (NM = 0) the channel has no
  *        columns: the target without it. With neither a disturbance model nor a TrackedOutputs nor a
  *        MeasuredDisturbance there is nothing to hold, and it does not compile.
- * @return refused as the model is (a sample time, a delay), else with DesignStatus::bad_weights
- *         for a non-finite B_d, or bad_output_lists (offset_free_share)
+ * @return refused as the model is (a sample time, a delay), else with DesignStatus::non_finite_model
+ *         for a non-finite B_d, or bad_index_lists (offset_free_share)
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
 [[nodiscard]] constexpr auto target_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
@@ -751,8 +751,8 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  * - `singular`: NZ = NU and the steady state is not unique, or NZ < NU and no steady state holds
  *   every y_ref (the system is rank deficient).
  * - `not_converged`: the minimum-norm solve (NZ < NU) does not converge.
- * - `bad_weights`: a non-finite entry of the plant, of B_d or C_d, or of a MeasuredDisturbance's B_d.
- * - `bad_output_lists`: a listed output out of range or listed twice, an IntegralAction or a disturbance model lists an output that is not
+ * - `non_finite_model`: a non-finite entry of the plant, of B_d or C_d, or of a MeasuredDisturbance's B_d.
+ * - `bad_index_lists`: a listed output out of range or listed twice, an IntegralAction or a disturbance model lists an output that is not
  *   tracked, or both list the same one.
  * - `invalid_sample_time`: a continuous plant on this form.
  * - `invalid_parameter`: an operating point with an entry that is not finite.

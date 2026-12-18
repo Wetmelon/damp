@@ -465,7 +465,7 @@ namespace detail {
  * Pₙ = Bn/An is the sampled plant with its one-sample ZOH delay removed, y[k+1] = a·y[k] + b·u[k]
  * being Bn = {b}, An = {1, −a}; the runtime supplies that delay by feeding the previous command
  * to Q. Q is NQd − 1 identical first-order sections, Qd = (1 − p·z⁻¹)^(NQd−1) and Qn = {(1 − p)^(NQd−1)},
- * whose step @p q_step = 1 − p the runtime runs them on. Refused with bad_weights for a coefficient
+ * whose step @p q_step = 1 − p the runtime runs them on. Refused with non_finite_model for a coefficient
  * that is not finite, with singular for a leading coefficient of Bn, An, or Qd that is zero to
  * rounding (no causal realization), and with not_stabilizable for a Bn or a Qd that is not
  * Schur-stable (every zero of Bn becomes a pole of Fy).
@@ -481,7 +481,7 @@ constexpr ClassicalDOBResult<NBn, NAn, NQn, NQd, T> classical_dob_from(
     static_assert(NQn == 1 && NQd >= 2, "Q is first-order sections, each (1 − p)/(1 − p·z⁻¹): one numerator coefficient and a denominator of degree NQ ≥ 1.");
     using Result = ClassicalDOBResult<NBn, NAn, NQn, NQd, T>;
     if (!finite_coefficients(Bn) || !finite_coefficients(An) || !finite_coefficients(Qn) || !finite_coefficients(Qd) || !damp::isfinite(q_step)) {
-        return refused<Result>(DesignStatus::bad_weights);
+        return refused<Result>(DesignStatus::non_finite_model);
     }
     if (leading_coefficient_negligible(Bn) || leading_coefficient_negligible(An) || leading_coefficient_negligible(Qd)) {
         return refused<Result>(DesignStatus::singular); // not causally realizable
@@ -631,7 +631,7 @@ constexpr ClassicalDOBResult<NX, NX + 1, 1, NQ + 1, T> classical_dob_spec_of(con
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not continuous, or Ts is not finite and positive.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: `q_bandwidth` is not finite and positive; the plant has feedthrough (D ≠ 0); or
  *   the DisturbanceLimits is not a box (an end is NaN or ±Inf, or the lower end is above the upper one).
  * - `singular`: the sampled plant has no causal inverse, as a leading coefficient is zero to rounding.

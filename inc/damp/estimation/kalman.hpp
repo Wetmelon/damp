@@ -75,11 +75,17 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
         && mat::all_of(sys.G, finite) && mat::all_of(sys.H, finite);
 }
 
-/** @brief True when every entry of the filter's model (A, B, C, D, G, H) and noise (Q, R) is finite. */
+/**
+ * @brief The status of a filter's model and noise: non_finite_model for a non-finite entry of A, B,
+ *        C, D, G, or H, bad_weights for one of Q or R, else ok.
+ */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool finite_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NW, NW, T>& Q, const Matrix<NV, NV, T>& R) {
+[[nodiscard]] constexpr DesignStatus filter_model_status(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NW, NW, T>& Q, const Matrix<NV, NV, T>& R) {
+    if (!finite_model(sys)) {
+        return DesignStatus::non_finite_model;
+    }
     const auto finite = [](T v) { return damp::isfinite(v); };
-    return finite_model(sys) && mat::all_of(Q, finite) && mat::all_of(R, finite);
+    return (mat::all_of(Q, finite) && mat::all_of(R, finite)) ? DesignStatus::ok : DesignStatus::bad_weights;
 }
 
 /** @brief The filter DARE on a discrete model: the plain steady-state Kalman design (see kalman). */
@@ -98,8 +104,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
         return set_status(result, DesignStatus::invalid_sample_time);
     }
     // The DARE never reads B or D, so a non-finite one would ship in result.sys with success.
-    if (!finite_filter_model(sys, Q, R)) {
-        return set_status(result, DesignStatus::bad_weights);
+    if (const DesignStatus st = filter_model_status(sys, Q, R); st != DesignStatus::ok) {
+        return set_status(result, st);
     }
 
     // Compute effective noise covariances accounting for G and H. The result
@@ -338,13 +344,16 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
         if (!damp::isfinite(sys.Ts) || sys.Ts != T{0} || !damp::finite_positive(Ts)) {
             return Model{.status = DesignStatus::invalid_sample_time}; // one discretization, at a valid Ts
         }
+        if (!finite_model(sys)) {
+            return Model{.status = DesignStatus::non_finite_model}; // G too, which the noise's discretization reads
+        }
         const auto plant_d = ::damp::discretize(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, Ts);
         if (!plant_d) {
-            return Model{.status = plant_d.status}; // a non-finite A or B, or an overflow
+            return Model{.status = plant_d.status}; // an overflow
         }
         const auto Qd = discretize_process_noise(sys.A, sys.G, noise.Q, Ts);
         if (!Qd) {
-            return Model{.status = DesignStatus::bad_weights}; // a non-finite G or noise entry
+            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
         }
         return Model{
             .sys = {.A = plant_d->A, .B = plant_d->B, .C = sys.C, .D = sys.D, .G = Matrix<NX, NX, T>::identity(), .H = sys.H, .Ts = Ts},
@@ -427,7 +436,7 @@ constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> widened(
     if (Bm) {
         out.sys.B.template block<NXE, NM>(0, NU) = *Bm;
     } else if (out.success) {
-        out = refused<decltype(out)>(DesignStatus::bad_weights); // a non-finite B_d
+        out = refused<decltype(out)>(DesignStatus::non_finite_model); // a non-finite B_d
     }
     return out;
 }
@@ -438,7 +447,7 @@ constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> widened(
  *        the estimated disturbance (measured_channel; zero on d's rows, which do not move).
  *
  * The filter DARE reads neither B nor D, so M, L, and P are the design's without it: d is not
- * noise. A channel that is not finite (nullopt) refuses the design with DesignStatus::bad_weights.
+ * noise. A channel that is not finite (nullopt) refuses the design with DesignStatus::non_finite_model.
  * With none (NM = 0) the design is returned as it is.
  */
 template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec>
@@ -498,7 +507,8 @@ constexpr ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<true, NXP,
  * and @p channels the disturbance's channels on it when the caller has worked them out, else null.
  *
  * @return The model and its noise; status sampled_model()'s refusal of the plant, Ts, or the delay,
- *         bad_weights for an entry that is not finite (the disturbance's channels included), not_detectable when the augment is not
+ *         non_finite_model for an entry of the model that is not finite (the disturbance's channels
+ *         included), bad_weights for a noise entry that is not, not_detectable when the augment is not
  *         (augment_detectable), bad_weights for a walk of d that is not positive definite (a d
  *         that never moves, whose mode the filter DARE cannot stabilize; an MHE's window, which
  *         regularizes its noise, would hold d̂ fixed), invalid_parameter for a late reading's delay
@@ -525,8 +535,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     if (am.status != DesignStatus::ok) {
         return Model{.status = am.status}; // the plant, Ts, or the delay; a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
     }
-    if (!finite_filter_model(am.plant, noise.Q, noise.R)) {
-        return Model{.status = DesignStatus::bad_weights}; // before the detectability test reads C
+    if (const DesignStatus st = filter_model_status(am.plant, noise.Q, noise.R); st != DesignStatus::ok) {
+        return Model{.status = st}; // before the detectability test reads C
     }
     const auto& ch = am.channels;
     if (!augment_detectable(am.plant.A, am.plant.C, ch.Bd, ch.Cd)) {
@@ -555,7 +565,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         Qc.template block<ND, ND>(NW, NW) = walk;
         const auto Qd = discretize_process_noise(Ac, Gc, Qc, Ts);
         if (!Qd) {
-            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise or channel entry
+            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry: the model and the channels were checked
         }
         for (size_t i = 0; i < NA; ++i) {
             for (size_t j = 0; j < NA; ++j) {
@@ -874,11 +884,12 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete (Ts ≤ 0). There is no continuous-time design.
- * - `bad_weights`: an entry of A, B, C, D, G, H, Q, or R is not finite; Q or R is not symmetric and
- *   positive semidefinite; or the process noise leaves a mode on the unit circle unexcited (GQGᵀ does
- *   not reach it, such as a constant bias with no noise on it), which has no stabilizing filter. With a
- *   disturbance model, also a B_d or C_d that is not finite, or a `walk` that is not positive definite.
- *   With a MeasuredDisturbance, also a B_d that is not finite.
+ * - `non_finite_model`: an entry of A, B, C, D, G, or H is not finite. With a disturbance model, also
+ *   a B_d or C_d that is not finite, and with a MeasuredDisturbance, a B_d that is not finite.
+ * - `bad_weights`: an entry of Q or R is not finite; Q or R is not symmetric and positive
+ *   semidefinite; or the process noise leaves a mode on the unit circle unexcited (GQGᵀ does not reach
+ *   it, such as a constant bias with no noise on it), which has no stabilizing filter. With a
+ *   disturbance model, also a `walk` that is not positive definite.
  * - `not_detectable`: (A, C) is not detectable, so no gain stabilizes the filter; or the readings do not
  *   detect the disturbance model's d. The rank of `[A − I, B_d; C, C_d]`, on the filter's model before d,
  *   is then below that model's states plus ND.
@@ -1002,7 +1013,8 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  * - `invalid_sample_time`: the plant is already discrete, or Ts is not finite and positive.
  * - `invalid_parameter`: `discretize` refuses the delay: it is negative, not finite, or longer than N
  *   samples.
- * - `bad_weights`: an entry of A, B, G, or the noise, which the discretization reads, is not finite.
+ * - `non_finite_model`: an entry of A, B, C, D, G, or H is not finite.
+ * - `bad_weights`: an entry of the noise is not finite.
  * - `not_converged`: the model overflows within one period.
  *
  * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which passes Rn/Ts as the

@@ -125,7 +125,7 @@ TEST_SUITE("Linearization") {
         CHECK(ok.success);
         CHECK(ok.status == design::DesignStatus::ok);
         const auto nan_model = [](const ColVec<1>& x, const ColVec<1>&) { return ColVec<1>{x(0) * runtime_nan()}; };
-        CHECK(design::linearize(nan_model, output, design::OperatingPoint{.x = {1.0}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::linearize(nan_model, output, design::OperatingPoint{.x = {1.0}}).status == design::DesignStatus::non_finite_model);
         CHECK(design::linearize(dynamics, output, design::OperatingPoint{.x = {1.0}}, design::JacobianStep{runtime_nan()}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::linearize(dynamics, output, design::JacobianStep{0.0}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::linearize(dynamics, output, design::JacobianStep{-1e-6}).status == design::DesignStatus::invalid_parameter);
@@ -446,7 +446,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
         };
         const auto lin = design::linearize(Broken{}, design::OperatingPoint{.x = {1.0}, .u = {1.0}});
         CHECK_FALSE(lin.success);
-        CHECK(lin.status == design::DesignStatus::bad_weights);
+        CHECK(lin.status == design::DesignStatus::non_finite_model);
         CHECK_FALSE(lin.at_rest());
     }
 }

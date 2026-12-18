@@ -169,7 +169,7 @@ TEST_CASE("design::state_feedback with TrackedOutputs refuses an output it canno
     CHECK(res.status == design::DesignStatus::singular);
     // An output out of range.
     const auto bad = design::state_feedback(spring_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{2}});
-    CHECK(bad.status == design::DesignStatus::bad_output_lists);
+    CHECK(bad.status == design::DesignStatus::bad_index_lists);
 }
 
 TEST_CASE("design::state_feedback with TrackedOutputs refuses an output no steady state holds, with more inputs than outputs") {
@@ -575,7 +575,7 @@ TEST_SUITE("design::state_feedback dispatch table") {
     TEST_CASE("the sampled design takes discretize's status: a non-finite entry, an overflow") {
         auto bad_plant = kDiPlant;
         bad_plant.A(0, 1) = runtime_nan();
-        CHECK(design::state_feedback(bad_plant, 0.1, kDiW).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(bad_plant, 0.1, kDiW).status == design::DesignStatus::non_finite_model);
         bad_plant.A = Matrix{{1000.0, 1.0}, {0.0, 1000.0}}; // e^(1000·Ts) past the range of double
         CHECK(design::state_feedback(bad_plant, 10.0, kDiW).status == design::DesignStatus::not_converged);
         CHECK(design::state_feedback(bad_plant, 1e-3, kDiW).success); // the same plant at a rate it fits

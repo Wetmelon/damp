@@ -205,12 +205,12 @@ TEST_SUITE("Transmission zeros") {
         CHECK(z.n_zeros == 0);
     }
 
-    TEST_CASE("a non-finite entry is refused as bad_weights") {
+    TEST_CASE("a non-finite entry is refused as non_finite_model") {
         StateSpace<4, 2, 2> bad = kSquare;
         bad.C(1, 2) = runtime_nan();
         const auto z = transmission_zeros(bad);
         CHECK_FALSE(z.success);
-        CHECK(z.status == design::DesignStatus::bad_weights);
+        CHECK(z.status == design::DesignStatus::non_finite_model);
     }
 
     TEST_CASE("float") {

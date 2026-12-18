@@ -91,7 +91,7 @@ concept WalkLike = requires { walk_shape<W>::size; };
  * Beside a `TrackedOutputs`, `outputs` lists which of its outputs `d̂` corrects: every one when it
  * is left out. Beside an `IntegralAction`, each option must list its own outputs, or the call does
  * not compile. An output that both list, or one that is not tracked, is refused with
- * `DesignStatus::bad_output_lists`. A tracked output that neither lists is held by feedforward
+ * `DesignStatus::bad_index_lists`. A tracked output that neither lists is held by feedforward
  * alone, where a load leaves an offset.
  *
  * List the outputs as `InputDisturbance{0, 2}` (or `InputDisturbance{{0, 2}}`).
@@ -278,7 +278,7 @@ PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<
  * `CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}, .walk = q}`. With `Cd` left out, `d` does
  * not reach the measurements directly (@f$C_d = 0@f$). Sizes or a scalar type other than the
  * plant's do not compile. An entry of `Bd` or `Cd` that is not finite is refused with
- * `DesignStatus::bad_weights`.
+ * `DesignStatus::non_finite_model`.
  *
  * `walk` is the random walk of `d`, as in `InputDisturbance`. A scalar walk works in every form.
  * When the only field after `Bd` is a matrix, its shape decides what it is: a square `ND × ND`
@@ -393,7 +393,7 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
  * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take `NX`, `NM`, and the scalar type
  * from the matrix. A scalar is one state's and one input's: `MeasuredDisturbance{.Bd = 0.5}`. `Bd`
  * has one row per plant state, in the plant's scalar type; another size or type does not compile.
- * An entry that is not finite is refused with `DesignStatus::bad_weights`.
+ * An entry that is not finite is refused with `DesignStatus::non_finite_model`.
  *
  * @note Compare with MATLAB®'s measured-disturbance channels (`setmpcsignals`, `'MD'`).
  * @tparam NX Plant state count
@@ -440,7 +440,7 @@ struct DisturbanceChannels {
     Matrix<NX, ND, T>  Bd_c{}; ///< Into the continuous plant (Van Loan of the random walk)
 };
 
-/** @brief Whether a disturbance's channels are finite: B_d on the model and on the continuous plant, and C_d. A filter design refuses one that is not with DesignStatus::bad_weights, as the target's design does. */
+/** @brief Whether a disturbance's channels are finite: B_d on the model and on the continuous plant, and C_d. A filter design refuses one that is not with DesignStatus::non_finite_model, as the target's design does. */
 template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
 [[nodiscard]] constexpr bool finite_channels(const DisturbanceChannels<NX, NXE, NY, ND, T>& ch) {
     const auto finite = [](T v) { return damp::isfinite(v); };
@@ -763,7 +763,7 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
         }
         if (plant.Ts == T{0}) {
             // plant.A has already been sampled, so the exponential fails only on a non-finite B_d; it is
-            // carried into Bd, which every design refuses with bad_weights (finite_channels; the
+            // carried into Bd, which every design refuses with non_finite_model (finite_channels; the
             // target's measured and held channels).
             const auto d = discretize_zoh_impl(StateSpace<NX, ND, 1, T>{.A = plant.A, .B = spec.Bd}, Ts);
             out.Bd.template block<NX, ND>(0, 0) = d ? d->B : spec.Bd;
@@ -881,7 +881,7 @@ struct AugmentedFilterModel {
  * null; they are read only once the model is sampled.
  *
  * @return The model and what it is built from; status sampled_model()'s refusal of the plant, Ts, or
- *         the delay, else bad_weights for a channel that is not finite (a CustomDisturbance's B_d
+ *         the delay, else non_finite_model for a channel that is not finite (a CustomDisturbance's B_d
  *         or C_d), before anything reads it
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
@@ -906,7 +906,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     out.given = (channels != nullptr) ? *channels : disturbance_channels(spec, sys, m.law, Ts);
     out.channels = on_late_readings(spec, out.given, sys, Ts, delay);
     if (!finite_channels(out.given) || !finite_channels(out.channels)) {
-        out.status = DesignStatus::bad_weights;
+        out.status = DesignStatus::non_finite_model;
         return out;
     }
     out.law = disturbance_augment<NWK>(m.law, out.channels.Bd, out.channels.Cd, (D == Domain::plant) ? sys.Ts : Ts);

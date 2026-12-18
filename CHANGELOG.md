@@ -79,6 +79,8 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `LagSpec`'s fields are `.wc`, `.dc_gain_boost`, `.margin_factor`, in the order `LeadLagSpec` has them, so `lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs)` is now `lag({.wc = 20.0, .dc_gain_boost = 10.0}, kTs)` (#546).
 - Breaking: `design::repetitive_binomial<M>(spec, Ts)` is `design::repetitive(spec, Ts, design::BinomialFilter{.half_width = M})`, its half-width a field; `RepetitiveConfig` is `RepetitiveGains`, and the result's `.config` and the runtime's `config()` are `.gains` and `gains()` (#546).
 - `design::pade_delay_1st` and `design::pade_delay_2nd` with `Ts` default their scalar to double, as without it and as every design, where they defaulted to float (#545).
+- Breaking: `DesignStatus` has one value per meaning (#545). A list of indices out of range or listed twice (`FixedStates`, `FixedInputs`, `DrivenReferences`, `StateLimits`, `OutputLimits`, an `IntegralAction`'s `.paired_inputs`) is `bad_index_lists`, which `bad_output_lists` becomes, where it was `bad_weights` or `invalid_parameter`; a `maximal_invariant_set` limit that is not finite and a `matlab::canon` type it does not know are `invalid_parameter`.
+- Breaking: a model with an entry that is NaN or ±Inf (the plant, a disturbance model's `B_d` or `C_d`, a nonlinear model at its point) is refused with the new `DesignStatus::non_finite_model` by every design, `design::linearize` and `design::trim` included, where it was `bad_weights` (#545).
 
 ### Fixed
 

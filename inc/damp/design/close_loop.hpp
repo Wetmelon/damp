@@ -42,8 +42,8 @@ namespace damp::design {
  * outer command drives the `k`-th listed reference. The references you leave out stay yours to set,
  * and the model holds them where they are. Without this option, the outer command drives every
  * reference, in order. Listing more indices than the inner law has references does not compile. An
- * index that is out of range or listed twice is refused with `DesignStatus::bad_weights`. The count
- * is deduced from `DrivenReferences{0, 2}` or `DrivenReferences{.references = {0, 2}}`.
+ * index that is out of range or listed twice is refused with `DesignStatus::bad_index_lists`. The
+ * count is deduced from `DrivenReferences{0, 2}` or `DrivenReferences{.references = {0, 2}}`.
  *
  * @tparam N Number of driven inner references
  */
@@ -72,7 +72,7 @@ DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
  * readings are the plant's `C`, and an input you measure but don't command is a
  * `MeasuredDisturbance`.
  * Listing more indices than the plant has outputs does not compile. An index that is out of range
- * or listed twice is refused with `DesignStatus::bad_output_lists`. The count is deduced from
+ * or listed twice is refused with `DesignStatus::bad_index_lists`. The count is deduced from
  * `MeasuredOutputs{1, 2}` or `MeasuredOutputs{.outputs = {1, 2}}`.
  *
  * @tparam N Number of measured plant outputs
@@ -470,10 +470,9 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  *   law's readings show. Any other mode, such as the position outside a speed loop, is left to the
  *   outer design, even one that grows. An outer `design::pid` takes a mode its own reading does not
  *   show only where that mode does not grow.
- * - `bad_weights`: an index of `DrivenReferences` is out of range or listed twice, or an entry of
- *   the plant is not finite.
- * - `bad_output_lists`: an index of `MeasuredOutputs` or `TrackedOutputs` is out of range or listed
- *   twice.
+ * - `non_finite_model`: an entry of the plant is not finite.
+ * - `bad_index_lists`: an index of `DrivenReferences`, `MeasuredOutputs`, or `TrackedOutputs` is out
+ *   of range or listed twice.
  * - `invalid_sample_time`: the inner law has no sample period, or a discrete plant has a different
  *   one.
  * - `invalid_parameter`: one of three cases. (1) `InnerTicks` is 0. (2) An output that the inner or
@@ -550,11 +549,8 @@ template<PlantModel P, typename Inner, typename... Opts>
         const auto references = detail::selected_outputs<NR>(driven); // each the list, or every index without one
         const auto outputs = detail::selected_outputs<NY>(measured);
         const auto reads = detail::selected_outputs<(Law::reads_state ? NZ : NY)>(tracked);
-        if (!references) {
-            return detail::set_status(out, DesignStatus::bad_weights);
-        }
-        if (!outputs || !reads) {
-            return detail::set_status(out, DesignStatus::bad_output_lists);
+        if (!references || !outputs || !reads) {
+            return detail::set_status(out, DesignStatus::bad_index_lists);
         }
         out.references = *references;
         out.outputs = *outputs;

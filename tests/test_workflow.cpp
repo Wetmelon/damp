@@ -272,8 +272,8 @@ TEST_SUITE("Workflow: design, result, runtime") {
         const auto lqi_bad = design::state_feedback(sys, design::LQRCost{.Q = kQx, .R = kR}, design::IntegralAction{.Q = kQInt, .outputs = {2}});
         const auto lqgi_bad = design::state_feedback(sys, design::LQRCost{.Q = kQx, .R = kR}, design::KalmanNoise{.Q = kQKf, .R = R_kf}, design::IntegralAction{.Q = kQInt, .outputs = {2}});
         CHECK_FALSE(lqi_bad.success);
-        CHECK(lqi_bad.status == design::DesignStatus::bad_output_lists);
+        CHECK(lqi_bad.status == design::DesignStatus::bad_index_lists);
         CHECK_FALSE(lqgi_bad.success);
-        CHECK(lqgi_bad.status == design::DesignStatus::bad_output_lists);
+        CHECK(lqgi_bad.status == design::DesignStatus::bad_index_lists);
     }
 }

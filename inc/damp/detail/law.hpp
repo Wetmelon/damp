@@ -235,19 +235,21 @@ template<bool Success, design::DesignStatus Status, bool Discrete = true>
     } else if constexpr (Status == singular) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::singular: B, R + B'SB or an innovation covariance is rank-deficient, or the target has no unique steady state.");
     } else if constexpr (Status == bad_weights) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q or R is not positive semidefinite (R positive definite for a continuous plant's gain), a model or noise entry is not finite, or a BrysonWeights or IntegralAction tolerance is not finite and positive.");
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q or R is not positive semidefinite (R positive definite for a continuous plant's gain), a weight or noise entry is not finite, or a BrysonWeights or IntegralAction tolerance is not finite and positive.");
     } else if constexpr (Status == not_placeable) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_placeable: pole placement cannot assign the poles given.");
     } else if constexpr (Status == invalid_sample_time) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_sample_time: Ts is 0 or not finite, given with a discrete plant, or missing where the design needs one. A continuous plant's design takes one, design::fn(plant, kTs, ...); a discrete plant's takes none.");
     } else if constexpr (Status == invalid_parameter) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_parameter: a scalar input is outside its domain, or a limit is not a box.");
-    } else if constexpr (Status == bad_output_lists) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_output_lists: a TrackedOutputs or an .outputs lists an output the plant does not have, or one twice, an IntegralAction's or a disturbance model's .outputs lists an output the TrackedOutputs does not, or both list the same one. Each lists its own share of the tracked outputs: TrackedOutputs{{0, 1}}, IntegralAction{.Q = ..., .outputs = {0}}, InputDisturbance{{1}}. An IntegralAction on every tracked output follows the TrackedOutputs' order, or leaves .outputs out.");
+    } else if constexpr (Status == bad_index_lists) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_index_lists: a list of indices (a TrackedOutputs, an .outputs, a limit's .states or .outputs, an IntegralAction's .paired_inputs) lists an index the plant does not have, or one twice, or pairs an integrator with an input it does not move, an IntegralAction's or a disturbance model's .outputs lists an output the TrackedOutputs does not, or both list the same one. Each lists its own share of the tracked outputs: TrackedOutputs{{0, 1}}, IntegralAction{.Q = ..., .outputs = {0}}, InputDisturbance{{1}}. An IntegralAction on every tracked output follows the TrackedOutputs' order, or leaves .outputs out.");
     } else if constexpr (Status == not_at_rest) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_at_rest: its plant is a linearization at a point where the model does not rest, f(x_op, u_op) is not 0 (LinearizationResult::drift), and a law about it would hold a point the plant leaves. Linearize at the point design::trim finds, design::linearize(f, h, design::trim(f, h, ...).operating_point). Where terms of f that cancel at the point round past the bound, give linearize the drift you take for rest, design::RestTolerance{.drift = {...}}.");
     } else if constexpr (Status == output_offset) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::output_offset: its plant is a linearization without an OperatingPoint, at the origin and about no point, whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about no point reads y as it is and would take that offset for a deviation. Name the origin as the point: design::linearize(f, h, design::OperatingPoint{}).");
+    } else if constexpr (Status == non_finite_model) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::non_finite_model: an entry of the plant (A, B, C, D, G, or H), of a disturbance model's B_d or C_d, or of a measured disturbance's B_d is NaN or infinite.");
     } else {
         static_assert(Success, "Law<kRes, T>: kRes failed.");
     }

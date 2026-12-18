@@ -216,10 +216,17 @@ template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
     return used;
 }
 
-/** @brief The bounded states are the model's and the bounded outputs the plant's, each listed once, inside valid boxes. */
+/**
+ * @brief The status of a design's StateLimits and OutputLimits: bad_index_lists for a state past the
+ *        model's or an output past the plant's, or one listed twice, invalid_parameter for a box that
+ *        is not one, else ok.
+ */
 template<size_t NX, size_t NY, size_t NU, size_t NYC, typename T, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr bool mpc_signal_bounds_valid(const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
-    return indices_valid<NX>(c.x_states) && c.limits.state.valid() && indices_valid<NY>(c.y_outputs) && c.limits.output.valid();
+[[nodiscard]] constexpr DesignStatus mpc_signal_bounds_status(const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
+    if (!indices_valid<NX>(c.x_states) || !indices_valid<NY>(c.y_outputs)) {
+        return DesignStatus::bad_index_lists;
+    }
+    return (c.limits.state.valid() && c.limits.output.valid()) ? DesignStatus::ok : DesignStatus::invalid_parameter;
 }
 
 template<size_t NP, size_t NC, size_t NXA, size_t NX, size_t NU, size_t NY, typename T>
@@ -913,8 +920,8 @@ constexpr MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU> mpc_imp
     if (!lim.actuator.valid() || !lim.actuator_rate.valid()) {
         return set_status(art, DesignStatus::invalid_parameter); // as set_limits: a NaN, infinite or inverted limit
     }
-    if (!mpc_signal_bounds_valid<NX, NY>(constraints)) {
-        return set_status(art, DesignStatus::invalid_parameter); // an index past the model's or listed twice, or a bad box
+    if (const DesignStatus bounds = mpc_signal_bounds_status<NX, NY>(constraints); bounds != DesignStatus::ok) {
+        return set_status(art, bounds);
     }
     if (art.max_qp_iterations == 0) {
         return set_status(art, DesignStatus::invalid_parameter); // QPIterations{0}: not one active-set step
@@ -1258,7 +1265,7 @@ template<size_t NU, typename T, typename Delay>
  * @brief Whether the runtime can read y_ref on the outputs @p aim holds: fewer than every output, every
  *        output with no list, or a list of all NY in the plant's order. With every output held
  *        the runtime takes y_ref itself as the QP's reference on each output, so a full list in
- *        another order is refused (DesignStatus::bad_output_lists).
+ *        another order is refused (DesignStatus::bad_index_lists).
  */
 template<size_t NY, typename Aim>
 [[nodiscard]] constexpr bool in_output_order(const Aim& aim) {
@@ -1386,14 +1393,14 @@ template<
     //! d on the plant's states, ZOH'd with a continuous one; none on the delay states
     const auto Bd = measured_channel<D>(sys, Ts, measured, delay);
     if (!Bd) {
-        return refused<Result>(DesignStatus::bad_weights); // a non-finite B_d
+        return refused<Result>(DesignStatus::non_finite_model); // a non-finite B_d
     }
     Result     out{};
     const auto cost = mpc_continuous_cost<D>(sys, measured.Bd, Ts, input_delays_of<NU>(delay, Ts));
     const auto map = held_map_of<NY, T>(held);
     out.mpc = mpc_impl<NP, NC, NM, NT_max>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, point), terminal, budget, cost); // about a point, on the deviations
     out.target = target_at<NID>(held_target<D>(sys, Ts, held, delay, *Bd, &m), point, map);                                                                    // on the QP's model, sampled once
-    out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_output_lists));
+    out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_index_lists));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, Bounds<0, T>{});
 }
@@ -1464,7 +1471,7 @@ template<
     using Result = MPCResult<Law, damp::remove_cvref_t<decltype(kf)>, Target, NID, reference_outputs<Aim, NY>, point_outputs<Point>>; // the filter carries the delay states
     Result out{.observer = kf};
     if (m.status != DesignStatus::ok || !Bm) {
-        return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::bad_weights)); // a delay refused, a non-finite B_d
+        return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::non_finite_model)); // a delay refused, a non-finite B_d
     }
     //! The QP predicts and weighs every output of the law's model (and bounds the ones an OutputLimits lists), the estimate riding B_d and C_d, then the measured d riding its channel
     const auto         cost = mpc_continuous_cost<D>(sys, side_by_side(channels.Bd_c, measured.Bd), Ts, input_delays_of<NU>(in, Ts));
@@ -1481,7 +1488,7 @@ template<
     }
     //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
     out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, &mf, share.corrected), point, map);
-    out = set_status(out, first_failure(kf.status, share.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_output_lists));
+    out = set_status(out, first_failure(kf.status, share.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_index_lists));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, disturbance_limits_of<ND, T>(disturbance_limits));
 }

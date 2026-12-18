@@ -112,7 +112,7 @@ What the gain does not depend on is an option, not part of the cost.
 - An `IntegralAction` and a disturbance model beside it act on those outputs: every one, or the ones each lists in its own `.outputs`.
   - Given both, each lists its own and no output is in both. An output neither lists is tracked in feedforward alone.
   - d̂ moves the target to hold the modelled and the integrated outputs, so it reaches the integrators as no error and the loop's poles are the filter's and the LQI's.
-  - The counts are checked at compile time. The indices are values, so one that is not tracked or that both list is `DesignStatus::bad_output_lists`.
+  - The counts are checked at compile time. The indices are values, so one that is not tracked or that both list is `DesignStatus::bad_index_lists`.
 - Without a `TrackedOutputs`, the tracked outputs are the ones the `IntegralAction` or the disturbance model lists, every output where it lists none. With both, every output is tracked, in y's order.
 - The target is feedforward: u = u* − K·(x − x*). Integrators and a disturbance model add to it and take out what the model misses.
 - An `IntegralAction`'s `reference_weight` scales the feedforward, 1 by default. It is folded into the target's map at design time. At 0 the integrators hold y_ref alone (MATLAB®'s `lqi`), and a `constexpr` design's `Law` holds nothing for it. Where only some of the tracked outputs are integrated, what it leaves out is the share those integrators can supply, so every output still settles at y_ref. It is a field of the `IntegralAction` because only integrators take out the offset a weight other than 1 leaves.

@@ -1117,7 +1117,7 @@ TEST_SUITE("LQ limits") {
         CHECK(law.gains() == kCoupledHeld.K.template as<T>()); // nothing changed
     }
 
-    TEST_CASE("IntegralAction::paired_inputs: an input out of range or paired twice, or one its integrator does not move, is refused with bad_weights (#418)") {
+    TEST_CASE("IntegralAction::paired_inputs: an input out of range or paired twice, or one its integrator does not move, is refused with bad_index_lists (#418, #545)") {
         constexpr auto range = design::state_feedback(coupled(), kTs, kCoupledCost, design::IntegralAction{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .paired_inputs = {0, 2}});
         constexpr auto twice = design::state_feedback(coupled(), kTs, kCoupledCost, design::IntegralAction{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .paired_inputs = {1, 1}});
         constexpr auto unmoved = design::state_feedback(
@@ -1126,9 +1126,9 @@ TEST_SUITE("LQ limits") {
         constexpr auto crossed = design::state_feedback(
             coupled(), kTs, design::Gain{.K = Matrix{{0.0, 0.0, -1.0, -0.5}, {0.0, 0.0, 0.0, -1.0}}}, design::IntegralAction{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .paired_inputs = {0, 1}}
         );
-        static_assert(!range.success && range.status == design::DesignStatus::bad_weights);
-        static_assert(!twice.success && twice.status == design::DesignStatus::bad_weights);
-        static_assert(!unmoved.success && unmoved.status == design::DesignStatus::bad_weights); // integrator 0 does not move input 1
+        static_assert(!range.success && range.status == design::DesignStatus::bad_index_lists);
+        static_assert(!twice.success && twice.status == design::DesignStatus::bad_index_lists);
+        static_assert(!unmoved.success && unmoved.status == design::DesignStatus::bad_index_lists); // integrator 0 does not move input 1
         static_assert(crossed.success);
         constexpr auto tracked = design::state_feedback(coupled(), kTs, kCoupledCost, design::TrackedOutputs{{0, 1}}, kFirstBound, kCoupledPairing); // the outputs from the TrackedOutputs, the pairing kept
         static_assert(tracked.success && tracked.integral.paired == kCoupledPaired.integral.paired && detail::holds_any(tracked.integral.paired));

@@ -43,7 +43,7 @@ namespace damp::design {
  *
  * The other states are free, and the trim moves them from their `OperatingPoint` values, its
  * initial guess. Left out (or `FixedStates{}`), no state is fixed. An index that is out of range or
- * listed twice is refused with `DesignStatus::bad_weights`.
+ * listed twice is refused with `DesignStatus::bad_index_lists`.
  *
  * @tparam N Number of fixed state indices
  */
@@ -76,7 +76,7 @@ FixedStates(size_t (&&)[N]) -> FixedStates<N>;
  *
  * The other inputs are free, and the trim moves them from their `OperatingPoint` values, its
  * initial guess. Left out (or `FixedInputs{}`), no input is fixed. An index that is out of range or
- * listed twice is refused with `DesignStatus::bad_weights`.
+ * listed twice is refused with `DesignStatus::bad_index_lists`.
  *
  * @tparam N Number of fixed input indices
  */
@@ -431,7 +431,7 @@ constexpr TrimResult<NX, NU, NY, T> trim_solve(const F& f, const H& h, const Tri
     auto          J = sys.jacobian(x, u);
     ColVec<NE, T> s = sys.scale(J, x, u);
     if (!mat::all_of(r, finite) || !mat::all_of(s, finite)) {
-        return refused<Result>(DesignStatus::bad_weights); // the model is not finite at the guess
+        return refused<Result>(DesignStatus::non_finite_model); // the model is not finite at the guess
     }
     constexpr T   kMu0 = T{1} / T{32}; // √λ, Marquardt's λ₀ ≈ 10⁻³ relative to D
     ColVec<NE, T> D{};                 // Moré's scaling: each column's largest norm so far
@@ -626,7 +626,7 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
             const auto            held = the<kind::TrackedOutputs>(opts...);
             damp::array<bool, NY> seen{};
             if (!mark_listed(seen, held.outputs)) {
-                return refused<Result>(DesignStatus::bad_output_lists);
+                return refused<Result>(DesignStatus::bad_index_lists);
             }
             for (size_t k = 0; k < NZ; ++k) {
                 problem.tracked[k] = held.outputs[k];
@@ -641,7 +641,7 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
         }
         const auto finite = [](T v) { return damp::isfinite(v); };
         if (!lists) {
-            return refused<Result>(DesignStatus::bad_weights); // an index past its field, or listed twice
+            return refused<Result>(DesignStatus::bad_index_lists); // an index past its field, or listed twice
         }
         for (size_t i = 0; i < NX; ++i) {
             problem.tolerance[i] = tolerance.drift[i];
@@ -766,9 +766,9 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * - `invalid_parameter`: an entry of the guess, the targets, or the `StateDerivative` is not finite,
  *   the `JacobianStep` is not finite and positive, or an entry of the `RestTolerance` is negative
  *   or not finite.
- * - `bad_weights`: the model or its Jacobian is not finite at the guess, or an index of `FixedStates`
- *   or `FixedInputs` is out of range or listed twice.
- * - `bad_output_lists`: an index of `TrackedOutputs` is out of range or listed twice.
+ * - `non_finite_model`: the model or its Jacobian is not finite at the guess.
+ * - `bad_index_lists`: an index of `FixedStates`, `FixedInputs`, or `TrackedOutputs` is out of range or
+ *   listed twice.
  * - `not_converged`: the residual of an equation is past the certificate's bound (Algorithm).
  *
  * @par Algorithm
