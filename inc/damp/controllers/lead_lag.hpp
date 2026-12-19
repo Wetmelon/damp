@@ -605,7 +605,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @return Design result (@ref LeadLagResult), its gain the loop's.
  *
  * @par Errors
- * - `invalid_sample_time`: the plant is continuous (this form takes a continuous one), or `Ts` is not finite and positive.
+ * - `invalid_sample_time`: the plant is discrete (this form takes a continuous one), or `Ts` is not finite and positive.
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
@@ -738,7 +738,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @return Design result (@ref LeadLagResult), its gain the loop's.
  *
  * @par Errors
- * - `invalid_sample_time`: the plant is continuous (this form takes a continuous one), or `Ts` is not finite and positive.
+ * - `invalid_sample_time`: the plant is discrete (this form takes a continuous one), or `Ts` is not finite and positive.
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
@@ -896,7 +896,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @return Design result (@ref LeadLagResult), its gain the loop's.
  *
  * @par Errors
- * - `invalid_sample_time`: the plant is continuous (this form takes a continuous one), or `Ts` is not finite and positive.
+ * - `invalid_sample_time`: the plant is discrete (this form takes a continuous one), or `Ts` is not finite and positive.
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
