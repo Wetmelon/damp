@@ -2795,6 +2795,18 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
         for e in block_symbols(title, c):
             if e.tag == "record":
                 members(page_file("block", title), e, e.findtext("name") or "")
+    # Then every runtime's members, and the type aliases it has, by its name (Law::Tunable, StateFeedback::State): an alias
+    # MrDocs leaves without its comment (Law's, of two specializations) is told by the row of the type's table that names it.
+    for n in (n for _, ns in CATEGORIES["runtime"] for n in ns if n not in CORE_TYPES):
+        page = page_file("runtime", n)
+        rows = [r for b in split_sections(c.records[n][0].find("doc/document"))[0] if b.tag == "code" and (t := md_table(b)) for r in t[1:]]
+        for x in c.records[n]:
+            members(page, x, n)
+            for t in c.members(x, "typedefs"):
+                alias = t.findtext("name") or ""
+                about = brief(t, c) or next((" ".join(r[1:]) for r in rows if re.search(rf"::{alias}\b", html.unescape(r[0]))), "")
+                if about and alias != "option_kind" and once(page, f"{n}::{alias}"):
+                    add(f"{page}#description", f"{n}::{alias}", n, about)
     for h in example_headers():
         m = re.search(r"@brief\s+(.*)", h.read_text(encoding="utf-8"))
         add(f"{GITHUB}/tree/main/{h.parent.relative_to(ROOT).as_posix()}", h.parent.name, "Example", esc(m.group(1).strip()) if m else "", h.parent.parent.name)
