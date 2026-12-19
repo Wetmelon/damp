@@ -129,14 +129,17 @@ struct ActuatorRateLimits {
  * Write each end as a flat brace list with one entry per disturbance state, as in `ActuatorLimits`:
  * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
  *
- * Without this option `d̂` is unbounded. The `Law` and the `::Tunable` of a `constexpr` LQ, MPC, or
- * MHE design then hold no box and no clamp, and `set_limits()` refuses to add one. The dense
- * runtime, `Law<kRes, T>::Dense`, always holds a box, unbounded at first, that `set_limits()` can
- * change (`StateFeedbackLimits::disturbance`, `MPCLimits::disturbance`, `MHELimits::disturbance`).
+ * Without this option `d̂` is unbounded. The `Law` and the `::Tunable` of a `constexpr` LQ, MPC,
+ * MHE, or filter design then hold no box and no clamp, and `set_limits()` refuses to add one. The
+ * dense runtime, `Law<kRes, T>::Dense`, always holds a box, unbounded at first, that `set_limits()`
+ * can change (`StateFeedbackLimits::disturbance`, `MPCLimits::disturbance`, `MHELimits::disturbance`,
+ * `ObserverLimits::disturbance`). On a filter (`design::kalman`, `design::observer`) both its
+ * runtimes clamp: `FixedGainObserver` and the recursive `KalmanFilter`, whose covariance the clamp
+ * leaves as it is.
  * A DOB and an InnovationDOB hold their box at run time in `DOBLimits::disturbance`, which `limits()`
  * reads and `set_limits()` changes.
  *
- * An LQ, MPC, or MHE design without a disturbance model does not compile with this option, and
+ * An LQ, MPC, MHE, or filter design without a disturbance model does not compile with this option, and
  * neither does a design with a count other than its disturbance states (1 on a DOB or an InnovationDOB). Every design
  * refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
  * `DesignStatus::invalid_parameter`.

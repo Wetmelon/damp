@@ -31,6 +31,7 @@
 #include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 namespace detail {
@@ -42,6 +43,7 @@ enum class KalmanSlot : uint8_t {
     filter_covariance,    ///< ObserverResult::P (a gain placed or given: no covariance)
     filter_point,         ///< ObserverResult::operating_point (a design about no point)
     kalman_point,         ///< KalmanFilter's operating point (a design about no point)
+    kalman_box,           ///< KalmanFilter's box on d̂ (no disturbance model, or a `constexpr` design that bounds none)
 };
 
 } // namespace detail
@@ -335,6 +337,26 @@ using ::damp::detail::plant_noise;
 } // namespace detail
 
 /**
+ * @brief Holds a filter's limits: the box its disturbance estimate d̂ is clamped into.
+ *
+ * `ObserverResult::limits` holds the box a design's DisturbanceLimits gave, and the runtimes,
+ * FixedGainObserver and KalmanFilter, read it with `limits()` and move it with `set_limits(lim)`:
+ * `auto l = obs.limits(); l.disturbance.upper(0) = 2.0F; obs.set_limits(l);`.
+ *
+ * @tparam ND The disturbance states (0: `disturbance` is empty)
+ */
+template<size_t ND, typename T = double>
+struct ObserverLimits {
+    Bounds<ND, T> disturbance{}; ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; unbounded without one)
+
+    /** @brief The limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr ObserverLimits<ND, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/**
  * @struct ObserverResult
  * @brief A filter design: its discrete model, the innovation gain M, the predictor gain L = A·M, the
  *        error poles, and for a Kalman gain the noise and the steady-state covariance P.
@@ -343,7 +365,8 @@ using ::damp::detail::plant_noise;
  * `design::state_feedback` or `design::mpc` design with a filter. Its type holds the kind of the gain
  * spec it was designed from, `Spec`: `kind::KalmanNoise` for the steady-state Kalman gain
  * (KalmanResult), `kind::ObserverPoles` for a gain placed at error poles, and `kind::ObserverGain` for a
- * gain given. Every kind holds the model, M, L, and e. The Kalman kind also holds Q, R, and P.
+ * gain given. Every kind holds the model, M, L, e, and the box a DisturbanceLimits gave d̂ (`limits`). The
+ * Kalman kind also holds Q, R, and P.
  *
  * Any kind runs on FixedGainObserver, with the constant gain M (`FixedGainObserver obs{res}` or
  * `Law<kRes, T>`). Only the Kalman kind runs on KalmanFilter (`Law<kRes, T>::Recursive`), which starts
@@ -399,6 +422,7 @@ struct [[nodiscard]] ObserverResult {
     bool                               success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
     [[no_unique_address]] Point        operating_point{};                   ///< The operating point on the filter's model before the disturbance: x_op, then u_op in each input delay state, and y_op in each late reading's (empty without a point)
+    ObserverLimits<ND, T>              limits{};                            ///< The box the runtime clamps d̂ into after each update (from DisturbanceLimits; unbounded without one)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -495,6 +519,7 @@ consteval bool plant_point_fits() {
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, auto Point = false>
 struct HeldKalman {
     static constexpr bool       constant = false;             ///< The matrices are members
+    static constexpr bool       boxed = true;                 ///< A box on d̂ is held, unbounded by default (set_limits)
     static constexpr bool       point = about_point<Point>;   ///< The filter runs about an operating point, held as members
     static constexpr auto       about = Point;                ///< The point parameter itself
     static constexpr PointPlant plant = plant_about<Point>(); ///< The plant the point is of (zeros without one)
@@ -538,6 +563,7 @@ struct ConstantKalman {
     static constexpr auto       process_noise = design.Q;                                                                 ///< What process_noise_covariance() reads
     static constexpr auto       reading_noise = design.R;                                                                 ///< What measurement_noise_covariance() reads
     static constexpr auto       initial_factor = covariance_factor_or_identity(Res.P).template as<T>();                   ///< The factor at construction: of the design's steady-state P
+    static constexpr bool       boxed = bounds_anything(design.limits.disturbance);                                       ///< The design's DisturbanceLimits bounds d̂: a constant box, and a clamp
     static constexpr bool       point = damp::remove_cvref_t<decltype(design)>::kPoint;                                   ///< The design runs about an operating point
     static constexpr auto       about = damp::remove_cvref_t<decltype(design)>::kAbout;                                   ///< The design's point parameter: false, or the plant the point is of
     static constexpr PointPlant plant = damp::remove_cvref_t<decltype(design)>::kPlant;                                   ///< The plant the point is of (zeros without one)
@@ -625,6 +651,7 @@ struct ConstantKalman {
  * | model(), process_noise_covariance(), measurement_noise_covariance(), set_process_noise(Q) | the discrete model, Q, and R; Q replaced at run time |
  * | set_state(x), reset(), reset(x0, P0) | the estimate overwritten; the last input and status forgotten; a restart from an estimate and its covariance |
  * | operating_point(), set_operating_point(op) | the plant's point the filter runs about, and the point moved with the estimate kept |
+ * | limits(), set_limits(lim) | the box the disturbance estimate is clamped into after each update (design::ObserverLimits), from the design's DisturbanceLimits, moved at run time |
  * | valid() | whether the filter runs: its design succeeded, or its model and noise are usable |
  *
  * An update is refused, with the estimate and the covariance unchanged, for a reading that is not finite, an
@@ -634,7 +661,8 @@ struct ConstantKalman {
  * `nis()` reads the normalized innovation squared of the last reading, νᵀ S⁻¹ ν with S = C·P·Cᵀ + R, and
  * `log_likelihood()` its Gaussian log-likelihood. Every update takes an InnovationGate after its R,
  * `kf.update(y, C, R, {.max_nis = 11.34F})`, and rejects a reading whose NIS passes it (`rejected`, nothing
- * changed). `set_process_noise(Q)` replaces Q at run time, except on `Law<kRes, T>::Recursive`.
+ * changed). `set_process_noise(Q)` replaces Q at run time, except on `Law<kRes, T>::Recursive`. A design's
+ * DisturbanceLimits clamps the disturbance estimate after each update taken, and leaves the covariance as it is.
  *
  * The initial covariance, Q, and R may be singular: a state known exactly, or a noise input with no variance.
  * A reading with no noise of its own is a perfect measurement, and the estimate then agrees with it to
@@ -726,6 +754,12 @@ struct KalmanFilter {
             point_ = HeldPoint(result.operating_point.template as<T>());
             u_prev_ = start_input(); // the input held before any predict: the point's
         }
+        if constexpr (kBoxHeld && NDR == ND) {
+            const auto box = result.limits.disturbance.template as<T>();
+            if (box.valid()) {
+                box_ = box; // a design's box is one; a result filled by hand keeps the unbounded one
+            }
+        }
         start_covariance(result.success ? result.P : Matrix<NX, NX, U>::identity());
     }
 
@@ -797,6 +831,9 @@ struct KalmanFilter {
           covariance_valid_(other.covariance_valid_) {
         if constexpr (Store::point) {
             point_ = HeldPoint(other.point_.on_model().template as<T>());
+        }
+        if constexpr (kBoxHeld) {
+            box_ = other.box_.template as<T>();
         }
     }
 
@@ -1025,6 +1062,32 @@ struct KalmanFilter {
         return d;
     }
 
+    /** @brief Returns the box the disturbance estimate is clamped into after each update: the design's DisturbanceLimits, or the last set_limits. */
+    [[nodiscard]] constexpr design::ObserverLimits<ND, T> limits() const { return {held_box()}; }
+
+    /**
+     * @brief Moves the box the disturbance estimate is clamped into after each update.
+     *
+     * The estimate is clamped at the next update taken. On `Law<kRes, T>::Recursive` the box is a constant of
+     * the type, and this does not compile.
+     *
+     * @param lim The new limits: read `limits()`, change an end, and pass it back.
+     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
+     *         end above its upper one, or for a box on a filter without disturbance states.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::ObserverLimits<ND, T>& lim)
+        requires(!Store::constant)
+    {
+        if (!lim.disturbance.valid() || (!kBoxHeld && detail::bounds_anything(lim.disturbance))) {
+            return false;
+        }
+        if constexpr (kBoxHeld) {
+            box_ = Bounds<ND, T>(lim.disturbance);
+        }
+        return true;
+    }
+
     /** @brief Returns whether the last update took its reading (`ok`), refused it (`refused`), or its gate rejected it (`rejected`), with the estimate and the covariance unchanged. */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
@@ -1160,6 +1223,31 @@ private:
 
 
     static constexpr bool kTriangularNoise = detail::noise_factor_is_triangular<NX, NW>; ///< Whether Γ is lower triangular (NW ≥ NX) or the dense G Q½
+    static constexpr bool kBoxed = (ND > 0) && Store::boxed;                             ///< d̂ is clamped into a box after each update taken
+    static constexpr bool kBoxHeld = kBoxed && !Store::constant;                         ///< The box is a member, which set_limits moves
+
+    using Box = detail::maybe<kBoxHeld, Bounds<ND, T>, detail::KalmanSlot::kalman_box>; ///< The box on d̂, where held as a member
+
+    /** @brief The box on d̂ in force: the member, a `constexpr` design's constant, or unbounded where none is held. */
+    [[nodiscard]] constexpr Bounds<ND, T> held_box() const {
+        if constexpr (kBoxHeld) {
+            return box_;
+        } else if constexpr (kBoxed) {
+            return Store::design.limits.disturbance;
+        } else {
+            return Bounds<ND, T>{};
+        }
+    }
+
+    /** @brief Clamps the disturbance estimate into its box, where one is held. */
+    constexpr void hold_disturbance() {
+        if constexpr (kBoxed) {
+            const ColVec<ND, T> d = held_box().saturate(disturbance_estimate());
+            for (size_t i = 0; i < ND; ++i) {
+                x[NXE + i] = d[i];
+            }
+        }
+    }
 
     using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                       ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
     using Point = detail::maybe<Store::point, HeldPoint, detail::KalmanSlot::kalman_point>; ///< The operating point, where the design took one
@@ -1368,7 +1456,7 @@ private:
      */
     template<bool Keep, typename Innovation, typename CMatrix, size_t NYS, typename Gate>
     constexpr UpdateStatus on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise, const Gate& gate) {
-        return detail::correct_estimate(x, [this, innovation, &C, &noise, &gate](ColVec<NX, T>& xhat) {
+        const UpdateStatus taken = detail::correct_estimate(x, [this, innovation, &C, &noise, &gate](ColVec<NX, T>& xhat) {
             const ColVec<NYS, T> nu = innovation(xhat);
             const UpdateStatus   status = detail::sqrt_measurement_update(S_, xhat, nu, C, noise, fit_, gate);
             if constexpr (Keep) {
@@ -1378,6 +1466,10 @@ private:
             }
             return status;
         });
+        if (taken == UpdateStatus::ok) {
+            hold_disturbance(); // a refused or rejected reading changes nothing
+        }
+        return taken;
     }
 
     [[no_unique_address]] Store::Model         sys{};                          ///< The filter's model
@@ -1394,6 +1486,7 @@ private:
     bool                                       model_valid_{Store::constant};  ///< Built from a successful design, or a discrete model whose noise factors; a constant store does not compile otherwise
     bool                                       covariance_valid_{true};        ///< P₀, at construction or the last reset(x0, P0), factored
     [[no_unique_address]] Point                point_{};                       ///< The operating point the deviations are about (a design that took one)
+    [[no_unique_address]] Box                  box_{};                         ///< The box on d̂ (a dense filter with disturbance states; unbounded until a design or set_limits gives one)
 };
 
 /** @brief Deduce the filter from its design, keeping the result's scalar and its operating point: KalmanFilter kf{res.as<float>()}. */

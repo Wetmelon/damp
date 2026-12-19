@@ -543,8 +543,9 @@ TEST_SUITE("Law of a constexpr design") {
 
     TEST_CASE("the innovation costs a filter NY scalars on every store, and ::Dense nothing more (#274, #295)") {
         //! One more output is one more innovation scalar: on a Law, whose model is the type's, and on
-        //! the recursive filter on constants, nothing else grows. ::Tunable is the Law plus its gains,
-        //! and ::Dense grows by its model's and gain's growth and the one scalar.
+        //! the recursive filter on constants, nothing else grows. ::Tunable is the Law plus its gains
+        //! and the whitener of its NIS, and ::Dense grows by its model's, gain's, and whitener's growth
+        //! and the one scalar.
         static constexpr auto kTwoOutputs = [] {
             auto                              s = mass_spring();
             StateSpace<2, 1, 2, double, 2, 2> two{};
@@ -559,11 +560,14 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kTwo, float>::Recursive) == sizeof(Law<kOne, float>::Recursive) + sizeof(float));
         using MaskedOne = detail::ObserverStore<kOne, float, 2, false>;
         using MaskedTwo = detail::ObserverStore<kTwo, float, 2, false>;
-        static_assert(sizeof(Law<kOne, float>::Tunable) == sizeof(Law<kOne, float>) + sizeof(MaskedOne::Model) + sizeof(MaskedOne::Gain));
-        static_assert(sizeof(Law<kTwo, float>::Tunable) == sizeof(Law<kTwo, float>) + sizeof(MaskedTwo::Model) + sizeof(MaskedTwo::Gain));
-        using HeldOne = detail::HeldObserver<2, 1, 1, float>;
-        using HeldTwo = detail::HeldObserver<2, 1, 2, float>;
-        static_assert(sizeof(Law<kTwo, float>::Dense) == sizeof(Law<kOne, float>::Dense) + (sizeof(HeldTwo::Model) - sizeof(HeldOne::Model)) + (sizeof(HeldTwo::Gain) - sizeof(HeldOne::Gain)) + sizeof(float));
+        static_assert(sizeof(Law<kOne, float>::Tunable) == sizeof(Law<kOne, float>) + sizeof(MaskedOne::Model) + sizeof(MaskedOne::Gain) + sizeof(MaskedOne::Whitener));
+        static_assert(sizeof(Law<kTwo, float>::Tunable) == sizeof(Law<kTwo, float>) + sizeof(MaskedTwo::Model) + sizeof(MaskedTwo::Gain) + sizeof(MaskedTwo::Whitener));
+        using HeldOne = detail::HeldObserver<2, 1, 1, float, false, true, true>;
+        using HeldTwo = detail::HeldObserver<2, 1, 2, float, false, true, true>;
+        static_assert(
+            sizeof(Law<kTwo, float>::Dense)
+            == sizeof(Law<kOne, float>::Dense) + (sizeof(HeldTwo::Model) - sizeof(HeldOne::Model)) + (sizeof(HeldTwo::Gain) - sizeof(HeldOne::Gain)) + (sizeof(HeldTwo::Whitener) - sizeof(HeldOne::Whitener)) + sizeof(float)
+        );
         static_assert(ReadsInnovation<Law<kOne, float>::Recursive> && ReadsInnovation<Law<kTwo, float>::Recursive>);
     }
 

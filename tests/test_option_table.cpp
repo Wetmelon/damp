@@ -236,7 +236,7 @@ static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs
 // Estimators
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint>);
+static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits>);
 static_assert(!detail::observer_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a group is a design's: the disturbance model alone here
 static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>);                  // design::observer with a KalmanNoise
 static_assert(takes_exactly<

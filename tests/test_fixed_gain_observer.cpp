@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cmath>
+#include <numbers>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -396,7 +397,7 @@ TEST_SUITE("FixedGainObserver") {
         REQUIRE(kf.success);
 
         FixedGainObserver obs{kf};
-        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<2, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<2, 1, 1, double, 0, damp::detail::HeldObserver<2, 1, 1, double, false, true, true>>>); // a Kalman design's: its NIS
         CHECK((obs.gains() - kf.M).norm() == 0.0);
         const auto ev = compute_eigenvalues<2, double>(current_error(sys.A, sys.C, kf.M)).values;
         CHECK(ev[0].abs() < 1.0);
@@ -497,5 +498,199 @@ TEST_SUITE("FixedGainObserver") {
         obs.set_state(1, T{0}); // one entry, in the same units
         obs.set_state(7, T{5}); // past the state: nothing changes
         CHECK(within_ulps(obs.state(), ColVec{static_cast<T>(0.6), T{0}, static_cast<T>(0.3)}, T{64}, T{1}));
+    }
+}
+
+namespace {
+
+// A double integrator at Ts = 0.01 with a load on its input, read in position: the Kalman designs with and without a
+// box on the load's estimate, and a gain placed on the same model.
+constexpr StateSpace          kCart{.A = Matrix{{1.0, 0.01}, {0.0, 1.0}}, .B = Matrix{{0.00005}, {0.01}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.01};
+constexpr design::KalmanNoise kCartNoise{.Q = Matrix{{1e-6, 0.0}, {0.0, 1e-4}}, .R = Matrix{{1e-4}}};
+constexpr auto                kLoadWalk = design::InputDisturbance{.walk = Matrix{{1e-4}}};
+constexpr auto                kBoxed = design::kalman(kCart, kCartNoise, kLoadWalk, design::DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto                kUnboxed = design::kalman(kCart, kCartNoise, kLoadWalk);
+constexpr auto                kPlacedBoxed = design::observer(kCart, design::ObserverPoles{0.6, 0.65, 0.7}, kLoadWalk, design::DisturbanceLimits{.upper = {0.5}});
+
+// Whether an observer reports the NIS, and takes an InnovationGate with a reading.
+template<typename O>
+constexpr bool reports_nis = requires(const O& o) { o.nis(); };
+template<typename O, typename T>
+constexpr bool takes_gate = requires(O& o, const ColVec<1, T>& y) { o.update(y, InnovationGate<T>{}); };
+
+// νᵀ (C P Cᵀ + H R Hᵀ)⁻¹ ν of a Kalman design, by a solve: the NIS the observer's whitener must give.
+template<typename R>
+double nis_by_solve(const R& res, const ColVec<1>& nu) {
+    const Matrix<1, 1> S = (res.sys.C * res.P * res.sys.C.transpose()) + (res.sys.H * res.R * res.sys.H.transpose());
+    return nu(0) * nu(0) / S(0, 0);
+}
+
+} // namespace
+
+TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
+    TEST_CASE("design::kalman and design::observer take a DisturbanceLimits: the result holds the box, and a box that is not one is refused") {
+        REQUIRE(kBoxed.success);
+        CHECK(kBoxed.limits.disturbance.lower(0) == -0.5);
+        CHECK(kBoxed.limits.disturbance.upper(0) == 0.5);
+        CHECK_FALSE(damp::detail::bounds_anything(kUnboxed.limits.disturbance));
+        REQUIRE(kPlacedBoxed.success);
+        CHECK(kPlacedBoxed.limits.disturbance.upper(0) == 0.5);
+        CHECK(kBoxed.M == kUnboxed.M); // the box is not part of the gain
+        const auto flipped = design::kalman(kCart, kCartNoise, kLoadWalk, design::DisturbanceLimits{.lower = {1.0}, .upper = {-1.0}});
+        CHECK(flipped.status == design::DesignStatus::invalid_parameter);
+        const auto sampled = design::observer(StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}, 0.01, kCartNoise, kLoadWalk, design::DisturbanceLimits{.upper = {0.5}});
+        REQUIRE(sampled.success);
+        CHECK(sampled.limits.disturbance.upper(0) == 0.5);
+        CHECK(kBoxed.template as<float>().limits.disturbance.upper(0) == 0.5F);
+    }
+
+    TEST_CASE_TEMPLATE("the box holds d̂ on every runtime of the design: dense, Law, ::Tunable, and the recursive filter", T, float, double) {
+        // A load of 2 the box holds at 0.5: each runtime's d̂ settles on the box's upper end.
+        FixedGainObserver                  dense{kBoxed.template as<T>()};
+        Law<kBoxed, T>                     law;
+        typename Law<kBoxed, T>::Tunable   tunable;
+        typename Law<kBoxed, T>::Recursive recursive;
+        KalmanFilter                       kf{kBoxed.template as<T>()};
+        ColVec<3, T>                       x{};
+        const ColVec<1, T>                 u{T{0}};
+        for (int k = 0; k < 2000; ++k) {
+            x = ColVec<3, T>{x(0) + static_cast<T>(0.01) * x(1) + static_cast<T>(0.00005) * T{2}, x(1) + static_cast<T>(0.01) * T{2}, T{0}};
+            const ColVec<1, T> y{x(0)};
+            dense.predict(u);
+            dense.update(y);
+            law.predict(u);
+            law.update(y);
+            tunable.predict(u);
+            tunable.update(y);
+            recursive.predict(u);
+            recursive.update(y);
+            kf.predict(u);
+            kf.update(y);
+            CHECK(dense.disturbance_estimate()(0) <= static_cast<T>(0.5));
+            CHECK(recursive.disturbance_estimate()(0) <= static_cast<T>(0.5));
+        }
+        CHECK(dense.disturbance_estimate()(0) == static_cast<T>(0.5));
+        CHECK(law.disturbance_estimate()(0) == static_cast<T>(0.5));
+        CHECK(tunable.disturbance_estimate()(0) == static_cast<T>(0.5));
+        CHECK(recursive.disturbance_estimate()(0) == static_cast<T>(0.5));
+        CHECK(kf.disturbance_estimate()(0) == static_cast<T>(0.5));
+        CHECK(law.limits().disturbance.upper(0) == static_cast<T>(0.5));
+        CHECK(recursive.limits().disturbance.upper(0) == static_cast<T>(0.5));
+    }
+
+    TEST_CASE("set_limits moves the box, refuses one that is not a box, and refuses a box where the observer holds none") {
+        FixedGainObserver obs{kBoxed};
+        auto              lim = obs.limits();
+        lim.disturbance.upper(0) = 0.25;
+        REQUIRE(obs.set_limits(lim));
+        CHECK(obs.limits().disturbance.upper(0) == 0.25);
+        auto flipped = lim;
+        flipped.disturbance.lower(0) = 1.0;
+        CHECK_FALSE(obs.set_limits(flipped));
+        CHECK(obs.limits().disturbance.upper(0) == 0.25); // nothing changed
+        auto nan = lim;
+        nan.disturbance.upper(0) = runtime_nan<double>();
+        CHECK_FALSE(obs.set_limits(nan));
+        KalmanFilter kf{kBoxed};
+        REQUIRE(kf.set_limits(lim));
+        CHECK(kf.limits().disturbance.upper(0) == 0.25);
+        // A ::Tunable of a design without a box holds none, and cannot be given one; one with no change is taken.
+        Law<kUnboxed, double>::Tunable tunable;
+        CHECK_FALSE(tunable.set_limits({.disturbance = lim.disturbance}));
+        CHECK(tunable.set_limits(tunable.limits()));
+        static_assert(sizeof(Law<kBoxed, float>::Tunable) > sizeof(Law<kUnboxed, float>::Tunable)); // the box it has none of
+        static_assert(sizeof(Law<kBoxed, float>) == sizeof(Law<kUnboxed, float>));                  // a constant of the type
+    }
+
+    TEST_CASE("an observer inside a law holds no box of its own: the law clamps d̂") {
+        using Dense = decltype(FixedGainObserver{kUnboxed.as<float>()});
+        using InLaw = FixedGainObserver<3, 1, 1, float, 1, damp::detail::HeldObserver<3, 1, 1, float, false, false>>; // the filter of an LQG's Law::Dense
+        static_assert(std::is_same_v<Dense, FixedGainObserver<3, 1, 1, float, 1, damp::detail::HeldObserver<3, 1, 1, float, false, true, true>>>);
+        static_assert(sizeof(InLaw) < sizeof(Dense)); // no box, no whitener, no NIS
+    }
+
+    TEST_CASE_TEMPLATE("an observer of a Kalman design reports the NIS and the log-likelihood of each reading, on every store", T, float, double) {
+        FixedGainObserver dense{kUnboxed.template as<T>()};
+        Law<kUnboxed, T>  law;
+        CHECK(dense.nis() == T{0});
+        CHECK(dense.log_likelihood() == T{0});
+        const ColVec<1, T> u{T{0}};
+        const ColVec<1, T> y{static_cast<T>(0.013)};
+        dense.predict(u);
+        law.predict(u);
+        const ColVec<1> nu{static_cast<double>(y(0)) - static_cast<double>(dense.state()(0))};
+        dense.update(y);
+        law.update(y);
+        const double eps = std::is_same_v<T, float> ? 1e-4 : 1e-10;
+        const double expected = nis_by_solve(kUnboxed, nu);
+        CHECK(static_cast<double>(dense.nis()) == doctest::Approx(expected).epsilon(eps));
+        CHECK(within_ulps(dense.nis(), law.nis(), T{16}));
+        const double S = (kUnboxed.sys.C * kUnboxed.P * kUnboxed.sys.C.transpose())(0, 0) + (kUnboxed.sys.H * kUnboxed.R * kUnboxed.sys.H.transpose())(0, 0);
+        const double ll = -0.5 * (expected + std::log(S) + std::log(2.0 * std::numbers::pi));
+        CHECK(static_cast<double>(dense.log_likelihood()) == doctest::Approx(ll).epsilon(eps));
+        CHECK(within_ulps(dense.log_likelihood(), law.log_likelihood(), T{64}));
+    }
+
+    TEST_CASE("the observer's NIS is the recursive filter's at the design's steady state") {
+        // Both start at the design's a-priori steady state, P∞ the recursive filter's covariance: the first update reads the same S.
+        FixedGainObserver obs{kUnboxed};
+        KalmanFilter      kf{kUnboxed};
+        const ColVec<1>   y{0.02};
+        obs.update(y);
+        kf.update(y);
+        CHECK(obs.nis() == doctest::Approx(kf.nis()).epsilon(1e-9));
+        CHECK(obs.log_likelihood() == doctest::Approx(kf.log_likelihood()).epsilon(1e-9));
+        CHECK(obs.state()(0) == doctest::Approx(kf.state()(0)).epsilon(1e-9));
+    }
+
+    TEST_CASE_TEMPLATE("a gate rejects a reading whose NIS passes its threshold, with nothing changed; a gate that is not one refuses it", T, float, double) {
+        Law<kBoxed, T>     law;
+        FixedGainObserver  dense{kBoxed.template as<T>()};
+        const ColVec<1, T> u{T{0}};
+        law.predict(u);
+        law.update(ColVec<1, T>{static_cast<T>(0.001)});
+        dense.predict(u);
+        dense.update(ColVec<1, T>{static_cast<T>(0.001)});
+        law.predict(u);
+        dense.predict(u);
+        const auto         held = law.state();
+        const auto         held_innovation = law.innovation();
+        const ColVec<1, T> glitch{T{1}}; // a hundred standard deviations of the reading
+        law.update(glitch, {.max_nis = static_cast<T>(6.63)});
+        dense.update(glitch, u, {.max_nis = static_cast<T>(6.63)});
+        CHECK(law.last_status() == UpdateStatus::rejected);
+        CHECK(dense.last_status() == UpdateStatus::rejected);
+        CHECK(law.state() == held);
+        CHECK(law.innovation() == held_innovation);
+        CHECK(law.nis() > static_cast<T>(6.63)); // the NIS that failed
+        const ColVec<1, T> fine{law.state()(0)};
+        law.update(fine, {.max_nis = static_cast<T>(6.63)});
+        CHECK(law.last_status() == UpdateStatus::ok);
+        CHECK(law.nis() <= static_cast<T>(6.63));
+        for (const T bad : {T{0}, T{-1}, runtime_nan<T>()}) {
+            dense.update(fine, {.max_nis = bad});
+            CHECK(dense.last_status() == UpdateStatus::refused);
+        }
+        dense.reset();
+        CHECK(dense.nis() == T{0});
+    }
+
+    TEST_CASE("a gain placed or given has no NIS and takes no gate: its type holds no whitener") {
+        using Placed = decltype(FixedGainObserver{kPlacedBoxed});
+        static_assert(!reports_nis<Placed> && !takes_gate<Placed, double>);
+        static_assert(reports_nis<Law<kUnboxed, float>> && takes_gate<Law<kUnboxed, float>, float>);
+        static_assert(sizeof(Placed) < sizeof(decltype(FixedGainObserver{kBoxed})));
+    }
+
+    TEST_CASE("set_gains(res) takes a redesign's whitener: the NIS follows the new noise") {
+        FixedGainObserver obs{kUnboxed};
+        const auto        noisier = design::kalman(kCart, design::KalmanNoise{.Q = kCartNoise.Q, .R = Matrix{{4e-4}}}, kLoadWalk);
+        REQUIRE(noisier.success);
+        FixedGainObserver reference{noisier};
+        REQUIRE(obs.set_gains(noisier));
+        const ColVec<1> y{0.02};
+        obs.update(y, ColVec<1>{0.0});
+        reference.update(y, ColVec<1>{0.0});
+        CHECK(obs.nis() == doctest::Approx(reference.nis()).epsilon(1e-12));
     }
 }

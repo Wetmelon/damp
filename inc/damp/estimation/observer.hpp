@@ -12,23 +12,30 @@
  *        placed at ObserverPoles, or given as an ObserverGain
  *
  * One call, the gain spec positional, the options those of every filter design (a disturbance
- * model, a measured disturbance, the delays). design::kalman(plant, [Ts,] noise, opts…) is its
- * searchable name for a KalmanNoise. The result is ObserverResult with the spec's kind in its type,
- * KalmanResult for a noise:
+ * model, a measured disturbance, the delays, a box on the disturbance's estimate). design::kalman(plant,
+ * [Ts,] noise, opts…) is its searchable name for a KalmanNoise. The result is ObserverResult with the
+ * spec's kind in its type, KalmanResult for a noise:
  *
  * @code
  * using namespace damp;
- * constexpr double kTs = 0.01;
- * // the steady-state Kalman gain of a noise
- * static constexpr auto kKf = design::observer(plant, kTs, design::KalmanNoise{.Q = Qc, .R = 1e-4});
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace kPlant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}; // a cart: position and speed, position read
+ * constexpr auto       kPlantD = *discretize(kPlant, kTs);                                                              // the same cart, sampled
+ * // the steady-state Kalman gain of a noise: Q a density on the states, R each reading's variance
+ * static constexpr auto kKf = design::observer(kPlant, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1.0}}, .R = 1e-4});
  * // a gain placed at the error poles, s-plane in rad/s, one per plant state and per disturbance state
- * static constexpr auto kRes = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ * static constexpr auto kRes = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
  * // a gain given, checked on the model: its error dynamics Schur stable
- * static constexpr auto kGiven = design::observer(plant, kTs, design::ObserverGain{.M = M});
+ * static constexpr auto kGiven = design::observer(kPlantD, design::ObserverGain{.M = Matrix{{0.5}, {5.0}}});
  * // discrete plant: z-plane poles
- * static constexpr auto kResD = design::observer(plant_d, design::ObserverPoles{0.6, 0.65});
- * static constinit Law<kRes, float> obs;   // the FixedGainObserver on the design's nonzeros
- * // each tick: auto xhat = obs.step(y, u);
+ * static constexpr auto kResD = design::observer(kPlantD, design::ObserverPoles{0.6, 0.65});
+ * static constinit Law<kRes, float> obs; // the FixedGainObserver on the design's nonzeros
+ *
+ * // Each tick, with the position read and the force applied over the period before it
+ * float tick(float position, float u_last) {
+ *     const auto x_hat = obs.step(ColVec{position}, ColVec{u_last}); // [position, speed, load]
+ *     return x_hat(2);
+ * }
  * @endcode
  */
 
@@ -428,12 +435,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   same without it. Predict with [u; d].
  * - `OperatingPoint`: the result carries the point as `operating_point`, on the filter's model before the
  *   disturbance. The runtime forms u − u_op and y − y_op itself, and its estimate is absolute.
+ * - `DisturbanceLimits`: the result holds the box as `limits.disturbance`, which FixedGainObserver clamps
+ *   d̂ into after each update. The gain is the same without it.
  *
  * @par Errors
  * - `invalid_parameter`: a pole is not finite, which is checked first; the blocks of an
  *   ObserverJordanPoles do not add up to the poles the filter places; its `objective_weight` is outside
  *   [0, 1], or is below 1 with no objective to weight (`Separated`); an entry of a given gain is not
- *   finite; or the operating point has an entry that is not finite.
+ *   finite; the operating point has an entry that is not finite; or the DisturbanceLimits is not a box.
  * - `invalid_sample_time`: the plant is not discrete. A continuous one takes `observer(plant, Ts, …)`.
  * - `non_finite_model`: an entry of the model or of a measured channel is not finite.
  * - `not_placeable`: the poles are on a mode the readings do not observe, a disturbance model's d among

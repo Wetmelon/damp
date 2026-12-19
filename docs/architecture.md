@@ -291,7 +291,7 @@ No design can check the kind of a number given to it.
   - `ActuatorLimits` and `ActuatorRateLimits`.
   - An `IntegralAction`'s and an `AntiWindup`'s `.limits`.
   - A `DemandLimit`.
-  - `DisturbanceLimits` on the d̂ of an LQG or MPC with a disturbance model, or a DOB's.
+  - `DisturbanceLimits` on the d̂ of an LQG, an MPC, or a filter with a disturbance model, or a DOB's.
   - An ESC's `OperatingPointLimits` ([#228](https://github.com/Wetmelon/damp/issues/228)).
 
 ### Reading and setting them
@@ -323,6 +323,7 @@ A law's limits struct starts with `actuator`, and a design result holds the same
 | PR's | Also `resonant`, its resonant sum in u's units, from `AntiWindup` |
 | ESC's | `actuator`, `operating_point` (from `OperatingPointLimits`) |
 | `MHELimits` | `state`, the bounds of the states its `StateLimits` lists, and `disturbance`, those of d̂ with a disturbance model, hard rows of the window |
+| `ObserverLimits` | `disturbance`, the box a filter's d̂ is clamped into after each update (`FixedGainObserver`, `KalmanFilter`) |
 | `RLSLimits` | `parameters`, the box its `ParameterLimits` gives |
 
 - The MHE reads and sets its limits the same way; `design::mhe` takes `kalman`'s disturbance models, and a `DisturbanceLimits` on d̂.

@@ -1477,10 +1477,10 @@ TEST_SUITE("Operating point designs") {
         static_assert(sizeof(decltype(FixedGainObserver{kKfPlain})) < sizeof(decltype(FixedGainObserver{kKfAbout})));
         static_assert(sizeof(decltype(KalmanFilter{kKf})) < sizeof(decltype(KalmanFilter{kKfP})));
         static_assert(sizeof(Law<kKfP, float>::Recursive) == sizeof(Law<kKf, float>::Recursive));
-        static_assert(sizeof(Law<kKfLate, float>) == sizeof(Law<kKfLatePlain, float>));                                                                       // the point, and the plant it is of: constants of the type
-        static_assert(sizeof(Law<kKfLate, float>::Tunable) < sizeof(decltype(FixedGainObserver{kKfLate.as<float>()})));                                       // ::Tunable holds the point's columns, the plant it is of a constant
-        static_assert(sizeof(Law<kLqrSpeedHand, float>::Dense) < sizeof(Law<kLqrSpeed, float>::Dense));                                                       // the demand box less the point: held only about one
-        static_assert(std::is_same_v<decltype(FixedGainObserver{kKf}), FixedGainObserver<2, 1, 1, double, 0, detail::HeldObserver<2, 1, 1, double, false>>>); // no point: the type it was
+        static_assert(sizeof(Law<kKfLate, float>) == sizeof(Law<kKfLatePlain, float>));                                                                                   // the point, and the plant it is of: constants of the type
+        static_assert(sizeof(Law<kKfLate, float>::Tunable) < sizeof(decltype(FixedGainObserver{kKfLate.as<float>()})));                                                   // ::Tunable holds the point's columns, the plant it is of a constant
+        static_assert(sizeof(Law<kLqrSpeedHand, float>::Dense) < sizeof(Law<kLqrSpeed, float>::Dense));                                                                   // the demand box less the point: held only about one
+        static_assert(std::is_same_v<decltype(FixedGainObserver{kKf}), FixedGainObserver<2, 1, 1, double, 0, detail::HeldObserver<2, 1, 1, double, false, true, true>>>); // no point: the type it was, a Kalman design's with its NIS
         static_assert(std::is_same_v<decltype(kTgPlain), const detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqgDistHand.target)>, detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         CHECK(kLqgDistHand.target.success);

@@ -229,7 +229,7 @@ Every law follows the same contract:
   - A PID's `step(r, y, dt)` multiplies the rate by that measured `dt`.
 - **A limit the design leaves out costs nothing** on a `constexpr` design's `Law<kRes, T>` and its `::Tunable`: no clamp in the tick and no RAM.
   - `limits()` reads it back unbounded, and the `::Tunable`'s `set_limits()` refuses to add it: it returns `false` and changes nothing.
-  - That holds for the actuator limit, the move limit, a PID's integral limit, a PR's resonant limit, an LQ law's integrator and demand limits, the `DisturbanceLimits` of an LQG or MPC with a disturbance model, and an ESC's `OperatingPointLimits`.
+  - That holds for the actuator limit, the move limit, a PID's integral limit, a PR's resonant limit, an LQ law's integrator and demand limits, the `DisturbanceLimits` of an LQG, an MPC, or a filter with a disturbance model, and an ESC's `OperatingPointLimits`.
   - The `Law` holds the limits it has as constants of the type, with no `set_limits()`. An MPC's `Law` keeps them in RAM with its QP data.
   - For a law that must gain a limit at run time, use `::Dense`. It holds every limit, unbounded until set. A design made at startup deploys as `::Dense` too.
 
@@ -249,7 +249,7 @@ Every law follows the same contract:
 | `DOB` | `DisturbanceLimits`, on `d̂` alone; the command it returns is not clamped | The estimate takes the input reported |
 | `Cascade` | Inner law's limits (`limits()`, `set_limits()`); outer law keeps its own | The outer law holds at the last command the inner loop could follow, while the inner command is on its actuator limit or its move limit |
 
-A limit on a law's memory is in that memory's units. `PIDLimits::integral` bounds a PID's I term, in output units. `IntegralAction::limits` (`limits().integral` at run time) bounds `ξ ≈ ∫e·dt` on the LQ laws. `DisturbanceLimits` (`limits().disturbance`) bounds `d̂`, in `d`'s units, on an LQG, an MPC, or an MHE with a disturbance model, and on a DOB or an InnovationDOB. An `ActuatorRateLimits` is a rate per second on every law that takes one, as a `SlewLimiter`'s rates are, and each runtime multiplies it by its period.
+A limit on a law's memory is in that memory's units. `PIDLimits::integral` bounds a PID's I term, in output units. `IntegralAction::limits` (`limits().integral` at run time) bounds `ξ ≈ ∫e·dt` on the LQ laws. `DisturbanceLimits` (`limits().disturbance`) bounds `d̂`, in `d`'s units, on an LQG, an MPC, or an MHE with a disturbance model, on a `FixedGainObserver` or a `KalmanFilter` of a filter design with one, and on a DOB or an InnovationDOB. An `ActuatorRateLimits` is a rate per second on every law that takes one, as a `SlewLimiter`'s rates are, and each runtime multiplies it by its period.
 
 A limit on a **state** or an **output** needs a prediction:
 

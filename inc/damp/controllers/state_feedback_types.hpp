@@ -89,7 +89,7 @@ struct runtime_estimator {
 /** @brief An ObserverResult, any kind, runs as the FixedGainObserver of its sizes (its fixed gain M), in the runtime's scalar @p T. */
 template<size_t NXK, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, typename T>
 struct runtime_estimator<design::ObserverResult<NXK, NU, NY, U, NW, NV, ND, Spec, OP>, T> {
-    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, OP>>; ///< The observer and the disturbance, about the design's point where it took one
+    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, OP, ND == 0>>; ///< The observer and the disturbance, about the design's point where it took one; the law holds the box on d̂ (without d, the default's type)
 };
 
 /** @brief The runtime of a design's filter half (`Filter`: an ObserverResult or NoEstimator), in the scalar @p T. */
@@ -105,7 +105,7 @@ struct held_estimator {
 /** @brief A FixedGainObserver on any store: the one of its sizes on members. */
 template<size_t NXK, size_t NU, size_t NY, typename T, size_t ND, typename Store>
 struct held_estimator<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
-    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, Store::about>>; ///< The observer of these sizes, on members, about the same plant's point
+    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, Store::about, ND == 0>>; ///< The observer of these sizes, on members, about the same plant's point; the law holds the box on d̂
 };
 
 /** @brief The estimator @p E on members: what a design's filter half runs as (runtime_estimator_t), whatever store @p E is on. */

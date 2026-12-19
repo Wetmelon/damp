@@ -21,19 +21,39 @@
  *
  * @code
  * using namespace damp;
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}; // position read
+ * constexpr auto       kCartD = *discretize(kCart, kTs);
+ * constexpr Matrix     kQd{{1e-8, 0.0}, {0.0, 1e-6}}; // the covariance a step adds
+ * constexpr double     kSigma2 = 1e-4;                // each reading's variance [m²]
  * // discrete plant: Q a per-step covariance, R each reading's variance
- * static constexpr auto kRes = design::kalman(sys, design::KalmanNoise{.Q = Qd, .R = sigma2});
- * // continuous plant: Q a density (Van Loan'd), R the same per-reading variance
- * static constexpr auto kResC = design::kalman(sys_c, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2});
- * // a filter on [x; d]: the disturbance model carries d's random walk, the noise is unchanged
- * static constexpr auto kResD = design::kalman(sys, design::KalmanNoise{.Q = Qd, .R = sigma2}, design::InputDisturbance{.walk = Qdd});
- * static constinit FixedGainObserver obs{kRes};     // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
- * static constinit KalmanFilter filt{kRes};  // the recursive filter, P∞ its initial P
- * // each tick: auto xhat = obs.step(y, u);  // or obs.predict(u); obs.update(y, u); for a split tick
+ * static constexpr auto kRes = design::kalman(kCartD, design::KalmanNoise{.Q = kQd, .R = kSigma2});
+ * // continuous plant: Q a density, integrated over the period (Van Loan), R the same per-reading variance
+ * static constexpr auto kResC = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1e-4}}, .R = kSigma2});
+ * // a filter on [x; d]: the disturbance model carries d's random walk, the noise is unchanged, and d̂ stays within ±2
+ * static constexpr auto kResD = design::kalman(kCartD, design::KalmanNoise{.Q = kQd, .R = kSigma2}, design::InputDisturbance{.walk = Matrix{{1e-6}}}, design::DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}});
+ * static constinit FixedGainObserver obs{kRes.as<float>()};  // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
+ * static constinit KalmanFilter      filt{kRes.as<float>()}; // the recursive filter, P∞ its initial P
+ * static constinit Law<kResD, float> load;                   // [x; d] on the design's constants
+ *
+ * // Each tick, with the position read and the force applied over the last period
+ * float tick(float position, float u_last) {
+ *     const ColVec y{position};
+ *     const ColVec u{u_last};
+ *     obs.predict(u);
+ *     obs.update(y, {.max_nis = 6.63F}); // a reading past 1 % of good ones is rejected: obs.last_status()
+ *     filt.predict(u);
+ *     filt.update(y);
+ *     load.predict(u);
+ *     load.update(y);
+ *     return load.disturbance_estimate()(0); // within ±2
+ * }
  * @endcode
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/actuator_limits.hpp"
+#include "damp/design/detail/config.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -640,10 +660,25 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /**
  * @brief The options design::observer takes after its gain spec: a disturbance model, a
- *        MeasuredDisturbance, an InputDelay, an OutputDelay, an OperatingPoint. A gain spec among
- *        them is refused with check_filter_options' own message.
+ *        MeasuredDisturbance, an InputDelay, an OutputDelay, an OperatingPoint, and a
+ *        DisturbanceLimits. A gain spec among them is refused with check_filter_options' own message.
  */
-using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint>;
+using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits>;
+
+/**
+ * @brief A filter design @p res with the box of the DisturbanceLimits among @p opts on its ND
+ *        disturbance states (disturbance_limits_of: one without a disturbance model, or of another
+ *        count, does not compile), refused with invalid_parameter for a box that is not one
+ */
+template<typename... Opts, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP>
+[[nodiscard]] constexpr ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP> with_disturbance_limits(ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP> res, const Opts&... opts) {
+    const Bounds<ND, T> box = disturbance_limits_of<ND, T>(option<kind::DisturbanceLimits>(Unset{}, opts...));
+    if (res.success && !box.valid()) {
+        return refused<ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>>(DesignStatus::invalid_parameter);
+    }
+    res.limits.disturbance = box;
+    return res;
+}
 
 /**
  * @brief A filter design @p res on @p plant's StateSpace, about the point @p plant carries or an
@@ -656,13 +691,16 @@ template<typename... Opts, PlantModel P, typename R>
 [[nodiscard]] constexpr auto filter_about(const P& plant, const R& res, const Opts&... opts) {
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
-    const auto out = [&] {
+    const auto out = with_disturbance_limits(
+        [&] {
         if constexpr (has_point<decltype(point)>) {
             return with_operating_point<input_delay_states<decltype(delays_of(opts...))>>(res, point);
         } else {
             return res;
         }
-    }();
+    }(),
+        opts...
+    );
     if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
         return refused<damp::remove_cvref_t<decltype(out)>>(model); // a linearization that failed: refused as any failed design
     }
@@ -882,6 +920,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   the disturbance: the plant's x, each input delay state at the point's u, and each late reading's at
  *   its y. The runtime forms u − u_op and y − y_op itself, and its estimate is absolute
  *   (FixedGainObserver, KalmanFilter).
+ * - `DisturbanceLimits`: the result holds the box as `limits.disturbance`, and both runtimes clamp d̂ into
+ *   it, FixedGainObserver and the recursive KalmanFilter. M, L, and P are those of the design without it.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete (Ts ≤ 0). There is no continuous-time design.
@@ -897,7 +937,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `singular`: the innovation covariance S = C·P·Cᵀ + H·R·Hᵀ, which the gain inverts, is singular. A
  *   singular R alone is accepted: a reading, or a combination of readings, with no noise of its own.
  * - `not_converged`: the DARE does not converge.
- * - `invalid_parameter`: the operating point has an entry that is not finite.
+ * - `invalid_parameter`: the operating point has an entry that is not finite, or the DisturbanceLimits is
+ *   not a box (an end is NaN or ±Inf, or the lower end is above the upper one).
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
  *   (`LinearizationResult::drift`). The filter would predict no motion at x_op under u_op, where the
  *   model moves.

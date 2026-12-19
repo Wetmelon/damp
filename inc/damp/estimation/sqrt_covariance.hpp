@@ -61,7 +61,8 @@ enum class [[nodiscard]] UpdateStatus : uint8_t {
  * @brief Rejects a reading whose normalized innovation squared, νᵀ S⁻¹ ν with S = C P Cᵀ + R, passes a threshold.
  *
  * Pass it with the reading, `kf.update(y, C, R, {.max_nis = 11.34F})`, on KalmanFilter, ExtendedKalmanFilter, and
- * UnscentedKalmanFilter. The filter forms the NIS before it applies any row of the reading, and a reading past
+ * UnscentedKalmanFilter, and `obs.update(y, {.max_nis = 6.63F})` on a FixedGainObserver of a Kalman design, whose
+ * innovation covariance is the design's. The filter forms the NIS before it applies any row of the reading, and a reading past
  * the gate leaves the estimate and the covariance as they were, with `last_status()` `rejected` and `nis()` the
  * NIS that failed. For a reading that fits the model the NIS is χ² with as many degrees of freedom as the
  * reading has entries, so the threshold is a quantile of that distribution: 6.63, 9.21, and 11.34 reject 1 % of
@@ -876,9 +877,9 @@ template<size_t NX, size_t NY, typename T, typename Reach>
  */
 template<size_t NX, typename T>
 struct CarlsonRow {
-    T (&b)
+    T(&b)
     [NX]; ///< √(α_{k+1}/α_k); 1 on a column f does not move
-    T (&c)
+    T(&c)
     [NX];               ///< f_k/√(α_{k+1} α_k); 0 on a column f does not move
     size_t top{0};      ///< One past the last column f moves
     T      inv_root{1}; ///< 1/√α₀: the reciprocal of the row's innovation standard deviation, whitened

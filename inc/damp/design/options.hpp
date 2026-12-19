@@ -488,7 +488,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
         static_assert(option_of_kinds<Given, Kinds...>, "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc and adrc, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback and mpc with a disturbance model, and of design::dob and innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback, mpc, kalman, observer, and mhe with a disturbance model, and of design::dob and innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OperatingPointLimits>) {
         static_assert(option_of_kinds<Given, Kinds...>, "OperatingPointLimits bounds an extremum-seeking law's operating point: an option of design::esc, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {
