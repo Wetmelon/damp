@@ -7,7 +7,7 @@
 
 /**
  * @file sensitivity.hpp
- * @brief Forms the gang of four and gang of seven, the closed-loop maps of a plant and its controller, as state-space models (host-only). */
+ * @brief Forms the gang of four and gang of seven, the closed-loop maps of a plant and its controller, as state-space models. */
 
 #include <cstddef>
 
@@ -20,7 +20,7 @@ namespace damp {
 namespace analysis {
 
 /**
- * @brief Gang of four of a loop u = C(r − y): S, T, PS, and CS, each a state-space model on the closed loop's states
+ * @brief Holds the gang of four of a loop u = C(r − y): S, T, PS, and CS, each a state-space model on the closed loop's states.
  *
  * Output-side forms for a MIMO loop. Every member shares the closed loop's A, so @c stable holds for all four.
  */
@@ -35,7 +35,7 @@ struct [[nodiscard]] GangOfFourResult {
 };
 
 /**
- * @brief Gang of seven of a two-degree-of-freedom loop u = K[r; y]: the gang of four of its feedback path plus the reference responses
+ * @brief Holds the gang of seven of a two-degree-of-freedom loop u = K[r; y]: the gang of four of its feedback path and the reference responses.
  *
  * With the controller split as u = C_r r − C_y y, the four are those of C_y. For a one-degree-of-freedom
  * controller (C_r = C_y) the reference responses equal T, CS, and S.
@@ -112,10 +112,10 @@ loop_channel(const StateSpace<NX, NUC, NYC, T, NW, NV>& cl, size_t r0, size_t c0
 } // namespace detail
 
 /**
- * @brief Gang of seven of a plant and a two-degree-of-freedom controller u = K[r; y]
+ * @brief Forms the gang of seven of a plant and a two-degree-of-freedom controller u = K[r; y]: the gang of four and the responses to the reference.
  *
  * The controller is the map from the reference and the measurement to the control, the way a
- * law's @c step(r, y) reads: its first NY inputs are r, its last NY inputs y. Split as
+ * law's `step(r, y)` reads: its first NY inputs are r, its last NY inputs y. Split as
  * @f$ u = C_r r - C_y y @f$, the loop closes through @f$ C_y @f$ alone, so S, T, PS, and CS are
  * those of @f$ C_y @f$, and the reference reaches y, u, and e = r − y through @f$ C_r @f$:
  * @f[
@@ -174,7 +174,7 @@ constexpr GangOfSevenResult<NXP + NXK, NU, NY, T> gang_of_seven(
 }
 
 /**
- * @brief Gang of four of a plant P and a controller C on the error, u = C(r − y)
+ * @brief Forms the gang of four of a plant P and a controller C on the error, u = C(r − y): the sensitivity, its complement, and the load and noise responses.
  *
  * @f[
  *   S = (I + PC)^{-1},\quad T = PC(I + PC)^{-1},\quad PS = P(I + CP)^{-1},\quad CS = C(I + PC)^{-1}.

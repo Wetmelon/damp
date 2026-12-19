@@ -9,10 +9,38 @@
  * @file noise.hpp
  * @brief Generates seeded random numbers that repeat on every toolchain, and reads an output map with noise.
  *
- * Host-only SIL helper, reachable from @ref workbench.hpp. The algorithm of
- * `std::normal_distribution` is the standard library's choice, so one seed gives another trace under
- * another library, and a SIL's bands hold for one of them. @ref damp::sim::RandomSource "RandomSource" is the library's own
- * generator and transform.
+ * A law on the target reads its sensors through noise and a converter, not the plant's exact
+ * state. A SIL that reads what the sensor reads checks the law's filtering and its margins too:
+ * `sim::noisy(output, sigma, seed)` adds Gaussian noise to each reading of an output map, and
+ * `sim::quantize` rounds a reading to an ADC's codes and clamps it to its rails. Both are host only,
+ * `#include <damp/workbench.hpp>`. A seed gives the same noise on every run and every toolchain,
+ * so a SIL's bands hold everywhere; a Monte Carlo run is the same simulation under many seeds.
+ *
+ * @par Example
+ * @code
+ * // A motor's speed, held at 100 rad/s by a PI that reads it through a 12-bit converter
+ * constexpr double kTs = 1e-3; // [s]
+ * constexpr auto   kPi = design::pid(design::Parallel{.Kp = 0.05, .Ki = 1.0}, kTs);
+ * const auto motor = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{(-2.0 * x[0]) + (20.0 * u[0])}; };
+ * const auto speed = [](const ColVec<1>& x) { return x; };
+ * constexpr double lsb = 400.0 / 4096.0; // [rad/s] ±200 rad/s full scale
+ *
+ * // A Monte Carlo run: the same loop under 20 seeds of the sensor's noise, 0.5 rad/s per reading
+ * for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+ *     PIController<double> pi{kPi};
+ *     const auto tick = [&](double t, const ColVec<1>& y) {
+ *         const double code = sim::quantize(y[0], lsb, -2048.0 * lsb, 2047.0 * lsb); // the noisy reading, on the converter's grid
+ *         return pi.step(100.0, code);
+ *     };
+ *     const auto run = sim::simulate_sampled(motor, sim::noisy(speed, 0.5, seed), tick, sim::FixedStepSolver(sim::RK4<1>{}, kTs / 4.0), kTs, ColVec{0.0}, {0.0, 2.0});
+ *     // run.y is the plant's speed, without the noise; run.reading is what each tick read
+ * }
+ * @endcode
+ *
+ * The noise's σ is the square root of the variance a filter's `KalmanNoise{.R}` takes, so one
+ * constant feeds the design and the SIL. `RandomSource` is the generator under `noisy`, for noise
+ * of your own: a process disturbance, a gyro's bias. It is the library's own, where the numbers of
+ * `std::normal_distribution` change from one standard library to the next.
  */
 
 #include <concepts>
@@ -28,7 +56,7 @@
 namespace damp::sim {
 
 /**
- * @brief A seeded source of uniform and Gaussian numbers, the same stream on every toolchain
+ * @brief Draws seeded uniform and Gaussian numbers, the same stream on every toolchain.
  *
  * SplitMix64 gives the bits and the Box–Muller transform the Gaussian pairs, on the library's
  * series for the logarithm, sine, and cosine. The bits are the same everywhere; the values agree to
@@ -36,8 +64,9 @@ namespace damp::sim {
  *
  * @code
  * sim::RandomSource rng{2026};
- * const double reading = x + rng.normal(kStd);
- * const auto   gyro = w + rng.normal(ColVec{kStd, kStd, kStd});
+ * constexpr double  kStd = 0.01;
+ * const double      reading = 1.5 + rng.normal(kStd);                                 // one value with noise
+ * const auto        gyro = ColVec{0.1, 0.0, -0.2} + rng.normal(ColVec{kStd, kStd, kStd}); // three, each with its own
  * @endcode
  *
  * @see "Fast Splittable Pseudorandom Number Generators" (Steele, Lea & Flood, 2014), fig. 16
@@ -45,10 +74,10 @@ namespace damp::sim {
  */
 class RandomSource {
 public:
-    /** @brief The stream of @p seed: the same seed, the same numbers. */
+    /** @brief Constructs the stream of @p seed: the same seed, the same numbers. */
     constexpr explicit RandomSource(std::uint64_t seed) : state_(seed) {}
 
-    /** @brief The next 64 random bits. */
+    /** @brief Returns the next 64 random bits. */
     constexpr std::uint64_t bits() {
         state_ += 0x9e3779b97f4a7c15U;
         std::uint64_t z = state_;
@@ -57,16 +86,16 @@ public:
         return z ^ (z >> 31U);
     }
 
-    /** @brief The next number uniform on [0, 1). */
+    /** @brief Returns the next number uniform on [0, 1). */
     constexpr double uniform() {
         constexpr double ulp = 1.0 / 9007199254740992.0; // 2⁻⁵³
         return static_cast<double>(bits() >> 11U) * ulp;
     }
 
-    /** @brief The next number uniform on [lo, hi). */
+    /** @brief Returns the next number uniform on [lo, hi). */
     constexpr double uniform(double lo, double hi) { return lo + ((hi - lo) * uniform()); }
 
-    /** @brief The next Gaussian number, mean 0 and standard deviation @p sigma (default 1). */
+    /** @brief Returns the next Gaussian number, mean 0 and standard deviation @p sigma (default 1). */
     constexpr double normal(double sigma = 1.0) {
         if (have_spare_) {
             have_spare_ = false;
@@ -79,7 +108,7 @@ public:
         return sigma * (radius * detail::cos(angle));
     }
 
-    /** @brief The next Gaussian vector, entry i with mean 0 and standard deviation @p sigma(i), the entries independent. */
+    /** @brief Returns the next Gaussian vector, entry i with mean 0 and standard deviation `sigma[i]`, the entries independent. */
     template<std::size_t N, typename T>
     constexpr ColVec<N, T> normal(const ColVec<N, T>& sigma) {
         ColVec<N, T> out{};
@@ -96,7 +125,7 @@ private:
 };
 
 /**
- * @brief An output map whose readings carry Gaussian noise: what @ref noisy returns
+ * @brief Reads an output map with Gaussian noise on each reading; `noisy` returns one.
  *
  * @tparam Output The output map, y = g(x) (or g(x, u))
  * @tparam S      The noise's standard deviation: a scalar, the same on every reading, or a ColVec, one per reading
@@ -107,7 +136,7 @@ struct NoisyOutput {
     S            sigma{}; ///< The standard deviation of each reading
     RandomSource rng{0};  ///< The noise's stream, which every reading advances
 
-    /** @brief A reading: the map's output plus noise. */
+    /** @brief Returns a reading: the map's output plus noise. */
     template<typename... Args>
         requires std::invocable<Output&, const Args&...>
     constexpr auto operator()(const Args&... args) {
@@ -130,21 +159,25 @@ struct NoisyOutput {
 };
 
 /**
- * @brief An output map read with Gaussian noise of standard deviation @p sigma per reading
+ * @brief Returns the output map read with Gaussian noise of standard deviation @p sigma on each reading.
  *
  * The readings' σ is the square root of the variance a filter's `KalmanNoise{.R}` takes, so one
  * constant feeds the design and the SIL; `damp::reading_variance` gives it from a datasheet's
  * density. The sampled simulations draw once per tick: the law reads the noisy value, which the
- * result keeps as `reading`, while its `y` stays the plant's output. The stream goes on from one run to the next;
- * a fresh `noisy` with the same seed repeats it.
+ * result keeps as `reading`, while its `y` stays the plant's output. The stream goes on from one
+ * run to the next; a fresh `noisy` with the same seed repeats it.
  *
- * Give the simulation the `noisy` map itself. What comes after the noise, a @ref quantize to the
+ * Give the simulation the `noisy` map itself. What comes after the noise, a `quantize` to the
  * converter's codes or a filter in the sensor, goes in the tick, on its reading: inside a map of your
  * own the simulation cannot tell the noise from the plant, so `y` has it, and each recorded sample
  * draws from the stream.
  *
  * @code
- * const auto sim = simulate_sampled(plant, noisy(thermistor, kThermistorStd, 2026), tick, solver, kTs, x0, {0.0, 60.0});
+ * // A tank's level, read with 2 cm of noise, under a proportional law every 0.1 s
+ * const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{(-0.1 * x[0]) + u[0]}; };
+ * const auto level = [](const ColVec<1>& x) { return x; };
+ * const auto tick = [](double t, const ColVec<1>& y) { return 0.5 * (1.0 - y[0]); };
+ * const auto run = sim::simulate_sampled(tank, sim::noisy(level, 0.02, 2026), tick, sim::FixedStepSolver(sim::RK4<1>{}, 0.01), 0.1, ColVec{0.0}, {0.0, 60.0});
  * @endcode
  *
  * @param output The output map y = g(x)

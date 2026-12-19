@@ -7,12 +7,12 @@
 
 /**
  * @file trace_export.hpp
- * @brief Writes a simulation's whole trace to a CSV or a .npy file in one call (host-only).
+ * @brief Writes a simulation's whole trace to a CSV or a .npy file in one call.
  *
  * One row per recorded sample, one column per signal, in the order
  * - the time,
  * - a hybrid run's mode,
- * - the states, outputs and inputs,
+ * - the states, outputs, and inputs,
  * - a two-rate run's held reference, and
  * - from a sampled simulation, what its ticks held at that sample: the readings, the commands, and
  *   the signals recorded (Recorder).
@@ -135,13 +135,15 @@ template<typename Run>
 } // namespace detail
 
 /**
- * @brief Writes a run as a CSV: a header row with the signals' names, then a row per recorded sample
+ * @brief Writes a run as a CSV: a header row with the signals' names, then a row per recorded sample.
  *
- * The columns are trace_export.hpp's. Each number is the shortest text that reads back as the same
+ * The columns are in the order above: the time, a hybrid run's mode, the states, outputs, and
+ * inputs, a two-rate run's reference, and a sampled run's readings, commands, and recorded signals. Each number is the shortest text that reads back as the same
  * value, with a decimal point in every locale, and the text is UTF-8. The folder must exist.
  *
  * @code
- * sim::write_csv("plots/control/heater_lqg.csv", sim, {.y = {"T [°C]"}, .u = {"P [W]"}});
+ * // run: what simulate_sampled returned, for a heater's temperature under its power
+ * const bool written = sim::write_csv("plots/control/heater_lqg.csv", run, {.y = {"T [°C]"}, .u = {"P [W]"}});
  * @endcode
  *
  * @param path  Output path
@@ -175,7 +177,7 @@ template<typename Run>
 }
 
 /**
- * @brief Writes a run as one (samples, signals) float64 array, its columns those of write_csv without their names
+ * @brief Writes a run as one float64 array of a row per sample and a column per signal, write_csv's columns without their names.
  *
  * @param path Output path
  * @param run  A SimulationResult, a TwoRateSimulationResult, a HybridSimulationResult, or a SmoothingResult

@@ -9,31 +9,37 @@
  * @file hybrid.hpp
  * @brief Simulates a piecewise-LTI plant driven by events, with an exact ZOH between them.
  *
- * Host-only — not embeddable (`std::vector` result storage). Pull via
- * @c workbench.hpp on the workstation; never into target firmware.
+ * A switched plant, such as a converter whose switch changes its equations at each PWM edge, is
+ * linear in each mode: give each mode as a continuous `StateSpace` (`Ts` 0) in a `PiecewiseLTI`,
+ * and `simulate_piecewise_lti` advances it exactly, with the matrix exponential (`Exact`), from one
+ * event to the next, the input held over each interval. Two callbacks drive it: the schedule
+ * returns the absolute time of the next event, and the event handler returns the mode, the input,
+ * and the state from there on. A nonlinear plant (a drone, a flexible mechanism) stays on
+ * `simulate` or `simulate_sampled`: don't force it into linear modes.
  *
- * Piecewise-linear plants (switched converters, etc.): each mode is a continuous
- * StateSpace with @c Ts == 0; between events the plant is advanced with
- * Exact (matrix exponential, input held over the event interval — that
- * interval is the effective ZOH period, independent of any discrete @c Ts on
- * the mode tables). Nonlinear plants (drone, flexible mechanisms) stay on
- * @ref simulate / simulate_sampled — do not force them into LTI modes.
- *
- * Log density:
- * - LogPolicy::EventsOnly — sample at each event (PWM edges, control ticks)
- * - LogPolicy::FixedStride — also sample every @c h_fine inside segments
- *   (dense tank waveforms); prefer NPY export for large runs, not Plotly HTML
- *
+ * @par Example
  * @code
- * PiecewiseLTI<2, 2, 1, 1> plant{.modes = {mode_on, mode_off}};
- * auto schedule = [&](double t, std::size_t mode, auto const& x, auto const& u) {
- *     return next_pwm_edge(t); // absolute time
+ * // A buck converter, x = [i_L, v_C] and u = V_in: the switch on (mode 0), then off (mode 1)
+ * constexpr double     L = 10e-6, C = 100e-6, R = 2.0;
+ * constexpr StateSpace on{.A = Matrix{{0.0, -1.0 / L}, {1.0 / C, -1.0 / (R * C)}}, .B = Matrix{{1.0 / L}, {0.0}}, .C = Matrix{{0.0, 1.0}}};
+ * constexpr StateSpace off{.A = on.A, .B = Matrix{{0.0}, {0.0}}, .C = on.C};
+ * const sim::PiecewiseLTI<2, 2, 1, 1> buck{.modes = {on, off}};
+ *
+ * constexpr double kPwm = 10e-6, kDuty = 0.4; // 100 kHz, 40 % on
+ * const auto next_edge = [](double t, std::size_t mode, const auto& x, const auto& u) {
+ *     return t + ((mode == 0 ? kDuty : 1.0 - kDuty) * kPwm); // the absolute time of the next edge
  * };
- * auto on_event = [&](double t, std::size_t mode, auto const& x, auto const& y, auto const& u) {
- *     return HybridEventAction<2, 1, 1>{.mode = 1 - mode, .u = u, .x = x};
+ * const auto toggle = [](double t, std::size_t mode, const auto& x, const auto& y, const auto& u) {
+ *     return sim::HybridEventAction<2, 1>{.mode = 1 - mode, .u = u, .x = x};
  * };
- * auto tr = simulate_piecewise_lti(plant, 0, x0, u0, {0.0, 1e-3}, schedule, on_event);
+ * const auto run = sim::simulate_piecewise_lti(buck, 0, ColVec{0.0, 0.0}, ColVec{12.0}, {0.0, 0.01}, next_edge, toggle);
+ * // run.y[k][0] is v_C, settling near 0.4 · 12 V; run.mode[k] is the switch at each sample
  * @endcode
+ *
+ * By default a run records a sample at each event. A config with `.log = LogPolicy::FixedStride`
+ * and an `.h_fine` also records every `h_fine` inside the intervals, for a ripple's waveform:
+ * `EventSimConfig{.log = LogPolicy::FixedStride, .h_fine = 1e-7}`. Write a long run of it with
+ * `write_npy` rather than plotting it in HTML.
  *
  * @see Exact
  */
@@ -53,7 +59,7 @@
 namespace damp::sim {
 
 /**
- * @brief How often to record samples along a hybrid trajectory
+ * @brief Says how often a piecewise-LTI run records a sample.
  */
 enum class LogPolicy : std::uint8_t {
     EventsOnly,  ///< At each event (and endpoints)
@@ -61,19 +67,17 @@ enum class LogPolicy : std::uint8_t {
 };
 
 /**
- * @brief Configuration for event-driven hybrid / multi-rate style runs
+ * @brief Sets what a piecewise-LTI run records and how many events it takes at most.
  */
 template<typename T = double>
 struct EventSimConfig {
     LogPolicy   log = LogPolicy::EventsOnly; ///< Sampling density
-    T           h_fine = T{0};               ///< Used when log == FixedStride; must be > 0
+    T           h_fine = T{0};               ///< [s] The spacing of the samples inside an interval, with FixedStride; > 0
     std::size_t max_events = 1'000'000;      ///< Stop (success false) after this many events
 };
 
 /**
- * @brief Result of a piecewise-LTI hybrid simulation
- *
- * Same shape as @ref SimulationResult plus the active mode index at each sample.
+ * @brief Holds a piecewise-LTI run: a SimulationResult's times, states, outputs, and inputs, and the mode at each sample.
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
 struct [[nodiscard]] HybridSimulationResult {
@@ -87,7 +91,7 @@ struct [[nodiscard]] HybridSimulationResult {
 };
 
 /**
- * @brief Plant: NModes continuous LTI pieces (same state/input/output dimensions)
+ * @brief Holds a switched plant's modes, each a continuous LTI model of the same sizes.
  */
 template<size_t NModes, size_t NX, size_t NU, size_t NY, typename T = double>
 struct PiecewiseLTI {
@@ -95,8 +99,9 @@ struct PiecewiseLTI {
 };
 
 /**
- * @brief Action applied when an event fires (after Exact advance to the event time)
+ * @brief Gives the mode, the input, and the state a piecewise-LTI run takes from an event on.
  *
+ * The event handler returns one, after the run has advanced exactly to the event's time.
  * All three fields replace the current mode, input, and state: a field left out is zero (mode 0,
  * u = 0, x = 0). To keep one, copy the callback's argument, e.g. `.x = x`.
  */
@@ -152,7 +157,7 @@ ColVec<NX, T> exact_step(
 } // namespace detail
 
 /**
- * @brief Simulate a piecewise-LTI plant with Exact integration between events
+ * @brief Simulates a piecewise-LTI plant, advanced exactly from one event to the next, the input held between them.
  *
  * @tparam NModes  Number of LTI modes
  * @tparam NX,NU,NY Dimensions

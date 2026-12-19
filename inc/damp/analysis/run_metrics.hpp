@@ -9,7 +9,7 @@
  * @file run_metrics.hpp
  * @brief Measures a simulation's run: a response on a channel and a window, its error, and the command.
  *
- * Host-only. Each takes the run, the channel, and a window, so a SIL reads a second step or
+ * Each takes the run, the channel, and a window, so a SIL reads a second step or
  * a disturbance without copying a trace out: `step_info(sim, 0, {1.0, 3.0}, r)`. The channel is an
  * output's index, or `StateIndex{i}` for a state. A window holds the samples with t₀ ≤ t ≤ t₁, and
  * every time returned counts from t₀. One with no sample returns the measure's defaults, not recovered.
@@ -25,18 +25,18 @@
 
 namespace damp::analysis {
 
-/** @brief State @p index of a run, in place of an output's index in the measures of a run. */
+/** @brief Names a state of a run, in place of an output's index, in the measures of a run: `StateIndex{1}`. */
 struct StateIndex {
     std::size_t index{0}; ///< The state's index
 };
 
-/** @brief The error a response counts as recovered within, in error_info: `{.error = 0.5}`. */
+/** @brief Sets the error a response counts as recovered within, in error_info: `{.error = 0.5}`. */
 template<typename T = double>
 struct RecoveryBand {
     T error{}; ///< The largest |y − r| inside the band, in y's units (default 0)
 };
 
-/** @brief A response's error against a constant reference over a window, e = y − r. */
+/** @brief Holds a response's error against a constant reference over a window, e = y − r. */
 template<typename T = double>
 struct ErrorInfo {
     T    worst{};          ///< The largest |e|
@@ -48,7 +48,7 @@ struct ErrorInfo {
     T    last{};           ///< e at the window's last sample, signed
 };
 
-/** @brief What an actuator sees of a command over a window. */
+/** @brief Holds what an actuator sees of a command over a window: its peak, travel, reversals, and time on its limits. */
 template<typename T = double>
 struct CommandInfo {
     T           peak{};          ///< The largest |u|
@@ -144,7 +144,7 @@ template<RunChannel C>
 } // namespace detail
 
 /**
- * @brief Step-response characteristics of a run's channel over a window, the step at its start
+ * @brief Measures a step in a run: the rise time, overshoot, and settling time of a channel over a window, the step at its start.
  *
  * A run that failed inside the window, or a channel with a sample that is not finite, has diverged: not
  * risen, its overshoot and peak the scalar's largest value and its settling time the window's length.
@@ -166,7 +166,7 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
 }
 
 /**
- * @brief Transient characteristics of a run's channel over a window: its extremes and its settling to @p y_final
+ * @brief Measures a response in a run: a channel's extremes over a window, and its settling to @p y_final.
  *
  * @param run     The run
  * @param channel An output's index, or StateIndex{i}
@@ -185,7 +185,7 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
 }
 
 /**
- * @brief How far a run's channel strays from @p r over a window, and when it is back: a disturbance's rejection
+ * @brief Measures how far a run's channel strays from @p r over a window, and when it is back: a disturbance's rejection.
  *
  * With a disturbance at t₀, `worst` is the deviation it causes and `recovery_time` how long until
  * |y − r| stays within @p band, the window's length where it ends outside it, so a sweep ranks the
@@ -243,7 +243,7 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
 }
 
 /**
- * @brief What the actuator sees of a run's command over a window: its peak, travel, reversals, and time on its limits
+ * @brief Measures what the actuator sees of a run's command over a window: its peak, travel, reversals, and time on its limits.
  *
  * The plant filters a command that chatters, so a response alone does not show it. On a sampled
  * simulation the command is what the law returned at each tick in the window, held to the next; on
@@ -254,6 +254,7 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
  * @param input  The input's index
  * @param window {t₀, t₁} [s]
  * @param limits The inputs' limits, one entry per input (default unbounded)
+ * @return CommandInfo, its times in seconds
  */
 template<typename Run, typename Input = std::size_t>
     requires requires(const Run& run) { run.t.front(); run.u.front()[0]; }

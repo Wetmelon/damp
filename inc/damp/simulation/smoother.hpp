@@ -7,11 +7,11 @@
 
 /**
  * @file smoother.hpp
- * @brief Smooths a log with a Kalman filter: the estimate at each step from every reading, before and after it (host-only).
+ * @brief Smooths a log with a Kalman filter: the estimate at each step from every reading, before and after it.
  *
  * `sim::smooth` runs a KalmanFilter, an ExtendedKalmanFilter, or an UnscentedKalmanFilter over a recorded
  * sequence of inputs and readings, then runs the Rauch–Tung–Striebel recursion back over what the filter
- * stored. Host-only: the storage is @c std::vector.
+ * stored.
  */
 
 #include <cstddef>

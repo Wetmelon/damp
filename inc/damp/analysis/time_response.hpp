@@ -7,16 +7,45 @@
 
 /**
  * @file time_response.hpp
- * @brief Simulates step, impulse, and arbitrary-input (lsim) responses, and measures them with step_info and response_info (host-only).
+ * @brief Simulates step, impulse, and arbitrary-input (lsim) responses, and measures them with step_info and response_info.
  *
- * Host tooling: result storage uses @c std::vector. Not part of the embeddable
- * @c control.hpp surface — pull via @c workbench.hpp or this header directly.
+ * Use these to see how a linear model answers a step, an impulse, a starting state, or an input
+ * of your own, and to read its rise time, overshoot, and settling time. They run the model alone,
+ * with no law's tick and no limit: the response of a closed loop's model, or of a plant. To
+ * measure a simulation of the law itself (the deployed tick, its limits, its delay), run it with
+ * `sim::simulate_sampled` and measure the run with `analysis::step_info(run, channel, window, y_final)`,
+ * `analysis::error_info`, and `analysis::command_info`, which take a window of the run, so one
+ * run holds a step, then a load. Which call for which response:
+ * - a unit step or an impulse on each input in turn: `analysis::step` and `analysis::impulse`;
+ * - the free response from a state: `analysis::initial`;
+ * - an input of your own, sampled on the grid: `analysis::lsim`;
+ * - the numbers of a response: `analysis::step_info` for a step, `analysis::response_info` for any
+ *   response that settles;
+ * - the grid itself: `analysis::linspace`, `analysis::geomspace` for frequencies, and `analysis::arange`.
  *
- * Ts consistency. Continuous plants are ZOH-discretized onto the uniform
- * grid spacing @c dt = time[1]-time[0]. Discrete plants (@c sys.Ts > 0) are
- * iterated with their own sample time; the time vector must match that period
- * (to √eps relative) or the response is empty. A non-uniform grid also yields an
- * empty response. Do not mix a discrete model with an unrelated host grid.
+ * @par Example
+ * @code
+ * // A closed loop's model: ωn = 10 rad/s, ζ = 0.5, unit DC gain
+ * constexpr StateSpace kLoop{.A = {{0.0, 1.0}, {-100.0, -10.0}}, .B = {{0.0}, {100.0}}, .C = {{1.0, 0.0}}};
+ * const auto t = analysis::linspace(0.0, 2.0, 2001); // [s], 1 ms apart
+ *
+ * const auto response = analysis::step(kLoop, t);  // response.y[k](0, 0): the output at t[k]
+ * const auto info = analysis::step_info(kLoop, t); // info.overshoot is 16 %, info.settling_time 0.8 s
+ *
+ * // The same model under a ramp of its input, from rest
+ * std::vector<double> ramp(t.size());
+ * for (std::size_t k = 0; k < t.size(); ++k) {
+ *     ramp[k] = t[k];
+ * }
+ * const auto tracked = analysis::lsim(kLoop, ramp, t); // tracked.y[k][0] lags the ramp by 2ζ/ωn = 0.1 s
+ * @endcode
+ *
+ * These run on the host: `#include <damp/workbench.hpp>`, with `std::vector` results. The grid
+ * must be uniform. A continuous model is sampled with a zero-order hold at the grid's spacing,
+ * exact at the samples for an input held between them. A discrete model steps at its own sample
+ * time, and the grid's spacing must match it to a relative √ε, or the response is empty. The
+ * measures read the samples as they are, with no interpolation between them, so a 1 % rise time
+ * needs a grid finer than 1 % of it.
  */
 
 #include <cstddef>
@@ -38,7 +67,7 @@ namespace analysis {
 // ============================================================================
 
 /**
- * @brief Multi-channel time-domain response sampled on a time grid
+ * @brief Holds a MIMO model's response on a time grid, one input at a time.
  *
  * For a system with NU inputs and NY outputs, entry (i, j) of `y[k]` is output i at time
  * step k in response to a canonical input (unit step / unit impulse) applied to
@@ -54,7 +83,7 @@ struct TimeResponse {
 };
 
 /**
- * @brief Result of a single-trajectory simulation: time, output, and state history
+ * @brief Holds one response on a time grid: its outputs and its states.
  *
  * Used by `lsim` (forced response to a given input) and `initial` (free
  * response). `y[k]` is the NY-vector output and `x[k]` the full state at step k.
@@ -148,13 +177,14 @@ void set_column(TimeResponse<NY, NU, T>& r, size_t j, const std::vector<ColVec<N
 } // namespace detail
 
 /**
- * @brief Step response of a (MIMO) state-space system
+ * @brief Computes the step response of a state-space model, a unit step on each input in turn.
  *
  * Applies a unit step to each input channel in turn (others held at zero) from
  * zero initial state and records every output, so entry (i, j) of `y[k]` is output i at
  * step k due to a step on input j. Continuous systems are ZOH-discretized on the
- * (uniform) time grid; discrete systems are iterated directly. MATLAB®
- * equivalent: `step(sys, t)`.
+ * (uniform) time grid; discrete systems are iterated directly.
+ *
+ * @note Compare with MATLAB®'s step(sys, t).
  *
  * @param sys  State-space system (continuous or discrete)
  * @param time Uniformly spaced time vector (e.g. analysis::linspace(0, tf, n))
@@ -182,13 +212,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Impulse response of a (MIMO) state-space system
+ * @brief Computes the impulse response of a state-space model, an impulse on each input in turn.
  *
- * Continuous systems: for each input channel j, the free response from initial
- * state x₀ = B(:,j), giving y(t) = C·e^{At}·B(:,j) (the strictly-proper part;
- * the D·δ(t) feedthrough term is not plotted). Discrete systems: the response to
- * the unit pulse u[0] = 1, i.e. y[0] = D(:,j), y[k] = C·A^{k−1}·B(:,j). MATLAB®
- * equivalent: `impulse(sys, t)` (which scales the discrete pulse by 1/Ts).
+ * On a continuous model, for each input j, the free response from the state @f$ x_0 = b_j @f$, the
+ * input's column of B: @f$ y(t) = C e^{At} b_j @f$, the strictly proper part (the feedthrough
+ * @f$ D\,\delta(t) @f$ is left out). On a discrete model, the response to the unit pulse
+ * @f$ u[0] = 1 @f$: @f$ y[0] = d_j @f$ and @f$ y[k] = C A^{k-1} b_j @f$.
+ *
+ * @note Compare with MATLAB®'s impulse(sys, t), which scales the discrete pulse by 1/Ts.
  *
  * @param sys  State-space system
  * @param time Uniformly spaced time vector
@@ -232,10 +263,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Initial-condition (free) response of a (MIMO) state-space system
+ * @brief Computes the free response of a state-space model from a starting state, its input at zero.
  *
- * Computes y(t) = C·e^{At}·x₀ for the unforced system (u=0). MATLAB®
- * equivalent: `initial(sys, x0, t)`.
+ * Computes @f$ y(t) = C e^{At} x_0 @f$ with u = 0.
+ *
+ * @note Compare with MATLAB®'s initial(sys, x0, t).
  *
  * @param sys  State-space system
  * @param x0   Initial state
@@ -267,15 +299,17 @@ LsimResult<NX, NY, T> initial(
 }
 
 /**
- * @brief Forced time response of a (MIMO) state-space system to an input signal
+ * @brief Computes the response of a state-space model to an input signal of your own, sampled on the grid.
  *
  * Simulates ẋ = Ax + Bu, y = Cx + Du driven by the supplied input samples,
  * from initial state x₀. Continuous systems are ZOH-discretized on the (uniform)
  * time grid — exact at the sample points for piecewise-constant input — and
- * discrete systems are iterated directly. MATLAB® equivalent: `lsim(sys, u, t, x0)`.
+ * discrete systems are iterated directly.
+ *
+ * @note Compare with MATLAB®'s lsim(sys, u, t, x0).
  *
  * @param sys  State-space system (continuous or discrete)
- * @param u    Input samples, one ColVec\<NU\> per time point (length == time.size())
+ * @param u    Input samples, a `ColVec` of the inputs at each time of the grid (as many as `time`)
  * @param time Uniformly spaced time vector
  * @param x0   Initial state (defaults to zero)
  * @return LsimResult with time, output, and state history; empty on length/Ts mismatch
@@ -313,9 +347,9 @@ LsimResult<NX, NY, T> lsim(
 }
 
 /**
- * @brief Single-input convenience overload of lsim taking a scalar input signal
+ * @brief Computes the response of a single-input state-space model to an input signal given as numbers.
  *
- * MATLAB® allows `lsim(sys, u, t)` with a plain vector u for single-input systems.
+ * As MATLAB®'s lsim(sys, u, t) with a plain vector u.
  */
 template<size_t NX, size_t NY, typename T, size_t NW, size_t NV>
 LsimResult<NX, NY, T> lsim(
@@ -333,7 +367,9 @@ LsimResult<NX, NY, T> lsim(
 }
 
 /**
- * @brief Step response of a SISO transfer function (MATLAB® `step(tf, t)`)
+ * @brief Computes the step response of a continuous SISO transfer function.
+ *
+ * @note Compare with MATLAB®'s step(tf, t).
  *
  * Empty if companion realization fails or the time grid is invalid.
  */
@@ -350,7 +386,9 @@ template<size_t Nnum, size_t Nden, typename T>
 }
 
 /**
- * @brief Impulse response of a SISO transfer function (MATLAB® `impulse(tf, t)`)
+ * @brief Computes the impulse response of a continuous SISO transfer function.
+ *
+ * @note Compare with MATLAB®'s impulse(tf, t).
  *
  * Empty if companion realization fails or the time grid is invalid.
  */
@@ -391,7 +429,7 @@ struct SettlingBand {
 };
 
 /**
- * @brief Step-response characteristics of a single output signal
+ * @brief Holds the numbers of a step response: rise time, overshoot, settling time, and peak.
  *
  * Sample-resolution metrics (no sub-sample interpolation) measured against the
  * initial value y(0) and the supplied steady-state value.
@@ -503,7 +541,7 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Compute step-response characteristics from an output/time signal
+ * @brief Measures a step response given as samples: its rise time, overshoot, settling time, and peak.
  *
  * A response with a sample that is not finite has diverged: not risen, its overshoot, undershoot and
  * peak the scalar's largest value, its settling time the last sample's.
@@ -526,7 +564,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Step-response characteristics of a SISO system
+ * @brief Measures the step response of a SISO state-space model on a time grid.
  *
  * Runs `step(sys, time)` and summarizes the single output. The steady-state
  * value is taken as the last sample. For MIMO systems, extract the desired
@@ -549,7 +587,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
 }
 
 /**
- * @brief Transient characteristics of an arbitrary response signal
+ * @brief Holds the numbers of a response that settles: its extremes and its settling time.
  *
  * Like StepInfo but makes no step assumption: reports settling relative to a
  * given final value plus the signal's extremes.
@@ -577,7 +615,7 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Compute transient characteristics from an output/time signal
+ * @brief Measures a response given as samples: its extremes and its settling to a final value.
  *
  * A signal with a sample that is not finite has diverged: its extremes are the scalar's, its settling
  * time the last sample's.

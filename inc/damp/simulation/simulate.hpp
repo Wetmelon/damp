@@ -7,60 +7,73 @@
 
 /**
  * @file simulate.hpp
- * @brief Simulates a law closed around its plant (host-only).
+ * @brief Simulates a law closed around its plant, on the host.
  *
  * @defgroup simulate Closed-Loop Simulation
- * @brief Host closed-loop simulation of plants with continuous or sampled controllers
+ * @brief Simulates plants under continuous or sampled laws, on the host.
  *
- * Host-only. Result storage uses @c std::vector; this header is not part of
- * the embeddable @c control.hpp surface. Pull via @c workbench.hpp on the
- * workstation — never into target firmware.
+ * Run the law you flash on a model of its plant before it meets the hardware: the
+ * software-in-the-loop (SIL) check. The solver integrates the continuous plant in fine steps, and
+ * the law ticks at its own period, its command held between ticks as on the target. Host only:
+ * `#include <damp/workbench.hpp>`. The results are `std::vector`s, so none of this goes in
+ * firmware. Which call for which job:
+ * - a law that ticks every Ts on a continuous plant, the usual SIL:
+ *   `sim::simulate_sampled(plant, output, tick, solver, kTs, x0, {t0, tf}, opts...)`, the plant a
+ *   `Dynamics` f(x, u) or a time-varying f(t, x, u);
+ * - a SISO law, `step(r, y)`, on a continuous `StateSpace` with a constant reference:
+ *   `sim::simulate_lti_siso(sys, law, r, solver, kTs, x0, {t0, tf}, opts...)`;
+ * - laws at several rates, an inner loop every tick and an outer one every tenth:
+ *   `sim::simulate_two_rate` or `sim::simulate_multirate`;
+ * - a switched plant, linear in each mode and driven by events such as PWM edges:
+ *   `sim::simulate_piecewise_lti`;
+ * - a continuous law that acts at every solver step: `sim::simulate`, `sim::simulate_lti`, or
+ *   `sim::simulate_state_feedback`;
+ * - a plant that is discrete as written: `sim::simulate_discrete` or `sim::simulate_discrete_nonlinear`.
  *
- * Provides functions to simulate closed-loop systems using the ODE solvers
- * from solver.hpp and integrators from integrator.hpp.
- *
- * Ts consistency.
- * - Continuous LTI plants: @c simulate_lti / @c simulate_lti_siso expect
- *   @c sys.Ts == 0; the plant is integrated in continuous time while the
- *   controller ZOH period is the separate @p Ts argument of @c simulate_sampled.
- * - Discrete plants: @c simulate_discrete advances with @c sys.Ts (time labels
- *   only — the map is one step per call). Pass a discrete model whose @c Ts
- *   matches the control period you intend to validate.
- * - Multi-rate: @c Ts is the controller sample period; @p fine_solver's step
- *   is the plant substep and must be ≤ @c Ts.
- *
- * The sampled simulations (@c simulate_sampled, @c simulate_lti_siso, @c simulate_multirate,
- * @c simulate_two_rate, @c simulate_two_rate_lti) take one shape of trailing options after the
- * time span, in any order:
- * - design::InputDelay — the time between a tick's reading and its command reaching the plant
- * - design::TickJitter — ticks that fire late
- * - design::LogStride — how many integration steps a recorded sample stands for
- * - design::OperatingPoint — its `.u`, the input the plant holds until the first command arrives
- *
- * A law in another precision than the plant (a deployed float law on a double plant) is ticked in
- * its own: a tick that takes a `ColVec<NY, float>` is handed the reading in float, and the
- * command it returns, of either precision, a number or a ColVec, goes to the plant in the plant's.
- *
- * Usage:
+ * @par Example
  * @code
- *   // Nonlinear plant: a Dynamics dx/dt = f(x, u) (the model linearize and the EKF / UKF
- *   // take), or a time-varying f(t, x, u)
- *   auto plant = [](const ColVec<2>& x, const ColVec<1>& u) { return ...; };
- *   auto output = [](auto x) { return ...; };
- *   auto controller = [&](auto y) { return -K * y; };
+ * // A heater, in °C above ambient: dθ/dt = (2·u − θ) / 30, u in [0, 1]
+ * constexpr StateSpace heater{.A = Matrix{{-1.0 / 30.0}}, .B = Matrix{{2.0 / 30.0}}, .C = Matrix{{1.0}}};
+ * constexpr double     kTs = 0.1; // [s]
+ * constexpr auto       kPi = design::pid(design::Parallel{.Kp = 4.0, .Ki = 0.5}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * Law<kPi, float>      law; // the firmware's law, in float
  *
- *   // NX comes from x0, NY from what output returns and NU from what controller returns
- *   auto result = simulate(plant, output, controller, solver, x0, {0.0, 10.0});
+ * // 1.5 °C asked for 60 s: RK4 at ten steps a tick, each tick up to 2 ms late
+ * const sim::FixedStepSolver solver(sim::RK4<1>{}, kTs / 10.0);
+ * const auto run = sim::simulate_lti_siso(heater, law, 1.5, solver, kTs, ColVec{0.0}, {0.0, 60.0}, design::TickJitter{.peak = 0.002});
+ * // run.t, run.y, and run.u at every solver step, run.command at every tick, and run.success
  *
- *   // The law the firmware flashes, in float, its command 1.5 periods on its way to the plant
- *   static constinit Law<kRes, float> law;
- *   auto tick = [&](double t, const ColVec<2, float>& y) { return law.step(r, y); };
- *   auto run = simulate_sampled(plant, output, tick, fine_solver, kTs, x0, {0.0, 10.0}, design::InputDelay<2>{1.5 * kTs});
- *
- *   // SISO PID (or any step(r, y) SisoController) with a constant reference:
- *   auto pid = PIController<double>{design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, Ts)};
- *   auto sil = simulate_lti_siso(plant_ss, pid, 1.0, fine_solver, Ts, x0, {0.0, 5.0});
+ * // A nonlinear plant is a Dynamics f(x, u): a pendulum held up by a law that acts at every step
+ * const auto pendulum = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec{x[1], (9.81 * damp::sin(x[0])) + u[0]}; };
+ * const auto read = [](const ColVec<2>& x) { return x; }; // angle and rate, measured
+ * const auto hold_up = [](const ColVec<2>& y) { return ColVec{(-30.0 * y[0]) - (8.0 * y[1])}; };
+ * const auto fall = sim::simulate(pendulum, read, hold_up, sim::FixedStepSolver(sim::RK4<2>{}, 0.001), ColVec{0.2, 0.0}, {0.0, 3.0});
  * @endcode
+ *
+ * Each call returns a `SimulationResult`: the times, the states, the outputs, and the input the
+ * plant received at every recorded step, and, for a sampled run, what each tick read and returned.
+ * Its `success` is false when the run stopped short of tf: a period of 0 or less, an empty span, an
+ * option out of its range, or a solver that failed. The sizes come from the arguments: NX from
+ * x0, NY from what the output map returns, and NU from what the law returns.
+ *
+ * @par Sampled runs
+ * `simulate_sampled`, `simulate_lti_siso`, `simulate_multirate`, `simulate_two_rate`, and
+ * `simulate_two_rate_lti` take options after the time span, in any order, at most one of each kind:
+ * - `design::InputDelay`: the time from a tick's reading to its command reaching the plant;
+ * - `design::TickJitter`: ticks that fire late, by a seeded random time up to a peak;
+ * - `design::LogStride`: how many integration steps one recorded sample stands for;
+ * - `design::OperatingPoint`: its `.u` is the input the plant holds until the first command arrives.
+ *
+ * A law in another precision than the plant, a deployed float law on a double plant, ticks in its
+ * own: a tick that takes a `ColVec<NY, float>` is handed the reading in float, and the command it
+ * returns, a number or a `ColVec` of either precision, reaches the plant in the plant's.
+ *
+ * @par The sample time
+ * - A continuous plant: `simulate_lti` and `simulate_lti_siso` take a model with `sys.Ts` 0. The
+ *   law's period is the `Ts` argument, and the solver's step, the plant's substep, is at most `Ts`.
+ * - A discrete plant: `simulate_discrete` takes one step of the model per call, and its `sys.Ts`
+ *   only labels the times. Give it a model sampled at the period the law runs at.
+ * - Several rates: `Ts` is the fastest law's period, and the solver's step is at most `Ts`.
  */
 
 #include <concepts>
@@ -335,24 +348,22 @@ private:
 } // namespace detail
 
 /**
- * @brief Adapt a SISO `step(r, y)` controller for callables that want
- *        `u = f(y)` or `u = f(t, y)` (the older simulate* contracts).
+ * @brief Turns a SISO law's `step(r, y)` into the `u = f(y)` or `u = f(t, y)` a simulation calls, its reference held constant.
  *
- * Holds a constant reference @p r. Models the usual digital-control SIL setup:
- * the same fixed-rate object that runs on target (`step(r, y)`) is exercised
- * on the host. Sample time is already baked into discrete controllers; @p Ts is
- * retained only as the plant ZOH period for the multi-rate simulator. A controller
- * in another precision than @p T (a deployed float law on a double plant) is stepped
- * in its own, the one its step returns: r and y are cast to it, and its command to T.
+ * `simulate_lti_siso` builds one for its law: the same object that ticks on the target, stepped
+ * with the reference @p r and each reading. A discrete law has its period built in, so @p Ts is
+ * only the period the simulation holds the command over. A law in another precision than @p T (a
+ * deployed float law on a double plant) is stepped in its own, the one its step returns: r and y
+ * are cast to it, and its command to T.
  *
- * @tparam C Controller type with `step(T, T) -> T` (e.g. PIDController)
- * @tparam T Scalar type
+ * @tparam C The law, with `step(r, y)` returning a number (a PIDController, a `Law` of a SISO design)
+ * @tparam T The simulation's scalar
  */
 template<typename C, typename T = double>
 struct SisoReferenceAdapter {
-    C* c{};
-    T  r{T{0}};
-    T  Ts{T{0}}; ///< Controller sample period (ZOH interval); not passed to step()
+    C* c{};      ///< The law it steps, not owned
+    T  r{T{0}};  ///< The constant reference handed to each step
+    T  Ts{T{0}}; ///< [s] The period the command is held over; the law's step does not take it
 
     ColVec<1, T> operator()(const ColVec<1, T>& y) const {
         using U = damp::remove_cvref_t<decltype(c->step(r, y[0]))>; // the law's scalar
@@ -366,7 +377,7 @@ struct SisoReferenceAdapter {
 };
 
 /**
- * @brief Build a @ref SisoReferenceAdapter for a SISO `step(r, y)` controller
+ * @brief Returns a SisoReferenceAdapter that steps @p c with the constant reference @p r.
  */
 template<typename C, typename T>
 [[nodiscard]] constexpr SisoReferenceAdapter<std::remove_reference_t<C>, T>
@@ -375,7 +386,7 @@ siso_ref(C& c, T r, T Ts) {
 }
 
 /**
- * @brief Result of a closed-loop simulation
+ * @brief Holds a closed-loop simulation's run: its times, states, outputs, and inputs, and what each tick read and returned.
  *
  * @tparam NX Number of plant states
  * @tparam NU Number of control inputs
@@ -508,7 +519,7 @@ std::size_t run_sampled(
 } // namespace detail
 
 /**
- * @brief Simulate a nonlinear plant with a controller in closed loop
+ * @brief Simulates a nonlinear plant under a continuous law that acts at every solver step.
  *
  * The plant dynamics are dx/dt = plant(x, u) (a Dynamics, model_concepts.hpp) or
  * plant(t, x, u), the output is y = output(x), and the controller computes
@@ -581,7 +592,7 @@ SimulationResult<NX, NU, NY, T> simulate(
 }
 
 /**
- * @brief Simulate a continuous plant under a discrete (sampled) controller — multi-rate.
+ * @brief Simulates a continuous plant under a law that ticks every Ts, its command held between ticks.
  *
  * The closed loop runs at two rates: the controller is evaluated once per control
  * period @p Ts and its output held (zero-order hold) while @p fine_solver
@@ -648,10 +659,10 @@ SimulationResult<NX, NU, NY, T> simulate_sampled(
 }
 
 /**
- * @brief Simulate a nonlinear plant with state-feedback controller
+ * @brief Simulates a nonlinear plant under a continuous law that reads the whole state.
  *
- * Convenience overload where the controller receives the full state x
- * rather than the output y. Output is computed for recording only.
+ * As `simulate`, but the law is handed the state x in place of the output y. The output is
+ * computed for the record only.
  *
  * @param plant      dx/dt = plant(x, u) (a Dynamics) or plant(t, x, u)
  * @param output     y = output(x) — for recording only
@@ -707,7 +718,7 @@ SimulationResult<NX, NU, NY, T> simulate_state_feedback(
 }
 
 /**
- * @brief Simulate a continuous LTI system with a controller
+ * @brief Simulates a continuous LTI plant under a law that acts at every solver step.
  *
  * Uses StateSpace matrices (A, B, C, D) as the plant.
  * Plant output is y = Cx + Du with the ZOH control that was applied over the
@@ -764,11 +775,11 @@ SimulationResult<NX, NU, NY, T> simulate_lti(
 }
 
 /**
- * @brief SIL: continuous SISO LTI plant under a sampled SISO controller with constant reference
+ * @brief Simulates a continuous SISO LTI plant under a SISO law that ticks every Ts, with a constant reference.
  *
- * Multi-rate digital-control pattern: controller ticks every @p Ts via
- * `step(r, y)` (ZOH on u); @p fine_solver integrates the plant between
- * ticks. Same controller object as on target — Design Is Deploy / gate-and-validate.
+ * The law ticks every @p Ts with `step(r, y)`, its command held between ticks, and @p fine_solver
+ * integrates the plant between them: the same law object that runs on the target, checked on the
+ * host.
  *
  * The sampled measurement is y = Cx + D·u with the input held from the previous
  * period (zero before the first tick); recorded samples inside a period use
@@ -816,7 +827,7 @@ SimulationResult<NX, 1, 1, T> simulate_lti_siso(
 }
 
 /**
- * @brief Simulate a discrete-time nonlinear plant with a controller
+ * @brief Simulates a nonlinear plant that is discrete as written, x[k+1] = f(k, x[k], u[k]), under a law.
  *
  * Steps a user-supplied discrete map x[k+1] = f(k, x[k], u[k]) directly — no ODE
  * solver, no continuous-time integration. This is the path for plants that are
@@ -884,12 +895,12 @@ SimulationResult<NX, NU, NY, T> simulate_discrete_nonlinear(
 }
 
 /**
- * @brief Simulate a discrete-time system with a controller
+ * @brief Simulates a discrete LTI plant under a law that acts once per step.
  *
- * Steps the discrete system x_{k+1} = Ax_k + Bu_k with u_k = controller(y_k)
- * and plant output y_k = Cx_k + Du_k. When D ≠ 0 the controller is evaluated
- * once with the held previous u (zero at k = 0), then y is recomputed with the
- * new u so recorded outputs include direct feedthrough.
+ * Steps x[k+1] = A x[k] + B u[k], with u[k] = controller(y[k]) and the output
+ * y[k] = C x[k] + D u[k]. When D ≠ 0 the controller is evaluated once with the
+ * previous u held (zero at k = 0), then y is recomputed with the new u, so the
+ * recorded outputs include the direct feedthrough.
  *
  * @param sys        Discrete-time state-space system (Ts > 0)
  * @param controller u = controller(y)

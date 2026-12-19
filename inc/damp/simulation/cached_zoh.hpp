@@ -9,24 +9,24 @@
  * @file cached_zoh.hpp
  * @brief Steps a continuous LTI plant with a cached ZOH map: the matrix exponential once, then many steps.
  *
- * Exact recomputes the augmented matrix exponential on every call. When the
- * sample period @c h is fixed and the input is held (ZOH) — the usual case for
- * dense plot samples between control updates — form Ad = e^{A h} and
- * Bd = ∫₀ʰ e^{Aτ} B dτ once, then advance with Discrete:
- *
- *     x⁺ = Ad x + Bd u
- *
- * Identical to one Exact step of size @c h; far cheaper when @c h does not change.
+ * `Exact` computes the matrix exponential again at every step. When the step h is fixed and the
+ * input is held over it, as between a law's ticks, `CachedZoh` forms
+ * @f$ A_d = e^{A h} @f$ and @f$ B_d = \int_0^h e^{A\tau} B \, d\tau @f$ once, and each step is
+ * then a product, @f$ x^+ = A_d x + B_d u @f$: the same step as `Exact`'s, far cheaper.
+ * `simulate_cached_zoh` records a run at one held input, and `simulate_cached_zoh_multirate` holds
+ * each of a list of commands over a control period and records every fine step.
  *
  * @code
- *   StateSpace sys{.A = ..., .B = ..., .C = ..., .Ts = 0};
- *   auto zoh = CachedZoh<2, 1>::from(sys, 1e-4);  // expm once
- *   ColVec<2> x = x0;
- *   ColVec u{1.0};  // held
- *   for (int k = 0; k < 1000; ++k) {
- *       // sample (t, x, C*x + D*u) for plotting
- *       x = zoh.step(x, u);
- *   }
+ * // A mass on a spring, x = [position, speed] and u = force, stepped every 0.1 ms
+ * constexpr StateSpace sys{.A = Matrix{{0.0, 1.0}, {-4.0, -0.8}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * const auto zoh = sim::CachedZoh<2, 1>::from(sys, 1e-4); // the exponential, once
+ * ColVec x{0.0, 0.0};
+ * const ColVec u{1.0}; // held
+ * for (int k = 0; k < 1000; ++k) {
+ *     x = zoh.step(x, u);
+ * }
+ * // Or the whole run at once: the times, states, and outputs over 0.1 s
+ * const auto run = sim::simulate_cached_zoh(sys, ColVec{0.0, 0.0}, u, 1e-4, 1000);
  * @endcode
  *
  * @see Exact, Discrete, discretize(..., DiscretizationMethod::ZOH), analysis::lsim
@@ -47,12 +47,13 @@
 namespace damp::sim {
 
 /**
- * @brief Cached discrete ZOH maps Ad, Bd for step size @c h
+ * @brief Holds a continuous LTI plant's ZOH maps Ad and Bd for one step h, and steps the plant with them.
  *
- * Built from continuous (A, B) via the same augmented expm as Exact:
- *
- *     [ Ad  Bd ]   [ A  B ] h
- *     [  0   I ] = e
+ * Built from the continuous A and B with the same exponential as `Exact`'s:
+ * @f[
+ *   \begin{bmatrix} A_d & B_d \\ 0 & I \end{bmatrix}
+ *   = \exp\left( \begin{bmatrix} A & B \\ 0 & 0 \end{bmatrix} h \right)
+ * @f]
  *
  * @tparam NX Number of states
  * @tparam NU Number of inputs
@@ -60,13 +61,13 @@ namespace damp::sim {
  */
 template<size_t NX, size_t NU, typename T = double>
 struct CachedZoh {
-    Matrix<NX, NX, T> Ad{};           ///< Discrete A: e^{A h}
-    Matrix<NX, NU, T> Bd{};           ///< Discrete B: ∫₀ʰ e^{A τ} B dτ
+    Matrix<NX, NX, T> Ad{};           ///< The discrete A, exp(A h)
+    Matrix<NX, NU, T> Bd{};           ///< The discrete B, ∫₀ʰ exp(A τ) B dτ
     T                 h{T{0}};        ///< [s] Step size the maps were built for
     bool              success{false}; ///< The maps were built: a finite, positive step and an exponential that succeeded. false: Ad = I, Bd = 0, and step() holds the state
 
     /**
-     * @brief Build Ad, Bd from continuous A, B and step @p step
+     * @brief Returns the maps for the continuous A and B at the step @p step.
      *
      * @param A     Continuous system matrix (NX × NX)
      * @param B     Continuous input matrix (NX × NU)
@@ -74,10 +75,10 @@ struct CachedZoh {
      *
      * A step that is not finite and positive, or an exponential that fails (a NaN or ±Inf entry),
      * gives success = false and maps that hold the state (Ad = I, Bd = 0); the simulate functions
-     * here report it through their result's success. No NaN marks the failure: a quiet_NaN()
-     * fill is poison under clang's -ffinite-math-only.
+     * here report it through their result's success.
      */
     [[nodiscard]] static CachedZoh from(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, T step) {
+        // A failure holds the state, never a NaN: a quiet_NaN() fill is poison under clang's -ffinite-math-only.
         CachedZoh z{};
         z.h = step;
         z.Ad = Matrix<NX, NX, T>::identity();
@@ -101,7 +102,7 @@ struct CachedZoh {
     }
 
     /**
-     * @brief Build from a continuous StateSpace (uses sys.A, sys.B only)
+     * @brief Returns the maps for a continuous StateSpace at the step @p step, from its A and B.
      */
     template<size_t NY, size_t NW, size_t NV>
     [[nodiscard]] static CachedZoh from(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T step) {
@@ -109,16 +110,14 @@ struct CachedZoh {
     }
 
     /**
-     * @brief One discrete ZOH step: x⁺ = Ad x + Bd u
-     *
-     * @note Uses @ref Discrete (no integration — pure discrete map).
+     * @brief Returns the state one step later, x⁺ = Ad x + Bd u, a product with no integration.
      */
     ColVec<NX, T> step(const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
         return Discrete<NX, T>{}.evolve(Ad, Bd, x, u).x;
     }
 
     /**
-     * @brief Discrete StateSpace for this step size (C, D from continuous plant)
+     * @brief Returns the discrete StateSpace at the step h, with the continuous plant's C and D.
      *
      * @param C  Output matrix
      * @param D  Feedthrough matrix
@@ -157,7 +156,7 @@ initial_sample_only(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const ColVec<N
 } // namespace detail
 
 /**
- * @brief Simulate a continuous LTI plant with fixed ZOH step and held input
+ * @brief Simulates a continuous LTI plant for a number of steps of h, its input held, with the cached ZOH maps.
  *
  * Forms @ref CachedZoh once, then records @p n_steps + 1 samples (initial plus
  * each post-step state). Input @p u is held constant for the whole run — the
@@ -206,7 +205,7 @@ SimulationResult<NX, NU, NY, T> simulate_cached_zoh(
 }
 
 /**
- * @brief Simulate continuous LTI over @p t_span with fixed sample period @p h
+ * @brief Simulates a continuous LTI plant over a span at a step h, its input held, with the cached ZOH maps.
  *
  * Same as the n_steps overload; step count is the number of whole steps that fit
  * in the span (a span within rounding of n·h counts n). The final sample is at or
@@ -239,7 +238,7 @@ SimulationResult<NX, NU, NY, T> simulate_cached_zoh(
 }
 
 /**
- * @brief Multi-rate ZOH: held control samples, dense plant samples for plotting
+ * @brief Simulates a continuous LTI plant under a list of commands, each held over a control period, recording every fine step.
  *
  * For each control interval @p k, holds @p u_ctrl[k] and advances the plant with
  * the cached map @p n_fine times (plot stride @c h = control_period / n_fine).

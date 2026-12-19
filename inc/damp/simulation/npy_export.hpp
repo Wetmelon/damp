@@ -7,15 +7,12 @@
 
 /**
  * @file npy_export.hpp
- * @brief Writes dense simulation traces as NumPy .npy files (host-only).
+ * @brief Writes an array of doubles as a NumPy .npy file.
  *
- * Dense hybrid / multi-rate runs (resonant tanks, high-rate IMU dumps) should
- * not go to Plotly HTML. Write planar or (N,C) float64 arrays here, or a run whole
- * with trace_export.hpp's `write_npy`; load with `numpy.load` in Python. Optional later: Python Plotly rendering of those files.
- *
- * Format: NumPy 1.0 `.npy` little-endian C-order, dtype float64 only (v0).
- *
- * @note Not part of `control.hpp`. No HDF5/MF4 dependency.
+ * A dense run, a converter's ripple or a high-rate IMU log, is too long for an HTML plot. Write it
+ * as a .npy file and read it in Python with `numpy.load`: a run whole with `write_npy`, or an array
+ * of your own with `write_npy_f64`. The file is NumPy's format 1.0, little-endian, in C order, of
+ * float64.
  */
 
 #include <bit>
@@ -30,7 +27,7 @@
 namespace damp::sim {
 
 /**
- * @brief Write a C-order float64 array as a .npy file
+ * @brief Writes a float64 array, in C order, as a .npy file.
  *
  * @param path   Output path (e.g. "buck_trace.npy")
  * @param shape  Dimension sizes (e.g. {N, C} for N samples × C channels)
