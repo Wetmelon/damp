@@ -40,6 +40,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/detail/estimate_box.hpp"
 #include "damp/estimation/eskf.hpp"
@@ -59,6 +60,16 @@ namespace detail {
 enum class MahonySlot : uint8_t {
     mahony_bias, ///< MahonyFilter's estimate of the gyroscope's bias (a design with Ki = 0)
 };
+
+/** @brief What a MahonyFilter holds beyond its gains and frame: the runtime holds the bias estimate, a `constexpr` design's Law only at Ki > 0. */
+enum class MahonyParts : uint8_t {
+    none = 0,      ///< No bias estimate: a design with Ki = 0
+    bias = 1U << 0 ///< The estimate of the gyroscope's bias
+};
+
+/** @brief MahonyParts is a set of parts. */
+template<>
+inline constexpr bool is_parts<MahonyParts> = true;
 
 } // namespace detail
 
@@ -1194,10 +1205,10 @@ MadgwickFilter(const design::MadgwickResult<T>&) -> MadgwickFilter<T>;
 namespace detail {
 
 /** @brief A MahonyFilter's gains and frame: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>, whose structure leaves the bias estimate out at Ki = 0. */
-template<typename T, bool Integral = true, Checked C = Checked::at_run_time>
+template<typename T, MahonyParts Parts = MahonyParts::bias, Checked C = Checked::at_run_time>
 struct MahonyGainSet {
-    static constexpr Checked checked = C;         ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
-    static constexpr bool    integral = Integral; ///< The estimate of the gyroscope's bias is held
+    static constexpr Checked checked = C;                              ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+    static constexpr bool    integral = has(Parts, MahonyParts::bias); ///< The estimate of the gyroscope's bias is held
 
     design::MahonyGains<T> gains{};              ///< Kp and Ki
     NavFrame               frame{NavFrame::NED}; ///< The navigation frame the orientation is in
@@ -1497,7 +1508,7 @@ struct law_family<design::MahonyResult<U>> : gain_set_family {
     /** @brief The design's set: Kp, Ki, and the frame. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = MahonyGainSet<T, (Res.gains.Ki != U{0}), Checked::where_declared>;
+        using Set = MahonyGainSet<T, part_if(Res.gains.Ki != U{0}, MahonyParts::bias), Checked::where_declared>;
         const auto g = Res.gains.template as<T>();
         return (damp::finite_positive(g.Kp) && damp::finite_non_negative(g.Ki)) ? damp::optional<Set>{Set{.gains = g, .frame = Res.frame}} : damp::nullopt;
     }
