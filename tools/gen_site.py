@@ -2250,6 +2250,14 @@ def returned_types(rec: ET.Element, c: Corpus) -> list[ET.Element]:
     return list(out.values())
 
 
+TICKS = ["predict", "update", "control", "step"]  # a runtime's tick, in its order: they lead its Object functions
+
+
+def ticks_first(fs: list[ET.Element]) -> list[ET.Element]:
+    """@p fs with the tick's functions (TICKS) first, in the tick's order, each name's overloads as declared."""
+    return sorted(fs, key=lambda f: TICKS.index(f.findtext("name")) if f.findtext("name") in TICKS else len(TICKS))
+
+
 def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> tuple[str, list[tuple[str, str]]]:
     """A runtime's page: what it runs, the designs it is built from, its construction, and its object functions."""
     rec = c.records[name][0]
@@ -2259,12 +2267,14 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     toc: list[tuple[str, str]] = []
     text, secs = split_sections(rec.find("doc/document"))
     members = next((b for b in text if b.tag == "code" and (t := md_table(b)) and t[0][0] == "Member"), None)
-    section("description", "Description", blocks([b for b in text if b is not members], c), toc, body)
+    by = [n for n, d in designs.items() if name in c.runs.get(n, [])]
+    # An example its design's page shows already (a test signal's header gives the design and the generator the same one) is left to it.
+    theirs = {"".join((b.findtext("literal") or "").split()) for n in by for text_, _ in designs[n].parts for b in text_ if b.tag == "code"}
+    section("description", "Description", blocks([b for b in text if b is not members and not (b.tag == "code" and "".join((b.findtext("literal") or "").split()) in theirs)], c), toc, body)
 
     aliases = other_names(name, c)
     section("names", "Other names", table(["Name", "What it is"], [[f"<code>{esc(t.findtext('name'))}</code>", stopped(brief(t, c)) or f"<code>{esc(type_text(t.find('type')))}</code>"] for t in aliases]) if aliases else "", toc, body)
 
-    by = [n for n, d in designs.items() if name in c.runs.get(n, [])]
     section("designs", "Designs", table(["Design", "What it does"], [[f'<a href="{page_file("design", n)}"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in by], "cat") if by else "", toc, body)
 
     # A primary template that only declares leaves its members to its specializations, each under its own heading.
@@ -2277,14 +2287,19 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     table_ = md_table(members) if members is not None else None
     told = set(re.findall(r"\w+", " ".join(html.unescape(r[0]) for r in table_[1:]))) if table_ else set()
     listed = table(table_[0], [[f"<code>{r[0]}</code>" if "<code>" not in r[0] else r[0], *(stopped(capitalized("<p>" + x).removeprefix("<p>")) for x in r[1:])] for r in table_[1:]]) if table_ else ""
-    fs = [f for x in forms for f in own_functions(x, c)]
+    fs = [f for x in forms for f in ticks_first(own_functions(x, c))]
     used = [u.findtext("name") or "" for u in c.members(rec, "usings")]
     mute = sorted({f.findtext("name") or "" for f in fs if not brief(f, c)} | set(used) - told - {f.findtext("name") for f in fs if brief(f, c)})
     if mute := [n for n in mute if n not in told]:
         warn(f"{name}'s {', '.join(mute)}: no @brief and no row in its Member table ({header})")
-    rows = "".join(titled(x, function_rows([f for f in own_functions(x, c) if brief(f, c)], c)) for x in forms)
+    rows = "".join(titled(x, function_rows([f for f in ticks_first(own_functions(x, c)) if brief(f, c)], c)) for x in forms)
     section("functions", "Object functions", inherits(rec, c) + listed + (f"<h3>Declarations</h3>{rows}" if listed and rows else rows), toc, body)
-    section("related", "Related functions", function_rows([f for f in c.symbols_of(header.removeprefix("damp/"), ("function",)) if brief(f, c)], c), toc, body)
+    # The free functions of its header, or a link to the block page that shows them (the safety filters beside ActionGovernor).
+    block_of = next((t for t, hs in BLOCKS.items() if header.removeprefix("damp/") in hs), None)
+    related = function_rows([f for f in c.symbols_of(header.removeprefix("damp/"), ("function",)) if brief(f, c)], c)
+    if block_of and related:
+        related = f'<p>The functions of its header are on <a href="{page_file("block", block_of)}#functions">{esc(block_of)}</a>.</p>'
+    section("related", "Related functions", related, toc, body)
     section("fields", "Fields", fields_table(rec, c), toc, body)
     returned = "".join(f'<h3 id="{esc(r.findtext("name"))}"><code>{esc(r.findtext("name"))}</code></h3><p>{stopped(brief(r, c))}</p>' + blocks(split_sections(r.find("doc/document"))[0], c) + fields_table(r, c)
                        for r in getattr(c, "returned", {}).get(name, []))
