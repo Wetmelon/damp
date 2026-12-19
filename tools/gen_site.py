@@ -371,6 +371,7 @@ CATEGORY_NOTES = {
     "Closed inner loops": "Inner-loop reference channels driven by the outer command, plant outputs read by the outer law, and multi-rate tick ratios.",
     "MPC terminal set and solver": "Terminal cost, maximal invariant terminal set, and QP iteration budget.",
     "PID and PR": "Derivative filtering, anti-windup tracking and limits, and harmonic resonators for PR control.",
+    "Repetitive control": "The robustness filter that bounds what a repetitive controller learns above its harmonics.",
     "Operating point and trim": "Operating point for linearization or trim, finite-difference step size, equilibrium tolerance, and trim constraints.",
     "Experiments": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
     "Encoders": "Sub-count position interpolation for the encoder tracker.",
