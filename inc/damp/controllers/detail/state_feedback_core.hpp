@@ -66,7 +66,7 @@ struct IntegralAction {
 
 /** @brief The fade of an LQ law designed with a Handover (HandoverFade): its mismatch a column of the inputs. */
 template<size_t NU, typename T, bool Held>
-using LqHandoverFade = HandoverFade<ColVec<NU, T>, T, Held, LqSlot::fade_decay>;
+using LqHandoverFade = HandoverFade<ColVec<NU, T>, T, part_if(Held, FadeParts::decay), LqSlot::fade_decay>;
 
 /**
  * @brief A move limit as an LQ law holds it: the ActuatorRateLimits' box, per second, its move over

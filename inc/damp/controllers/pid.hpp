@@ -900,7 +900,7 @@ class PIDController {
     using Period = detail::maybe<(kI && kS.tracking), T, detail::PidSlot::pid_period>;                                                  ///< The last tick's period, where back-calculation charges it
     static constexpr bool kPoint = kS.point;                                                                                            ///< The law works about an operating point
     static constexpr bool kHO = kS.handover;                                                                                            ///< The command after a track fades from the input tracked
-    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, false, detail::PidSlot::pid_fade_decay>, detail::PidSlot::pid_handover>; ///< The handover's mismatch, where the design took a Handover
+    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, detail::FadeParts::none, detail::PidSlot::pid_fade_decay>, detail::PidSlot::pid_handover>; ///< The handover's mismatch, where the design took a Handover
 
     template<typename, PIDMode, typename, bool, bool>
     friend class PIDController;

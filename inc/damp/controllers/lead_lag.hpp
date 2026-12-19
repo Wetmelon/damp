@@ -1019,7 +1019,7 @@ class LeadLagController {
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                                                     ///< The limits are members: set_limits changes them
     using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                                         ///< The output's limits held, and its record
     static constexpr bool kHO = GainSet::handover;                                                                                                        ///< The output after a track fades from the input tracked
-    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, false, detail::LeadLagSlot::lead_lag_fade_decay>, detail::LeadLagSlot::lead_lag_handover>; ///< The handover's mismatch, where the design took a Handover
+    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, detail::FadeParts::none, detail::LeadLagSlot::lead_lag_fade_decay>, detail::LeadLagSlot::lead_lag_handover>; ///< The handover's mismatch, where the design took a Handover
 
     template<typename, size_t, typename, bool>
     friend class LeadLagController;

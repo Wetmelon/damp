@@ -14,23 +14,34 @@
 
 #include "damp/backend.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {
 
+/** @brief What a HandoverFade holds beyond its mismatch: each part a bit (detail/parts.hpp). */
+enum class FadeParts : uint8_t {
+    none = 0,        ///< The mismatch alone: the factor is the gain set's, or a constant of the type on a `constexpr` design's Law
+    decay = 1U << 0, ///< The factor per tick, as a member
+};
+
+/** @brief FadeParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<FadeParts> = true;
+
 /**
  * @brief The fade of a law designed with a Handover: the mismatch its command carries after a
- *        track, and the factor it decays by each tick, held (@p Held) or a constant of the type on
- *        a `constexpr` design's Law (Off, in the slot @p Slot).
+ *        track, and the factor it decays by each tick, held (FadeParts::decay) or a constant of the
+ *        type on a `constexpr` design's Law (Off, in the slot @p Slot).
  *
- * @tparam V    The command: a ColVec of the inputs, or the scalar of a SISO law
- * @tparam T    Scalar
- * @tparam Held The factor is a member
- * @tparam Slot The family's slot for the factor where it is not held
+ * @tparam V     The command: a ColVec of the inputs, or the scalar of a SISO law
+ * @tparam T     Scalar
+ * @tparam Parts What it holds beyond the mismatch: FadeParts::decay where the factor is a member
+ * @tparam Slot  The family's slot for the factor where it is not held
  */
-template<typename V, typename T, bool Held, auto Slot>
+template<typename V, typename T, FadeParts Parts, auto Slot>
 struct HandoverFade {
-    using Decay = maybe<Held, T, Slot>;
+    using Decay = maybe<has(Parts, FadeParts::decay), T, Slot>;
 
     V                           offset{};       ///< While pending, the input tracked; then e, the mismatch the command carries
     [[no_unique_address]] Decay decay{};        ///< exp(−Ts/fade_time): e's factor per tick

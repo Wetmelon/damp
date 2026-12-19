@@ -582,7 +582,7 @@ class PRController {
     using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                   ///< The command's limits held, and its record
     using ResonantLimit = detail::maybe<kResonantLimit && kLimitsHeld, Bounds<1, T>, detail::PrSlot::pr_resonant_limit>;            ///< The resonant terms' limit, where held as a member
     static constexpr bool kHO = GainSet::handover;                                                                                  ///< The command after a track fades from the input tracked
-    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, false, detail::PrSlot::pr_fade_decay>, detail::PrSlot::pr_handover>; ///< The handover's mismatch, where the design took a Handover
+    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, detail::FadeParts::none, detail::PrSlot::pr_fade_decay>, detail::PrSlot::pr_handover>; ///< The handover's mismatch, where the design took a Handover
 
     template<typename, size_t, typename, bool>
     friend class PRController;
