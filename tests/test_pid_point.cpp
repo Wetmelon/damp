@@ -71,14 +71,14 @@ static_assert(kPiClampedFar.success && kPiClampedHand.success);
 
 // Pay for use: no point, no Handover, the type it had.
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPiHand)>, design::PIDResult<double>>);
-static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPiFar)>, design::PIDResult<double, true>>);
-static_assert(sizeof(design::PIDResult<double>) == sizeof(design::PIDResult<double, false, false>));
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPiFar)>, design::PIDResult<double, Holds::point>>);
+static_assert(sizeof(design::PIDResult<double>) == sizeof(design::PIDResult<double, Holds::none>));
 static_assert(std::is_same_v<decltype(PIDController{kPiHand.as<float>()}), PIDController<float>>);
 static_assert(sizeof(Law<kPiFar, float>) == sizeof(Law<kPiHand, float>)); // the point a constant of the type
 static_assert(sizeof(Law<kPiFar, float>::Tunable) == sizeof(Law<kPiHand, float>::Tunable) + (2 * sizeof(float)));
-static_assert(sizeof(PIDController<float, PIDMode::PID, void, true>) == sizeof(PIDController<float>) + (4 * sizeof(float))); // the point, and the integral's limits less u_op
-static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, true, true>, float>);
-static_assert(SisoLaw<PController<float, true, true>, float>);
+static_assert(sizeof(PIDController<float, PIDMode::PID, void, Holds::point>) == sizeof(PIDController<float>) + (4 * sizeof(float))); // the point, and the integral's limits less u_op
+static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>);
+static_assert(SisoLaw<PController<float, Holds::point | Holds::handover>, float>);
 
 /** @brief Whether @p L can move its point at run time. */
 template<typename L>
@@ -274,7 +274,7 @@ constexpr auto             kPdPlain = design::pid(kPd, kTs, design::DerivativeFi
 constexpr auto             kPiFaded = design::pid(kPiGains, kTs, kHandover, design::AntiWindup{.limits = {.lower = {-1.0}, .upper = {1.0}}});
 constexpr auto             kPiPlain = design::pid(kPiGains, kTs, design::AntiWindup{.limits = {.lower = {-1.0}, .upper = {1.0}}});
 static_assert(kPFaded.success && kPPlain.success && kPdFaded.success && kPdPlain.success && kPiFaded.success && kPiPlain.success);
-static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPFaded)>, design::PIDResult<double, false, true>>);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPFaded)>, design::PIDResult<double, Holds::handover>>);
 static_assert(sizeof(Law<kPFaded, float>) > sizeof(Law<kPPlain, float>)); // the mismatch and its flag
 
 } // namespace

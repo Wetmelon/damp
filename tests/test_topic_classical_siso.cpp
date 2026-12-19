@@ -34,7 +34,7 @@ struct StepLog {
 // temperature and returns the power as they are, absolute, and at the point it commands 20 %.
 // SIMC's τc = L is its tight setting, and the power is clamped to 0–100 %. A fit that failed has
 // K = 0, which the design refuses: the law is then not valid(), and returns 0, the heater off.
-PIController<float, true> oven_law(const StepLog& log) { // true: about an operating point
+PIController<float, Holds::point> oven_law(const StepLog& log) { // a PI about the step test's point
     const auto fit = design::fit_fopdt(log.t, log.u, log.y);
     return design::pid(fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}}, fit.point);
 }
@@ -43,7 +43,7 @@ PIController<float, true> oven_law(const StepLog& log) { // true: about an opera
 // heater runs flat out for about 40 s, and the integral holds against the clamp: the oven reaches
 // 70 °C without overshoot. The same PI clamped after the law, where it cannot see the clamp, winds
 // up and overshoots by 7 °C: report such a clamp with back_calculate(u_sat).
-float tick(PIController<float, true>& law, float setpoint, float temperature) {
+float tick(PIController<float, Holds::point>& law, float setpoint, float temperature) {
     return law.step(setpoint, temperature);
 }
 // [end]
@@ -94,7 +94,7 @@ struct Run {
 };
 
 // 20 minutes asked for 70 °C, the plant's input clamped to 0–100 % whatever the law asks.
-Run run(PIController<float, true>& law) {
+Run run(PIController<float, Holds::point>& law) {
     Oven   oven{20.0};
     Run    out;
     double y = oven.read();

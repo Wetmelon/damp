@@ -43,14 +43,14 @@ inline constexpr auto kTest = design::relay_test(
 );
 
 /** @brief The PID the loop runs after the test: about the operating point, so its command and limits are absolute */
-using TunedPid = PIDController<float, PIDMode::PID, void, true>;
+using TunedPid = PIDController<float, PIDMode::PID, void, Holds::point>;
 
 /**
  * @brief The PID on the relay test's ultimate point: LoopShape at a 45° phase margin (Ti = 4·Td),
  *        its derivative on the reading alone (c = 0, no kick on a setpoint step), within the
  *        heater's range, about the test's operating point
  */
-[[nodiscard]] inline design::PIDResult<float, true> tuned_pid(const RelayAutotuneOutput<float>& out) {
+[[nodiscard]] inline design::PIDResult<float, Holds::point> tuned_pid(const RelayAutotuneOutput<float>& out) {
     return design::pid(
         design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, static_cast<float>(kTs), design::LoopShape{.phase_margin = 45.0},
         design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}}, design::SetpointWeights{.b = 1.0f, .c = 0.0f},

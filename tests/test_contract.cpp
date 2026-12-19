@@ -128,8 +128,8 @@ static_assert(SisoLaw<PIDController<double>, double>);
 static_assert(SisoLaw<PIController<float>, float>);
 static_assert(SisoLaw<PDController<float>, float>);
 static_assert(SisoLaw<PController<float>, float>);
-static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, true, true>, float>); // about an operating point, with a Handover (#475)
-static_assert(SisoLaw<PDController<float, true>, float>);
+static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>); // about an operating point, with a Handover (#475)
+static_assert(SisoLaw<PDController<float, Holds::point>, float>);
 static_assert(SisoLaw<SMCController<float>, float>);
 static_assert(SisoLaw<SMCController<double>, double>);
 static_assert(SisoLaw<STSMCController<float>, float>);

@@ -104,11 +104,11 @@ namespace design {
  *
  * @tparam T     Scalar type (design default: double)
  * @tparam N     Delay states: the longest delay the runtime holds, in samples (the InputDelay's N)
- * @tparam About The design is about an operating point, its primary's (an OperatingPoint option)
+ * @tparam Parts What the design holds beyond its model (damp::Holds): Holds::point, about an operating point, its primary's (an OperatingPoint option)
  */
-template<typename T = double, size_t N = 1, bool About = false>
+template<typename T = double, size_t N = 1, Holds Parts = Holds::none>
 struct [[nodiscard]] SmithPredictorResult {
-    PIDResult<T, About> pid{}; ///< Primary PID, designed on the delay-free model at Ts, about the design's operating point where it took one
+    PIDResult<T, Parts> pid{}; ///< Primary PID, designed on the delay-free model at Ts, about the design's operating point where it took one
 
     T            a{T{0}};                             ///< Discrete first-order model pole a = exp(−Ts/τ)
     T            b{T{0}};                             ///< Delay-free model's gain on u[k], K(1 − a) (ZOH)
@@ -130,7 +130,7 @@ struct [[nodiscard]] SmithPredictorResult {
      * @tparam U Target scalar type
      */
     template<typename U>
-    constexpr SmithPredictorResult<U, N, About> as() const {
+    constexpr SmithPredictorResult<U, N, Parts> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -227,9 +227,9 @@ template<typename U>
 inline constexpr bool is_pid_gain_form<Standard<U>> = true;
 
 /** @brief The primary @p pid packed with the model of @p model and @p seconds at @p Ts in N delay states; the first refusal's status. */
-template<size_t N, typename T, bool About>
-constexpr SmithPredictorResult<T, N, About> smith_result(const PIDResult<T, About>& pid, const FOPDT<T>& model, T seconds, T Ts) {
-    using Result = SmithPredictorResult<T, N, About>;
+template<size_t N, typename T, Holds Parts>
+constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Parts>& pid, const FOPDT<T>& model, T seconds, T Ts) {
+    using Result = SmithPredictorResult<T, N, Parts>;
     const auto m = smith_model(model.K, model.tau, seconds, Ts, N);
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
@@ -352,7 +352,7 @@ constexpr SmithPredictorResult<T, N, About> smith_result(const PIDResult<T, Abou
  * @see design::SIMC — delay-free SIMC tuning (L = 0)
  */
 template<typename T, size_t N, typename S, typename Primary, typename... Opts>
-constexpr SmithPredictorResult<T, N, (detail::option_count<kind::OperatingPoint, Opts...> > 0)> smith_predictor(
+constexpr SmithPredictorResult<T, N, detail::part_if(detail::option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)> smith_predictor(
     const FOPDT<T>&          model,
     damp::type_identity_t<T> Ts,
     const InputDelay<N, S>&  delay,
@@ -383,7 +383,7 @@ constexpr SmithPredictorResult<T, N, (detail::option_count<kind::OperatingPoint,
     if constexpr (kAmigo || !kPrimary || kSecondDelay) {
         static_cast<void>(primary); // the message says why: nothing further
         (static_cast<void>(opts), ...);
-        return SmithPredictorResult<T, N, kPointed>{};
+        return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
     } else if constexpr (detail::is_pid_gain_form<Primary> && kPointed) {
         // The gains refuse a point of their own (no plant): the point is the model's, the FOPDT's, and the PID's options the rest.
         detail::check_siso_options<detail::smith_predictor_options, Opts...>();
@@ -391,7 +391,7 @@ constexpr SmithPredictorResult<T, N, (detail::option_count<kind::OperatingPoint,
             const auto gains = detail::pid_with(Ts, [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(primary); }, opts...);
             return detail::smith_result<N>(detail::pid_about(gains, detail::pid_model_point<T>(opts...)), model, seconds, Ts);
         } else {
-            return SmithPredictorResult<T, N, kPointed>{};
+            return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
         }
     } else if constexpr (detail::is_pid_gain_form<Primary>) {
         return detail::smith_result<N>(pid(primary, Ts, opts...), model, seconds, Ts);
@@ -560,7 +560,7 @@ private:
      *        the type's, whether it does
      */
     [[nodiscard]] constexpr bool take(T a, T b, T b_fresh, T b_stale, size_t d) {
-        const auto set = detail::smith_gain_set<N, GainSet::checked, GainSet::stale>(a, b, b_fresh, b_stale, d);
+        const auto set = detail::smith_gain_set<N, GainSet::checked, GainSet::parts>(a, b, b_fresh, b_stale, d);
         if (!set) {
             return false;
         }
@@ -575,9 +575,9 @@ public:
     constexpr SmithPredictor() = default;
 
     /** @brief Runs a design in another scalar, converted to `T`. */
-    template<typename U, size_t M, bool About>
-        requires(!damp::is_same_v<U, T>) && (M <= N) && damp::constructible_from<Primary, const design::PIDResult<T, About>&>
-    constexpr SmithPredictor(const design::SmithPredictorResult<U, M, About>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    template<typename U, size_t M, Holds Parts>
+        requires(!damp::is_same_v<U, T>) && (M <= N) && damp::constructible_from<Primary, const design::PIDResult<T, Parts>&>
+    constexpr SmithPredictor(const design::SmithPredictorResult<U, M, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SmithPredictor(result.template as<T>()) {}
 
     /**
@@ -587,9 +587,9 @@ public:
      * design of fewer delay states than `N` fits. A failed design does not compile when it is
      * constant-evaluated. At run time it leaves `valid()` false, and `step()` returns 0.
      */
-    template<size_t M, bool About>
-        requires(M <= N) && damp::constructible_from<Primary, const design::PIDResult<T, About>&>
-    constexpr SmithPredictor(const design::SmithPredictorResult<T, M, About>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    template<size_t M, Holds Parts>
+        requires(M <= N) && damp::constructible_from<Primary, const design::PIDResult<T, Parts>&>
+    constexpr SmithPredictor(const design::SmithPredictorResult<T, M, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SmithPredictor(Primary(result.pid), result) {}
 
     /**
@@ -601,11 +601,11 @@ public:
      * @param primary The primary controller, any SISO law. The design's PID is not used.
      * @param model   The design whose model, delay, and sample period the predictor runs on
      */
-    template<size_t M, bool About>
+    template<size_t M, Holds Parts>
         requires(M <= N)
-    constexpr SmithPredictor(const Primary& primary, const design::SmithPredictorResult<T, M, About>& model)
+    constexpr SmithPredictor(const Primary& primary, const design::SmithPredictorResult<T, M, Parts>& model)
         : primary_(primary), valid_(model.success && take(model.a, model.b, model.b_fresh, model.b_stale, model.delay_samples)) {
-        static_assert(!About || kPoint, "The design is about an operating point, which this primary does not hold: give a primary about it, a PID designed with the same OperatingPoint (its operating_point()), or construct from the design alone.");
+        static_assert(!detail::has(Parts, Holds::point) || kPoint, "The design is about an operating point, which this primary does not hold: give a primary about it, a PID designed with the same OperatingPoint (its operating_point()), or construct from the design alone.");
         if (!model.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(model.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -836,12 +836,12 @@ private:
 };
 
 /** @brief Deduce the runtime from its design: its delay states and scalar, a PIController primary, about the design's point where it took one. */
-template<typename T, size_t N, bool About>
-SmithPredictor(const design::SmithPredictorResult<T, N, About>&) -> SmithPredictor<N, T, PIController<T, About>>;
+template<typename T, size_t N, Holds Parts>
+SmithPredictor(const design::SmithPredictorResult<T, N, Parts>&) -> SmithPredictor<N, T, PIController<T, Parts>>;
 
 /** @brief Deduce the runtime from a primary and a design's model: its delay states and scalar, that primary. */
-template<typename Primary, typename T, size_t N, bool About>
-SmithPredictor(const Primary&, const design::SmithPredictorResult<T, N, About>&) -> SmithPredictor<N, T, Primary>;
+template<typename Primary, typename T, size_t N, Holds Parts>
+SmithPredictor(const Primary&, const design::SmithPredictorResult<T, N, Parts>&) -> SmithPredictor<N, T, Primary>;
 
 namespace detail {
 
@@ -852,21 +852,21 @@ namespace detail {
  *        before the switch, and on the Law the tick reads the ring at a constant offset.
  *        ::Tunable retunes the primary with `primary().set_gains(g)`.
  */
-template<typename U, size_t N, bool About>
-struct law_family<design::SmithPredictorResult<U, N, About>> : gain_set_family {
+template<typename U, size_t N, Holds Parts>
+struct law_family<design::SmithPredictorResult<U, N, Parts>> : gain_set_family {
     /** @brief The primary's design. */
     template<size_t I>
         requires(I == 0)
-    [[nodiscard]] static constexpr auto part(const design::SmithPredictorResult<U, N, About>& res) { return res.pid; }
+    [[nodiscard]] static constexpr auto part(const design::SmithPredictorResult<U, N, Parts>& res) { return res.pid; }
     /** @brief The primary beside a model on @p Gains: on the same spelling. */
     template<const auto& Res, typename T, typename Gains>
     struct primary {
-        using type = Gains::template sub<0, PIDController<T, PIDMode::PID, void, About>>; ///< The design's PID on its structure
+        using type = Gains::template sub<0, PIDController<T, PIDMode::PID, void, Parts>>; ///< The design's PID on its structure
     };
     /** @brief Beside a model on its own members: the full PID, which any Smith design of N delay states fits. */
     template<const auto& Res, typename T>
     struct primary<Res, T, void> {
-        using type = PIDController<T, PIDMode::PID, void, About>; ///< Every term held, about the design's point where it took one
+        using type = PIDController<T, PIDMode::PID, void, Parts>; ///< Every term held, about the design's point where it took one
     };
     template<const auto& Res, typename T, typename Gains>
     using runtime = SmithPredictor<N, T, typename primary<Res, T, Gains>::type, Gains>; ///< The runtime on a gain store
@@ -874,7 +874,7 @@ struct law_family<design::SmithPredictorResult<U, N, About>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = Res.template as<T>();
-        return smith_gain_set<N, Checked::where_declared, (d.b_stale != T{0})>(d.a, d.b, d.b_fresh, d.b_stale, d.delay_samples);
+        return smith_gain_set<N, Checked::where_declared, part_if(d.b_stale != T{0}, SmithParts::stale)>(d.a, d.b, d.b_fresh, d.b_stale, d.delay_samples);
     }
 };
 

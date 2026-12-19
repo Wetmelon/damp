@@ -292,7 +292,7 @@ inline constexpr bool pid_handover = option_count<kind::Handover, Opts...> > 0;
 
 /** @brief The result of design::pid with the options @p Opts, in the scalar @p T, about the point @p Point (NoPoint: none). */
 template<typename T, typename Point, typename... Opts>
-using pid_result_t = PIDResult<T, has_point<Point>, pid_handover<Opts...>>;
+using pid_result_t = PIDResult<T, part_if(has_point<Point>, Holds::point) | part_if(pid_handover<Opts...>, Holds::handover)>;
 
 /**
  * @brief The point design::pid runs about on a step test's model (an FOPDT, an Ultimate, or a
@@ -351,19 +351,20 @@ template<typename T, typename... Opts>
  * @brief The design @p res about @p point, the loop's u_op and y_op where it is one, refused with
  *        invalid_parameter for an entry that is not finite; @p res as it is about NoPoint
  */
-template<typename T, bool HO, typename Point>
-constexpr PIDResult<T, has_point<Point>, HO> pid_about(const PIDResult<T, false, HO>& res, const Point& point) {
+template<typename T, Holds Parts, typename Point>
+    requires(!has(Parts, Holds::point))
+constexpr PIDResult<T, Parts | part_if(has_point<Point>, Holds::point)> pid_about(const PIDResult<T, Parts>& res, const Point& point) {
     if constexpr (!has_point<Point>) {
         static_cast<void>(point);
         return res;
     } else {
-        using Result = PIDResult<T, true, HO>;
+        using Result = PIDResult<T, Parts | Holds::point>;
         if (res.success && !point_finite(point)) {
             return refused<Result>(DesignStatus::invalid_parameter);
         }
         Result out{.gains = res.gains, .limits = res.limits, .Ts = res.Ts, .success = res.success, .status = res.status};
         out.operating_point = OperatingPoint<0, 1, 1, T>{.x = {}, .u = point.u.template as<T>(), .y = point.y.template as<T>()};
-        if constexpr (HO) {
+        if constexpr (Result::kHandover) {
             out.fade_time = res.fade_time;
         }
         return out;
@@ -796,9 +797,9 @@ template<typename T, size_t NW, size_t NV, size_t N, typename U>
  * Refused with invalid_parameter for a gain that is not finite, or one whose per-tick coefficient
  * (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows, which the runtime would refuse.
  */
-template<bool HO, typename T>
-constexpr PIDResult<T, false, HO> pid_deployed(const PIDTuning<T>& tuning, T Ts, const PIDOptions<T>& o) {
-    using Result = PIDResult<T, false, HO>;
+template<Holds Parts, typename T>
+constexpr PIDResult<T, Parts> pid_deployed(const PIDTuning<T>& tuning, T Ts, const PIDOptions<T>& o) {
+    using Result = PIDResult<T, Parts>;
     if (!tuning.success) {
         return refused<Result>(tuning.status);
     }
@@ -815,7 +816,7 @@ constexpr PIDResult<T, false, HO> pid_deployed(const PIDTuning<T>& tuning, T Ts,
         return refused<Result>(DesignStatus::invalid_parameter);
     }
     Result out{.gains = g, .limits = o.limits, .Ts = Ts};
-    if constexpr (HO) {
+    if constexpr (Result::kHandover) {
         out.fade_time = o.fade_time;
     }
     set_status(out, DesignStatus::ok);
@@ -849,7 +850,7 @@ template<typename T, typename Tune, typename... Opts>
     if (!o.valid()) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
-    return pid_deployed<pid_handover<Opts...>>(tune_at(o), Ts, o);
+    return pid_deployed<part_if(pid_handover<Opts...>, Holds::handover)>(tune_at(o), Ts, o);
 }
 
 /** @brief design::pid of a rule on a model: the rule and the options checked at compile time, then designed. */

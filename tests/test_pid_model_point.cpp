@@ -63,8 +63,8 @@ static_assert(kSimcFar.success && kSimcHand.success && kTfFar.success && kTfHand
 
 // Pay for use: without a point, the type it had; with one, the PID about a point of #475.
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kSimcHand)>, design::PIDResult<double>>);
-static_assert(std::is_same_v<std::remove_cvref_t<decltype(kSimcFar)>, design::PIDResult<double, true>>);
-static_assert(std::is_same_v<std::remove_cvref_t<decltype(kTfFar)>, design::PIDResult<double, true>>);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kSimcFar)>, design::PIDResult<double, Holds::point>>);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kTfFar)>, design::PIDResult<double, Holds::point>>);
 static_assert(sizeof(Law<kSimcFar, float>) == sizeof(Law<kSimcHand, float>)); // the point a constant of the type
 
 /** @brief @p v as a sensor or a setpoint hands it over: read back from memory the compiler cannot see through. */
@@ -161,9 +161,9 @@ static_assert(kSmithFar.success && kSmithHand.success && kSmithGainsFar.success 
 
 // Pay for use: without a point, the type it had and the runtime it had; with one, the point a constant of the Law's type.
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kSmithHand)>, design::SmithPredictorResult<double, 20>>);
-static_assert(std::is_same_v<std::remove_cvref_t<decltype(kSmithFar)>, design::SmithPredictorResult<double, 20, true>>);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kSmithFar)>, design::SmithPredictorResult<double, 20, Holds::point>>);
 static_assert(std::is_same_v<decltype(SmithPredictor{kSmithHand.as<float>()}), SmithPredictor<20, float>>);
-static_assert(!SmithPredictor<20, float>::kPoint && SmithPredictor<20, float, PIController<float, true>>::kPoint);
+static_assert(!SmithPredictor<20, float>::kPoint && SmithPredictor<20, float, PIController<float, Holds::point>>::kPoint);
 static_assert(sizeof(Law<kSmithFar, float>) == sizeof(Law<kSmithHand, float>));
 static_assert(SisoLaw<decltype(SmithPredictor{kSmithFar.as<float>()}), float>);
 

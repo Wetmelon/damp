@@ -16,6 +16,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/detail/delay_split.hpp" // split_delay
 
@@ -42,41 +43,54 @@ namespace damp {
 
 namespace detail {
 
+/** @brief What a SmithGainSet holds beyond its pole, its gains on u_k and u_{k−d}, and its delay: each part a bit (detail/parts.hpp). */
+enum class SmithParts : uint8_t {
+    none = 0,        ///< No gain on the command before the switch: a `constexpr` design's Law of a delay of whole samples
+    stale = 1U << 0, ///< The gain on the command before the switch, u_{k−d−1}: the runtime's, and a Law's of a delay that is not a whole number of samples
+};
+
+/** @brief SmithParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<SmithParts> = true;
+
 /**
  * @brief A SmithPredictor's model: its pole, its gains and the delay's whole samples, the members
  *        a SmithPredictor holds or the constants of a `constexpr` design's Law<kRes, T>
  *
- * @tparam C Where its design is checked: where_declared for a `constexpr` design's Law
- * @tparam Stale   Whether it holds the gain on the command before the switch: the runtime does; a
- *                 `constexpr` design's Law only for a delay that is not a whole number of samples
- *                 (b_stale ≠ 0), so a whole one is no term and no RAM
+ * @tparam C     Where its design is checked: where_declared for a `constexpr` design's Law
+ * @tparam Parts What it holds beyond its pole, its gains on u_k and u_{k−d}, and its delay:
+ *               SmithParts::stale, the gain on the command before the switch, which the runtime
+ *               holds and a `constexpr` design's Law only for a delay that is not a whole number
+ *               of samples (b_stale ≠ 0), so a whole one is no term and no RAM
  */
-template<typename T, Checked C = Checked::at_run_time, bool Stale = true>
+template<typename T, Checked C = Checked::at_run_time, SmithParts Parts = SmithParts::stale>
 struct SmithGainSet {
-    static constexpr Checked checked = C;   ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
-    static constexpr bool    stale = Stale; ///< The gain on u_{k−d−1} is held
+    static constexpr Checked    checked = C;                           ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+    static constexpr SmithParts parts = Parts;                         ///< What it holds beyond its pole, its gains on u_k and u_{k−d}, and its delay
+    static constexpr bool       stale = has(Parts, SmithParts::stale); ///< The gain on u_{k−d−1} is held
 
     T                                                             a{T{0}};          ///< e^{−T_s/τ}
     T                                                             b{T{0}};          ///< The delay-free model's gain on u_k
     T                                                             b_fresh{T{0}};    ///< The delayed model's gain on u_{k−d}
-    [[no_unique_address]] maybe<Stale, T, SmithSlot::smith_stale> b_stale{};        ///< Its gain on u_{k−d−1} (0 for a delay of whole samples): none where the structure leaves it out
+    [[no_unique_address]] maybe<stale, T, SmithSlot::smith_stale> b_stale{};        ///< Its gain on u_{k−d−1} (0 for a delay of whole samples): none where the structure leaves it out
     size_t                                                        delay_samples{0}; ///< d, the delay's whole periods
 };
 
 /**
  * @brief The model of pole @p a, gains @p b, @p b_fresh, @p b_stale and @p d whole periods, or
  *        nullopt when it does not run in N delay states: an entry not finite, b = 0, d > N, d = N
- *        with a gain on the command before the oldest held, or b_stale ≠ 0 where @p Stale leaves
+ *        with a gain on the command before the oldest held, or b_stale ≠ 0 where @p Parts leaves
  *        that gain out
  */
-template<size_t N, Checked C = Checked::at_run_time, bool Stale = true, typename T>
-[[nodiscard]] constexpr damp::optional<SmithGainSet<T, C, Stale>> smith_gain_set(T a, T b, T b_fresh, T b_stale, size_t d) {
+template<size_t N, Checked C = Checked::at_run_time, SmithParts Parts = SmithParts::stale, typename T>
+[[nodiscard]] constexpr damp::optional<SmithGainSet<T, C, Parts>> smith_gain_set(T a, T b, T b_fresh, T b_stale, size_t d) {
+    using Set = SmithGainSet<T, C, Parts>;
     const bool finite = damp::isfinite(a) && damp::isfinite(b) && damp::isfinite(b_fresh) && damp::isfinite(b_stale);
-    if (!finite || (b == T{0}) || (d > N) || (d == N && b_stale != T{0}) || (!Stale && b_stale != T{0})) {
+    if (!finite || (b == T{0}) || (d > N) || (d == N && b_stale != T{0}) || (!Set::stale && b_stale != T{0})) {
         return damp::nullopt;
     }
-    SmithGainSet<T, C, Stale> set{.a = a, .b = b, .b_fresh = b_fresh, .delay_samples = d};
-    if constexpr (Stale) {
+    Set set{.a = a, .b = b, .b_fresh = b_fresh, .delay_samples = d};
+    if constexpr (Set::stale) {
         set.b_stale = b_stale;
     }
     return set;

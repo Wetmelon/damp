@@ -28,12 +28,12 @@ constexpr float  kHold = 20.0F;  // [%] the power that holds the heater at rest
 constexpr auto kStep = design::step({.amplitude = 10.0, .min_hold = 240.0, .max_hold = 240.0}, kTs);
 
 // On the target, in float: the step, the record, and a PI with no gains until the fit gives them
-static constinit Step                        excitation{kStep.as<float>()};
-static constinit damp::array<float, kRecord> t_rec{}; // [s]
-static constinit damp::array<float, kRecord> u_rec{}; // [%]
-static constinit damp::array<float, kRecord> y_rec{}; // [°C]
-static constinit size_t                      k = 0;
-static constinit PIController<float, true>   pid{}; // about a point: its reading, setpoint, and power absolute
+static constinit Step                              excitation{kStep.as<float>()};
+static constinit damp::array<float, kRecord>       t_rec{}; // [s]
+static constinit damp::array<float, kRecord>       u_rec{}; // [%]
+static constinit damp::array<float, kRecord>       y_rec{}; // [°C]
+static constinit size_t                            k = 0;
+static constinit PIController<float, Holds::point> pid{}; // about a point: its reading, setpoint, and power absolute
 
 // Each tick of the test: record the reading, and return the power to apply over the coming period
 float test_tick(float y) {

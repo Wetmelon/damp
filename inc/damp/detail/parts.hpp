@@ -65,4 +65,11 @@ template<PartsEnum E>
 
 } // namespace detail
 
+namespace design::detail {
+
+using ::damp::detail::has;     // a design reads the parts its result holds, PIDResult<T, Holds::point>
+using ::damp::detail::part_if; // and forms them from its options
+
+} // namespace design::detail
+
 } // namespace damp
