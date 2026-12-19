@@ -54,14 +54,14 @@ static_assert(kLlFaded.success && kLlPlain.success);
 
 // Pay for use: without a Handover, the type it had, and the law holds nothing for it.
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPrPlain)>, design::PRResult<double>>);
-static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPrFaded)>, design::PRResult<double, 1, true>>);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPrFaded)>, design::PRResult<double, 1, Holds::handover>>);
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLlPlain)>, design::LeadLagResult<double>>);
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLlFaded)>, design::LeadLagResult<double, 1, true>>);
 static_assert(std::is_same_v<decltype(PRController{kPrPlain}), PRController<double>>);
 static_assert(std::is_same_v<decltype(LeadLagController{kLlPlain}), LeadLagController<double>>);
 static_assert(sizeof(Law<kPrFaded, float>) > sizeof(Law<kPrPlain, float>)); // the mismatch and its flag
 static_assert(sizeof(Law<kLlFaded, float>) > sizeof(Law<kLlPlain, float>));
-static_assert(sizeof(PRController<float>) == sizeof(PRController<float, 1, void, false>));
+static_assert(sizeof(PRController<float>) == sizeof(PRController<float, 1, void, Holds::none>));
 
 } // namespace
 

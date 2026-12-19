@@ -72,7 +72,8 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/law.hpp" // IWYU pragma: export
+#include "damp/holds.hpp" // IWYU pragma: export (PRController<float, 1, void, Holds::handover>)
+#include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/law_block.hpp"
@@ -252,19 +253,19 @@ struct PRLimits {
  * Produced by design::pr. The runtime, PRController, discretizes each resonant term by Tustin at
  * its pre-warped frequency (@ref to_state_space is the same model).
  *
- * A design with a design::Handover (`HO`) holds its fade time; without one the result holds
- * nothing for it.
+ * A design with a design::Handover (`Holds::handover`) holds its fade time; without one the result
+ * holds nothing for it.
  *
- * @tparam T  Scalar
- * @tparam NH Resonators (1 without design::Harmonics)
- * @tparam HO The design took a design::Handover
+ * @tparam T     Scalar
+ * @tparam NH    Resonators (1 without design::Harmonics)
+ * @tparam Parts What the design holds beyond its gains and limits (damp::Holds): its Handover's fade time
  */
-template<typename T = double, size_t NH = 1, bool HO = false>
+template<typename T = double, size_t NH = 1, Holds Parts = Holds::none>
 struct [[nodiscard]] PRResult {
     static_assert(NH >= 1, "A PR law has at least one resonator.");
-    static constexpr size_t resonators = NH; ///< The resonant terms
-    static constexpr bool   kHandover = HO;  ///< The design took a Handover
-    using FadeTime = detail::maybe<HO, T, detail::PrSlot::pr_design_fade>;
+    static constexpr size_t resonators = NH;                                 ///< The resonant terms
+    static constexpr bool   kHandover = detail::has(Parts, Holds::handover); ///< The design took a Handover
+    using FadeTime = detail::maybe<kHandover, T, detail::PrSlot::pr_design_fade>;
 
     PRGains<T>                     gains{};                             ///< Fundamental gains Kp, Kᵢ, ω₀, and ωc, plus anti-windup tracking time T_t
     damp::array<size_t, NH>        harmonics{};                         ///< Harmonic order h of each resonator, with gain Kᵢ/h at h·ω₀ ({1} without Harmonics)
@@ -279,7 +280,7 @@ struct [[nodiscard]] PRResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    constexpr PRResult<U, NH, HO> as() const {
+    constexpr PRResult<U, NH, Parts> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -455,9 +456,9 @@ template<size_t NH, typename... Opts>
  *      (Zmood & Holmes, 2003), IEEE Trans. Power Electronics 18(3), doi:10.1109/TPEL.2003.810852
  */
 template<typename T = double, typename... Opts>
-constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::pr_handover<Opts...>> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::part_if(detail::pr_handover<Opts...>, Holds::handover)> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::pr_options, Opts...>();
-    using Result = PRResult<T, detail::pr_resonators<Opts...>, detail::pr_handover<Opts...>>;
+    using Result = PRResult<T, detail::pr_resonators<Opts...>, detail::part_if(detail::pr_handover<Opts...>, Holds::handover)>;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
@@ -567,24 +568,26 @@ constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::pr_handover<Opts..
  * @tparam NH    Resonators (1: the PR law at ω₀)
  * @tparam Gains Where the gains live: in the object (void, the default), or as `Law<kRes, T>` and
  *               its `::Tunable` name it
- * @tparam HO    The command after a `track` fades from the input tracked (design::Handover)
+ * @tparam Parts What the law holds beyond its gains (damp::Holds; on its own members, a Law's design
+ *               says): `Holds::handover`, the command after a `track` fades from the input tracked
+ *               (design::Handover)
  */
-template<typename T = float, size_t NH = 1, typename Gains = void, bool HO = false>
+template<typename T = float, size_t NH = 1, typename Gains = void, Holds Parts = Holds::none>
 class PRController {
     static_assert(NH >= 1, "A PR law has at least one resonator.");
-    using Store = detail::gain_store_t<Gains, detail::PRGainSet<T, NH, true, true, detail::SisoShape{}, HO>>;                       ///< The gains' storage
-    using GainSet = Store::Set;                                                                                                     ///< The set it holds: its type says which terms
-    static constexpr bool kHeld = !Store::constant;                                                                                 ///< The gains are members: set_gains changes them
-    static constexpr bool kTracking = GainSet::tracking;                                                                            ///< A tracking time is held: the runtime's, or a design's with T_t > 0
-    static constexpr bool kResonantLimit = GainSet::resonant_limit;                                                                 ///< A limit on the resonant terms' sum is held
-    using Fixed = detail::fixed_limits_t<Store>;                                                                                    ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                               ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                   ///< The command's limits held, and its record
-    using ResonantLimit = detail::maybe<kResonantLimit && kLimitsHeld, Bounds<1, T>, detail::PrSlot::pr_resonant_limit>;            ///< The resonant terms' limit, where held as a member
-    static constexpr bool kHO = GainSet::handover;                                                                                  ///< The command after a track fades from the input tracked
-    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, detail::FadeParts::none, detail::PrSlot::pr_fade_decay>, detail::PrSlot::pr_handover>; ///< The handover's mismatch, where the design took a Handover
+    using Store = detail::gain_store_t<Gains, detail::PRGainSet<T, NH, detail::PRParts::tracking | detail::PRParts::resonant_limit | detail::part_if(detail::has(Parts, Holds::handover), detail::PRParts::handover)>>; ///< The gains' storage
+    using GainSet = Store::Set;                                                                                                                                                                                         ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                                                                                                                                                                     ///< The gains are members: set_gains changes them
+    static constexpr bool kTracking = GainSet::tracking;                                                                                                                                                                ///< A tracking time is held: the runtime's, or a design's with T_t > 0
+    static constexpr bool kResonantLimit = GainSet::resonant_limit;                                                                                                                                                     ///< A limit on the resonant terms' sum is held
+    using Fixed = detail::fixed_limits_t<Store>;                                                                                                                                                                        ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                                                                                                                   ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                                                                                                       ///< The command's limits held, and its record
+    using ResonantLimit = detail::maybe<kResonantLimit && kLimitsHeld, Bounds<1, T>, detail::PrSlot::pr_resonant_limit>;                                                                                                ///< The resonant terms' limit, where held as a member
+    static constexpr bool kHO = GainSet::handover;                                                                                                                                                                      ///< The command after a track fades from the input tracked
+    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, detail::FadeParts::none, detail::PrSlot::pr_fade_decay>, detail::PrSlot::pr_handover>;                                                                   ///< The handover's mismatch, where the design took a Handover
 
-    template<typename, size_t, typename, bool>
+    template<typename, size_t, typename, Holds>
     friend class PRController;
 
 public:
@@ -594,7 +597,7 @@ public:
     /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr PRController(const design::PRResult<U, NH, HO>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr PRController(const design::PRResult<U, NH, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : PRController(result.template as<T>()) {}
 
     /**
@@ -605,7 +608,7 @@ public:
      * One the law refuses does not compile when it is constant-evaluated, and at run time leaves
      * `valid()` false.
      */
-    constexpr PRController(const design::PRResult<T, NH, HO>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr PRController(const design::PRResult<T, NH, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts),
           res_lim_(detail::held_or_off<ResonantLimit>(result.limits.resonant)) {
         if (!result.success && damp::is_constant_evaluated()) {
@@ -626,7 +629,7 @@ public:
     /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
-    constexpr explicit PRController(const PRController<U, NH, G, HO>& o)
+    constexpr explicit PRController(const PRController<U, NH, G, Parts>& o)
         : cmd_(o.cmd_, static_cast<T>(o.sample_time())),
           res_lim_(detail::held_or_off<ResonantLimit>(o.limits().resonant.template as<T>())) {
         for (size_t i = 0; i < NH; ++i) {
@@ -867,7 +870,7 @@ private:
      */
     [[nodiscard]] constexpr bool take(const design::PRGains<T>& g, T Ts, const damp::array<size_t, NH>& orders) {
         if constexpr (kHeld) {
-            auto set = detail::pr_gain_set<kTracking, kResonantLimit, GainSet::siso, kHO>(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
+            auto set = detail::pr_gain_set<GainSet::parts, GainSet::siso>(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
             if (!set) {
                 return false;
             }
@@ -963,8 +966,8 @@ private:
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar, resonators, and handover. */
-template<typename T, size_t NH, bool HO>
-PRController(const design::PRResult<T, NH, HO>&) -> PRController<T, NH, void, HO>;
+template<typename T, size_t NH, Holds Parts>
+PRController(const design::PRResult<T, NH, Parts>&) -> PRController<T, NH, void, Parts>;
 
 namespace detail {
 
@@ -974,16 +977,18 @@ namespace detail {
  *        clamp alone. ::Tunable's set_gains and set_frequency (a grid-frequency estimate) retune
  *        the bank whole or not at all, refusing a T_t > 0 there; ::Dense takes one.
  */
-template<typename U, size_t NH, bool HO>
-struct law_family<design::PRResult<U, NH, HO>> : gain_set_family {
+template<typename U, size_t NH, Holds Parts>
+struct law_family<design::PRResult<U, NH, Parts>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = PRController<T, NH, Gains, HO>; ///< The runtime on a gain store
+    using runtime = PRController<T, NH, Gains, Parts>; ///< The runtime on a gain store
     /** @brief The design's set, with a Handover's factor per tick. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        constexpr auto d = Res.template as<T>();
-        auto           set = pr_gain_set<(Res.gains.tracking_time != U{0}), bounds_anything(Res.limits.resonant), siso_shape_of(Res.limits), HO>(d.gains.Kp, d.gains.Ki, d.gains.w0, d.gains.wc, d.gains.tracking_time, d.Ts, d.harmonics);
-        if constexpr (HO) {
+        constexpr auto    d = Res.template as<T>();
+        constexpr PRParts kParts = part_if(Res.gains.tracking_time != U{0}, PRParts::tracking) | part_if(bounds_anything(Res.limits.resonant), PRParts::resonant_limit)
+                                 | part_if(has(Parts, Holds::handover), PRParts::handover);
+        auto              set = pr_gain_set<kParts, siso_shape_of(Res.limits)>(d.gains.Kp, d.gains.Ki, d.gains.w0, d.gains.wc, d.gains.tracking_time, d.Ts, d.harmonics);
+        if constexpr (has(Parts, Holds::handover)) {
             if (set) {
                 set->fade = fade_decay(d.Ts, d.fade_time);
             }

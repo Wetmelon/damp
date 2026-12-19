@@ -156,7 +156,7 @@ static_assert(SisoLaw<PRController<float>, float> && ErrorTracking<PRController<
 static_assert(SisoLaw<PRController<double, 3>, double>); // a bank, design::Harmonics
 static_assert(SisoLaw<LeadLagController<float>, float> && ErrorTracking<LeadLagController<float>, float>);
 static_assert(SisoLaw<LeadLagController<double, 2>, double>);           // design::lead_lag's series
-static_assert(SisoLaw<PRController<float, 1, void, true>, float>);      // with a Handover (#522)
+static_assert(SisoLaw<PRController<float, 1, void, Holds::handover>, float>);      // with a Handover (#522)
 static_assert(SisoLaw<LeadLagController<float, 1, void, true>, float>); // with a Handover, its pole at z = 0 (#523)
 
 // RepetitiveController: a plug-in add-on (step(e)), clamped with the law it adds to, so it holds no limits of its own.

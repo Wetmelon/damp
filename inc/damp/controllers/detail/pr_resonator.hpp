@@ -16,6 +16,7 @@
 #include "damp/controllers/detail/anti_windup.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -283,25 +284,34 @@ struct PRTracking {
     T unwind{T{0}};        ///< min(T_s/T_t, 1), 0 for T_t = 0 (hold)
 };
 
+/** @brief What a PRGainSet holds beyond its gains, harmonics, period, and coefficients: each part a bit (detail/parts.hpp). */
+enum class PRParts : uint8_t {
+    none = 0,                 ///< The gains, the harmonics, the period, and the coefficients alone
+    tracking = 1U << 0,       ///< A tracking time: the runtime's; a `constexpr` design's Law designed with T_t = 0 leaves it out, its resonators holding against a clamp alone (no member, no code)
+    resonant_limit = 1U << 1, ///< A limit on the resonant terms' sum, which the law holds: the runtime's; a `constexpr` design's Law's only where its AntiWindup::limits bounds something
+    handover = 1U << 2,       ///< A handover's fade factor: only on a design with a design::Handover
+};
+
+/** @brief PRParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<PRParts> = true;
+
 /**
  * @brief A PRController's gains, harmonics, fixed sample period and the coefficients at it: the
  *        members a PRController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *        (ConstantPRGains)
  *
- * @tparam Tracking Whether it holds a tracking time: the runtime does; a `constexpr` design's Law
- *                  designed with T_t = 0 leaves it out, its resonators holding against a clamp
- *                  alone (no member, no code)
- * @tparam Resonant Whether the law holds a limit on its resonant terms' sum: the runtime does; a
- *                  `constexpr` design's Law only where its AntiWindup::limits bounds something
- * @tparam Shape    The command's limits held and whether the design was checked (SisoShape)
- * @tparam Handover Whether it holds a handover's fade factor: only on a design with a design::Handover
+ * @tparam Parts What it holds beyond its gains, harmonics, period, and coefficients (PRParts): a
+ *               tracking time, the law's limit on its resonant terms' sum, and a handover's fade factor
+ * @tparam Shape The command's limits held and whether the design was checked (SisoShape)
  */
-template<typename T, size_t NH, bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape{}, bool Handover = false>
+template<typename T, size_t NH, PRParts Parts = PRParts::tracking | PRParts::resonant_limit, SisoShape Shape = SisoShape{}>
 struct PRGainSet {
-    static constexpr bool      tracking = Tracking;       ///< The tracking time is held
-    static constexpr bool      resonant_limit = Resonant; ///< The resonant terms' limit is held
-    static constexpr bool      handover = Handover;       ///< The handover's fade factor is held
-    static constexpr SisoShape siso = Shape;              ///< The command's limits held, and whether the design was checked
+    static constexpr PRParts   parts = Parts;                                        ///< What it holds beyond its gains, harmonics, period, and coefficients
+    static constexpr bool      tracking = has(Parts, PRParts::tracking);             ///< The tracking time is held
+    static constexpr bool      resonant_limit = has(Parts, PRParts::resonant_limit); ///< The resonant terms' limit is held
+    static constexpr bool      handover = has(Parts, PRParts::handover);             ///< The handover's fade factor is held
+    static constexpr SisoShape siso = Shape;                                         ///< The command's limits held, and whether the design was checked
 
     T                                                                         Kp{T{0}}; ///< Proportional gain
     T                                                                         Ki{T{0}}; ///< Resonant gain at ω₀
@@ -310,23 +320,24 @@ struct PRGainSet {
     T                                                                         Ts{T{0}}; ///< [s] The tick's period
     damp::array<size_t, NH>                                                   orders{}; ///< The harmonic order of each resonator
     damp::array<PRCoefficients<T>, NH>                                        res{};    ///< Each resonator's coefficients at T_s (inert until designed)
-    [[no_unique_address]] maybe<Tracking, PRTracking<T>, PrSlot::pr_tracking> track{};  ///< The tracking time and its share: none on a law designed with T_t = 0
-    [[no_unique_address]] maybe<Handover, T, PrSlot::pr_fade>                 fade{};   ///< The handover's factor per tick, exp(−T_s/fade_time): none without a Handover
+    [[no_unique_address]] maybe<tracking, PRTracking<T>, PrSlot::pr_tracking> track{};  ///< The tracking time and its share: none on a law designed with T_t = 0
+    [[no_unique_address]] maybe<handover, T, PrSlot::pr_fade>                 fade{};   ///< The handover's factor per tick, exp(−T_s/fade_time): none without a Handover
 };
 
 /**
  * @brief The gain set of Kp, Kᵢ, ω₀, ω_c and the tracking time at the period @p Ts for the
  *        harmonics @p orders, or nullopt as pr_bank_coefficients refuses them, or for a tracking
- *        time other than 0 where @p Tracking leaves it out
+ *        time other than 0 where @p Parts leaves it out
  */
-template<bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape{}, bool Handover = false, typename T, size_t NH>
-[[nodiscard]] constexpr damp::optional<PRGainSet<T, NH, Tracking, Resonant, Shape, Handover>> pr_gain_set(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
+template<PRParts Parts = PRParts::tracking | PRParts::resonant_limit, SisoShape Shape = SisoShape{}, typename T, size_t NH>
+[[nodiscard]] constexpr damp::optional<PRGainSet<T, NH, Parts, Shape>> pr_gain_set(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
+    using Set = PRGainSet<T, NH, Parts, Shape>;
     const auto k = pr_bank_coefficients(Kp, Ki, w0, wc, tracking_time, Ts, orders);
-    if (!k || (!Tracking && tracking_time != T{0})) {
+    if (!k || (!Set::tracking && tracking_time != T{0})) {
         return damp::nullopt;
     }
-    PRGainSet<T, NH, Tracking, Resonant, Shape, Handover> set{.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc, .Ts = Ts, .orders = orders, .res = *k};
-    if constexpr (Tracking) {
+    Set set{.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc, .Ts = Ts, .orders = orders, .res = *k};
+    if constexpr (Set::tracking) {
         set.track = {.tracking_time = tracking_time, .unwind = (tracking_time > T{0}) ? damp::min(Ts / tracking_time, T{1}) : T{0}};
     }
     return set;
