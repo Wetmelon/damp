@@ -51,6 +51,7 @@
 
 // --- Runtime taxonomy (controller/estimator/source concepts) -----------------
 #include "damp/concepts.hpp" // IWYU pragma: export
+#include "damp/holds.hpp"    // IWYU pragma: export
 
 // --- LTI system types -------------------------------------------------------
 #include "damp/systems/discretization.hpp"    // IWYU pragma: export
