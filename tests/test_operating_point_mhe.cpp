@@ -65,6 +65,11 @@ constexpr design::StateLimits kFarFloorHand{.states = {0}, .lower = {-0.25}, .so
 constexpr auto                kMheFar = design::mhe<6>(kCart, kTs, kNoise, kFarFloor, design::InputDelay<2>{0.08}, kFar);
 constexpr auto                kMheFarHand = design::mhe<6>(kCart, kTs, kNoise, kFarFloorHand, design::InputDelay<2>{0.08});
 static_assert(kMheFar.success && kMheFarHand.success);
+// The same two started 0.125 above the point, the delay states at the inputs applied: absolute on
+// the one about the point, in deviations on the hand one.
+constexpr auto kMheFarStart = design::mhe<6>(kCart, kTs, kNoise, kFarFloor, design::InputDelay<2>{0.08}, kFar, design::InitialEstimate{4096.125, 0.0, 2.0, 2.0});
+constexpr auto kMheFarStartHand = design::mhe<6>(kCart, kTs, kNoise, kFarFloorHand, design::InputDelay<2>{0.08}, design::InitialEstimate{0.125, 0.0, 0.0, 0.0});
+static_assert(kMheFarStart.success && kMheFarStartHand.success);
 
 // The model the loops run on, in deviations from the point.
 constexpr auto kModel = *discretize(kCart, kTs);
@@ -227,6 +232,32 @@ TEST_SUITE("Operating point: MHE") {
                 CHECK(within_ulps(about.state()(2), hand.state()(2) + p.u(0), T{2})); // the delay states: the inputs applied
                 CHECK(about.state()(0) >= p.x(0) - static_cast<T>(0.25));             // the floor, absolute
             }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("An MHE at a far point starts from its absolute InitialEstimate, and reset() returns there: the hand one's start in deviations", T, float, double) {
+        const Point<T>           p{kFar};
+        Law<kMheFarStart, T>     about;
+        Law<kMheFarStartHand, T> hand;
+        const ColVec<4, T>       start{static_cast<T>(4096.125), T{0}, T{2}, T{2}};
+        for (int pass = 0; pass < 2; ++pass) {
+            CHECK(about.state() == start); // as given: no point added to a deviation formed from it
+            ColVec<2, T> dx{static_cast<T>(0.125), T{0}};
+            for (int k = 0; k < 120; ++k) {
+                const T push = static_cast<T>(0.5) * static_cast<T>(((k / 10) % 2 == 0) ? 1 : -1);
+                const T u = handed_over(p.u(0) + push + (static_cast<T>(1e-3) * static_cast<T>(k % 7)));
+                dx = next(dx, u, p);
+                const T y = handed_over(dx(0) + p.y(0) + (static_cast<T>(0.01) * static_cast<T>((k * 7) % 5 - 2)));
+                about.step(ColVec{y}, ColVec{u});
+                hand.step(ColVec{handed_over(y - p.y(0))}, ColVec{handed_over(u - p.u(0))});
+                CHECK(about.last_qp_status() == hand.last_qp_status());
+                CHECK(within_ulps(about.state()(0), hand.state()(0) + p.x(0), T{1}));
+                CHECK(within_ulps(about.state()(1), hand.state()(1), T{16}, T{1} + damp::abs(hand.state()(0))));
+                CHECK(within_ulps(about.state()(2), hand.state()(2) + p.u(0), T{2}));
+            }
+            CHECK(about.state()(0) != start(0)); // the updates moved it
+            about.reset();
+            hand.reset();
         }
     }
 

@@ -249,7 +249,8 @@ static_assert(takes_exactly<
               kind::Disturbance,
               kind::MeasuredDisturbance,
               kind::ArrivalCost,
-              kind::OperatingPoint>);
+              kind::OperatingPoint,
+              kind::InitialEstimate>);
 static_assert(takes_exactly<detail::eso_options>);
 static_assert(takes_exactly<detail::innovation_dob_options, kind::DisturbanceLimits, kind::InnovationDeadband>);
 static_assert(takes_exactly<detail::dob_options, kind::DisturbanceLimits>);

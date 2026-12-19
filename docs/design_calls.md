@@ -188,7 +188,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InitialEstimate` |  |  | ✓ |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `InnovationDeadband` |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |
 | `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
 | `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |

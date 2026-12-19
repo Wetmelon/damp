@@ -276,6 +276,46 @@ TEST_CASE("mhe rejects invalid inputs") {
     design::StateLimits<1> nan_softness{.states = {0}, .lower = {0.0}};
     nan_softness.softness.upper(0) = runtime_nan<double>();
     CHECK(design::mhe<4>(ok, noise, nan_softness).status == design::DesignStatus::bad_weights);
+
+    //! A start that is not finite, in the design's scalar or as given.
+    CHECK(design::mhe<4>(ok, noise, design::InitialEstimate{runtime_nan<double>()}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mhe<4>(ok, noise, design::InitialEstimate{runtime_inf<double>()}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mhe<4>(ok, noise, design::InitialEstimate{0.5}).success);
+}
+
+TEST_CASE_TEMPLATE("An InitialEstimate starts an MHE, and reset() returns to it after updates moved it", T, double, float) {
+    constexpr auto started = design::mhe<4>(kTank, kTankNoise, kHardLevel, design::InitialEstimate{0.5}, design::RecursiveArrival{});
+    constexpr auto plain = design::mhe<4>(kTank, kTankNoise, kHardLevel, design::RecursiveArrival{});
+    static_assert(started.success && decltype(started)::kStart && !decltype(plain)::kStart);
+    //! Left out, the design is the type it was, and its estimator holds no start.
+    static_assert(damp::is_same_v<decltype(plain), const design::MHEResult<1, 1, 1, 4, double, 1>>);
+    static_assert(sizeof(MHE<1, 1, 1, 4, T, 1>) < sizeof(MHE<1, 1, 1, 4, T, 1, 0, 0, 0, 0, true, WarmStartActiveSetSolver, false, 0, true>));
+    MHE                a{started.template as<T>()};
+    MHE                b{plain.template as<T>()};
+    const ColVec<1, T> start{static_cast<T>(0.5)};
+    CHECK(a.state()(0) == start(0));
+    CHECK(b.state()(0) == T{0}); // left out: 0, as before
+    b.reset(start);
+    const auto run = [&](size_t ticks) {
+        for (size_t k = 0; k < ticks; ++k) {
+            const T y = static_cast<T>((0.4 * damp::pow(0.9, static_cast<double>(k))) + noise(k));
+            a.step(ColVec<1, T>{y}, ColVec<1, T>{T{0}});
+            b.step(ColVec<1, T>{y}, ColVec<1, T>{T{0}});
+            CHECK(within_ulps(a.state()(0), b.state()(0), T{64}, T{1})); // the MHE started there by reset(x0)
+        }
+    };
+    run(20);
+    CHECK(a.state()(0) != start(0)); // the updates moved it
+    REQUIRE(a.reset(ColVec<1, T>{static_cast<T>(0.25)}, Matrix<1, 1, T>{{static_cast<T>(0.1)}}));
+    a.step(ColVec<1, T>{static_cast<T>(0.3)}, ColVec<1, T>{T{0}});
+    const MHE fresh{started.template as<T>()};
+    a.reset(); // back to the design's start, and its steady-state arrival covariance, not reset(x0, P0)'s
+    b.reset();
+    CHECK(a.state()(0) == start(0));
+    CHECK(b.state()(0) == T{0}); // left out: back to 0, as before
+    CHECK(within_ulps(a.arrival_covariance()(0, 0), fresh.arrival_covariance()(0, 0), T{4}));
+    b.reset(start);
+    run(20);
 }
 
 TEST_CASE("MHE takes the noise through the plant's G and H, as design::kalman") {
