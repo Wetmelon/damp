@@ -372,7 +372,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(adrc_res.success);
             const auto sampled = design::state_feedback(chain, Ts, design::Poles{-wc}, design::ObserverPoles{-wo, -wo}, design::InputDisturbance{});
             REQUIRE(sampled.success);
-            static_assert(std::is_same_v<decltype(LQG{sampled}), LQG<1, 1, 1, double, FixedGainObserver<2, 1, 1, double, 1>, 1>>);
+            static_assert(std::is_same_v<decltype(LQG{sampled}), LQG<1, 1, 1, double, FixedGainObserver<2, 1, 1, double, 1, detail::HeldObserver<2, 1, 1, double, false, false>>, 1>>);
             //! The filter is the ESO: M on [y; d] is L on [y; f], d = f / b0.
             CHECK(sampled.observer.M(0, 0) == doctest::Approx(adrc_res.L(0)).epsilon(1e-12));
             CHECK(sampled.observer.M(1, 0) * b0 == doctest::Approx(adrc_res.L(1)).epsilon(1e-12));

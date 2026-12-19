@@ -97,12 +97,12 @@ inline constexpr auto kLqgDistFaded = design::state_feedback(plant(), kTs, kW, k
 template<const auto& kRes>
 using Res = damp::remove_cvref_t<decltype(kRes)>;
 
-using PlantFilter = FixedGainObserver<2, 1, 1, double>;     // on [x]
-using DelayFilter = FixedGainObserver<3, 1, 1, double>;     // on [x; v(k−1)], or [x; z(k−1)] for a late reading
-using MeasuredFilter = FixedGainObserver<2, 2, 1, double>;  // on [x], d a known input after u
-using LoadFilter = FixedGainObserver<3, 1, 1, double, 1>;   // on [x; d]
-using LoadDelay = FixedGainObserver<4, 1, 1, double, 1>;    // on [x; v(k−1); d], or [x; z(k−1); d]
-using LoadMeasured = FixedGainObserver<3, 2, 1, double, 1>; // on [x; d], the measured d after u
+using PlantFilter = FixedGainObserver<2, 1, 1, double>;                                                          // on [x]
+using DelayFilter = FixedGainObserver<3, 1, 1, double>;                                                          // on [x; v(k−1)], or [x; z(k−1)] for a late reading
+using MeasuredFilter = FixedGainObserver<2, 2, 1, double>;                                                       // on [x], d a known input after u
+using LoadFilter = FixedGainObserver<3, 1, 1, double, 1, detail::HeldObserver<3, 1, 1, double, false, false>>;   // on [x; d], the box on d̂ the law's
+using LoadDelay = FixedGainObserver<4, 1, 1, double, 1, detail::HeldObserver<4, 1, 1, double, false, false>>;    // on [x; v(k−1); d], or [x; z(k−1); d]
+using LoadMeasured = FixedGainObserver<3, 2, 1, double, 1, detail::HeldObserver<3, 2, 1, double, false, false>>; // on [x; d], the measured d after u
 using Held = detail::HeldGains;
 
 /// Whether a law refuses the design it is built from: an alias's of another kind's design, its store detail::LQKindRefused.

@@ -932,8 +932,8 @@ TEST_CASE("an MPC with a disturbance model reads a plant with no noise inputs as
 TEST_CASE("MPC runs a design with a disturbance model: its filter on [x; d], d̂ the load") {
     using OffsetFree = decltype(offset_free<10, 3>(move_weight(0.1)));
     using Filtered = decltype(design::mpc<10, 3>(double_integrator, move_weight(0.1), design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::TrackedOutputs{}));
-    static_assert(std::is_same_v<decltype(MPC{std::declval<const OffsetFree&>()}.estimator), FixedGainObserver<3, 1, 1, double, 1>>);
-    static_assert(std::is_same_v<decltype(MPC{std::declval<const Filtered&>()}.estimator), FixedGainObserver<2, 1, 1, double>>); // no disturbance model: the filter on x
+    static_assert(std::is_same_v<decltype(MPC{std::declval<const OffsetFree&>()}.estimator), FixedGainObserver<3, 1, 1, double, 1, detail::HeldObserver<3, 1, 1, double, false, false>>>); // the law holds the box on d̂, not its filter
+    static_assert(std::is_same_v<decltype(MPC{std::declval<const Filtered&>()}.estimator), FixedGainObserver<2, 1, 1, double>>);                                                           // no disturbance model: the filter on x
 
     const auto art = offset_free<10, 3>(move_weight(0.1));
     REQUIRE(art.success);
