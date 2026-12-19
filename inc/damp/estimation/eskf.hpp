@@ -726,7 +726,14 @@ struct ErrorStateKalmanFilter {
      */
     constexpr void set_error_state(const ColVec<NDX, T>& dx_new) { delta_x = dx_new; }
 
-    /** @brief Forgets the last status. The error state and its covariance stay. */
+    /**
+     * @brief Forgets the last status. The error state and its covariance stay.
+     *
+     * Unlike the other filters' `reset()`, it does not return to the start. An error-state filter's reset is
+     * the one after an injection (Solà, 2017, §6.3), `reset_error_state()`, which sets δx to 0 and carries P
+     * as G·P·Gᵀ. A bare `reset()` that put P back to P₀ would discard the covariance where that one was
+     * meant. `reset(dx0, P0)` restarts the filter.
+     */
     constexpr void reset() { last_status_ = UpdateStatus::ok; }
 
     /**
