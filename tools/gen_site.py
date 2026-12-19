@@ -796,14 +796,33 @@ def is_pack(p: ET.Element) -> bool:
 
 
 def tparam_text(tp: ET.Element) -> str:
-    """A template parameter as declared: `size_t NQ = 1`, `typename T`, `typename... Opts`."""
+    """A template parameter as declared: `size_t NQ = 1`, `typename T`, `typename... Opts`, `template<size_t, typename> class Method`.
+    A default a user never writes, a detail:: name, is left out of a type's (`typename Spec`, the spec not given) and
+    shown as computed on a value's."""
     dots = "..." if tp.find("isParameterPack") is not None else ""
-    kind = (tp.findtext("keyKind") or "typename") if tp.tag == "type" else type_text(tp.find("type"))
-    s = f"{kind}{dots} {tp.findtext('name') or ''}"
+    if tp.tag == "template":
+        kind = "template<" + ", ".join(tparam_text(t) for t in tp.findall("params/*")) + "> class"
+    else:
+        kind = (tp.findtext("keyKind") or "typename") if tp.tag == "type" else type_text(tp.find("type"))
+    s = f"{kind}{dots} {tp.findtext('name') or ''}".strip()
     d = tp.find("default")
     if d is not None and len(d):
-        s += " = " + targ_text(d[0])
+        value = targ_text(d[0])
+        if "detail::" not in value:
+            s += " = " + value
+        elif tp.tag != "type":
+            s += " = " + COMPUTED
     return s
+
+
+COMPUTED = "/* computed */"  # a default a detail:: name computes (simulate's NY from its Output, svd's rel_tol)
+
+
+def hidden_requires(req: str) -> bool:
+    """Whether a function's requires-clause stays off its declaration: one that tests only the class's own constants
+    (`requires kHeld`), its store (`!Store::constant`: a Law of constants has no setter), or a detail:: name, all of
+    which the function's brief says in words where they matter."""
+    return bool(re.fullmatch(r"[\s()!&|]*(?:k[A-Z]\w*[\s()!&|]*)+", req)) or bool(re.search(r"\bdetail::|\bStore::", req))
 
 
 def tparam_default(tp: ET.Element) -> str:
@@ -825,11 +844,11 @@ def declaration(f: ET.Element, qualified: str) -> str:
     if f.find("template") is not None:
         head = "template<" + ", ".join(tparam_text(t) for t in f.findall("template/params/*")) + ">\n"
         req = (f.findtext("template/requires") or "").strip()
-        if req and not re.fullmatch(r"[\s()!&|]*(?:k[A-Z]\w*[\s()!&|]*)+", req):  # requires kHeld: the class's own constant, which its brief says in words
+        if req and not hidden_requires(req):
             head += f"    requires{req if req.startswith('(') else ' ' + req}\n"
     returns = "" if f.findtext("funcClass") == "constructor" else ("auto" if "detail::" in type_text(f.find("returnType")) else type_text(f.find("returnType"))) + " "
     pre = ("static " if f.findtext("storageClass") == "static" else "") + ("constexpr " if f.findtext("constexpr") else "") + returns + f"{qualified}("
-    ps = [param_text(p) + (f" = {p.findtext('default')}" if p.findtext("default") else "") for p in f.findall("params/param")]
+    ps = [param_text(p) + (f" = {COMPUTED if 'detail::' in p.findtext('default') else p.findtext('default')}" if p.findtext("default") else "") for p in f.findall("params/param")]
     end = ") const;" if f.find("isConst") is not None else ");"
     one = pre + ", ".join(ps) + end
     if len(one) <= 100:
@@ -840,8 +859,10 @@ def declaration(f: ET.Element, qualified: str) -> str:
 
 
 def param_text(p: ET.Element) -> str:
-    """A parameter as declared, `const Matrix<N, N, T>& A`; a reference to an array as C++ spells it, `const T (&... rows)[Ns]`."""
+    """A parameter as declared, `const Matrix<N, N, T>& A`; a reference to an array as C++ spells it, `const T (&... rows)[Ns]`;
+    a type a detail:: name spells as `auto` (`auto Ts` for the plant's scalar), as declaration() shows such a return type."""
     t, n = type_text(p.find("type")), p.findtext("name") or ""
+    t = re.sub(r"^(const )?(?:\w+::)*detail::.*?(&*(?:\.\.\.)?)$", r"\1auto\2", t)
     m = re.fullmatch(r"(.*)\[(\w+)\]&(\.\.\.)?", t)
     return f"{m.group(1)} (&{m.group(3) or ''} {n})[{m.group(2)}]".replace("& ", "&") if m and n else f"{t} {n}".strip()
 
@@ -1110,6 +1131,8 @@ DISPLAY_TYPES = {
     "detail::noise_braces_for<NX, NY, T, NW, NV>": "{.Q = …, .R = …}",
     "detail::poles_for<NX, NU, NY, T, NW, Opts>": "{p, …}",
     "detail::plant_scalar_t<P>": "the plant's scalar",
+    "detail::lead_lag_plant_scalar_t<P>": "the plant's scalar",
+    "detail::chain_plant_scalar_t<P>": "the plant's scalar",
 }
 
 
@@ -2172,7 +2195,8 @@ def function_rows(fs: list[ET.Element], c: Corpus) -> str:
 
 
 def fields_table(rec: ET.Element, c: Corpus) -> str:
-    rows = [[f'<code>{esc(v.findtext("name"))}</code>', type_cell(shown_type(v.find("type")), c), stopped(brief(v, c))] for v in c.members(rec, "variables")]
+    rows = [[f'<code>{esc(v.findtext("name"))}</code>', type_cell(re.sub(r"^(?:\w+::)*(?:detail|Store)::.*", "auto", shown_type(v.find("type"))), c), stopped(brief(v, c))]
+            for v in c.members(rec, "variables")]
     return table(["Field", "Type", "Meaning"], rows, "fields") if rows else ""
 
 
