@@ -2041,10 +2041,12 @@ def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: di
 # --- Runtimes and blocks -------------------------------------------------------------------------
 
 def runtime_types(c: Corpus) -> list[str]:
-    """Every runtime: a public type with member functions in RUNTIME_DIRS, or one CATEGORIES places from elsewhere."""
+    """Every runtime: a public type with member functions in RUNTIME_DIRS outside a block's headers, or one CATEGORIES places from elsewhere."""
     placed = [n for _, ns in CATEGORIES["runtime"] for n in ns if n in c.records]
+    in_blocks = {h for hs in BLOCKS.values() for h in hs}
     found = [n for n, recs in c.records.items()
              if any(header_of(x).split("/")[1:2] and header_of(x).split("/")[1] in RUNTIME_DIRS and c.scope(x) == "damp"
+                    and header_of(x).split("/", 1)[1] not in in_blocks
                     and any(f.findtext("name") not in ("as", "valid") for f in own_functions(x, c)) for x in recs)]
     return list(dict.fromkeys(found + placed))
 
