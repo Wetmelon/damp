@@ -498,7 +498,7 @@ private:
     }
 
     /** @brief β·x[n−1] + b₀·Δx[n] (detail::section_rise). */
-    [[nodiscard]] constexpr T rise(T x1, T dx) const { return detail::section_rise<kBdc, kB0>(k_->b_dc, k_->b0, x1, dx); }
+    [[nodiscard]] constexpr T rise(T x1, T dx) const { return detail::section_rise<detail::part_if(kBdc, detail::SectionTerms::b_dc) | detail::part_if(kB0, detail::SectionTerms::b0)>(k_->b_dc, k_->b0, x1, dx); }
 
     [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
 

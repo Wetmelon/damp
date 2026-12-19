@@ -14,6 +14,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -53,16 +54,29 @@ template<typename Store, typename T>
     }
 }
 
-/** @brief A section's β·x[n−1] + b₀·Δx[n], without a term whose coefficient is not held (section_holds): exactly 0 on a `constexpr` design's Law. */
-template<bool Bdc, bool HasB0, typename T>
+/** @brief The terms of a section's rise whose coefficients it holds (section_holds): on a `constexpr` design's Law, a term whose coefficient is exactly 0 is left out. */
+enum class SectionTerms : uint8_t {
+    none = 0,       ///< Neither: the rise is 0
+    b_dc = 1U << 0, ///< β·x[n−1], β the numerator at z = 1
+    b0 = 1U << 1,   ///< b₀·Δx[n]
+};
+
+/** @brief SectionTerms is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<SectionTerms> = true;
+
+/** @brief A section's β·x[n−1] + b₀·Δx[n], of the terms in @p Terms alone: one whose coefficient is not held (section_holds) is exactly 0 on a `constexpr` design's Law. */
+template<SectionTerms Terms, typename T>
 [[nodiscard]] constexpr T section_rise(T b_dc, T b0, T x1, T dx) {
-    if constexpr (Bdc && HasB0) {
+    constexpr bool kBdc = has(Terms, SectionTerms::b_dc);
+    constexpr bool kB0 = has(Terms, SectionTerms::b0);
+    if constexpr (kBdc && kB0) {
         return (b_dc * x1) + (b0 * dx);
-    } else if constexpr (Bdc) {
+    } else if constexpr (kBdc) {
         static_cast<void>(b0);
         static_cast<void>(dx);
         return b_dc * x1;
-    } else if constexpr (HasB0) {
+    } else if constexpr (kB0) {
         static_cast<void>(b_dc);
         static_cast<void>(x1);
         return b0 * dx;
@@ -420,7 +434,7 @@ private:
     static constexpr bool kBdc = detail::section_holds<Store, T>(&Store::Set::b_dc); ///< β is
 
     /** @brief β·x[n−1] + b₀·Δx[n] (detail::section_rise). */
-    [[nodiscard]] constexpr T rise(T x1, T dx) const { return detail::section_rise<kBdc, kB0>(k_->b_dc, k_->b0, x1, dx); }
+    [[nodiscard]] constexpr T rise(T x1, T dx) const { return detail::section_rise<detail::part_if(kBdc, detail::SectionTerms::b_dc) | detail::part_if(kB0, detail::SectionTerms::b0)>(k_->b_dc, k_->b0, x1, dx); }
 
     [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
 

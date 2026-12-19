@@ -604,13 +604,13 @@ protected:
      * @brief One tick of the loop on the phase error @p e of this sample: the frequency, nominal plus
      *        the loop filter's offset, which the next step advances θ̂ at
      *
-     * @tparam Fixed The loop filter's fixed-rate tick at the design's T_s (@p Ts is sample_time()),
-     *               or its tick over the measured @p Ts
+     * @tparam Rate The loop filter's fixed-rate tick at the design's T_s (@p Ts is sample_time()),
+     *              or its tick over the measured @p Ts
      */
-    template<bool Fixed>
+    template<detail::TickRate Rate>
     constexpr void lock(T e, T Ts) {
         T offset{};
-        if constexpr (Fixed) {
+        if constexpr (Rate == detail::TickRate::fixed) {
             offset = loop_.step(e, T{0});
         } else {
             offset = loop_.step(e, T{0}, Ts);
@@ -723,7 +723,7 @@ public:
     constexpr TurnPhase<T> step(T input) {
         const T Ts = this->sample_time();
         if (this->take_sample(damp::isfinite(input), Ts)) {
-            tick<true>(input, Ts);
+            tick<detail::TickRate::fixed>(input, Ts);
         }
         return this->phase_;
     }
@@ -739,7 +739,7 @@ public:
      */
     constexpr TurnPhase<T> step(T input, const T Ts) {
         if (this->take_sample(damp::isfinite(input), Ts)) {
-            tick<false>(input, Ts);
+            tick<detail::TickRate::measured>(input, Ts);
         }
         return this->phase_;
     }
@@ -751,8 +751,8 @@ public:
     }
 
 private:
-    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
-    template<bool Fixed>
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick at the fixed rate (@p Rate, Ts its sample_time()), else its tick over Ts. */
+    template<detail::TickRate Rate>
     constexpr void tick(T input, T Ts) {
         // SOGI quadrature pair: for input A·cos θ, v′ → A·cos θ and qv′ → A·sin θ
         // (90° lag). Treat (v′, qv′) as a stationary αβ vector and Park it onto the
@@ -773,7 +773,7 @@ private:
 
             // PI loop filter (with anti-windup) on the phase error → frequency offset, r = phase_error
             // and y = 0: Kp·phase_error + Ki·∫phase_error; the next step's phase integrates it.
-            this->template lock<Fixed>(phase_error, Ts);
+            this->template lock<Rate>(phase_error, Ts);
         });
     }
 
@@ -844,7 +844,7 @@ public:
     constexpr TurnPhase<T> step(const damp::ColVec<3, T>& abc) {
         const T Ts = this->sample_time();
         if (this->take_sample(detail::entries_finite(abc), Ts)) {
-            tick<true>(abc, Ts);
+            tick<detail::TickRate::fixed>(abc, Ts);
         }
         return this->phase_;
     }
@@ -860,7 +860,7 @@ public:
      */
     constexpr TurnPhase<T> step(const damp::ColVec<3, T>& abc, const T Ts) {
         if (this->take_sample(detail::entries_finite(abc), Ts)) {
-            tick<false>(abc, Ts);
+            tick<detail::TickRate::measured>(abc, Ts);
         }
         return this->phase_;
     }
@@ -869,15 +869,15 @@ public:
     constexpr void reset() { this->restart(); }
 
 private:
-    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
-    template<bool Fixed>
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick at the fixed rate (@p Rate, Ts its sample_time()), else its tick over Ts. */
+    template<detail::TickRate Rate>
     constexpr void tick(const damp::ColVec<3, T>& abc, T Ts) {
         // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
         detail::correct_estimate(this->phase_, [this, abc, Ts](TurnPhase<T>& theta) {
             // θ̂ advanced to this sample; the q-axis projection on it, over |v|, is the phase error; the
             // PI loop filter (with anti-windup) turns it into the frequency, which the next step integrates.
             this->advance_phase(theta, Ts);
-            this->template lock<Fixed>(detail::normalized_phase_error(clarke_park_transform(abc, theta)), Ts);
+            this->template lock<Rate>(detail::normalized_phase_error(clarke_park_transform(abc, theta)), Ts);
         });
     }
 };
@@ -1003,7 +1003,7 @@ public:
     constexpr TurnPhase<T> step(const AlphaBeta<T>& v_ab) {
         const T Ts = this->sample_time();
         if (this->take_sample(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
-            tick<true>(v_ab, Ts);
+            tick<detail::TickRate::fixed>(v_ab, Ts);
         }
         return this->phase_;
     }
@@ -1019,7 +1019,7 @@ public:
      */
     constexpr TurnPhase<T> step(const AlphaBeta<T>& v_ab, const T Ts) {
         if (this->take_sample(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
-            tick<false>(v_ab, Ts);
+            tick<detail::TickRate::measured>(v_ab, Ts);
         }
         return this->phase_;
     }
@@ -1042,8 +1042,8 @@ public:
     }
 
 private:
-    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
-    template<bool Fixed>
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick at the fixed rate (@p Rate, Ts its sample_time()), else its tick over Ts. */
+    template<detail::TickRate Rate>
     constexpr void tick(const AlphaBeta<T>& v_ab, T Ts) {
         // Per-axis quadrature signal generation at the current frequency estimate.
         const auto input = this->input();
@@ -1063,7 +1063,7 @@ private:
             // (with anti-windup) turns it into the frequency, which the next step integrates.
             this->advance_phase(theta, Ts);
             positive_dq_ = park_transform(positive_ab_, theta);
-            this->template lock<Fixed>(detail::normalized_phase_error(positive_dq_), Ts);
+            this->template lock<Rate>(detail::normalized_phase_error(positive_dq_), Ts);
         });
     }
 

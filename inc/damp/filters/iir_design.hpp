@@ -1152,8 +1152,14 @@ constexpr BiquadResult<T> first_order_section(const FirstOrderSectionResult<T>& 
     return BiquadResult<T>{.b0 = c.b0, .b1 = c.b1, .b2 = T{0}, .a1 = c.a1, .a2 = T{0}, .b_dc = c.b_dc, .a_dc = c.a_dc, .Ts = c.Ts, .success = c.success, .status = c.status};
 }
 
-/** @brief The sections of a Butterworth of order N at the cutoff @p fc, a high-pass where High, else a low-pass: the first-order section first for an odd N, then the pairs from the lowest Q to the highest. */
-template<size_t N, bool High, typename T>
+/** @brief Which band a filter passes: the frequencies below its cutoff, or those above. */
+enum class Pass : uint8_t {
+    low,  ///< A low-pass
+    high, ///< A high-pass
+};
+
+/** @brief The sections of a Butterworth of order N at the cutoff @p fc, a low-pass or a high-pass (@p P): the first-order section first for an odd N, then the pairs from the lowest Q to the highest. */
+template<size_t N, Pass P, typename T>
 constexpr SecondOrderSectionsResult<(N + 1) / 2, T> butterworth_sections(T fc, T Ts) {
     using Result = SecondOrderSectionsResult<(N + 1) / 2, T>;
     if (!valid_cutoff(fc, Ts)) {
@@ -1162,14 +1168,14 @@ constexpr SecondOrderSectionsResult<(N + 1) / 2, T> butterworth_sections(T fc, T
     Result out{.Ts = Ts};
     size_t s = 0;
     if constexpr (N % 2 == 1) {
-        if constexpr (High) {
+        if constexpr (P == Pass::high) {
             out.sections[s++] = first_order_section(highpass_1st({.cutoff = fc}, Ts));
         } else {
             out.sections[s++] = first_order_section(lowpass_1st({.cutoff = fc}, Ts));
         }
     }
     for (size_t k = N / 2; k >= 1; --k) {
-        if constexpr (High) {
+        if constexpr (P == Pass::high) {
             out.sections[s++] = highpass_2nd({.cutoff = fc, .Q = butterworth_Q<T>(k, N)}, Ts);
         } else {
             out.sections[s++] = lowpass_2nd({.cutoff = fc, .Q = butterworth_Q<T>(k, N)}, Ts);
@@ -1225,7 +1231,7 @@ constexpr SecondOrderSectionsResult<(N + 1) / 2, T> butterworth_sections(T fc, T
 template<size_t N, typename T = double>
     requires(N >= 1)
 constexpr SecondOrderSectionsResult<(N + 1) / 2, T> highpass(const CutoffSpec<T>& spec, T Ts) {
-    return detail::butterworth_sections<N, true>(spec.cutoff, Ts);
+    return detail::butterworth_sections<N, detail::Pass::high>(spec.cutoff, Ts);
 }
 
 namespace detail {
@@ -1324,7 +1330,7 @@ constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& s
 template<size_t N, typename T = double>
     requires(N >= 1)
 constexpr LowPassResult<N, T> lowpass(const CutoffSpec<T>& spec, T Ts) {
-    return LowPassResult<N, T>{detail::butterworth_sections<N, false>(spec.cutoff, Ts)};
+    return LowPassResult<N, T>{detail::butterworth_sections<N, detail::Pass::low>(spec.cutoff, Ts)};
 }
 
 // ---- Audio EQ (RBJ cookbook): peaking, low shelf, high shelf ---------------

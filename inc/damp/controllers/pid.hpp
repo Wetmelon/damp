@@ -85,6 +85,12 @@ enum class PIDMode : uint8_t {
 
 namespace detail {
 
+/** @brief Which tick a PID runs: the fixed-rate one at its design's T_s, on the factors formed there, or one over a measured period. */
+enum class TickRate : uint8_t {
+    fixed,    ///< step(r, y): the period is the design's T_s, and the factors and boxes formed at it are read as they are
+    measured, ///< step(r, y, dt): the factors and the move's box are formed over the period dt
+};
+
 /**
  * @brief True when a PID gain set has no non-finite entry, a non-negative derivative filter, and a
  *        non-negative tracking time
@@ -1027,7 +1033,7 @@ public:
         if (!valid_) {
             return T{0};
         }
-        return tick<true>(r, y, ki_per(k_->Ts, true), fixed_derivative(), k_->Ts);
+        return tick<detail::TickRate::fixed>(r, y, ki_per(k_->Ts, true), fixed_derivative(), k_->Ts);
     }
 
     /**
@@ -1050,7 +1056,7 @@ public:
             held();
             return cmd_.last();
         }
-        return tick<false>(r, y, ki_per(dt, false), derivative_at(dt), dt);
+        return tick<detail::TickRate::measured>(r, y, ki_per(dt, false), derivative_at(dt), dt);
     }
 
     /**
@@ -1516,9 +1522,10 @@ private:
 
     /**
      * @brief One tick over a period `h`: integral increment @p ki_h per unit error, derivative
-     *        coefficients @p k, the move's box the one formed at T_s when @p Fixed, else formed at h
+     *        coefficients @p k, the move's box the one formed at T_s at the fixed rate (@p Rate),
+     *        else formed at h
      */
-    template<bool Fixed>
+    template<detail::TickRate Rate>
     [[nodiscard]] constexpr T tick(T r, T y, T ki_h, Derivative k, T h) {
         const Reading at = about(r, y);
         T             u_unsat = proportional(at.r, at.y);
@@ -1535,11 +1542,11 @@ private:
             u_unsat = u_unsat + k_->point.u; // the terms, then u_op: a sum with the point, no cancellation
         }
         if constexpr (kHO) {
-            u_unsat = u_unsat + fade_.carried(u_unsat, fade_factor<Fixed>(h)); // a feedforward to the integral, not saturation
+            u_unsat = u_unsat + fade_.carried(u_unsat, fade_factor<Rate>(h)); // a feedforward to the integral, not saturation
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
-        const Clamped<T> u = Fixed ? cmd_.emit_with_side(u_unsat) : cmd_.emit_with_side(u_unsat, h); // the move's box over the period h, then the input's
+        const Clamped<T> u = (Rate == detail::TickRate::fixed) ? cmd_.emit_with_side(u_unsat) : cmd_.emit_with_side(u_unsat, h); // the move's box over the period h, then the input's
         set_period(h);
         if constexpr (kI) {
             wind_back(u.side, u.value - u_unsat);
@@ -1610,12 +1617,12 @@ private:
         }
     }
 
-    /** @brief The handover mismatch's factor over a period @p h: the design's exp(−T_s/fade_time) at the fixed rate (@p Fixed), exp(−h/fade_time) at a measured one. */
-    template<bool Fixed>
+    /** @brief The handover mismatch's factor over a period @p h: the design's exp(−T_s/fade_time) at the fixed rate (@p Rate), exp(−h/fade_time) at a measured one. */
+    template<detail::TickRate Rate>
     [[nodiscard]] constexpr T fade_factor(T h) const
         requires kHO
     {
-        if constexpr (Fixed) {
+        if constexpr (Rate == detail::TickRate::fixed) {
             static_cast<void>(h);
             return k_->fade.decay;
         } else {
