@@ -636,7 +636,7 @@ TEST_SUITE("Discrete designer guards") {
         for (const float ratio : {3e-5F, 1e-5F, 1e-6F}) { // fc/fs
             CAPTURE(ratio);
             CHECK(design::lowpass_2nd({.cutoff = ratio / ts}, ts).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::lowpass_sections<4>({.cutoff = ratio / ts}, ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lowpass<4>({.cutoff = ratio / ts}, ts).status == design::DesignStatus::invalid_parameter);
         }
         CHECK(design::lowpass_1st({.cutoff = 1e-9F / ts}, ts).status == design::DesignStatus::invalid_parameter);
         for (const double ratio : {1e-5, 1e-6}) {
@@ -644,7 +644,7 @@ TEST_SUITE("Discrete designer guards") {
             const auto wide = design::lowpass_2nd({.cutoff = ratio / tsd}, tsd);
             REQUIRE(wide.success);
             CHECK(wide.as<float>().status == design::DesignStatus::invalid_parameter);
-            CHECK(design::lowpass_sections<2>({.cutoff = ratio / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lowpass<2>({.cutoff = ratio / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
         }
         CHECK(design::lowpass_1st({.cutoff = 1e-9 / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
 
@@ -713,7 +713,7 @@ TEST_SUITE("Discrete designer guards") {
         static constexpr auto kLow = design::lowpass_2nd({.cutoff = 1.0}, tsd);
         static constexpr auto kHigh = design::highpass_2nd({.cutoff = 1.0}, tsd);
         static constexpr auto kNotch = design::notch<float>({.center = 1.0F, .Q = 2.0F}, static_cast<float>(tsd));
-        static constexpr auto kSections = design::lowpass_sections<3>({.cutoff = 1.0}, tsd);
+        static constexpr auto kSections = design::SecondOrderSectionsResult<2, double>{design::lowpass<3>({.cutoff = 1.0}, tsd)}; // its sections, which Law deploys as a cascade
         CHECK(near_dc(settled(Law<kLow, float>{}, 0.7F, 400000), 1.0, 0.7));
         CHECK(near_dc(settled(Law<kHigh, float>{}, 0.7F, 400000), 0.0, 0.7));
         CHECK(near_dc(settled(Law<kNotch, float>{}, 0.7F, 400000), 1.0, 0.7));
@@ -800,7 +800,7 @@ TEST_SUITE("Discrete designer guards") {
         const damp::array<design::BiquadResult<double>, 4> steps{
             design::lowpass_2nd({.cutoff = 10.0}, tsd),
             design::notch({.center = 100.0, .Q = 2.0}, tsd),
-            design::lowpass_sections<1>({.cutoff = 20.0}, tsd).sections[0], // a2 = 0
+            design::lowpass<1>({.cutoff = 20.0}, tsd).sections[0], // a2 = 0
             design::bandpass({.center = 50.0, .Q = 1.0}, tsd),
         };
         Biquad<double> f{steps[0]};
@@ -909,9 +909,9 @@ TEST_SUITE("Discrete designer guards") {
         for (const double ratio : {1e-4, 1e-6, 1e-7}) {
             const long  n = static_cast<long>(3.0 / ratio); // e^(−2π·3): settled to 7e-9
             const float tsf = static_cast<float>(tsd);
-            const auto  low_d = odd(design::lowpass_sections<1>({.cutoff = ratio / tsd}, tsd), tsd);
-            const auto  low_f = odd(design::lowpass_sections<1>({.cutoff = static_cast<float>(ratio / tsd)}, tsf), tsf);
-            const auto  high_f = odd(design::highpass_sections<1>({.cutoff = static_cast<float>(ratio / tsd)}, tsf), tsf);
+            const auto  low_d = odd(design::lowpass<1>({.cutoff = ratio / tsd}, tsd), tsd);
+            const auto  low_f = odd(design::lowpass<1>({.cutoff = static_cast<float>(ratio / tsd)}, tsf), tsf);
+            const auto  high_f = odd(design::highpass<1>({.cutoff = static_cast<float>(ratio / tsd)}, tsf), tsf);
             CAPTURE(ratio);
             REQUIRE(low_d.success);
             REQUIRE(low_f.success);
@@ -926,7 +926,7 @@ TEST_SUITE("Discrete designer guards") {
             }
         }
         //! On the constants of a `constexpr` design: only the first-order section keeps the rounding of y.
-        static constexpr auto kOdd = design::SecondOrderSectionsResult<2, double>{.sections = {design::lowpass_sections<1>({.cutoff = 1e-2}, tsd).sections[0], design::lowpass_2nd({.cutoff = 10.0, .Q = 0.7}, tsd)}, .Ts = tsd, .success = true, .status = design::DesignStatus::ok};
+        static constexpr auto kOdd = design::SecondOrderSectionsResult<2, double>{.sections = {design::lowpass<1>({.cutoff = 1e-2}, tsd).sections[0], design::lowpass_2nd({.cutoff = 10.0, .Q = 0.7}, tsd)}, .Ts = tsd, .success = true, .status = design::DesignStatus::ok};
         CHECK(off(settled(Law<kOdd, float>{}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
         CHECK(off(settled(Law<kOdd, float>::Tunable{}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
         CHECK(off(settled(Law<kOdd, float>::Dense{kOdd}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
@@ -1000,12 +1000,12 @@ TEST_SUITE("Discrete designer guards") {
 
         //! The first-order high-pass, whose a1 rounded to −1, and the runtimes that skipped as()'s test.
         CHECK(design::highpass_1st<float>({.cutoff = 1e-9F / ts}, ts).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::highpass_sections<3, float>({.cutoff = 1e-5F / ts}, ts).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::highpass<3, float>({.cutoff = 1e-5F / ts}, ts).status == design::DesignStatus::invalid_parameter);
         FirstOrderSection<float> washout;
         CHECK_FALSE(washout.set_gains(design::highpass_1st<double>({.cutoff = 1e-9 / tsd}, tsd)));
         CHECK_FALSE(washout.valid());
         BiquadCascade<2, float> cascade;
-        CHECK_FALSE(cascade.set_gains(design::highpass_sections<4, double>({.cutoff = 1e-5 / tsd}, tsd)));
+        CHECK_FALSE(cascade.set_gains(design::highpass<4, double>({.cutoff = 1e-5 / tsd}, tsd)));
         const Biquad<double> wide{design::highpass_2nd<double>({.cutoff = 1e-5 / tsd}, tsd)};
         Biquad<float>        narrow{wide};
         CHECK_FALSE(narrow.valid());
@@ -1107,19 +1107,25 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(held.valid());
     }
 
-    TEST_CASE("design::lowpass is lowpass_sections' sections, any order, and its model is of order N") {
+    TEST_CASE("design::lowpass is the Butterworth's sections, any order, and its model is of order N") {
         const auto lp = design::lowpass<5>({.cutoff = 30.0}, 1e-3);
-        const auto sos = design::lowpass_sections<5>({.cutoff = 30.0}, 1e-3);
         REQUIRE(lp.success);
+        // The first-order section first, then the pairs from the lowest Q to the highest: Qₖ = 1 / (2 sin((2k − 1)π / 2N)).
+        const auto                                         first = design::lowpass_1st({.cutoff = 30.0}, 1e-3);
+        const damp::array<design::BiquadResult<double>, 3> sos{
+            design::BiquadResult<double>{.b0 = first.b0, .b1 = first.b1, .a1 = first.a1},
+            design::lowpass_2nd({.cutoff = 30.0, .Q = 1.0 / (2.0 * std::sin(3.0 * std::numbers::pi / 10.0))}, 1e-3),
+            design::lowpass_2nd({.cutoff = 30.0, .Q = 1.0 / (2.0 * std::sin(std::numbers::pi / 10.0))}, 1e-3),
+        };
         for (size_t i = 0; i < 3; ++i) {
-            CHECK(lp.sections[i].a1 == sos.sections[i].a1);
-            CHECK(lp.sections[i].a2 == sos.sections[i].a2);
-            CHECK(lp.sections[i].b0 == sos.sections[i].b0);
+            CHECK(lp.sections[i].a1 == doctest::Approx(sos[i].a1).epsilon(1e-12));
+            CHECK(lp.sections[i].a2 == doctest::Approx(sos[i].a2).epsilon(1e-12));
+            CHECK(lp.sections[i].b0 == doctest::Approx(sos[i].b0).epsilon(1e-12));
         }
         const StateSpace<5, 1, 1, double> sys = lp.to_state_space(); // one state for the first-order section
         CHECK(sys.Ts == 1e-3);
         LowPass       f{lp};
-        BiquadCascade cascade{sos};
+        BiquadCascade cascade{lp}; // a cascade runs the same sections
         ColVec<5>     x{};
         for (int k = 0; k < 60; ++k) {
             const double u = (k < 30) ? 1.0 : -0.5;
@@ -1251,7 +1257,7 @@ TEST_CASE_TEMPLATE("every filter runtime has valid(), gains(), sample_time() and
     const T Ts = static_cast<T>(1e-3);
     check_filter_contract(design::highpass_1st({.cutoff = T{5}}, Ts), design::lowpass_1st({.cutoff = T{50}}, Ts));
     check_filter_contract(design::notch({.center = T{50}, .Q = T{5}}, Ts), design::notch({.center = T{60}, .Q = T{5}}, Ts));
-    check_filter_contract(design::lowpass_sections<5>({.cutoff = T{50}}, Ts), design::highpass_sections<5>({.cutoff = T{50}}, Ts));
+    check_filter_contract<design::SecondOrderSectionsResult<3, T>>(design::lowpass<5>({.cutoff = T{50}}, Ts), design::highpass<5>({.cutoff = T{50}}, Ts)); // a cascade
     check_filter_contract(design::lowpass<3>({.cutoff = T{50}}, Ts), design::lowpass<3>({.cutoff = T{70}}, Ts));
     check_filter_contract(design::lowpass<2>({.cutoff = T{50}}, Ts), design::lowpass<2>({.cutoff = T{70}}, Ts));
     check_filter_contract(design::fir<16>({.taps = 9, .cutoff = T{100}}, Ts), design::fir<16>({.taps = 9, .cutoff = T{50}}, Ts));

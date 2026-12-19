@@ -225,7 +225,7 @@ TEST_SUITE("NaN guards") {
         auto section = design::notch({.center = 50.0, .Q = 5.0}, 1e-3);
         section.b0 = big;
         CHECK(Biquad<float>{section}.step(1.0f) == 0.0f); // not its input
-        auto cascade = design::lowpass_sections<4>({.cutoff = 100.0}, 1e-3);
+        auto cascade = design::lowpass<4>({.cutoff = 100.0}, 1e-3);
         cascade.sections[1].b0 = big;
         CHECK(BiquadCascade<2, float>{cascade}.step(1.0f) == 0.0f);
 

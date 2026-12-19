@@ -523,18 +523,19 @@ Biquad(const design::BiquadResult<T>&) -> Biquad<T>;
  *
  * Call `step(x)` once per sample period: each section filters the output of the one before it. A cascade is
  * more accurate than one difference equation for a filter above second order, because the rounding of its
- * coefficients moves the poles less. Design it with `design::lowpass_sections` or
- * `design::highpass_sections` (a Butterworth of any order), or with `design::second_order_sections` (any
- * transfer function in z).
+ * coefficients moves the poles less. Design it with `design::lowpass` or `design::highpass` (a Butterworth of
+ * any order; a cascade runs the low-pass's result as LowPass does, and can retune its sections one at a time),
+ * or with `design::second_order_sections` (any transfer function in z).
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto   kSmooth = design::lowpass_sections<4>({.cutoff = 100.0}, kTs); // 2 sections
+ * constexpr auto   kWashout = design::highpass<4>({.cutoff = 5.0}, kTs); // 2 sections
  *
- * static constinit Law<kSmooth, float> lpf; // the coefficients are constants of the type
- * float smooth = lpf.step(sample);          // once per sample, on each reading
+ * static constinit Law<kWashout, float> hpf; // the coefficients are constants of the type
+ * float ac = hpf.step(sample);               // once per sample, on each reading
  *
- * static constinit BiquadCascade<2, float> tunable{kSmooth}; // the coefficients are members, which set_gains changes
+ * static constinit BiquadCascade<2, float> tunable{kWashout}; // the coefficients are members, which set_gains changes
+ * static constinit BiquadCascade<2, float> smooth{design::lowpass<4>({.cutoff = 100.0}, kTs)}; // set_section retunes one
  * @endcode
  *
  * The sections run in the order of the design's: `design::second_order_sections` puts the overall gain in the

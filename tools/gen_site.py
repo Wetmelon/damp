@@ -225,7 +225,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator", "discretize_process_noise"]),
         ("Attitude and navigation", ["complementary", "madgwick", "mahony", "eskf_imu", "eskf_marg", "ins_eskf"]),
         ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
-        ("Biquads and cascades", ["lowpass_2nd", "lowpass", "lowpass_sections", "highpass_2nd", "highpass_sections", "bandpass", "notch", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
+        ("Biquads and cascades", ["lowpass_2nd", "lowpass", "highpass_2nd", "highpass", "bandpass", "notch", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
         ("FIR and averages", ["fir"]),
         ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
         ("Identification and adaptation", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test", "frequency_response_estimator", "fit_fopdt", "fit_friction", "state_variable_filter", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),

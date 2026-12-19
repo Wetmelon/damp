@@ -279,7 +279,7 @@ constexpr ZPK kZpk{
 } // namespace
 
 TEST_SUITE("Second-order sections") {
-    TEST_CASE("lowpass_sections is the bilinear Butterworth at every order") {
+    TEST_CASE("design::lowpass is the bilinear Butterworth at every order") {
         const double fc = 50.0;
         auto         check = [&](const auto& sos, size_t N) {
             REQUIRE(sos.success);
@@ -289,16 +289,16 @@ TEST_SUITE("Second-order sections") {
                 CHECK(cascade_mag(sos, f, Ts) == doctest::Approx(expected).epsilon(1e-9));
             }
         };
-        check(design::lowpass_sections<1>({.cutoff = fc}, Ts), 1);
-        check(design::lowpass_sections<2>({.cutoff = fc}, Ts), 2);
-        check(design::lowpass_sections<3>({.cutoff = fc}, Ts), 3);
-        check(design::lowpass_sections<6>({.cutoff = fc}, Ts), 6);
-        check(design::lowpass_sections<7>({.cutoff = fc}, Ts), 7);
+        check(design::lowpass<1>({.cutoff = fc}, Ts), 1);
+        check(design::lowpass<2>({.cutoff = fc}, Ts), 2);
+        check(design::lowpass<3>({.cutoff = fc}, Ts), 3);
+        check(design::lowpass<6>({.cutoff = fc}, Ts), 6);
+        check(design::lowpass<7>({.cutoff = fc}, Ts), 7);
     }
 
-    TEST_CASE("highpass_sections is the bilinear Butterworth high-pass") {
+    TEST_CASE("design::highpass is the bilinear Butterworth high-pass") {
         const double fc = 50.0;
-        const auto   sos = design::highpass_sections<5>({.cutoff = fc}, Ts);
+        const auto   sos = design::highpass<5>({.cutoff = fc}, Ts);
         REQUIRE(sos.success);
         for (const double f : {5.0, 50.0, 120.0, 400.0}) {
             const double r = std::tan(std::numbers::pi * fc * Ts) / std::tan(std::numbers::pi * f * Ts);
@@ -320,12 +320,12 @@ TEST_SUITE("Second-order sections") {
     }
 
     TEST_CASE("Butterworth sections run from the lowest Q to the highest") {
-        const auto sos = design::lowpass_sections<6>({.cutoff = 50.0}, Ts);
+        const auto sos = design::lowpass<6>({.cutoff = 50.0}, Ts);
         REQUIRE(sos.success);
         // A complex pair's pole radius is √a₂: farthest from the unit circle first (MATLAB's order up).
         CHECK(std::sqrt(sos.sections[0].a2) < std::sqrt(sos.sections[1].a2));
         CHECK(std::sqrt(sos.sections[1].a2) < std::sqrt(sos.sections[2].a2));
-        const auto odd = design::lowpass_sections<5>({.cutoff = 50.0}, Ts);
+        const auto odd = design::lowpass<5>({.cutoff = 50.0}, Ts);
         CHECK(odd.sections[0].a2 == 0.0); // the first-order section first
         CHECK(odd.sections[0].b2 == 0.0);
     }
@@ -439,11 +439,11 @@ TEST_SUITE("Second-order sections") {
         CHECK(design::second_order_sections(TransferFunction<2, 2, double>{.num = {1.0, 0.0}, .den = {0.0, 0.0}}, Ts).status == DesignStatus::invalid_parameter); // zero denominator
         CHECK(design::second_order_sections(kZpk, 0.0).status == DesignStatus::invalid_sample_time);
         CHECK(design::second_order_sections(kZpk.to_transfer_function(), runtime_nan()).status == DesignStatus::invalid_sample_time);
-        CHECK(design::lowpass_sections<4>({.cutoff = 600.0}, Ts).status == DesignStatus::invalid_parameter); // above Nyquist
-        CHECK(design::lowpass_sections<4>({.cutoff = 50.0}, 0.0).status == DesignStatus::invalid_sample_time);
-        CHECK(design::highpass_sections<3>({.cutoff = -1.0}, Ts).status == DesignStatus::invalid_parameter);
+        CHECK(design::lowpass<4>({.cutoff = 600.0}, Ts).status == DesignStatus::invalid_parameter); // above Nyquist
+        CHECK(design::lowpass<4>({.cutoff = 50.0}, 0.0).status == DesignStatus::invalid_sample_time);
+        CHECK(design::highpass<3>({.cutoff = -1.0}, Ts).status == DesignStatus::invalid_parameter);
 
-        BiquadCascade run{design::lowpass_sections<4>({.cutoff = 600.0}, Ts)}; // a failed design outputs 0 at run time
+        BiquadCascade run{design::lowpass<4>({.cutoff = 600.0}, Ts)}; // a failed design outputs 0 at run time
         CHECK(run.step(1.0) == 0.0);
         CHECK(run.step(1.0) == 0.0);
     }
@@ -477,12 +477,12 @@ TEST_SUITE("Second-order sections") {
         CHECK(cascade.valid());
         CHECK(cascade.sample_time() == Ts);
         CHECK_FALSE(BiquadCascade<2, double>{damp::array<design::BiquadResult<double>, 2>{at(Ts), at(2.0 * Ts)}}.valid());
-        CHECK(cascade.set_gains(design::lowpass_sections<4>({.cutoff = 50.0}, 2.0 * Ts))); // a redesign of both moves it
+        CHECK(cascade.set_gains(design::lowpass<4>({.cutoff = 50.0}, 2.0 * Ts))); // a redesign of both moves it
         CHECK(cascade.sample_time() == 2.0 * Ts);
     }
 
     TEST_CASE("section<I>() returns one section, on members and on a Law, and an I past the last does not compile") {
-        static constexpr auto    sos = design::lowpass_sections<4>({.cutoff = 50.0}, 1e-3);
+        static constexpr auto    sos = design::SecondOrderSectionsResult<2, double>{design::lowpass<4>({.cutoff = 50.0}, 1e-3)}; // its sections, which Law deploys as a cascade
         BiquadCascade<2, double> cascade{sos};
         Law<sos, double>         law;
         for (int k = 0; k < 10; ++k) {
@@ -502,7 +502,7 @@ TEST_SUITE("Second-order sections") {
     }
 
     TEST_CASE("designs and cascades are constexpr; a cascade deduces from its design") {
-        static constexpr auto sos = design::lowpass_sections<6>({.cutoff = 100.0}, 1e-3);
+        static constexpr auto sos = design::lowpass<6>({.cutoff = 100.0}, 1e-3);
         static_assert(sos.success);
         static constinit BiquadCascade<3, float> lpf{sos};
         static constexpr auto                    factored = design::second_order_sections(kZpk.to_transfer_function(), Ts);

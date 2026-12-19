@@ -18,6 +18,6 @@ static_assert(damp::sincos_turns(0.25).sin == 1.0);
 } // namespace
 
 extern "C" float tick__biquad(const float* x) {
-    static constinit damp::BiquadCascade<2, float> lpf{damp::design::lowpass_sections<4>({.cutoff = 100.0f}, kTs)};
+    static constinit damp::BiquadCascade<2, float> lpf{damp::design::lowpass<4>({.cutoff = 100.0f}, kTs)};
     return lpf.step(*x);
 }

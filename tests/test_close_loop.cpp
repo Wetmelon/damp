@@ -255,7 +255,7 @@ TEST_SUITE("close_loop") {
             }
         };
         const auto lp = design::lowpass<3>({.cutoff = 50.0}, 1e-3);
-        const auto sos = design::lowpass_sections<4>({.cutoff = 50.0}, 1e-3);
+        const auto sos = design::highpass<4>({.cutoff = 50.0}, 1e-3);
         const auto fir = design::fir<8>({.taps = 5, .cutoff = 100.0}, 1e-3);
         const auto svf = design::state_variable_filter({.corner = 16.0}, 1e-3);
         REQUIRE(lp.success);
@@ -277,11 +277,11 @@ TEST_SUITE("close_loop") {
         };
         check(design::highpass_1st({.cutoff = 5.0}, Ts));
         check(design::notch({.center = 50.0, .Q = 5.0}, Ts));
-        check(design::lowpass_sections<4>({.cutoff = 50.0}, Ts));
+        check(design::highpass<4>({.cutoff = 50.0}, Ts));
         check(design::second_order_sections(*fractional_delay<3>(2.6e-3, Ts), Ts));
         check(design::lowpass<3>({.cutoff = 50.0}, Ts));
         check(design::fir<8>({.taps = 5, .cutoff = 100.0}, Ts));
-        CHECK(design::lowpass_sections<4>({.cutoff = 50.0}, 0.0).to_state_space().A(0, 0) == 0.0); // a failed design's block is zeros
+        CHECK(design::highpass<4>({.cutoff = 50.0}, 0.0).to_state_space().A(0, 0) == 0.0); // a failed design's block is zeros
     }
 
     TEST_CASE_TEMPLATE("DrivenReferences and OuterOutputs select the channels, and a wrong index is refused", T, double, float) {

@@ -692,7 +692,7 @@ constexpr FirstOrderSectionResult<T> highpass_1st(const CutoffSpec<T>& spec, T T
  *
  * Designs a second-order low-pass with a quality factor you set, which rolls off at 40 dB per
  * decade above its cutoff. The default Q is the Butterworth response, the flattest passband. The DC gain
- * is 1. For a Butterworth low-pass of another order, use `design::lowpass` or `design::lowpass_sections`.
+ * is 1. For a Butterworth low-pass of another order, use `design::lowpass`.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
@@ -793,7 +793,7 @@ constexpr BiquadResult<T> lowpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
  * Designs a second-order high-pass with a quality factor you set, which removes the DC part and
  * the slow drift of a signal. Below its cutoff it rolls off at 40 dB per decade. The default Q is the
  * Butterworth response, the flattest passband. The gain is 1 far above the cutoff. For a Butterworth
- * high-pass of another order, use `design::highpass_sections`.
+ * high-pass of another order, use `design::highpass`.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
@@ -1152,70 +1152,41 @@ constexpr BiquadResult<T> first_order_section(const FirstOrderSectionResult<T>& 
     return BiquadResult<T>{.b0 = c.b0, .b1 = c.b1, .b2 = T{0}, .a1 = c.a1, .a2 = T{0}, .b_dc = c.b_dc, .a_dc = c.a_dc, .Ts = c.Ts, .success = c.success, .status = c.status};
 }
 
-} // namespace detail
-
-/**
- * @brief Designs a Butterworth low-pass of order N as a cascade of sections, which BiquadCascade runs.
- *
- * Designs a Butterworth low-pass of any order as a cascade of second-order sections. The passband is
- * flat, the gain at the cutoff is −3 dB exactly, and above it the filter rolls off at 20·N dB per decade.
- * The DC gain of each section is 1.
- *
- * `design::lowpass` designs the same sections with the order in the result's type, which LowPass runs.
- * Choose `lowpass_sections` for a BiquadCascade, to retune its sections one at a time or run some of them.
- *
- * @code
- * constexpr double kTs = 1e-4;
- * constexpr auto   kSmooth = design::lowpass_sections<6>({.cutoff = 200.0}, kTs); // 3 sections
- * static constinit Law<kSmooth, float> smooth; // each tick: y = smooth.step(x);
- * @endcode
- *
- * @tparam N The order of the filter, 1 or more.
- * @param spec The cutoff [Hz], inside (0, Nyquist).
- * @param Ts The sample time [s], finite and positive.
- * @return The sections, (N + 1) / 2 of them, and their sample time (@ref SecondOrderSectionsResult).
- *
- * @par Errors
- * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: the cutoff is not inside (0, Nyquist), or is so far below the sample rate that
- *   `T` does not hold the poles of a section (below about fc·Ts = 5e-5 in float).
- *
- * @par Algorithm
- * Section @f$k@f$ is the prewarped Tustin design of `design::lowpass_2nd` at the same cutoff, with
- * @f[
- *   Q_k = \frac{1}{2 \sin\left(\frac{(2k - 1)\,\pi}{2N}\right)},\qquad k = 1 \dots \lfloor N/2 \rfloor.
- * @f]
- * An odd order adds a `design::lowpass_1st` section, which comes first. The others run from the lowest Q
- * to the highest.
- *
- * @note Compare with MATLAB®'s `[z, p, k] = butter(N, 2 * fc * Ts)`, then `zp2sos(z, p, k)`.
- */
-template<size_t N, typename T = double>
-    requires(N >= 1)
-constexpr SecondOrderSectionsResult<(N + 1) / 2, T> lowpass_sections(const CutoffSpec<T>& spec, T Ts) {
-    const T fc = spec.cutoff;
+/** @brief The sections of a Butterworth of order N at the cutoff @p fc, a high-pass where High, else a low-pass: the first-order section first for an odd N, then the pairs from the lowest Q to the highest. */
+template<size_t N, bool High, typename T>
+constexpr SecondOrderSectionsResult<(N + 1) / 2, T> butterworth_sections(T fc, T Ts) {
     using Result = SecondOrderSectionsResult<(N + 1) / 2, T>;
-    if (!detail::valid_cutoff(fc, Ts)) {
-        return detail::refused<Result>(detail::cutoff_status(Ts));
+    if (!valid_cutoff(fc, Ts)) {
+        return refused<Result>(cutoff_status(Ts));
     }
     Result out{.Ts = Ts};
     size_t s = 0;
     if constexpr (N % 2 == 1) {
-        out.sections[s++] = detail::first_order_section(lowpass_1st({.cutoff = fc}, Ts));
+        if constexpr (High) {
+            out.sections[s++] = first_order_section(highpass_1st({.cutoff = fc}, Ts));
+        } else {
+            out.sections[s++] = first_order_section(lowpass_1st({.cutoff = fc}, Ts));
+        }
     }
     for (size_t k = N / 2; k >= 1; --k) {
-        out.sections[s++] = lowpass_2nd({.cutoff = fc, .Q = detail::butterworth_Q<T>(k, N)}, Ts);
+        if constexpr (High) {
+            out.sections[s++] = highpass_2nd({.cutoff = fc, .Q = butterworth_Q<T>(k, N)}, Ts);
+        } else {
+            out.sections[s++] = lowpass_2nd({.cutoff = fc, .Q = butterworth_Q<T>(k, N)}, Ts);
+        }
     }
     for (const auto& c : out.sections) {
         if (!c.success) {
-            return detail::refused<Result>(c.status);
+            return refused<Result>(c.status);
         }
     }
-    return detail::set_status(out, DesignStatus::ok);
+    return set_status(out, DesignStatus::ok);
 }
 
+} // namespace detail
+
 /**
- * @brief Designs a Butterworth high-pass of order N as a cascade of sections, which BiquadCascade runs.
+ * @brief Designs a Butterworth high-pass of order N in sections, which BiquadCascade runs.
  *
  * Designs a Butterworth high-pass of any order as a cascade of second-order sections. The gain is 0 at
  * DC, −3 dB at the cutoff exactly, and 1 at Nyquist. Below the cutoff the filter rolls off at 20·N dB per
@@ -1223,7 +1194,7 @@ constexpr SecondOrderSectionsResult<(N + 1) / 2, T> lowpass_sections(const Cutof
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto   kWashout = design::highpass_sections<4>({.cutoff = 20.0}, kTs); // 2 sections
+ * constexpr auto   kWashout = design::highpass<4>({.cutoff = 20.0}, kTs); // 2 sections
  * static constinit Law<kWashout, float> washout; // each tick: y = washout.step(x);
  * @endcode
  *
@@ -1253,26 +1224,8 @@ constexpr SecondOrderSectionsResult<(N + 1) / 2, T> lowpass_sections(const Cutof
  */
 template<size_t N, typename T = double>
     requires(N >= 1)
-constexpr SecondOrderSectionsResult<(N + 1) / 2, T> highpass_sections(const CutoffSpec<T>& spec, T Ts) {
-    const T fc = spec.cutoff;
-    using Result = SecondOrderSectionsResult<(N + 1) / 2, T>;
-    if (!detail::valid_cutoff(fc, Ts)) {
-        return detail::refused<Result>(detail::cutoff_status(Ts));
-    }
-    Result out{.Ts = Ts};
-    size_t s = 0;
-    if constexpr (N % 2 == 1) {
-        out.sections[s++] = detail::first_order_section(highpass_1st({.cutoff = fc}, Ts));
-    }
-    for (size_t k = N / 2; k >= 1; --k) {
-        out.sections[s++] = highpass_2nd({.cutoff = fc, .Q = detail::butterworth_Q<T>(k, N)}, Ts);
-    }
-    for (const auto& c : out.sections) {
-        if (!c.success) {
-            return detail::refused<Result>(c.status);
-        }
-    }
-    return detail::set_status(out, DesignStatus::ok);
+constexpr SecondOrderSectionsResult<(N + 1) / 2, T> highpass(const CutoffSpec<T>& spec, T Ts) {
+    return detail::butterworth_sections<N, true>(spec.cutoff, Ts);
 }
 
 namespace detail {
@@ -1335,8 +1288,8 @@ constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& s
  * @brief Designs the sampled Butterworth low-pass of order N, which LowPass runs in sections.
  *
  * With `Ts`, the gain at the cutoff is −3 dB exactly, however close the cutoff is to Nyquist. The filter is
- * the sections of `design::lowpass_sections`, which LowPass runs as Biquad sections, at any order: in float,
- * far below the sample rate too.
+ * (N + 1)/2 second-order sections, which LowPass runs as Biquad sections, at any order: in float, far below
+ * the sample rate too.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -1344,8 +1297,9 @@ constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& s
  * static constinit Law<kSmooth, float> smooth; // each tick: y = smooth.step(x);
  * @endcode
  *
- * `design::lowpass_sections` designs the same sections for a BiquadCascade, which can retune them one at a
- * time and run some of them.
+ * To retune the sections one at a time or run some of them, run the same result on a BiquadCascade, which
+ * takes it as it takes any SecondOrderSectionsResult: `BiquadCascade cascade{design::lowpass<6>({.cutoff = 200.0}, kTs)};`
+ * deduces a cascade of 3 sections, and `cascade.set_section(i, c)` retunes one.
  *
  * @tparam N The order of the filter, 1 or more.
  * @param spec The cutoff [Hz], inside (0, Nyquist).
@@ -1358,15 +1312,19 @@ constexpr TransferFunctionResult<N + 1, N + 1, T> lowpass(const CutoffSpec<T>& s
  *   `T` does not hold the poles of a section (below about fc·Ts = 5e-5 in float).
  *
  * @par Algorithm
- * The sections are those of `design::lowpass_sections`: the prewarped Tustin design of each pole pair, and of
- * the real pole for an odd order, each with a DC gain of 1.
+ * Section @f$k@f$ is the prewarped Tustin design of `design::lowpass_2nd` at the same cutoff, with
+ * @f[
+ *   Q_k = \frac{1}{2 \sin\left(\frac{(2k - 1)\,\pi}{2N}\right)},\qquad k = 1 \dots \lfloor N/2 \rfloor,
+ * @f]
+ * each with a DC gain of 1. An odd order adds a `design::lowpass_1st` section, which comes first. The others
+ * run from the lowest Q to the highest.
  *
  * @note Compare with MATLAB®'s `[z, p, k] = butter(N, 2 * fc * Ts)`, then `zp2sos(z, p, k)`.
  */
 template<size_t N, typename T = double>
     requires(N >= 1)
 constexpr LowPassResult<N, T> lowpass(const CutoffSpec<T>& spec, T Ts) {
-    return LowPassResult<N, T>{lowpass_sections<N>(spec, Ts)};
+    return LowPassResult<N, T>{detail::butterworth_sections<N, false>(spec.cutoff, Ts)};
 }
 
 // ---- Audio EQ (RBJ cookbook): peaking, low shelf, high shelf ---------------

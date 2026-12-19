@@ -57,8 +57,9 @@ namespace design {
  * @struct LowPassResult
  * @brief Holds a Butterworth low-pass of order N as its second-order sections, which LowPass runs.
  *
- * It is a SecondOrderSectionsResult with the order in its type: the sections of `design::lowpass_sections`,
- * (N + 1)/2 of them, the first a first-order section (b2 = a2 = 0) where N is odd. A BiquadCascade runs it too.
+ * It is a SecondOrderSectionsResult with the order in its type: (N + 1)/2 sections, the first a first-order
+ * section (b2 = a2 = 0) where N is odd. A BiquadCascade runs it too, to retune its sections one at a time:
+ * `BiquadCascade cascade{design::lowpass<N>(spec, Ts)}`.
  *
  * @tparam N Filter order
  * @tparam T Scalar type
@@ -111,8 +112,8 @@ private:
  *
  * Call `step(x)` once per sample period. `design::lowpass` designs it, at any order. It runs the sections of
  * a BiquadCascade, each a Biquad, with its order in its type: `LowPass<3, float>` is a third-order filter, where
- * the cascade's type counts its two sections. Choose `design::lowpass_sections` and a BiquadCascade instead to
- * retune the sections one at a time or run some of them.
+ * the cascade's type counts its two sections. To retune the sections one at a time or run some of them, run
+ * the same design on a BiquadCascade instead: `BiquadCascade cascade{design::lowpass<3>({.cutoff = fc}, Ts)}`.
  *
  * @code
  * constexpr double kTs = 1e-3;

@@ -101,7 +101,7 @@ inline constexpr auto kMonitor = design::parameter_drift_monitor({.fast_time = 0
 
 inline constexpr auto kWashout = design::highpass_1st({.cutoff = 2.0}, 1e-3);
 inline constexpr auto kNotch = design::notch({.center = 50.0, .Q = 5.0}, 1e-3);
-inline constexpr auto kSections = design::lowpass_sections<5>({.cutoff = 80.0}, 1e-3);
+inline constexpr auto kSections = design::SecondOrderSectionsResult<3, double>{design::lowpass<5>({.cutoff = 80.0}, 1e-3)}; // its sections, which Law deploys as a cascade
 inline constexpr auto kLowPass = design::lowpass<2>({.cutoff = 80.0}, 1e-3);
 inline constexpr auto kFll = design::sogi_fll({.frequency = 48.0}, 1e-4, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
 inline constexpr auto kRate = design::exact_differentiator({.second_derivative = 500.0}, 1e-3);
@@ -381,8 +381,8 @@ TEST_SUITE("Estimator Laws") {
         CHECK(notch.step(1.0f) == doctest::Approx(1.0f).epsilon(1e-5)); // the delay line kept
         CHECK_FALSE(notch.set_gains(design::notch({.center = 600.0, .Q = 5.0}, 1e-3)));
         Law<kSections, float>::Tunable cascade{};
-        CHECK(cascade.set_gains(design::lowpass_sections<5>({.cutoff = 40.0}, 1e-3)));
-        CHECK_FALSE(cascade.set_gains(design::lowpass_sections<5>({.cutoff = -40.0}, 1e-3)));
+        CHECK(cascade.set_gains(design::lowpass<5>({.cutoff = 40.0}, 1e-3)));
+        CHECK_FALSE(cascade.set_gains(design::lowpass<5>({.cutoff = -40.0}, 1e-3)));
         Law<kTaps, float>::Tunable fir{};
         CHECK(fir.set_gains(design::fir<64>({.taps = 21, .cutoff = 50.0}, 1e-3)));
         CHECK_FALSE(fir.set_gains(design::fir<64>({.taps = 31, .cutoff = 50.0}, 1e-3))); // longer than its delay line

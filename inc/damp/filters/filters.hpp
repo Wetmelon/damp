@@ -15,9 +15,9 @@
  * | Need | Design | Runtime | Header |
  * | ---- | ------ | ------- | ------ |
  * | Low-pass (Butterworth), any order | `design::lowpass<N>({.cutoff = fc}, Ts)` | `LowPass` | iir_design.hpp |
- * | The same low-pass, its sections retuned one at a time | `design::lowpass_sections<N>({.cutoff = fc}, Ts)` | `BiquadCascade` | iir_design.hpp |
+ * | The same low-pass, its sections retuned one at a time | `design::lowpass<N>({.cutoff = fc}, Ts)` | `BiquadCascade` | iir_design.hpp |
  * | High-pass / washout or low-pass, order 1 | `design::highpass_1st({.cutoff = fc}, Ts)`, `design::lowpass_1st({.cutoff = fc}, Ts)` | `FirstOrderSection` | iir_design.hpp |
- * | High-pass, any order (Butterworth) | `design::highpass_sections<N>({.cutoff = fc}, Ts)` | `BiquadCascade` | iir_design.hpp |
+ * | High-pass, any order (Butterworth) | `design::highpass<N>({.cutoff = fc}, Ts)` | `BiquadCascade` | iir_design.hpp |
  * | One second-order shape | `design::lowpass_2nd`, `highpass_2nd`, `bandpass`, `notch`, `allpass`, `peaking`, `lowshelf`, `highshelf` | `Biquad` | iir_design.hpp |
  * | Any transfer function in z, order ≥ 3 | `design::second_order_sections(tf, Ts)` | `BiquadCascade` | second_order_sections.hpp |
  * | Fractional-sample delay (Thiran) | `fractional_delay<N>(τ, Ts)`, then `design::second_order_sections` | `BiquadCascade` | systems/discretization.hpp |
