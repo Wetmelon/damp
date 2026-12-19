@@ -340,7 +340,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
     constexpr bool   kApart = state_feedback_options::apart<Opts...>;        // one filter: the option set's check says which two
     constexpr bool   kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>() && check_point<P, Opts...>() && check_integrated<NY, Opts...>();
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter ? LawFilter::held : LawFilter::none, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman ? Walk::read : Walk::unread, Opts...>() && check_point<P, Opts...>() && check_integrated<NY, Opts...>();
     constexpr bool   kOptionsFit = kModelFits && kApart;
     constexpr size_t NI = integrator_count<Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;

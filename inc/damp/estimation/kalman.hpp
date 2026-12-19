@@ -497,11 +497,11 @@ constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> with_measured_inp
  *        carrying it, its type naming the plant the point is of
  */
 template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, size_t NXP, size_t NUP>
-constexpr ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<true, NXP, NUP, NID>> with_operating_point(
+constexpr ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<Holds::point, NXP, NUP, NID>> with_operating_point(
     const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
     const OperatingPoint<NXP, NUP, NY, T>&                 point
 ) {
-    ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<true, NXP, NUP, NID>> out{
+    ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<Holds::point, NXP, NUP, NID>> out{
         .sys = result.sys,
         .L = result.L,
         .M = result.M,
@@ -896,7 +896,7 @@ consteval bool noise_spec_fits() {
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto kalman_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const plant_noise<NX, NY, T, NW, NV>& noise, const Opts&... opts) {
-    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, true, Opts...>();
+    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::read, Opts...>();
     const auto     delay = delays_of(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
     using Disturbance = option_t<kind::Disturbance, detail::Absent, Opts...>;

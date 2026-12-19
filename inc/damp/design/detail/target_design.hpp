@@ -622,7 +622,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     steady_state_target_kinds::check<Opts...>();
     constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed
     check_held_outputs<NU, NY, NL, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, false, Opts...>() && steady_state_target_kinds::apart<Opts...>;
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::unread, Opts...>() && steady_state_target_kinds::apart<Opts...>;
     const auto       spec = target_aim(opts...);
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;

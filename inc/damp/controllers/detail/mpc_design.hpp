@@ -865,7 +865,7 @@ constexpr DesignStatus mpc_unconstrained_loop(
     }
     const auto m = mpc_terminal_model(A, Bs);
     if (plain && mat::cholesky(cost.R)) { // with R singular the cross term does not fold: the poles alone
-        const DesignStatus unseen = riccati_failure<true>(m.A, m.B, cost.Q, cost.R, cost.N, DesignStatus::ok);
+        const DesignStatus unseen = riccati_failure<TimeDomain::discrete>(m.A, m.B, cost.Q, cost.R, cost.N, DesignStatus::ok);
         if (unseen != DesignStatus::ok) {
             return unseen;
         }
@@ -1504,7 +1504,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
 [[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCStageCost<NU, NY, T>& weights, const Point& point, const Opts&... opts) {
     constexpr bool kEstimated = mpc_estimated<Opts...>;
     constexpr bool kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
-    constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>();
+    constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated ? LawFilter::held : LawFilter::none, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman ? Walk::read : Walk::unread, Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
     constexpr bool   kFilterCount = filter_spec_sized<FilterOption, NX, NU, NY, NW, Opts...>; // ObserverPoles' count, an ObserverGain's size
     constexpr size_t NT_max = terminal_rows<Opts...>;

@@ -13,6 +13,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/holds.hpp"
 #include "damp/systems/operating_point.hpp"
 
 namespace damp {
@@ -72,13 +73,13 @@ template<auto A, auto B>
     }
 }
 
-/** @brief The point parameter of a filter about a point of the plant of these sizes where @p Point, of one about none (`false`) otherwise. */
-template<bool Point, size_t NX, size_t NU, size_t NID>
+/** @brief The point parameter of a filter about a point of the plant of these sizes where @p H holds one (Holds::point), of one about none (`false`) otherwise. */
+template<Holds H, size_t NX, size_t NU, size_t NID>
 inline constexpr auto about_plant = false;
 
 /** @brief About a point: the plant's sizes. */
 template<size_t NX, size_t NU, size_t NID>
-inline constexpr PointPlant about_plant<true, NX, NU, NID> = PointPlant{.states = NX, .inputs = NU, .input_delays = NID};
+inline constexpr PointPlant about_plant<Holds::point, NX, NU, NID> = PointPlant{.states = NX, .inputs = NU, .input_delays = NID};
 
 /**
  * @brief A plant's operating point @p op on a filter's model of @p NXE states before its

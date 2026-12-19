@@ -1764,7 +1764,7 @@ constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const
     out.e = eigen.values;
     const bool discrete = Ts > T{0};
     const T    bal_norm = balanced_norm(Acl);
-    const T    band = discrete ? on_boundary_band<true, NX>(bal_norm) : on_boundary_band<false, NX>(bal_norm);
+    const T    band = discrete ? on_boundary_band<TimeDomain::discrete, NX>(bal_norm) : on_boundary_band<TimeDomain::continuous, NX>(bal_norm);
     for (size_t i = 0; i < NX; ++i) {
         const T margin = discrete ? (T{1} - out.e[i].abs()) : -out.e[i].real(); // distance inside the boundary
         if (!damp::isfinite(margin) || !(margin > band)) {

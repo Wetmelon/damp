@@ -40,7 +40,7 @@ struct ShownModes {
             return false;
         }
         const bool discrete = shown.is_discrete();
-        const T    band = discrete ? on_boundary_band<true, NX>(norm) : on_boundary_band<false, NX>(norm);
+        const T    band = discrete ? on_boundary_band<TimeDomain::discrete, NX>(norm) : on_boundary_band<TimeDomain::continuous, NX>(norm);
         for (size_t i = 0; i < NX; ++i) {
             const T out = discrete ? damp::abs(eigen.values[i]) - T{1} : eigen.values[i].real();
             if (!(out <= band)) {

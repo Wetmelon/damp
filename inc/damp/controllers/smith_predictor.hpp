@@ -387,7 +387,7 @@ constexpr SmithPredictorResult<T, N, detail::part_if(detail::option_count<kind::
     } else if constexpr (detail::is_pid_gain_form<Primary> && kPointed) {
         // The gains refuse a point of their own (no plant): the point is the model's, the FOPDT's, and the PID's options the rest.
         detail::check_siso_options<detail::smith_predictor_options, Opts...>();
-        if constexpr (detail::check_model_point<false, Opts...>()) {
+        if constexpr (detail::check_model_point<detail::PidModel::step_test, Opts...>()) {
             const auto gains = detail::pid_with(Ts, [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(primary); }, opts...);
             return detail::smith_result<N>(detail::pid_about(gains, detail::pid_model_point<T>(opts...)), model, seconds, Ts);
         } else {

@@ -1259,7 +1259,7 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
     }
     using Result = mhe_result_t<NX, NU, NY, NW, NH, T, part_if(has_point<Point>, Holds::point), Opts...>;
     using Measured = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>;
-    constexpr bool kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, true, Opts...>()
+    constexpr bool kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::read, Opts...>()
                              && damp::is_same_v<Measured, MeasuredDisturbance<NX, Measured::inputs, T>>; // measured_of says why not
     const auto     set = mhe_state_set<T>(opts...);
     const auto     budget = mhe_budget_of<Result>(opts...);

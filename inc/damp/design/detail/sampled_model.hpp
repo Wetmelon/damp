@@ -131,16 +131,22 @@ consteval bool check_delays() {
     return ok;
 }
 
+/** @brief Whether a design's law holds a filter, which estimates a disturbance model's states and carries a late reading. */
+enum class LawFilter : uint8_t {
+    none, ///< No filter among the options: the law reads the state, or the design is a target's
+    held, ///< A KalmanNoise, ObserverPoles, or an ObserverGain among the options
+};
+
 /**
  * @brief The compile-time check of what a filter estimates, carries or keeps, the same in every
  *        design: a disturbance model and an OutputDelay among @p Opts only with a filter
- *        (@p Filtered).
+ *        (@p F held).
  * @return They are
  */
-template<bool Filtered, typename... Opts>
+template<LawFilter F, typename... Opts>
 consteval bool check_filtered() {
-    constexpr bool spec = Filtered || given_count<kind::Disturbance, Opts...> == 0;
-    constexpr bool late = Filtered || option_count<kind::OutputDelay, Opts...> == 0;
+    constexpr bool spec = F == LawFilter::held || given_count<kind::Disturbance, Opts...> == 0;
+    constexpr bool late = F == LawFilter::held || option_count<kind::OutputDelay, Opts...> == 0;
     static_assert(spec, "A disturbance model is estimated by the law's filter: give one among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
     static_assert(late, "An OutputDelay is a late reading: it needs a filter to carry it among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
     return spec && late;

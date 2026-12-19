@@ -302,15 +302,27 @@ using pid_result_t = PIDResult<T, part_if(has_point<Point>, Holds::point) | part
 template<typename T, typename... Opts>
 using pid_model_point_t = damp::conditional_t<(option_count<kind::OperatingPoint, Opts...> > 0), OperatingPoint<0, 1, 1, T>, NoPoint>;
 
+/** @brief The model design::pid tunes on: a step or relay test's (an FOPDT, an Ultimate, or a TransferFunction), or a plant. */
+enum class PidModel : uint8_t {
+    step_test, ///< An FOPDT, an Ultimate, or a TransferFunction: its point is the loop's input and output
+    plant,     ///< A StateSpace, or a model that samples one: check_point checks its point
+};
+
+/** @brief Whether design::pid takes the gains as given (Parallel or Standard) or tunes them with a rule on a model. */
+enum class PidGains : uint8_t {
+    tuned, ///< A rule on a model: pid(model, Ts, rule, opts...)
+    given, ///< The gains themselves, with no plant: pid(gains, Ts, opts...)
+};
+
 /**
  * @brief The compile-time check of the point a step test's model takes: the loop's `.u` and `.y`,
  *        `.y` given, and no `.x`, as the model has no states
- * @tparam kPlant The model is a plant (a StateSpace), whose point check_point checks: nothing here
+ * @tparam M The model: a plant's point is check_point's, nothing here
  * @return It passes, or no point is given
  */
-template<bool kPlant, typename... Opts>
+template<PidModel M, typename... Opts>
 consteval bool check_model_point() {
-    if constexpr (kPlant || option_count<kind::OperatingPoint, Opts...> == 0) { // a plant's point: check_point's
+    if constexpr (M == PidModel::plant || option_count<kind::OperatingPoint, Opts...> == 0) { // a plant's point: check_point's
         return true;
     } else {
         using Given = option_t<kind::OperatingPoint, void, Opts...>;
@@ -419,11 +431,12 @@ template<typename T, typename... Opts>
 /**
  * @brief The compile-time check of design::pid's options: their kinds, one of each, one input, no
  *        IntegralAction (check_siso_options names AntiWindup in its place), no OutputDelay (the
- *        loop's delay is an InputDelay), and no rule among them (`kGains`: the call took gains,
+ *        loop's delay is an InputDelay), and no rule among them (@p G given: the call took gains,
  *        Parallel or Standard, which take none, and no InputDelay, as there is no plant)
  */
-template<bool kGains, typename... Opts>
+template<PidGains G, typename... Opts>
 consteval void check_pid_options() {
+    constexpr bool kGains = G == PidGains::given;
     constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::GainSpec>) || ...);
     constexpr bool kLate = option_count<kind::OutputDelay, Opts...> > 0;
     constexpr bool kDelayed = kGains && (option_count<kind::InputDelay, Opts...> > 0);
@@ -856,9 +869,9 @@ template<typename T, typename Tune, typename... Opts>
 /** @brief design::pid of a rule on a model: the rule and the options checked at compile time, then designed. */
 template<typename T, typename Model, typename Rule, typename... Opts>
 [[nodiscard]] constexpr pid_result_t<T, NoPoint, Opts...> pid_of(const Model& model, T Ts, const Rule& rule, const Opts&... opts) {
-    check_pid_options<false, Opts...>();
+    check_pid_options<PidGains::tuned, Opts...>();
     constexpr bool kPlant = is_state_space_v<Model> || pid_model<Model>::sampled; // its point checked by check_point
-    constexpr bool kPointFits = check_model_point<kPlant, Opts...>();
+    constexpr bool kPointFits = check_model_point<kPlant ? PidModel::plant : PidModel::step_test, Opts...>();
     constexpr bool kFits = kPointFits && pid_rule_fits<Rule, Model>() && pid_options_fit<Rule, Opts...>() && pid_delay_fits<Rule, Model, Opts...>();
     if constexpr (!kFits) {
         static_cast<void>(model);
@@ -1274,7 +1287,7 @@ pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Ru
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr detail::pid_result_t<T, detail::NoPoint, Opts...> pid(const Parallel<T>& gains, damp::type_identity_t<T> Ts, const Opts&... opts) {
-    detail::check_pid_options<true, Opts...>();
+    detail::check_pid_options<detail::PidGains::given, Opts...>();
     return detail::pid_with(
         Ts,
         [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(gains); },
@@ -1305,7 +1318,7 @@ template<typename T, typename... Opts>
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr detail::pid_result_t<T, detail::NoPoint, Opts...> pid(const Standard<T>& gains, damp::type_identity_t<T> Ts, const Opts&... opts) {
-    detail::check_pid_options<true, Opts...>();
+    detail::check_pid_options<detail::PidGains::given, Opts...>();
     return detail::pid_with(
         Ts,
         [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(gains); },

@@ -700,14 +700,20 @@ inline constexpr bool walk_fits = [] {
     }
 }();
 
+/** @brief Whether a design's filter reads a disturbance model's random walk: a Kalman filter's covariance does, a gain placed or given does not. */
+enum class Walk : uint8_t {
+    unread, ///< No Kalman filter reads it: a walk may be left out
+    read,   ///< A Kalman filter on [x; d] reads it: the walk is required
+};
+
 /**
  * @brief The compile-time check of a disturbance model's walk, on a model that fits its plant: given
- *        where a Kalman filter reads it (@p ReadsWalk), and ND × ND in T wherever it is given.
+ *        where a Kalman filter reads it (@p W read), and ND × ND in T wherever it is given.
  * @return It is
  */
-template<typename Spec, size_t ND, typename T, bool ReadsWalk>
+template<typename Spec, size_t ND, typename T, Walk W>
 consteval bool check_walk() {
-    constexpr bool given = !ReadsWalk || walk_states<Spec> > 0;
+    constexpr bool given = W == Walk::unread || walk_states<Spec> > 0;
     constexpr bool sized = walk_fits<Spec, ND, T>;
     static_assert(
         given,
@@ -726,14 +732,14 @@ consteval bool check_walk() {
  * @brief The compile-time check of the disturbance model among @p Opts, the same in every design:
  *        none, or one on the plant of NX states and NY outputs in T (DisturbanceModelFor), a
  *        PlantDisturbance on a plant that names its G and H (NW > 0 columns of each), and its walk
- *        (check_walk): given where a Kalman filter reads it (`ReadsWalk`: a KalmanNoise among
+ *        (check_walk): given where a Kalman filter reads it (@p W read: a KalmanNoise among
  *        design::state_feedback's or design::mpc's options, design::kalman, design::mhe), and
  *        sized wherever it is given. A plant that names no G has its noise read on every state
  *        (G = I) by a filter's design and none at all by steady_state_target's, so the channel would
  *        be NX disturbances in one and none in the other.
  * @return It is
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, bool ReadsWalk, typename... Opts>
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, Walk W, typename... Opts>
 consteval bool check_disturbance() {
     using Spec = option_t<kind::Disturbance, detail::Absent, Opts...>;
     constexpr bool fits = !DisturbanceModel<Spec> || DisturbanceModelFor<Spec, NX, NY, T>;
@@ -745,7 +751,7 @@ consteval bool check_disturbance() {
         "On a plant that names neither, give the channel: CustomDisturbance{.Bd = ..., .Cd = ...}."
     );
     if constexpr (fits && named && DisturbanceModel<Spec>) {
-        return check_walk<Spec, disturbance_states<Spec, NU, NY, NW>, T, ReadsWalk>(); // NW > 0 where a PlantDisturbance reads it
+        return check_walk<Spec, disturbance_states<Spec, NU, NY, NW>, T, W>(); // NW > 0 where a PlantDisturbance reads it
     } else {
         return fits && named;
     }
