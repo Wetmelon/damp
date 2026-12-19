@@ -26,6 +26,7 @@
 #include "damp/controllers/detail/state_feedback_core.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQR<…, Holds::handover>)
 #include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
@@ -72,10 +73,10 @@ namespace damp {
  * @tparam NID   Input delay states per input the law holds (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
- * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
+ * @tparam Parts What the law holds beyond its gains (damp::Holds): `Holds::handover`, the fade of the mismatch after a track (a Handover)
  * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */
-template<size_t NX, size_t NU, typename T = float, size_t NY = NX, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
-using LQR = StateFeedback<NX, NU, T, 0, NY, NoEstimator, NZ, Store, NID, NM, NDU, HO, NYP>;
+template<size_t NX, size_t NU, typename T = float, size_t NY = NX, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, Holds Parts = Holds::none, size_t NYP = 0>
+using LQR = StateFeedback<NX, NU, T, 0, NY, NoEstimator, NZ, Store, NID, NM, NDU, Parts, NYP>;
 
 } // namespace damp

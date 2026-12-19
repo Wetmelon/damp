@@ -25,6 +25,7 @@
 #include "damp/design/disturbance.hpp"                 // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                  // IWYU pragma: export
 #include "damp/estimation/observer.hpp"                // IWYU pragma: export
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQG<…, Holds::handover>)
 #include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
@@ -90,11 +91,11 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * @tparam NID   Input delay states per input of the estimator's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
- * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
+ * @tparam Parts What the law holds beyond its gains (damp::Holds): `Holds::handover`, the fade of the mismatch after a track (a Handover)
  * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, typename Est, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
+template<size_t NX, size_t NU, size_t NY, typename T, typename Est, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, Holds Parts = Holds::none, size_t NYP = 0>
     requires(detail::runs_filter<Est>)
-using LQG = StateFeedback<NX, NU, T, 0, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>;
+using LQG = StateFeedback<NX, NU, T, 0, NY, Est, NZ, Store, NID, NM, NDU, Parts, NYP>;
 
 } // namespace damp

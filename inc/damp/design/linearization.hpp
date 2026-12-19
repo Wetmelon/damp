@@ -41,6 +41,8 @@
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/parts.hpp"
+#include "damp/holds.hpp" // IWYU pragma: export (LinearizationResult<…, Holds::point>)
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
@@ -361,7 +363,7 @@ template<size_t NX, size_t NY, typename T, typename... Opts>
  * point. The Jacobians are valid there, and an analysis (poles, a frequency response, the local
  * model of a gain schedule) reads them through `to_state_space()`.
  *
- * `OP` records whether an `OperatingPoint` was given. Without one, the model is linearized at the
+ * `Parts` records whether an `OperatingPoint` was given (`Holds::point`). Without one, the model is linearized at the
  * origin and the result is about no point: a design on it is the plain design on
  * `to_state_space()`, whose law reads `y` and commands `u` as they are and holds nothing for a
  * point. That design still refuses an origin that is not at rest. It also refuses one whose output
@@ -370,23 +372,23 @@ template<size_t NX, size_t NY, typename T, typename... Opts>
  * about it subtracts that offset.
  *
  * The result keeps the `RestTolerance` given to `linearize`, and `at_rest()` and `reads_zero()`
- * read it, so every design on the result makes the same decision. `OP` is part of the type: hold a
+ * read it, so every design on the result makes the same decision. `Parts` is part of the type: hold a
  * result with `auto` or `constexpr auto`, and give a function that takes either kind a template
- * parameter for `OP`.
+ * parameter for it, `damp::Holds Parts`.
  *
  * @tparam NX Plant state count
  * @tparam NU Plant input count
  * @tparam NY Measurement output count
  * @tparam T  Scalar type
- * @tparam OP Whether an `OperatingPoint` was given (false: the origin, about no point)
+ * @tparam Parts What a design on it holds (damp::Holds): `Holds::point` where an `OperatingPoint` was given (`Holds::none`: the origin, about no point)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, bool OP = false>
+template<size_t NX, size_t NU, size_t NY, typename T = double, Holds Parts = Holds::none>
 struct [[nodiscard]] LinearizationResult {
-    static constexpr bool about_point = OP; ///< Whether a design on it runs about its point: true where linearize was given an OperatingPoint
-    Matrix<NX, NX, T>     A{};              ///< State Jacobian A = ∂f/∂x
-    Matrix<NX, NU, T>     B{};              ///< Input Jacobian B = ∂f/∂u
-    Matrix<NY, NX, T>     C{};              ///< Output Jacobian C = ∂h/∂x
-    Matrix<NY, NU, T>     D{};              ///< Feedthrough Jacobian D = ∂h/∂u
+    static constexpr bool about_point = detail::has(Parts, Holds::point); ///< Whether a design on it runs about its point: true where linearize was given an OperatingPoint
+    Matrix<NX, NX, T>     A{};                                            ///< State Jacobian A = ∂f/∂x
+    Matrix<NX, NU, T>     B{};                                            ///< Input Jacobian B = ∂f/∂u
+    Matrix<NY, NX, T>     C{};                                            ///< Output Jacobian C = ∂h/∂x
+    Matrix<NY, NU, T>     D{};                                            ///< Feedthrough Jacobian D = ∂h/∂u
 
     OperatingPoint<NX, NU, NY, T> operating_point{}; ///< The point: x, u, and y = h(x, u) there (the origin, without an OperatingPoint)
 
@@ -406,7 +408,7 @@ struct [[nodiscard]] LinearizationResult {
 
     /** @brief The same linearization in the scalar @p U. */
     template<typename U>
-    constexpr LinearizationResult<NX, NU, NY, U, OP> as() const {
+    constexpr LinearizationResult<NX, NU, NY, U, Parts> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -489,14 +491,21 @@ struct [[nodiscard]] LinearizationResult {
 
 namespace detail {
 
+/** @brief What a model's call gives as its output y: a measurement h(x, u), the state itself, or none. */
+enum class ModelOutput : uint8_t {
+    measurement, ///< y = h(x, u), the callable the call gave
+    state,       ///< y = x: the call gave no measurement, and linearize reads the state
+    none,        ///< No output: the call gave no measurement, and trim holds none at a target
+};
+
 /**
  * @brief linearize at a point whose sizes are known: the Jacobians, y there, and the checks; about
- *        the point where @p OP, keeping @p tolerance
+ *        the point where @p Parts holds Holds::point, keeping @p tolerance
  */
-template<size_t NX, size_t NU, size_t NY, typename T, bool OP, typename F, typename H>
-constexpr LinearizationResult<NX, NU, NY, T, OP>
+template<size_t NX, size_t NU, size_t NY, typename T, Holds Parts, typename F, typename H>
+constexpr LinearizationResult<NX, NU, NY, T, Parts>
 linearized(const F& dynamics, const H& output, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T epsilon, const RestTolerance<NX, NY, T>& tolerance) {
-    using Result = LinearizationResult<NX, NU, NY, T, OP>;
+    using Result = LinearizationResult<NX, NU, NY, T, Parts>;
     if (!damp::finite_positive(epsilon) || !tolerance_valid(tolerance)) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
@@ -549,23 +558,23 @@ consteval bool point_outputs_fit() {
  * @brief linearize once every size is known, NY's included: the point's .y and the RestTolerance
  *        checked at compile time (each refusal its own error), then the Jacobians at the point
  */
-template<size_t NX, size_t NU, size_t NY, typename T, bool OP, typename F, typename H, typename... Opts>
+template<size_t NX, size_t NU, size_t NY, typename T, Holds Parts, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto linearize_sized(const F& dynamics, const H& output, const Opts&... opts) {
     using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
     using Tolerance = option_t<kind::RestTolerance, RestTolerance<>, Opts...>;
-    using Result = LinearizationResult<NX, NU, NY, T, OP>;
+    using Result = LinearizationResult<NX, NU, NY, T, Parts>;
     if constexpr (!(point_outputs_fit<Point, NY>() && tolerance_fits<Tolerance, NX, NY>())) {
         return Result{}; // refused at compile time, each misuse with its own error
     } else {
         const Point point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
-        return linearized<NX, NU, NY, T, OP>(
+        return linearized<NX, NU, NY, T, Parts>(
             dynamics, output, entries_or_zeros<NX, T>(point.x), entries_or_zeros<NU, T>(point.u), jacobian_step_of<T>(opts...), rest_tolerance_of<NX, NY, T>(opts...)
         );
     }
 }
 
 /** @brief linearize(f, h, opts...) once its options are checked: the sizes, then the Jacobians (or, refused at compile time, nothing more). */
-template<bool kStateOutput, typename F, typename H, typename... Opts>
+template<ModelOutput Output, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto linearize_checked(const F& dynamics, const H& output, const Opts&... opts) {
     using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
     using Sizes = ModelSizes<F, Point>;
@@ -574,7 +583,8 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
     } else {
         constexpr size_t NX = Sizes::states;
         constexpr size_t NU = Sizes::inputs;
-        constexpr bool   OP = option_count<kind::OperatingPoint, Opts...> > 0; // about a point only where the call names one
+        constexpr Holds  Parts = part_if(option_count<kind::OperatingPoint, Opts...> > 0, Holds::point); // about a point only where the call names one
+        constexpr bool   kStateOutput = Output == ModelOutput::state;
         using T = Sizes::scalar;
         constexpr bool kDynamics = Dynamics<F, NX, NU, T>;
         static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
@@ -586,9 +596,9 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
             return LinearizationResult<NX, NU, 1, T>{}; // refused at compile time above
         } else if constexpr (kStateOutput) {
             static_cast<void>(output);
-            return linearize_sized<NX, NU, NX, T, OP>(dynamics, StateOutput<NX, NU, T>{}, opts...);
+            return linearize_sized<NX, NU, NX, T, Parts>(dynamics, StateOutput<NX, NU, T>{}, opts...);
         } else {
-            return linearize_sized<NX, NU, measurement_outputs<H, NX, NU, T>(), T, OP>(dynamics, output, opts...);
+            return linearize_sized<NX, NU, measurement_outputs<H, NX, NU, T>(), T, Parts>(dynamics, output, opts...);
         }
     }
 }
@@ -704,7 +714,7 @@ template<typename F, typename H, typename... Opts>
         return LinearizationResult<1, 1, 1>{}; // refused at compile time
     } else {
         detail::linearize_options::check<Opts...>();
-        return detail::linearize_checked<false>(dynamics, output, opts...);
+        return detail::linearize_checked<detail::ModelOutput::measurement>(dynamics, output, opts...);
     }
 }
 
@@ -724,7 +734,7 @@ template<typename F, typename... Opts>
     requires detail::starts_with_option<Opts...>
 [[nodiscard]] constexpr auto linearize(const F& dynamics, const Opts&... opts) {
     detail::linearize_options::check<Opts...>();
-    return detail::linearize_checked<true>(dynamics, 0, opts...);
+    return detail::linearize_checked<detail::ModelOutput::state>(dynamics, 0, opts...);
 }
 
 } // namespace design

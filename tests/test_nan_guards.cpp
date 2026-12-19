@@ -1500,7 +1500,7 @@ TEST_SUITE("NaN guards") {
         CHECK(design::linearize(f, design::RestTolerance{.drift = {T{-1}, T{0}}}).status == DesignStatus::invalid_parameter);
         CHECK(design::trim(f, design::FixedStates{0}, design::RestTolerance{.drift = {T{0}, T{-1}}}).status == DesignStatus::invalid_parameter);
         // A result built by hand with a NaN tolerance is not at rest, nor does it read 0: no comparison decides on it
-        design::LinearizationResult<1, 1, 1, T, true> held{};
+        design::LinearizationResult<1, 1, 1, T, Holds::point> held{};
         held.rest_tolerance.drift(0) = runtime_nan<T>();
         held.rest_tolerance.output(0) = runtime_nan<T>();
         design::detail::set_status(held, DesignStatus::ok);

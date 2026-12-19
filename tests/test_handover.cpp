@@ -587,11 +587,11 @@ TEST_SUITE("Handover") {
         static constexpr auto kLqiFaded = design::state_feedback(plant(), kTs, kWeights, kIntegral, kHandover);
         static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<2, 1, double, 2>>);
         static_assert(std::is_same_v<decltype(LQI{kLqi}), LQI<2, 1, 1, double, 1>>);
-        static_assert(std::is_same_v<decltype(LQR{kLqrFaded}), LQR<2, 1, double, 2, 0, detail::HeldGains, 0, 0, 0, true>>);
+        static_assert(std::is_same_v<decltype(LQR{kLqrFaded}), LQR<2, 1, double, 2, 0, detail::HeldGains, 0, 0, 0, Holds::handover>>);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqr)>, design::StateFeedbackResult<2, 1, double>>);
         static_assert(sizeof(kLqrFaded) == sizeof(kLqr) + sizeof(double)); // the fade time
-        using Fade = detail::LqHandoverFade<1, float, true>;
-        using ConstantFade = detail::LqHandoverFade<1, float, false>;
+        using Fade = detail::LqHandoverFade<1, float, detail::FadeParts::decay>;
+        using ConstantFade = detail::LqHandoverFade<1, float, detail::FadeParts::none>;
         static_assert(sizeof(ConstantFade) < sizeof(Fade)); // on a constexpr design's Law the factor is the type's
         //! With a Handover: the mismatch and the factor, the flag in the padding; on constants the mismatch and the flag.
         static_assert(sizeof(LQR{kLqrFaded}) == sizeof(LQR{kLqr}) + (2 * sizeof(double)));

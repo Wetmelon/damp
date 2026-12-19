@@ -538,9 +538,9 @@ constexpr TrimResult<NX, NU, NY, T> trim_solve(const F& f, const H& h, const Tri
 struct NoMeasurement {};
 
 /** @brief The outputs of a trim's measurement: what h returns, none without one. */
-template<bool kMeasured, typename H, size_t NX, size_t NU, typename T>
+template<ModelOutput Output, typename H, size_t NX, size_t NU, typename T>
 consteval size_t trim_outputs() {
-    if constexpr (kMeasured) {
+    if constexpr (Output == ModelOutput::measurement) {
         return measurement_outputs<H, NX, NU, T>();
     } else {
         return 0;
@@ -561,11 +561,11 @@ inline constexpr size_t derivative_states = [] {
  * @brief The first of a trim's compile-time refusals its sizes meet, 0 for none: one error per
  *        misuse, each with its message (trim_sized)
  */
-template<size_t NX, size_t NU, size_t NY, size_t NZ, bool kMeasured, typename Point, typename... Opts>
+template<size_t NX, size_t NU, size_t NY, size_t NZ, ModelOutput Output, typename Point, typename... Opts>
 consteval int trim_refusal() {
     constexpr size_t kFixedX = listed_by<kind::FixedStates, Opts...>;
     constexpr size_t kFixedU = listed_by<kind::FixedInputs, Opts...>;
-    if constexpr (!kMeasured && (option_count<kind::TrackedOutputs, Opts...> > 0 || Point::outputs > 0)) {
+    if constexpr (Output != ModelOutput::measurement && (option_count<kind::TrackedOutputs, Opts...> > 0 || Point::outputs > 0)) {
         return 1;
     } else if constexpr (Point::outputs > 0 && Point::outputs != NY) {
         return 2;
@@ -581,12 +581,12 @@ consteval int trim_refusal() {
 }
 
 /** @brief trim at known sizes: the counts checked at compile time, the lists, and the values at run time, then the solve. */
-template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename H, typename... Opts>
+template<size_t NX, size_t NU, typename T, ModelOutput Output, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto trim_sized(const F& dynamics, const H& output, const Opts&... opts) {
     using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
-    constexpr size_t NY = trim_outputs<kMeasured, H, NX, NU, T>();
+    constexpr size_t NY = trim_outputs<Output, H, NX, NU, T>();
     constexpr size_t NZ = trim_tracked<NY, Point, Opts...>();
-    constexpr int    kRefusal = trim_refusal<NX, NU, NY, NZ, kMeasured, Point, Opts...>();
+    constexpr int    kRefusal = trim_refusal<NX, NU, NY, NZ, Output, Point, Opts...>();
     static_assert(kRefusal != 1, "Outputs held at targets need the measurement: design::trim(f, h, OperatingPoint{..., .y = {...}}, ...).");
     static_assert(kRefusal != 2, "The OperatingPoint's .y has another size than the measurement's outputs: one target per output, the ones not held unread.");
     static_assert(kRefusal != 3, "StateDerivative gives ẋ, one entry per state: StateDerivative{0.0, 1.5, ...}.");
@@ -662,7 +662,7 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
  * @brief trim once its options are checked: the sizes and the counts at compile time, the lists,
  *        and the values at run time, then the solve
  */
-template<bool kMeasured, typename F, typename H, typename... Opts>
+template<ModelOutput Output, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto trim_checked(const F& dynamics, const H& output, const Opts&... opts) {
     using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
     using Sizes = ModelSizes<F, Point>;
@@ -676,12 +676,12 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
         static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
         constexpr bool kContinuous = !DiscreteDynamics<F, NX, NU, T>;
         static_assert(kContinuous, "design::trim takes a continuous model ẋ = f(x, u): this one is a discrete step xₖ₊₁ = f(xₖ, uₖ), as its sample_time() says.");
-        constexpr bool kOutput = !kMeasured || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };
+        constexpr bool kOutput = Output != ModelOutput::measurement || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };
         static_assert(kOutput, "The second argument is the measurement y = h(x, u), a function or callable that takes x and u as ColVecs, or the first option.");
         if constexpr (!kDynamics || !kContinuous || !kOutput) {
             return TrimResult<NX, NU, 0, T>{};
         } else {
-            return trim_sized<NX, NU, T, kMeasured>(dynamics, output, opts...);
+            return trim_sized<NX, NU, T, Output>(dynamics, output, opts...);
         }
     }
 }
@@ -804,7 +804,7 @@ template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)
 [[nodiscard]] constexpr auto trim(const F& dynamics, const H& output, const Opts&... opts) {
     detail::trim_options::check<Opts...>();
-    return detail::trim_checked<true>(dynamics, output, opts...);
+    return detail::trim_checked<detail::ModelOutput::measurement>(dynamics, output, opts...);
 }
 
 /**
@@ -825,7 +825,7 @@ template<typename F, typename... Opts>
     requires detail::starts_with_option<Opts...>
 [[nodiscard]] constexpr auto trim(const F& dynamics, const Opts&... opts) {
     detail::trim_options::check<Opts...>();
-    return detail::trim_checked<false>(dynamics, detail::NoMeasurement{}, opts...);
+    return detail::trim_checked<detail::ModelOutput::none>(dynamics, detail::NoMeasurement{}, opts...);
 }
 
 } // namespace damp::design

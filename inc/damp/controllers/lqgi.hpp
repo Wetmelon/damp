@@ -23,6 +23,7 @@
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                  // IWYU pragma: export
 #include "damp/estimation/observer.hpp"                // IWYU pragma: export
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQGI<…, Holds::handover>)
 #include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
@@ -84,13 +85,13 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @tparam NID   Input delay states per input of the estimator's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
- * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false:
- *               none)
+ * @tparam Parts What the law holds beyond its gains (damp::Holds): `Holds::handover`, the fade of what
+ *               the preload leaves after a track (a Handover)
  * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  * @tparam NZ    Tracked outputs, y_ref's: NI, or more with integrators on some of them
  */
-template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0, size_t NZ = NI>
+template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, Holds Parts = Holds::none, size_t NYP = 0, size_t NZ = NI>
     requires(NI > 0 && detail::runs_filter<Est>)
-using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>;
+using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, Parts, NYP>;
 
 } // namespace damp

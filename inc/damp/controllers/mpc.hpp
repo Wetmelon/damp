@@ -1032,28 +1032,28 @@ public:
 private:
     friend Forms;
 
-    // The widest tick, which every form of detail::TickForms forwards to: FF whether the call gave a
+    // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
     // trajectory. Without one the move is control(y_ref, d)'s, which forms no feedforward.
 
-    template<bool FF, typename R>
+    template<detail::Trajectory Given, typename R>
     constexpr ColVec<NU, T> tick_control(const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
-        if constexpr (FF) {
+        if constexpr (Given == detail::Trajectory::given) {
             return Core::control(Core::reference_of(y_ref), x_ref, u_ref, d);
         } else {
             return Core::control(Core::reference_of(y_ref), d);
         }
     }
 
-    template<bool FF, typename R>
+    template<detail::Trajectory Given, typename R>
     constexpr ColVec<NU, T> tick_step(const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m) {
-        if constexpr (FF) {
+        if constexpr (Given == detail::Trajectory::given) {
             return Core::step(Core::reference_of(y_ref), x_ref, u_ref, d, m);
         } else {
             return Core::step(Core::reference_of(y_ref), d, m);
         }
     }
 
-    template<bool FF, typename R>
+    template<detail::Trajectory Given, typename R>
     constexpr void tick_track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m) {
         Core::track(u, Core::reference_of(y_ref), x_ref, u_ref, d, m);
     }

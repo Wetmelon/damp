@@ -106,8 +106,8 @@ using LoadMeasured = FixedGainObserver<3, 2, 1, double, 1, detail::HeldObserver<
 using Held = detail::HeldGains;
 
 /// Whether a law refuses the design it is built from: an alias's of another kind's design, its store detail::LQKindRefused.
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NID, size_t NM, size_t NDU, bool HO>
-constexpr bool refuses(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>* /*law*/) {
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NID, size_t NM, size_t NDU, Holds Parts>
+constexpr bool refuses(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, Parts>* /*law*/) {
     return requires { Store::lq_kind_refused; };
 }
 
@@ -154,8 +154,8 @@ template<size_t NI>
 concept forms_lqgi_with = requires { typename LQGI<2, 1, 1, NI, double, PlantFilter>; };
 
 /// The measured-disturbance inputs a StateFeedback takes (NM).
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NID, size_t NM, size_t NDU, bool HO>
-constexpr size_t measured_of(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>* /*law*/) {
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NID, size_t NM, size_t NDU, Holds Parts>
+constexpr size_t measured_of(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, Parts>* /*law*/) {
     return NM;
 }
 
@@ -304,32 +304,32 @@ static_assert(std::is_same_v<decltype(StateFeedback{kLqrDelayed}), decltype(LQR{
 static_assert(std::is_same_v<decltype(StateFeedback{kLqrMeasured}), decltype(LQR{kLqrMeasured})> && std::is_same_v<decltype(LQR{kLqrMeasured}), LQR<2, 1, double, 2, 0, Held, 0, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqrTrackMeasured}), decltype(LQR{kLqrTrackMeasured})> && std::is_same_v<decltype(LQR{kLqrTrackMeasured}), LQR<2, 1, double, 2, 1, Held, 0, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqrRate}), decltype(LQR{kLqrRate})> && std::is_same_v<decltype(LQR{kLqrRate}), LQR<2, 1, double, 2, 0, Held, 0, 0, 1>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqrFaded}), decltype(LQR{kLqrFaded})> && std::is_same_v<decltype(LQR{kLqrFaded}), LQR<2, 1, double, 2, 0, Held, 0, 0, 0, true>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqrFaded}), decltype(LQR{kLqrFaded})> && std::is_same_v<decltype(LQR{kLqrFaded}), LQR<2, 1, double, 2, 0, Held, 0, 0, 0, Holds::handover>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqrPlaced}), decltype(LQR{kLqrPlaced})> && std::is_same_v<decltype(LQR{kLqrPlaced}), LQR<2, 1, double>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqi}), decltype(LQI{kLqi})> && std::is_same_v<decltype(LQI{kLqi}), LQI<2, 1, 1, double, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqiDelayed}), decltype(LQI{kLqiDelayed})> && std::is_same_v<decltype(LQI{kLqiDelayed}), LQI<2, 1, 1, double, 1, Held, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqiMeasured}), decltype(LQI{kLqiMeasured})> && std::is_same_v<decltype(LQI{kLqiMeasured}), LQI<2, 1, 1, double, 1, Held, 0, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqiRate}), decltype(LQI{kLqiRate})> && std::is_same_v<decltype(LQI{kLqiRate}), LQI<2, 1, 1, double, 1, Held, 0, 0, 1>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqiFaded}), decltype(LQI{kLqiFaded})> && std::is_same_v<decltype(LQI{kLqiFaded}), LQI<2, 1, 1, double, 1, Held, 0, 0, 0, true>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqiFaded}), decltype(LQI{kLqiFaded})> && std::is_same_v<decltype(LQI{kLqiFaded}), LQI<2, 1, 1, double, 1, Held, 0, 0, 0, Holds::handover>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqg}), decltype(LQG{kLqg})> && std::is_same_v<decltype(LQG{kLqg}), LQG<2, 1, 1, double, PlantFilter>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgTrack}), decltype(LQG{kLqgTrack})> && std::is_same_v<decltype(LQG{kLqgTrack}), LQG<2, 1, 1, double, PlantFilter, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgDelayed}), decltype(LQG{kLqgDelayed})> && std::is_same_v<decltype(LQG{kLqgDelayed}), LQG<2, 1, 1, double, DelayFilter, 0, Held, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgLate}), decltype(LQG{kLqgLate})> && std::is_same_v<decltype(LQG{kLqgLate}), LQG<2, 1, 1, double, DelayFilter>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgMeasured}), decltype(LQG{kLqgMeasured})> && std::is_same_v<decltype(LQG{kLqgMeasured}), LQG<2, 1, 1, double, MeasuredFilter, 0, Held, 0, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgRate}), decltype(LQG{kLqgRate})> && std::is_same_v<decltype(LQG{kLqgRate}), LQG<2, 1, 1, double, PlantFilter, 0, Held, 0, 0, 1>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgFaded}), decltype(LQG{kLqgFaded})> && std::is_same_v<decltype(LQG{kLqgFaded}), LQG<2, 1, 1, double, PlantFilter, 0, Held, 0, 0, 0, true>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgFaded}), decltype(LQG{kLqgFaded})> && std::is_same_v<decltype(LQG{kLqgFaded}), LQG<2, 1, 1, double, PlantFilter, 0, Held, 0, 0, 0, Holds::handover>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgPlaced}), decltype(LQG{kLqgPlaced})> && std::is_same_v<decltype(LQG{kLqgPlaced}), LQG<2, 1, 1, double, PlantFilter>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgi}), decltype(LQGI{kLqgi})> && std::is_same_v<decltype(LQGI{kLqgi}), LQGI<2, 1, 1, 1, double, PlantFilter>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgiDelayed}), decltype(LQGI{kLqgiDelayed})> && std::is_same_v<decltype(LQGI{kLqgiDelayed}), LQGI<2, 1, 1, 1, double, DelayFilter, Held, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgiMeasured}), decltype(LQGI{kLqgiMeasured})> && std::is_same_v<decltype(LQGI{kLqgiMeasured}), LQGI<2, 1, 1, 1, double, MeasuredFilter, Held, 0, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgiRate}), decltype(LQGI{kLqgiRate})> && std::is_same_v<decltype(LQGI{kLqgiRate}), LQGI<2, 1, 1, 1, double, PlantFilter, Held, 0, 0, 1>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgiFaded}), decltype(LQGI{kLqgiFaded})> && std::is_same_v<decltype(LQGI{kLqgiFaded}), LQGI<2, 1, 1, 1, double, PlantFilter, Held, 0, 0, 0, true>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgiFaded}), decltype(LQGI{kLqgiFaded})> && std::is_same_v<decltype(LQGI{kLqgiFaded}), LQGI<2, 1, 1, 1, double, PlantFilter, Held, 0, 0, 0, Holds::handover>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgDist}), decltype(LQG{kLqgDist})> && std::is_same_v<decltype(LQG{kLqgDist}), LQG<2, 1, 1, double, LoadFilter, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistDelayed}), decltype(LQG{kLqgDistDelayed})> && std::is_same_v<decltype(LQG{kLqgDistDelayed}), LQG<2, 1, 1, double, LoadDelay, 1, Held, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistLate}), decltype(LQG{kLqgDistLate})> && std::is_same_v<decltype(LQG{kLqgDistLate}), LQG<2, 1, 1, double, LoadDelay, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistMeasured}), decltype(LQG{kLqgDistMeasured})> && std::is_same_v<decltype(LQG{kLqgDistMeasured}), LQG<2, 1, 1, double, LoadMeasured, 1, Held, 0, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistRate}), decltype(LQG{kLqgDistRate})> && std::is_same_v<decltype(LQG{kLqgDistRate}), LQG<2, 1, 1, double, LoadFilter, 1, Held, 0, 0, 1>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistFaded}), decltype(LQG{kLqgDistFaded})> && std::is_same_v<decltype(LQG{kLqgDistFaded}), LQG<2, 1, 1, double, LoadFilter, 1, Held, 0, 0, 0, true>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistFaded}), decltype(LQG{kLqgDistFaded})> && std::is_same_v<decltype(LQG{kLqgDistFaded}), LQG<2, 1, 1, double, LoadFilter, 1, Held, 0, 0, 0, Holds::handover>>);
 
 // The scalar is the result's, and a gain K of its own is an LQR on the measured state.
 static_assert(std::is_same_v<decltype(StateFeedback{kLqr.as<float>()}), LQR<2, 1, float>>);

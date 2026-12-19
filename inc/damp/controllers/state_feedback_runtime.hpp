@@ -21,7 +21,8 @@
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
 #include "damp/estimation/fixed_gain_observer.hpp"
-#include "damp/law.hpp" // IWYU pragma: export
+#include "damp/holds.hpp" // IWYU pragma: export (StateFeedback<…, Holds::handover>)
+#include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
 #include "damp/systems/detail/point_plant.hpp"
@@ -215,18 +216,18 @@ namespace damp {
  * @tparam NID   Input delay states per input of the law's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
- * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
+ * @tparam Parts What the law holds beyond its gains (damp::Holds): `Holds::handover`, the fade of the mismatch after a track (a Handover). Its operating point is NYP's
  * @tparam NYP   The operating point's outputs, the plant's NY, for a design about one (0: none)
  */
-template<size_t NX, size_t NU, typename T = float, size_t NI = 0, size_t NY = NX, typename Est = NoEstimator, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
+template<size_t NX, size_t NU, typename T = float, size_t NI = 0, size_t NY = NX, typename Est = NoEstimator, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, Holds Parts = Holds::none, size_t NYP = 0>
 struct StateFeedback
-    : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>,
-      public detail::TickForms<StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>, typename detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>::TickShape> {
+    : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, Parts, NYP>,
+      public detail::TickForms<StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, Parts, NYP>, typename detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, Parts, NYP>::TickShape> {
     // detail::StateFeedbackCore's comment says how each feature works and how the law is formed about a
     // point. detail::TickForms spells the forms of control, step, and track once, for this law and MPC.
 
-    using Core = detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>; ///< The shared implementation
-    using Forms = detail::TickForms<StateFeedback, typename Core::TickShape>;                         ///< The tick forms, shared with MPC
+    using Core = detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, Parts, NYP>; ///< The shared implementation
+    using Forms = detail::TickForms<StateFeedback, typename Core::TickShape>;                            ///< The tick forms, shared with MPC
 
     /** @brief Constructs a law with no design: `valid()` is false and `control()` returns 0, until a design is assigned or `set_gains` installs one. */
     constexpr StateFeedback() = default;
@@ -238,7 +239,7 @@ struct StateFeedback
      * alone.
      */
     constexpr explicit StateFeedback(const Matrix<NU, NX, T>& gain)
-        requires(!Core::kEstimated && NI == 0 && NZ == 0 && NID == 0 && NM == 0 && !HO && damp::is_same_v<Store, detail::HeldGains>)
+        requires(!Core::kEstimated && NI == 0 && NZ == 0 && NID == 0 && NM == 0 && !Core::kHandover && damp::is_same_v<Store, detail::HeldGains>)
         : Core(gain) {}
 
     /**
@@ -279,42 +280,46 @@ struct StateFeedback
 private:
     friend Forms;
 
-    // The widest tick, which every form of detail::TickForms forwards to: FF whether the call gave a
-    // trajectory, absolute on a law without y_ref (the core's Trajectory) and a difference from the
-    // target beside y_ref.
+    // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
+    // trajectory, absolute on a law without y_ref (the core's LqRef::trajectory) and a difference from
+    // the target beside y_ref (LqRef::offset).
 
-    template<bool FF, typename R>
+    /** @brief What the core takes the x_ref and u_ref of a call that gave them (@p Given) for: the trajectory on a law without y_ref, an offset beside y_ref or in place of one left out. */
+    template<detail::Trajectory Given>
+    static constexpr detail::LqRef ref_of = (Given == detail::Trajectory::given && Core::NR == 0) ? detail::LqRef::trajectory : detail::LqRef::offset;
+
+    template<detail::Trajectory Given, typename R>
     constexpr ColVec<NU, T> tick_control(const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
         if constexpr (NM > 0) {
-            return Core::template control < FF && Core::NR == 0 > (y_ref, x_ref, u_ref, d);
+            return Core::template control<ref_of<Given>>(y_ref, x_ref, u_ref, d);
         } else {
-            return Core::template control < FF && Core::NR == 0 > (y_ref, x_ref, u_ref);
+            return Core::template control<ref_of<Given>>(y_ref, x_ref, u_ref);
         }
     }
 
-    template<bool FF, typename R>
+    template<detail::Trajectory Given, typename R>
     constexpr ColVec<NU, T> tick_step(const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<Core::NIn, T>& m) {
         if constexpr (NM > 0) {
-            return Core::template step < FF && Core::NR == 0 > (y_ref, x_ref, u_ref, d, m);
+            return Core::template step<ref_of<Given>>(y_ref, x_ref, u_ref, d, m);
         } else {
-            return Core::template step < FF && Core::NR == 0 > (y_ref, x_ref, u_ref, m);
+            return Core::template step<ref_of<Given>>(y_ref, x_ref, u_ref, m);
         }
     }
 
-    template<bool FF, typename R>
+    template<detail::Trajectory Given, typename R>
     constexpr void tick_track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<Core::NIn, T>& m) {
         if constexpr (NM > 0) {
-            Core::template track<FF && Core::NR == 0>(u, y_ref, x_ref, u_ref, d, m);
+            Core::template track<ref_of<Given>>(u, y_ref, x_ref, u_ref, d, m);
         } else {
-            Core::template track<FF && Core::NR == 0>(u, y_ref, x_ref, u_ref, m);
+            Core::template track<ref_of<Given>>(u, y_ref, x_ref, u_ref, m);
         }
     }
 };
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter, and target of design::state_feedback's result. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP, size_t NC>
-StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP, NC>&)
-    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Observer, T>, NZ, detail::held_gains_t<NC>, NID, NM, NDU, HO, NYP>;
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, Holds Parts, size_t NYP, size_t NC>
+StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, Parts, NYP, NC>&)
+    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Observer, T>, NZ, detail::held_gains_t<NC>, NID, NM, NDU, Parts, NYP>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
@@ -332,10 +337,10 @@ concept runs_filter = estimator_traits<Est>::present;
  *        installs a redesign of the same shape, each refused (false, nothing changed) when it needs
  *        a nonzero where the design has an exact 0.
  */
-template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP, size_t NC>
-struct law_family<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP, NC>> {
+template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, Holds Parts, size_t NYP, size_t NC>
+struct law_family<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NM, NDU, Parts, NYP, NC>> {
     template<typename T, typename Est, typename Store>
-    using with = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>; ///< StateFeedback with the filter @p Est on the store @p Store
+    using with = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, Parts, NYP>; ///< StateFeedback with the filter @p Est on the store @p Store
     template<const auto& Res, typename T>
     using dense = with<T, runtime_estimator_t<Observer, T>, held_gains_t<NC>>; ///< On dense members
     template<const auto& Res, typename T>
@@ -357,8 +362,8 @@ template<typename R>
 struct lq_design_of {};
 
 /** @brief Those of design::state_feedback's result. */
-template<size_t NX_, size_t NU_, typename U, size_t NI_, size_t NY_, typename Observer, size_t NZ_, size_t NID_, size_t NM_, size_t NDU_, bool HO_, size_t NYP_, size_t NC_>
-struct lq_design_of<design::StateFeedbackResult<NX_, NU_, U, NI_, NY_, Observer, NZ_, NID_, NM_, NDU_, HO_, NYP_, NC_>> {
+template<size_t NX_, size_t NU_, typename U, size_t NI_, size_t NY_, typename Observer, size_t NZ_, size_t NID_, size_t NM_, size_t NDU_, Holds Parts_, size_t NYP_, size_t NC_>
+struct lq_design_of<design::StateFeedbackResult<NX_, NU_, U, NI_, NY_, Observer, NZ_, NID_, NM_, NDU_, Parts_, NYP_, NC_>> {
     using Scalar = U;                                                                                                                  ///< The design's scalar
     using Est = runtime_estimator_t<Observer, U>;                                                                                      ///< The filter its law runs, NoEstimator for none
     static constexpr size_t NX = NX_;                                                                                                  ///< Plant states
@@ -369,7 +374,7 @@ struct lq_design_of<design::StateFeedbackResult<NX_, NU_, U, NI_, NY_, Observer,
     static constexpr size_t NID = NID_;                                                                                                ///< Input delay states per input
     static constexpr size_t NM = NM_;                                                                                                  ///< Measured-disturbance inputs
     static constexpr size_t NDU = NDU_;                                                                                                ///< Inputs with a move limit
-    static constexpr bool   HO = HO_;                                                                                                  ///< A handover fade
+    static constexpr Holds  Parts = Parts_;                                                                                            ///< What the law holds beyond its gains: a handover fade
     static constexpr size_t NYP = NYP_;                                                                                                ///< The operating point's outputs (0: none)
     static constexpr size_t NXL = NX_ + (NID_ * NU_);                                                                                  ///< The law's model: the plant, then its input delay states
     static constexpr LQKind kind = !runs_filter<Est> ? (NI_ > 0 ? LQKind::lqi : LQKind::lqr) : (NI_ > 0 ? LQKind::lqgi : LQKind::lqg); ///< The alias that runs it
@@ -430,18 +435,18 @@ inline constexpr size_t refused_lq_integrators = lq_design_of<R>::NI > 0 ? lq_de
 
 /** @brief LQR law{res} of a design of another kind: refused, naming the options of each kind. */
 template<detail::lq_design_not_of<detail::LQKind::lqr> R>
-StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, 0, detail::lq_design_of<R>::NY, NoEstimator, 0, detail::LQKindRefused<R, detail::LQKind::lqr>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::HO, detail::lq_design_of<R>::NYP>;
+StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, 0, detail::lq_design_of<R>::NY, NoEstimator, 0, detail::LQKindRefused<R, detail::LQKind::lqr>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::Parts, detail::lq_design_of<R>::NYP>;
 
 /** @brief LQI law{res} of a design of another kind: refused, naming IntegralAction. */
 template<detail::lq_design_not_of<detail::LQKind::lqi> R>
-StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, detail::refused_lq_integrators<R>, detail::lq_design_of<R>::NY, NoEstimator, detail::refused_lq_integrators<R>, detail::LQKindRefused<R, detail::LQKind::lqi>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::HO, detail::lq_design_of<R>::NYP>;
+StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, detail::refused_lq_integrators<R>, detail::lq_design_of<R>::NY, NoEstimator, detail::refused_lq_integrators<R>, detail::LQKindRefused<R, detail::LQKind::lqi>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::Parts, detail::lq_design_of<R>::NYP>;
 
 /** @brief LQG law{res} of a design of another kind: refused, naming the filter's options. */
 template<detail::lq_design_not_of<detail::LQKind::lqg> R>
-StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, 0, detail::lq_design_of<R>::NY, detail::refused_lq_filter<R>, 0, detail::LQKindRefused<R, detail::LQKind::lqg>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::HO, detail::lq_design_of<R>::NYP>;
+StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, 0, detail::lq_design_of<R>::NY, detail::refused_lq_filter<R>, 0, detail::LQKindRefused<R, detail::LQKind::lqg>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::Parts, detail::lq_design_of<R>::NYP>;
 
 /** @brief LQGI law{res} of a design of another kind: refused, naming IntegralAction and the filter's options. */
 template<detail::lq_design_not_of<detail::LQKind::lqgi> R>
-StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, detail::refused_lq_integrators<R>, detail::lq_design_of<R>::NY, detail::refused_lq_filter<R>, detail::refused_lq_integrators<R>, detail::LQKindRefused<R, detail::LQKind::lqgi>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::HO, detail::lq_design_of<R>::NYP>;
+StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, detail::refused_lq_integrators<R>, detail::lq_design_of<R>::NY, detail::refused_lq_filter<R>, detail::refused_lq_integrators<R>, detail::LQKindRefused<R, detail::LQKind::lqgi>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::Parts, detail::lq_design_of<R>::NYP>;
 
 } // namespace damp

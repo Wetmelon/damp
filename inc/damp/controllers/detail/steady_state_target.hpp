@@ -22,17 +22,28 @@
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/masked_gains.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp::detail {
+
+/** @brief What a steady-state target holds beyond its maps (detail/parts.hpp). */
+enum class TargetParts : uint8_t {
+    none = 0,        ///< The maps alone: a target about no point
+    point = 1U << 0, ///< An operating point: the offset that makes the target absolute, and y_ref at the point where the target anchors a filter
+};
+
+/** @brief TargetParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<TargetParts> = true;
 
 /**
  * @brief The steady-state target's maps: the steady state and input [x_t; u_t], per unit
  *        disturbance and per unit reference.
  *
  * With a MeasuredDisturbance, target_d is per unit [d̂; d], the estimated disturbance's columns
- * then the measured one's NM. About an operating point (OP) the maps are the deviation model's and
+ * then the measured one's NM. About an operating point (TargetParts::point) the maps are the deviation model's and
  * y_ref is in y's units: @c offset is the point on the target's model less target_y_ref times the
  * held outputs' y_op, and a target that anchors a filter (ND > 0) also holds @c reference, the held
  * outputs' y_op.
@@ -40,30 +51,31 @@ namespace damp::detail {
  * @tparam NX States of the filter's model before the disturbance (the plant, then any delay states)
  * @tparam ND Disturbance columns: the disturbance model's states, then a MeasuredDisturbance's inputs
  * @tparam NZ Controlled outputs (the listed measured outputs, or all of them)
- * @tparam OP Whether the target is about an operating point (offset; false: none)
+ * @tparam Parts What the target holds beyond its maps: TargetParts::point about an operating point (its offset)
  */
-template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T = double, bool OP = false>
+template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T = double, TargetParts Parts = TargetParts::none>
 struct [[nodiscard]] SteadyStateTargetResult {
     /** @brief The maps in another scalar: as<U>()'s type. */
     template<typename U>
-    using as_t = SteadyStateTargetResult<NX, NU, ND, NZ, U, OP>;
-    using Offset = maybe<OP, ColVec<NX + NU, T>, LqSlot::target_offset>;
-    static constexpr bool kReference = OP && NZ > 0 && ND > 0; ///< The target holds y_ref at the point: about one, with a reference and a disturbance to anchor a filter under
+    using as_t = SteadyStateTargetResult<NX, NU, ND, NZ, U, Parts>;
+    static constexpr bool kPoint = has(Parts, TargetParts::point); ///< The target is about an operating point: it holds the offset
+    using Offset = maybe<kPoint, ColVec<NX + NU, T>, LqSlot::target_offset>;
+    static constexpr bool kReference = kPoint && NZ > 0 && ND > 0; ///< The target holds y_ref at the point: about one, with a reference and a disturbance to anchor a filter under
     using Reference = maybe<kReference, ColVec<NZ, T>, LqSlot::target_reference>;
 
     Matrix<NX + NU, ND, T>          target_d{};                                  ///< The steady state and input [x_t; u_t], per unit estimated disturbance d̂, then per unit measured disturbance d: one column each
     Matrix<NX + NU, NZ, T>          target_y_ref{};                              ///< The steady state and input [x_t; u_t], per unit reference y_ref: one column per controlled output
     bool                            success{false};                              ///< Whether the design succeeded: status == DesignStatus::ok
     design::DesignStatus            status{design::DesignStatus::not_converged}; ///< ok, or why the target is refused
-    [[no_unique_address]] Offset    offset{};                                    ///< The steady state and input [x_t; u_t] at y_ref = 0 and d = 0 about an operating point (OP): the point less target_y_ref·y_op, so the target is absolute
-    [[no_unique_address]] Reference reference{};                                 ///< y_ref at the operating point, the held outputs' y_op, where the target anchors a filter (OP, ND > 0): what anchor() takes off y_ref
+    [[no_unique_address]] Offset    offset{};                                    ///< The steady state and input [x_t; u_t] at y_ref = 0 and d = 0 about an operating point (TargetParts::point): the point less target_y_ref·y_op, so the target is absolute
+    [[no_unique_address]] Reference reference{};                                 ///< y_ref at the operating point, the held outputs' y_op, where the target anchors a filter (TargetParts::point, ND > 0): what anchor() takes off y_ref
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The maps in another scalar. */
     template<typename U>
-    constexpr SteadyStateTargetResult<NX, NU, ND, NZ, U, OP> as() const {
+    constexpr SteadyStateTargetResult<NX, NU, ND, NZ, U, Parts> as() const {
         return convert<T, U>(*this);
     }
 };
@@ -106,19 +118,20 @@ struct SteadyTargetPoint {
  * state, anchor() / anchor_shift() for one on the estimator's deviation (ND > 0).
  */
 template<
-    size_t NX, size_t NU, size_t ND, size_t NZ, typename T = float, typename TargetD = Matrix<NX + NU, ND, T>, typename TargetR = Matrix<NX + NU, NZ, T>, bool OP = false,
+    size_t NX, size_t NU, size_t ND, size_t NZ, typename T = float, typename TargetD = Matrix<NX + NU, ND, T>, typename TargetR = Matrix<NX + NU, NZ, T>, TargetParts Parts = TargetParts::none,
     typename OffsetStore = ColVec<NX + NU, T>>
 struct SteadyStateTarget {
     using OffsetColumn = TargetPointStores<OffsetStore, NZ, T>::Offset;       ///< The offset's store
     using ReferenceColumn = TargetPointStores<OffsetStore, NZ, T>::Reference; ///< The store of y_ref at the point
-    using Offset = maybe<OP, OffsetColumn, LqSlot::target_offset>;
-    static constexpr bool kReference = OP && NZ > 0 && ND > 0 && !damp::is_same_v<ReferenceColumn, Off<LqSlot::target_reference>>; ///< The target holds y_ref at the point: about one, with a reference and a disturbance to anchor a filter under, where its store parameter keeps one (a law whose d is measured only reads none)
+    static constexpr bool kPoint = has(Parts, TargetParts::point);            ///< The target is about an operating point: it holds the offset
+    using Offset = maybe<kPoint, OffsetColumn, LqSlot::target_offset>;
+    static constexpr bool kReference = kPoint && NZ > 0 && ND > 0 && !damp::is_same_v<ReferenceColumn, Off<LqSlot::target_reference>>; ///< The target holds y_ref at the point: about one, with a reference and a disturbance to anchor a filter under, where its store parameter keeps one (a law whose d is measured only reads none)
     using Reference = maybe<kReference, ReferenceColumn, LqSlot::target_reference>;
 
     [[no_unique_address]] TargetD   target_d{};     ///< [x_t; u_t] per unit d̂
     [[no_unique_address]] TargetR   target_y_ref{}; ///< [x_t; u_t] per unit y_ref
-    [[no_unique_address]] Offset    offset{};       ///< [x_t; u_t] at y_ref = 0 and d = 0 about an operating point (OP): the point less target_y_ref·y_op, so the target is absolute
-    [[no_unique_address]] Reference reference{};    ///< y_ref at the operating point, the held outputs' y_op, where the target anchors a filter (OP, ND > 0): what anchor() takes off y_ref
+    [[no_unique_address]] Offset    offset{};       ///< [x_t; u_t] at y_ref = 0 and d = 0 about an operating point (TargetParts::point): the point less target_y_ref·y_op, so the target is absolute
+    [[no_unique_address]] Reference reference{};    ///< y_ref at the operating point, the held outputs' y_op, where the target anchors a filter (TargetParts::point, ND > 0): what anchor() takes off y_ref
 
     constexpr SteadyStateTarget() = default;
 
@@ -129,9 +142,9 @@ struct SteadyStateTarget {
      */
     template<typename U>
         requires(damp::constructible_from<TargetD, Matrix<NX + NU, ND, T>> && damp::constructible_from<TargetR, Matrix<NX + NU, NZ, T>>)
-    constexpr SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, U, OP>& result) // NOLINT
+    constexpr SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, U, Parts>& result) // NOLINT
         : target_d(TargetD(result.target_d.template as<T>())), target_y_ref(TargetR(result.target_y_ref.template as<T>())) {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             offset = OffsetColumn(result.offset.template as<T>());
         }
         if constexpr (kReference) {
@@ -147,7 +160,7 @@ struct SteadyStateTarget {
      *        regulator's, NZ = 0: under d alone); absolute about an operating point, y_ref in y's units
      */
     [[nodiscard]] constexpr SteadyTargetPoint<NX, NU, T> equilibrium(const ColVec<NZ, T>& y_ref, const ColVec<ND, T>& d = ColVec<ND, T>{}) const {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             return split(plus_column(moved(y_ref, d), offset)); // about the point: absolute
         } else {
             return split(moved(y_ref, d));
@@ -188,7 +201,7 @@ struct SteadyStateTarget {
         const ColVec<NU, T>& u_ref = ColVec<NU, T>{}
     ) const {
         static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (the law's design, whose res.target this is, and design::kalman or design::observer), or to neither.");
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             static_cast<void>(anchor_shift(estimator, reference_at(y_ref), x_ref, u_ref));
         } else {
             const auto p = equilibrium(y_ref, estimator.disturbance_estimate());
@@ -203,7 +216,7 @@ struct SteadyStateTarget {
         requires(NM > 0 && NM < ND)
     constexpr void anchor(Estimator& estimator, const ColVec<NZ, T>& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
         static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (the law's design, whose res.target this is, and design::kalman or design::observer), or to neither.");
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             static_cast<void>(anchor_shift(estimator, reference_at(y_ref), x_ref, u_ref, d));
         } else {
             const auto               d_hat = estimator.disturbance_estimate();
@@ -249,7 +262,7 @@ private:
     template<typename Estimator>
     [[nodiscard]] static constexpr bool same_point() {
         constexpr bool about = requires(const Estimator& e) { e.operating_point(); };
-        return about == OP;
+        return about == kPoint;
     }
 
     /** @brief target_d·@p d + target_y_ref·@p y_ref, stacked [x_t; u_t]: no offset. */
@@ -284,11 +297,12 @@ private:
 };
 
 /** @brief Deduce the target from its design, keeping the result's scalar. */
-template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T, bool OP>
-SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, T, OP>&) -> SteadyStateTarget<NX, NU, ND, NZ, T, Matrix<NX + NU, ND, T>, Matrix<NX + NU, NZ, T>, OP>;
+template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T, TargetParts Parts>
+SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, T, Parts>&) -> SteadyStateTarget<NX, NU, ND, NZ, T, Matrix<NX + NU, ND, T>, Matrix<NX + NU, NZ, T>, Parts>;
 
 } // namespace damp::detail
 
 namespace damp::design::detail {
 using ::damp::detail::SteadyStateTargetResult;
+using ::damp::detail::TargetParts; // a design forms its target's parts, SteadyStateTargetResult<…, TargetParts::point>
 } // namespace damp::design::detail

@@ -32,6 +32,7 @@
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/holds.hpp" // IWYU pragma: export (LQR<…, Holds::handover>)
 #include "damp/law.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -714,27 +715,27 @@ struct IntegralDesign {
  * @tparam NID    Delay states per input, the commands still on their way: NID·NU states after the plant's (0: none)
  * @tparam NM     Measured-disturbance inputs (MeasuredDisturbance; 0: none)
  * @tparam NDU    Inputs with a move limit: NU with an ActuatorRateLimits (0: none)
- * @tparam HO     Whether the law fades the mismatch after a track (a Handover among the options; false: none)
+ * @tparam Parts  What the law holds beyond its gains (damp::Holds): `Holds::handover`, the fade of the mismatch after a track (a Handover among the options). Its operating point is NYP's
  * @tparam NYP    The operating point's outputs, the plant's NY, for a design about one (0: none)
  * @tparam NC     The demand limit's caps: 1 for a DemandLimit or none, more for nested DemandLimits
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §4 and §8
  */
-template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Observer = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0, size_t NC = 1>
+template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Observer = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, Holds Parts = Holds::none, size_t NYP = 0, size_t NC = 1>
 struct [[nodiscard]] StateFeedbackResult {
     using Filter = detail::estimator_traits<detail::runtime_estimator_t<Observer, T>>;
-    static constexpr bool   kEstimated = Filter::present;         ///< A filter estimates the state
-    static constexpr bool   kIntegral = NI > 0;                   ///< The law has integral action
-    static constexpr bool   kTarget = (NZ > 0) || (NM > 0);       ///< The law has a steady-state target: held outputs, or a measured disturbance
-    static constexpr bool   kHandover = HO;                       ///< The law fades the mismatch after a track (Handover)
-    static constexpr size_t NXL = NX + (NID * NU);                ///< The law's model: the plant, then its delay states
-    static constexpr size_t NK = NXL + NI;                        ///< The gain's state: the law's model and the integrators
-    static constexpr size_t ND = Filter::ND;                      ///< Disturbance states of the filter
-    static constexpr size_t NXF = kEstimated ? Filter::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings
+    static constexpr bool   kEstimated = Filter::present;                    ///< A filter estimates the state
+    static constexpr bool   kIntegral = NI > 0;                              ///< The law has integral action
+    static constexpr bool   kTarget = (NZ > 0) || (NM > 0);                  ///< The law has a steady-state target: held outputs, or a measured disturbance
+    static constexpr bool   kHandover = detail::has(Parts, Holds::handover); ///< The law fades the mismatch after a track (Handover)
+    static constexpr size_t NXL = NX + (NID * NU);                           ///< The law's model: the plant, then its delay states
+    static constexpr size_t NK = NXL + NI;                                   ///< The gain's state: the law's model and the integrators
+    static constexpr size_t ND = Filter::ND;                                 ///< Disturbance states of the filter
+    static constexpr size_t NXF = kEstimated ? Filter::NXE : NXL;            ///< The filter's model before d: the law's, then the delay states of late readings
     using Integral = detail::maybe<(NI > 0), IntegralDesign<NI, NXL, NU, NY, T>, detail::LqSlot::design_integral>;
-    using Target = detail::maybe<kTarget, detail::SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T, (NYP > 0)>, detail::LqSlot::design_target>;
+    using Target = detail::maybe<kTarget, detail::SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T, detail::part_if(NYP > 0, detail::TargetParts::point)>, detail::LqSlot::design_target>;
     using TrackingTime = detail::maybe<(NI > 0), T, detail::LqSlot::design_tracking_time>;
-    using FadeTime = detail::maybe<HO, T, detail::LqSlot::design_fade_time>;
+    using FadeTime = detail::maybe<kHandover, T, detail::LqSlot::design_fade_time>;
     static constexpr size_t kStates = NX;                                ///< Plant states
     static constexpr size_t kInputs = NU;                                ///< Inputs
     static constexpr size_t kInputDelays = NID;                          ///< Input delay states per input
@@ -799,7 +800,7 @@ struct [[nodiscard]] StateFeedbackResult {
 
     /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
-    constexpr StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO, NYP, NC> as() const {
+    constexpr StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, Parts, NYP, NC> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -1011,8 +1012,8 @@ template<typename R>
 struct is_state_feedback_result : damp::false_type {};
 
 /** @brief A StateFeedbackResult. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP, size_t NC>
-struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP, NC>> : damp::true_type {};
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, Holds Parts, size_t NYP, size_t NC>
+struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, Parts, NYP, NC>> : damp::true_type {};
 
 /**
  * @brief A StateFeedbackResult of any sizes: what StateFeedback's constructor takes, so a parameter

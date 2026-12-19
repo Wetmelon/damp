@@ -215,11 +215,11 @@ public:
     static_assert(NH <= NY, "The target holds at most every output: NH ≤ NY.");
     static_assert(!estimated || Traits::point == OP, "The filter runs about the operating point exactly when the MPC does: let it deduce, MPC law{res}, or name Law<kRes, T>.");
 
-    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU, NUC>;     ///< The QP: its disturbance channels [d̂; d]
-    using TargetResult = detail::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, OP>;                     ///< The target per unit [d̂; d] and y_ref, its offset about a point
-    static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                       ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
-    using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::LqSlot::disturbance_lim>; ///< d̂'s box, where held
-    using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                              ///< What limits() returns and set_limits() takes
+    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU, NUC>;                              ///< The QP: its disturbance channels [d̂; d]
+    using TargetResult = detail::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, detail::part_if(OP, detail::TargetParts::point)>; ///< The target per unit [d̂; d] and y_ref, its offset about a point
+    static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                                                ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
+    using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::LqSlot::disturbance_lim>;                          ///< d̂'s box, where held
+    using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                                                       ///< What limits() returns and set_limits() takes
 
     /** @brief The filter and its anchor, as the LQ laws' estimator: restart it with estimator.reset(x0, d0) (no storage on the measured state). */
     [[no_unique_address]] Estimator estimator{};
@@ -288,7 +288,7 @@ public:
     };
 
     /** @brief What the ticks take, the forms of detail::TickForms: y_ref a Reference or what converts to one (held), or a Preview. */
-    using TickShape = detail::TickShape<T, NU, NXP, ND, NYM, (NH > 0), Reference, Preview>;
+    using TickShape = detail::TickShape<T, NU, NXP, ND, NYM, detail::part_if(NH > 0, detail::TickParts::reference), Reference, Preview>;
 
     /** @brief The reference @p y_ref as a tick runs on it: the Preview itself, or the held value (a ColVec<NREF>). */
     template<typename R>
@@ -737,7 +737,7 @@ public:
 
 private:
     using TargetR = detail::maybe<(NREF > 0), Matrix<NXE + NU, NREF, T>, detail::LqSlot::mpc_target_r>;
-    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR, false, ColVec<NXE + NU, T>>, detail::LqSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset
+    using Target = detail::maybe<kTarget, detail::SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR, detail::TargetParts::none, ColVec<NXE + NU, T>>, detail::LqSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset
 
     /** @brief y_ref at the operating point: the outputs it holds as a map of y, and that map of y_op, which a reference comes to the QP less. */
     struct HeldReference {

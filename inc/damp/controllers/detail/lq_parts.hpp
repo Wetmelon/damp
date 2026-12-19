@@ -14,6 +14,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/point_plant.hpp"
@@ -82,6 +83,17 @@ using ::damp::detail::LqSlot;
 namespace damp {
 namespace detail {
 
+/** @brief What the pieces of an LQ law and of the MPC hold beyond their base, each a bit (detail/parts.hpp). */
+enum class LqParts : uint8_t {
+    none = 0,                      ///< The base alone
+    integrator_step = 1U << 0,     ///< IntegralAction's per-sample step, as a member (on a `constexpr` design's Law a constant of the type)
+    applied_feedforward = 1U << 1, ///< AppliedRecord's feedforward added outside the law, which a move limit's base reads back
+};
+
+/** @brief LqParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<LqParts> = true;
+
 /**
  * @brief A law's memory of the input applied this period: what its time update predicts with, and
  *        the base of its next move.
@@ -101,11 +113,12 @@ namespace detail {
  *
  * @tparam NU Inputs
  * @tparam T  Scalar
- * @tparam Feedforward Whether the law reads the feedforward back (its move's base): kept only then, and reset by each command
+ * @tparam Parts What it holds beyond the input applied: LqParts::applied_feedforward where the law reads the feedforward back (its move's base), reset by each command
  */
-template<size_t NU, typename T, bool Feedforward = true>
+template<size_t NU, typename T, LqParts Parts = LqParts::applied_feedforward>
 struct AppliedRecord {
-    using HeldFeedforward = maybe<Feedforward, ColVec<NU, T>, LqSlot::applied_feedforward>; ///< u_ff, where the law reads it
+    static constexpr bool kFeedforward = has(Parts, LqParts::applied_feedforward);           ///< The law reads the feedforward back
+    using HeldFeedforward = maybe<kFeedforward, ColVec<NU, T>, LqSlot::applied_feedforward>; ///< u_ff, where the law reads it
 
     ColVec<NU, T>                         applied{};     ///< The input applied this period: the last command, or what back_calculate recorded after it
     [[no_unique_address]] HeldFeedforward feedforward{}; ///< The feedforward added outside the law with it (0 after a command)
@@ -113,7 +126,7 @@ struct AppliedRecord {
     /** @brief The command @p u went out: the input applied, with no feedforward, until a back_calculate. */
     constexpr void emit(const ColVec<NU, T>& u) {
         applied = u;
-        if constexpr (Feedforward) {
+        if constexpr (kFeedforward) {
             feedforward = ColVec<NU, T>{};
         }
     }
@@ -121,7 +134,7 @@ struct AppliedRecord {
     /** @brief Record the input that went out and the feedforward added to the command. */
     constexpr void record(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff) {
         applied = u_sat;
-        if constexpr (Feedforward) {
+        if constexpr (kFeedforward) {
             feedforward = u_ff;
         } else {
             static_cast<void>(u_ff);

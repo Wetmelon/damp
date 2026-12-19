@@ -527,12 +527,12 @@ constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec
  *        @p NID input delay states per input.
  */
 template<size_t NID, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, size_t NX, size_t NY>
-constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> target_at_point(
+constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> target_at_point(
     const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res,
     const Matrix<NZ, NY, T>&                           map,
     const OperatingPoint<NX, NU, NY, T>&               point
 ) {
-    SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> out{res.target_d, res.target_y_ref, res.success, res.status};
+    SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> out{res.target_d, res.target_y_ref, res.success, res.status};
     out.offset = target_offset<NID>(res.target_y_ref, map, point);
     if constexpr (NZ > 0 && ND > 0) {
         out.reference = ColVec<NZ, T>(map * point.y);
@@ -659,7 +659,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
     if constexpr (has_point<decltype(point)>) {
-        using Out = SteadyStateTargetResult<NXE, NU, ND, NZ, T, true>;
+        using Out = SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point>;
         const auto map = [&] {
             if constexpr (NZ > 0) {
                 return held_selector<plant_outputs<P>, T>(target_aim(opts...));
