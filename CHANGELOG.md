@@ -110,6 +110,7 @@ and [known limitations](docs/known_limitations.md)).
 - `analysis::run_window_t`, `run_scalar_t`, `OutputRun`, and `RunChannel` are public, so `step_info`, `response_info`, `error_info`, and `command_info` on a run take no `detail::` type (#554).
 - Breaking: `sim::siso_ref`, `sim::SisoReferenceAdapter`, `analysis::frf_s_or_z`, and `analysis::canonical_phase_margin` are internals and move to `detail` (#554).
 - Breaking: `HybridSimulationResult::mode` holds `std::size_t`, the type of `HybridEventAction::mode` and `mode0`, in place of `std::uint32_t` (#554).
+- Breaking: trajectory_types.hpp holds only `TrajectoryState`, which the Actuators blocks read; `TrajectoryLimits`, `Jet`, and `TrajectoryBoundary` had no reader in Damp and return with the profile generators of #462 (#554).
 
 ### Fixed
 
