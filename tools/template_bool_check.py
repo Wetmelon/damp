@@ -8,6 +8,8 @@ class named for the choice.
 
 This script reads every header under inc/damp, finds each template parameter list, and lists the bool
 parameters it declares, of type templates (struct, class, using, concept) and of function templates apart.
+`detail::maybe<present, T, Slot>` is left out: it selects a member's type from a named condition, as
+std::conditional_t does, and every use passes a named constant (`maybe<kFitted, …>`), never a bare true or false.
 Comments are not read. Without --strict it prints one line, the count left, and exits 0; with --strict, or
 --list, it names each and --strict exits 1 when any is left.
 """
@@ -18,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INC = ROOT / "inc" / "damp"
+EXEMPT = {"maybe"}  # a type chosen by a named condition, as std::conditional_t: see the docstring
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
 
@@ -43,6 +46,8 @@ def bool_parameters():
             declared = re.match(r"\s*(?:inline\s+)?(?:constexpr\s+)?(struct|class|using|concept)\s+(?:\[\[[^\]]*\]\]\s*)?(\w+)", rest)
             kind = "type" if declared else "function"
             name = declared.group(2) if declared else (re.search(r"(\w+)\s*\(", rest) or re.search(r"(\w+)", rest)).group(1)
+            if name in EXEMPT:
+                continue
             yield path.relative_to(ROOT).as_posix(), text.count("\n", 0, at) + 1, kind, name, bools
 
 
