@@ -1147,10 +1147,15 @@ def shown_type(t: ET.Element | None) -> str:
     return DISPLAY_TYPES.get(s, s)
 
 
+def example_headers() -> list[Path]:
+    """Each example's deploy header, the folder's own: <name>_controller.hpp, _estimator.hpp, or _filter.hpp."""
+    return [h for d in sorted((ROOT / "examples").glob("*/*/")) for h in sorted(d.glob(f"{d.name}_*.hpp"))[:1]]
+
+
 def example_uses(name: str) -> list[tuple[str, str]]:
     """The examples whose deploy header calls design::<name>, with that header's @brief."""
     out = []
-    for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
+    for h in example_headers():
         text = h.read_text(encoding="utf-8")
         if re.search(rf"design::{name}(?:<[^<>()]*>)?\(", text):
             m = re.search(r"@brief\s+(.*)", text)
@@ -2779,7 +2784,7 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
         for e in block_symbols(title, c):
             if e.tag == "record":
                 members(page_file("block", title), e, e.findtext("name") or "")
-    for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
+    for h in example_headers():
         m = re.search(r"@brief\s+(.*)", h.read_text(encoding="utf-8"))
         add(f"{GITHUB}/tree/main/{h.parent.relative_to(ROOT).as_posix()}", h.parent.name, "Example", esc(m.group(1).strip()) if m else "", h.parent.parent.name)
     aliases = matlab_functions(c)
