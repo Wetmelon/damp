@@ -2376,8 +2376,9 @@ def doc_href(target: str, base: str = "", text: str = "") -> str:
     path, _, anchor = target.partition("#")
     resolved = (Path(base).parent / path).as_posix() if path else base
     resolved = re.sub(r"(^|/)\./", r"\1", resolved)
-    while "/../" in "/" + resolved:
-        resolved = re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)
+    while (step := re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)) != resolved:
+        resolved = step
+    resolved = re.sub(r"^(?:\.\./)+", "", resolved)  # a link that climbs above the repo root, from a doc read without its base
     page = DOC_PAGES.get(resolved) or (TYPE_PAGES.get(text) if resolved.startswith("inc/") and not anchor else None)
     if page:
         return page + (f"#{anchor}" if anchor else "")
