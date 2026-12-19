@@ -774,7 +774,7 @@ struct ConstantKalman {
  * On a design about an operating point (a linearization as the plant, or an OperatingPoint option) the
  * filter takes and reports absolute values: inputs, readings, estimates, `set_state(x)`, and
  * `reset(x0, P0)`. Inside it works in deviations from the point, which keep their precision in float far
- * from zero. `set_operating_point(op)` moves the point and keeps the estimate.
+ * from zero. `set_operating_point(op)` moves the point and keeps the estimate, and an InitialEstimate's start, absolute.
  *
  * @par Constant model
  * On a `constexpr` design, `Law<kRes, float>::Recursive` is this filter with the model and the noise as
@@ -856,6 +856,7 @@ struct KalmanFilter {
         }
         start_covariance(result.success ? detail::start_covariance_of(result) : Matrix<NX, NX, U>::identity());
         hold_start();
+        start_.absolute = S.estimate;
     }
 
     /**
@@ -925,7 +926,7 @@ struct KalmanFilter {
           fit_{static_cast<T>(other.fit_.nis), static_cast<T>(other.fit_.inv_spread), static_cast<T>(other.fit_.entries)},
           model_valid_(other.model_valid_),
           covariance_valid_(other.covariance_valid_),
-          start_{other.start_.x0.template as<T>(), other.start_.S0.template as<T>(), other.start_.valid} {
+          start_{other.start_.x0.template as<T>(), other.start_.S0.template as<T>(), other.start_.valid, other.start_.absolute} {
         if constexpr (Store::point) {
             point_ = HeldPoint(other.point_.on_model().template as<T>());
         }
@@ -1145,6 +1146,11 @@ struct KalmanFilter {
             for (size_t i = 0; i < NXE; ++i) {
                 x(i) += point_.x(i) - p.x(i); // the absolute estimate stays
             }
+            if (start_.absolute) {
+                for (size_t i = 0; i < NXE; ++i) {
+                    start_.x0(i) += point_.x(i) - p.x(i); // and so does an InitialEstimate's x̂₀, which reset() returns to
+                }
+            }
             point_ = HeldPoint(p);
             return true;
         }
@@ -1339,9 +1345,10 @@ private:
 
     /** @brief The start reset() returns to, on members: x̂₀ as stored, P₀'s factor, and whether P₀ factored. */
     struct HeldStart {
-        ColVec<NX, T>     x0{};        ///< x̂₀, as stored
-        Matrix<NX, NX, T> S0{};        ///< P₀'s factor (the identity where P₀ did not factor)
-        bool              valid{true}; ///< P₀ factored
+        ColVec<NX, T>     x0{};            ///< x̂₀, as stored
+        Matrix<NX, NX, T> S0{};            ///< P₀'s factor (the identity where P₀ did not factor)
+        bool              valid{true};     ///< P₀ factored
+        bool              absolute{false}; ///< x̂₀ is an InitialEstimate's, which set_operating_point leaves where it is (else the point's, which moves with it)
     };
     struct NoStart {};
     using Start = damp::conditional_t<Store::constant, NoStart, HeldStart>; ///< The start: members, or none on constants

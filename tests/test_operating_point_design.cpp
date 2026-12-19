@@ -1181,6 +1181,31 @@ TEST_SUITE("Operating point designs") {
         CHECK(design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, design::InitialEstimate{{0.0, 0.0, nan}}).status == design::DesignStatus::invalid_parameter);
     }
 
+    TEST_CASE("set_operating_point leaves an InitialEstimate's start where it is: reset() returns to x̂₀, absolute, on a filter that holds it as members (#555)") {
+        const ColVec<2, double>          x0{4096.25, -0.5};
+        constexpr design::OperatingPoint kMoved{.x = {4000.0, 0.0}, .u = {1.5}, .y = {4000.0}};
+        const auto                       check = [&](auto& f) {
+            CHECK(f.set_operating_point(kMoved));
+            f.reset();
+            CHECK(within_ulps(f.state_estimate(), x0, 4.0, 4096.0));
+        };
+        Law<kLqgDistFarStart, double>::Tunable tunable;
+        check(tunable.estimator);
+        Law<kLqgDistFarStart, double>::Dense dense{kLqgDistFarStart};
+        check(dense.estimator);
+        FixedGainObserver observer{design::kalman(kCart, kTs, kNoise, kFar, design::InitialEstimate{4096.25, -0.5})};
+        check(observer);
+        KalmanFilter kf{kKfFarStart};
+        CHECK(kf.set_operating_point(kMoved));
+        kf.reset();
+        CHECK(within_ulps(kf.state(), x0, 4.0, 4096.0));
+        // Without an InitialEstimate the filter starts from the point, wherever it is now.
+        FixedGainObserver at_point{design::kalman(kCart, kTs, kNoise, kFar)};
+        CHECK(at_point.set_operating_point(kMoved));
+        at_point.reset();
+        CHECK(within_ulps(at_point.state_estimate(), kMoved.x, 4.0, 4096.0));
+    }
+
     TEST_CASE("A target folded into a gain on r is the move from a point far from 0, under fast-math too: an LQR and an LQI with a DemandLimit, float, the Law and ::Dense (#391)") {
         const auto check = [](auto& law, auto& hand) {
             const ColVec<4, float> x_op = kServoFar.x.as<float>();

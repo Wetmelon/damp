@@ -932,7 +932,7 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
 
     TEST_CASE("an InitialEstimate left out costs the observer no memory on any store; on a Law x̂₀ and P₀ are constants of the type") {
         static_assert(sizeof(Law<kStartGiven, float>) == sizeof(Law<kStartBare, float>));
-        static_assert(sizeof(Law<kStartGiven, float>::Tunable) == sizeof(Law<kStartBare, float>::Tunable));
+        static_assert(sizeof(Law<kStartGiven, float>::Tunable) == sizeof(Law<kStartBare, float>::Tunable)); // about no point: x̂₀ a constant
         static_assert(sizeof(Law<kStartGiven, float>::Dense) > sizeof(Law<kStartBare, float>::Dense)); // x̂₀ a member only where given
         static_assert(sizeof(Law<kStartBoth, float>::Recursive) == sizeof(Law<kStartBare, float>::Recursive));
         CHECK(true);

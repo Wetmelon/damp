@@ -131,8 +131,8 @@ struct TickJitter {};            ///< TickJitter: how late the ticks of a sample
  * the entries are the `x0` of the runtime's `reset(x0)`, in the same frame: absolute, as
  * `state_estimate()` reports it, an InputDelay's delay states after the plant's. A filter with a
  * disturbance model takes the model's states alone, d̂ then starting from 0, or the model's states
- * and then d̂₀. About an operating point the design holds x̂₀'s offset from the point, which
- * `set_operating_point(op)` carries to the new point. A design that leaves it out costs its `Law`
+ * and then d̂₀. About an operating point x̂₀ stays where it is when `set_operating_point(op)` moves the
+ * point, as the estimate and the limits do; without it the filter starts from the point, wherever it is. A design that leaves it out costs its `Law`
  * no code and no memory.
  */
 template<size_t NP = 1, typename T = double>

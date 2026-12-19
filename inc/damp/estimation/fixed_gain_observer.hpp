@@ -229,12 +229,13 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  * On a design about an operating point (a linearization as the plant, or an OperatingPoint option) the
  * observer takes and reports absolute values: readings, inputs, estimates, limits, and anchor. Inside it works
  * in deviations from the point, which keep their precision in float far from zero.
- * `set_operating_point(op)` moves the point and keeps the estimate.
+ * `set_operating_point(op)` moves the point and keeps the estimate, and an InitialEstimate's start, absolute.
  *
  * @par Start
  * The observer starts from the design's InitialEstimate x̂₀, else from 0, or the point on a design about
- * one, and `reset()` returns there. A dense observer holds x̂₀ as a member only where its design gave one;
- * on a `Law<kRes, T>` and its `::Tunable` x̂₀ is a constant of the type. `reset(x0)` restarts it elsewhere.
+ * one, and `reset()` returns there. A dense observer holds x̂₀ as a member only where its design gave one, and so
+ * does a `::Tunable` about a point, so that `set_operating_point(op)` leaves it where it is, absolute, as the
+ * estimate; elsewhere, on a `Law<kRes, T>` too, x̂₀ is a constant of the type. `reset(x0)` restarts it elsewhere.
  *
  * @par Constant model
  * `Law<kRes, T>` of a `constexpr` design is this observer with its model and gain as constants of the type,
@@ -1028,6 +1029,11 @@ private:
         for (size_t i = 0; i < NXE; ++i) {
             x_(i) += point_.x(i) - p.x(i); // the absolute estimate stays
         }
+        if constexpr (kStartHeld) {
+            for (size_t i = 0; i < NXE; ++i) {
+                x0_(i) += point_.x(i) - p.x(i); // and so does an InitialEstimate's x̂₀, which reset() returns to
+            }
+        }
         point_ = HeldPoint(p);
         return true;
     }
@@ -1357,7 +1363,7 @@ struct ObserverStore : ObserverMatrices<Res, T> {
         }
     }(); ///< A Kalman design: the observer holds the whitener W, for nis() and a gate
     static constexpr bool                    started = damp::remove_cvref_t<decltype(Matrices::filter)>::kStart.estimate; ///< The design gave an x̂₀, which reset() returns to
-    static constexpr bool                    start_held = false;                                                          ///< x̂₀ is a constant of the type, kX0, on the Law and its ::Tunable alike
+    static constexpr bool                    start_held = started && !Constant && ObserverMatrices<Res, T>::point;        ///< x̂₀ is a member on a ::Tunable about a point, which moves, else a constant of the type, kX0
     static constexpr ColVec<Matrices::NX, T> kX0 = start_estimate_of(Matrices::filter);                                   ///< x̂₀ less the point, as stored (0 without an InitialEstimate)
 
     /**
