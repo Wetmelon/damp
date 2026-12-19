@@ -343,12 +343,12 @@ struct LqMatrices {
  * design's structure: none, since every design's ∂u/∂ξ has full column rank, so a set_gains whose K
  * loses that rank is refused.
  *
- * @tparam Constant The matrices and limits are constants of the type
+ * @tparam Where Where the matrices and limits live: members (::Tunable), or constants of the type (Law<kRes, T>)
  */
-template<const auto& Res, typename T, bool Constant>
+template<const auto& Res, typename T, Storage Where>
 struct LqStore : LqMatrices<Res, T> {
     using Matrices = LqMatrices<Res, T>;                                          ///< The design's matrices
-    static constexpr bool    constant = Constant;                                 ///< The matrices are constants of the type
+    static constexpr bool    constant = Where == Storage::constants;              ///< The matrices are constants of the type
     static constexpr Checked checked = Checked::where_declared;                   ///< The design was checked where the Law is declared: valid() is true
     static constexpr bool    feedforward = Matrices::kFeedforward;                ///< The target takes y_ref
     static constexpr bool    actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
@@ -357,23 +357,23 @@ struct LqStore : LqMatrices<Res, T> {
     static constexpr bool    pairing_held = false;                                ///< Whether the integrators are paired with inputs is the design's, Matrices::kPaired
 
     template<size_t, size_t, typename>
-    using K = OnDesign<Matrices::kK, Constant>; ///< The gain
+    using K = OnDesign<Matrices::kK, Where>; ///< The gain
     template<size_t, size_t, typename>
-    using Ci = OnDesign<Matrices::kCi, Constant>; ///< The integrated outputs
+    using Ci = OnDesign<Matrices::kCi, Where>; ///< The integrated outputs
     template<size_t, size_t, typename>
-    using Ci_u = OnDesign<Matrices::kCiu, Constant>; ///< Their feedthrough
+    using Ci_u = OnDesign<Matrices::kCiu, Where>; ///< Their feedthrough
     template<size_t>
     using Entries = IntegratedEntries<Matrices::kIntegratedEntries>; ///< The entry of y_ref each integrator reads: the design's, as constants
     template<size_t R, size_t C, typename U>
-    using Unwind = damp::conditional_t<Constant, ConstMatrix<Matrices::kUnwind>, Matrix<R, C, U>>; ///< What back-calculation moves the integrators by: dense as members, set_gains(K) recomputes it
+    using Unwind = damp::conditional_t<constant, ConstMatrix<Matrices::kUnwind>, Matrix<R, C, U>>; ///< What back-calculation moves the integrators by: dense as members, set_gains(K) recomputes it
     template<size_t, size_t, typename>
-    using Unseen = OnDesign<Matrices::kUnseen, Constant>; ///< The integrators' directions no input sees: none at full column rank
+    using Unseen = OnDesign<Matrices::kUnseen, Where>; ///< The integrators' directions no input sees: none at full column rank
     template<size_t, size_t, typename>
-    using Paired = OnDesign<Matrices::kPairedMap, Constant>; ///< The map of the integrators paired with inputs: none without a pairing
+    using Paired = OnDesign<Matrices::kPairedMap, Where>; ///< The map of the integrators paired with inputs: none without a pairing
     template<size_t, size_t, typename>
-    using TargetD = OnDesign<Matrices::kTargetD, Constant>; ///< The target per unit d̂
+    using TargetD = OnDesign<Matrices::kTargetD, Where>; ///< The target per unit d̂
     template<size_t, size_t, typename>
-    using TargetR = OnDesign<Matrices::kTargetR, Constant>;  ///< The target per unit y_ref
+    using TargetR = OnDesign<Matrices::kTargetR, Where>;     ///< The target per unit y_ref
     using TargetOwn = ConstMatrix<Matrices::kTargetOwn>;     ///< A folded target's entries that are y_ref or d itself (TargetFold), on constants
     using TargetGain = ConstMatrix<Matrices::kTargetGain>;   ///< The rest of a folded target, a gain on [d; y_ref]
     using TargetOuter = ConstMatrix<Matrices::kTargetOuter>; ///< What of that gain a demand limit's outer terms ask
@@ -383,17 +383,17 @@ struct LqStore : LqMatrices<Res, T> {
         using Reference = ConstMatrix<Matrices::kTargetReference>; ///< The target's y_ref at the point
     };
     template<size_t N, typename U>
-    using TargetOffset = damp::conditional_t<Constant, TargetPointStore, ColVec<N, U>>; ///< The target's offset about the point, and on constants its y_ref there: a member set_operating_point moves
+    using TargetOffset = damp::conditional_t<constant, TargetPointStore, ColVec<N, U>>; ///< The target's offset about the point, and on constants its y_ref there: a member set_operating_point moves
     template<size_t N, typename U>
-    using Demand = damp::conditional_t<Constant || Matrices::kDemand.state == DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand, Matrices::kDemandBox>, DemandTerms<N, U, Matrices::kDemand.count>>; ///< The limit on what the outer terms ask of a state: a member on ::Tunable where the design gives one, else a constant (off)
+    using Demand = damp::conditional_t<constant || Matrices::kDemand.state == DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand, Matrices::kDemandBox>, DemandTerms<N, U, Matrices::kDemand.count>>; ///< The limit on what the outer terms ask of a state: a member on ::Tunable where the design gives one, else a constant (off)
     template<size_t N, typename U>
-    using PointX = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointX>, ColVec<N, U>>; ///< The operating point's x: constants, an entry at 0 no code, or a member set_operating_point moves
+    using PointX = damp::conditional_t<constant, ConstMatrix<Matrices::kPointX>, ColVec<N, U>>; ///< The operating point's x: constants, an entry at 0 no code, or a member set_operating_point moves
     template<size_t N, typename U>
-    using PointU = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointU>, ColVec<N, U>>; ///< The operating point's u
+    using PointU = damp::conditional_t<constant, ConstMatrix<Matrices::kPointU>, ColVec<N, U>>; ///< The operating point's u
     template<size_t N, typename U>
-    using PointR = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointR>, ColVec<N, U>>; ///< The reference at the point (point_reference): the integrators' on the measured state, or a target's
+    using PointR = damp::conditional_t<constant, ConstMatrix<Matrices::kPointR>, ColVec<N, U>>; ///< The reference at the point (point_reference): the integrators' on the measured state, or a target's
     template<size_t N, typename U>
-    using PointZ = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointZ>, ColVec<N, U>>; ///< The feedforward's reference at the point, beside integrators
+    using PointZ = damp::conditional_t<constant, ConstMatrix<Matrices::kPointZ>, ColVec<N, U>>; ///< The feedforward's reference at the point, beside integrators
     template<size_t R, size_t C, typename U>
     using PointMap = Matrix<R, C, U>; ///< The reference's map of y, which moves y_ref at the point (nothing moves it on constants)
 };

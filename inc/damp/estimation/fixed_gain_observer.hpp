@@ -1397,12 +1397,12 @@ struct ObserverMatrices {
  *
  * @tparam Res      The observer's design, or the design of a law that holds it (ObserverMatrices)
  * @tparam NXE      The states before the disturbance
- * @tparam Constant The matrices are constants of the type
+ * @tparam Where    Where the matrices live: members (::Tunable), or constants of the type (Law<kRes, T>)
  */
-template<const auto& Res, typename T, size_t NXE, bool Constant>
+template<const auto& Res, typename T, size_t NXE, Storage Where>
 struct ObserverStore : ObserverMatrices<Res, T> {
     using Matrices = ObserverMatrices<Res, T>;                                      ///< The design's matrices
-    static constexpr bool    constant = Constant;                                   ///< The matrices are constants of the type
+    static constexpr bool    constant = Where == Storage::constants;                ///< The matrices are constants of the type
     static constexpr Checked checked = Checked::where_declared;                     ///< The design was checked where the Law is declared: valid() is true
     static constexpr bool    standalone = !requires { Matrices::design.observer; }; ///< The observer's own design, not a law's filter
     static constexpr bool    boxed = standalone && Matrices::disturbance_limited;   ///< Its DisturbanceLimits bounds d̂: the observer holds the box and clamps into it
@@ -1458,13 +1458,13 @@ struct ObserverStore : ObserverMatrices<Res, T> {
         static constexpr ConstMatrix<Matrices::kD> D{}; ///< D
     };
 
-    using Model = damp::conditional_t<Constant, ConstantModel, MemberModel>; ///< A, B, C, and D
-    using Gain = OnDesign<Matrices::kM, Constant>;                           ///< M
-    using Whitener = OnDesign<kW, Constant>;                                 ///< W, lower triangular: its zeros no code
+    using Model = damp::conditional_t<constant, ConstantModel, MemberModel>; ///< A, B, C, and D
+    using Gain = OnDesign<Matrices::kM, Where>;                              ///< M
+    using Whitener = OnDesign<kW, Where>;                                    ///< W, lower triangular: its zeros no code
     template<size_t N>
-    using PointX = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointX>, ColVec<N, T>>;            ///< The point's x on the model before d: a constant, its zeros no code, or a member, which set_operating_point moves
-    using PointU = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointU>, ColVec<Matrices::NU, T>>; ///< The point's u
-    using PointY = damp::conditional_t<Constant, ConstMatrix<Matrices::kPointY>, ColVec<Matrices::NY, T>>; ///< The point's y
+    using PointX = damp::conditional_t<constant, ConstMatrix<Matrices::kPointX>, ColVec<N, T>>;            ///< The point's x on the model before d: a constant, its zeros no code, or a member, which set_operating_point moves
+    using PointU = damp::conditional_t<constant, ConstMatrix<Matrices::kPointU>, ColVec<Matrices::NU, T>>; ///< The point's u
+    using PointY = damp::conditional_t<constant, ConstMatrix<Matrices::kPointY>, ColVec<Matrices::NY, T>>; ///< The point's y
 
     static constexpr Matrices::Plant model{.A = Matrices::kA, .B = Matrices::kB, .C = Matrices::kC, .D = Matrices::kD, .Ts = Matrices::filter.sys.Ts}; ///< What model() reads on constants
 };
@@ -1474,15 +1474,15 @@ struct ObserverStore : ObserverMatrices<Res, T> {
  *        from: its own, or that of the law that holds it, whose DisturbanceLimits bound its d̂. A
  *        law without a filter (NoEstimator) has that.
  */
-template<const auto& Res, typename T, typename Filter, bool Constant>
+template<const auto& Res, typename T, typename Filter, Storage Where>
 struct filter_on_design {
     using type = Filter; ///< No filter
 };
 
 /** @brief design::observer, any kind: the FixedGainObserver and its disturbance. */
-template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S, bool Constant>
-struct filter_on_design<Res, T, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP, S>, Constant> {
-    using type = FixedGainObserver<NX, NU, NY, T, ND, ObserverStore<Res, T, NX - ND, Constant>>; ///< On the design's nonzeros
+template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S, Storage Where>
+struct filter_on_design<Res, T, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP, S>, Where> {
+    using type = FixedGainObserver<NX, NU, NY, T, ND, ObserverStore<Res, T, NX - ND, Where>>; ///< On the design's nonzeros
 };
 
 /**
@@ -1499,7 +1499,7 @@ struct NoRecursiveFilter {
 };
 
 /** @brief The recursive filter a design also runs as, named Law<kRes, T>::Recursive: none but an observer design's. */
-template<const auto& Res, typename T, bool OnConstants, typename R = detail::design_t<Res>>
+template<const auto& Res, typename T, Storage Where, typename R = detail::design_t<Res>>
 struct recursive_filter_of {};
 
 /**
@@ -1508,8 +1508,8 @@ struct recursive_filter_of {};
  *        missing. A test of whether a design has the recursive filter reads its kind
  *        (ObserverResult::kKalman), since the name is there for every kind.
  */
-template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S>
-struct recursive_filter_of<Res, T, OnConstants, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP, S>> {
+template<const auto& Res, typename T, Storage Where, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S>
+struct recursive_filter_of<Res, T, Where, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP, S>> {
     /** @brief Refused where it is used: a gain placed or given has no noise to propagate. */
     using Recursive = NoRecursiveFilter<Res>;
 };
@@ -1523,10 +1523,10 @@ struct recursive_filter_of<Res, T, OnConstants, design::ObserverResult<NX, NU, N
  * Law<kRes, T> and Law<kRes, T>::Tunable alike, the model's products masked by the design's
  * zeros; its covariance is dense.
  */
-template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, auto OP, FilterStart S>
-struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY, U, NW, NV, ND, OP, S>> {
+template<const auto& Res, typename T, Storage Where, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, auto OP, FilterStart S>
+struct recursive_filter_of<Res, T, Where, design::KalmanResult<NX, NU, NY, U, NW, NV, ND, OP, S>> {
     /** @brief The recursive filter of the same design, about its operating point where it took one: P propagates every tick, from the design's P₀, a constant of the type on constants. */
-    using Recursive = damp::conditional_t<OnConstants, KalmanFilter<NX, NU, NY, T, NW, NV, ND, ConstantKalman<Res, T>>, KalmanFilter<NX, NU, NY, T, NW, NV, ND, HeldKalman<NX, NU, NY, T, NW, NV, OP>>>;
+    using Recursive = damp::conditional_t<Where == Storage::constants, KalmanFilter<NX, NU, NY, T, NW, NV, ND, ConstantKalman<Res, T>>, KalmanFilter<NX, NU, NY, T, NW, NV, ND, HeldKalman<NX, NU, NY, T, NW, NV, OP>>>;
 };
 
 /**
@@ -1541,11 +1541,11 @@ struct law_family<design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP, S>
     template<const auto& Res, typename T>
     using dense = FixedGainObserver<NX, NU, NY, T, ND, HeldObserver<NX, NU, NY, T, OP, ObserverParts::box | part_if(design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>::kKalman, ObserverParts::whitener)>>; ///< On dense members, with its box, and for a Kalman design its NIS
     template<const auto& Res, typename T>
-    using tunable = filter_on_design<Res, T, design_t<Res>, false>::type; ///< On the design's nonzeros, as members
+    using tunable = filter_on_design<Res, T, design_t<Res>, Storage::members>::type; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
-    using constant = filter_on_design<Res, T, design_t<Res>, true>::type; ///< On the design's nonzeros, as constants of the type
+    using constant = filter_on_design<Res, T, design_t<Res>, Storage::constants>::type; ///< On the design's nonzeros, as constants of the type
     template<const auto& Res, typename T>
-    using extras = recursive_filter_of<Res, T, constant_design<Res>>; ///< Recursive
+    using extras = recursive_filter_of<Res, T, constant_design<Res> ? Storage::constants : Storage::members>; ///< Recursive
 };
 
 } // namespace detail

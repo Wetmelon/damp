@@ -168,13 +168,13 @@ struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::law_dense<Res, T>:
  */
 template<const auto& Res, typename T>
     requires(detail::law_design<Res, T> && detail::constant_design<Res> && !detail::member_law_design<Res>)
-struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, true>::type, T>, detail::law_extras<Res, T>::type {
-    using Tunable = detail::TunableLaw<Res, typename detail::law_runtime<Res, T, false>::type, T, typename detail::law_extras<Res, T>::type>; ///< The same structure, its values members: set_gains and set_limits within it
-    using Dense = detail::law_dense<Res, T>::type;                                                                                            ///< The runtime on dense members, every term held: the type of a member a redesign assigns
+struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, detail::Storage::constants>::type, T>, detail::law_extras<Res, T>::type {
+    using Tunable = detail::TunableLaw<Res, typename detail::law_runtime<Res, T, detail::Storage::members>::type, T, typename detail::law_extras<Res, T>::type>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = detail::law_dense<Res, T>::type;                                                                                                               ///< The runtime on dense members, every term held: the type of a member a redesign assigns
 
     static_assert(detail::law_runs<Res, T>()); // the error names what does not run
 
-    using detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, true>::type, T>::operator=;
+    using detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, detail::Storage::constants>::type, T>::operator=;
 };
 
 /**
@@ -189,11 +189,11 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, 
  */
 template<const auto& Res, typename T>
     requires(detail::law_design<Res, T> && detail::member_law_design<Res>)
-struct Law<Res, T> : detail::law_runtime<Res, T, false>::type {
-    using Runtime = detail::law_runtime<Res, T, false>::type; ///< The runtime it is: ::Dense, or that without the rows of a limit the design leaves out
-    using Dense = detail::law_dense<Res, T>::type;            ///< The runtime the design runs as, every limit's rows held
-    using Tunable = Law;                                      ///< The Law itself: its data are members, which set_limits rewrites
-    static_assert(detail::member_law_runs<Res>());            // a failed constexpr design does not compile: the error names its status
+struct Law<Res, T> : detail::law_runtime<Res, T, detail::Storage::members>::type {
+    using Runtime = detail::law_runtime<Res, T, detail::Storage::members>::type; ///< The runtime it is: ::Dense, or that without the rows of a limit the design leaves out
+    using Dense = detail::law_dense<Res, T>::type;                               ///< The runtime the design runs as, every limit's rows held
+    using Tunable = Law;                                                         ///< The Law itself: its data are members, which set_limits rewrites
+    static_assert(detail::member_law_runs<Res>());                               // a failed constexpr design does not compile: the error names its status
 
     /** @brief The design's law. */
     constexpr Law() : Runtime{detail::design_for<Runtime, T>(Res)} {}

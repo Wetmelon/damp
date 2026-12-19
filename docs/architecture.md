@@ -518,6 +518,6 @@ The masked product:
   - An MPC's and an MHE's QP data, in members.
   - A `KalmanFilter`'s covariance, on a `PatternMatrix`.
   - An LQ `::Tunable`'s back-calculation map `Unwind`, which `set_gains` recomputes.
-- A new runtime with a matrix gets the three stores through it: dense members, and one store template whose matrices are `detail::OnDesign<kM, Constant>`, the nonzeros as members (`detail::MaskedOf`) or as constants of the type (`ConstMatrix`).
+- A new runtime with a matrix gets the three stores through it: dense members, and one store template whose matrices are `detail::OnDesign<kM, Where>`, the nonzeros as members (`detail::MaskedOf`, `Where` `detail::Storage::members`) or as constants of the type (`ConstMatrix`, `detail::Storage::constants`).
 - `Law<kRes, T>` is one pair of templates for every family. A family registers the runtime its result runs as on each store, `detail::law_family` (`detail/law_family.hpp`). A law that holds another (an ADRC's ESO, a Smith predictor's PID) takes its type from its own store, `Store::template sub<I, Dense>`: the part's own runtime on the same spelling. A composite law does too (`controllers/detail/composite.hpp`): its one set is the operator's own data, and `CompositeCore` holds its parts and gives what every composite shares, an all-or-nothing `set_gains(res)` among it.
 

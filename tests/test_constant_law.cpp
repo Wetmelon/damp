@@ -183,7 +183,7 @@ TEST_SUITE("ConstMatrix") {
     }
 
     TEST_CASE("it is the store a Law holds a design's matrix in: its ones need no multiply, and it multiplies a matrix") {
-        static_assert(std::is_same_v<ConstMatrix<kSparse>, detail::OnDesign<kSparse, true>>);
+        static_assert(std::is_same_v<ConstMatrix<kSparse>, detail::OnDesign<kSparse, detail::Storage::constants>>);
         static_assert(ConstMatrix<kSparse>::constant && ConstMatrix<kSparse>::NV == 4); // 0.5, −1, 2, and 3: the 1 is no value
         static_assert(ConstMatrix<kSparse>::pattern(0, 0) == PatternEntry::one);
         static constexpr Matrix<4, 2, double> kM{{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}, {7.0, 8.0}};
@@ -292,7 +292,7 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Dense) / 2);
         static_assert(sizeof(Law<kLqr, float>) < sizeof(Law<kLqr, float>::Dense));
         static_assert(sizeof(Law<kLqgDistDelayed, float>) < sizeof(Law<kLqgDistDelayed, float>::Dense) / 2);
-        static_assert(std::is_empty_v<detail::ObserverStore<kLqg, float, 2, true>::Model>);
+        static_assert(std::is_empty_v<detail::ObserverStore<kLqg, float, 2, detail::Storage::constants>::Model>);
 
         // ::Tunable holds the nonzeros: the delay state's zeros of A, B, C, M and K cost no room.
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Tunable));
@@ -301,7 +301,7 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kLqr, float>::Tunable) <= sizeof(Law<kLqr, float>::Dense));
 
         // The delay state's row of A, and of M, is no code at all.
-        using Observer = detail::ObserverStore<kLqgDelayed, float, 3, true>;
+        using Observer = detail::ObserverStore<kLqgDelayed, float, 3, detail::Storage::constants>;
         static_assert(detail::nonzero_columns<Observer::kA, 2>.n == 0);
         static_assert(detail::nonzero_columns<Observer::kM, 2>.n == 0);
         static_assert(detail::nonzero_columns<Observer::kC, 0>.n == 1);
@@ -558,8 +558,8 @@ TEST_SUITE("Law of a constexpr design") {
         static constexpr auto kTwo = design::kalman(kTwoOutputs, design::KalmanNoise{.Q = kQn, .R = Matrix{{1e-4, 0.0}, {0.0, 1e-4}}});
         static_assert(sizeof(Law<kTwo, float>) == sizeof(Law<kOne, float>) + sizeof(float));
         static_assert(sizeof(Law<kTwo, float>::Recursive) == sizeof(Law<kOne, float>::Recursive) + sizeof(float));
-        using MaskedOne = detail::ObserverStore<kOne, float, 2, false>;
-        using MaskedTwo = detail::ObserverStore<kTwo, float, 2, false>;
+        using MaskedOne = detail::ObserverStore<kOne, float, 2, detail::Storage::members>;
+        using MaskedTwo = detail::ObserverStore<kTwo, float, 2, detail::Storage::members>;
         static_assert(sizeof(Law<kOne, float>::Tunable) == sizeof(Law<kOne, float>) + sizeof(MaskedOne::Model) + sizeof(MaskedOne::Gain) + sizeof(MaskedOne::Whitener) + sizeof(ColVec<2, float>)); // and x̂₀, a member
         static_assert(sizeof(Law<kTwo, float>::Tunable) == sizeof(Law<kTwo, float>) + sizeof(MaskedTwo::Model) + sizeof(MaskedTwo::Gain) + sizeof(MaskedTwo::Whitener) + sizeof(ColVec<2, float>));
         using HeldOne = detail::HeldObserver<2, 1, 1, float, false, detail::ObserverParts::box | detail::ObserverParts::whitener>;
@@ -672,7 +672,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         REQUIRE(kEso.success);
         static_assert(sizeof(Law<kEso, float>) < sizeof(Law<kEso, float>::Tunable));
         static_assert(sizeof(Law<kEso, float>::Tunable) < sizeof(Law<kEso, float>::Dense));
-        using Store = detail::ESOStore<kEso, double, true>;
+        using Store = detail::ESOStore<kEso, double, detail::Storage::constants>;
         static_assert(detail::nonzero_columns<Store::kPhi, 2>.n == 1); // f̂ is held: one unit entry
         Law<kEso, double>::Dense   held{kEso};
         Law<kEso, double>::Tunable fixed;

@@ -1143,9 +1143,9 @@ struct law_family<design::MPCResult<Art, Observer, Target, NID, NH, NYP>> {
     template<const auto& Res, typename T>
     using dense = with<T, runtime_estimator_t<Observer, T>>; ///< Its filter's matrices dense members, every limit's rows held
     template<const auto& Res, typename T>
-    using tunable = with<T, typename filter_on_design<Res, T, Observer, false>::type, mpc_bounded_inputs<Res>>; ///< Its filter on the design's nonzeros, as members, and u rows only where the design bounds u
+    using tunable = with<T, typename filter_on_design<Res, T, Observer, Storage::members>::type, mpc_bounded_inputs<Res>>; ///< Its filter on the design's nonzeros, as members, and u rows only where the design bounds u
     template<const auto& Res, typename T>
-    using constant = with<T, typename filter_on_design<Res, T, Observer, true>::type, mpc_bounded_inputs<Res>>; ///< The same, its filter's nonzeros constants of the type
+    using constant = with<T, typename filter_on_design<Res, T, Observer, Storage::constants>::type, mpc_bounded_inputs<Res>>; ///< The same, its filter's nonzeros constants of the type
 };
 
 } // namespace detail

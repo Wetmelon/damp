@@ -27,8 +27,8 @@
  * two members in place of the first three: `runtime<Res, T, Gains>`, the runtime on a gain store, and `gain_set<Res, T>()`, the checked set on the design's structure. Its
  * runtime reads the set through its gain store, `k_->Kp`: a MemberGainSet, a TunableGainSet or a ConstantGainSet.
  *
- * A family of matrices writes one store template, `Store<Res, T, Constant>`, each matrix
- * OnDesign<kM, Constant>, beside the dense one.
+ * A family of matrices writes one store template, `Store<Res, T, Storage Where>`, each matrix
+ * OnDesign<kM, Where>, beside the dense one.
  *
  * A law that holds another takes its type from its own store, `Store::template sub<I, Dense>`:
  * the part's own runtime on the same spelling, through the part's own family (law_runtime of its
@@ -93,8 +93,17 @@ concept member_law_design = requires { requires law_family_of<Res>::template mem
 template<const auto& Res, size_t I>
 inline constexpr auto law_part = law_family_of<Res>::template part<I>(Res);
 
-/** @brief The runtime the design @p Res runs as on its structure: its values constants of the type, or members (a member_law_design's on either spelling). */
-template<const auto& Res, typename T, bool Constant>
+/**
+ * @brief Where a store holds a `constexpr` design's values: members of the runtime, its ::Tunable's,
+ *        or constants of the type, its Law<kRes, T>'s
+ */
+enum class Storage : uint8_t {
+    members,   ///< Members of the runtime, on the design's structure: set_gains and set_limits retune them (::Tunable)
+    constants, ///< Constants of the type, in flash and folded into the tick (Law<kRes, T>)
+};
+
+/** @brief The runtime the design @p Res runs as on its structure, its values held @p Where: members, or constants of the type (a member_law_design's members on either). */
+template<const auto& Res, typename T, Storage Where>
 struct law_runtime {
     using type = law_family_of<Res>::template tunable<Res, T>; ///< `Law<kRes, T>::Tunable`'s base
 };
@@ -102,13 +111,13 @@ struct law_runtime {
 /** @brief The same, on constants: `Law<kRes, T>`'s base. */
 template<const auto& Res, typename T>
     requires(!gain_set_design<Res> && !member_law_design<Res>)
-struct law_runtime<Res, T, true> {
+struct law_runtime<Res, T, Storage::constants> {
     using type = law_family_of<Res>::template constant<Res, T>; ///< `Law<kRes, T>`'s base
 };
 
 /** @brief A matrix @p M of a `constexpr` design in its Law's store: constants of the type (ConstMatrix), or in its ::Tunable's, the nonzeros as members (MaskedOf). */
-template<const auto& M, bool Constant>
-using OnDesign = damp::conditional_t<Constant, ConstMatrix<M>, MaskedOf<M>>;
+template<const auto& M, Storage Where>
+using OnDesign = damp::conditional_t<Where == Storage::constants, ConstMatrix<M>, MaskedOf<M>>;
 
 /**
  * @brief A runtime's gain set as a member, read as `k_->Kp`: the runtime's own, every term held
@@ -149,7 +158,7 @@ struct ConstantGainSet {
     static constexpr Set set = ok ? *opt : Set{};                                ///< The gains
     using Limits = ConstantSisoLimits<Res, T>;                                   ///< A SISO law's limits, the type's too (siso_command.hpp): set_limits is absent
     template<size_t I, typename Member>
-    using sub = law_runtime<law_part<Res, I>, T, true>::type; ///< A law the runtime holds: on its own design's constants
+    using sub = law_runtime<law_part<Res, I>, T, Storage::constants>::type; ///< A law the runtime holds: on its own design's constants
 
     /** @brief The set. */
     [[nodiscard]] constexpr const Set* operator->() const { return &set; }
@@ -159,14 +168,14 @@ struct ConstantGainSet {
 template<const auto& Res, typename T>
 struct TunableGainSet : MemberGainSet<typename ConstantGainSet<Res, T>::Set> {
     template<size_t I, typename Member>
-    using sub = law_runtime<law_part<Res, I>, T, false>::type; ///< A law the runtime holds
+    using sub = law_runtime<law_part<Res, I>, T, Storage::members>::type; ///< A law the runtime holds
 };
 
 /** @brief A gain set's runtime on the design's structure: its set a member, or constants of the type. */
-template<const auto& Res, typename T, bool Constant>
+template<const auto& Res, typename T, Storage Where>
     requires gain_set_design<Res>
-struct law_runtime<Res, T, Constant> {
-    using type = law_family_of<Res>::template runtime<Res, T, damp::conditional_t<Constant, ConstantGainSet<Res, T>, TunableGainSet<Res, T>>>; ///< The runtime
+struct law_runtime<Res, T, Where> {
+    using type = law_family_of<Res>::template runtime<Res, T, damp::conditional_t<Where == Storage::constants, ConstantGainSet<Res, T>, TunableGainSet<Res, T>>>; ///< The runtime
 };
 
 /** @brief A runtime's gain store from its template parameter: void, the default, for every term held as members, @p Full; else the store given. */

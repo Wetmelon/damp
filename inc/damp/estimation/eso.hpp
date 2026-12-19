@@ -492,12 +492,13 @@ struct HeldESO {
  *        within that structure. The chain of integrators' zeros are no code and no storage, and on
  *        constants its ones no multiply.
  *
- * @tparam Res design::eso's result, `constexpr`
+ * @tparam Res   design::eso's result, `constexpr`
+ * @tparam Where Where the maps live: members (::Tunable), or constants of the type (Law<kRes, T>)
  */
-template<const auto& Res, typename T, bool Constant>
+template<const auto& Res, typename T, Storage Where>
 struct ESOStore {
-    static constexpr bool    constant = Constant;               ///< The maps are constants of the type
-    static constexpr Checked checked = Checked::where_declared; ///< The design was checked where the Law is declared
+    static constexpr bool    constant = Where == Storage::constants; ///< The maps are constants of the type
+    static constexpr Checked checked = Checked::where_declared;      ///< The design was checked where the Law is declared
 
     static constexpr auto            design = Res.template as<T>();    ///< The design, in the runtime's scalar
     static constexpr size_t          N = decltype(design.Phi)::rows(); ///< The observer's states
@@ -505,9 +506,9 @@ struct ESOStore {
     static constexpr Matrix<N, 1, T> kGamma = design.Gamma;            ///< Γ
     static constexpr Matrix<N, 1, T> kL = design.L;                    ///< L
 
-    using Phi = OnDesign<kPhi, Constant>;     ///< Φ
-    using Gamma = OnDesign<kGamma, Constant>; ///< Γ
-    using L = OnDesign<kL, Constant>;         ///< L
+    using Phi = OnDesign<kPhi, Where>;     ///< Φ
+    using Gamma = OnDesign<kGamma, Where>; ///< Γ
+    using L = OnDesign<kL, Where>;         ///< L
 };
 
 } // namespace detail
@@ -773,9 +774,9 @@ struct law_family<design::ESOResult<NX, U>> {
     template<const auto& Res, typename T>
     using dense = ESO<NX, T>; ///< On dense members
     template<const auto& Res, typename T>
-    using tunable = ESO<NX, T, ESOStore<Res, T, false>>; ///< On the design's nonzeros, as members
+    using tunable = ESO<NX, T, ESOStore<Res, T, Storage::members>>; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
-    using constant = ESO<NX, T, ESOStore<Res, T, true>>; ///< On the design's nonzeros, as constants of the type
+    using constant = ESO<NX, T, ESOStore<Res, T, Storage::constants>>; ///< On the design's nonzeros, as constants of the type
 };
 
 } // namespace detail

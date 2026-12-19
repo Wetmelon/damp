@@ -339,9 +339,9 @@ struct law_family<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, N
     template<const auto& Res, typename T>
     using dense = with<T, runtime_estimator_t<Observer, T>, held_gains_t<NC>>; ///< On dense members
     template<const auto& Res, typename T>
-    using tunable = with<T, typename filter_on_design<Res, T, Observer, false>::type, LqStore<Res, T, false>>; ///< On the design's nonzeros, as members
+    using tunable = with<T, typename filter_on_design<Res, T, Observer, Storage::members>::type, LqStore<Res, T, Storage::members>>; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
-    using constant = with<T, typename filter_on_design<Res, T, Observer, true>::type, LqStore<Res, T, true>>; ///< On the design's nonzeros, as constants of the type
+    using constant = with<T, typename filter_on_design<Res, T, Observer, Storage::constants>::type, LqStore<Res, T, Storage::constants>>; ///< On the design's nonzeros, as constants of the type
 };
 
 /** @brief The kinds of LQ design, each named by the alias of StateFeedback that runs it. */
