@@ -575,14 +575,20 @@ class BiquadCascade {
     template<typename G, size_t... I>
     static damp::tuple<Biquad<T, detail::ConstantSection<G, I>>...> on_constants(damp::index_sequence<I...>);
 
+    /** @brief Where the sections' coefficients live. */
+    enum class Coefficients : uint8_t {
+        members,   ///< Members of each section: set_gains and set_section change them
+        constants, ///< Constants of each section's type (a `constexpr` design's Law)
+    };
+
     /** @brief The sections: an array on members, else one type per section. */
-    template<bool Held, typename G>
+    template<Coefficients Where, typename G>
     struct Storage {
         using type = damp::array<Biquad<T>, NSections>; ///< On members
     };
     /** @brief On constants. */
     template<typename G>
-    struct Storage<false, G> {
+    struct Storage<Coefficients::constants, G> {
         using type = decltype(on_constants<G>(damp::make_index_sequence<NSections>{})); ///< One type per section
     };
 
@@ -758,7 +764,7 @@ public:
     }
 
 private:
-    using Sections = Storage<kHeld, Gains>::type; ///< The sections' storage
+    using Sections = Storage<kHeld ? Coefficients::members : Coefficients::constants, Gains>::type; ///< The sections' storage
 
     /** @brief Installs the design @p result, in any scalar: one that set_gains would refuse does not compile when constant-evaluated, and at run time outputs 0. */
     template<typename U>
