@@ -49,6 +49,14 @@ bool roots_match(
     return true;
 }
 
+/// A ZPK deduces from braces of one zero of type Z and one pole of type P.
+template<typename Z, typename P>
+concept zpk_deduces_from = requires(Z z, P p) { ZPK{.zeros = {z}, .poles = {p}}; };
+
+/// A ZPK deduces from braces of poles that mix a complex pair of type C and a real root of type R.
+template<typename C, typename R>
+concept zpk_deduces_mixed = requires(C c, R r) { ZPK{.poles = {c, c, r}}; };
+
 } // namespace
 
 TEST_SUITE("ZPK first-class LTI") {
@@ -148,6 +156,36 @@ TEST_SUITE("ZPK first-class LTI") {
         constexpr ZPK copied{.zeros = lead.zeros, .poles = lead.poles, .gain = 3.0};
         static_assert(damp::is_same_v<decltype(copied), const ZPK<1, 2, double>>);
         CHECK(*copied.dcgain() == doctest::Approx(3.0 * 2.0 / 200.0));
+
+        constexpr ZPK copied_poles{.poles = lead.poles}; // an array of poles alone, with and without a gain
+        static_assert(damp::is_same_v<decltype(copied_poles), const ZPK<0, 2, double>> && copied_poles.poles[1].real() == -20.0);
+        constexpr ZPK copied_gain{.poles = pair.poles, .gain = 2.0F};
+        static_assert(damp::is_same_v<decltype(copied_gain), const ZPK<0, 2, float>> && copied_gain.gain == 2.0F);
+    }
+
+    TEST_CASE("ZPK deduces from a list that mixes real and complex roots, in float and double, and refuses a float beside a double") {
+        constexpr ZPK lag3{.poles = {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}, -3.0}};
+        static_assert(damp::is_same_v<decltype(lag3), const ZPK<0, 3, double>>);
+        static_assert(lag3.poles[1].imag() == -2.0 && lag3.poles[2] == damp::complex{-3.0, 0.0});
+
+        constexpr ZPK with_zero{.zeros = {-2.0}, .poles = {-3.0, damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}, .gain = 4.0};
+        static_assert(damp::is_same_v<decltype(with_zero), const ZPK<1, 3, double>> && with_zero.gain == 4.0);
+        CHECK(*with_zero.dcgain() == doctest::Approx(4.0 * 2.0 / (3.0 * 5.0)));
+
+        constexpr ZPK notch_f{.zeros = {damp::complex{0.0F, 1.0F}, damp::complex{0.0F, -1.0F}, -1.0F}, .poles = {-1.0F, -2.0F, -3.0F}, .gain = 2.0F};
+        static_assert(damp::is_same_v<decltype(notch_f), const ZPK<3, 3, float>> && notch_f.zeros[2].real() == -1.0F);
+
+        static_assert(zpk_deduces_mixed<damp::complex<double>, double>);
+        static_assert(zpk_deduces_mixed<damp::complex<float>, float>);
+        static_assert(!zpk_deduces_mixed<damp::complex<double>, float>); // a float root among double ones
+        static_assert(!zpk_deduces_mixed<damp::complex<float>, double>);
+
+        static_assert(zpk_deduces_from<float, float> && zpk_deduces_from<double, double>);
+        static_assert(zpk_deduces_from<int, double>);    // an integer root reads as double
+        static_assert(!zpk_deduces_from<float, double>); // a float zero beside a double pole, as a Matrix literal's entries
+        static_assert(!zpk_deduces_from<double, float>);
+        static_assert(!zpk_deduces_from<int, float>);
+        static_assert(!zpk_deduces_from<damp::complex<float>, double>);
     }
 
     TEST_CASE_TEMPLATE("design::minreal cancels a ZPK's matching pole-zero pairs", T, double, float) {
