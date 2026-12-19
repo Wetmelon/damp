@@ -920,8 +920,11 @@ struct Heun {
  * @brief Bogacki-Shampine 2(3) adaptive integrator
  *
  * Embedded 2nd/3rd-order pair; returns the 3rd-order solution with the
- * difference against the 2nd-order solution as an error estimate. Cheaper
- * per step than DP45 (3 stages plus a reusable FSAL-style evaluation).
+ * difference against the 2nd-order solution as an error estimate. Four
+ * evaluations of f per step against DP45's seven. The pair is FSAL (the 4th
+ * stage equals the next step's first stage), which this implementation does
+ * not cache, as DP45 does not: each evolve() is stateless, at the cost of one
+ * extra function evaluation per step.
  *
  * @note Compare with MATLAB®'s ode23().
  * @see "A 3(2) pair of Runge-Kutta formulas" (Bogacki & Shampine, 1989)
