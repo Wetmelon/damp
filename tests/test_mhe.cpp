@@ -286,10 +286,9 @@ TEST_CASE("mhe rejects invalid inputs") {
 TEST_CASE_TEMPLATE("An InitialEstimate starts an MHE, and reset() returns to it after updates moved it", T, double, float) {
     constexpr auto started = design::mhe<4>(kTank, kTankNoise, kHardLevel, design::InitialEstimate{0.5}, design::RecursiveArrival{});
     constexpr auto plain = design::mhe<4>(kTank, kTankNoise, kHardLevel, design::RecursiveArrival{});
-    static_assert(started.success && decltype(started)::kStart && !decltype(plain)::kStart);
-    //! Left out, the design is the type it was, and its estimator holds no start.
-    static_assert(damp::is_same_v<decltype(plain), const design::MHEResult<1, 1, 1, 4, double, 1>>);
-    static_assert(sizeof(MHE<1, 1, 1, 4, T, 1>) < sizeof(MHE<1, 1, 1, 4, T, 1, 0, 0, 0, 0, true, WarmStartActiveSetSolver, false, 0, true>));
+    static_assert(started.success && plain.success);
+    //! Given or left out, the design is one type: the start is a member of every design, 0 where left out.
+    static_assert(damp::is_same_v<decltype(plain), const design::MHEResult<1, 1, 1, 4, double, 1>> && damp::is_same_v<decltype(started), decltype(plain)>);
     MHE                a{started.template as<T>()};
     MHE                b{plain.template as<T>()};
     const ColVec<1, T> start{static_cast<T>(0.5)};
