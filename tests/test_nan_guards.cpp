@@ -471,14 +471,18 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(SMCController<T>{smc_b0}.valid());
             CHECK(design::smc({.lambda = T{5}, .k = T{2}, .b0 = T{1}}, bad).status == DesignStatus::invalid_sample_time);
 
-            auto stsmc = design::stsmc({.disturbance_bound = T{1}}, ts);
+            auto stsmc = design::stsmc({.disturbance_bound = T{1}, .b0 = T{1}}, ts);
             REQUIRE(stsmc.success);
             auto stsmc_k1 = stsmc;
             stsmc_k1.gains.k1 = bad;
             CHECK_FALSE(STSMCController<T>{stsmc_k1}.valid());
+            auto stsmc_b0 = stsmc;
+            stsmc_b0.gains.b0 = bad;
+            CHECK_FALSE(STSMCController<T>{stsmc_b0}.valid());
+            CHECK(design::stsmc({.disturbance_bound = T{1}, .b0 = bad}, ts).status == DesignStatus::invalid_parameter);
             stsmc.Ts = bad;
             CHECK_FALSE(STSMCController<T>{stsmc}.valid());
-            CHECK(design::stsmc({.k1 = T{1}, .k2 = T{1}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::stsmc({.k1 = T{1}, .k2 = T{1}, .b0 = T{1}}, bad).status == DesignStatus::invalid_sample_time);
 
             auto smith = design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, static_cast<T>(0.01), design::InputDelay<16, T>{static_cast<T>(0.1)});
             REQUIRE(smith.success);
@@ -498,7 +502,7 @@ TEST_SUITE("NaN guards") {
         //! A gain or a limit that arrives at run time, from a tuning link or a config file.
         const T                      Ts = static_cast<T>(1e-3);
         SMCController<T>             smc{design::smc({.lambda = T{10}, .k = T{5}, .b0 = T{1}, .phi = static_cast<T>(0.5)}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
-        STSMCController<T>           st{design::stsmc({.k1 = T{2}, .k2 = T{2}, .lambda = T{5}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
+        STSMCController<T>           st{design::stsmc({.k1 = T{2}, .k2 = T{2}, .b0 = T{1}, .lambda = T{5}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
         ADRCController<2, T>         adrc{design::adrc<2>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
         ExtremumSeekingController<T> esc{design::esc({.dither_amplitude = static_cast<T>(0.05), .dither_omega = T{250}, .gain = T{60}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
         REQUIRE((smc.valid() && st.valid() && adrc.valid() && esc.valid()));
@@ -522,7 +526,7 @@ TEST_SUITE("NaN guards") {
             const auto c = adrc.gains();
             return bits_of(a.lambda) == bits_of(smc_g.lambda) && bits_of(a.k) == bits_of(smc_g.k) && bits_of(a.b0) == bits_of(smc_g.b0)
                 && bits_of(a.phi) == bits_of(smc_g.phi) && bits_of(b.k1) == bits_of(st_g.k1) && bits_of(b.k2) == bits_of(st_g.k2)
-                && bits_of(b.lambda) == bits_of(st_g.lambda) && bits_of(b.k_lin) == bits_of(st_g.k_lin) && bits_of(b.phi) == bits_of(st_g.phi)
+                && bits_of(b.b0) == bits_of(st_g.b0) && bits_of(b.lambda) == bits_of(st_g.lambda) && bits_of(b.k_lin) == bits_of(st_g.k_lin) && bits_of(b.phi) == bits_of(st_g.phi)
                 && bits_of(c.wc) == bits_of(adrc_g.wc) && bits_of(c.wo) == bits_of(adrc_g.wo) && bits_of(c.b0) == bits_of(adrc_g.b0)
                 && bits_of(st.integral_state()) == bits_of(v) && bits_of(adrc.observer()[2]) == bits_of(z[2])
                 && bits_of(esc.operating_point()) == bits_of(uhat)
@@ -537,9 +541,9 @@ TEST_SUITE("NaN guards") {
                 CHECK_FALSE(smc.set_gains(g));
                 CHECK(unchanged());
             }
-            for (int field = 0; field < 5; ++field) {
+            for (int field = 0; field < 6; ++field) {
                 auto     g = st_g;
-                T* const slots[] = {&g.k1, &g.k2, &g.lambda, &g.k_lin, &g.phi};
+                T* const slots[] = {&g.k1, &g.k2, &g.b0, &g.lambda, &g.k_lin, &g.phi};
                 *slots[field] = bad;
                 CHECK_FALSE(st.set_gains(g));
                 CHECK(unchanged());

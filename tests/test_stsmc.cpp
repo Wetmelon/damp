@@ -15,10 +15,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -52,25 +54,25 @@ damp::pair<double, double> run(Ctrl& c, Dist d, double Ts, int steps, double s0,
 TEST_SUITE("stsmc") {
     TEST_CASE("stsmc computes Levant/Moreno gains and validates") {
         SUBCASE("valid: k1 = 1.5*sqrt(L), k2 = 1.1*L") {
-            const auto r = design::stsmc({.disturbance_bound = 4.0}, 1e-3);
+            const auto r = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0}, 1e-3);
             CHECK(r.success);
             CHECK(r.gains.k1 == doctest::Approx(1.5 * std::sqrt(4.0)));
             CHECK(r.gains.k2 == doctest::Approx(1.1 * 4.0));
         }
         SUBCASE("gain_margin scales both gains") {
-            const auto r = design::stsmc({.disturbance_bound = 4.0, .gain_margin = 2.0}, 1e-3);
+            const auto r = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_margin = 2.0}, 1e-3);
             CHECK(r.gains.k1 == doctest::Approx(2.0 * 1.5 * std::sqrt(4.0)));
             CHECK(r.gains.k2 == doctest::Approx(2.0 * 1.1 * 4.0));
         }
         SUBCASE("rejects bad specs") {
-            CHECK_FALSE(design::stsmc({.disturbance_bound = 0.0}, 1e-3).success);                     // L <= 0
-            CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .k_lin = -1.0}, 1e-3).success);      // kl < 0
-            CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .gain_margin = 0.5}, 1e-3).success); // margin < 1
+            CHECK_FALSE(design::stsmc({.disturbance_bound = 0.0, .b0 = 1.0}, 1e-3).success);                     // L <= 0
+            CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .k_lin = -1.0}, 1e-3).success);      // kl < 0
+            CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_margin = 0.5}, 1e-3).success); // margin < 1
         }
         SUBCASE("the direct-gain form validates") {
-            CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2}, 1e-3).success);
-            CHECK_FALSE(design::stsmc({.k1 = -1.0, .k2 = 2.2}, 1e-3).success);
-            CHECK_FALSE(design::stsmc({.k1 = 2.0, .k2 = 0.0}, 1e-3).success);
+            CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0}, 1e-3).success);
+            CHECK_FALSE(design::stsmc({.k1 = -1.0, .k2 = 2.2, .b0 = 1.0}, 1e-3).success);
+            CHECK_FALSE(design::stsmc({.k1 = 2.0, .k2 = 0.0, .b0 = 1.0}, 1e-3).success);
         }
     }
 
@@ -78,7 +80,7 @@ TEST_SUITE("stsmc") {
         // d(t) = sin(2t) -> |d_dot| <= 2 = L. 1 kHz loop.
         const double Ts = 1e-3;
         const double L = 2.0;
-        const auto   art = design::stsmc({.disturbance_bound = L}, 1e-3);
+        const auto   art = design::stsmc({.disturbance_bound = L, .b0 = 1.0}, 1e-3);
         REQUIRE(art.success);
         STSMCController<double> c(art);
 
@@ -97,7 +99,7 @@ TEST_SUITE("stsmc") {
         const double L = 2.0;
         auto         d = [](double t) { return std::sin(2.0 * t); };
 
-        STSMCController<double> st(design::stsmc({.disturbance_bound = L}, 1e-3));
+        STSMCController<double> st(design::stsmc({.disturbance_bound = L, .b0 = 1.0}, 1e-3));
         const auto [st_s, st_du] = run(st, d, Ts, 8000, 1.0);
 
         // A bare sign()-based controller of comparable authority: u = -k*sign(s).
@@ -117,7 +119,7 @@ TEST_SUITE("stsmc") {
     TEST_CASE("generalized STA (kl > 0) also converges") {
         const double Ts = 1e-3;
         const double L = 2.0;
-        const auto   art = design::stsmc({.disturbance_bound = L, .k_lin = 1.5}, 1e-3);
+        const auto   art = design::stsmc({.disturbance_bound = L, .b0 = 1.0, .k_lin = 1.5}, 1e-3);
         REQUIRE(art.success);
         REQUIRE(art.gains.k_lin == doctest::Approx(1.5));
         STSMCController<double> c(art);
@@ -130,7 +132,7 @@ TEST_SUITE("stsmc") {
 
     TEST_CASE("boundary layer keeps the canonical loop bounded and continuous") {
         const double Ts = 1e-3;
-        const auto   art = design::stsmc({.disturbance_bound = 2.0, .phi = 0.05}, 1e-3);
+        const auto   art = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .phi = 0.05}, 1e-3);
         REQUIRE(art.success);
         STSMCController<double> c(art);
 
@@ -146,8 +148,8 @@ TEST_SUITE("stsmc") {
         // the next call exercises the backward difference.
         const double            Ts = 1e-3;
         const double            lambda = 5.0;
-        STSMCController<double> via_ry(design::stsmc({.disturbance_bound = 2.0, .lambda = lambda}, 1e-3));
-        STSMCController<double> via_s(design::stsmc({.disturbance_bound = 2.0, .lambda = lambda}, 1e-3));
+        STSMCController<double> via_ry(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = lambda}, 1e-3));
+        STSMCController<double> via_s(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = lambda}, 1e-3));
 
         const double e1 = 1.0;         // r=1, y=0
         const double s1 = lambda * e1; // first call: e_dot = 0 (seeded)
@@ -159,7 +161,7 @@ TEST_SUITE("stsmc") {
     }
 
     TEST_CASE("cross-precision converting ctor preserves gains and integral state") {
-        STSMCController<double> d(design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3));
+        STSMCController<double> d(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3));
         (void)d.step_sliding(1.0);
         (void)d.step_sliding(0.8);   // advance the integral state v
         STSMCController<float> f(d); // converting ctor (private members via friend)
@@ -172,23 +174,23 @@ TEST_SUITE("stsmc") {
     TEST_CASE("a Ts that is not finite and positive is refused, and leaves the runtime invalid: both entry points emit 0") {
         //! Ts = 0 used to be the continuous design, for analysis; the runtime refused it. Every Ts
         //! that is not finite and positive is refused by the design now.
-        CHECK(design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
-        STSMCController<double> c(design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 0.0));
+        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
+        STSMCController<double> c(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 0.0));
         CHECK_FALSE(c.valid());
         CHECK(c.step(1.0, 0.0) == 0.0);
         CHECK(c.step_sliding(-5.0) == 0.0);
         CHECK(c.integral_state() == 0.0);
-        CHECK(design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2}, -1e-3).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2}, runtime_inf()).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0}, runtime_inf()).status == design::DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("invalid design is inert; reset clears state") {
-        STSMCController<double> bad(design::stsmc({.disturbance_bound = -1.0}, 1e-3));
+        STSMCController<double> bad(design::stsmc({.disturbance_bound = -1.0, .b0 = 1.0}, 1e-3));
         CHECK_FALSE(bad.valid());
         CHECK(bad.step_sliding(5.0) == doctest::Approx(0.0));
 
-        STSMCController<double> c(design::stsmc({.disturbance_bound = 2.0}, 1e-3));
+        STSMCController<double> c(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, 1e-3));
         (void)c.step_sliding(1.0);
         (void)c.step_sliding(1.0);
         CHECK(c.integral_state() != 0.0);
@@ -197,7 +199,7 @@ TEST_SUITE("stsmc") {
     }
 
     TEST_CASE("float deployment via as<float>()") {
-        const auto             art = design::stsmc({.disturbance_bound = 2.0}, 1e-3);
+        const auto             art = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, 1e-3);
         STSMCController<float> c(art.as<float>());
         const float            u = c.step_sliding(1.0f);
         CHECK(damp::isfinite(u));
@@ -206,7 +208,7 @@ TEST_SUITE("stsmc") {
 
     TEST_CASE("super-twisting controller is constexpr-evaluable") {
         constexpr double final_s = []() consteval {
-            auto                    art = design::stsmc({.disturbance_bound = 2.0}, 1e-3);
+            auto                    art = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, 1e-3);
             STSMCController<double> c(art);
             double                  s = 1.0;
             for (int k = 0; k < 4000; ++k) {
@@ -221,7 +223,7 @@ TEST_SUITE("stsmc") {
 
     TEST_CASE("STSMC (r, y) regulates a unit-gain double integrator under a Lipschitz load") {
         const double            Ts = 1e-3;
-        STSMCController<double> ctrl(design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, Ts));
+        STSMCController<double> ctrl(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, Ts));
         double                  y = 0.0;
         double                  v = 0.0;
         for (int k = 0; k < 10000; ++k) {
@@ -237,7 +239,7 @@ TEST_SUITE("stsmc") {
         // integral's gain reached L only at |s| = 10φ; smooth_sign is exact outside |s| < φ.
         constexpr double phi = 0.05;
         constexpr double Ts = 1e-4;
-        const auto       art = design::stsmc({.disturbance_bound = 2.0, .phi = phi}, Ts);
+        const auto       art = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .phi = phi}, Ts);
         REQUIRE(art.success);
         STSMCController<double> c(art);
         double                  s = 0.0;
@@ -252,16 +254,16 @@ TEST_SUITE("stsmc") {
         CHECK(worst < phi);
 
         const double nan = runtime_nan();
-        CHECK(design::stsmc({.disturbance_bound = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::stsmc({.disturbance_bound = 2.0, .gain_margin = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::stsmc({.disturbance_bound = 2.0, .lambda = -5.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::stsmc({.disturbance_bound = 2.0, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = -1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.disturbance_bound = nan, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .gain_margin = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = -5.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0, .lambda = -1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
 
         //! The tick scales s by 1/φ, formed where φ is set: a φ too small to invert is refused there,
         //! as SMC's boundary layer is, and the scaled quintic is smooth_sign's.
-        static_assert(!detail::stsmc_gain_set(1.0f, 1.0f, 0.0f, 0.0f, 1e-39f, 1e-3f).has_value());
+        static_assert(!detail::stsmc_gain_set(1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1e-39f, 1e-3f).has_value());
         static_assert(!detail::smc_gain_set(1.0f, 1.0f, 1.0f, 1e-39f, 1e-3f).has_value());
         STSMCController<double> held(art);
         auto                    g = held.gains();
@@ -279,8 +281,8 @@ TEST_SUITE("stsmc") {
         //! v ran on while the clamped command could not bring s to 0, and had to be run back
         //! before the law answered again.
         constexpr double   Ts = 1e-3;
-        const auto         res = design::stsmc({.disturbance_bound = 2.0}, Ts, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
-        const auto         open = design::stsmc({.disturbance_bound = 2.0}, Ts);
+        const auto         res = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, Ts, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+        const auto         open = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, Ts);
         STSMCController<T> bounded{res.template as<T>()};
         STSMCController<T> outside{open.template as<T>()};
         T                  sa{0.5};
@@ -306,8 +308,8 @@ TEST_SUITE("stsmc") {
     }
 
     TEST_CASE("limits that are not a box are refused by the design, and leave a runtime built by hand invalid") {
-        CHECK(design::stsmc({.disturbance_bound = 2.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
-        auto res = design::stsmc({.disturbance_bound = 2.0}, 1e-3);
+        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        auto res = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, 1e-3);
         res.limits.actuator = {.lower = 1.0, .upper = -1.0};
         STSMCController<double> inert{res};
         CHECK_FALSE(inert.valid());
@@ -317,7 +319,7 @@ TEST_SUITE("stsmc") {
 
     TEST_CASE("track preloads v: the next step at the same r and y, or s, returns u") {
         //! Without a handover the law started from its last v and the first command jumped.
-        const auto              res = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3, design::ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
+        const auto              res = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3, design::ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
         STSMCController<double> law{res};
         for (int k = 0; k < 50; ++k) {
             (void)law.step(1.0, 0.01 * static_cast<double>(k));
@@ -332,13 +334,13 @@ TEST_SUITE("stsmc") {
         law.track(9.0, 0.8, y); // past the limit: lands on it
         CHECK(law.step(0.8, y) == doctest::Approx(3.0).epsilon(1e-12));
 
-        STSMCController<double> canon{design::stsmc({.disturbance_bound = 2.0}, 1e-3)};
+        STSMCController<double> canon{design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, 1e-3)};
         canon.track_sliding(-0.6, 0.3);
         CHECK(canon.step_sliding(0.3) == doctest::Approx(-0.6).epsilon(1e-12));
     }
 
     TEST_CASE("set_gains keeps v and retunes; set_limits moves the clamp; a bad value is refused") {
-        STSMCController<double> law{design::stsmc({.disturbance_bound = 2.0}, 1e-3)};
+        STSMCController<double> law{design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, 1e-3)};
         for (int k = 0; k < 100; ++k) {
             (void)law.step_sliding(0.5);
         }
@@ -362,13 +364,13 @@ TEST_SUITE("stsmc") {
     }
 
     TEST_CASE("a constexpr super-twisting design's Law: its gains members, retuned with set_gains; Law holds them as constants of the type") {
-        static constexpr auto    kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
+        static constexpr auto    kSt = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
         Law<kSt, float>::Tunable law;
         STSMCController<float>   held{kSt};
         static_assert(std::is_same_v<Law<kSt, float>::Dense, STSMCController<float>>);
         static_assert(sizeof(Law<kSt, float>::Tunable) < sizeof(STSMCController<float>)); // the classic algorithm and the true sign: no k_lin, no φ; no limits
         //! A design that smooths its sign holds φ and the 1/φ its tick scales by; one with the true sign holds neither.
-        static constexpr auto kSmoothed = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0, .phi = 0.05}, 1e-3);
+        static constexpr auto kSmoothed = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0, .phi = 0.05}, 1e-3);
         static_assert(sizeof(Law<kSmoothed, float>::Tunable) == sizeof(Law<kSt, float>::Tunable) + (2 * sizeof(float)));
         for (int k = 0; k < 20; ++k) {
             const float y = 0.01f * static_cast<float>(k);
@@ -407,5 +409,68 @@ TEST_SUITE("stsmc") {
         }
         fixed.track(0.5f, 1.0f, 0.3f);
         CHECK(fixed.step(1.0f, 0.3f) == doctest::Approx(0.5f).epsilon(1e-5));
+    }
+
+    TEST_CASE("b0 is the plant's input gain: carried into the gains, refused at 0 or not finite") {
+        const auto spec = design::stsmc({.disturbance_bound = 4.0, .b0 = -2.5}, 1e-3);
+        REQUIRE(spec.success);
+        CHECK(spec.gains.b0 == -2.5);
+        CHECK(spec.gains.k1 == doctest::Approx(1.5 * std::sqrt(4.0)));                                            // k₁ and k₂ act on ṡ: b₀ leaves them as they are
+        CHECK(design::stsmc({.disturbance_bound = 4.0}, 1e-3).status == design::DesignStatus::invalid_parameter); // left out: 0
+        CHECK(design::stsmc({.disturbance_bound = 4.0, .b0 = runtime_inf()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = runtime_nan()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.k1 = 1e300, .k2 = 2.2, .b0 = 1e-300}, 1e-3).status == design::DesignStatus::invalid_parameter); // k₁/b₀ overflows
+
+        STSMCController<double> law{spec};
+        CHECK(law.gains().b0 == -2.5);
+        auto g = law.gains();
+        g.b0 = 0.0;
+        CHECK_FALSE(law.set_gains(g));
+        CHECK(law.gains().b0 == -2.5);
+        g.b0 = 0.5;
+        REQUIRE(law.set_gains(g));
+        CHECK(law.gains().b0 == 0.5);
+    }
+
+    TEST_CASE_TEMPLATE("b0 scales the command: the law on b0 is the law of k1/b0 and k2/b0 on b0 = 1", T, float, double) {
+        //! The tick multiplies by k₁/b₀ and k₂/b₀, formed where the gains are set.
+        const T            Ts = static_cast<T>(1e-3);
+        STSMCController<T> scaled{design::stsmc({.k1 = T{3}, .k2 = T{5}, .b0 = T{4}, .lambda = T{2}}, Ts)};
+        STSMCController<T> unit{design::stsmc({.k1 = T{3} / T{4}, .k2 = T{5} / T{4}, .b0 = T{1}, .lambda = T{2}}, Ts)};
+        for (int k = 0; k < 50; ++k) {
+            const T y = static_cast<T>(0.02) * static_cast<T>(k);
+            CHECK(within_ulps(scaled.step(T{1}, y), unit.step(T{1}, y), T{16}, T{1}));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("the law holds a plant with an input gain, a reverse-acting one included", T, float, double) {
+        //! ṡ = b₀u + d with a constant load d: s goes to 0, and v to the command that cancels it, −d/b₀.
+        const T Ts = static_cast<T>(1e-3);
+        for (const T b0 : {T{2}, static_cast<T>(-1.5), static_cast<T>(0.25)}) {
+            CAPTURE(b0);
+            STSMCController<T> c{design::stsmc({.disturbance_bound = T{2}, .b0 = b0}, Ts)};
+            REQUIRE(c.valid());
+            const T d{1};
+            T       s{1};
+            for (int k = 0; k < 8000; ++k) { // 8 s
+                const T u = c.step_sliding(s);
+                s += Ts * ((b0 * u) + d);
+            }
+            CHECK(damp::abs(s) < static_cast<T>(1e-2));
+            CHECK(c.integral_state() == doctest::Approx(-d / b0).epsilon(0.02));
+        }
+
+        //! step(r, y) on ÿ = b₀u + d, reverse-acting: the position reaches the reference.
+        STSMCController<T> pos{design::stsmc({.disturbance_bound = T{2}, .b0 = static_cast<T>(-1.5), .lambda = T{5}}, Ts)};
+        T                  y{0};
+        T                  v{0};
+        for (int k = 0; k < 8000; ++k) {
+            const T u = pos.step(T{1}, y);
+            const T a = (static_cast<T>(-1.5) * u) + static_cast<T>(0.5);
+            y += Ts * v;
+            v += Ts * a;
+        }
+        CHECK(y == doctest::Approx(T{1}).epsilon(1e-2));
     }
 }

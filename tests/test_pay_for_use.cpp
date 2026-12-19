@@ -62,7 +62,7 @@ inline constexpr auto kPidAll = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40
 inline constexpr auto kPrBare = design::pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4);
 inline constexpr auto kLeadLagBare = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kSmcBare = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
-inline constexpr auto kStsmcBare = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
+inline constexpr auto kStsmcBare = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
 inline constexpr auto kAdrcBare = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kEscBare = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
 

@@ -174,7 +174,7 @@ TEST_SUITE("Cascade and SwitchedController") {
     TEST_CASE("SwitchedController hands a super-twisting law over too, now that it has track") {
         //! Only a PID had track(u, r, y): a super-twisting backup switched in started from v = 0.
         const auto pi_gains = design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, 1e-3);
-        const auto st = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
+        const auto st = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
         using PI = PIController<double>;
         using ST = STSMCController<double>;
         SwitchedController<PI, PI, ST, double> sw{PI{pi_gains}, PI{pi_gains}, ST{st}};

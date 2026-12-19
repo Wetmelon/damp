@@ -132,8 +132,11 @@ struct STSMCGainSet {
     static constexpr bool      smoothed = Smoothed; ///< φ is held
     static constexpr SisoShape siso = Shape;        ///< The command's limits held, and whether the design was checked
 
-    T                                                                                    k1{T{0}};     ///< Gain on |s|^½·sign(s)
-    T                                                                                    k2{T{0}};     ///< Integral gain on sign(s)
+    T                                                                                    k1{T{0}};     ///< Gain on |s|^½·sign(s), in units of ṡ
+    T                                                                                    k2{T{0}};     ///< Integral gain on sign(s), in units of ṡ per second
+    T                                                                                    b0{T{0}};     ///< Input gain b₀ in ṡ = b₀u + d
+    T                                                                                    g1{T{0}};     ///< k₁/b₀: what the tick multiplies |s|^½·sign(s) by, in u's units
+    T                                                                                    g2{T{0}};     ///< k₂/b₀: what the tick integrates sign(s) by, in u's units per second
     T                                                                                    lambda{T{0}}; ///< [1/s] Slope of the (r, y) form's surface
     T                                                                                    Ts{T{0}};     ///< [s] The tick's period
     T                                                                                    inv_ts{T{0}}; ///< 1/T_s: the (r, y) form's backward difference
@@ -142,21 +145,22 @@ struct STSMCGainSet {
 };
 
 /**
- * @brief The gain set of k₁, k₂, λ, k_lin, φ at the period @p Ts, or nullopt when a gain is
- *        outside its domain (k₁, k₂ finite and positive; λ, k_lin, φ finite and ≥ 0), a k_lin or a
- *        φ ≠ 0 where @p Linear or @p Smoothed leaves it out, Ts is not finite and positive, 1/T_s
- *        overflows, or a φ > 0 is too small to invert (boundary_layer_of)
+ * @brief The gain set of k₁, k₂, b₀, λ, k_lin, φ at the period @p Ts, or nullopt when a gain is
+ *        outside its domain (k₁, k₂ finite and positive; b₀ finite and non-zero, < 0 for a
+ *        reverse-acting plant; λ, k_lin, φ finite and ≥ 0), a k_lin or a φ ≠ 0 where @p Linear or
+ *        @p Smoothed leaves it out, Ts is not finite and positive, a coefficient (k₁/b₀, k₂/b₀,
+ *        1/T_s) overflows, or a φ > 0 is too small to invert (boundary_layer_of)
  */
 template<bool Linear = true, bool Smoothed = true, SisoShape Shape = SisoShape{}, typename T>
-[[nodiscard]] constexpr damp::optional<STSMCGainSet<T, Linear, Smoothed, Shape>> stsmc_gain_set(T k1, T k2, T lambda, T k_lin, T phi, T Ts) {
-    const bool in_domain = damp::finite_positive(k1) && damp::finite_positive(k2) && damp::finite_non_negative(lambda)
+[[nodiscard]] constexpr damp::optional<STSMCGainSet<T, Linear, Smoothed, Shape>> stsmc_gain_set(T k1, T k2, T b0, T lambda, T k_lin, T phi, T Ts) {
+    const bool in_domain = damp::finite_positive(k1) && damp::finite_positive(k2) && damp::finite_positive(damp::abs(b0)) && damp::finite_non_negative(lambda)
                         && damp::finite_non_negative(k_lin) && damp::finite_non_negative(phi) && damp::finite_positive(Ts);
     if (!in_domain || (!Linear && k_lin != T{0}) || (!Smoothed && phi != T{0})) {
         return damp::nullopt;
     }
-    STSMCGainSet<T, Linear, Smoothed, Shape> set{.k1 = k1, .k2 = k2, .lambda = lambda, .Ts = Ts, .inv_ts = T{1} / Ts};
+    STSMCGainSet<T, Linear, Smoothed, Shape> set{.k1 = k1, .k2 = k2, .b0 = b0, .g1 = k1 / b0, .g2 = k2 / b0, .lambda = lambda, .Ts = Ts, .inv_ts = T{1} / Ts};
     const auto                               layer = boundary_layer_of(phi);
-    if (!damp::isfinite(set.inv_ts) || !layer) {
+    if (!damp::isfinite(set.g1) || !damp::isfinite(set.g2) || !damp::isfinite(set.inv_ts) || !layer) {
         return damp::nullopt;
     }
     if constexpr (Linear) {

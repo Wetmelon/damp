@@ -58,9 +58,9 @@ inline constexpr auto rate_pi = design::pid(TransferFunction{.num = {b_u}, .den 
 inline constexpr auto angle_pi = design::pid(TransferFunction{.num = {1.0}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega = w_angle}, design::ActuatorLimits{.lower = {-w_cmd_max}, .upper = {w_cmd_max}});
 
 // Light-model SISO on θ
-inline constexpr auto adrc = design::adrc<2>({.wc = 8.0, .wo = 40.0, .b0 = b_u}, Ts, motor_limits);            // ω_c, ω_o, b₀
-inline constexpr auto smc = design::smc({.lambda = 10.0, .k = 8.0, .b0 = b_u, .phi = 0.05}, Ts, motor_limits); // λ, k, b₀, boundary layer φ
-inline constexpr auto stsmc = design::stsmc({.disturbance_bound = 4.0, .lambda = 10.0}, Ts, motor_limits);     // |ḋ| ≤ 4, surface slope λ
+inline constexpr auto adrc = design::adrc<2>({.wc = 8.0, .wo = 40.0, .b0 = b_u}, Ts, motor_limits);                   // ω_c, ω_o, b₀
+inline constexpr auto smc = design::smc({.lambda = 10.0, .k = 8.0, .b0 = b_u, .phi = 0.05}, Ts, motor_limits);        // λ, k, b₀, boundary layer φ
+inline constexpr auto stsmc = design::stsmc({.disturbance_bound = 4.0, .b0 = b_u, .lambda = 10.0}, Ts, motor_limits); // |ḋ| ≤ 4, b₀, surface slope λ
 
 // Full-state linear design: the same call, placed at s-plane poles or weighted (per second), and
 // with an integrator and a Kalman filter as options

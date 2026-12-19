@@ -38,19 +38,21 @@ namespace design {
 
 /**
  * @struct STSMCGains
- * @brief Specifies a super-twisting controller's gains k₁ and k₂, surface slope λ, linear gain k_lin,
- *        and smoothed-sign half-width φ.
+ * @brief Specifies a super-twisting controller's gains k₁ and k₂, plant input gain b₀, surface slope
+ *        λ, linear gain k_lin, and smoothed-sign half-width φ.
  *
  * Passed to `design::stsmc` when you tune `k1` and `k2` yourself, stored in `STSMCResult::gains`,
  * and retuned at run time with `STSMCController::gains()` and `set_gains()`:
- * `design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = 5.0}, Ts)`.
+ * `design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0, .lambda = 5.0}, Ts)`. `k1` and `k2` act on the
+ * sliding variable's rate ṡ = b₀u + d, and the law divides them by `b0` to form its command.
  *
  * @tparam T Scalar type (deduced from k1 when the type is named)
  */
 template<typename T = double>
 struct STSMCGains {
-    T                        k1{};     ///< Gain k₁ on √|s|·sign(s), > 0
-    damp::type_identity_t<T> k2{};     ///< Integral gain k₂ on sign(s), > 0
+    T                        k1{};     ///< Gain k₁ on √|s|·sign(s), in units of ṡ, > 0
+    damp::type_identity_t<T> k2{};     ///< Integral gain k₂ on sign(s), in units of ṡ per second, > 0
+    damp::type_identity_t<T> b0{};     ///< Plant input gain b₀ in ṡ = b₀u + d (ÿ = f + b₀u for step(r, y)), finite and nonzero (< 0 for a reverse-acting plant)
     damp::type_identity_t<T> lambda{}; ///< Slope λ of step(r, y)'s surface σ = −(λe + ė) [1/s], ≥ 0; 0 when you pass s to step_sliding(s) yourself
     damp::type_identity_t<T> k_lin{};  ///< Linear gain k_lin of the generalized algorithm, ≥ 0; 0 (default) is the classic algorithm
     damp::type_identity_t<T> phi{};    ///< Smoothed-sign half-width φ, ≥ 0; 0 (default) is the true sign. Exact for |s| ≥ φ, so |s| settles within about φ
@@ -68,16 +70,18 @@ struct STSMCGains {
  *
  * Passed to `design::stsmc`, which computes the gains by a standard sufficient choice (Levant;
  * Moreno and Osorio), @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, both multiplied by `gain_margin`:
- * `design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, Ts)`.
+ * `design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, Ts)`.
  *
- * The law has no input gain: it assumes @f$\dot s = u + d@f$. On a plant @f$\ddot y = f + b_0 u@f$,
- * divide its command by @f$b_0@f$, and give `L` in units of @f$b_0 u@f$ per second.
+ * The law runs on @f$\dot s = b_0 u + d@f$, with @f$b_0@f$ the plant's input gain, and divides its
+ * gains by it: give `L` in units of @f$\dot s@f$ per second, an acceleration per second on a plant
+ * @f$\ddot y = f + b_0 u@f$.
  *
  * @tparam T Scalar type (deduced from disturbance_bound when the type is named)
  */
 template<typename T = double>
 struct STSMCSpec {
-    T                        disturbance_bound{}; ///< Upper bound L on disturbance rate |ḋ|, > 0
+    T                        disturbance_bound{}; ///< Upper bound L on disturbance rate |ḋ|, in units of ṡ per second, > 0
+    damp::type_identity_t<T> b0{};                ///< Plant input gain b₀ in ṡ = b₀u + d (ÿ = f + b₀u for step(r, y)), finite and nonzero (< 0 for a reverse-acting plant)
     damp::type_identity_t<T> lambda{};            ///< Slope λ of step(r, y)'s surface [1/s], ≥ 0; 0 when you pass s to step_sliding(s) yourself
     damp::type_identity_t<T> k_lin{};             ///< Linear gain k_lin of the generalized algorithm, ≥ 0; 0 (default) is the classic algorithm
     damp::type_identity_t<T> phi{};               ///< Smoothed-sign half-width φ, ≥ 0; 0 (default) is the true sign
@@ -143,7 +147,7 @@ constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const 
     if (!damp::finite_positive(Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_sample_time);
     }
-    if (!limits.actuator.valid() || !limits.actuator_rate.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.lambda, gains.k_lin, gains.phi, Ts)) {
+    if (!limits.actuator.valid() || !limits.actuator_rate.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.b0, gains.lambda, gains.k_lin, gains.phi, Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_parameter);
     }
     STSMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
@@ -157,16 +161,17 @@ constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const 
  * @brief Designs a super-twisting controller from a bound on the matched disturbance's rate, deployed at Ts.
  *
  * Designs a super-twisting controller, a sliding mode with a continuous command. It is a
- * second-order sliding mode for a sliding variable of relative degree one, @f$\dot s = u + d@f$, and
+ * second-order sliding mode for a sliding variable of relative degree one, @f$\dot s = b_0 u + d@f$, and
  * rejects a matched disturbance of bounded rate, @f$|\dot d| \le L@f$, with finite-time convergence.
  * The discontinuity is under an integrator, so the command has none of the boundary-layer chattering
  * of a first-order SMC. `step(r, y)` builds the sliding variable from `e = r - y` and `lambda`, and
  * `step_sliding(s)` takes one you form yourself. Deploy as `Law<kRes, T>` or construct an
  * `STSMCController` from the result.
  *
- * The law's input gain is 1: `step(r, y)` assumes the plant @f$\ddot y = u + d@f$. On a plant with
- * an input gain, @f$\ddot y = f + b_0 u@f$, divide the command by @f$b_0@f$ before the plant, and
- * give the limits in units of @f$b_0 u@f$, an acceleration, and `L` in those units per second.
+ * Give the plant's input gain `b0`, negative for a reverse-acting plant: `step(r, y)` assumes
+ * @f$\ddot y = f + b_0 u@f$, and the law divides its gains by @f$b_0@f$, as `design::smc` divides its
+ * relay. The limits are in the command's units, and `L` in the units of @f$\dot s@f$ per second, an
+ * acceleration per second for `step(r, y)`.
  *
  * This overload takes the bound @f$L@f$ and sets @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, a
  * standard sufficient choice (Levant; Moreno and Osorio). It multiplies both by the spec's
@@ -182,12 +187,12 @@ constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const 
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, kTs,
+ * constexpr auto kSt = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, kTs,
  *                                    design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
  * static constinit Law<kSt, float> st; // each tick: u = st.step(r, y);
  * @endcode
  *
- * @param spec Bound L on |ḋ|, surface slope λ [1/s], linear gain k_lin, smoothed-sign half-width φ, and gain margin.
+ * @param spec Bound L on |ḋ|, plant input gain b₀, surface slope λ [1/s], linear gain k_lin, smoothed-sign half-width φ, and gain margin.
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref STSMCResult) holding the gains, initial limits, and sample period Ts.
@@ -199,18 +204,20 @@ constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const 
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `disturbance_bound` is not finite and positive, `gain_margin` is below 1 or
- *   not finite, `lambda`, `k_lin`, or `phi` is negative or not finite, or an `ActuatorLimits` or
- *   `ActuatorRateLimits` is not a box.
+ * - `invalid_parameter`: `disturbance_bound` is not finite and positive, `b0` is zero or not finite,
+ *   `gain_margin` is below 1 or not finite, `lambda`, `k_lin`, or `phi` is negative or not finite, a
+ *   coefficient (`k1/b0`, `k2/b0`, `1/Ts`) overflows, or an `ActuatorLimits` or `ActuatorRateLimits`
+ *   is not a box.
  *
  * @par Algorithm
  * The control law is
  * @f[
- *   u = -k_1\left(|s|^{1/2}\operatorname{sign}(s) + k_{\text{lin}}\, s\right) + v,\qquad
- *   \dot v = -k_2\left(\operatorname{sign}(s) + 3 k_{\text{lin}} |s|^{1/2}\operatorname{sign}(s) + 2 k_{\text{lin}}^2 s\right),
+ *   u = -\frac{k_1}{b_0}\left(|s|^{1/2}\operatorname{sign}(s) + k_{\text{lin}}\, s\right) + v,\qquad
+ *   \dot v = -\frac{k_2}{b_0}\left(\operatorname{sign}(s) + 3 k_{\text{lin}} |s|^{1/2}\operatorname{sign}(s) + 2 k_{\text{lin}}^2 s\right),
  * @f]
- * which is the classic super-twisting algorithm at @f$k_{\text{lin}} = 0@f$. The integral state
- * @f$v@f$ is what makes @f$u@f$ continuous. The runtime updates it by explicit Euler, so keep the
+ * which is the classic super-twisting algorithm on @f$\dot s = b_0 u + d@f$ at
+ * @f$k_{\text{lin}} = 0@f$. The integral state @f$v@f$, in the command's units, is what makes
+ * @f$u@f$ continuous. The law forms @f$k_1/b_0@f$ and @f$k_2/b_0@f$ once, where the gains are set. The runtime updates it by explicit Euler, so keep the
  * gains matched to the sample rate. Noise on @f$s@f$ is the main source of chattering on real
  * hardware: if you differentiate a noisy signal to form @f$s@f$, filter it first, or supply
  * @f$s@f$ directly.
@@ -227,6 +234,7 @@ constexpr STSMCResult<T> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... op
     const auto gains = in_domain ? STSMCGains<T>{
                                        .k1 = spec.gain_margin * static_cast<T>(1.5) * damp::sqrt(L),
                                        .k2 = spec.gain_margin * static_cast<T>(1.1) * L,
+                                       .b0 = spec.b0,
                                        .lambda = spec.lambda,
                                        .k_lin = spec.k_lin,
                                        .phi = spec.phi,
@@ -239,16 +247,16 @@ constexpr STSMCResult<T> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... op
  * @brief Designs a super-twisting controller from the gains k₁ and k₂ you choose, deployed at Ts.
  *
  * Use this overload when you tune `k1` and `k2` yourself, without the disturbance bound:
- * `design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = 5.0}, kTs)`. It takes the same options as the
- * `STSMCSpec` overload and is refused in the same way.
+ * `design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0, .lambda = 5.0}, kTs)`. It takes the same options as
+ * the `STSMCSpec` overload and is refused in the same way.
  *
- * @param gains Gains k₁ and k₂, surface slope λ [1/s], linear gain k_lin, and smoothed-sign half-width φ.
+ * @param gains Gains k₁ and k₂, plant input gain b₀, surface slope λ [1/s], linear gain k_lin, and smoothed-sign half-width φ.
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref STSMCResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
- * - `invalid_parameter`: `k1` or `k2` is not finite and positive.
+ * - `invalid_parameter`: `k1` or `k2` is not finite and positive, or `b0` is zero or not finite.
  */
 template<typename T, typename... Opts>
 constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
@@ -262,14 +270,14 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * @brief Runs a super-twisting controller, a sliding mode with a continuous command.
  *
  * It drives a sliding variable s to 0 in finite time against a disturbance whose rate is bounded.
- * It is for a sliding variable of relative degree 1, `ṡ = u + d`, with an input gain of 1: on a
- * plant `ÿ = f + b0·u`, divide the command by `b0`. The switching term is integrated into the state
- * v, so the command is continuous and needs no boundary layer. The output is the sliding-mode part
+ * It is for a sliding variable of relative degree 1, `ṡ = b0·u + d`, with b0 the design's input
+ * gain. The switching term is integrated into the state v, so the command is continuous and needs no
+ * boundary layer. The output is the sliding-mode part
  * alone: add a feedforward separately.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * static constinit STSMCController sta{design::stsmc({.disturbance_bound = 2.0}, kTs).as<float>()}; // |ḋ| ≤ 2
+ * static constinit STSMCController sta{design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0}, kTs).as<float>()}; // |ḋ| ≤ 2
  * // each tick, s your sliding variable:
  * float u = sta.step_sliding(s);
  * @endcode
@@ -277,8 +285,8 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * @par Ticks
  * - `step_sliding(s)` takes the sliding variable you form yourself.
  * - `step(r, y)` forms it from the error `e = r − y`, as `σ = −(λ·e + ė)` with ė the backward
- *   difference. This is the surface of an @ref SMCController, signed so that `σ̇ = u + d` for the
- *   plant `ÿ = u + d`.
+ *   difference. This is the surface of an @ref SMCController, signed so that `σ̇ = b0·u + d` for
+ *   the plant `ÿ = b0·u + d`.
  *
  * Each has its form of `track`: `track_sliding(u, s)` and `track(u, r, y)`.
  *
@@ -300,7 +308,7 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * | step(r, y), step_sliding(s) | one tick, on the error or on your sliding variable |
  * | track(u, r, y), track_sliding(u, s) | in place of each while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
- * | gains(), set_gains(g) | the gains in force (`design::STSMCGains`); changes them at run time |
+ * | gains(), set_gains(g) | `k1`, `k2`, `b0`, `lambda`, `k_lin`, and `phi` in force (`design::STSMCGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::STSMCLimits`); changes them at run time |
  * | integral_state() | the integral state v |
  * | last_command(), sample_time() | the last command; the sample period |
@@ -308,8 +316,8 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  *
  * @par Algorithm
  * @f[
- *   u = -k_1\bigl(|s|^{1/2}\operatorname{sign}(s) + k_{lin}\,s\bigr) + v,\qquad
- *   \dot v = -k_2\bigl(\operatorname{sign}(s) + 3 k_{lin}\,|s|^{1/2}\operatorname{sign}(s) + 2 k_{lin}^2\,s\bigr) .
+ *   u = -\frac{k_1}{b_0}\bigl(|s|^{1/2}\operatorname{sign}(s) + k_{lin}\,s\bigr) + v,\qquad
+ *   \dot v = -\frac{k_2}{b_0}\bigl(\operatorname{sign}(s) + 3 k_{lin}\,|s|^{1/2}\operatorname{sign}(s) + 2 k_{lin}^2\,s\bigr) .
  * @f]
  * With @f$k_{lin} = 0@f$ this is Levant's super-twisting algorithm. With @f$k_{lin} > 0@f$ the
  * generalized form adds linear damping, for a noisy plant or one of higher order. The state @f$v@f$
@@ -382,9 +390,9 @@ public:
      * @brief Runs one tick on the sliding variable @p s and returns the command.
      *
      * v advances by one explicit-Euler step of the sample period. The step enters the next command,
-     * so behind a clamp v holds at most one step, `k2·Ts`, past the limit.
+     * so behind a clamp v holds at most one step, `|k2/b0|·Ts`, past the limit.
      *
-     * @param s The sliding variable, of relative degree 1: ṡ = u + d
+     * @param s The sliding variable, of relative degree 1: ṡ = b0·u + d
      * @return The command u, inside the limits; 0 on a law that is not `valid()`
      */
     [[nodiscard]] constexpr T step_sliding(T s) {
@@ -397,7 +405,7 @@ public:
         const T sign_s = sign_of(s);
         const T sqrt_s = damp::sqrt(abs_s);
 
-        const T          u_unsat = -(k_->k1 * proportional(s, sign_s, sqrt_s)) + v_;
+        const T          u_unsat = -(k_->g1 * proportional(s, sign_s, sqrt_s)) + v_;
         const Clamped<T> u = cmd_.emit_with_side(u_unsat); // the move's box over T_s, then the input's
 
         // φ₂ = sign(s) + 3·k_lin·|s|^½·sign(s) + 2·k_lin²·s  (= classic sign(s) when k_lin = 0,
@@ -407,7 +415,7 @@ public:
             phi2 = sign_s + (T{3} * k_->k_lin * sqrt_s * sign_s) + (T{2} * k_->k_lin * k_->k_lin * s);
         }
         v_base_ = v_;
-        v_ += -k_->k2 * phi2 * k_->Ts; // explicit-Euler integral
+        v_ += -k_->g2 * phi2 * k_->Ts; // explicit-Euler integral
         detail::hold_against_clamp(v_, v_base_, u.side, u.value - u_unsat);
         return u.value;
     }
@@ -416,10 +424,10 @@ public:
      * @brief Runs one tick on the sliding variable of the error r − y and returns the command.
      *
      * It forms `σ = −(λ·e + ė)` with `e = r − y` and ė the backward difference, 0 on the first
-     * tick, and calls `step_sliding(σ)`. For the plant `ÿ = u + d` this surface obeys
-     * `σ̇ = u + (d − λ·ė − r̈)`, the sign `step_sliding` assumes, so a positive error gives a
-     * positive command, as on a PID. On a plant with another input gain, scale u, or call
-     * `step_sliding(s)` with a surface of your own.
+     * tick, and calls `step_sliding(σ)`. For the plant `ÿ = b0·u + d` this surface obeys
+     * `σ̇ = b0·u + (d − λ·ė − r̈)`, the sign `step_sliding` assumes, so a positive error gives a
+     * command of the sign of b0, as on a PID. For another surface, call `step_sliding(s)` with your
+     * own.
      *
      * @param r Reference
      * @param y Measurement
@@ -447,7 +455,7 @@ public:
             return;
         }
         const T sign_s = sign_of(s);
-        v_ = cmd_.saturate(u) + (k_->k1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
+        v_ = cmd_.saturate(u) + (k_->g1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
         v_base_ = v_;
         cmd_.hand_over(u);
     }
@@ -489,7 +497,7 @@ public:
     /** @brief Returns the command of the last tick, or the input the last `track` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Returns the integral state v, which settles at minus the disturbance d. */
+    /** @brief Returns the integral state v, in the command's units, which settles at −d/b₀: the command that cancels the disturbance d. */
     [[nodiscard]] constexpr T integral_state() const { return v_; }
 
     /**
@@ -512,7 +520,7 @@ public:
 
     /** @brief Returns the gains in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr design::STSMCGains<T> gains() const {
-        design::STSMCGains<T> g{k_->k1, k_->k2, k_->lambda, T{0}, T{0}};
+        design::STSMCGains<T> g{.k1 = k_->k1, .k2 = k_->k2, .b0 = k_->b0, .lambda = k_->lambda};
         if constexpr (kLinear) {
             g.k_lin = k_->k_lin;
         }
@@ -525,8 +533,9 @@ public:
     /**
      * @brief Changes the gains, from the next tick on, and keeps v.
      *
-     * Refused (false, nothing changed) for a `k1` or a `k2` that is not finite and positive, or a
-     * `lambda`, a `k_lin`, or a `phi` that is below 0 or not finite. A `Law<kRes, T>::Tunable` also
+     * Refused (false, nothing changed) for a `k1` or a `k2` that is not finite and positive, a `b0`
+     * that is 0 or not finite, a `lambda`, a `k_lin`, or a `phi` that is below 0 or not finite, or a
+     * coefficient (`k1/b0`, `k2/b0`) that overflows. A `Law<kRes, T>::Tunable` also
      * refuses a `k_lin` or a `phi` other than 0 where its design has 0, which `::Dense` takes. A
      * `Law<kRes, T>`, whose gains are constants of the type, has no `set_gains`.
      *
@@ -578,7 +587,7 @@ public:
 private:
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::STSMCGains<T>& g, T Ts) {
-        const auto set = detail::stsmc_gain_set<kLinear, kSmoothed, GainSet::siso>(g.k1, g.k2, g.lambda, g.k_lin, g.phi, Ts);
+        const auto set = detail::stsmc_gain_set<kLinear, kSmoothed, GainSet::siso>(g.k1, g.k2, g.b0, g.lambda, g.k_lin, g.phi, Ts);
         if (!set) {
             return false;
         }
@@ -653,7 +662,7 @@ struct law_family<design::STSMCResult<U>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = Res.template as<T>();
-        return stsmc_gain_set<(Res.gains.k_lin != U{0}), (Res.gains.phi != U{0}), siso_shape_of(Res.limits)>(d.gains.k1, d.gains.k2, d.gains.lambda, d.gains.k_lin, d.gains.phi, d.Ts);
+        return stsmc_gain_set<(Res.gains.k_lin != U{0}), (Res.gains.phi != U{0}), siso_shape_of(Res.limits)>(d.gains.k1, d.gains.k2, d.gains.b0, d.gains.lambda, d.gains.k_lin, d.gains.phi, d.Ts);
     }
 };
 

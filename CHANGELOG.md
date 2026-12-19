@@ -105,6 +105,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `design::dob` and `DOB` are the disturbance observer an engineer expects, Ohnishi's Pₙ⁻¹·Q on a nominal plant (they were `classical_dob` and `ClassicalDOB`, with `DOBSpec{.q_bandwidth}`), and the observer that integrates your own prediction's error is `design::innovation_dob` and `InnovationDOB`, with `InnovationDOBSpec` and `InnovationDOBResult` (#549).
 - Breaking: every estimator reads its disturbance estimate with `disturbance_estimate()`, which `ESO` and `DOB` called `disturbance()`, and `InnovationDOB` reads its last innovation with `innovation()`, in place of `state()` (#549).
 - Breaking: `project_affine`, `cbf_relative_degree_1`, `CBFConstraint`, `QPStatus`, `QPResult`, `ActiveSetResult`, `TwoSidedRows`, and `unbounded_bound` move from `design::` to `damp::`, beside `project_box` and the runtimes that report them, since they run on a tick: drop the `design::` (#548).
+- Breaking: `design::STSMCSpec` and `design::STSMCGains` take the plant's input gain `.b0`, required as on `SMCGains` and `ADRCGains`, and the law divides its gains by it, so a plant ÿ = f + b₀u needs no division by hand; add `.b0 = 1.0` to keep a design as it was (#548).
 
 ### Fixed
 
