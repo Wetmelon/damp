@@ -173,19 +173,29 @@
     }
     if (side && q) {
         const tree = document.getElementById("tree"), box = document.getElementById("qres");
-        const all = (window.dampSearch || []).map(([href, name, where, about, more, known]) => ({
-            href, name, where, about, known: known.split(" "), low: name.toLowerCase(), // What an entry's kind adds to its fit: a name with no page, only its header on GitHub, comes after every one with, and a helper's type after a design.
+        const all = (window.dampSearch || []).map(([href, name, where, about, more, known, tasks, also]) => ({
+            href, name, where, about, known: known.split(" "), also: also.split(" "), low: name.toLowerCase(), // What an entry's kind adds to its fit: a name with no page, only its header on GitHub, comes after every one with, and a helper's type after a design.
             kind: href.includes("/blob/") ? 100 : where === "Spec" || where === "Example" ? 1.5 : /^(block|runtime)\..*#/.test(href) ? 0.5 : 0, // a member after its page, before a page whose name only starts so
-            parts: name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(), text: `${about} ${where} ${more}`.toLowerCase(),
+            parts: name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(), lede: about.toLowerCase(), tasks: tasks.toLowerCase(),
+            text: `${about} ${where} ${more} ${tasks}`.toLowerCase(),
         }));
-        const starts = w => new RegExp("(?:^|[^\\p{L}\\p{N}])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "u"); // a word that starts so: imu is not in maximum
-        // How well one word of the query fits an entry, 0 the best: its name here or elsewhere, the start of it, a word of it, the words about it, a part of its name. No fit: undefined.
-        const fit = (e, w, rx) => e.low === w ? 0 : e.known.includes(w) ? 0.25 : e.low.startsWith(w) ? 1 : rx.test(e.parts) ? 2 : rx.test(e.text) ? 3 : e.low.includes(w) && w.length > 3 ? 4 : undefined;
+        const quote = w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const starts = w => new RegExp("(?:^|[^\\p{L}\\p{N}])" + quote(w), "u"); // a word that starts so: imu is not in maximum
+        // How well one word of the query fits an entry, 0 the best: its name here or elsewhere, the start of it, a name a MATLAB® note gives it, a word of its name,
+        // of a task it is the tool for, of its summary, of the words about it, a part of its name. No fit: undefined.
+        const fit = (e, w, rx) => e.low === w ? 0 : e.known.includes(w) ? 0.25 : e.low.startsWith(w) ? 1 : e.also.includes(w) ? 1.5 : rx.test(e.parts) ? 2
+            : rx.test(e.tasks) ? 2.5 : rx.test(e.lede) ? 2.75 : rx.test(e.text) ? 3 : e.low.includes(w) && w.length > 3 ? 4 : undefined;
+        // A query of several words an entry has as a phrase: in its name or its summary's first words (what it is: "Designs a disturbance observer"),
+        // further in its summary, in a task, or in the words about it. At most that score, above the same words apart ("extended state observer"
+        // finds eso before ExtendedKalmanFilter). None: Infinity.
+        const phrased = (e, px, head) => px.test(e.parts) || head.test(e.lede) ? 0.5 : px.test(e.lede) ? 0.75 : px.test(e.tasks) ? 1 : px.test(e.text) ? 1.5 : Infinity;
         const find = query => {
             const ws = query.toLowerCase().split(/\s+/).filter(Boolean), rx = ws.map(starts), hits = [];
+            const phrase = ws.map(quote).join("[\\s_-]+"); // first-order, first_order
+            const px = new RegExp("(?:^|[^\\p{L}\\p{N}])" + phrase, "u"), head = new RegExp("^(?:\\S+\\s+){0,3}" + phrase, "u");
             all.forEach((e, i) => {
                 const fits = ws.map((w, k) => fit(e, w, rx[k]));
-                if (!fits.includes(undefined)) hits.push([fits.reduce((a, b) => a + b, 0) + e.kind, i, e]);
+                if (!fits.includes(undefined)) hits.push([Math.min(fits.reduce((a, b) => a + b, 0), ws.length > 1 ? phrased(e, px, head) : Infinity) + e.kind, i, e]);
             });
             return hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(h => h[2]);
         };

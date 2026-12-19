@@ -2686,9 +2686,12 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
 def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option_recs: list, spec_recs: list, headings: list[tuple[str, str, str]]) -> str:
     """search.js: an entry per page, per type and function of a block page, per heading of the docs, per example, and per public name without a
     page, each [its href, its name, where it is, its summary, more words that find it, the names it is known by elsewhere]. The words are a
-    page's lede, and what docs/find_a_tool.md says beside its name: the task, or the name MATLAB has for it, which is a name of its own."""
+    page's lede, and what docs/find_a_tool.md says beside its name: the task, or the name MATLAB has for it, which is a name of its own.
+    Then the tasks apart, which fit a word better than the rest of the text, and the names a MATLAB® note or a qualified name of the
+    table (`c2d` of a PID) gives, which fit worse than a name of its own."""
     words: dict[str, list[str]] = {}
     known: dict[str, list[str]] = {}
+    also: dict[str, list[str]] = {}
     for line in (ROOT / "docs" / "find_a_tool.md").read_text(encoding="utf-8").splitlines():
         cells = [x.strip() for x in line.strip().strip("|").split("|")]
         if not line.startswith("|") or len(cells) < 2 or set(cells[0]) <= set("-: "):
@@ -2696,8 +2699,9 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
         spans = [m.group(1) for x in re.findall(r"`([^`]+)`", cells[1]) if "/" not in x and (m := re.match(r"(?:\w+::)*(\w+)", x))]  # not a header, `damp/workbench.hpp`
         for i, name in enumerate(dict.fromkeys(spans)):
             words.setdefault(name, []).append(cells[0].replace("`", ""))
-            if len(cells) == 2 and i == 0:  # the table of names: the row's first answer is the tool for each of them
-                known.setdefault(name, []).extend(x.lower() for x in re.findall(r"`(\w+)`", cells[0]))
+            if len(cells) == 2 and i == 0:  # the table of names: the row's first answer is the tool for each of them, or one of them for a name it qualifies
+                for x, qualified in re.findall(r"`(\w+)`(\s+(?!or\b|and\b)\w)?", cells[0]):
+                    (also if qualified else known).setdefault(name, []).append(x.lower())
 
     # A runtime is also known by its aliases (StateFeedback: LQR) and its initials (ExtendedKalmanFilter: EKF).
     for n in (n for _, ns in CATEGORIES["runtime"] for n in ns):
@@ -2713,13 +2717,13 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
                 said = (re.findall(r"MATLAB®?['’]s\s+([A-Za-z]\w*)", text) + re.findall(r"\b([a-z]\w*)\(", text)
                         + re.findall(r"\b([A-Za-z]+\d\w*)\b", text)  # ss2tf, c2d, tf2ss
                         + [w for code in a.iter("code") for w in re.findall(r"\w+", "".join(t.text or "" for t in code.iter("literal")))])
-                known.setdefault(e.findtext("name") or "", []).extend(dict.fromkeys(w.lower() for w in said if w.lower() not in {"the", "a", "its", "function", "and"}))
+                also.setdefault(e.findtext("name") or "", []).extend(dict.fromkeys(w.lower() for w in said if w.lower() not in {"the", "a", "its", "function", "and"}))
 
     out: list[list[str]] = []
     seen: set[tuple[str, str]] = set()
 
     def add(href: str, name: str, where: str, summary: str, more: str = "") -> None:
-        out.append([href, name, where, plain_text(summary), " ".join([more, *words.get(name, [])]).strip(), " ".join(known.get(name, []))])
+        out.append([href, name, where, plain_text(summary), more.strip(), " ".join(dict.fromkeys(known.get(name, []))), " ".join(words.get(name, [])), " ".join(dict.fromkeys(also.get(name, [])))])
 
     for group, titles in TOPIC_GROUPS:
         if len(titles) > 1:
@@ -2786,7 +2790,7 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
     import gen_reference  # full_lists() has read it, from the repo root
     for name, _, domain, text, link in gen_reference.flat:
         if name not in have:
-            out.append([f"{GITHUB}/blob/main/{link}", name, domain, re.sub(r"\$?`\$?", "", text), " ".join(words.get(name, [])), ""])
+            out.append([f"{GITHUB}/blob/main/{link}", name, domain, re.sub(r"\$?`\$?", "", text), "", "", " ".join(words.get(name, [])), ""])
     return "window.dampSearch=" + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n"
 
 
