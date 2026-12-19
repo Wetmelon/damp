@@ -501,7 +501,7 @@ private:
         if constexpr (!discrete) {
             detail::sqrt_add_noise(S_, Gamma);
         }
-        detail::sqrt_time_update<true>(S_, Phi, Gamma);
+        detail::sqrt_time_update<detail::FactorShape::lower>(S_, Phi, Gamma);
     }
 
 

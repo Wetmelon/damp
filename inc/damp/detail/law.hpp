@@ -222,45 +222,44 @@ template<const auto& Res>
 concept constant_design = requires { typename damp::bool_constant<(Res.success || true)>; }; // reads it: a discarded read would pass for any object
 
 /**
- * @brief Whether a design a Law runs on constants succeeded (@p Success, its @p Status) and, for a
- *        result with a T_s, is discrete (@p Discrete, T_s > 0): anything else does not compile,
- *        and the first error names the status and what it means in words.
+ * @brief Whether the design @p Res a Law runs on constants succeeded: a failed one does not compile,
+ *        and the first error names its status and what it means in words.
  *
- * Its arguments are template arguments so that each refusal is a static_assert with its own
- * message: a status read at run time can only be named through the function a refusal calls
+ * The design is a template argument so that each refusal is a static_assert with its own message:
+ * a status read at run time can only be named through the function a refusal calls
  * (refuse_failed_design), which a compiler reports after a "non-constant condition" error.
  */
-template<bool Success, design::DesignStatus Status, bool Discrete = true>
+template<const auto& Res>
 [[nodiscard]] consteval bool constant_design_runs() {
     using enum design::DesignStatus;
-    if constexpr (Success) {
-        static_assert(Discrete, "Law<kRes, T>: kRes is a continuous design, with no sample time to run at (DesignStatus::invalid_sample_time). Design it at one, design::fn(plant, kTs, ...) on the continuous plant, or on a plant discretized first.");
-    } else if constexpr (Status == not_stabilizable) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_stabilizable: (A, B) cannot be stabilized, or the closed loop failed its stability test.");
-    } else if constexpr (Status == not_detectable) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_detectable: (A, C) cannot be detected, or the model with its disturbance states cannot.");
-    } else if constexpr (Status == not_converged) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_converged: an iteration cap was reached, the Schur form did not split, or a result overflowed the scalar.");
-    } else if constexpr (Status == singular) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::singular: B, R + B'SB or an innovation covariance is rank-deficient, or the target has no unique steady state.");
-    } else if constexpr (Status == bad_weights) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q or R is not positive semidefinite (R positive definite for a continuous plant's gain), a weight or noise entry is not finite, or a BrysonWeights or IntegralAction tolerance is not finite and positive.");
-    } else if constexpr (Status == not_placeable) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_placeable: pole placement cannot assign the poles given.");
-    } else if constexpr (Status == invalid_sample_time) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_sample_time: Ts is 0 or not finite, given with a discrete plant, or missing where the design needs one. A continuous plant's design takes one, design::fn(plant, kTs, ...); a discrete plant's takes none.");
-    } else if constexpr (Status == invalid_parameter) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_parameter: a scalar input is outside its domain, or a limit is not a box.");
-    } else if constexpr (Status == bad_index_lists) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_index_lists: a list of indices (a TrackedOutputs, an .outputs, a limit's .states or .outputs, an IntegralAction's .paired_inputs) lists an index the plant does not have, or one twice, or pairs an integrator with an input it does not move, an IntegralAction's or a disturbance model's .outputs lists an output the TrackedOutputs does not, or both list the same one. Each lists its own share of the tracked outputs: TrackedOutputs{{0, 1}}, IntegralAction{.Q = ..., .outputs = {0}}, InputDisturbance{{1}}. An IntegralAction on every tracked output follows the TrackedOutputs' order, or leaves .outputs out.");
-    } else if constexpr (Status == not_at_rest) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_at_rest: its plant is a linearization at a point where the model does not rest, f(x_op, u_op) is not 0 (LinearizationResult::drift), and a law about it would hold a point the plant leaves. Linearize at the point design::trim finds, design::linearize(f, h, design::trim(f, h, ...).operating_point). Where terms of f that cancel at the point round past the bound, give linearize the drift you take for rest, design::RestTolerance{.drift = {...}}.");
-    } else if constexpr (Status == output_offset) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::output_offset: its plant is a linearization without an OperatingPoint, at the origin and about no point, whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about no point reads y as it is and would take that offset for a deviation. Name the origin as the point: design::linearize(f, h, design::OperatingPoint{}).");
-    } else if constexpr (Status == non_finite_model) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::non_finite_model: an entry of the plant (A, B, C, D, G, or H), of a disturbance model's B_d or C_d, or of a measured disturbance's B_d is NaN or infinite.");
+    if constexpr (Res.success) {
+        return true;
+    } else if constexpr (Res.status == not_stabilizable) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::not_stabilizable: (A, B) cannot be stabilized, or the closed loop failed its stability test.");
+    } else if constexpr (Res.status == not_detectable) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::not_detectable: (A, C) cannot be detected, or the model with its disturbance states cannot.");
+    } else if constexpr (Res.status == not_converged) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::not_converged: an iteration cap was reached, the Schur form did not split, or a result overflowed the scalar.");
+    } else if constexpr (Res.status == singular) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::singular: B, R + B'SB or an innovation covariance is rank-deficient, or the target has no unique steady state.");
+    } else if constexpr (Res.status == bad_weights) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q or R is not positive semidefinite (R positive definite for a continuous plant's gain), a weight or noise entry is not finite, or a BrysonWeights or IntegralAction tolerance is not finite and positive.");
+    } else if constexpr (Res.status == not_placeable) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::not_placeable: pole placement cannot assign the poles given.");
+    } else if constexpr (Res.status == invalid_sample_time) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_sample_time: Ts is 0 or not finite, given with a discrete plant, or missing where the design needs one. A continuous plant's design takes one, design::fn(plant, kTs, ...); a discrete plant's takes none.");
+    } else if constexpr (Res.status == invalid_parameter) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_parameter: a scalar input is outside its domain, or a limit is not a box.");
+    } else if constexpr (Res.status == bad_index_lists) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::bad_index_lists: a list of indices (a TrackedOutputs, an .outputs, a limit's .states or .outputs, an IntegralAction's .paired_inputs) lists an index the plant does not have, or one twice, or pairs an integrator with an input it does not move, an IntegralAction's or a disturbance model's .outputs lists an output the TrackedOutputs does not, or both list the same one. Each lists its own share of the tracked outputs: TrackedOutputs{{0, 1}}, IntegralAction{.Q = ..., .outputs = {0}}, InputDisturbance{{1}}. An IntegralAction on every tracked output follows the TrackedOutputs' order, or leaves .outputs out.");
+    } else if constexpr (Res.status == not_at_rest) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::not_at_rest: its plant is a linearization at a point where the model does not rest, f(x_op, u_op) is not 0 (LinearizationResult::drift), and a law about it would hold a point the plant leaves. Linearize at the point design::trim finds, design::linearize(f, h, design::trim(f, h, ...).operating_point). Where terms of f that cancel at the point round past the bound, give linearize the drift you take for rest, design::RestTolerance{.drift = {...}}.");
+    } else if constexpr (Res.status == output_offset) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::output_offset: its plant is a linearization without an OperatingPoint, at the origin and about no point, whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about no point reads y as it is and would take that offset for a deviation. Name the origin as the point: design::linearize(f, h, design::OperatingPoint{}).");
+    } else if constexpr (Res.status == non_finite_model) {
+        static_assert(Res.success, "Law<kRes, T>: kRes failed, DesignStatus::non_finite_model: an entry of the plant (A, B, C, D, G, or H), of a disturbance model's B_d or C_d, or of a measured disturbance's B_d is NaN or infinite.");
     } else {
-        static_assert(Success, "Law<kRes, T>: kRes failed.");
+        static_assert(Res.success, "Law<kRes, T>: kRes failed.");
     }
     return true;
 }
@@ -274,7 +273,19 @@ template<bool Success, design::DesignStatus Status, bool Discrete = true>
 template<const auto& Res>
 [[nodiscard]] consteval bool member_law_runs() {
     if constexpr (constant_design<Res>) {
-        return constant_design_runs<Res.success, Res.status>();
+        return constant_design_runs<Res>();
+    } else {
+        return true;
+    }
+}
+
+/** @brief Whether the design @p Res has a sample time to run at, T_s > 0: its own, or its model's for a filter; true for one that holds none. */
+template<const auto& Res>
+[[nodiscard]] consteval bool sampled_design() {
+    if constexpr (requires { Res.Ts; }) {
+        return Res.Ts > 0;
+    } else if constexpr (requires { Res.sys.Ts; }) { // a filter's, whose model holds it
+        return Res.sys.Ts > 0;
     } else {
         return true;
     }
@@ -289,12 +300,9 @@ template<const auto& Res>
 [[nodiscard]] consteval bool constant_design_checked() {
     if constexpr (!constant_design<Res>) {
         return true;
-    } else if constexpr (requires { Res.Ts; }) {
-        return constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>();
-    } else if constexpr (requires { Res.sys.Ts; }) { // a filter's, whose model holds it
-        return constant_design_runs<Res.success, Res.status, (Res.sys.Ts > 0)>();
     } else {
-        return constant_design_runs<Res.success, Res.status>();
+        static_assert(!Res.success || sampled_design<Res>(), "Law<kRes, T>: kRes is a continuous design, with no sample time to run at (DesignStatus::invalid_sample_time). Design it at one, design::fn(plant, kTs, ...) on the continuous plant, or on a plant discretized first.");
+        return constant_design_runs<Res>();
     }
 }
 

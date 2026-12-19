@@ -2380,7 +2380,7 @@ private:
         empty_ = NH;
         hold_limits();
         if (given_ && moved) {
-            detail::sqrt_time_update<true>(S_, art.A, art.process_factor);
+            detail::sqrt_time_update<detail::FactorShape::lower>(S_, art.A, art.process_factor);
             if (weigh_arrival(S_, NH)) {
                 return; // H factored with the weight
             }
@@ -2410,7 +2410,7 @@ private:
             return detail::sqrt_measurement_update(S_, xb, ColVec<NY, T>(y0 - (art.C * xb)), art.C, art.reading_factor, arrival_scale_);
         });
         x_bar = (art.A * x_bar) + (art.Ap_u * u0);
-        detail::sqrt_time_update<true>(S_, art.A, art.process_factor);
+        detail::sqrt_time_update<detail::FactorShape::lower>(S_, art.A, art.process_factor);
         taken = weigh_arrival(S_, 0) && taken;
         arrival_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
     }

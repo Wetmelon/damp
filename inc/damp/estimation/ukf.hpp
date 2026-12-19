@@ -721,7 +721,7 @@ private:
         for (size_t i = 0; i < N; ++i) {
             E(i, NX) = added * m[i];
         }
-        detail::triangularize<false>(W, E);
+        detail::triangularize<detail::FactorShape::dense>(W, E);
         return (center_weight_ >= T{0}) || detail::cholesky_downdate(W, ColVec<N, T>(m * root));
     }
 

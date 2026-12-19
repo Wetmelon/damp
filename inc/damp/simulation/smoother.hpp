@@ -72,7 +72,7 @@ concept unscented_filter = requires(const F& f) { f.params(); };
 /** @brief The lower-triangular factor of W Wᵀ + E Eᵀ, W read in full. */
 template<size_t N, size_t M, typename T>
 [[nodiscard]] Matrix<N, N, T> factor_of(Matrix<N, N, T> W, Matrix<N, M, T> E) {
-    detail::triangularize<false>(W, E);
+    detail::triangularize<detail::FactorShape::dense>(W, E);
     return W;
 }
 

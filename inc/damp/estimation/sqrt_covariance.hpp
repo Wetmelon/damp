@@ -376,6 +376,12 @@ constexpr void reflect_rows_below(Matrix<N, N, T>& W, Matrix<N, M, T>& E, size_t
     }
 }
 
+/** @brief The shape of the factor a triangularization reads beside W: dense, or zero above its diagonal (lower triangular or trapezoidal). */
+enum class FactorShape : uint8_t {
+    dense, ///< Read in full
+    lower, ///< E(i, j) = 0 for j > i, and not read there: the factor process_noise_factor() returns for NW ≥ NX
+};
+
 /**
  * @brief [W E] Θ = [S 0] for an orthogonal Θ: W becomes the lower-triangular S with
  *        S Sᵀ = W Wᵀ + E Eᵀ, by Householder reflections, in place
@@ -399,8 +405,8 @@ constexpr void reflect_rows_below(Matrix<N, N, T>& W, Matrix<N, M, T>& E, size_t
  * Cost: one square root per row and one division per row but the last, and about ⅔N³ + M N²
  * multiply-adds, or N³ for a lower-trapezoidal E with M = N.
  *
- * @tparam Trapezoid E(i, j) is zero for j > i and is not read there: the factor
- *                   process_noise_factor() returns for NW ≥ NX
+ * @tparam Shape E's: `lower` where E(i, j) is zero for j > i and is not read there, the factor
+ *               process_noise_factor() returns for NW ≥ NX
  * @param W N × N, read in full; on return lower triangular with a non-negative diagonal
  * @param E N × M; overwritten with the reflections' workspace
  * @param load load(E, i) at the start of step i: ColumnsInPlace, or ColumnsFrom Γ for a
@@ -410,11 +416,11 @@ constexpr void reflect_rows_below(Matrix<N, N, T>& W, Matrix<N, M, T>& E, size_t
  * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), §19.3 (error analysis of
  *      Householder computations)
  */
-template<bool Trapezoid, size_t N, size_t M, typename T, typename Load>
+template<FactorShape Shape, size_t N, size_t M, typename T, typename Load>
 constexpr void triangularize(Matrix<N, N, T>& W, Matrix<N, M, T>& E, const Load& load) {
     for (size_t i = 0; i < N; ++i) {
         load(E, i);
-        const size_t width = (Trapezoid && (i + 1 < M)) ? (i + 1) : M; // E's columns row i reaches
+        const size_t width = ((Shape == FactorShape::lower) && (i + 1 < M)) ? (i + 1) : M; // E's columns row i reaches
         T            tail{0};
         for (size_t j = i + 1; j < N; ++j) {
             tail += W(i, j) * W(i, j);
@@ -452,7 +458,7 @@ struct ColumnsInPlace {
 };
 
 /**
- * @brief Column i of a lower-trapezoidal E, its rows i…, from Γ: what triangularize<true>() reads
+ * @brief Column i of a lower-trapezoidal E, its rows i…, from Γ: what triangularize<FactorShape::lower>() reads
  *        first at its step i, loaded there, so E is never copied whole
  *
  * A trapezoidal E is read a column at a time: step i reaches columns 0 … i, and column i's rows
@@ -473,9 +479,9 @@ struct ColumnsFrom {
 };
 
 /** @brief triangularize() on an E already in place. */
-template<bool Trapezoid, size_t N, size_t M, typename T>
+template<FactorShape Shape, size_t N, size_t M, typename T>
 constexpr void triangularize(Matrix<N, N, T>& W, Matrix<N, M, T>& E) {
-    triangularize<Trapezoid>(W, E, ColumnsInPlace{});
+    triangularize<Shape>(W, E, ColumnsInPlace{});
 }
 
 /** @brief Columns of the process-noise factor of an NX-state model with NW noise inputs: NW when there are fewer inputs than states, else NX. */
@@ -500,7 +506,7 @@ template<size_t NX, size_t NW, typename T>
     Matrix<NX, NW, T> GL = G * Lq;
     if constexpr (noise_factor_is_triangular<NX, NW>) {
         Matrix<NX, NX, T> W{};
-        triangularize<false>(W, GL);
+        triangularize<FactorShape::dense>(W, GL);
         Gamma = W;
     } else {
         Gamma = GL;
@@ -642,7 +648,7 @@ constexpr void times_factor_in_place(const PatternMatrix<P, T, V>& A, Matrix<N, 
  * Cost for NX states, Γ lower triangular (NW ≥ NX): ½NX³ multiply-adds for A S and NX³ for the
  * triangularization, with NX square roots and divisions.
  *
- * @tparam Triangular Whether Γ is lower triangular (noise_factor_is_triangular)
+ * @tparam Shape Γ's: `lower` where it is lower triangular (noise_factor_is_triangular), else `dense`
  * @param S Factor of the covariance, lower triangular; updated in place
  * @param A State transition matrix, dense or on a pattern (its zeros then cost nothing in A S)
  * @param Gamma Factor of the process noise on the state, from process_noise_factor()
@@ -650,15 +656,15 @@ constexpr void times_factor_in_place(const PatternMatrix<P, T, V>& A, Matrix<N, 
  * @see "Discrete square root filtering: a survey of current techniques" (Kaminski, Bryson &
  *      Schmidt, 1971), IEEE TAC 16(6)
  */
-template<bool Triangular, size_t NX, size_t NQ, typename T, typename AMatrix>
+template<FactorShape Shape, size_t NX, size_t NQ, typename T, typename AMatrix>
 constexpr void sqrt_time_update(Matrix<NX, NX, T>& S, const AMatrix& A, const Matrix<NX, NQ, T>& Gamma) {
     times_factor_in_place(A, S);
-    if constexpr (Triangular) {
+    if constexpr (Shape == FactorShape::lower) {
         Matrix<NX, NQ, T> E{detail::unfilled}; // the reflections overwrite it: Γ's columns, loaded as they are reached
-        triangularize<true>(S, E, ColumnsFrom<NX, NQ, T>{Gamma});
+        triangularize<FactorShape::lower>(S, E, ColumnsFrom<NX, NQ, T>{Gamma});
     } else {
         Matrix<NX, NQ, T> E{Gamma}; // the reflections overwrite it: a dense Γ is read whole by the first
-        triangularize<false>(S, E);
+        triangularize<FactorShape::dense>(S, E);
     }
 }
 
@@ -672,7 +678,7 @@ constexpr void sqrt_time_update(Matrix<NX, NX, T>& S, const AMatrix& A, const Ma
 template<size_t NX, typename T>
 constexpr void sqrt_add_noise(Matrix<NX, NX, T>& S, const Matrix<NX, NX, T>& Gamma) {
     Matrix<NX, NX, T> E{detail::unfilled}; // the reflections overwrite it: Γ's columns, loaded as they are reached
-    triangularize<true>(S, E, ColumnsFrom<NX, NX, T>{Gamma});
+    triangularize<FactorShape::lower>(S, E, ColumnsFrom<NX, NX, T>{Gamma});
 }
 
 /** @brief @p CS = C S for a lower-triangular S and a dense C. */
@@ -1351,6 +1357,7 @@ using ::damp::detail::innovation_whitener;
 namespace damp::sim::detail {
 
 using ::damp::detail::covariance_of_factor;
+using ::damp::detail::FactorShape;
 using ::damp::detail::process_noise_factor;
 using ::damp::detail::sqrt_add_noise;
 using ::damp::detail::triangularize;

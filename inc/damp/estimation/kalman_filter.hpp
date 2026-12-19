@@ -648,7 +648,7 @@ template<const auto& Res, typename T>
 struct ConstantKalman {
     static constexpr bool constant = true;                                                                                 ///< The matrices are constants of the type
     static constexpr auto design = Res.template as<T>();                                                                   ///< The design, in the runtime's scalar
-    static_assert(constant_design_runs<design.success, design.status, (design.sys.Ts > 0)>());                             // a failed or continuous design does not compile
+    static_assert(constant_design_checked<design>());                                                                      // a failed or continuous design does not compile
     static constexpr auto       kA = design.sys.A;                                                                         ///< A
     static constexpr auto       kB = design.sys.B;                                                                         ///< B
     static constexpr auto       kC = design.sys.C;                                                                         ///< C
@@ -957,9 +957,9 @@ struct KalmanFilter {
         u_prev_ = u;
         x = (sys.A * x) + (sys.B * deviation(u));
         if constexpr (Store::constant) {
-            detail::sqrt_time_update<kTriangularNoise>(S_, sys.A, Store::kGamma);
+            detail::sqrt_time_update<kNoiseShape>(S_, sys.A, Store::kGamma);
         } else {
-            detail::sqrt_time_update<kTriangularNoise>(S_, sys.A, Gamma_);
+            detail::sqrt_time_update<kNoiseShape>(S_, sys.A, Gamma_);
         }
     }
 
@@ -1344,9 +1344,9 @@ private:
     [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x; }
 
 
-    static constexpr bool kTriangularNoise = detail::noise_factor_is_triangular<NX, NW>; ///< Whether Γ is lower triangular (NW ≥ NX) or the dense G Q½
-    static constexpr bool kBoxed = (ND > 0) && Store::boxed;                             ///< d̂ is clamped into a box after each update taken
-    static constexpr bool kBoxHeld = kBoxed && !Store::constant;                         ///< The box is a member, which set_limits moves
+    static constexpr detail::FactorShape kNoiseShape = detail::noise_factor_is_triangular<NX, NW> ? detail::FactorShape::lower : detail::FactorShape::dense; ///< Γ lower triangular (NW ≥ NX), or the dense G Q½
+    static constexpr bool                kBoxed = (ND > 0) && Store::boxed;                                                                                  ///< d̂ is clamped into a box after each update taken
+    static constexpr bool                kBoxHeld = kBoxed && !Store::constant;                                                                              ///< The box is a member, which set_limits moves
 
     using Box = detail::maybe<kBoxHeld, Bounds<ND, T>, detail::KalmanSlot::kalman_box>; ///< The box on d̂, where held as a member
 
@@ -1567,9 +1567,9 @@ private:
         }
         const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(reading(y) - ((sys.C * xhat) + (sys.D * deviation(u_prev_)))); };
         if constexpr (Store::constant) {
-            last_status_ = on_estimate<true>(innovation, sys.C, Store::kReadingFactor, gate);
+            last_status_ = on_estimate<Reading::own>(innovation, sys.C, Store::kReadingFactor, gate);
         } else {
-            last_status_ = on_estimate<true>(innovation, sys.C, Lr_, gate);
+            last_status_ = on_estimate<Reading::own>(innovation, sys.C, Lr_, gate);
         }
     }
 
@@ -1592,22 +1592,28 @@ private:
             last_status_ = UpdateStatus::refused;
             return;
         }
-        last_status_ = on_estimate<false>(innovation, C, detail::reading_noise_factor(R), gate); // an R that is not a covariance: fail closed
+        last_status_ = on_estimate<Reading::other>(innovation, C, detail::reading_noise_factor(R), gate); // an R that is not a covariance: fail closed
     }
+
+    /** @brief Which reading an update takes: the model's own, whose innovation innovation() reads, or another with its C and R. */
+    enum class Reading : uint8_t {
+        other, ///< A reading with its own C and R: its innovation is not kept
+        own,   ///< The model's own reading: its innovation is kept for innovation() when taken
+    };
 
     /**
      * @brief Carlson's update (detail::sqrt_measurement_update) with the innovation
      *        @p innovation(x̂), C dense or on its pattern and the reading's noise factor, on one
      *        stored x̂ (detail::correct_estimate): every update of the filter runs through here
      *
-     * @tparam Keep The model's own reading: its innovation is kept for innovation() when taken
+     * @tparam Which The reading: the model's own keeps its innovation for innovation() when taken
      */
-    template<bool Keep, typename Innovation, typename CMatrix, size_t NYS, typename Gate>
+    template<Reading Which, typename Innovation, typename CMatrix, size_t NYS, typename Gate>
     constexpr UpdateStatus on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise, const Gate& gate) {
         const UpdateStatus taken = detail::correct_estimate(x, [this, innovation, &C, &noise, &gate](ColVec<NX, T>& xhat) {
             const ColVec<NYS, T> nu = innovation(xhat);
             const UpdateStatus   status = detail::sqrt_measurement_update(S_, xhat, nu, C, noise, fit_, gate);
-            if constexpr (Keep) {
+            if constexpr (Which == Reading::own) {
                 if (status == UpdateStatus::ok) {
                     innov_ = nu; // a refused or rejected reading leaves the last one
                 }
