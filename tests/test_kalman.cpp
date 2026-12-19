@@ -88,7 +88,7 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and r
     REQUIRE(result.success);
 
     FixedGainObserver sskf{result};
-    static_assert(std::is_same_v<decltype(sskf), FixedGainObserver<1, 1, 1, double, 0, detail::HeldObserver<1, 1, 1, double, false, true, true>>>); // a Kalman design's: its NIS
+    static_assert(std::is_same_v<decltype(sskf), FixedGainObserver<1, 1, 1, double, 0, detail::HeldObserver<1, 1, 1, double, false, detail::ObserverParts::box | detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
     CHECK(sskf.valid());
     CHECK(sskf.gains()(0, 0) == doctest::Approx(result.M(0, 0)));
 

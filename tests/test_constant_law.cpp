@@ -560,10 +560,10 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kTwo, float>::Recursive) == sizeof(Law<kOne, float>::Recursive) + sizeof(float));
         using MaskedOne = detail::ObserverStore<kOne, float, 2, false>;
         using MaskedTwo = detail::ObserverStore<kTwo, float, 2, false>;
-        static_assert(sizeof(Law<kOne, float>::Tunable) == sizeof(Law<kOne, float>) + sizeof(MaskedOne::Model) + sizeof(MaskedOne::Gain) + sizeof(MaskedOne::Whitener));
-        static_assert(sizeof(Law<kTwo, float>::Tunable) == sizeof(Law<kTwo, float>) + sizeof(MaskedTwo::Model) + sizeof(MaskedTwo::Gain) + sizeof(MaskedTwo::Whitener));
-        using HeldOne = detail::HeldObserver<2, 1, 1, float, false, true, true>;
-        using HeldTwo = detail::HeldObserver<2, 1, 2, float, false, true, true>;
+        static_assert(sizeof(Law<kOne, float>::Tunable) == sizeof(Law<kOne, float>) + sizeof(MaskedOne::Model) + sizeof(MaskedOne::Gain) + sizeof(MaskedOne::Whitener) + sizeof(ColVec<2, float>)); // and x̂₀, a member
+        static_assert(sizeof(Law<kTwo, float>::Tunable) == sizeof(Law<kTwo, float>) + sizeof(MaskedTwo::Model) + sizeof(MaskedTwo::Gain) + sizeof(MaskedTwo::Whitener) + sizeof(ColVec<2, float>));
+        using HeldOne = detail::HeldObserver<2, 1, 1, float, false, detail::ObserverParts::box | detail::ObserverParts::whitener>;
+        using HeldTwo = detail::HeldObserver<2, 1, 2, float, false, detail::ObserverParts::box | detail::ObserverParts::whitener>;
         static_assert(
             sizeof(Law<kTwo, float>::Dense)
             == sizeof(Law<kOne, float>::Dense) + (sizeof(HeldTwo::Model) - sizeof(HeldOne::Model)) + (sizeof(HeldTwo::Gain) - sizeof(HeldOne::Gain)) + (sizeof(HeldTwo::Whitener) - sizeof(HeldOne::Whitener)) + sizeof(float)

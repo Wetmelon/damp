@@ -67,6 +67,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/masked_gains.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman_filter.hpp"   // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
@@ -84,15 +85,27 @@ namespace detail {
 
 /** @brief Which of the fixed-gain observer's optional members an Off stands in for (Off, maybe). */
 enum class ObserverSlot : uint8_t {
-    observer_input,     ///< FixedGainObserver's held input (a design whose D is 0)
-    observer_point,     ///< FixedGainObserver's operating point (a design about no point)
-    observer_box,       ///< FixedGainObserver's box on d̂ (no disturbance model, a law's observer, or a `constexpr` design that bounds none)
-    observer_box_about, ///< FixedGainObserver's box on d̂ less the anchor's d, which each update clamps into (no disturbance model, a law's observer, or a design that bounds none)
-    observer_whitener,  ///< FixedGainObserver's whitener of the innovation (a gain placed or given, or a law's observer)
-    observer_reading,   ///< FixedGainObserver's record of the reading nis() reads (as observer_whitener)
-    observer_rejected,  ///< FixedGainObserver's NIS of the reading a gate rejected (as observer_whitener)
-    observer_start,     ///< FixedGainObserver's x̂₀, which reset() returns to (a design without an InitialEstimate, or a `constexpr` design's, whose x̂₀ is a constant of the type)
+    observer_input,          ///< FixedGainObserver's held input (a design whose D is 0)
+    observer_point,          ///< FixedGainObserver's operating point (a design about no point)
+    observer_box,            ///< FixedGainObserver's box on d̂ (no disturbance model, a law's observer, or a `constexpr` design that bounds none)
+    observer_box_about,      ///< FixedGainObserver's box on d̂ less the anchor's d, which each update clamps into (no disturbance model, a law's observer, or a design that bounds none)
+    observer_whitener,       ///< FixedGainObserver's whitener of the innovation (a gain placed or given, or a law's observer)
+    observer_reading,        ///< FixedGainObserver's record of the reading nis() reads (as observer_whitener)
+    observer_rejected,       ///< FixedGainObserver's NIS of the reading a gate rejected (as observer_whitener)
+    observer_start,          ///< FixedGainObserver's x̂₀, which reset() returns to (a Law's, whose x̂₀ is a constant of the type)
+    observer_start_absolute, ///< FixedGainObserver's record that x̂₀ is an InitialEstimate's, which set_operating_point leaves where it is (an observer about no point, or on constants)
 };
+
+/** @brief What a FixedGainObserver on members holds beyond its model, its gain, and its start: each part a bit (detail/parts.hpp). */
+enum class ObserverParts : uint8_t {
+    none = 0,           ///< The model, the gain, and the start alone
+    box = 1U << 0,      ///< Its own box on d̂, which it clamps into (a law's observer leaves the box to the law; moot without disturbance states)
+    whitener = 1U << 1, ///< The whitener of a Kalman design's innovation covariance, for nis() and an InnovationGate
+};
+
+/** @brief ObserverParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<ObserverParts> = true;
 
 /** @brief The reading a FixedGainObserver's nis() reads: none since it was built or reset, the last one taken (its innovation()), or one a gate rejected (its NIS kept). */
 enum class WeighedReading : uint8_t {
@@ -122,26 +135,24 @@ namespace detail {
  *
  * @tparam Point  The point parameter: `false` for an observer about none, else the PointPlant the
  *                point is of, as the design's type names it (design::ObserverResult)
- * @tparam Boxed  The observer holds its own box on d̂ and clamps into it (a law's observer does not: the law holds the box; moot without disturbance states)
- * @tparam Fitted The observer holds the whitener of a Kalman design's innovation covariance, for nis() and a gate
- * @tparam Started The observer holds the x̂₀ of the design's InitialEstimate, which reset() returns to (without one it returns to 0, or to the point)
+ * @tparam Parts  What it holds beyond the model, the gain, and the start x̂₀, which a store on members always holds:
+ *                its own box on d̂, and a Kalman design's whitener (ObserverParts)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, auto Point = false, bool Boxed = true, bool Fitted = false, bool Started = false>
+template<size_t NX, size_t NU, size_t NY, typename T, auto Point = false, ObserverParts Parts = ObserverParts::box>
 struct HeldObserver {
-    static constexpr bool       constant = false;             ///< The matrices are members
-    static constexpr bool       point = about_point<Point>;   ///< The observer runs about an operating point, held as members
-    static constexpr auto       about = Point;                ///< The point parameter itself
-    static constexpr PointPlant plant = plant_about<Point>(); ///< The plant the point is of (zeros without one)
-    static constexpr bool       checked = false;              ///< The design is checked at run time: valid() reports it
-    static constexpr bool       feedthrough = true;           ///< D is held, any value: the observer holds the input for it
-    static constexpr bool       disturbance_limited = true;   ///< A law on it holds a box on d̂, unbounded by default (set_limits)
-    static constexpr bool       boxed = Boxed;                ///< The observer holds a box on d̂, unbounded by default (set_limits), and clamps into it
-    static constexpr bool       fitted = Fitted;              ///< The observer holds the whitener W, for nis() and an InnovationGate
-    static constexpr bool       started = Started;            ///< The design gave an x̂₀, which reset() returns to
-    static constexpr bool       start_held = Started;         ///< x̂₀ is a member
-    using Model = StateSpace<NX, NU, NY, T>;                  ///< A, B, C, D, and Ts
-    using Gain = Matrix<NX, NY, T>;                           ///< M
-    using Whitener = Matrix<NY, NY, T>;                       ///< W
+    static constexpr bool          constant = false;                             ///< The matrices are members
+    static constexpr bool          point = about_point<Point>;                   ///< The observer runs about an operating point, held as members
+    static constexpr auto          about = Point;                                ///< The point parameter itself
+    static constexpr PointPlant    plant = plant_about<Point>();                 ///< The plant the point is of (zeros without one)
+    static constexpr bool          checked = false;                              ///< The design is checked at run time: valid() reports it
+    static constexpr bool          feedthrough = true;                           ///< D is held, any value: the observer holds the input for it
+    static constexpr bool          disturbance_limited = true;                   ///< A law on it holds a box on d̂, unbounded by default (set_limits)
+    static constexpr ObserverParts parts = Parts;                                ///< What it holds beyond the model, the gain, and the start
+    static constexpr bool          boxed = has(Parts, ObserverParts::box);       ///< The observer holds a box on d̂, unbounded by default (set_limits), and clamps into it
+    static constexpr bool          fitted = has(Parts, ObserverParts::whitener); ///< The observer holds the whitener W, for nis() and an InnovationGate
+    using Model = StateSpace<NX, NU, NY, T>;                                     ///< A, B, C, D, and Ts
+    using Gain = Matrix<NX, NY, T>;                                              ///< M
+    using Whitener = Matrix<NY, NY, T>;                                          ///< W
     template<size_t NXE>
     using PointX = ColVec<NXE, T>; ///< The point's x, on the model before d
     using PointU = ColVec<NU, T>;  ///< The point's u
@@ -233,9 +244,9 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  *
  * @par Start
  * The observer starts from the design's InitialEstimate x̂₀, else from 0, or the point on a design about
- * one, and `reset()` returns there. A dense observer and a `::Tunable` hold x̂₀ as a member only where its design
- * gave one, so that `set_gains(res)` installs a redesign's and `set_operating_point(op)` leaves it where it is,
- * absolute, as the estimate; on a `Law<kRes, T>` x̂₀ is a constant of the type. `reset(x0)` restarts it elsewhere.
+ * one, and `reset()` returns there. A dense observer and a `::Tunable` hold x̂₀ as a member, NX entries, so that
+ * `set_gains(res)` installs a redesign's and `set_operating_point(op)` leaves it where it is, absolute, as the
+ * estimate; on a `Law<kRes, T>` x̂₀ is a constant of the type. `reset(x0)` restarts it elsewhere.
  *
  * @par Constant model
  * `Law<kRes, T>` of a `constexpr` design is this observer with its model and gain as constants of the type,
@@ -287,9 +298,11 @@ public:
     constexpr FixedGainObserver(const design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec, OP, S>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(usable(result.success, result.status, result.sys.Ts)) {
         static_assert(ND == 0 || NDR == ND, "The anchor's disturbance states are the design's.");
-        static_assert(!detail::starts_estimate(S) || Store::started, "This design starts from an InitialEstimate, which reset() returns to: let the observer deduce, FixedGainObserver obs{res}, or name Law<kRes, T>.");
         if constexpr (kStartHeld) {
             x0_ = detail::start_estimate_of(result).template as<T>();
+        }
+        if constexpr (kStartMoves) {
+            start_absolute_ = has(S, detail::FilterStart::estimate);
         }
         x_ = start_estimate(); // the anchor is 0
         static_assert(detail::same_about<OP, Store::about>(), "This observer runs about a point exactly when its design took one, of the same plant: let it deduce, FixedGainObserver obs{res}, or name Law<kRes, T>.");
@@ -340,14 +353,14 @@ public:
      *        starts from and reset() returns to.
      *
      * As the constructor without @p x0, which starts from 0, and as `KalmanFilter{sys, noise, x0, P0}` holds its
-     * start: the observer holds x0 as a member, NX entries.
+     * start.
      *
      * @param model The discrete model.
      * @param M     The innovation gain, x̂ ← x̂ + M·(y − C·x̂ − D·u).
      * @param x0    The estimate the observer starts from and reset() returns to.
      */
     template<size_t NW, size_t NV>
-        requires(!Store::constant && Store::start_held && !Store::point && ND == 0)
+        requires(!Store::constant && !Store::point && ND == 0)
     constexpr FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>& model, const Matrix<NX, NY, T>& M, const ColVec<NX, T>& x0)
         : FixedGainObserver(model, M) {
         x0_ = x0;
@@ -356,7 +369,7 @@ public:
 
     /** @brief Constructs the same observer, with its state, in another scalar, or from a Law<kRes, T> onto members. */
     template<typename U, typename S>
-        requires(damp::is_same_v<Store, detail::HeldObserver<NX, NU, NY, T, S::about, Store::boxed, Store::fitted, Store::started>> && (!Store::fitted || S::fitted) && (!S::started || Store::started))
+        requires(damp::is_same_v<Store, detail::HeldObserver<NX, NU, NY, T, S::about, Store::parts>> && (!Store::fitted || S::fitted))
     constexpr FixedGainObserver(const FixedGainObserver<NX, NU, NY, U, ND, S>& other) // NOLINT(google-explicit-constructor): a scalar conversion
         : sys_(other.model().template as<T>()),
           M_(other.gains().template as<T>()),
@@ -370,6 +383,9 @@ public:
         }
         if constexpr (kStartHeld) {
             x0_ = other.start_estimate().template as<T>();
+        }
+        if constexpr (kStartMoves) {
+            start_absolute_ = other.start_is_absolute();
         }
         if constexpr (ND > 0) {
             anchor_.x = other.anchor_.x.template as<T>();
@@ -777,7 +793,7 @@ public:
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename R>
-        requires(!Store::constant && detail::observer_result_for<R, NX, NU, NY, ND, Store::about> && (!Store::fitted || R::kKalman) && (detail::starts_estimate(R::kStart) == Store::started))
+        requires(!Store::constant && detail::observer_result_for<R, NX, NU, NY, ND, Store::about> && (!Store::fitted || R::kKalman))
     [[nodiscard]] constexpr bool set_gains(const R& result) {
         if (!result.success || !damp::finite_positive(result.sys.Ts)) {
             return false;
@@ -804,6 +820,9 @@ public:
         }
         if constexpr (kStartHeld) {
             x0_ = detail::start_estimate_of(result).template as<T>(); // the redesign's x̂₀, which reset() returns to
+        }
+        if constexpr (kStartMoves) {
+            start_absolute_ = has(R::kStart, detail::FilterStart::estimate);
         }
         if (!valid_) {
             x_ = start_estimate(); // an observer with no design before starts as the constructor starts it, its anchor 0
@@ -901,17 +920,28 @@ private:
     using Whitener = detail::maybe<kFitted, typename Store::Whitener, detail::ObserverSlot::observer_whitener>; ///< W: a member, or constants of the type
     using Weighed = detail::maybe<kFitted, detail::WeighedReading, detail::ObserverSlot::observer_reading>;     ///< The reading nis() reads
     using RejectedNis = detail::maybe<kFitted, T, detail::ObserverSlot::observer_rejected>;                     ///< The NIS of the reading a gate rejected
-    static constexpr bool kStartHeld = Store::start_held;                                                       ///< x̂₀ is a member: a dense observer of a design with an InitialEstimate
+    static constexpr bool kStartHeld = !Store::constant;                                                        ///< x̂₀ is a member, on every store but a Law's constants
     using Start = detail::maybe<kStartHeld, ColVec<NX, T>, detail::ObserverSlot::observer_start>;               ///< x̂₀ as stored, where a member
+    static constexpr bool kStartMoves = kStartHeld && Store::point;                                             ///< The point moves under x̂₀: an InitialEstimate's stays absolute, and the point itself is the start without one
+    using StartAbsolute = detail::maybe<kStartMoves, bool, detail::ObserverSlot::observer_start_absolute>;      ///< Whether x̂₀ is an InitialEstimate's, where the point moves
+
+    /** @brief Whether the start is an InitialEstimate's, absolute, which set_operating_point leaves where it is; else the start is the point. */
+    [[nodiscard]] constexpr bool start_is_absolute() const {
+        if constexpr (kStartMoves) {
+            return start_absolute_;
+        } else if constexpr (Store::constant) {
+            return Store::start_absolute;
+        } else {
+            return false;
+        }
+    }
 
     /** @brief The estimate the observer starts from and reset() returns to, as stored less the anchor: the design's x̂₀ less the point, else 0. */
     [[nodiscard]] constexpr ColVec<NX, T> start_estimate() const {
         if constexpr (kStartHeld) {
             return x0_;
-        } else if constexpr (Store::started) {
-            return Store::kX0;
         } else {
-            return {};
+            return Store::kX0;
         }
     }
 
@@ -1049,9 +1079,9 @@ private:
         for (size_t i = 0; i < NXE; ++i) {
             x_(i) += point_.x(i) - p.x(i); // the absolute estimate stays
         }
-        if constexpr (kStartHeld) {
+        if (start_absolute_) {
             for (size_t i = 0; i < NXE; ++i) {
-                x0_(i) += point_.x(i) - p.x(i); // and so does an InitialEstimate's x̂₀, which reset() returns to
+                x0_(i) += point_.x(i) - p.x(i); // and so does an InitialEstimate's x̂₀, which reset() returns to; without one the start is the point
             }
         }
         point_ = HeldPoint(p);
@@ -1195,6 +1225,7 @@ private:
     [[no_unique_address]] Whitener                                        W_{};                           ///< W, lower triangular, ‖W ν‖² the NIS (an observer of a Kalman design)
     [[no_unique_address]] RejectedNis                                     rejected_nis_{};                ///< The NIS of the reading a gate rejected, which nis() reads until the next reading taken (as W)
     [[no_unique_address]] Start                                           x0_{};                          ///< x̂₀ as stored, which reset() returns to (a dense observer of a design with an InitialEstimate)
+    [[no_unique_address]] StartAbsolute                                   start_absolute_{};              ///< x̂₀ is an InitialEstimate's, which set_operating_point leaves where it is (where the point moves)
 
     /** @brief A model without its noise inputs, in the observer's scalar. */
     template<typename U, size_t NW, size_t NV>
@@ -1382,9 +1413,8 @@ struct ObserverStore : ObserverMatrices<Res, T> {
             return false;
         }
     }(); ///< A Kalman design: the observer holds the whitener W, for nis() and a gate
-    static constexpr bool                    started = starts_estimate(damp::remove_cvref_t<decltype(Matrices::filter)>::kStart); ///< The design gave an x̂₀, which reset() returns to
-    static constexpr bool                    start_held = started && !Constant;                                                   ///< x̂₀ is a member on a ::Tunable, which set_gains(res) and set_operating_point(op) move, and a constant of the type, kX0, on the Law
-    static constexpr ColVec<Matrices::NX, T> kX0 = start_estimate_of(Matrices::filter);                                           ///< x̂₀ less the point, as stored (0 without an InitialEstimate)
+    static constexpr bool                    start_absolute = has(damp::remove_cvref_t<decltype(Matrices::filter)>::kStart, FilterStart::estimate); ///< x̂₀ is an InitialEstimate's
+    static constexpr ColVec<Matrices::NX, T> kX0 = start_estimate_of(Matrices::filter);                                                             ///< x̂₀ less the point, as stored (0 without an InitialEstimate)
 
     /**
      * @brief The whitener of the design's innovation covariance (innovation_whitener), formed in the design's own
@@ -1509,7 +1539,7 @@ struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY,
 template<size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S>
 struct law_family<design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP, S>> {
     template<const auto& Res, typename T>
-    using dense = FixedGainObserver<NX, NU, NY, T, ND, HeldObserver<NX, NU, NY, T, OP, true, design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>::kKalman, starts_estimate(S)>>; ///< On dense members, with its box, for a Kalman design its NIS, and an InitialEstimate's x̂₀
+    using dense = FixedGainObserver<NX, NU, NY, T, ND, HeldObserver<NX, NU, NY, T, OP, ObserverParts::box | part_if(design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>::kKalman, ObserverParts::whitener)>>; ///< On dense members, with its box, and for a Kalman design its NIS
     template<const auto& Res, typename T>
     using tunable = filter_on_design<Res, T, design_t<Res>, false>::type; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
@@ -1523,7 +1553,7 @@ struct law_family<design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP, S>
 /** @brief Deduce the runtime from its design, any kind, keeping the result's scalar and disturbance states: FixedGainObserver obs{design::observer(sys, spec)}; */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, detail::FilterStart S>
 FixedGainObserver(const design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP, S>&)
-    -> FixedGainObserver<NX, NU, NY, T, ND, detail::HeldObserver<NX, NU, NY, T, OP, true, design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>::kKalman, detail::starts_estimate(S)>>;
+    -> FixedGainObserver<NX, NU, NY, T, ND, detail::HeldObserver<NX, NU, NY, T, OP, detail::ObserverParts::box | detail::part_if(design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>::kKalman, detail::ObserverParts::whitener)>>;
 
 /** @brief From the model and an innovation gain: FixedGainObserver obs{sys, M}; */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -1531,8 +1561,7 @@ FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY,
 
 /** @brief From the model, an innovation gain, and the estimate it starts from and reset() returns to: FixedGainObserver obs{sys, M, x0}; */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const ColVec<NX, T>&)
-    -> FixedGainObserver<NX, NU, NY, T, 0, detail::HeldObserver<NX, NU, NY, T, false, true, false, true>>;
+FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const ColVec<NX, T>&) -> FixedGainObserver<NX, NU, NY, T>;
 
 
 } // namespace damp

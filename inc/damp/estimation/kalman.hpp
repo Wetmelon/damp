@@ -730,7 +730,7 @@ template<typename... Opts, size_t NX, size_t NU, size_t NY, typename T, size_t N
         }
     }();
     static_assert(kSized, "InitialCovariance's P0 is NX x NX on the filter's model: the plant's states, an InputDelay's delay states, an OutputDelay's late readings, then the disturbance states.");
-    using Out = ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP, filter_start(kEstimate, kCovariance && kKalmanStart)>;
+    using Out = ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP, part_if(kEstimate, FilterStart::estimate) | part_if(kCovariance && kKalmanStart, FilterStart::covariance)>;
     if constexpr (!kEstimate && !kCovariance) {
         return res;
     } else if constexpr (!kCount || !kKalmanStart || !kSized) {

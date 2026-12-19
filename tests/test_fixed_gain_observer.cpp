@@ -397,7 +397,7 @@ TEST_SUITE("FixedGainObserver") {
         REQUIRE(kf.success);
 
         FixedGainObserver obs{kf};
-        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<2, 1, 1, double, 0, damp::detail::HeldObserver<2, 1, 1, double, false, true, true>>>); // a Kalman design's: its NIS
+        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<2, 1, 1, double, 0, damp::detail::HeldObserver<2, 1, 1, double, false, damp::detail::ObserverParts::box | damp::detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
         CHECK((obs.gains() - kf.M).norm() == 0.0);
         const auto ev = compute_eigenvalues<2, double>(current_error(sys.A, sys.C, kf.M)).values;
         CHECK(ev[0].abs() < 1.0);
@@ -605,8 +605,8 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
 
     TEST_CASE("an observer inside a law holds no box of its own: the law clamps d̂") {
         using Dense = decltype(FixedGainObserver{kUnboxed.as<float>()});
-        using InLaw = FixedGainObserver<3, 1, 1, float, 1, damp::detail::HeldObserver<3, 1, 1, float, false, false>>; // the filter of an LQG's Law::Dense
-        static_assert(std::is_same_v<Dense, FixedGainObserver<3, 1, 1, float, 1, damp::detail::HeldObserver<3, 1, 1, float, false, true, true>>>);
+        using InLaw = FixedGainObserver<3, 1, 1, float, 1, damp::detail::HeldObserver<3, 1, 1, float, false, damp::detail::ObserverParts::none>>; // the filter of an LQG's Law::Dense
+        static_assert(std::is_same_v<Dense, FixedGainObserver<3, 1, 1, float, 1, damp::detail::HeldObserver<3, 1, 1, float, false, damp::detail::ObserverParts::box | damp::detail::ObserverParts::whitener>>>);
         static_assert(sizeof(InLaw) < sizeof(Dense)); // no box, no whitener, no NIS
     }
 
@@ -764,7 +764,7 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
         // A load of 1000 the box does not reach, the anchor on it: the dense observer, which holds an unbounded box and
         // clamps into it each update, runs bit for bit with one that holds none, and so does one clamped with
         // limit_disturbance each update, as a law clamps its filter's d̂.
-        using Unboxed = FixedGainObserver<3, 1, 1, T, 1, damp::detail::HeldObserver<3, 1, 1, T, false, false, true>>;
+        using Unboxed = FixedGainObserver<3, 1, 1, T, 1, damp::detail::HeldObserver<3, 1, 1, T, false, damp::detail::ObserverParts::whitener>>;
         FixedGainObserver  boxed{kUnboxed.template as<T>()};
         Unboxed            plain{kUnboxed.template as<T>()};
         Unboxed            clamped{kUnboxed.template as<T>()};
@@ -930,10 +930,10 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
         }
     }
 
-    TEST_CASE("an InitialEstimate left out costs the observer no memory on any store; on a Law x̂₀ and P₀ are constants of the type") {
+    TEST_CASE("a dense or ::Tunable observer holds x̂₀ either way, and on a Law x̂₀ and P₀ are constants of the type, so an InitialEstimate left out costs a Law nothing") {
         static_assert(sizeof(Law<kStartGiven, float>) == sizeof(Law<kStartBare, float>));
-        static_assert(sizeof(Law<kStartGiven, float>::Tunable) > sizeof(Law<kStartBare, float>::Tunable)); // x̂₀ a member only where given, which set_gains(res) moves
-        static_assert(sizeof(Law<kStartGiven, float>::Dense) > sizeof(Law<kStartBare, float>::Dense));     // x̂₀ a member only where given
+        static_assert(sizeof(Law<kStartGiven, float>::Tunable) == sizeof(Law<kStartBare, float>::Tunable)); // x̂₀ a member either way, which set_gains(res) moves
+        static_assert(sizeof(Law<kStartGiven, float>::Dense) == sizeof(Law<kStartBare, float>::Dense));     // x̂₀ a member either way
         static_assert(sizeof(Law<kStartBoth, float>::Recursive) == sizeof(Law<kStartBare, float>::Recursive));
         CHECK(true);
     }
@@ -974,11 +974,11 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
         const ColVec<2, T> x0{T{1.5}, T{-0.25}};
         FixedGainObserver  started{sys, M, x0};
         FixedGainObserver  bare{sys, M};
-        static_assert(sizeof(started) > sizeof(bare));
+        static_assert(damp::is_same_v<decltype(started), decltype(bare)>); // one type: x̂₀ is a member either way
         CHECK(started.state_estimate() == x0);
         for (int k = 0; k < 10; ++k) {
-            static_cast<void>(started.step(ColVec{T{0.3}}, ColVec{T{1}}));
-            static_cast<void>(bare.step(ColVec{T{0.3}}, ColVec{T{1}}));
+            static_cast<void>(started.step(ColVec{static_cast<T>(0.3)}, ColVec{T{1}}));
+            static_cast<void>(bare.step(ColVec{static_cast<T>(0.3)}, ColVec{T{1}}));
         }
         CHECK(started.state_estimate() != x0);
         started.reset();
