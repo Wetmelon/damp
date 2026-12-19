@@ -278,8 +278,8 @@ template<size_t NN, size_t ND, typename T>
  *        where left at 0
  * @return plant_status's for the plant's realization at Ts (invalid_sample_time for a discrete one
  *         or a Ts that is not finite and positive, bad_weights for an entry that is not finite);
- *         invalid_parameter for a TransferFunction with den[0] = 0, or a plant whose relative degree
- *         is not its order, so that no b₀ is the plant's; else ok
+ *         invalid_parameter for a `b0` that is not finite, a TransferFunction with den[0] = 0, or a
+ *         plant whose relative degree is not its order, so that no b₀ is the plant's; else ok
  */
 template<typename P, typename Gains>
 [[nodiscard]] constexpr DesignStatus chain_gains(const P& plant, chain_plant_scalar_t<P> Ts, Gains& g) {
@@ -290,6 +290,9 @@ template<typename P, typename Gains>
     }
     if (const DesignStatus st = plant_status(*sys, Ts, Domain::sampled); st != DesignStatus::ok) {
         return st;
+    }
+    if (!damp::isfinite(g.b0)) {
+        return DesignStatus::invalid_parameter; // before the test for 0, which a NaN may pass under -ffinite-math-only
     }
     if (g.b0 == T{0}) {
         g.b0 = chain_gain(plant);
