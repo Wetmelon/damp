@@ -17,7 +17,7 @@
  *   `OffDelayTimer`; a pulse of fixed width on an edge: `PulseTimer`;
  * - an event on a change: `RisingEdge` and `FallingEdge`;
  * - a trip that stays until it is reset: `Latch`, set-dominant by default, or
- *   `ResetDominantLatch`, where a reset wins;
+ *   `ResetDominantLatch`, `Latch<Dominant::reset>`, where a reset wins;
  * - a push-button that turns a mode on and off: `Toggle`; a count of events: `Counter`;
  * - run a task every so often, time out, or measure a time: `Periodic`, `Timeout`, and
  *   `Stopwatch`.
@@ -58,6 +58,12 @@
 
 namespace damp {
 
+/** @brief Names the input of a Latch that wins when both are true. */
+enum class Dominant : uint8_t {
+    reset, ///< Reset wins: q = ¬R ∧ (S ∨ q)
+    set,   ///< Set wins, so a trip overrides a clear: q = S ∨ (q ∧ ¬R)
+};
+
 namespace detail {
 
 // The steps of the edges, latches, and timers, written once: the blocks below keep their
@@ -78,10 +84,10 @@ namespace detail {
     return edge;
 }
 
-/** @brief Returns a latch's next state from @p q, set dominant (q = S ∨ (q ∧ ¬R)) or reset dominant (q = ¬R ∧ (S ∨ q)). */
-template<bool SetDominant>
+/** @brief Returns a latch's next state from @p q, set dominant (q = S ∨ (q ∧ ¬R)) or reset dominant (q = ¬R ∧ (S ∨ q)), as @p D says. */
+template<Dominant D>
 [[nodiscard]] constexpr bool latch_step(bool q, bool set, bool reset) {
-    if constexpr (SetDominant) {
+    if constexpr (D == Dominant::set) {
         return set || (q && !reset);
     } else {
         return !reset && (set || q);
@@ -160,15 +166,15 @@ private:
 
 /**
  * @brief Holds a bit that is set by one input and cleared by another.
- * @tparam SetDominant True if set wins when both inputs are true (the default, so a
- *         trip overrides a clear), false if reset wins.
+ * @tparam D The input that wins when both are true: Dominant::set (the default, so a trip
+ *           overrides a clear), or Dominant::reset.
  */
-template<bool SetDominant = true>
+template<Dominant D = Dominant::set>
 class Latch {
 public:
     /** @brief Updates the latch with the set and reset inputs and returns its state. */
     constexpr bool operator()(bool set, bool reset) {
-        q_ = detail::latch_step<SetDominant>(q_, set, reset);
+        q_ = detail::latch_step<D>(q_, set, reset);
         return q_;
     }
     /** @brief Returns the current state. */
@@ -181,7 +187,7 @@ private:
 };
 
 /** @brief Names the latch in which reset wins over set when both inputs are true. */
-using ResetDominantLatch = Latch<false>;
+using ResetDominantLatch = Latch<Dominant::reset>;
 
 /**
  * @brief Delays the rising edge of a signal: the output goes true once the input has been true for the delay, and false as soon as the input is false.

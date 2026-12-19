@@ -116,7 +116,7 @@ struct SR {
      * @return Current state
      */
     constexpr bool operator()(bool S, bool R) {
-        Q1 = detail::latch_step<true>(Q1, S, R);
+        Q1 = detail::latch_step<Dominant::set>(Q1, S, R);
         return Q1;
     }
 
@@ -144,7 +144,7 @@ struct RS {
      * @return Current state
      */
     constexpr bool operator()(bool R, bool S) {
-        Q1 = detail::latch_step<false>(Q1, S, R);
+        Q1 = detail::latch_step<Dominant::reset>(Q1, S, R);
         return Q1;
     }
 
