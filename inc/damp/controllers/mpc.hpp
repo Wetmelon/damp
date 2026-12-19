@@ -195,6 +195,7 @@
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"   // IWYU pragma: export
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
+#include "damp/holds.hpp"               // IWYU pragma: export (MPC<…, Estimator, Holds::point>)
 #include "damp/law.hpp"                 // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
@@ -940,7 +941,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @tparam NH        Outputs held at y_ref (0: none, the regulator)
  * @tparam NDU       Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
  * @tparam Estimator The estimator: a FixedGainObserver, or NoEstimator on the measured state
- * @tparam OP        Whether the design runs about an operating point
+ * @tparam Parts     What the law holds beyond its QP: Holds::point about an operating point (Holds::none: no point)
  * @tparam NUC       Inputs with limits: NU, or 0 on the Law and the ::Tunable of a `constexpr`
  *                   design without an ActuatorLimits
  */
@@ -960,14 +961,14 @@ template<
     size_t NH = NY,
     size_t NDU = 0,
     typename Estimator = NoEstimator,
-    bool   OP = false,
+    Holds  Parts = Holds::none,
     size_t NUC = NU>
 class MPC
-    : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP, NUC>,
+    : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, Parts, NUC>,
       public detail::TickForms<
-          MPC<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator, OP, NUC>,
-          typename detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP, NUC>::TickShape> {
-    using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP, NUC>;
+          MPC<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator, Parts, NUC>,
+          typename detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, Parts, NUC>::TickShape> {
+    using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, Parts, NUC>;
     using Forms = detail::TickForms<MPC, typename Core::TickShape>; ///< The tick forms, shared with StateFeedback
 
     // detail::MPCCore's comment says how the QP is posed and how a design about a point is formed.
@@ -998,7 +999,7 @@ public:
      */
     template<typename Observer>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
-    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH, (OP ? NY : 0)>& result, const Solver& solver = Solver{}) : Core(result, solver) {}
+    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH, (Core::kPoint ? NY : 0)>& result, const Solver& solver = Solver{}) : Core(result, solver) {}
 
     /** @brief Takes the measurement @p m: the plant's state, or its outputs with an estimator. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
@@ -1092,13 +1093,13 @@ MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT
     NH,
     NDU,
     detail::runtime_estimator_t<Observer, T>,
-    (NYP > 0),
+    detail::part_if(NYP > 0, Holds::point),
     NUC>;
 
 /** @brief MPC law{res, AdmmSolver{}}: as MPC law{res}, with that solver policy, which it sizes. */
 template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, size_t NUC, typename Observer, typename Target, size_t NID, size_t NH, size_t NYP, typename Solver>
 MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU, NUC>, Observer, Target, NID, NH, NYP>&, const Solver&)
-    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Observer, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Observer, T>, (NYP > 0), NUC>;
+    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Observer, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Observer, T>, detail::part_if(NYP > 0, Holds::point), NUC>;
 
 namespace detail {
 
@@ -1136,7 +1137,7 @@ struct law_family<design::MPCResult<Art, Observer, Target, NID, NH, NYP>> {
         NH,
         Art::ndu,
         Estimator,
-        (NYP > 0),
+        part_if(NYP > 0, Holds::point),
         NUC>;
     template<const auto& Res>
     static constexpr bool members = damp::is_same_v<Observer, NoEstimator> && constant_design<Res>; ///< No filter to fold

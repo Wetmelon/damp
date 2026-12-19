@@ -28,6 +28,7 @@
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/holds.hpp"
 #include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
@@ -41,13 +42,13 @@ namespace damp {
 
 namespace detail {
 
-/** @brief Whether @p Design is a filter design of these sizes and scalar, with any noise inputs and any kind of gain spec, about a point exactly where @p Point. */
-template<typename Design, size_t NXK, size_t NU, size_t NY, typename T, size_t ND, bool Point>
+/** @brief Whether @p Design is a filter design of these sizes and scalar, with any noise inputs and any kind of gain spec, about a point exactly where @p Parts holds Holds::point. */
+template<typename Design, size_t NXK, size_t NU, size_t NY, typename T, size_t ND, Holds Parts>
 inline constexpr bool is_filter_design = false;
 
 /** @brief A design::observer result on NXK states, NU inputs, NY readings and ND disturbance states, any kind, about a point where the filter runs about one. */
-template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S, bool Point>
-inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec, OP, S>, NXK, NU, NY, T, ND, Point> = (about_point<OP> == Point);
+template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S, Holds Parts>
+inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec, OP, S>, NXK, NU, NY, T, ND, Parts> = (about_point<OP> == has(Parts, Holds::point));
 
 /** @brief The estimator a runtime MPC holds: none (the measurement is the state). */
 template<typename Estimator>
@@ -78,7 +79,7 @@ struct mpc_estimator_traits<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
 
     /** @brief The design results it is built from: design::observer's, of its sizes and scalar, about a point where the filter runs about one. */
     template<typename Design>
-    static constexpr bool built_from = is_filter_design<Design, NXK, NU, NY, T, ND, Store::point>;
+    static constexpr bool built_from = is_filter_design<Design, NXK, NU, NY, T, ND, part_if(Store::point, Holds::point)>;
 };
 
 /** @brief No measured state: the estimator holds the state. */
@@ -166,7 +167,7 @@ struct FreeMove {
  * @tparam NDU       Inputs with move limits (the design's ActuatorRateLimits: NU; 0: none, no Δu rows)
  * @tparam NUC       Inputs with limits: NU, or 0 on a `constexpr` design's Law<kRes, T> and
  *                   ::Tunable without an ActuatorLimits, which hold no u rows and no clamp on u
- * @tparam OP        Whether the design runs about an operating point (false: none, and no storage)
+ * @tparam Parts     What it holds beyond the QP: Holds::point about an operating point (Holds::none: no point, and no storage)
  *
  * About an operating point the QP works in deviations from it, as design::mpc built it, and every
  * boundary is absolute: the measured state, the filter's readings and estimate, y_ref and a Preview,
@@ -193,7 +194,7 @@ struct FreeMove {
  */
 template<
     size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, typename Solver, size_t NT_max, typename Estimator, size_t NXC = 0, size_t NYC = 0,
-    size_t NID = 0, size_t NH = 0, size_t NDU = 0, bool OP = false, size_t NUC = NU>
+    size_t NID = 0, size_t NH = 0, size_t NDU = 0, Holds Parts = Holds::none, size_t NUC = NU>
     requires damp::is_floating_point_v<T>
 class MPCCore {
     using Traits = detail::mpc_estimator_traits<Estimator>;
@@ -209,23 +210,23 @@ public:
     static_assert(!estimated || Traits::inputs == NU + ND, "The filter takes the inputs, then the measured disturbance: FixedGainObserver<NXK, NU + ND, …> of design::mpc with a MeasuredDisturbance.");
     static_assert(!estimated || NXE >= NXM, "The filter's model holds the law's, the delay states of late readings after it.");
 
-    static constexpr size_t NREF = NH;                     ///< References y_ref: one per output the target holds (0: a regulator)
-    static constexpr bool   kTarget = (NH + NDE + ND) > 0; ///< A steady-state target to store: of y_ref, or under a disturbance
-    static constexpr bool   kPoint = OP;                   ///< The design runs about an operating point
+    static constexpr size_t NREF = NH;                         ///< References y_ref: one per output the target holds (0: a regulator)
+    static constexpr bool   kTarget = (NH + NDE + ND) > 0;     ///< A steady-state target to store: of y_ref, or under a disturbance
+    static constexpr bool   kPoint = has(Parts, Holds::point); ///< The design runs about an operating point
     static_assert(NH <= NY, "The target holds at most every output: NH ≤ NY.");
-    static_assert(!estimated || Traits::point == OP, "The filter runs about the operating point exactly when the MPC does: let it deduce, MPC law{res}, or name Law<kRes, T>.");
+    static_assert(!estimated || Traits::point == kPoint, "The filter runs about the operating point exactly when the MPC does: let it deduce, MPC law{res}, or name Law<kRes, T>.");
 
-    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU, NUC>;                              ///< The QP: its disturbance channels [d̂; d]
-    using TargetResult = detail::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, detail::part_if(OP, detail::TargetParts::point)>; ///< The target per unit [d̂; d] and y_ref, its offset about a point
-    static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                                                ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
-    using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::LqSlot::disturbance_lim>;                          ///< d̂'s box, where held
-    using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                                                       ///< What limits() returns and set_limits() takes
+    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU, NUC>;                                  ///< The QP: its disturbance channels [d̂; d]
+    using TargetResult = detail::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, detail::part_if(kPoint, detail::TargetParts::point)>; ///< The target per unit [d̂; d] and y_ref, its offset about a point
+    static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                                                    ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
+    using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::LqSlot::disturbance_lim>;                              ///< d̂'s box, where held
+    using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                                                           ///< What limits() returns and set_limits() takes
 
     /** @brief The filter and its anchor, as the LQ laws' estimator: restart it with estimator.reset(x0, d0) (no storage on the measured state). */
     [[no_unique_address]] Estimator estimator{};
     /** @brief A design it is built from: the QP and the target, and @p Kalman, the estimator's design (NoEstimator without one). */
     template<typename Observer>
-    using ResultWith = design::MPCResult<Artifacts, Observer, TargetResult, NID, NH, (OP ? NY : 0)>;
+    using ResultWith = design::MPCResult<Artifacts, Observer, TargetResult, NID, NH, (kPoint ? NY : 0)>;
     static constexpr size_t NXA = Artifacts::NXA;
     static constexpr size_t NZ = Artifacts::NZ;
     static constexpr size_t NZ1 = Artifacts::NZ1;
@@ -386,7 +387,7 @@ public:
     template<typename Ref>
     constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<ND, T>& d) {
         hold_measured(d);
-        if constexpr (NDE > 0 && OP) {
+        if constexpr (NDE > 0 && kPoint) {
             const auto& ahead = reference_at(y_ref);                                                          // about the point: y_ref less its value there
             return record(point_anchored_impl(ahead, first_of(ahead), ColVec<NXE, T>{}, ColVec<NU, T>{}, d)); // under [d̂; d]
         } else if constexpr (NDE > 0 && ND > 0) {
@@ -436,7 +437,7 @@ public:
         const ColVec<NXM, T> ref = planned_state(x_ref, u_ref); // beside y_ref a difference from the target; a regulator's, absolute, less the point
         const auto&          ahead = reference_at(y_ref);       // about the point: y_ref less its value there
         hold_measured(d);
-        if constexpr (NDE > 0 && OP) {
+        if constexpr (NDE > 0 && kPoint) {
             return record(point_anchored_impl(ahead, first_of(ahead), detail::on_filter_model<NXE>(ref), u_ref, d)); // under [d̂; d]
         } else if constexpr (NDE > 0 && ND > 0) {
             target_.anchor(estimator, first_of(y_ref), detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
@@ -519,7 +520,7 @@ public:
         hold_measured(d);
         if constexpr (NDE > 0) {
             const auto ref = detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref));
-            if constexpr (OP) {
+            if constexpr (kPoint) {
                 static_cast<void>(anchor_about_point(reference_at(first_of(y_ref)), ref, u_ref, d)); // under [d̂; d], y_ref less its value at the point
             } else if constexpr (ND > 0) {
                 target_.anchor(estimator, first_of(y_ref), ref, u_ref, d); // under [d̂; d]
@@ -543,7 +544,7 @@ public:
         } else if constexpr (NID > 0) {
             x_ = MeasuredState{}; // no input on its way, as the held input
         }
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             applied_.emit(point_.u); // the held input at u_op: the deviation law's 0
             if constexpr (!estimated && NID > 0) {
                 x_ = point_.x; // the delay states at u_op, the plant at the point with them, as without a point they are 0
@@ -609,7 +610,7 @@ public:
      *        (a design that took one)
      */
     [[nodiscard]] constexpr design::OperatingPoint<NXP, NU, NY, T> operating_point() const
-        requires OP
+        requires kPoint
     {
         return {detail::leading<NXP>(point_.x), point_.u, point_.y};
     }
@@ -634,7 +635,7 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
-        requires(OP && (!estimated || requires(Estimator& e, const design::OperatingPoint<NXP, NU, NY, T>& p) { e.set_operating_point(p); }))
+        requires(kPoint && (!estimated || requires(Estimator& e, const design::OperatingPoint<NXP, NU, NY, T>& p) { e.set_operating_point(p); }))
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
         static_assert((GX == 0 || GX == NXP) && (GU == 0 || GU == NU) && (GY == 0 || GY == NY), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
         static_assert(GY == NY || !kPointOutput, "This law reads the point's y (its filter's readings, y_ref in y's units, or its output limits): give .y, as linearize's point holds it.");
@@ -753,14 +754,14 @@ private:
         ColVec<NY, T>                   y{};   ///< y_op
         [[no_unique_address]] Reference ref{}; ///< y_ref at the point (a target with y_ref)
     };
-    using Point = detail::maybe<OP, HeldPoint, detail::LqSlot::mpc_point>; ///< The operating point, where the design took one
+    using Point = detail::maybe<kPoint, HeldPoint, detail::LqSlot::mpc_point>; ///< The operating point, where the design took one
 
     static constexpr bool kPointOutput = estimated || NH > 0 || NYC > 0; ///< The law reads the point's y: its filter's readings, y_ref in y's units, the rows of an OutputLimits
 
     /** @brief A design's point as the law holds it (nothing without one). */
     template<typename Observer>
     [[nodiscard]] static constexpr Point point_of(const ResultWith<Observer>& result) {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             HeldPoint p{};
             if constexpr (NREF > 0) {
                 p.ref.map = result.reference_map;
@@ -786,7 +787,7 @@ private:
     /** @brief The absolute limits @p lim as the QP @p a's rows read them about the point @p p: less the point (mpc_limits_about), themselves without one. */
     template<size_t ND_>
     [[nodiscard]] static constexpr design::MPCLimits<NU, NXC, NYC, T, ND_, NDU> about_point(const design::MPCLimits<NU, NXC, NYC, T, ND_, NDU>& lim, const Artifacts& a, const Point& p) {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             return detail::mpc_limits_about(lim, a.constraints.y_outputs, a.constraints.x_states, p.x, p.u, p.y);
         } else {
             static_cast<void>(a);
@@ -797,7 +798,7 @@ private:
 
     /** @brief About an operating point, the law's memory as it starts: the held input, the input target and on a measured state each input delay state at u_op (the deviation law's 0). */
     constexpr void start_memory() {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             applied_.emit(point_.u);
             u_target_ = held_target(point_.u);
             if constexpr (!estimated) {
@@ -875,7 +876,7 @@ private:
      */
     template<typename Ref>
     constexpr ColVec<NU, T> point_anchored_impl(const Ref& ahead, const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
-        requires(NDE > 0 && OP)
+        requires(NDE > 0 && kPoint)
     {
         const auto            t = anchor_about_point(r0, x_ref, u_ref, d);
         const auto            x_dev = detail::leading<NXM>(detail::Access::at_command(estimator));
@@ -901,7 +902,7 @@ private:
      * @return The target about the point, x_ref and u_ref added: what the QP is posed about
      */
     [[nodiscard]] constexpr detail::SteadyTargetPoint<NXE, NU, T> anchor_about_point(const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
-        requires(NDE > 0 && OP)
+        requires(NDE > 0 && kPoint)
     {
         if constexpr (ND > 0) {
             return target_.anchor_shift(estimator, r0, x_ref, u_ref, d);
@@ -1073,7 +1074,7 @@ private:
      * resolution before the law's state is taken off it.
      */
     [[nodiscard]] constexpr detail::SteadyTargetPoint<NXE, NU, T> steady(const ColVec<NREF, T>& r0, const ColVec<ND, T>& d) const {
-        if constexpr (kTarget && OP) {
+        if constexpr (kTarget && kPoint) {
             return target_.shift(r0, d);
         } else if constexpr (kTarget) {
             return target_.equilibrium(r0, d);
@@ -1094,13 +1095,13 @@ private:
      */
     template<typename Ref>
     [[nodiscard]] constexpr decltype(auto) reference_at(const Ref& y_ref) const {
-        if constexpr (OP && NREF > 0 && damp::is_same_v<Ref, Preview>) {
+        if constexpr (kPoint && NREF > 0 && damp::is_same_v<Ref, Preview>) {
             Preview out{};
             for (size_t kb = 0; kb < NP; ++kb) {
                 out[kb] = detail::formed(detail::minus_column(y_ref[kb], point_.ref.y_ref));
             }
             return out;
-        } else if constexpr (OP && NREF > 0) {
+        } else if constexpr (kPoint && NREF > 0) {
             return detail::formed(detail::minus_column(y_ref, point_.ref.y_ref));
         } else {
             return (y_ref);
@@ -1113,7 +1114,7 @@ private:
      *        absolute, and about an operating point comes less x_op, formed first.
      */
     constexpr ColVec<NXM, T> planned_state(const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref) const {
-        if constexpr (OP && NH == 0) {
+        if constexpr (kPoint && NH == 0) {
             return detail::formed(detail::minus_column(detail::on_law_model<NID>(x_ref, u_ref), point_.x));
         } else {
             return detail::on_law_model<NID>(x_ref, u_ref);
@@ -1122,7 +1123,7 @@ private:
 
     /** @brief A planned trajectory's input beside planned_state(): a regulator's about an operating point less u_op, @p u_ref itself (no copy) otherwise. */
     [[nodiscard]] constexpr decltype(auto) planned_input(const ColVec<NU, T>& u_ref) const {
-        if constexpr (OP && NH == 0) {
+        if constexpr (kPoint && NH == 0) {
             return less_point_u(u_ref);
         } else {
             return (u_ref);
@@ -1172,11 +1173,11 @@ private:
      * x_op's resolution, every tick, before the QP reads it.
      */
     constexpr ColVec<NXM, T> law_state() const {
-        if constexpr (estimated && OP) {
+        if constexpr (estimated && kPoint) {
             return detail::leading<NXM>(detail::Access::at_command(estimator)); // no disturbance model on this path: no anchor, the stored deviation from the point
         } else if constexpr (estimated) {
             return detail::leading<NXM>(estimator.state_estimate()); // no disturbance model on this path: no anchor, the stored state
-        } else if constexpr (OP) {
+        } else if constexpr (kPoint) {
             return detail::formed(detail::minus_column(x_, point_.x));
         } else {
             return x_;
@@ -1303,7 +1304,7 @@ private:
      *        the QP's input about one, @p u itself (no copy) without.
      */
     [[nodiscard]] constexpr decltype(auto) less_point_u(const ColVec<NU, T>& u) const {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             return detail::formed(detail::minus_column(u, point_.u));
         } else {
             return (u);
@@ -1312,7 +1313,7 @@ private:
 
     /** @brief less_point_u() on one entry: an absolute input @p v on input @p j less u_op there, formed first; @p v itself without a point. */
     [[nodiscard]] constexpr T less_point_u(T v, size_t j) const {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             return detail::formed(v - point_.u(j));
         } else {
             static_cast<void>(j);
@@ -1322,7 +1323,7 @@ private:
 
     /** @brief The target's input @p u_t as input_target() reports it: u_op added about an operating point, @p u_t itself (no copy) without. */
     [[nodiscard]] constexpr decltype(auto) input_target_of(const ColVec<NU, T>& u_t) const {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             return detail::plus_column(u_t, point_.u);
         } else {
             return (u_t);
@@ -1331,7 +1332,7 @@ private:
 
     /** @brief The QP's input @p v on input @p j as input_target() reports it: u_op added about an operating point, @p v itself without. */
     [[nodiscard]] constexpr T point_plus_u(T v, size_t j) const {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             return v + point_.u(j);
         } else {
             static_cast<void>(j);
