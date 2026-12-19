@@ -15,6 +15,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 
@@ -134,22 +135,33 @@ struct LeadLagSection {
     LeadLagCoefficients<T> k{};     ///< b₀, b₁, a₁ at T_s
 };
 
+/** @brief What a LeadLagGainSet holds beyond its sections and its period: each part a bit (detail/parts.hpp). */
+enum class LeadLagParts : uint8_t {
+    none = 0,           ///< The sections and the period alone
+    handover = 1U << 0, ///< A handover's fade factor: only on a design with a design::Handover
+};
+
+/** @brief LeadLagParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<LeadLagParts> = true;
+
 /**
  * @brief A LeadLagController's sections, its fixed sample period and the coefficients at it: the
  *        members a LeadLagController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *        (ConstantLeadLagGains)
  *
- * @tparam Shape    The command's limits held and whether the design was checked (SisoShape)
- * @tparam Handover Whether it holds a handover's fade factor: only on a design with a design::Handover
+ * @tparam Shape The command's limits held and whether the design was checked (SisoShape)
+ * @tparam Parts What it holds beyond its sections and its period (LeadLagParts): a handover's fade factor
  */
-template<typename T, size_t NS, SisoShape Shape = SisoShape{}, bool Handover = false>
+template<typename T, size_t NS, SisoShape Shape = SisoShape{}, LeadLagParts Parts = LeadLagParts::none>
 struct LeadLagGainSet {
-    static constexpr SisoShape siso = Shape;        ///< The command's limits held, and whether the design was checked
-    static constexpr bool      handover = Handover; ///< The handover's fade factor is held
+    static constexpr SisoShape    siso = Shape;                                  ///< The command's limits held, and whether the design was checked
+    static constexpr LeadLagParts parts = Parts;                                 ///< What it holds beyond its sections and its period
+    static constexpr bool         handover = has(Parts, LeadLagParts::handover); ///< The handover's fade factor is held
 
     damp::array<LeadLagSection<T>, NS>                                   sections{}; ///< Each section, in series from the input
     T                                                                    Ts{T{0}};   ///< [s] The tick's period
-    [[no_unique_address]] maybe<Handover, T, LeadLagSlot::lead_lag_fade> fade{};     ///< The handover's factor per tick, exp(−T_s/fade_time): none without a Handover
+    [[no_unique_address]] maybe<handover, T, LeadLagSlot::lead_lag_fade> fade{};     ///< The handover's factor per tick, exp(−T_s/fade_time): none without a Handover
 };
 
 /**
@@ -157,12 +169,12 @@ struct LeadLagGainSet {
  *        nullopt when Ts is not finite and positive, a K is not finite, a z or p is not finite and
  *        positive, or a coefficient overflows
  */
-template<SisoShape Shape = SisoShape{}, bool Handover = false, typename T, size_t NS, typename Section>
-[[nodiscard]] constexpr damp::optional<LeadLagGainSet<T, NS, Shape, Handover>> lead_lag_gain_set(const damp::array<Section, NS>& g, T Ts) {
+template<SisoShape Shape = SisoShape{}, LeadLagParts Parts = LeadLagParts::none, typename T, size_t NS, typename Section>
+[[nodiscard]] constexpr damp::optional<LeadLagGainSet<T, NS, Shape, Parts>> lead_lag_gain_set(const damp::array<Section, NS>& g, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return damp::nullopt;
     }
-    LeadLagGainSet<T, NS, Shape, Handover> set{.Ts = Ts};
+    LeadLagGainSet<T, NS, Shape, Parts> set{.Ts = Ts};
     for (size_t i = 0; i < NS; ++i) {
         if (!lead_lag_section_ok(g[i].K, g[i].z, g[i].p)) {
             return damp::nullopt;

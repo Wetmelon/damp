@@ -46,7 +46,8 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/law.hpp" // IWYU pragma: export
+#include "damp/holds.hpp" // IWYU pragma: export (LeadLagController<float, 1, void, Holds::handover>)
+#include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -172,19 +173,19 @@ struct LeadLagLimits {
  * C(s) = Π K_i(s + z_i)/(s + p_i), section 0 first. LeadLagController runs each section by Tustin
  * at T_s, the map of a product being the product of the maps.
  *
- * A design with a design::Handover (`HO`) holds its fade time; without one the result holds
- * nothing for it.
+ * A design with a design::Handover (`Holds::handover`) holds its fade time; without one the result
+ * holds nothing for it.
  *
- * @tparam T  Scalar
- * @tparam NS Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
- * @tparam HO The design took a design::Handover
+ * @tparam T     Scalar
+ * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
+ * @tparam Parts What the design holds beyond its sections and limits (damp::Holds): its Handover's fade time
  */
-template<typename T = double, size_t NS = 1, bool HO = false>
+template<typename T = double, size_t NS = 1, Holds Parts = Holds::none>
 struct [[nodiscard]] LeadLagResult {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
-    static constexpr size_t sections = NS;  ///< The first-order sections in series
-    static constexpr bool   kHandover = HO; ///< The design took a Handover
-    using FadeTime = detail::maybe<HO, T, detail::LeadLagSlot::lead_lag_design_fade>;
+    static constexpr size_t sections = NS;                                   ///< The first-order sections in series
+    static constexpr bool   kHandover = detail::has(Parts, Holds::handover); ///< The design took a Handover
+    using FadeTime = detail::maybe<kHandover, T, detail::LeadLagSlot::lead_lag_design_fade>;
 
     damp::array<LeadLagGains<T>, NS> gains{};                             ///< Parameters (K, z, p) for each section in series, starting from the input
     LeadLagLimits<T>                 limits{};                            ///< Initial limits on the output and output rate
@@ -198,7 +199,7 @@ struct [[nodiscard]] LeadLagResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    constexpr LeadLagResult<U, NS, HO> as() const {
+    constexpr LeadLagResult<U, NS, Parts> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -278,9 +279,10 @@ template<typename T, typename U>
     return {lead_section(static_cast<T>(spec.phase_max), w), lag_section(static_cast<T>(spec.dc_gain_boost), w, static_cast<T>(spec.margin_factor))};
 }
 
-/** @brief Refuses an InputDelay where there is no continuous plant to delay: a design from a spec or gains alone (@p Ts false), or on a discrete plant. */
-template<bool kSampled, typename... Opts>
+/** @brief Refuses an InputDelay where there is no continuous plant to delay: a design in its own domain @p D (Domain::plant: from a spec or gains alone, or on a discrete plant). */
+template<Domain D, typename... Opts>
 consteval bool lead_lag_delay_fits() {
+    constexpr bool kSampled = D == Domain::sampled;
     constexpr bool kDelayed = option_count<kind::InputDelay, Opts...> > 0;
     static_assert(
         kSampled || !kDelayed,
@@ -296,7 +298,7 @@ inline constexpr bool lead_lag_handover = option_count<kind::Handover, Opts...> 
 
 /** @brief The result of a lead-lag design of @p NS sections with the options @p Opts. */
 template<typename T, size_t NS, typename... Opts>
-using lead_lag_result_t = LeadLagResult<T, NS, lead_lag_handover<Opts...>>;
+using lead_lag_result_t = LeadLagResult<T, NS, part_if(lead_lag_handover<Opts...>, Holds::handover)>;
 
 /**
  * @brief A lead-lag design once its sections are placed and its options checked: @p sections
@@ -341,7 +343,7 @@ template<size_t NS, typename T, typename... Opts>
 template<typename T, size_t NS, typename... Opts>
 [[nodiscard]] constexpr lead_lag_result_t<T, NS, Opts...> lead_lag_deployed(const damp::array<ZeroPoleGain<T>, NS>& sections, T Ts, const Opts&... opts) {
     using Result = lead_lag_result_t<T, NS, Opts...>;
-    if constexpr (!lead_lag_delay_fits<false, Opts...>()) {
+    if constexpr (!lead_lag_delay_fits<Domain::plant, Opts...>()) {
         return Result{}; // the message says why: nothing further
     } else {
         check_siso_options<lead_lag_options, Opts...>();
@@ -446,9 +448,9 @@ struct lead_lag_plant_traits<TransferFunction<NN, ND, T>> {
     static constexpr bool realized = true; ///< Realized in controllable form first
 };
 
-/** @brief Whether a lead-lag design takes the plant @p P, in the form with Ts (@p kSampled) or without. */
-template<typename P, bool kSampled>
-concept LeadLagPlant = requires { typename lead_lag_plant_traits<P>::scalar; } && (kSampled || !lead_lag_plant_traits<P>::realized);
+/** @brief Whether a lead-lag design takes the plant @p P, in the form with Ts (@p D, Domain::sampled) or without (Domain::plant). */
+template<typename P, Domain D>
+concept LeadLagPlant = requires { typename lead_lag_plant_traits<P>::scalar; } && (D == Domain::sampled || !lead_lag_plant_traits<P>::realized);
 
 /** @brief The scalar of a lead-lag design's plant @p P. */
 template<typename P>
@@ -461,7 +463,7 @@ using lead_lag_plant_scalar_t = lead_lag_plant_traits<P>::scalar;
 template<typename Specs, size_t NS, Domain D, typename P, typename T, typename Spec, typename... Opts>
 [[nodiscard]] constexpr lead_lag_result_t<T, NS, Opts...> lead_lag_plant_form(const P& plant, T Ts, const Spec& spec, const Opts&... opts) {
     using Result = lead_lag_result_t<T, NS, Opts...>;
-    if constexpr (!Specs::template check<Spec>() || !lead_lag_delay_fits<D == Domain::sampled, Opts...>()) {
+    if constexpr (!Specs::template check<Spec>() || !lead_lag_delay_fits<D, Opts...>()) {
         static_cast<void>(plant);
         static_cast<void>(Ts);
         static_cast<void>(spec);
@@ -578,7 +580,7 @@ template<typename T = double, typename... Opts>
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
-    requires detail::LeadLagPlant<P, false> && (!damp::is_arithmetic_v<Spec>)
+    requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...> lead(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_spec, 1, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
@@ -615,7 +617,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
-    requires detail::LeadLagPlant<P, true>
+    requires detail::LeadLagPlant<P, detail::Domain::sampled>
 [[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...> lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_spec, 1, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
@@ -711,7 +713,7 @@ template<typename T = double, typename... Opts>
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
-    requires detail::LeadLagPlant<P, false> && (!damp::is_arithmetic_v<Spec>)
+    requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...> lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lag_spec, 1, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
@@ -748,7 +750,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
-    requires detail::LeadLagPlant<P, true>
+    requires detail::LeadLagPlant<P, detail::Domain::sampled>
 [[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...> lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lag_spec, 1, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
@@ -869,7 +871,7 @@ template<typename T = double, typename... Opts>
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
-    requires detail::LeadLagPlant<P, false> && (!damp::is_arithmetic_v<Spec>)
+    requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 2, Opts...> lead_lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_lag_spec, 2, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
@@ -906,7 +908,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
-    requires detail::LeadLagPlant<P, true>
+    requires detail::LeadLagPlant<P, detail::Domain::sampled>
 [[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 2, Opts...> lead_lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_lag_spec, 2, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
@@ -1007,21 +1009,23 @@ template<typename T = double, typename... Opts>
  * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's)
  * @tparam Gains Where the sections live: in the object (void, the default), or as `Law<kRes, T>`
  *               and its `::Tunable` name it
- * @tparam HO    The output after a `track` fades from the input tracked (design::Handover)
+ * @tparam Parts What the law holds beyond its sections (damp::Holds; on its own members, a Law's
+ *               design says): `Holds::handover`, the output after a `track` fades from the input
+ *               tracked (design::Handover)
  */
-template<typename T = float, size_t NS = 1, typename Gains = void, bool HO = false>
+template<typename T = float, size_t NS = 1, typename Gains = void, Holds Parts = Holds::none>
 class LeadLagController {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
-    using Store = detail::gain_store_t<Gains, detail::LeadLagGainSet<T, NS, detail::SisoShape{}, HO>>;                                                    ///< The sections' storage
-    using GainSet = Store::Set;                                                                                                                           ///< The set it holds: its type says which terms
-    static constexpr bool kHeld = !Store::constant;                                                                                                       ///< The sections are members: set_gains changes them
-    using Fixed = detail::fixed_limits_t<Store>;                                                                                                          ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                                                     ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                                         ///< The output's limits held, and its record
-    static constexpr bool kHO = GainSet::handover;                                                                                                        ///< The output after a track fades from the input tracked
-    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, detail::FadeParts::none, detail::LeadLagSlot::lead_lag_fade_decay>, detail::LeadLagSlot::lead_lag_handover>; ///< The handover's mismatch, where the design took a Handover
+    using Store = detail::gain_store_t<Gains, detail::LeadLagGainSet<T, NS, detail::SisoShape{}, detail::part_if(detail::has(Parts, Holds::handover), detail::LeadLagParts::handover)>>; ///< The sections' storage
+    using GainSet = Store::Set;                                                                                                                                                          ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                                                                                                                                      ///< The sections are members: set_gains changes them
+    using Fixed = detail::fixed_limits_t<Store>;                                                                                                                                         ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                                                                                    ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                                                                        ///< The output's limits held, and its record
+    static constexpr bool kHO = GainSet::handover;                                                                                                                                       ///< The output after a track fades from the input tracked
+    using Fade = detail::maybe<kHO, detail::HandoverFade<T, T, detail::FadeParts::none, detail::LeadLagSlot::lead_lag_fade_decay>, detail::LeadLagSlot::lead_lag_handover>;              ///< The handover's mismatch, where the design took a Handover
 
-    template<typename, size_t, typename, bool>
+    template<typename, size_t, typename, Holds>
     friend class LeadLagController;
 
 public:
@@ -1031,7 +1035,7 @@ public:
     /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr LeadLagController(const design::LeadLagResult<U, NS, HO>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr LeadLagController(const design::LeadLagResult<U, NS, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : LeadLagController(result.template as<T>()) {}
 
     /**
@@ -1042,7 +1046,7 @@ public:
      * `LeadLagController<float> c = design::lead(spec, kTs).as<float>();`. One the law refuses does
      * not compile when it is constant-evaluated, and at run time leaves `valid()` false.
      */
-    constexpr LeadLagController(const design::LeadLagResult<T, NS, HO>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr LeadLagController(const design::LeadLagResult<T, NS, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
@@ -1062,7 +1066,7 @@ public:
     /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
-    constexpr explicit LeadLagController(const LeadLagController<U, NS, G, HO>& o) : cmd_(o.cmd_, static_cast<T>(o.sample_time())) {
+    constexpr explicit LeadLagController(const LeadLagController<U, NS, G, Parts>& o) : cmd_(o.cmd_, static_cast<T>(o.sample_time())) {
         damp::array<design::LeadLagGains<T>, NS> g{};
         for (size_t i = 0; i < NS; ++i) {
             stages_[i] = detail::LeadLagStage<T>(o.stages_[i]);
@@ -1264,7 +1268,7 @@ private:
      */
     [[nodiscard]] constexpr bool take(const damp::array<design::LeadLagGains<T>, NS>& g, T Ts) {
         if constexpr (kHeld) {
-            auto set = detail::lead_lag_gain_set<GainSet::siso, kHO>(g, Ts);
+            auto set = detail::lead_lag_gain_set<GainSet::siso, GainSet::parts>(g, Ts);
             if (!set) {
                 return false;
             }
@@ -1288,8 +1292,8 @@ private:
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar, sections, and handover. */
-template<typename T, size_t NS, bool HO>
-LeadLagController(const design::LeadLagResult<T, NS, HO>&) -> LeadLagController<T, NS, void, HO>;
+template<typename T, size_t NS, Holds Parts>
+LeadLagController(const design::LeadLagResult<T, NS, Parts>&) -> LeadLagController<T, NS, void, Parts>;
 
 namespace detail {
 
@@ -1297,16 +1301,16 @@ namespace detail {
  * @brief A lead-lag design deploys as LeadLagController, its structure its section count.
  *        ::Tunable's set_gains keeps each section's memory.
  */
-template<typename U, size_t NS, bool HO>
-struct law_family<design::LeadLagResult<U, NS, HO>> : gain_set_family {
+template<typename U, size_t NS, Holds Parts>
+struct law_family<design::LeadLagResult<U, NS, Parts>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = LeadLagController<T, NS, Gains, HO>; ///< The runtime on a gain store
+    using runtime = LeadLagController<T, NS, Gains, Parts>; ///< The runtime on a gain store
     /** @brief The design's set, with a Handover's factor per tick. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = Res.template as<T>();
-        auto           set = lead_lag_gain_set<siso_shape_of(Res.limits), HO>(d.gains, d.Ts);
-        if constexpr (HO) {
+        auto           set = lead_lag_gain_set<siso_shape_of(Res.limits), part_if(has(Parts, Holds::handover), LeadLagParts::handover)>(d.gains, d.Ts);
+        if constexpr (has(Parts, Holds::handover)) {
             if (set) {
                 set->fade = fade_decay(d.Ts, d.fade_time);
             }

@@ -56,7 +56,7 @@ static_assert(kLlFaded.success && kLlPlain.success);
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPrPlain)>, design::PRResult<double>>);
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPrFaded)>, design::PRResult<double, 1, Holds::handover>>);
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLlPlain)>, design::LeadLagResult<double>>);
-static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLlFaded)>, design::LeadLagResult<double, 1, true>>);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLlFaded)>, design::LeadLagResult<double, 1, Holds::handover>>);
 static_assert(std::is_same_v<decltype(PRController{kPrPlain}), PRController<double>>);
 static_assert(std::is_same_v<decltype(LeadLagController{kLlPlain}), LeadLagController<double>>);
 static_assert(sizeof(Law<kPrFaded, float>) > sizeof(Law<kPrPlain, float>)); // the mismatch and its flag
