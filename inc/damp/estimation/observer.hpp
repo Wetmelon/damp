@@ -436,8 +436,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   same without it. Predict with [u; d].
  * - `OperatingPoint`: the result carries the point as `operating_point`, on the filter's model before the
  *   disturbance. The runtime forms u − u_op and y − y_op itself, and its estimate is absolute.
- * - `DisturbanceLimits`: the result holds the box as `limits.disturbance`, which FixedGainObserver clamps
- *   d̂ into after each update. The gain is the same without it.
+ * - `DisturbanceLimits`: the result holds the box as `limits.disturbance`, and each runtime of it clamps d̂
+ *   into the box after each update: FixedGainObserver, and on a design with a KalmanNoise the recursive
+ *   KalmanFilter too. The gain is the same without it.
  *
  * @par Errors
  * - `invalid_parameter`: a pole is not finite, which is checked first; the blocks of an
