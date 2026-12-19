@@ -18,6 +18,62 @@ using namespace damp;
  * @brief Tests for IEC61131-3 function blocks
  */
 
+namespace {
+
+// One input bit per call, from the top bit of a fixed 32-bit LCG.
+struct Bits {
+    uint32_t state{12345u};
+    bool     operator()() {
+        state = (state * 1664525u) + 1013904223u;
+        return (state >> 31) != 0u;
+    }
+};
+
+// Each plc:: latch, edge, timer, and TFF runs the step of the damp:: block it names.
+template<typename T>
+void check_plc_blocks_run_the_damp_steps(T dt, T preset) {
+    TON<T>             ton{.PT = preset};
+    OnDelayTimer<T>    on{preset};
+    TOF<T>             tof{.PT = preset};
+    OffDelayTimer<T>   off{preset};
+    TP<T>              tp;
+    PulseTimer<T>      pulse{preset};
+    SR                 sr;
+    Latch<>            set_latch;
+    RS                 rs;
+    ResetDominantLatch reset_latch;
+    R_TRIG             r_trig;
+    RisingEdge         rising;
+    F_TRIG             f_trig;
+    FallingEdge        falling;
+    TFF                tff;
+    Toggle             toggle;
+    Bits               bits;
+    tp.PT = preset;
+
+    // The standard's cold start: F_TRIG sees a low first input as a falling edge.
+    CHECK(f_trig(false));
+    CHECK_FALSE(falling(false));
+
+    for (int k = 0; k < 400; ++k) {
+        const bool a = bits();
+        const bool b = bits();
+        CHECK(ton(a, dt) == on(a, dt));
+        CHECK(ton.ET == on.elapsed());
+        CHECK(tof(a, dt) == off(a, dt));
+        CHECK(tof.ET == off.elapsed());
+        CHECK(tp(a, dt) == pulse(a, dt));
+        CHECK(tp.ET == pulse.elapsed());
+        CHECK(sr(a, b) == set_latch(a, b));
+        CHECK(rs(b, a) == reset_latch(a, b)); // RS takes R first
+        CHECK(r_trig(a) == rising(a));
+        CHECK(f_trig(a) == falling(a));
+        CHECK(tff(a) == toggle(a));
+    }
+}
+
+} // namespace
+
 TEST_SUITE("IEC61131-3 Function Blocks") {
     TEST_CASE("SR Latch (set-dominant per IEC 61131-3)") {
         SR sr;
@@ -525,6 +581,12 @@ TEST_SUITE("IEC61131-3 selection functions") {
         CHECK(LIMIT(0.0, 5.0, 10.0) == doctest::Approx(5.0));
         CHECK(LIMIT(0.0, 99.0, 10.0) == doctest::Approx(10.0));
         CHECK(LIMIT(-5, 3, 5) == 3);
+    }
+
+    TEST_CASE("the latches, edges, timers, and TFF agree scan for scan with the damp:: blocks they name") {
+        check_plc_blocks_run_the_damp_steps<float>(0.1f, 0.35f);
+        check_plc_blocks_run_the_damp_steps<double>(0.1, 0.35);
+        check_plc_blocks_run_the_damp_steps<int>(1, 3);
     }
 
     TEST_CASE("SEL picks by the boolean gate") {

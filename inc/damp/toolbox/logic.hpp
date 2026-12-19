@@ -29,9 +29,9 @@
  * `OnDelayTimer<int>` with `dt = 1` counts ticks exactly. Each block is `constexpr` and
  * allocation-free.
  *
- * The `plc::` blocks (`plc::TON`, `plc::SR`, `plc::R_TRIG`, …) do the same jobs with
- * IEC 61131-3's names and public members (`.Q`, `.ET`, `.PT`). Use them to port ladder
- * logic or structured text line for line, and these in new code.
+ * The `plc::` blocks (`plc::TON`, `plc::SR`, `plc::R_TRIG`, …) are names over these:
+ * the same steps with IEC 61131-3's names and public members (`.Q`, `.ET`, `.PT`). Use
+ * them to port ladder logic or structured text line for line, and these in new code.
  *
  * @par Example
  * @code
@@ -58,15 +58,87 @@
 
 namespace damp {
 
+namespace detail {
+
+// The steps of the edges, latches, and timers, written once: the blocks below keep their
+// state private, and the plc:: blocks of iec61131.hpp keep it in IEC 61131-3's public
+// members, and both run these.
+
+/** @brief Returns true when @p x is true and @p prev was false, and stores @p x in @p prev. */
+[[nodiscard]] constexpr bool rising_edge(bool& prev, bool x) {
+    const bool edge = x && !prev;
+    prev = x;
+    return edge;
+}
+
+/** @brief Returns true when @p x is false and @p prev was true, and stores @p x in @p prev. */
+[[nodiscard]] constexpr bool falling_edge(bool& prev, bool x) {
+    const bool edge = prev && !x;
+    prev = x;
+    return edge;
+}
+
+/** @brief Returns a latch's next state from @p q, set dominant (q = S ∨ (q ∧ ¬R)) or reset dominant (q = ¬R ∧ (S ∨ q)). */
+template<bool SetDominant>
+[[nodiscard]] constexpr bool latch_step(bool q, bool set, bool reset) {
+    if constexpr (SetDominant) {
+        return set || (q && !reset);
+    } else {
+        return !reset && (set || q);
+    }
+}
+
+/** @brief Advances an on-delay by @p dt: @p out is true once @p in has been true for @p delay, and @p elapsed is that time, up to @p delay. */
+template<typename T>
+constexpr bool on_delay_step(bool in, T dt, T delay, T& elapsed, bool& out) {
+    // Saturates at delay (overflow-safe for integral T, rounding-safe for floats), and
+    // follows a delay changed while the input is true.
+    elapsed = in ? timer_advance(elapsed, dt, delay) : T{0};
+    out = in && (elapsed >= delay);
+    return out;
+}
+
+/** @brief Advances an off-delay by @p dt: @p out is true while @p in is and for @p delay after it falls, and @p elapsed is the time since it fell, up to @p delay. */
+template<typename T>
+constexpr bool off_delay_step(bool in, T dt, T delay, T& elapsed, bool& out) {
+    if (in) {
+        elapsed = T{0};
+        out = true;
+    } else if (out) {
+        elapsed = timer_advance(elapsed, dt, delay);
+        out = (elapsed < delay);
+    }
+    return out;
+}
+
+/**
+ * @brief Advances a pulse by @p dt: a rising edge of @p in while idle starts a pulse of @p width, and edges during it are ignored.
+ *
+ * @p elapsed runs through the pulse, holds @p width while @p in stays true after it,
+ * and returns to 0 once @p in is false and the pulse is over.
+ */
+template<typename T>
+constexpr bool pulse_step(bool in, T dt, T width, T& elapsed, bool& out, bool& prev) {
+    if (rising_edge(prev, in) && !out) {
+        out = true;
+        elapsed = T{0};
+    }
+    if (out) {
+        elapsed = timer_advance(elapsed, dt, width);
+        out = (elapsed < width);
+    } else if (!in) {
+        elapsed = T{0};
+    }
+    return out;
+}
+
+} // namespace detail
+
 /** @brief Detects a rising edge: returns true on the tick @p x goes from false to true. */
 class RisingEdge {
 public:
     /** @brief Updates the detector with @p x and returns true on a rising edge. */
-    constexpr bool operator()(bool x) {
-        const bool edge = x && !prev_;
-        prev_ = x;
-        return edge;
-    }
+    constexpr bool operator()(bool x) { return detail::rising_edge(prev_, x); }
     /** @brief Clears the remembered input to false. */
     constexpr void reset() { prev_ = false; }
 
@@ -78,11 +150,7 @@ private:
 class FallingEdge {
 public:
     /** @brief Updates the detector with @p x and returns true on a falling edge. */
-    constexpr bool operator()(bool x) {
-        const bool edge = !x && prev_;
-        prev_ = x;
-        return edge;
-    }
+    constexpr bool operator()(bool x) { return detail::falling_edge(prev_, x); }
     /** @brief Clears the remembered input to false. */
     constexpr void reset() { prev_ = false; }
 
@@ -100,19 +168,7 @@ class Latch {
 public:
     /** @brief Updates the latch with the set and reset inputs and returns its state. */
     constexpr bool operator()(bool set, bool reset) {
-        if constexpr (SetDominant) {
-            if (set) {
-                q_ = true;
-            } else if (reset) {
-                q_ = false;
-            }
-        } else {
-            if (reset) {
-                q_ = false;
-            } else if (set) {
-                q_ = true;
-            }
-        }
+        q_ = detail::latch_step<SetDominant>(q_, set, reset);
         return q_;
     }
     /** @brief Returns the current state. */
@@ -140,17 +196,7 @@ public:
     constexpr explicit OnDelayTimer(T delay) : delay_(delay) {}
 
     /** @brief Advances the timer by @p dt with the input @p in and returns the output. */
-    constexpr bool operator()(bool in, T dt) {
-        if (!in) {
-            elapsed_ = T{0};
-            out_ = false;
-        } else if (!out_) {
-            // Saturates at delay_ (overflow-safe for integral T, rounding-safe for floats).
-            elapsed_ = detail::timer_advance(elapsed_, dt, delay_);
-            out_ = (elapsed_ >= delay_);
-        }
-        return out_;
-    }
+    constexpr bool operator()(bool in, T dt) { return detail::on_delay_step(in, dt, delay_, elapsed_, out_); }
 
     /** @brief Returns the output. */
     [[nodiscard]] constexpr bool value() const { return out_; }
@@ -181,16 +227,7 @@ public:
     constexpr explicit OffDelayTimer(T delay) : delay_(delay) {}
 
     /** @brief Advances the timer by @p dt with the input @p in and returns the output. */
-    constexpr bool operator()(bool in, T dt) {
-        if (in) {
-            out_ = true;
-            elapsed_ = T{0};
-        } else if (out_) {
-            elapsed_ = detail::timer_advance(elapsed_, dt, delay_);
-            out_ = (elapsed_ < delay_);
-        }
-        return out_;
-    }
+    constexpr bool operator()(bool in, T dt) { return detail::off_delay_step(in, dt, delay_, elapsed_, out_); }
 
     /** @brief Returns the output. */
     [[nodiscard]] constexpr bool value() const { return out_; }
@@ -221,23 +258,11 @@ public:
     constexpr explicit PulseTimer(T width) : width_(width) {}
 
     /** @brief Advances the timer by @p dt with the input @p in and returns the output. */
-    constexpr bool operator()(bool in, T dt) {
-        const bool rising = in && !prev_;
-        prev_ = in;
-        if (rising && !out_) {
-            out_ = true;
-            elapsed_ = T{0};
-        }
-        if (out_) {
-            elapsed_ = detail::timer_advance(elapsed_, dt, width_);
-            out_ = (elapsed_ < width_);
-        }
-        return out_;
-    }
+    constexpr bool operator()(bool in, T dt) { return detail::pulse_step(in, dt, width_, elapsed_, out_, prev_); }
 
     /** @brief Returns the output. */
     [[nodiscard]] constexpr bool value() const { return out_; }
-    /** @brief Returns the time elapsed in the current pulse, up to the width. */
+    /** @brief Returns the time elapsed in the pulse, up to the width: it holds the width while the input stays true after the pulse, and returns to 0 once the input is false. */
     [[nodiscard]] constexpr T elapsed() const { return elapsed_; }
     /** @brief Clears the output, the elapsed time, and the remembered input. */
     constexpr void reset() {
@@ -302,10 +327,7 @@ public:
 
     /** @brief Updates the toggle with @p in and returns the output. */
     constexpr bool operator()(bool in) {
-        if (in && !prev_) {
-            q_ = !q_;
-        }
-        prev_ = in;
+        q_ = (q_ != detail::rising_edge(prev_, in));
         return q_;
     }
     /** @brief Returns the output. */
@@ -338,14 +360,12 @@ public:
 
     /** @brief Updates the counter with the @p up and @p down inputs and returns the count. */
     constexpr T operator()(bool up, bool down) {
-        if (up && !prev_up_ && count_ < damp::numeric_limits<T>::max()) {
+        if (detail::rising_edge(prev_up_, up) && count_ < damp::numeric_limits<T>::max()) {
             ++count_;
         }
-        if (down && !prev_down_ && count_ > damp::numeric_limits<T>::lowest()) {
+        if (detail::rising_edge(prev_down_, down) && count_ > damp::numeric_limits<T>::lowest()) {
             --count_;
         }
-        prev_up_ = up;
-        prev_down_ = down;
         return count_;
     }
 

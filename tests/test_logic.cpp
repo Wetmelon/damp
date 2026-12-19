@@ -77,6 +77,20 @@ TEST_SUITE("Logic & timing blocks") {
         CHECK(t(true, dt) == false); // 0.3 s >= width -> done
     }
 
+    TEST_CASE("PulseTimer's elapsed time holds the width while the input stays high, then returns to 0") {
+        PulseTimer<int> t{3};
+        CHECK(t(true, 1));
+        CHECK(t(true, 1));
+        CHECK_FALSE(t(true, 1)); // 3 >= width -> done
+        CHECK(t.elapsed() == 3);
+        CHECK_FALSE(t(true, 1)); // input still high: no new pulse, the width held
+        CHECK(t.elapsed() == 3);
+        CHECK_FALSE(t(false, 1)); // released: idle
+        CHECK(t.elapsed() == 0);
+        CHECK(t(true, 1)); // re-arms
+        CHECK(t.elapsed() == 1);
+    }
+
     TEST_CASE("Debounce ignores brief glitches") {
         Debounce<double> db{0.3}; // need 0.3 s stable to flip
         const double     dt = 0.1;
