@@ -65,6 +65,11 @@ constexpr auto                     kOffsetFreeHand = design::mpc<12, 4>(kCart, k
 constexpr auto                     kOffsetFreeMoved = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInput, kOutput, kMoved);
 static_assert(kOffsetFree.success && kOffsetFreeHand.success && kOffsetFreeMoved.success);
 
+// The same, its filter started away from the point: x̂₀ absolute about it, its offset by hand (#555).
+constexpr auto kOffsetFreeStart = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInput, kOutput, kPoint, design::InitialEstimate{0.75, -0.125});
+constexpr auto kOffsetFreeStartHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInputHand, kOutputHand, design::InitialEstimate{0.25, -0.125});
+static_assert(kOffsetFreeStart.success && kOffsetFreeStartHand.success);
+
 // A filter and no disturbance model: the regulator, and with a target.
 constexpr auto kFiltered = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInput, kPoint);
 constexpr auto kFilteredHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInputHand);
@@ -287,6 +292,36 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kOffsetFreeHand, float>::Dense hand{kOffsetFreeHand.as<float>()};
             check_offset_free<float>(law, hand);
         }
+    }
+
+    TEST_CASE("An offset-free MPC about a point starts its filter at the absolute InitialEstimate, and reset() returns there: the hand MPC from its offset") {
+        const auto check = [](auto& law, auto& hand, auto scalar) {
+            using T = decltype(scalar);
+            const ColVec<2, T> x0{static_cast<T>(0.75), static_cast<T>(-0.125)};
+            CHECK(within_ulps(law.state_estimate(), x0, T{4}, T{1}));
+            check_offset_free<T>(law, hand);
+            law.reset();
+            hand.reset();
+            CHECK(within_ulps(law.state_estimate(), x0, T{4}, T{1}));
+            CHECK(within_ulps(law.disturbance_estimate(), ColVec<1, T>{}, T{4}, T{1}));
+            check_offset_free<T>(law, hand); // from the start again, the hand MPC's commands
+        };
+        {
+            Law<kOffsetFreeStart, float>     law;
+            Law<kOffsetFreeStartHand, float> hand;
+            check(law, hand, 0.0f);
+        }
+        {
+            Law<kOffsetFreeStart, double>::Tunable     law;
+            Law<kOffsetFreeStartHand, double>::Tunable hand;
+            check(law, hand, 0.0);
+        }
+        {
+            Law<kOffsetFreeStart, double>::Dense     law{kOffsetFreeStart};
+            Law<kOffsetFreeStartHand, double>::Dense hand{kOffsetFreeStartHand};
+            check(law, hand, 0.0);
+        }
+        CHECK(design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPoint, design::InitialEstimate{{runtime_nan(), 0.0}}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE_TEMPLATE("An MPC on a filter with no disturbance model about a point: the estimate read absolute, with a target or without", T, float, double) {

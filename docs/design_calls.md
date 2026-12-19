@@ -136,6 +136,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `StateLimits` |  | ✓ |
 | `DareCost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
 | `QPIterations` |  | ✓ |
+| `InitialEstimate` | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
 
 - ¹ At most one of `KalmanNoise`, a pole-placed filter's error poles, and `ObserverGain` per call.
@@ -188,7 +189,8 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
-| `InitialEstimate` |  |  | ✓ |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InitialCovariance` | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `InnovationDeadband` |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |
 | `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
 | `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |

@@ -160,7 +160,8 @@ static_assert(takes_exactly<
               kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,
-              kind::OperatingPoint>);
+              kind::OperatingPoint,
+              kind::InitialEstimate>);
 // steady_state_target is the designs' detail, not a design: its list is named apart (no matrix in
 // docs/design_calls.md), and a law's pack fits it.
 static_assert(takes_exactly<
@@ -183,7 +184,8 @@ static_assert(takes_exactly<
               kind::StateLimits,
               kind::Terminal,
               kind::QPIterations,
-              kind::OperatingPoint>);                                                        // the point the model was linearized about: r in y's units
+              kind::OperatingPoint, // the point the model was linearized about: r in y's units
+              kind::InitialEstimate>);
 static_assert(takes_all<detail::steady_state_target_kinds, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
 static_assert(takes_all<detail::steady_state_target_kinds, detail::mpc_options>);
 static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_kinds>); // and refuses nothing more: a law's pack fits its target
@@ -210,7 +212,8 @@ static_assert(takes_exactly<
               kind::QPIterations,
               kind::InputDelay,
               kind::OutputDelay,
-              kind::OperatingPoint>);
+              kind::OperatingPoint,
+              kind::InitialEstimate>);
 
 // ---------------------------------------------------------------------------------------------
 // Closed inner loops
@@ -236,7 +239,7 @@ static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs
 // Estimators
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits>);
+static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits, kind::InitialEstimate, kind::InitialCovariance>);
 static_assert(!detail::observer_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a group is a design's: the disturbance model alone here
 static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>);                  // design::observer with a KalmanNoise
 static_assert(takes_exactly<

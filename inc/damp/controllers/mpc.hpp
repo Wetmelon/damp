@@ -395,6 +395,8 @@ namespace design {
  *   QP's model and weights are the same as without the delay.
  * - `OperatingPoint`: the QP's rows are the limits less the point, each input delay state is at
  *   `u_op`, and the filter and the target carry the point, so the law works in absolute units.
+ * - `InitialEstimate`: x̂₀ of the MPC's filter, which the law's `reset()` returns to, as
+ *   `estimator.reset(x0)` takes it. Only an MPC with a filter spec takes it.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete. For a continuous plant, call
@@ -412,8 +414,8 @@ namespace design {
  *   or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower end above its
  *   upper one). `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
- *   `ObserverPoles` or an entry of an `ObserverGain` that is not finite. An operating point with an
- *   entry that is not finite.
+ *   `ObserverPoles` or an entry of an `ObserverGain` that is not finite. An operating point or an
+ *   `InitialEstimate` with an entry that is not finite.
  * - `singular`: the QP's Hessian is not positive definite, which `Rdu ≻ 0` or `Ru ≻ 0` rules out
  *   (`as<U>()` checks it again in the scalar `U`). The target's steady state is not unique
  *   (`NZ = NU`), or none holds every `y_ref` (`NZ < NU`). `ObserverPoles` on a plant whose `C` is
@@ -917,7 +919,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * | `last_iterations()` | the iterations of the last solve | Always |
  * | `last_cost()` | the QP's objective at the last solve | Always |
  * | `last_slack()` | how far the last solve relaxed the soft limits, 0 for not at all | Always |
- * | `reset()` | returns the input applied to 0, or to the operating point's u, and clears what the last solve reported. The estimate stays: restart it with `estimator.reset(x0)` | Always |
+ * | `reset()` | returns the input applied to 0, or to the operating point's u, clears what the last solve reported, and returns the estimate to its start: the design's InitialEstimate, else 0 or the operating point, d̂ to 0. `estimator.reset(x0)` restarts the estimate elsewhere | Always |
  * | `valid()` | whether the law has a design it runs | Always |
  *
  * @note Compare with MATLAB®'s `mpcmove(mpcobj, xc, ym, r, v)`.

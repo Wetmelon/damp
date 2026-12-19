@@ -1316,6 +1316,7 @@ template<size_t N, typename T>
 /** @brief design::kalman refuses an innovation covariance that the observer's whitener does not factor. */
 namespace damp::design::detail {
 
+using ::damp::detail::factorable_covariance; // design::kalman refuses an InitialCovariance that is not a covariance
 using ::damp::detail::innovation_whitener;
 
 } // namespace damp::design::detail

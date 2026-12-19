@@ -439,12 +439,17 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `DisturbanceLimits`: the result holds the box as `limits.disturbance`, and each runtime of it clamps d̂
  *   into the box after each update: FixedGainObserver, and on a design with a KalmanNoise the recursive
  *   KalmanFilter too. The gain is the same without it.
+ * - `InitialEstimate`: x̂₀ of the runtime, as its `reset(x0)` takes it: one entry per state of the model
+ *   before the disturbance, the plant's and then an InputDelay's, or one per state with d̂₀ last.
+ * - `InitialCovariance`: with a KalmanNoise only, P₀ of the recursive KalmanFilter in place of P. A gain
+ *   placed or given has no covariance, and it does not compile.
  *
  * @par Errors
  * - `invalid_parameter`: a pole is not finite, which is checked first; the blocks of an
  *   ObserverJordanPoles do not add up to the poles the filter places; its `objective_weight` is outside
  *   [0, 1], or is below 1 with no objective to weight (`Separated`); an entry of a given gain is not
- *   finite; the operating point has an entry that is not finite; or the DisturbanceLimits is not a box.
+ *   finite; the operating point or an InitialEstimate has an entry that is not finite; an InitialCovariance
+ *   is not positive semidefinite and finite; or the DisturbanceLimits is not a box.
  * - `invalid_sample_time`: the plant is not discrete. A continuous one takes `observer(plant, Ts, …)`.
  * - `non_finite_model`: an entry of the model or of a measured channel is not finite.
  * - `not_placeable`: the poles are on a mode the readings do not observe, a disturbance model's d among

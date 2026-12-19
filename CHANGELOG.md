@@ -61,8 +61,11 @@ and [known limitations](docs/known_limitations.md)).
 - `ErrorStateKalmanFilter::predict(F, dt)` takes the transition you formed, and `predict({.F, .G}, dt)` its noise input too, without a callable around them (#549).
 - `cbf_relative_degree_2(LgLf_h, Lf2_h, Lf_h, h, alpha1, alpha2)` forms the row of an exponential control barrier function of relative degree two, for a limit the command reaches through the second derivative, such as a position limit when the command is a force (#548).
 - `design::mhe` takes `design::InitialEstimate`, the state its `MHE` starts from and `reset()` returns to, absolute about an operating point, as `reset(x0)` takes it; left out, the estimator starts at 0 or the point as before, at no cost (#555).
+- `design::kalman`, `design::observer`, and the filters of `design::state_feedback` and `design::mpc` take an `InitialEstimate`, absolute as `reset(x0)` takes it, which the runtime starts from and `reset()` returns to; a design that leaves it out costs its `Law` nothing (#555).
+- `design::kalman` takes an `InitialCovariance{.P0 = …}`, the covariance the recursive `KalmanFilter` starts from and `reset()` returns to, in place of the steady-state P (#555).
 
 ### Changed
+- Breaking: `KalmanFilter::reset()` and `FixedGainObserver::reset()` return the estimate to the design's start, x̂₀ and P₀ (0 or the operating point and P∞ without the options), where they kept it, and so does the `reset()` of an LQG, an LQGI, and an MPC with a filter; `FixedGainObserver{sys, M}` no longer takes an x0, which `reset(x0)` gives (#555).
 - Breaking: every attitude filter's `set_orientation(q)`, `reset(q0)`, and `set_gyro_bias(b)`, `ESKFOrientationFilter`'s included, return false and change nothing for a quaternion of norm 0 or with an entry not finite and for a bias not finite, which left the filter at 0 or NaN for good; Madgwick's and Mahony's `reset()` restarts at the identity (#550).
 
 - Breaking: `EncoderTracker::reset()` with no argument returns to the design's `InitialEstimate`, as `RLS::reset()` returns to θ₀, where it went to zeros; `set_gains(res)` installs the new design's (#555).

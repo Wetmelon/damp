@@ -666,10 +666,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /**
  * @brief The options design::observer takes after its gain spec: a disturbance model, a
- *        MeasuredDisturbance, an InputDelay, an OutputDelay, an OperatingPoint, and a
- *        DisturbanceLimits. A gain spec among them is refused with check_filter_options' own message.
+ *        MeasuredDisturbance, an InputDelay, an OutputDelay, an OperatingPoint, a
+ *        DisturbanceLimits, an InitialEstimate, and an InitialCovariance (with a KalmanNoise: with_start
+ *        refuses it on a gain placed or given). A gain spec among them is refused with check_filter_options' own message.
  */
-using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits>;
+using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits, kind::InitialEstimate, kind::InitialCovariance>;
 
 /**
  * @brief A filter design @p res with the box of the DisturbanceLimits among @p opts on its ND
@@ -687,6 +688,79 @@ template<typename... Opts, size_t NX, size_t NU, size_t NY, typename T, size_t N
 }
 
 /**
+ * @brief A filter design @p res that starts where the InitialEstimate and the InitialCovariance among
+ *        @p opts say: the result holds x̂₀ less its operating point's x (x0) and P₀ (P0), its type naming
+ *        which it holds (detail::FilterStart); @p res itself with neither.
+ *
+ * The InitialEstimate has one entry per state of the model before d, as `reset(x0)` takes them, or one
+ * per state, d̂₀ last; any other count does not compile. Its offset from the point is formed here, once,
+ * at design time. The InitialCovariance is NX × NX, and only a Kalman design takes it. Refused with
+ * invalid_parameter for an x̂₀ entry that is not finite, or a P₀ that is not positive semidefinite and
+ * finite (the refusal of KalmanFilter::reset(x0, P0)).
+ */
+template<typename... Opts, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP>
+[[nodiscard]] constexpr auto with_start(const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>& res, const Opts&... opts) {
+    using Estimate = option_t<kind::InitialEstimate, Unset, Opts...>;
+    using Covariance = option_t<kind::InitialCovariance, Unset, Opts...>;
+    constexpr bool   kEstimate = !is_unset<Estimate>;
+    constexpr bool   kCovariance = !is_unset<Covariance>;
+    constexpr size_t NXE = NX - ND;
+    constexpr bool   kCount = [] {
+        if constexpr (kEstimate) {
+            return Estimate::parameters == NXE || Estimate::parameters == NX;
+        } else {
+            return true;
+        }
+    }();
+    static_assert(
+        kCount,
+        "InitialEstimate gives the filter's start as reset(x0) takes it: one entry per state of the model (the plant's, then an InputDelay's delay states), "
+        "absolute as state_estimate() reports it, then optionally one per disturbance state, d0 (left out: 0)."
+    );
+    constexpr bool kKalmanStart = !kCovariance || damp::is_same_v<Spec, kind::KalmanNoise>;
+    static_assert(
+        kKalmanStart,
+        "InitialCovariance is the P0 the recursive KalmanFilter starts from, which propagates the noise: a gain placed or given has none. Design the filter with a KalmanNoise."
+    );
+    constexpr bool kSized = [] {
+        if constexpr (kCovariance) {
+            return Covariance::states == NX;
+        } else {
+            return true;
+        }
+    }();
+    static_assert(kSized, "InitialCovariance's P0 is NX x NX on the filter's model: the plant's states, an InputDelay's delay states, then the disturbance states.");
+    using Out = ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP, FilterStart{kEstimate, kCovariance && kKalmanStart}>;
+    if constexpr (!kEstimate && !kCovariance) {
+        return res;
+    } else if constexpr (!kCount || !kKalmanStart || !kSized) {
+        (static_cast<void>(opts), ...);
+        return refused<Out>(DesignStatus::invalid_parameter); // the message says why: nothing further
+    } else {
+        Out  out{res.sys, res.Q, res.R, res.L, res.M, res.P, res.e, res.success, res.status, res.operating_point, res.limits};
+        bool fine = true;
+        if constexpr (kEstimate) {
+            const auto o = option<kind::InitialEstimate>(Unset{}, opts...);
+            for (size_t i = 0; i < Estimate::parameters; ++i) {
+                const T v = static_cast<T>(o.values[i]);
+                fine = fine && damp::isfinite(v);
+                out.x0(i) = v;
+            }
+            if constexpr (Out::kPoint) {
+                for (size_t i = 0; i < NXE; ++i) {
+                    out.x0(i) = formed(out.x0(i) - res.operating_point.x(i)); // x̂₀ − x_op, formed once: reset() subtracts the anchor from it
+                }
+            }
+        }
+        if constexpr (kCovariance) {
+            out.P0 = option<kind::InitialCovariance>(Unset{}, opts...).P0.template as<T>();
+            fine = fine && factorable_covariance(out.P0);
+        }
+        return (res.success && !fine) ? refused<Out>(DesignStatus::invalid_parameter) : out;
+    }
+}
+
+/**
  * @brief A filter design @p res on @p plant's StateSpace, about the point @p plant carries or an
  *        OperatingPoint among @p opts gives (point_of): the same design carrying it on its model
  *        (with_operating_point), refused with a failed linearization's status, and with
@@ -697,14 +771,17 @@ template<typename... Opts, PlantModel P, typename R>
 [[nodiscard]] constexpr auto filter_about(const P& plant, const R& res, const Opts&... opts) {
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
-    const auto out = with_disturbance_limits(
-        [&] {
+    const auto out = with_start(
+        with_disturbance_limits(
+            [&] {
         if constexpr (has_point<decltype(point)>) {
             return with_operating_point<input_delay_states<decltype(delays_of(opts...))>>(res, point);
         } else {
             return res;
         }
     }(),
+            opts...
+        ),
         opts...
     );
     if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
@@ -928,6 +1005,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   (FixedGainObserver, KalmanFilter).
  * - `DisturbanceLimits`: the result holds the box as `limits.disturbance`, and both runtimes clamp d̂ into
  *   it, FixedGainObserver and the recursive KalmanFilter. M, L, and P are those of the design without it.
+ * - `InitialEstimate`: x̂₀ of both runtimes, as their `reset(x0)` takes it: one entry per state of the
+ *   model before the disturbance, the plant's and then an InputDelay's, or one per state with d̂₀ last.
+ *   The result holds it less the point, `x0`.
+ * - `InitialCovariance`: P₀ of the recursive KalmanFilter, the result's `P0`, in place of P. The
+ *   fixed-gain observer has no covariance and ignores it.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete (Ts ≤ 0). There is no continuous-time design.
@@ -945,7 +1027,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   finite. A singular R alone is accepted: a reading, or a combination of readings, with no noise of its own.
  * - `not_converged`: the DARE does not converge.
  * - `invalid_parameter`: the operating point has an entry that is not finite, or the DisturbanceLimits is
- *   not a box (an end is NaN or ±Inf, or the lower end is above the upper one).
+ *   not a box (an end is NaN or ±Inf, or the lower end is above the upper one). An InitialEstimate
+ *   entry that is not finite, or an InitialCovariance that is not positive semidefinite and finite.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
  *   (`LinearizationResult::drift`). The filter would predict no motion at x_op under u_op, where the
  *   model moves.

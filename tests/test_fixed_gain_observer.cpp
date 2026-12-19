@@ -814,3 +814,141 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
         CHECK(law.limits().disturbance.upper(0) == static_cast<T>(0.5));
     }
 }
+
+namespace {
+
+// A cart, x = [position, speed], read in position, and the same with a load on its input (d̂ last).
+constexpr StateSpace                kStartCart{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.005}, {0.1}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
+constexpr design::KalmanNoise       kStartNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-2};
+constexpr auto                      kStartBare = design::kalman(kStartCart, kStartNoise);
+constexpr auto                      kStartGiven = design::kalman(kStartCart, kStartNoise, design::InitialEstimate{1.5, -0.25});
+constexpr auto                      kStartPlaced = design::observer(kStartCart, design::ObserverPoles{0.5, 0.6}, design::InitialEstimate{1.5, -0.25});
+constexpr auto                      kStartLoad = design::kalman(kStartCart, kStartNoise, design::InputDisturbance{.walk = 1e-3}, design::InitialEstimate{1.5, -0.25});
+constexpr auto                      kStartLoadD = design::kalman(kStartCart, kStartNoise, design::InputDisturbance{.walk = 1e-3}, design::InitialEstimate{1.5, -0.25, 0.75});
+constexpr design::InitialCovariance kStartP0{.P0 = Matrix{{0.5, 0.0}, {0.0, 0.2}}};
+constexpr auto                      kStartBoth = design::kalman(kStartCart, kStartNoise, design::InitialEstimate{1.5, -0.25}, kStartP0);
+static_assert(kStartBare.success && kStartGiven.success && kStartPlaced.success && kStartLoad.success && kStartLoadD.success && kStartBoth.success);
+
+/** @brief Ticks @p obs off its start: predicts and readings far from it. */
+template<typename Obs, typename T>
+void move_off(Obs& obs) {
+    for (int k = 0; k < 20; ++k) {
+        obs.predict(ColVec<1, T>{static_cast<T>(0.5)});
+        obs.update(ColVec<1, T>{static_cast<T>(-2.0 + (0.1 * k))});
+    }
+}
+
+} // namespace
+
+TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and InitialCovariance (#555)") {
+    TEST_CASE_TEMPLATE("the observer starts from InitialEstimate, and reset() returns there after updates moved it; left out, 0", T, float, double) {
+        const auto check = [](auto& obs, const ColVec<2, T>& x0) {
+            CHECK(within_ulps(obs.state_estimate(), x0, T{2}, T{1}));
+            move_off<std::remove_cvref_t<decltype(obs)>, T>(obs);
+            CHECK(!within_ulps(obs.state_estimate(), x0, T{2}, T{1}));
+            obs.reset();
+            CHECK(within_ulps(obs.state_estimate(), x0, T{2}, T{1}));
+            CHECK(obs.innovation() == ColVec<1, T>{});
+            CHECK(obs.last_status() == UpdateStatus::ok);
+        };
+        const ColVec<2, T> x0{static_cast<T>(1.5), static_cast<T>(-0.25)};
+        {
+            FixedGainObserver obs{kStartGiven.as<T>()};
+            check(obs, x0);
+        }
+        {
+            FixedGainObserver obs{kStartPlaced.as<T>()};
+            check(obs, x0);
+        }
+        {
+            Law<kStartGiven, T> obs;
+            check(obs, x0);
+        }
+        {
+            typename Law<kStartGiven, T>::Tunable obs;
+            check(obs, x0);
+        }
+        {
+            Law<kStartBare, T> obs;
+            check(obs, ColVec<2, T>{});
+        }
+        {
+            FixedGainObserver obs{kStartBare.as<T>()};
+            check(obs, ColVec<2, T>{});
+        }
+    }
+
+    TEST_CASE_TEMPLATE("a disturbance model's d̂ starts from 0, or from the entries after the model's states, and reset() returns there", T, float, double) {
+        Law<kStartLoad, T>                  load;
+        typename Law<kStartLoadD, T>::Dense load_d{kStartLoadD.as<T>()};
+        const ColVec<2, T>                  x0{static_cast<T>(1.5), static_cast<T>(-0.25)};
+        CHECK(within_ulps(load.disturbance_estimate(), ColVec<1, T>{}, T{2}, T{1}));
+        CHECK(within_ulps(load_d.disturbance_estimate(), ColVec<1, T>{static_cast<T>(0.75)}, T{2}, T{1}));
+        move_off<Law<kStartLoad, T>, T>(load);
+        move_off<typename Law<kStartLoadD, T>::Dense, T>(load_d);
+        load.reset();
+        load_d.reset();
+        CHECK(within_ulps(load.state_estimate(), x0, T{2}, T{1}));
+        CHECK(within_ulps(load.disturbance_estimate(), ColVec<1, T>{}, T{2}, T{1}));
+        CHECK(within_ulps(load_d.state_estimate(), x0, T{2}, T{1}));
+        CHECK(within_ulps(load_d.disturbance_estimate(), ColVec<1, T>{static_cast<T>(0.75)}, T{2}, T{1}));
+    }
+
+    TEST_CASE_TEMPLATE("the recursive filter starts from x̂₀ and P₀, P∞ left out, and reset() returns to both bit for bit", T, float, double) {
+        const auto check = [](auto& kf, const ColVec<2, T>& x0, const Matrix<2, 2, T>& P0) {
+            const auto fresh = kf;
+            CHECK(within_ulps(kf.state(), x0, T{2}, T{1}));
+            CHECK(within_ulps(kf.covariance(), P0, T{16}, T{1}));
+            move_off<std::remove_cvref_t<decltype(kf)>, T>(kf);
+            CHECK(!within_ulps(kf.covariance(), P0, T{16}, T{1}));
+            kf.reset();
+            CHECK(kf.state() == fresh.state());
+            CHECK(kf.covariance_factor() == fresh.covariance_factor());
+            CHECK(kf.innovation() == ColVec<1, T>{});
+        };
+        const ColVec<2, T> x0{static_cast<T>(1.5), static_cast<T>(-0.25)};
+        {
+            KalmanFilter kf{kStartBoth.as<T>()};
+            check(kf, x0, kStartP0.P0.as<T>());
+        }
+        {
+            typename Law<kStartBoth, T>::Recursive kf;
+            check(kf, x0, kStartP0.P0.as<T>());
+        }
+        {
+            KalmanFilter kf{kStartBare.as<T>()};
+            check(kf, ColVec<2, T>{}, kStartBare.P.as<T>());
+        }
+        {
+            typename Law<kStartBare, T>::Recursive kf;
+            check(kf, ColVec<2, T>{}, kStartBare.P.as<T>());
+        }
+        {
+            // From a model: back to the x0 and P0 it was built with.
+            KalmanFilter kf{kStartCart.as<T>(), kStartNoise.as<T>(), x0, kStartP0.P0.as<T>()};
+            check(kf, x0, kStartP0.P0.as<T>());
+        }
+    }
+
+    TEST_CASE("an InitialEstimate left out costs the observer no memory on any store; on a Law x̂₀ and P₀ are constants of the type") {
+        static_assert(sizeof(Law<kStartGiven, float>) == sizeof(Law<kStartBare, float>));
+        static_assert(sizeof(Law<kStartGiven, float>::Tunable) == sizeof(Law<kStartBare, float>::Tunable));
+        static_assert(sizeof(Law<kStartGiven, float>::Dense) > sizeof(Law<kStartBare, float>::Dense)); // x̂₀ a member only where given
+        static_assert(sizeof(Law<kStartBoth, float>::Recursive) == sizeof(Law<kStartBare, float>::Recursive));
+        CHECK(true);
+    }
+
+    TEST_CASE_TEMPLATE("an InitialEstimate entry that is not finite, or an InitialCovariance that is not a covariance, is refused", T, float, double) {
+        const T    nan = runtime_nan<T>();
+        const auto bad_x = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialEstimate{{nan, T{0}}});
+        CHECK(bad_x.status == design::DesignStatus::invalid_parameter);
+        const auto bad_placed = design::observer(kStartCart.as<T>(), design::ObserverPoles{0.5, 0.6}, design::InitialEstimate{{T{0}, nan}});
+        CHECK(bad_placed.status == design::DesignStatus::invalid_parameter);
+        const auto bad_p = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialCovariance{.P0 = Matrix<2, 2, T>{{T{1}, T{0}}, {T{0}, T{-1}}}});
+        CHECK(bad_p.status == design::DesignStatus::invalid_parameter);
+        const auto nan_p = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialCovariance{.P0 = Matrix<2, 2, T>{{nan, T{0}}, {T{0}, T{1}}}});
+        CHECK(nan_p.status == design::DesignStatus::invalid_parameter);
+        const auto fine = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialCovariance{.P0 = Matrix<2, 2, T>{}}); // P₀ = 0: known exactly
+        CHECK(fine.success);
+    }
+}

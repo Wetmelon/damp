@@ -203,7 +203,8 @@ using state_feedback_options = option_set<
     kind::DisturbanceLimits,
     kind::DemandLimit,
     kind::Handover,
-    kind::OperatingPoint>;
+    kind::OperatingPoint,
+    kind::InitialEstimate>;
 
 /** @brief The integrators of a state-feedback design's options: an IntegralAction's NI, else none. */
 template<typename... Opts>
@@ -265,12 +266,17 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             return Unset{};
         }
     }();
-    const auto                                     offset_free = option<kind::Disturbance>(detail::Absent{}, opts...);
-    const auto                                     track = option<kind::TrackedOutputs>(detail::Absent{}, opts...);
-    const auto                                     measured = measured_of<NX, T>(opts...);
-    const auto                                     delay = delays_of(opts...);
-    const auto                                     handover = option<kind::Handover>(Unset{}, opts...);
-    const auto                                     disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
+    const auto offset_free = option<kind::Disturbance>(detail::Absent{}, opts...);
+    const auto track = option<kind::TrackedOutputs>(detail::Absent{}, opts...);
+    const auto measured = measured_of<NX, T>(opts...);
+    const auto delay = delays_of(opts...);
+    const auto handover = option<kind::Handover>(Unset{}, opts...);
+    const auto disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
+    const auto start = option<kind::InitialEstimate>(Unset{}, opts...);                // the filter's x̂₀
+    static_assert(
+        kFilter || option_count<kind::InitialEstimate, Opts...> == 0,
+        "InitialEstimate starts the law's filter, which a filter spec (KalmanNoise, ObserverPoles or ObserverGain) gives: a law on the measured state estimates nothing."
+    );
     StateFeedbackLimits<NX, NU, T, NI, 0, NDU, NC> limits{
         .actuator = actuator_limits_of<NU, T>(opts...),
         .demand = demand_terms_of<DemandTerms<NX + NI, T, NC>>(opts...), // its outer terms may be the integrators
@@ -281,9 +287,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const auto design = [&](const Integrators<NI, NY, T>& integ, const auto& tracked) {
         const auto share = offset_free_share<NY, T>(target_spec_of(offset_free, tracked), option<kind::IntegralAction>(detail::Absent{}, opts...), offset_free);
         if constexpr (kFilter) {
-            return designed<D>(noise_model(sys), Ts, cost, integ, limits, filter, offset_free, tracked, measured, delay, gain, handover, disturbance_limits, point, share);
+            return designed<D>(noise_model(sys), Ts, cost, integ, limits, filter, offset_free, tracked, measured, delay, gain, handover, disturbance_limits, point, share, start);
         } else {
-            return designed<D>(sys, Ts, cost, integ, limits, filter, offset_free, tracked, measured, delay, gain, handover, disturbance_limits, point, share);
+            return designed<D>(sys, Ts, cost, integ, limits, filter, offset_free, tracked, measured, delay, gain, handover, disturbance_limits, point, share, start);
         }
     };
     if constexpr (option_count<kind::IntegralAction, Opts...> > 0) {
@@ -579,6 +585,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   transient.
  * - `OperatingPoint`: the law runs about the point in absolute units, as about a linearization's,
  *   and the result carries it (`StateFeedbackResult::operating_point`).
+ * - `InitialEstimate`: x̂₀ of the law's filter, which the law's `reset()` returns to, as
+ *   `estimator.reset(x0)` takes it. Only a law with a filter spec takes it.
  * - `Handover`: fades the difference between the input given to `track()` and the law's own
  *   command, after the integrators of an LQI or LQGI have taken what they can. An LQR, or an LQG
  *   without a disturbance model, has nothing to preload, and starts from the input applied this way
@@ -616,8 +624,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   is not finite. `JordanPoles` or `ObserverJordanPoles` whose blocks do not add up to the poles
  *   placed, whose `.objective_weight` is outside `[0, 1]`, or whose weight is below 1 with the
  *   objective `Separated`, which has no search to weight. A limit that is not a box. A
- *   `Handover::fade_time` that is not finite and positive. An operating point with an entry that is
- *   not finite.
+ *   `Handover::fade_time` that is not finite and positive. An operating point or an
+ *   `InitialEstimate` with an entry that is not finite.
  * - `invalid_sample_time`: an option that needs a sampled model, on a continuous plant without
  *   `Ts`.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model

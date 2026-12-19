@@ -93,6 +93,7 @@ struct RobustnessFilter {};      ///< BinomialFilter: a repetitive controller's 
 struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight, propagated each tick
 struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
+struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter starts from
 struct InnovationDeadband {};    ///< InnovationDeadband: the size below which an InnovationDOB ignores an innovation
 struct ComplementaryEstimate {}; ///< ScalarEstimate or OrientationEstimate: what a complementary filter estimates
 struct ReferenceFrame {};        ///< ReferenceFrame: the navigation frame, NED or ENU, an orientation filter estimates in
@@ -122,13 +123,17 @@ struct TickJitter {};            ///< TickJitter: how late the ticks of a sample
  *
  * Write it as `InitialEstimate{1.25, -0.5}` or `InitialEstimate{{1.25, -0.5}}`. The count comes
  * from the list, and the scalar from its first entry (`double` for an integer). Left out, the
- * estimate starts from 0. A count other than the design's states or parameters does not compile,
- * and an entry that is not finite is refused with `DesignStatus::invalid_parameter`. The runtime's
- * `reset()` returns to its own start, which its page states.
+ * estimate starts from 0, or from the plant's point on a design about one. The runtime starts from
+ * x̂₀, and its `reset()` returns to it. A count other than the design's states or parameters does
+ * not compile, and an entry that is not finite is refused with `DesignStatus::invalid_parameter`.
  *
- * A Kalman filter, an observer, and an MHE take no `InitialEstimate`: they start from 0, or from
- * the plant's point about one, and `reset(x0)` starts them elsewhere (`reset(x0, P0)` gives a
- * recursive `KalmanFilter` its covariance too).
+ * On a filter (a Kalman filter, an observer, an MHE, and the filter of an LQG, an LQGI, or an MPC)
+ * the entries are the `x0` of the runtime's `reset(x0)`, in the same frame: absolute, as
+ * `state_estimate()` reports it, an InputDelay's delay states after the plant's. A filter with a
+ * disturbance model takes the model's states alone, d̂ then starting from 0, or the model's states
+ * and then d̂₀. About an operating point the design holds x̂₀'s offset from the point, which
+ * `set_operating_point(op)` carries to the new point. A design that leaves it out costs its `Law`
+ * no code and no memory.
  */
 template<size_t NP = 1, typename T = double>
 struct InitialEstimate {
@@ -297,6 +302,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One ParameterLimits bounds every parameter: ParameterLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::InitialEstimate>) {
         static_assert(N <= 1, "One InitialEstimate gives every parameter its starting value: InitialEstimate{{theta1, ...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::InitialCovariance>) {
+        static_assert(N <= 1, "One InitialCovariance gives the whole starting covariance: InitialCovariance{.P0 = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OperatingPoint>) {
         static_assert(N <= 1, "One OperatingPoint holds the whole point: OperatingPoint{.x = {...}, .u = {...}, .y = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::FixedStates>) {
@@ -534,7 +541,9 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::ParameterLimits>) {
         static_assert(option_of_kinds<Given, Kinds...>, "ParameterLimits is an option of design::rls and first_order_plant_estimator, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InitialEstimate>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "InitialEstimate is an option of design::rls, first_order_plant_estimator and encoder_tracker, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "InitialEstimate is an option of design::kalman, observer, mhe, rls, first_order_plant_estimator and encoder_tracker, and of state_feedback and mpc with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::InitialCovariance>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "InitialCovariance is an option of design::kalman and of design::observer with a KalmanNoise, the covariance the recursive KalmanFilter starts from, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InnovationDeadband>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InnovationDeadband is an option of design::innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InterpolatePosition>) {

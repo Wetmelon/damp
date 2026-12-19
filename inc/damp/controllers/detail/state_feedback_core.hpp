@@ -332,9 +332,10 @@ struct LawPoint {
  *
  * Readings, references and reported inputs are the caller's to check: a NaN or ±Inf that reaches
  * the law stays in its memory (the integrators, a filter's estimate and its anchor) until that is
- * reset. @ref reset clears the integrators and the input memory; a filter restarts with
- * estimator.reset(x0, d0) (absolute, as state_estimate() reports it), or the whole law with
- * `law = decltype(law){}`. damp::isfinite tests on the
+ * reset. @ref reset clears the integrators and the input memory and returns a filter's estimate
+ * to its start (the design's InitialEstimate, else 0 or the operating point); a filter restarts
+ * elsewhere with estimator.reset(x0, d0) (absolute, as state_estimate() reports it), or the whole
+ * law with `law = decltype(law){}`. damp::isfinite tests on the
  * bits, so it holds under -ffast-math.
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §4.1 and §8
@@ -970,7 +971,7 @@ public:
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Clear the integrators and the input memory, to u_op about a point (an estimate and its anchor stay). */
+    /** @brief Clear the integrators and the input memory, to u_op about a point, and return an estimate to its start, with its anchor kept. */
     constexpr void reset() {
         if constexpr (kRecord) {
             applied_ = Record{};

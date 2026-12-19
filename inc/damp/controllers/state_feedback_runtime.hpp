@@ -191,7 +191,7 @@ namespace damp {
  * | `state_estimate()` | the estimate x̂ of the plant's state | An estimator |
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | A disturbance model |
  * | `tracking_time()` | the integrators' back-calculation tracking time [s], 0 for conditional integration | Integrators |
- * | `reset()` | clears the integrators and the memory of the input applied. The estimate stays: restart it with `estimator.reset(x0)` | Always |
+ * | `reset()` | clears the integrators and the memory of the input applied, and returns the estimate to its start: the design's InitialEstimate, else 0 or the operating point, d̂ to 0. `estimator.reset(x0)` restarts the estimate elsewhere | Always |
  * | `valid()` | whether the law has a design it runs | Always |
  * | `K` | the gain on [x; ξ]: a `Matrix`, or on a `constexpr` design's `Law` its nonzeros, read as `K(i, j)` | Always |
  * | `integral` | the integrators, their state in `integral.xi` | Integrators |

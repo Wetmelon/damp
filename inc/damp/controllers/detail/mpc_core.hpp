@@ -46,8 +46,8 @@ template<typename Design, size_t NXK, size_t NU, size_t NY, typename T, size_t N
 inline constexpr bool is_filter_design = false;
 
 /** @brief A design::observer result on NXK states, NU inputs, NY readings and ND disturbance states, any kind, about a point where the filter runs about one. */
-template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, bool Point>
-inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec, OP>, NXK, NU, NY, T, ND, Point> = (about_point<OP> == Point);
+template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S, bool Point>
+inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec, OP, S>, NXK, NU, NY, T, ND, Point> = (about_point<OP> == Point);
 
 /** @brief The estimator a runtime MPC holds: none (the measurement is the state). */
 template<typename Estimator>
@@ -532,7 +532,7 @@ public:
         applied_.record(u, ColVec<NU, T>{});
     }
 
-    /** @brief Reset the controller memory (the held input returns to zero, to u_op about an operating point); a state estimate is left in place. */
+    /** @brief Reset the controller memory (the held input returns to zero, to u_op about an operating point), and return a state estimate to its start. */
     constexpr void reset() {
         applied_ = detail::AppliedRecord<NU, T>{};
         if constexpr (estimated && ND > 0) {

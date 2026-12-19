@@ -768,10 +768,14 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             kf.update(ColVec<1, T>{static_cast<T>(0.1 * k)});
             REQUIRE(kf.last_status() == UpdateStatus::ok);
         }
-        const ColVec<3, T>    x_before = kf.state();
-        const Matrix<3, 3, T> S_before = kf.covariance_factor();
-        const auto            untouched = [&] { return same_bits(kf.state(), x_before) && same_bits(kf.covariance_factor(), S_before); };
-        const auto            fresh = [&kf] { kf.reset(); }; // the last status back to ok, the estimate and the factor kept: each refusal below must write its own
+        ColVec<3, T>    x_before = kf.state();
+        Matrix<3, 3, T> S_before = kf.covariance_factor();
+        const auto      untouched = [&] { return same_bits(kf.state(), x_before) && same_bits(kf.covariance_factor(), S_before); };
+        const auto      fresh = [&] { // the last status back to ok, the filter at its start: each refusal below must write its own status, and leave the start as it is
+            kf.reset();
+            x_before = kf.state();
+            S_before = kf.covariance_factor();
+        };
 
         const Matrix<1, 3, T> C1{{T{1}, T{0}, static_cast<T>(0.5)}};
         const ColVec<1, T>    y1{static_cast<T>(0.4)};
@@ -1186,7 +1190,7 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(untouched());
         // Two rows, the second the known state with no noise: the first is not applied either.
-        kf.reset(); // the status back to ok, the estimate and the factor kept: the refusal must write its own
+        kf.reset(); // the status back to ok, the filter at its start, where it was: the refusal must write its own
         kf.update(ColVec<2, T>{static_cast<T>(0.3), static_cast<T>(0.07)}, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), T{0}}));
         CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(untouched());

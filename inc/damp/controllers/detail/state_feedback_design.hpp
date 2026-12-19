@@ -392,7 +392,7 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  */
 template<
     Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, size_t NC, typename Filter, typename OffsetFree, typename Track, size_t NM,
-    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share>
+    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share, typename Start>
 [[nodiscard]] constexpr auto designed(
     const StateSpace<NX, NU, NY, T, NW, NV>&              sys,
     T                                                     Ts,
@@ -408,7 +408,8 @@ template<
     const Fade&                                           handover,
     const DisturbanceBox&                                 disturbance_limits,
     const Point&                                          point,
-    const Share&                                          share
+    const Share&                                          share,
+    const Start&                                          start
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;
     constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // y_ref is the target's
@@ -420,12 +421,13 @@ template<
         if constexpr (kEstimated) {
             const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &m), Bm); // d a known input after u
             if constexpr (has_point<Point>) {
-                return with_operating_point<input_delay_states<Delay>>(f, point); // its readings and inputs absolute, about the point
+                return with_start(with_operating_point<input_delay_states<Delay>>(f, point), start); // its readings and inputs absolute, about the point
             } else {
-                return f;
+                return with_start(f, start);
             }
         } else {
             static_cast<void>(filter);
+            static_cast<void>(start);
             return NoEstimator{};
         }
     }();
