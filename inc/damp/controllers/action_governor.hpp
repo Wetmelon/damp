@@ -158,7 +158,7 @@ constexpr CommandProjectionResult<NU, T> project_affine(
         f(i) = -u_des(i);
     }
 
-    using Sides = detail::QPSides<NU, NI, T, false>;
+    using Sides = detail::QPSides<NU, NI, T, detail::Sided::one>;
     const Sides                                                     sides{.A = A, .upper = b};
     constexpr damp::array<typename Sides::Row, (NU < NI) ? NU : NI> no_hint{};
     const auto                                                      qp = detail::gi_active_set(detail::IdentityFactor<NU, T>{}, f, sides, detail::QPRows<NI, T>::of(sides), max_iterations, no_hint, 0); // A may change on every call: its rows read each time

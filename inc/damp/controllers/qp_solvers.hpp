@@ -153,7 +153,7 @@ public:
         const ColVec<NI, T>&     b,
         size_t                   max_iterations
     ) {
-        return solve(H, f, detail::QPSides<NV, NI, T, false>{.A = A, .upper = b}, max_iterations).template dense<NI>();
+        return solve(H, f, detail::QPSides<NV, NI, T, detail::Sided::one>{.A = A, .upper = b}, max_iterations).template dense<NI>();
     }
 
     /**
@@ -189,8 +189,8 @@ public:
 
 private:
     /** @brief The solve on @p sides from the caches and the last solve's active set, which its own replaces. */
-    template<bool Two>
-    constexpr ActiveSetResult<NV, KMAX, T> solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const detail::QPSides<NV, NI, T, Two>& sides, size_t max_iterations) {
+    template<detail::Sided S>
+    constexpr ActiveSetResult<NV, KMAX, T> solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const detail::QPSides<NV, NI, T, S>& sides, size_t max_iterations) {
         if (!prepare(H, sides)) {
             ActiveSetResult<NV, KMAX, T> failed{};
             failed.status = detail::factor_failure(H);
@@ -200,8 +200,8 @@ private:
     }
 
     /** @brief prepare(), on the rows of @p sides. */
-    template<bool Two>
-    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const detail::QPSides<NV, NI, T, Two>& sides) {
+    template<detail::Sided S>
+    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const detail::QPSides<NV, NI, T, S>& sides) {
         if (!factored_) {
             auto factor = detail::factor_hessian(H);
             if (factor) {

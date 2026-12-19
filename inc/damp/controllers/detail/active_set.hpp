@@ -308,19 +308,26 @@ template<size_t KMAX, typename T>
 template<size_t NI>
 using qp_row_t = damp::conditional_t<(NI < 256), uint8_t, damp::conditional_t<(NI < 65536), uint16_t, size_t>>;
 
+/** @brief Whether a QP's rows bound aᵀx on one side, aᵀx ≤ b, or on two, l ≤ aᵀx ≤ u (QPSides). */
+enum class Sided : uint8_t {
+    one, ///< Rows aᵀx ≤ b, each one side
+    two, ///< Rows l ≤ aᵀx ≤ u of a TwoSidedRows, each two sides
+};
+
 /**
  * @brief The constraints of a QP as the active set reads them: each a side aₛᵀx ≤ βₛ
  *
- * One-sided (@p Two false), side s is row s of A x ≤ b. Two-sided, a row of TwoSidedRows is two
+ * One-sided (Sided::one), side s is row s of A x ≤ b. Two-sided, a row of TwoSidedRows is two
  * sides, s = i its upper one and s = NI + i its lower one, −aᵢ with a coefficient of its own on
  * the last variable and the bound −lᵢ. References to the caller's data: nothing is copied.
  */
-template<size_t NV, size_t NI_, typename T, bool Two>
+template<size_t NV, size_t NI_, typename T, Sided S>
 struct QPSides {
-    static constexpr size_t NI = NI_;               ///< Rows
-    static constexpr size_t NS = Two ? 2 * NI : NI; ///< Sides
-    static constexpr size_t last = NV - 1;          ///< The column a row's two sides do not share
-    using Row = qp_row_t<2 * NI>;                   ///< Holds a side's index, either way
+    static constexpr bool   kTwoSided = (S == Sided::two); ///< Each row is two sides
+    static constexpr size_t NI = NI_;                      ///< Rows
+    static constexpr size_t NS = kTwoSided ? 2 * NI : NI;  ///< Sides
+    static constexpr size_t last = NV - 1;                 ///< The column a row's two sides do not share
+    using Row = qp_row_t<2 * NI>;                          ///< Holds a side's index, either way
 
     const Matrix<NI, NV, T>& A;                     ///< The rows
     const ColVec<NI, T>&     upper;                 ///< Their upper bounds
@@ -331,11 +338,11 @@ struct QPSides {
     [[nodiscard]] constexpr T lower_last(size_t i) const { return (*lower_offset)(i)-A(i, last); }
 
     /** @brief The row of side @p s. */
-    [[nodiscard]] static constexpr size_t row(size_t s) { return (Two && s >= NI) ? s - NI : s; }
+    [[nodiscard]] static constexpr size_t row(size_t s) { return (kTwoSided && s >= NI) ? s - NI : s; }
 
     /** @brief The bound βₛ of side @p s: uᵢ, or −lᵢ. */
     [[nodiscard]] constexpr T bound(size_t s) const {
-        if constexpr (Two) {
+        if constexpr (kTwoSided) {
             return (s >= NI) ? -(*lower)(s - NI) : upper(s);
         } else {
             return upper(s);
@@ -346,7 +353,7 @@ struct QPSides {
     constexpr ColVec<NV, T> normal(size_t s) const {
         const size_t  i = row(s);
         ColVec<NV, T> a{unfilled};
-        if constexpr (Two) {
+        if constexpr (kTwoSided) {
             const T sign = (s >= NI) ? T{-1} : T{1};
             for (size_t c = 0; c < NV; ++c) {
                 a(c) = sign * A(i, c);
@@ -833,18 +840,18 @@ constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSe
  * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), ch. 12: iterative
  *      refinement in fixed precision
  */
-template<size_t NV, size_t NI, typename T, bool Two, size_t KMAX, typename Factor>
+template<size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
 constexpr QPStatus gi_iterate(
-    const Factor&                                                         L,
-    const ColVec<NV, T>&                                                  f,
-    const QPSides<NV, NI, T, Two>&                                        sides,
-    const QPRows<NI, T>&                                                  rows,
-    size_t                                                                max_iterations,
-    const damp::array<typename QPSides<NV, NI, T, Two>::Row, KMAX>&       hint,
-    size_t                                                                hint_count,
-    ActiveSetIterate<NV, KMAX, T, typename QPSides<NV, NI, T, Two>::Row>& it
+    const Factor&                                                       L,
+    const ColVec<NV, T>&                                                f,
+    const QPSides<NV, NI, T, S>&                                        sides,
+    const QPRows<NI, T>&                                                rows,
+    size_t                                                              max_iterations,
+    const damp::array<typename QPSides<NV, NI, T, S>::Row, KMAX>&       hint,
+    size_t                                                              hint_count,
+    ActiveSetIterate<NV, KMAX, T, typename QPSides<NV, NI, T, S>::Row>& it
 ) {
-    using Sides = QPSides<NV, NI, T, Two>;
+    using Sides = QPSides<NV, NI, T, S>;
     using Row = Sides::Row;
     static_assert(KMAX <= NV, "At most NV independent normals are active at once.");
     // All tests below are relative to the magnitudes that form the tested
@@ -867,7 +874,7 @@ constexpr QPStatus gi_iterate(
     bool finite = true; // every bound, by its bits: one branch, not one per row
     for (size_t i = 0; i < NI; ++i) {
         finite &= damp::isfinite(sides.upper(i));
-        if constexpr (Two) {
+        if constexpr (Sides::kTwoSided) {
             finite &= damp::isfinite((*sides.lower)(i));
         }
     }
@@ -1040,18 +1047,18 @@ constexpr QPStatus gi_iterate(
  * @brief The solve on @p sides: gi_iterate() from the unconstrained minimizer, and its result
  * @return The point, its active set by side and the status (ActiveSetResult)
  */
-template<size_t NV, size_t NI, typename T, bool Two, size_t KMAX, typename Factor>
+template<size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
 constexpr ActiveSetResult<NV, KMAX, T> gi_active_set(
-    const Factor&                                                   L,
-    const ColVec<NV, T>&                                            f,
-    const QPSides<NV, NI, T, Two>&                                  sides,
-    const QPRows<NI, T>&                                            rows,
-    size_t                                                          max_iterations,
-    const damp::array<typename QPSides<NV, NI, T, Two>::Row, KMAX>& hint,
-    size_t                                                          hint_count
+    const Factor&                                                 L,
+    const ColVec<NV, T>&                                          f,
+    const QPSides<NV, NI, T, S>&                                  sides,
+    const QPRows<NI, T>&                                          rows,
+    size_t                                                        max_iterations,
+    const damp::array<typename QPSides<NV, NI, T, S>::Row, KMAX>& hint,
+    size_t                                                        hint_count
 ) {
-    ActiveSetIterate<NV, KMAX, T, typename QPSides<NV, NI, T, Two>::Row> it; // no braces: they would zero-fill the factors, which start() writes
-    const QPStatus                                                       status = gi_iterate(L, f, sides, rows, max_iterations, hint, hint_count, it);
+    ActiveSetIterate<NV, KMAX, T, typename QPSides<NV, NI, T, S>::Row> it; // no braces: they would zero-fill the factors, which start() writes
+    const QPStatus                                                     status = gi_iterate(L, f, sides, rows, max_iterations, hint, hint_count, it);
     return qp_finish(status, it);
 }
 
@@ -1067,8 +1074,8 @@ public:
     static constexpr size_t KMAX = (NV < 2 * NI) ? NV : 2 * NI; ///< The sides active at once, at most
 
     /** @brief Form what the scan reads of the rows of @p sides, where it is missing. */
-    template<bool Two>
-    constexpr void prepare(const QPSides<NV, NI, T, Two>& sides) {
+    template<Sided S>
+    constexpr void prepare(const QPSides<NV, NI, T, S>& sides) {
         if (!rows_known_) {
             rows_ = QPRows<NI, T>::of(sides);
             rows_known_ = true;
@@ -1076,8 +1083,8 @@ public:
     }
 
     /** @brief The solve on @p sides with the factor @p L of H, from the last one's active set, which its own replaces (prepare() first). */
-    template<typename Factor, bool Two>
-    constexpr ActiveSetResult<NV, KMAX, T> solve(const Factor& L, const ColVec<NV, T>& f, const QPSides<NV, NI, T, Two>& sides, size_t max_iterations) {
+    template<typename Factor, Sided S>
+    constexpr ActiveSetResult<NV, KMAX, T> solve(const Factor& L, const ColVec<NV, T>& f, const QPSides<NV, NI, T, S>& sides, size_t max_iterations) {
         const auto result = gi_active_set(L, f, sides, rows_, max_iterations, hint_, hint_count_);
 
         // The active set, its sides with a positive multiplier, is the next call's hint.
@@ -1108,7 +1115,7 @@ private:
 
 /** @brief The two-sided rows @p rows inside @p b as the active set reads them. */
 template<size_t NV, size_t NI, typename T>
-[[nodiscard]] constexpr QPSides<NV, NI, T, true> two_sided(const TwoSidedRows<NV, NI, T>& rows, const Bounds<NI, T>& b) {
+[[nodiscard]] constexpr QPSides<NV, NI, T, Sided::two> two_sided(const TwoSidedRows<NV, NI, T>& rows, const Bounds<NI, T>& b) {
     return {.A = rows.A, .upper = b.upper, .lower = &b.lower, .lower_offset = &rows.lower_offset};
 }
 
@@ -1130,7 +1137,7 @@ constexpr QPResult<NV, NI, T> cold_active_set(
         result.status = factor_failure(H);
         return result;
     }
-    using Sides = QPSides<NV, NI, T, false>;
+    using Sides = QPSides<NV, NI, T, Sided::one>;
     const Sides                                                     sides{.A = A, .upper = b};
     constexpr damp::array<typename Sides::Row, (NV < NI) ? NV : NI> no_hint{};
     return gi_active_set(*factor, f, sides, QPRows<NI, T>::of(sides), max_iterations, no_hint, 0).template dense<NI>();
