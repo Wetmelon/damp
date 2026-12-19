@@ -7,64 +7,37 @@
 
 /**
  * @file parameter_estimation.hpp
- * @brief Online grey-box parameter estimation: recover named physical
- *        parameters (gain, time constant, inertia, damping) from streaming
- *        input/output data, with plausibility and confidence gating.
+ * @brief Estimates a first-order plant's gain and time constant online, says when the plant has
+ *        moved from its model, and gates new estimates before they are used.
  *
- * The library's system-identification stance is grey-box first: the model
- * structure is known physics with unknown parameters, and the estimator's job
- * is to report those parameters in physical units with an honest statement of
- * whether they can be trusted yet. This is the pattern the motor pack's calibrator
- * (R/L from a PRBS experiment, not yet public) already uses,
- * generalized: a linear-in-parameters recursive regression
- * (`estimation/rls.hpp`) on the ZOH-discretized model,
- * followed by an exact algebraic extraction back to the physical parameters.
+ * The identification here is grey-box: the model's structure is known physics, and its parameters
+ * are not. `FirstOrderPlantEstimator` runs recursive least squares (`estimation/rls.hpp`) on the
+ * exact ZOH-discrete form of a first-order plant, then gives its gain K and time constant τ in
+ * physical units, with `confidence()`, how far the data has shrunk the covariance. `model()` hands
+ * them to `design::pid` as an `FOPDT`. A parameter that drifts slowly through known dynamics, such
+ * as a load torque or a gyro bias, goes in the state of a Kalman filter instead.
  *
- * The two grey-box mechanisms, and where each lives:
- *
- * 1. Recursive regression + physical extraction (this header): for
- *    parameters that enter a linear-in-parameters regression — plant gains,
- *    time constants, inertia/damping, winding R/L. Excite (see
- *    `estimation/excitation.hpp`), stream (u, y), read parameters when
- *    valid() && confidence() clear your gate.
- * 2. Parameter-as-state augmentation: for slowly-varying offsets observed
- *    through known dynamics — load torque (the motor pack's mechanical
- *    estimator, not yet public),
- *    gyro bias (`estimation/eskf.hpp`), input disturbances
- *    (`controllers/mpc.hpp`). Augment the state, let the Kalman
- *    machinery estimate it; no new tooling needed.
- *
- * The adaptation-policy pieces (`ParameterDriftMonitor`, `AdaptationGate`)
- * close the loop from estimate to action: detect that the plant has moved,
- * and decide whether a proposed parameter update is safe to apply to whatever
- * consumes it (a retuned gain, `PRController::set_frequency`,
- * `Biquad::set_gains`, a controller re-synthesis). Gated updates are
- * the default posture; continuous adaptation is the gate held open.
- *
- * Everything here is fixed-size, allocation-free, and constexpr-capable.
- *
- * @note Compare with the MATLAB® Recursive Polynomial Model Estimator refit to
- *       physical parameterizations, and Simulink®'s inertia-estimation blocks.
- * @see estimation/rls.hpp for the regression engine,
- *      estimation/excitation.hpp for test signals, concepts.hpp for the
- *      ParameterEstimator concept this models
- * @see Ljung, "System Identification: Theory for the User," 2nd ed., 1999,
- *      ch. 11 (recursive estimation); Åström & Wittenmark, "Adaptive
- *      Control," 2nd ed., 1995, ch. 2 (real-time parameter estimation)
+ * Two pieces turn an estimate into an action. `ParameterDriftMonitor` watches a model's residual
+ * and says when the plant has moved away from it. `AdaptationGate` decides whether a new set of
+ * estimates is safe to apply to what uses it: a PID's gains, `PRController::set_frequency`, or a
+ * redesign. Gated updates are the default; continuous adaptation is the gate held open.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * // First-order plant (e.g. velocity axis: tau*omega' + omega = K*tau_em), at 1 kHz, remembering 2 s:
+ * // A speed axis, τ ω̇ + ω = K i, at 1 kHz, remembering 2 s
  * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, kTs);
  * static constinit FirstOrderPlantEstimator estimator{kEst.as<float>()}; // FirstOrderPlantEstimator<float>
- * // each tick: estimator.update(y, u);
- * // when estimator.valid() && estimator.confidence() is high enough:
+ * // each tick, with the current excited: estimator.update(speed, current);
+ * // once estimator.valid() and estimator.confidence() clear your threshold:
  * //   K = estimator.steady_state_gain(); tau = estimator.time_constant();
- * // Mechanics map (example only, not a separate type): for J*w' + b*w = tau,
- * //   b = 1/K,  J = tau/K  (require K > 0).
+ * //   for J ω̇ + b ω = torque: b = 1/K, J = τ/K (K > 0)
  * @endcode
  *
- * @see examples/estimation/fo_plant_inertia/ for the J/b recipe
+ * @note Compare with MATLAB®'s recursiveARX: this is its first-order ARX model,
+ *       yₖ = a·yₖ₋₁ + b·uₖ₋₁, with K and τ extracted from a and b.
+ * @see "System Identification: Theory for the User" (Ljung, 1999), ch. 11: recursive estimation
+ * @see "Adaptive Control" (Åström and Wittenmark, 1995), ch. 2: real-time parameter estimation
+ * @see `examples/estimation/fo_plant_inertia/`: a PRBS on an axis's torque, the estimator, and its J and b
  */
 
 #include "damp/backend.hpp"
@@ -86,7 +59,7 @@ namespace design {
 /**
  * @struct FirstOrderPlantEstimatorSpec
  * @brief Specifies the RLS memory, prior covariance, and confidence scaling for a first-order
- *        plant estimator; Ts is passed separately.
+ *        plant estimator.
  *
  * Example: `design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, Ts)`.
  *
@@ -100,7 +73,7 @@ struct FirstOrderPlantEstimatorSpec {
 };
 
 /**
- * @brief Design result for a first-order plant estimator: its RLS on y[k] = a·y[k−1] + b·u[k−1], its
+ * @brief Holds a first-order plant estimator's design: its RLS on y[k] = a·y[k−1] + b·u[k−1], its
  *        confidence scale, and whether and why it failed.
  */
 template<typename T = double>
@@ -110,10 +83,10 @@ struct [[nodiscard]] FirstOrderPlantEstimatorResult {
     bool            success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus    status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar; refused as its RLS's is (RLSResult::as). */
+    /** @brief Returns the same design in another scalar; refused as its RLS's is (RLSResult::as). */
     template<typename U>
     constexpr FirstOrderPlantEstimatorResult<damp::remove_const_t<U>> as() const {
         static_assert(detail::member_count<FirstOrderPlantEstimatorResult> == 4, "FirstOrderPlantEstimatorResult: a member added here needs a line in as<U>()");
@@ -141,7 +114,11 @@ using first_order_plant_estimator_options = rls_options;
  * plausible, `valid()`, and how far the data has shrunk its covariance, `confidence()`. Deploy the
  * result as `FirstOrderPlantEstimator estimator{res.as<float>()}` or `Law<kRes, float>`. Call
  * `estimator.update(y, u)` each tick, and read `steady_state_gain()` and `time_constant()` once
- * `valid()` is true and `confidence()` is above your threshold.
+ * `valid()` is true and `confidence()` is above your threshold. `model()` gives both as the
+ * `FOPDT` that `design::pid` tunes on. The estimate has no dead time, so `L` is 0: tune with
+ * `design::SIMC` and a closed-loop time constant `.tau_c` you choose, and give the loop's delay as
+ * an `InputDelay`. `examples/estimation/fo_plant_inertia/` excites an axis with a `PRBS` and turns
+ * K and τ into its inertia and friction.
  *
  * The design is `design::rls<2>` on `θ = (a, b)`, with the config's memory and prior covariance,
  * and the covariance trace at which `confidence()` reads 0.5. The plant must be excited to be
@@ -150,10 +127,21 @@ using first_order_plant_estimator_options = rls_options;
  *
  * @code
  * constexpr double kTs = 1e-3;
- * // First-order plant (e.g., velocity axis: tau*omega' + omega = K*tau_em), at 1 kHz, 2 s memory:
+ * // A speed axis, τ ω̇ + ω = K i, at 1 kHz, remembering 2 s
  * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, kTs);
  * static constinit FirstOrderPlantEstimator estimator{kEst.as<float>()}; // FirstOrderPlantEstimator<float>
- * // each tick: estimator.update(y, u);
+ *
+ * // Each tick, with the current excited: the speed read and the current applied
+ * void identify(float speed, float current) {
+ *     estimator.update(speed, current);
+ * }
+ *
+ * // Once the data has shrunk the covariance, a PI tuned on the plant it found
+ * void retune(PIDController<float>& pid) {
+ *     if (estimator.valid() && estimator.confidence() > 0.9f) {
+ *         (void)pid.set_gains(design::pid(estimator.model(), kTs, design::SIMC{.tau_c = 0.05f}));
+ *     }
+ * }
  * @endcode
  *
  * @param config RLS memory, prior covariance scale, and confidence scale.
@@ -165,7 +153,7 @@ using first_order_plant_estimator_options = rls_options;
  * - `ParameterLimits`: the box on `θ = (a, b)`, as in `design::rls`. Use it to keep the discrete
  *   pole `a` inside (0, 1), for example.
  * - `InitialEstimate`: the estimate `θ = (a, b)` starts from, as in `design::rls`. From a nameplate
- *   τ₀ and K₀, give a = e^{−Ts/τ₀} and b = K₀·(1 − a).
+ *   τ₀ and K₀, give a = exp(−Ts/τ₀) and b = K₀·(1 − a).
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -173,8 +161,8 @@ using first_order_plant_estimator_options = rls_options;
  *   its domain, `ParameterLimits` is not a box, or an `InitialEstimate` entry is not finite), or
  *   `confidence_scale` is not finite and positive.
  *
- * @note Compare with MATLAB®'s Recursive Polynomial Model Estimator refit to physical
- *       parameterizations, and Simulink®'s inertia-estimation blocks.
+ * @note Compare with MATLAB®'s recursiveARX: this is its first-order ARX model,
+ *       yₖ = a·yₖ₋₁ + b·uₖ₋₁, with K and τ extracted from a and b.
  * @see "System Identification: Theory for the User" (Ljung, 1999), ch. 11: recursive estimation
  */
 template<typename T, typename... Opts>
@@ -223,6 +211,17 @@ struct PlantEstimatorGainSet {
  * // if (estimator.valid() && estimator.confidence() > 0.9f): K = estimator.steady_state_gain(); tau = estimator.time_constant();
  * @endcode
  *
+ * | Member | What it is |
+ * | --- | --- |
+ * | update(y, u) | one sample: the output measured and the input applied this tick |
+ * | steady_state_gain(), time_constant(), parameters() | the plant's K and τ [s], and the pair {K, τ}; 0 when not valid() |
+ * | model() | the plant as the `FOPDT{.K, .L = 0, .tau}` that `design::pid` tunes on |
+ * | pole() | the discrete pole a of the regression, whether or not valid() |
+ * | valid(), confidence() | whether the estimate is physically plausible; how far the data has shrunk the covariance, 0 to 1 |
+ * | residual() | the last update's prediction error, for a `ParameterDriftMonitor` |
+ * | gains(), set_gains(g), set_gains(res), limits(), set_limits(lim) | those of its RLS on θ = (a, b) |
+ * | last_status(), reset() | what the last update did; back to the design's θ₀ |
+ *
  * The plant must be excited to be identified. A constant input at steady state carries no information,
  * so the covariance stays large and `confidence()` stays low. Drive the plant with a `PRBS` or a `Chirp`
  * while you commission it.
@@ -232,8 +231,8 @@ struct PlantEstimatorGainSet {
  * least squares, on θ = (a, b).
  *
  * @tparam T     Scalar type (float for embedded deployment)
- * @tparam Gains Where the gains live: void, the default, for members, or the constants of a `constexpr`
- *               design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam Gains Where the gains live: void, the default, for members; `Law<kRes, T>` names the constants
+ *               of a `constexpr` design here
  *
  * @par Algorithm
  * Recursive least squares (`RLS`) runs on the exact ZOH-discrete form
@@ -250,16 +249,16 @@ class FirstOrderPlantEstimator {
     static constexpr bool kHeld = !Store::constant;                              ///< The gains are members: set_gains and set_limits change them
 
 public:
-    /** @brief An estimator with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs an estimator with no design to run: not valid() until it is assigned one. */
     constexpr FirstOrderPlantEstimator() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the estimator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : FirstOrderPlantEstimator(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated. */
+    /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated. */
     constexpr FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : rls_(design.success ? Estimator{design.rls} : Estimator{}), design_ok_(detail::design_runs(design.success, design.status, damp::finite_positive(design.confidence_scale))) {
         if constexpr (kHeld) {
@@ -294,11 +293,11 @@ public:
         record(accepted);
     }
 
-    /** @brief The discrete pole a of y_k = a·y_{k−1} + b·u_{k−1}, as the RLS estimates it, whether or not valid(). */
+    /** @brief Returns the discrete pole a of yₖ = a·yₖ₋₁ + b·uₖ₋₁, as the RLS estimates it, whether or not valid(). */
     [[nodiscard]] constexpr T pole() const { return rls_.state().theta(0); }
 
     /**
-     * @brief The plant's steady-state gain K = b/(1 − a) [units of y per unit of u]; 0 when not valid().
+     * @brief Returns the plant's steady-state gain K = b/(1 − a) [units of y per unit of u]; 0 when not valid().
      *
      * It is an estimate of the plant's, not a gain of the estimator (gains()). Check valid() and
      * confidence() before you use it.
@@ -312,7 +311,7 @@ public:
         return b / (T{1} - a);
     }
 
-    /** @brief The plant's time constant τ = −Ts/ln a [s]; 0 when not valid(). */
+    /** @brief Returns the plant's time constant τ = −Ts/ln a [s]; 0 when not valid(). */
     [[nodiscard]] constexpr T time_constant() const {
         if (!valid()) {
             return T{0};
@@ -320,11 +319,11 @@ public:
         return -rls_.sample_time() / damp::log(rls_.state().theta(0));
     }
 
-    /** @brief The pair {K, τ}, steady_state_gain() and time_constant(); zeros when not valid(). */
+    /** @brief Returns the pair {K, τ}, steady_state_gain() and time_constant(); zeros when not valid(). */
     constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{steady_state_gain(), time_constant()}; }
 
     /**
-     * @brief The plant as the model design::pid tunes on, `FOPDT{.K, .L = 0, .tau}`; K = 0 when not valid(), which design::pid refuses.
+     * @brief Returns the plant as the model design::pid tunes on, `FOPDT{.K, .L = 0, .tau}`; K = 0 when not valid(), which design::pid refuses.
      *
      * The estimate has no dead time, so `L` is 0: give `design::SIMC` a `.tau_c`, and the loop's delay as
      * an `InputDelay`. Check confidence() before you tune on it.
@@ -338,7 +337,7 @@ public:
     [[nodiscard]] constexpr design::FOPDT<T> model() const { return {.K = steady_state_gain(), .L = T{0}, .tau = time_constant()}; }
 
     /**
-     * @brief True when the estimate is physically plausible: the design succeeded, an update has run, and the pole a is inside (0, 1).
+     * @brief Returns true when the estimate is physically plausible: the design succeeded, an update has run, and the pole a is inside (0, 1).
      *
      * It does not say that the data excited the plant. Samples without information can leave it true after
      * the first update, so check confidence() before you trust K and τ.
@@ -364,13 +363,13 @@ public:
         return k_->confidence_scale / (k_->confidence_scale + trace);
     }
 
-    /** @brief The residual y − φᵀθ of the last update, which a ParameterDriftMonitor takes. */
+    /** @brief Returns the residual y − φᵀθ of the last update, which a ParameterDriftMonitor takes. */
     [[nodiscard]] constexpr T residual() const { return rls_.state().residual; }
 
-    /** @brief What the last update did with its pair: taken (the first one is only stored), or refused. */
+    /** @brief Returns what the last update did with its pair: taken (the first one is only stored), or refused. */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief The RLS's memory τ and prior p₀ in force (design::RLSGains). */
+    /** @brief Returns the RLS's memory τ and prior p₀ in force (design::RLSGains). */
     [[nodiscard]] constexpr design::RLSGains<T> gains() const { return rls_.gains(); }
 
     /**
@@ -384,12 +383,12 @@ public:
     }
 
     /**
-     * @brief Installs another design, in any scalar: its RLS's, as `RLS::set_gains(res)`, and its confidence scale
+     * @brief Installs another design, in any scalar: its RLS's, as `RLS::set_gains(res)`, and its confidence scale.
      *
      * The estimate, its covariance, the box, and the sample stored stay. It starts an estimator that has
      * no design, as one built from it.
      * @return false, nothing changed, for a failed design, one for another sample time, or one this
-     *         scalar cannot hold
+     *         scalar cannot hold.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -404,7 +403,7 @@ public:
         return true;
     }
 
-    /** @brief The box the RLS projects θ = (a, b) into (design::RLSLimits). */
+    /** @brief Returns the box the RLS projects θ = (a, b) into (design::RLSLimits). */
     [[nodiscard]] constexpr design::RLSLimits<2, T> limits() const { return rls_.limits(); }
 
     /**
@@ -459,11 +458,11 @@ namespace design {
  */
 template<typename T = double>
 struct ParameterDriftMonitorSpec {
-    T                        fast_time{};                  ///< Fast averaging time constant for recent residuals [s], finite and > 0
-    damp::type_identity_t<T> slow_time{};                  ///< Slow averaging time constant for the baseline [s], finite and > fast_time
+    T                        fast_time{};                  ///< Fast averaging time constant for recent residuals [s], finite and > 0; required: the design fails without it
+    damp::type_identity_t<T> slow_time{};                  ///< Slow averaging time constant for the baseline [s], finite and > fast_time; required: the design fails without it
     damp::type_identity_t<T> threshold{static_cast<T>(3)}; ///< drift_score() above which drift is flagged, finite and > 0 (default 3)
 
-    /** @brief The same tuning in another scalar. */
+    /** @brief Returns the same tuning in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ParameterDriftMonitorSpec<U> as() const {
         return detail::convert<T, U>(*this);
@@ -471,7 +470,7 @@ struct ParameterDriftMonitorSpec {
 };
 
 /**
- * @brief Design result for a residual drift monitor: its tuning, the per-sample weights of its two
+ * @brief Holds a residual drift monitor's design: its tuning, the per-sample weights of its two
  *        averages at Ts, its warm-up sample count, and whether and why it failed.
  */
 template<typename T = double>
@@ -484,10 +483,10 @@ struct [[nodiscard]] ParameterDriftMonitorResult {
     bool                         success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus                 status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
     constexpr ParameterDriftMonitorResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -646,8 +645,8 @@ struct DriftMonitorGainSet {
  * does not compile when constant-evaluated. At run time `valid()` is false and every update is refused.
  *
  * @tparam T     Scalar type (float for embedded deployment)
- * @tparam Gains Where the gains live: void, the default, for members, or the constants of a `constexpr`
- *               design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam Gains Where the gains live: void, the default, for members; `Law<kRes, T>` names the constants
+ *               of a `constexpr` design here
  */
 template<typename T = float, typename Gains = void>
     requires damp::is_floating_point_v<T>
@@ -656,16 +655,16 @@ class ParameterDriftMonitor {
     static constexpr bool kHeld = !Store::constant;                            ///< The gains are members: set_gains changes them
 
 public:
-    /** @brief A monitor with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs a monitor with no design to run: not valid() until it is assigned one. */
     constexpr ParameterDriftMonitor() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the monitor from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr ParameterDriftMonitor(const design::ParameterDriftMonitorResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : ParameterDriftMonitor(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated. */
+    /** @brief Constructs the monitor from its design: a failed one does not compile when constant-evaluated. */
     constexpr ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status, detail::drift_monitor_rates(design.gains, design.Ts).has_value())) {
         if constexpr (kHeld) {
@@ -697,7 +696,7 @@ public:
         last_status_ = UpdateStatus::ok;
     }
 
-    /** @brief The fast average over the slow one: about 1 while the model explains the data, 0 before a residual other than 0. */
+    /** @brief Returns the fast average over the slow one: about 1 while the model explains the data, 0 before a residual other than 0. */
     [[nodiscard]] constexpr T drift_score() const {
         // Scale-invariant guard: a zero baseline with any recent residual reads
         // as a very large ratio, never a division by zero.
@@ -707,19 +706,19 @@ public:
         return fast_ / damp::max(slow_, eps<T>() * fast_);
     }
 
-    /** @brief True when the score is above the threshold, once two slow time constants of samples have been taken. */
+    /** @brief Returns true when the score is above the threshold, once two slow time constants of samples have been taken. */
     [[nodiscard]] constexpr bool drift_detected() const {
         // drift_score() > threshold as a product, fast > threshold·max(slow, ε·fast): no division.
         return valid_ && samples_ >= k_->rates.warmup && (fast_ > T{0}) && (fast_ > k_->gains.threshold * damp::max(slow_, eps<T>() * fast_));
     }
 
-    /** @brief The time constants and the threshold it runs. */
+    /** @brief Returns the time constants and the threshold it runs. */
     [[nodiscard]] constexpr design::ParameterDriftMonitorSpec<T> gains() const { return k_->gains; }
 
     /**
      * @brief Retunes the time constants and the threshold, the averages and the samples taken kept.
      * @return false, nothing changed, on a monitor that is not valid() or for a tuning
-     *         design::parameter_drift_monitor would refuse
+     *         design::parameter_drift_monitor would refuse.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::ParameterDriftMonitorSpec<T>& g)
@@ -736,10 +735,10 @@ public:
     }
 
     /**
-     * @brief Installs another design, in any scalar: the time constants and the threshold
+     * @brief Installs another design, in any scalar: the time constants and the threshold.
      *
      * The averages and the samples taken stay. It starts a runtime that is not valid(), as one built from the design.
-     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
+     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
@@ -748,13 +747,13 @@ public:
         return detail::install_redesign(*this, result.template as<T>());
     }
 
-    /** @brief [s] The period between updates the design was made for. */
+    /** @brief Returns the period between updates the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /** @brief False when it was built from a failed design (or default-constructed). */
+    /** @brief Returns false when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief What the last update did with its residual: taken, or refused. */
+    /** @brief Returns what the last update did with its residual: taken, or refused. */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears both averages, the warm-up, and the last status. */
@@ -795,6 +794,9 @@ ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>&) -> Paramete
  * if (d.allow_update) { } // apply gate.accepted_parameters()
  * @endcode
  *
+ * `evaluate()` returns a `Decision`: `.allow_update`, true to apply the set, and the `.confidence` it
+ * was based on.
+ *
  * It has no design. The number of parameters and the scalar come from `max_step`. One without arguments,
  * `AdaptationGate<2, float>{}`, allows every set of a valid estimator, which is continuous adaptation.
  *
@@ -805,17 +807,17 @@ template<size_t NPARAM, typename T = float>
     requires damp::is_floating_point_v<T>
 class AdaptationGate {
 public:
-    /** @brief The outcome of one evaluate(). */
+    /** @brief Holds the outcome of one evaluate(). */
     struct Decision {
         T    confidence{};   ///< The confidence the decision was based on
         bool allow_update{}; ///< true: apply the proposed parameters
     };
 
-    /** @brief A gate with no confidence floor and no bound on the steps. */
+    /** @brief Constructs a gate with no confidence floor and no bound on the steps. */
     constexpr AdaptationGate() = default;
 
     /**
-     * @brief From the least confidence and the largest step of each parameter.
+     * @brief Constructs a gate from the least confidence and the largest step of each parameter.
      * @param min_confidence Least confidence a set needs, on the estimator's scale; 0 asks for none
      * @param max_step       Largest change of each parameter from the last set allowed, in its units, finite; numeric_limits max for no bound
      */
@@ -846,9 +848,9 @@ public:
         return decision;
     }
 
-    /** @brief The last set the gate allowed; zeros before the first. */
+    /** @brief Returns the last set the gate allowed; zeros before the first. */
     [[nodiscard]] constexpr const ColVec<NPARAM, T>& accepted_parameters() const { return accepted_; }
-    /** @brief True once the gate has allowed a set. */
+    /** @brief Returns true once the gate has allowed a set. */
     [[nodiscard]] constexpr bool has_accepted() const { return has_accepted_; }
 
     /** @brief Forgets the last set allowed: the next one is checked for its confidence alone. */
@@ -879,14 +881,14 @@ template<typename U>
 struct law_family<design::FirstOrderPlantEstimatorResult<U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
     using runtime = FirstOrderPlantEstimator<T, Gains>; ///< The runtime on a gain store
-    /** @brief The design's set. */
+    /** @brief Returns the design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         using Set = PlantEstimatorGainSet<T, true>;
         const T scale = static_cast<T>(Res.confidence_scale);
         return damp::finite_positive(scale) ? damp::optional<Set>{Set{.confidence_scale = scale}} : damp::nullopt;
     }
-    /** @brief The RLS's design. */
+    /** @brief Returns the RLS's design. */
     template<size_t I>
         requires(I == 0)
     [[nodiscard]] static constexpr auto part(const design::FirstOrderPlantEstimatorResult<U>& res) { return res.rls; }
@@ -897,7 +899,7 @@ template<typename U>
 struct law_family<design::ParameterDriftMonitorResult<U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
     using runtime = ParameterDriftMonitor<T, Gains>; ///< The runtime on a gain store
-    /** @brief The design's set. */
+    /** @brief Returns the design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         using Set = DriftMonitorGainSet<T, true>;

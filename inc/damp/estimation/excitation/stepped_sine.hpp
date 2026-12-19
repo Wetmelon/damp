@@ -7,7 +7,7 @@
 
 /**
  * @file stepped_sine.hpp
- * @brief Stepped-sine excitation: design::stepped_sine and its generator SteppedSine
+ * @brief Generates a sine at one frequency after another (design::stepped_sine and its generator SteppedSine).
  */
 
 
@@ -48,7 +48,7 @@ struct SteppedSineSpec {
     size_t                   blocks{1};               ///< Blocks an estimator averages the measured periods in, ≥ 1 and dividing cycles_per_freq; two or more measure the coherence (default 1)
     damp::type_identity_t<T> phase_rad{T{0}};         ///< Phase each frequency starts at [rad], finite (default 0)
 
-    /** @brief True when every field is in its range. */
+    /** @brief Returns true when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_non_negative(amplitude) || !damp::isfinite(phase_rad)) {
             return false;
@@ -64,7 +64,7 @@ struct SteppedSineSpec {
         return true;
     }
 
-    /** @brief The same spec in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SteppedSineSpec<NFreq, U> as() const {
         SteppedSineSpec<NFreq, U> out{
@@ -122,23 +122,23 @@ template<size_t NFreq, typename T>
 
 /**
  * @struct SteppedSineResult
- * @brief Design result for a stepped sine: its spec, the samples it runs at each frequency, its period, and whether and why it failed. SteppedSine runs it.
+ * @brief Holds the design of a stepped sine: its spec, the samples it runs at each frequency, its period, and whether and why it failed.
  *
  * @tparam NFreq Number of frequencies
  * @tparam T     Scalar type
  */
 template<size_t NFreq, typename T = double>
 struct [[nodiscard]] SteppedSineResult {
-    SteppedSineSpec<NFreq, T>  spec{};                                  ///< The spec, as given
+    SteppedSineSpec<NFreq, T>  spec{};                                  ///< The spec it runs
     damp::array<size_t, NFreq> samples{};                               ///< Samples run at each frequency, the settling periods and the blocks
     bool                       success{false};                          ///< True when status == DesignStatus::ok
     T                          Ts{0};                                   ///< Sample period of step() [s]
     DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
     constexpr SteppedSineResult<NFreq, U> as() const {
         return detail::convert<T, U>(*this);
@@ -154,12 +154,15 @@ struct [[nodiscard]] SteppedSineResult {
  * the result as `SteppedSine excitation{res.as<float>()}`, and call `step()` once per tick until
  * `done()`.
  *
+ * The signal is about 0: add it to the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits.
+ *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
  * constexpr auto kSine = design::stepped_sine(kTable, kTs);
  * static constinit SteppedSine excitation{kSine.as<float>()}; // SteppedSine<3, float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @tparam NFreq Number of frequencies, from the spec
@@ -209,7 +212,7 @@ stepped_sine(const SteppedSineSpec<NFreq, T>& spec, T Ts) {
  * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
  * constexpr auto kSine = design::stepped_sine(kTable, kTs);
  * static constinit SteppedSine excitation{kSine.as<float>()}; // SteppedSine<3, float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @tparam NFreq Number of frequencies
@@ -218,16 +221,16 @@ stepped_sine(const SteppedSineSpec<NFreq, T>& spec, T Ts) {
 template<size_t NFreq, typename T = float>
 class SteppedSine {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr SteppedSine() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr SteppedSine(const design::SteppedSineResult<NFreq, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SteppedSine(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr SteppedSine(const design::SteppedSineResult<NFreq, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : spec_(design.spec), samples_(design.samples), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -260,7 +263,7 @@ public:
         return out;
     }
 
-    /** @brief True once the last frequency has run its periods, and for a failed design. */
+    /** @brief Returns true once the last frequency has run its periods, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_ || finished_;
     }
@@ -273,10 +276,10 @@ public:
         }
     }
 
-    /** @brief The active frequency's index in the table; the last one's once done(). */
+    /** @brief Returns the active frequency's index in the table; the last one's once done(). */
     [[nodiscard]] constexpr size_t frequency_index() const { return index_; }
 
-    /** @brief The active frequency [Hz]; 0 once done() and for a failed design. */
+    /** @brief Returns the active frequency [Hz]; 0 once done() and for a failed design. */
     [[nodiscard]] constexpr T frequency_hz() const {
         if (!valid_ || finished_ || index_ >= NFreq) {
             return T{0};
@@ -284,7 +287,7 @@ public:
         return spec_.frequencies_hz[index_];
     }
 
-    /** @brief The sine's amplitude [units of u], the same at every frequency. */
+    /** @brief Returns the sine's amplitude [units of u], the same at every frequency. */
     [[nodiscard]] constexpr T amplitude() const { return spec_.amplitude; }
 
 private:

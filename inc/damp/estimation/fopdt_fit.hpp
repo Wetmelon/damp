@@ -7,7 +7,7 @@
 
 /**
  * @file fopdt_fit.hpp
- * @brief Fits a first-order-plus-dead-time model to a recorded step test (design::fit_fopdt)
+ * @brief Fits a first-order-plus-dead-time model to a recorded step test (design::fit_fopdt).
  *
  * The record is three arrays of fixed size, so the fit also runs on the target after a `Step` it ran,
  * or in a constant expression. Its model and its operating point go to `design::pid` as they are.
@@ -23,7 +23,7 @@
 namespace damp::design {
 
 /**
- * @brief Result of an FOPDT fit: the model, the point the step started from, the residual, and
+ * @brief Holds an FOPDT fit: the model, the point the step started from, the residual, and
  *        whether and why the fit failed.
  *
  * @tparam T Scalar type
@@ -36,10 +36,10 @@ struct [[nodiscard]] FOPDTFitResult {
     bool                       success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the fit failed
 
-    /** @brief True when the fit succeeded (success). */
+    /** @brief Returns true when the fit succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same fit in another scalar. */
+    /** @brief Returns the same fit in another scalar. */
     template<typename U>
     constexpr FOPDTFitResult<U> as() const {
         FOPDTFitResult<U> out{

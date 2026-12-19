@@ -7,7 +7,7 @@
 
 /**
  * @file step_train.hpp
- * @brief Step-train excitation: design::step_train and its generator StepTrain
+ * @brief Generates a train of steps between two opposite levels (design::step_train and its generator StepTrain).
  */
 
 
@@ -34,7 +34,7 @@ struct StepTrainSpec {
     T      hold{static_cast<T>(0.1)}; ///< Time each level is held [s], finite and > 0 (default 0.1)
     size_t cycles{1};                 ///< Number of cycles, each one +A then −A, ≥ 1 (default 1)
 
-    /** @brief True when every field is in its range. */
+    /** @brief Returns true when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
@@ -48,7 +48,7 @@ struct StepTrainSpec {
         return true;
     }
 
-    /** @brief The same spec in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr StepTrainSpec<U> as() const {
         return detail::convert<T, U>(*this);
@@ -57,21 +57,21 @@ struct StepTrainSpec {
 
 /**
  * @struct StepTrainResult
- * @brief Design result for a step train: its spec, its period, and whether and why it failed. StepTrain runs it.
+ * @brief Holds the design of a step train: its spec, its period, and whether and why it failed.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] StepTrainResult {
-    StepTrainSpec<T> spec{};                                  ///< The spec, as given
+    StepTrainSpec<T> spec{};                                  ///< The spec it runs
     bool             success{false};                          ///< True when status == DesignStatus::ok
     T                Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
     DesignStatus     status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
     constexpr StepTrainResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -85,11 +85,14 @@ struct [[nodiscard]] StepTrainResult {
  * cycles. Use it to excite a plant with repeated steps in both directions. Deploy the result as
  * `StepTrain excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
  *
+ * The signal is about 0: add it to the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits.
+ *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold = 0.2, .cycles = 4}, kTs);
  * static constinit StepTrain excitation{kTrain.as<float>()}; // StepTrain<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @param spec Level, hold time, and number of cycles.
@@ -120,7 +123,7 @@ step_train(const StepTrainSpec<T>& spec, T Ts = T{0}) {
  * constexpr double kTs = 1e-3;
  * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold = 0.2, .cycles = 4}, kTs);
  * static constinit StepTrain excitation{kTrain.as<float>()}; // StepTrain<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @tparam T Scalar type (float for embedded deployment)
@@ -128,16 +131,16 @@ step_train(const StepTrainSpec<T>& spec, T Ts = T{0}) {
 template<typename T = float>
 class StepTrain {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr StepTrain() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr StepTrain(const design::StepTrainResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : StepTrain(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr StepTrain(const design::StepTrainResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : spec_(design.spec), inv_hold_((design.success && detail::invertible(design.spec.hold)) ? (T{1} / design.spec.hold) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -173,7 +176,7 @@ public:
         return out;
     }
 
-    /** @brief True when the cycles are complete at the time @p t [s], t ≥ 2·cycles·hold, and for a failed design. */
+    /** @brief Returns true when the cycles are complete at the time @p t [s], t ≥ 2·cycles·hold, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
@@ -182,7 +185,7 @@ public:
         return t >= total;
     }
 
-    /** @brief True when the cycles are complete at the internal time, and for a failed design. */
+    /** @brief Returns true when the cycles are complete at the internal time, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return done(elapsed());
     }
@@ -193,7 +196,7 @@ public:
     }
 
 private:
-    /** @brief Internal time k·Ts (a sample count, not a running sum of Ts). */
+    /** @brief Returns the internal time k·Ts (a sample count, not a running sum of Ts). */
     [[nodiscard]] constexpr T elapsed() const { return static_cast<T>(k_) * Ts_; }
 
     design::StepTrainSpec<T> spec_{};

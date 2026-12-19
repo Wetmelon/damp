@@ -7,7 +7,7 @@
 
 /**
  * @file prbs.hpp
- * @brief Pseudo-random binary excitation: design::prbs and its generator PRBS
+ * @brief Generates a pseudo-random binary sequence (design::prbs and its generator PRBS).
  */
 
 
@@ -95,7 +95,7 @@ struct PRBSSpec {
     T        clock_period{static_cast<T>(0.001)}; ///< Time each chip lasts [s], finite and > 0 (default 1e-3)
     uint32_t seed{1u};                            ///< Start state of the shift register, its lfsr_order low bits not all 0 (default 1): another seed starts the same sequence elsewhere
 
-    /** @brief True when every field is in its range. */
+    /** @brief Returns true when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
@@ -116,7 +116,7 @@ struct PRBSSpec {
         return true;
     }
 
-    /** @brief The same spec in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PRBSSpec<U> as() const {
         return detail::convert<T, U>(*this);
@@ -125,23 +125,23 @@ struct PRBSSpec {
 
 /**
  * @struct PRBSResult
- * @brief Design result for a PRBS: its spec, its length in chips, its period, and whether and
- *        why it failed. PRBS runs it.
+ * @brief Holds the design of a PRBS: its spec, its length in chips, its period, and whether and
+ *        why it failed.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] PRBSResult {
-    PRBSSpec<T>  spec{};                                  ///< The spec, as given
+    PRBSSpec<T>  spec{};                                  ///< The spec it runs
     size_t       period_bits{0};                          ///< Length of the sequence in chips, 2ⁿ − 1; 0 for a failed design
     bool         success{false};                          ///< True when status == DesignStatus::ok
     T            Ts{0};                                   ///< Sample period of step() [s]
     DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
     constexpr PRBSResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -159,13 +159,21 @@ struct [[nodiscard]] PRBSResult {
  * `step()` once per tick until `done()`.
  *
  * The sequence is of maximal length: an order `n` gives @f$2^n - 1@f$ chips before it repeats. The
- * level can change only every `clock_period`, one chip.
+ * level can change only every `clock_period`, one chip. The sequence is about 0: add it to the command
+ * that holds the plant at its operating point, `u = u_op + excitation.step()`.
+ *
+ * Choose the chip from the plant's time constant τ. The sequence's power falls by 3 dB at about
+ * 0.44/`clock_period` Hz, so a chip from τ/2 to τ excites the band the plant responds in, where a much
+ * shorter one spends its power above it. The longest run of one level is `n` chips: make it longer
+ * than the plant's rise time, so that the record holds its gain too. A higher order averages more
+ * noise over a longer test. `examples/estimation/fo_plant_inertia/` excites an axis with τ = 0.2 s
+ * through chips of 0.1 s at order 7.
  *
  * @code
  * constexpr double kTs = 1e-2;
  * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period = 0.1}, kTs); // 127 chips, 12.7 s
  * static constinit PRBS excitation{kPrbs.as<float>()}; // PRBS<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @param spec Level, order, chip period, and seed.
@@ -183,6 +191,8 @@ struct [[nodiscard]] PRBSResult {
  * feedback mask, which passes through every state but 0 once per period. Its lowest bit selects the
  * level, `+amplitude` for 1 and `-amplitude` for 0. One period therefore holds `+amplitude` for one
  * chip more than `-amplitude`.
+ *
+ * @note Compare with MATLAB®'s idinput with the type 'prbs', a maximal-length sequence of two levels.
  */
 template<typename T = double>
 constexpr PRBSResult<T>
@@ -207,7 +217,7 @@ prbs(const PRBSSpec<T>& spec, T Ts) {
  * constexpr double kTs = 1e-2;
  * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period = 0.1}, kTs); // 127 chips, 12.7 s
  * static constinit PRBS excitation{kPrbs.as<float>()}; // PRBS<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @tparam T Scalar type (float for embedded deployment)
@@ -215,16 +225,16 @@ prbs(const PRBSSpec<T>& spec, T Ts) {
 template<typename T = float>
 class PRBS {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr PRBS() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr PRBS(const design::PRBSResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : PRBS(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : spec_(design.spec), inv_clock_(inverse_clock(design.spec)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -279,7 +289,7 @@ public:
         return out;
     }
 
-    /** @brief True when one period of the sequence is over at the time @p t [s], t ≥ period_bits()·clock_period. */
+    /** @brief Returns true when one period of the sequence is over at the time @p t [s], t ≥ period_bits()·clock_period. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
@@ -288,7 +298,7 @@ public:
         return t >= period_duration;
     }
 
-    /** @brief True once step() has returned one whole period of the sequence. */
+    /** @brief Returns true once step() has returned one whole period of the sequence. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_ || chips_generated_ >= period_bits();
     }
@@ -300,7 +310,7 @@ public:
         elapsed_chip_time_ = T{0};
     }
 
-    /** @brief The length of the sequence in chips, 2ⁿ − 1 at order n; 0 for a spec out of its range. */
+    /** @brief Returns the length of the sequence in chips, 2ⁿ − 1 at order n; 0 for a spec out of its range. */
     [[nodiscard]] constexpr size_t period_bits() const {
         if (!spec_.valid()) {
             return 0;
@@ -308,7 +318,7 @@ public:
         return (size_t{1} << spec_.lfsr_order) - size_t{1};
     }
 
-    /** @brief The shift register's state, whose lowest bit selects the next level. */
+    /** @brief Returns the shift register's state, whose lowest bit selects the next level. */
     [[nodiscard]] constexpr uint32_t state() const {
         return state_;
     }

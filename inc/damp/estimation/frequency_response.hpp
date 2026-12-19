@@ -7,7 +7,7 @@
 
 /**
  * @file frequency_response.hpp
- * @brief Measures a plant's frequency response on the target, and reads its resonances and margins
+ * @brief Measures a plant's frequency response on the target, and reads its resonances and margins.
  *
  * - design::frequency_response_estimator designs a FrequencyResponseEstimator, which measures the
  *   response at a table of frequencies from the plant's input and output samples, with the coherence of
@@ -20,7 +20,7 @@
  * Everything is of fixed size and allocates nothing, so the whole table lives on the target.
  *
  * @see excitation.hpp for SteppedSine and MultiSine
- * @see "System Identification" (Ljung, 1999), §6 (frequency-domain ID)
+ * @see "System Identification: Theory for the User" (Ljung, 1999), ch. 6: frequency-domain methods
  * @see "Vibration Testing" (McConnell, 1995): the damping ratio from the half-power bandwidth
  */
 
@@ -47,7 +47,7 @@ struct FrfPoint {
     T    coherence{T{0}}; ///< Coherence γ², from 0 to 1; 0 is also a point measured over one block, which shows none
     bool valid{false};    ///< True once the point is measured: false until then, when the input had no power at f, and when a sample was not finite
 
-    /** @brief The same point in another scalar. */
+    /** @brief Returns the same point in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr FrfPoint<U> as() const {
         return detail::convert<T, U>(*this);
@@ -58,7 +58,7 @@ namespace design {
 
 /**
  * @struct FrequencyResponseEstimatorResult
- * @brief Design result for a frequency-response estimator: its frequencies, the samples of each point, its period, and whether and why it failed. FrequencyResponseEstimator runs it.
+ * @brief Holds a frequency-response estimator's design: its frequencies, the samples of each point, its period, and whether and why it failed.
  *
  * @tparam NFreq Number of points
  * @tparam T     Scalar type
@@ -74,10 +74,10 @@ struct [[nodiscard]] FrequencyResponseEstimatorResult {
     T                          Ts{0};                                   ///< Sample period of push() [s]
     DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
     constexpr FrequencyResponseEstimatorResult<NFreq, U> as() const {
         return detail::convert<T, U>(*this);
@@ -122,7 +122,7 @@ template<size_t NTones, typename T>
  * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10, .blocks = 2};
  * static constinit SteppedSine excitation{design::stepped_sine(kTable, kTs).as<float>()};
  * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTable, kTs).as<float>()}; // FrequencyResponseEstimator<3, float>
- * // each tick, until frf.done(): u = excitation.step(); apply u, read y; (void)frf.push(u, y);
+ * // each tick, until frf.done(): u = u_op + excitation.step(); apply u, read y; (void)frf.push(u, y);
  * // then: frf.table(), and design::extract_modes<1>(frf.table()) for its resonance
  * @endcode
  *
@@ -148,7 +148,7 @@ template<size_t NTones, typename T>
  *
  * @note Compare with MATLAB®'s frestimate with a frest.Sinestream input, whose SettlingPeriods it
  *       discards as this design discards `settle_cycles`.
- * @see "System Identification" (Ljung, 1999), §6 (frequency-domain ID)
+ * @see "System Identification: Theory for the User" (Ljung, 1999), ch. 6: frequency-domain methods
  * @see "Random Data: Analysis and Measurement Procedures" (Bendat & Piersol, 2010), §9.1: the H1
  *      estimate and the coherence
  */
@@ -182,7 +182,7 @@ constexpr FrequencyResponseEstimatorResult<NFreq, T> frequency_response_estimato
  * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}, {.amplitude = 1.0, .freq_hz = 40.0}}};
  * static constinit MultiSine excitation{design::schroeder_multi_sine(kTones, kTs).as<float>()};
  * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTones, kTs).as<float>()}; // a block of 100 samples
- * // each tick: u = excitation.step(); apply u, read y; if (frf.push(u, y)): a block is measured
+ * // each tick: u = u_op + excitation.step(); apply u, read y; if (frf.push(u, y)): a block is measured
  * @endcode
  *
  * @tparam NTones Number of tones, from the spec
@@ -195,6 +195,9 @@ constexpr FrequencyResponseEstimatorResult<NFreq, T> frequency_response_estimato
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: `design::multi_sine` refuses the spec at `Ts`, a tone is at 0 Hz, or no block
  *   of up to 2¹⁶ samples holds whole periods of every tone.
+ *
+ * @note Compare with MATLAB®'s tfestimate, the H1 estimate from any input over Welch's windows: this
+ *       form reads it at the multi-sine's tones, over whole periods of the signal, with no window.
  */
 template<size_t NTones, typename T>
 constexpr FrequencyResponseEstimatorResult<NTones, T> frequency_response_estimator(const MultiSineSpec<NTones, T>& tones, damp::type_identity_t<T> Ts) {
@@ -297,7 +300,7 @@ struct FrfSums {
         syy += (b.y_re * b.y_re) + (b.y_im * b.y_im);
     }
 
-    /** @brief The point at @p freq_hz the sums give over @p blocks blocks: not valid with no input power or a sample that was not finite. */
+    /** @brief Returns the point at @p freq_hz the sums give over @p blocks blocks: not valid with no input power or a sample that was not finite. */
     [[nodiscard]] constexpr FrfPoint<T> point(T freq_hz, size_t blocks) const {
         FrfPoint<T> p{};
         p.freq_hz = freq_hz;
@@ -327,9 +330,10 @@ struct FrfSums {
  * @brief Measures a plant's frequency response at a table of frequencies, from its input and output samples.
  *
  * Call `push(u, y)` once per tick with the input applied and the output measured. `table()` then
- * holds the magnitude, the phase, and the coherence of each point. Pass it to
- * `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of an
- * open loop.
+ * holds one `FrfPoint` per frequency: `.freq_hz`, `.magnitude` (|G|, in units of y per unit of u),
+ * `.phase_rad`, `.coherence` (γ², near 1 where the output follows the input), and `.valid`. Pass it
+ * to `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of
+ * an open loop.
  *
  * - From a stepped sine's spec, the estimator measures one point after another, in step with the
  *   `SteppedSine` designed from the same spec and `Ts`: `push()` returns true as each point is
@@ -342,11 +346,19 @@ struct FrfSums {
  * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10, .blocks = 2};
  * static constinit SteppedSine excitation{design::stepped_sine(kTable, kTs).as<float>()};
  * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTable, kTs).as<float>()}; // FrequencyResponseEstimator<3, float>
- * // each tick, until frf.done(): u = excitation.step(); apply u, read y; (void)frf.push(u, y);
+ * // each tick, until frf.done(): u = u_op + excitation.step(); apply u, read y; (void)frf.push(u, y);
  * @endcode
  *
+ * The excitation goes on top of the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`; the estimator reads only the excited frequencies, so the offset
+ * drops out. To measure a running loop's open loop L = C·P, add the excitation `d` at the plant's
+ * input, after the controller, and push the plant's input and the controller's output negated:
+ * `u = u_c + d; frf.push(u, -u_c);`, since `u_c = −C·P·u` at the excited frequencies. The table is
+ * then L, for `design::margins_from_frf`.
+ *
  * A sample that is not finite spoils the point it falls in, whose `valid` is then false. `reset()`
- * measures the table again from its first point.
+ * measures the table again from its first point. `examples/estimation/resonance_notch/` measures an
+ * axis this way and notches out its resonance.
  *
  * @tparam NFreq Number of points in the table (≥ 1)
  * @tparam T     Scalar type (float for embedded deployment)
@@ -356,16 +368,16 @@ class FrequencyResponseEstimator {
 public:
     static_assert(NFreq >= 1, "FrequencyResponseEstimator needs at least one point");
 
-    /** @brief An estimator with no design to run: push() returns false and done() is true until it is assigned one. */
+    /** @brief Constructs an estimator with no design to run: push() returns false and done() is true until it is assigned one. */
     constexpr FrequencyResponseEstimator() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the estimator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr FrequencyResponseEstimator(const design::FrequencyResponseEstimatorResult<NFreq, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : FrequencyResponseEstimator(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time push() returns false and done() is true. */
+    /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated, and at run time push() returns false and done() is true. */
     constexpr FrequencyResponseEstimator(const design::FrequencyResponseEstimatorResult<NFreq, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : design_(design), valid_(design.success && damp::finite_positive(design.Ts)) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -392,22 +404,22 @@ public:
         return index_ < NFreq && push_point(u, y);
     }
 
-    /** @brief True once every point is measured: the last one of a stepped sine's table, or the first block of a bank; true for a failed design. */
+    /** @brief Returns true once every point is measured: the last one of a stepped sine's table, or the first block of a bank; true for a failed design. */
     [[nodiscard]] constexpr bool done() const { return !valid_ || (design_.bank ? bank_measured_ : index_ >= NFreq); }
 
-    /** @brief The point being measured, its index in the table; NFreq once done() for a stepped sine's table, 0 for a bank. */
+    /** @brief Returns the index in the table of the point being measured; NFreq once done() for a stepped sine's table, 0 for a bank. */
     [[nodiscard]] constexpr size_t frequency_index() const { return design_.bank ? size_t{0} : index_; }
 
-    /** @brief The table of measured points; check each one's `valid`. */
+    /** @brief Returns the table of measured points, one per frequency; check each one's `valid`. */
     [[nodiscard]] constexpr const damp::array<FrfPoint<T>, NFreq>& table() const { return table_; }
 
-    /** @brief The point @p i of the table, i below size(). */
+    /** @brief Returns the point @p i of the table, i below size(). */
     [[nodiscard]] constexpr const FrfPoint<T>& point(size_t i) const { return table_[i]; }
 
-    /** @brief Number of points in the table, NFreq. */
+    /** @brief Returns the number of points in the table, NFreq. */
     [[nodiscard]] static constexpr size_t size() { return NFreq; }
 
-    /** @brief Number of points measured so far. */
+    /** @brief Returns the number of points measured so far. */
     [[nodiscard]] constexpr size_t valid_count() const {
         size_t n = 0;
         for (size_t i = 0; i < NFreq; ++i) {
@@ -418,7 +430,7 @@ public:
         return n;
     }
 
-    /** @brief The sample period of push() [s]; 0 for an estimator with no design. */
+    /** @brief Returns the sample period of push() [s]; 0 for an estimator with no design. */
     [[nodiscard]] constexpr T sample_time() const { return design_.Ts; }
 
     /** @brief Clears the table and starts the measurement again from its first point. */
@@ -511,7 +523,7 @@ struct ResonantMode {
     T              gain{T{0}};                 ///< |G| there: the peak's height or the valley's depth
     bool           valid{false};               ///< True for an extremum found
 
-    /** @brief The same mode in another scalar. */
+    /** @brief Returns the same mode in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ResonantMode<U> as() const {
         return detail::convert<T, U>(*this);
@@ -538,7 +550,7 @@ struct ModeExtractorSpec {
 };
 
 /**
- * @brief The peaks or the valleys of a measured frequency response, at most MaxModes of them.
+ * @brief Holds the peaks or the valleys of a measured frequency response, at most MaxModes of them.
  *
  * @tparam MaxModes Capacity of the list
  * @tparam T        Scalar type
@@ -549,10 +561,10 @@ struct [[nodiscard]] ModeExtractorResult {
     size_t                                 count{0};       ///< Number of modes found, at most MaxModes
     bool                                   success{false}; ///< True when at least one mode was found
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same modes in another scalar. */
+    /** @brief Returns the same modes in another scalar. */
     template<typename U>
     constexpr ModeExtractorResult<MaxModes, U> as() const {
         return detail::convert<T, U>(*this);
@@ -560,7 +572,7 @@ struct [[nodiscard]] ModeExtractorResult {
 };
 
 /**
- * @brief The peaks and the valleys of a measured frequency response.
+ * @brief Holds the peaks and the valleys of a measured frequency response.
  *
  * @tparam MaxPeaks   Capacity for the resonances
  * @tparam MaxValleys Capacity for the anti-resonances
@@ -574,10 +586,10 @@ struct [[nodiscard]] FrfFeatureResult {
     size_t                                   valley_count{0}; ///< Number of anti-resonances found, at most MaxValleys
     bool                                     success{false};  ///< True when at least one of either was found
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same features in another scalar. */
+    /** @brief Returns the same features in another scalar. */
     template<typename U>
     constexpr FrfFeatureResult<MaxPeaks, MaxValleys, U> as() const {
         return detail::convert<T, U>(*this);
@@ -587,7 +599,7 @@ struct [[nodiscard]] FrfFeatureResult {
 } // namespace design
 
 /**
- * @brief The stability margins of a measured open loop.
+ * @brief Holds the stability margins of a measured open loop.
  *
  * @tparam T Scalar type
  */
@@ -601,7 +613,7 @@ struct FrfMargins {
     bool has_gain_margin{false};   ///< True when the table holds a phase crossover
     bool success{false};           ///< True when at least one margin was found
 
-    /** @brief The same margins in another scalar. */
+    /** @brief Returns the same margins in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr FrfMargins<U> as() const {
         return detail::convert<T, U>(*this);
@@ -812,12 +824,18 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
  *
  * Extracts the resonances of a measured frequency response, with the frequency, the damping ratio, and
  * the gain of each. Use them to place a `design::notch`, for example. The table is the one a
- * `FrequencyResponseEstimator` measured, its frequencies in ascending order.
+ * `FrequencyResponseEstimator` measured, its frequencies in ascending order. Each resonance is a
+ * `ResonantMode`: its frequency `.frequency_hz` (and `.omega_n` in rad/s), its damping ratio
+ * `.zeta`, its peak `.gain` (|G| there), and `.valid`.
  *
  * @code
- * // frf is a FrequencyResponseEstimator<41> whose table is measured
- * const auto modes = design::extract_modes<2>(frf.table(), {.min_prominence = 0.1f}); // at most 2 of 41 points
- * // if (modes.success): modes.modes[0].frequency_hz, .zeta and .gain are the strongest resonance's
+ * // frf: a FrequencyResponseEstimator whose table is measured, at kTs
+ * const auto modes = design::extract_modes<1>(frf.table(), {.min_coherence = 0.9f});
+ * if (modes.success) {
+ *     // A notch on the strongest resonance, as wide as its half-power band 2ζf: Q = 1/(2ζ)
+ *     const ResonantMode<float>& mode = modes.modes[0];
+ *     const auto notch = design::notch(design::ResonanceSpec<float>{.center = mode.frequency_hz, .Q = 1.0f / (2.0f * mode.zeta)}, static_cast<float>(kTs));
+ * }
  * @endcode
  *
  * A resonance is a point whose |G| is above its left neighbor's and not below its right one's. Its
@@ -849,8 +867,8 @@ constexpr ModeExtractorResult<MaxModes, T> extract_modes(
 /**
  * @brief Finds at most MaxModes local minima of |G| in the table, the deepest first.
  *
- * Extracts the anti-resonances of a measured frequency response, with the frequency, the damping ratio
- *, and the gain of each. Use them to place the zeros of a two-mass model, or a `design::peaking` filter,
+ * Extracts the anti-resonances of a measured frequency response, with the frequency, the damping
+ * ratio, and the gain of each, each a `ResonantMode` whose `.gain` is the valley's depth. Use them to place the zeros of a two-mass model, or a `design::peaking` filter,
  * for example. The table is the one a `FrequencyResponseEstimator` measured, its frequencies in
  * ascending order.
  *
@@ -874,6 +892,8 @@ constexpr ModeExtractorResult<MaxModes, T> extract_modes(
  * The damping ratio comes from the double-power bandwidth,
  * @f$\zeta \approx \Delta f / (2 f_n)@f$, with @f$\Delta f@f$ the width of the valley where
  * @f$|G| = \sqrt{2}\,|G|_{min}@f$, interpolated linearly between the points.
+ *
+ * @see "Vibration Testing: Theory and Practice" (McConnell, 1995)
  */
 template<size_t MaxModes, typename T = float, size_t NFreq>
 constexpr ModeExtractorResult<MaxModes, T> extract_valleys(
@@ -925,7 +945,9 @@ constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  *
  * Computes the gain and phase margins of a loop from its measured frequency response. Give it the
  * open loop L, the controller times the plant. A table of the plant alone gives the margins of unity
- * feedback around it.
+ * feedback around it. To measure L on the running loop, add the excitation at the plant's input and
+ * push the controller's output negated, as `FrequencyResponseEstimator` says. For the margins of a
+ * model rather than a measurement, use `analysis::bode` or `analysis::disk_margin` on the host.
  *
  * @code
  * // frf is a FrequencyResponseEstimator<41> whose table holds the open loop
@@ -948,6 +970,8 @@ constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  * @f$180^\circ + \angle L@f$ there. The phase crossover is where @f$\angle L@f$ crosses
  * @f$-180^\circ@f$, and the gain margin is @f$-20\log_{10}|L|@f$ there. Both are interpolated linearly
  * between two points.
+ *
+ * @note Compare with MATLAB®'s margin on an frd model of the measured open loop.
  */
 template<size_t NFreq, typename T = float>
 [[nodiscard]] constexpr FrfMargins<T> margins_from_frf(const damp::array<FrfPoint<T>, NFreq>& table) {

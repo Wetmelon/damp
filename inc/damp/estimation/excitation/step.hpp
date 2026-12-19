@@ -8,7 +8,7 @@
 
 /**
  * @file step.hpp
- * @brief Step excitation: design::step and its generator Step
+ * @brief Generates a step of a command, held for a set time or until the plant settles (design::step and its generator Step).
  */
 
 
@@ -43,7 +43,7 @@ struct StepSpec {
     T settle_rate_tol{T{0}};              ///< Largest |dy/dt| that counts as settled [units of y per s], ≥ 0; 0 (default) is a timed step
     T confirm_time{static_cast<T>(0.05)}; ///< Time |dy/dt| must stay within the tolerance [s], ≥ 0 (default 0.05)
 
-    /** @brief True when every field is in its range. */
+    /** @brief Returns true when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::isfinite(amplitude)) {
             return false;
@@ -63,7 +63,7 @@ struct StepSpec {
         return true;
     }
 
-    /** @brief The same spec in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr StepSpec<U> as() const {
         return detail::convert<T, U>(*this);
@@ -72,19 +72,19 @@ struct StepSpec {
 
 /**
  * @struct StepResult
- * @brief Design result for a step: its spec, its period, and whether and why it failed. Step runs it.
+ * @brief Holds the design of a step: its spec, its period, and whether and why it failed.
  */
 template<typename T = double>
 struct [[nodiscard]] StepResult {
-    StepSpec<T>  spec{};                                  ///< The spec, as given
+    StepSpec<T>  spec{};                                  ///< The spec it runs
     bool         success{false};                          ///< True when status == DesignStatus::ok
     T            Ts{0};                                   ///< Sample period of step() [s]
     DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
     constexpr StepResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -99,11 +99,17 @@ struct [[nodiscard]] StepResult {
  * output and ends the step once the output has stopped moving, or at `max_hold`. Deploy the result as
  * `Step excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
  *
+ * The step is about 0: add it to the command that holds the plant at rest, `u = u_op + excitation.step()`.
+ * Record the time, the command, and the output from a few samples before the step until `done()`, and
+ * `design::fit_fopdt` fits a first-order-plus-dead-time model to the record, which `design::pid` tunes
+ * on. A `settle_rate_tol` ends the step once the output has settled, which is where the fit needs the
+ * record to end.
+ *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kStep = design::step({.amplitude = 2.0, .min_hold = 0.1, .max_hold = 5.0, .settle_rate_tol = 0.01}, kTs);
  * static constinit Step excitation{kStep.as<float>()}; // Step<float>
- * // each tick, until excitation.done(): u = excitation.step(); excitation.observe(y);
+ * // each tick, until excitation.done(): u = u_op + excitation.step(); excitation.observe(y);
  * @endcode
  *
  * @param spec Level, hold times, and settling tolerance.
@@ -142,7 +148,7 @@ step(const StepSpec<T>& spec, T Ts) {
  * constexpr double kTs = 1e-3;
  * constexpr auto kStep = design::step({.amplitude = 2.0, .min_hold = 0.1, .max_hold = 5.0, .settle_rate_tol = 0.01}, kTs);
  * static constinit Step excitation{kStep.as<float>()}; // Step<float>
- * // each tick, until excitation.done(): u = excitation.step(); excitation.observe(y);
+ * // each tick, until excitation.done(): u = u_op + excitation.step(); excitation.observe(y);
  * @endcode
  *
  * @tparam T Scalar type (float for embedded deployment)
@@ -150,16 +156,16 @@ step(const StepSpec<T>& spec, T Ts) {
 template<typename T = float>
 class Step {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Step() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr Step(const design::StepResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : Step(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr Step(const design::StepResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : spec_(design.spec), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -215,12 +221,12 @@ public:
         update_done_from_time();
     }
 
-    /** @brief True once the step has ended, and for a failed design. */
+    /** @brief Returns true once the step has ended, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_ || finished_;
     }
 
-    /** @brief True when the output settled or a timed step ran its time; false before the end and when the step ended at `max_hold`. */
+    /** @brief Returns true when the output settled or a timed step ran its time; false before the end and when the step ended at `max_hold`. */
     [[nodiscard]] constexpr bool settled() const { return settled_ok_; }
 
     /** @brief Restarts the step from time 0, the settle detection cleared. */
@@ -233,7 +239,7 @@ public:
         y_prev_ = T{0};
     }
 
-    /** @brief The internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
+    /** @brief Returns the internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
     [[nodiscard]] constexpr T time() const { return static_cast<T>(k_) * Ts_; }
 
 private:

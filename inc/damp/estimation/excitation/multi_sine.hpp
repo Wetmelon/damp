@@ -7,7 +7,7 @@
 
 /**
  * @file multi_sine.hpp
- * @brief Multi-sine excitation: design::multi_sine, design::schroeder_multi_sine and their generator MultiSine
+ * @brief Generates a sum of sines (design::multi_sine, design::schroeder_multi_sine, and their generator MultiSine).
  */
 
 
@@ -31,7 +31,7 @@ struct Tone {
     T freq_hz{T{0}};   ///< Frequency [Hz], finite and ≥ 0 (default 0)
     T phase_rad{T{0}}; ///< Phase at time 0 [rad], finite (default 0)
 
-    /** @brief The same tone in another scalar. */
+    /** @brief Returns the same tone in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr Tone<U> as() const {
         return detail::convert<T, U>(*this);
@@ -59,7 +59,7 @@ struct MultiSineSpec {
 
     Tone<T> tones[NTones]{}; ///< The tones, NTones of them
 
-    /** @brief True when every tone is in its range and at least one has an amplitude above 0. */
+    /** @brief Returns true when every tone is in its range and at least one has an amplitude above 0. */
     [[nodiscard]] constexpr bool valid() const {
         bool has_energy = false;
         for (size_t i = 0; i < NTones; ++i) {
@@ -80,7 +80,7 @@ struct MultiSineSpec {
         return has_energy;
     }
 
-    /** @brief The same spec in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr MultiSineSpec<NTones, U> as() const {
         MultiSineSpec<NTones, U> out{};
@@ -93,22 +93,22 @@ struct MultiSineSpec {
 
 /**
  * @struct MultiSineResult
- * @brief Design result for a multi-sine: its spec, its period, and whether and why it failed. MultiSine runs it.
+ * @brief Holds the design of a multi-sine: its spec, its period, and whether and why it failed.
  *
  * @tparam NTones Number of tones
  * @tparam T      Scalar type
  */
 template<size_t NTones, typename T = double>
 struct [[nodiscard]] MultiSineResult {
-    MultiSineSpec<NTones, T> spec{};                                  ///< The spec, as given
+    MultiSineSpec<NTones, T> spec{};                                  ///< The spec it runs
     bool                     success{false};                          ///< True when status == DesignStatus::ok
     T                        Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
     DesignStatus             status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
     constexpr MultiSineResult<NTones, U> as() const {
         return detail::convert<T, U>(*this);
@@ -123,12 +123,20 @@ struct [[nodiscard]] MultiSineResult {
  * then measures the response at all of them in one block. Deploy the result as
  * `MultiSine excitation{res.as<float>()}`, and call `step()` once per tick. The signal does not end.
  *
+ * The signal is about 0: add it to the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits.
+ *
+ * Give the same spec and `Ts` to `design::frequency_response_estimator`, and it measures the response
+ * at every tone over whole periods of the signal. Put the tones on the harmonics of one frequency, each
+ * period a whole number of samples, so that the signal's period is short: the harmonics of 10 Hz at
+ * 1 kHz repeat every 100 samples.
+ *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
  * constexpr auto kSines = design::multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
- * // each tick: u = excitation.step();
+ * // each tick: u = u_op + excitation.step();
  * @endcode
  *
  * @tparam NTones Number of tones
@@ -148,6 +156,8 @@ struct [[nodiscard]] MultiSineResult {
  * @f[
  *   u(t) = \sum_i A_i \sin(2\pi f_i t + \varphi_i).
  * @f]
+ *
+ * @note Compare with MATLAB®'s idinput with the type 'sine', a sum of sines on a grid of frequencies.
  */
 template<size_t NTones, typename T = double>
 constexpr MultiSineResult<NTones, T>
@@ -213,7 +223,7 @@ with_schroeder_phases(MultiSineSpec<NTones, T> spec) {
  * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}};
  * constexpr auto kSines = design::schroeder_multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
- * // each tick: u = excitation.step();
+ * // each tick: u = u_op + excitation.step();
  * @endcode
  *
  * @tparam NTones Number of tones
@@ -254,7 +264,7 @@ schroeder_multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
  * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
  * constexpr auto kSines = design::multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
- * // each tick: u = excitation.step();
+ * // each tick: u = u_op + excitation.step();
  * @endcode
  *
  * @tparam NTones Number of tones
@@ -263,16 +273,16 @@ schroeder_multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
 template<size_t NTones, typename T = float>
 class MultiSine {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr MultiSine() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr MultiSine(const design::MultiSineResult<NTones, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : MultiSine(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr MultiSine(const design::MultiSineResult<NTones, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : spec_(design.spec), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -319,13 +329,13 @@ public:
         return y;
     }
 
-    /** @brief False at any time @p t, since the signal does not end; true for a failed design. */
+    /** @brief Returns false at any time @p t, since the signal does not end; true for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         (void)t;
         return !valid_;
     }
 
-    /** @brief False, since the signal does not end; true for a failed design. */
+    /** @brief Returns false, since the signal does not end; true for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_;
     }

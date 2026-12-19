@@ -7,7 +7,7 @@
 
 /**
  * @file chirp.hpp
- * @brief Chirp excitation: design::chirp and its generator Chirp
+ * @brief Generates a sine swept from one frequency to another (design::chirp and its generator Chirp).
  */
 
 
@@ -44,7 +44,7 @@ struct ChirpSpec {
     T         duration{T{1}};          ///< Time the sweep takes [s], finite and > 0 (default 1)
     ChirpMode mode{ChirpMode::Linear}; ///< Sweep law: ChirpMode::Linear (default) or ChirpMode::Log
 
-    /** @brief True when every field is in its range. */
+    /** @brief Returns true when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
@@ -66,7 +66,7 @@ struct ChirpSpec {
         return true;
     }
 
-    /** @brief The same spec in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ChirpSpec<U> as() const {
         return detail::convert<T, U>(*this);
@@ -75,21 +75,21 @@ struct ChirpSpec {
 
 /**
  * @struct ChirpResult
- * @brief Design result for a chirp: its spec, its period, and whether and why it failed. Chirp runs it.
+ * @brief Holds the design of a chirp: its spec, its period, and whether and why it failed.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] ChirpResult {
-    ChirpSpec<T> spec{};                                  ///< The spec, as given
+    ChirpSpec<T> spec{};                                  ///< The spec it runs
     bool         success{false};                          ///< True when status == DesignStatus::ok
     T            Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
     DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
     constexpr ChirpResult<U> as() const {
         return detail::convert<T, U>(*this);
@@ -106,11 +106,14 @@ struct [[nodiscard]] ChirpResult {
  * or logarithmic in time. Deploy the result as
  * `Chirp excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
  *
+ * The signal is about 0: add it to the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits.
+ *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration = 10.0}, kTs);
  * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @param spec Amplitude, start and end frequencies, duration, and sweep law.
@@ -157,7 +160,7 @@ chirp(const ChirpSpec<T>& spec, T Ts = T{0}) {
  * constexpr double kTs = 1e-3;
  * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration = 10.0}, kTs);
  * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @tparam T Scalar type (float for embedded deployment)
@@ -165,16 +168,16 @@ chirp(const ChirpSpec<T>& spec, T Ts = T{0}) {
 template<typename T = float>
 class Chirp {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Chirp() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr Chirp(const design::ChirpResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : Chirp(result.template as<T>()) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr Chirp(const design::ChirpResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : amplitude_(design.spec.amplitude), duration_(design.spec.duration), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
@@ -209,7 +212,7 @@ public:
         return out;
     }
 
-    /** @brief True when the sweep is over at the time @p t [s], t ≥ duration, and for a failed design. */
+    /** @brief Returns true when the sweep is over at the time @p t [s], t ≥ duration, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
@@ -217,7 +220,7 @@ public:
         return t >= duration_;
     }
 
-    /** @brief True when the sweep is over at the internal time, and for a failed design. */
+    /** @brief Returns true when the sweep is over at the internal time, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return done(time());
     }
@@ -227,14 +230,14 @@ public:
         k_ = 0;
     }
 
-    /** @brief The internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
+    /** @brief Returns the internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
     [[nodiscard]] constexpr T time() const {
         return static_cast<T>(k_) * Ts_;
     }
 
 private:
     /**
-     * @brief The phase's coefficients for @p spec, formed once
+     * @brief Returns the phase's coefficients for @p spec, formed once
      *
      * Linear: φ(t) = 2π(f₀t + ½kt²), k = (f₁ − f₀)/T, held as t·(rate + curve·t) with rate = 2πf₀
      * and curve = πk. Log: f(t) = f₀e^{βt}, β = ln(f₁/f₀)/T, so φ(t) = 2πf₀(e^{βt} − 1)/β, held as
