@@ -308,6 +308,14 @@ SUBLISTS = {
     "QP solvers": ["solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver", "QP results and bounds"],
 }
 APART = {n for ns in SUBLISTS.values() for n in ns}
+# A topic whose blocks are what it is for, not a detail of its designs: its sidebar walks its pages in this order, types,
+# blocks, designs, and runtimes together, as its overview does. Every page at the topic's top level is in the list, and a
+# runtime listed leaves the Runtimes fold. A topic not here lists its core types, its designs, then its blocks.
+TOPIC_ORDER = {
+    "Models": ["StateSpace", "TransferFunction", "ZPK", "LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "LuGre",
+               "trim", "linearize", "Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
+    "Laws and limits": ["Law", "Bounds", "Concepts: laws and estimators"],
+}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
@@ -1536,7 +1544,14 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
         apart = [(h, [functions([n])[0] if n in names else runtime(n) if n in in_topic("runtime", cat) else block(n) for n in ns
                       if n in names or n in in_topic("runtime", cat) or n in in_topic("block", cat)]) for h, ns in SUBLISTS.items()]
         # Pages of blocks are what the Toolbox is for, and a detail of any topic with designs. A topic's core types lead it.
-        tree.append(Topic(cat, types + main + pages, [*apart, ("Runtimes", runtimes), ("More functions", more)], list(own.get(cat, {}).items())))
+        top = types + main + pages
+        if cat in TOPIC_ORDER:  # a walk of its own: its overview's order, blocks and runtimes among the designs
+            by_name = {n: ln for ln in top + runtimes for _, n, _ in [ln]}
+            order = TOPIC_ORDER[cat]
+            if (stray := [n for n in order if n not in by_name]) or (left := [n for _, n, _ in top if n not in order]):
+                sys.exit(f"gen_site: TOPIC_ORDER[{cat!r}] in tools/gen_site.py: {'names ' + ', '.join(stray) + ', not at its top level' if stray else 'leaves out ' + ', '.join(left)}")
+            top, runtimes = [by_name[n] for n in order], [ln for ln in runtimes if ln[1] not in order]
+        tree.append(Topic(cat, top, [*apart, ("Runtimes", runtimes), ("More functions", more)], list(own.get(cat, {}).items())))
     return tree
 
 
