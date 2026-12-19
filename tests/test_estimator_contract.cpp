@@ -40,6 +40,14 @@
  *
  * No store's flags are spelled here: every type is deduced from its design (`Law<kRes, T>`,
  * `::Tunable`, `::Dense`, `KalmanFilter kf{res}`).
+ *
+ * The ExtendedKalmanFilter and the UnscentedKalmanFilter are built from a model, x0, and P0, with
+ * no design: one store, no option, no point, and no redesign. Their table meets a continuous model
+ * (stepped by RK4) and a discrete one (DiscreteModel), a reading with a residual(y, y_hat) and one
+ * without, and an InnovationGate and none, every combination. Each case checks 1, 2, 3, and 7, bit
+ * for bit against a fresh copy, asserts that the filter has no copy in another scalar (6), and
+ * checks that a P0 that is not a covariance leaves it not valid(), after reset() too, until a
+ * reset(x0, P0) with one that is.
  */
 
 #include <cstddef>
@@ -58,10 +66,14 @@
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/observer.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/ukf.hpp"
 #include "damp/law.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/dynamics.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
@@ -777,6 +789,177 @@ void check_contract() {
     in(0.0);
 }
 
+// ---------------------------------------------------------------------------------------------
+// The nonlinear filters: built from a model, x0, and P0, with no design, store, or option
+// ---------------------------------------------------------------------------------------------
+
+// A damped pendulum, θ from the bottom, x = [θ, θ̇]: θ̈ = −(g/l)·sin θ − c·θ̇ + u.
+template<typename T>
+struct Swing {
+    ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& u) const {
+        return ColVec{x[1], (static_cast<T>(-9.81) * damp::sin(x[0])) - (T{0.5} * x[1]) + u[0]};
+    }
+};
+
+// Its Euler step over kTs: a model discrete to begin with, as DiscreteModel{f, kTs} takes one.
+template<typename T>
+struct SwingStep {
+    ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& u) const {
+        const ColVec<2, T> rate = Swing<T>{}(x, u);
+        return ColVec{x[0] + (static_cast<T>(kTs) * rate[0]), x[1] + (static_cast<T>(kTs) * rate[1])};
+    }
+};
+
+// The angle, read as it is, and read with a residual(y, y_hat) the short way round.
+template<typename T>
+struct Angle {
+    ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec{x[0]}; }
+};
+template<typename T>
+struct WrappedAngle : Angle<T> {
+    ColVec<1, T> residual(const ColVec<1, T>& y, const ColVec<1, T>& y_hat) const { return ColVec{damp::wrap_pi(y[0] - y_hat[0])}; }
+};
+static_assert(ResidualMeasurement<WrappedAngle<float>, 1, float> && !ResidualMeasurement<Angle<float>, 1, float>);
+
+constexpr Matrix kSwingDensity{{1e-4, 0.0}, {0.0, 1e-2}};   ///< Q on ẋ of the continuous model
+constexpr Matrix kSwingStepNoise{{1e-6, 0.0}, {0.0, 1e-4}}; ///< Q per step of the discrete one
+
+/** @brief A nonlinear filter's variants: its model and its readings. */
+struct ModelAxes {
+    bool discrete = false; ///< A discrete model, DiscreteModel{f, kTs}, else a continuous one stepped by RK4
+    bool residual = false; ///< A reading with residual(y, y_hat)
+    bool gate = false;     ///< Each update behind an InnovationGate
+};
+
+// Every combination of the three: a nonlinear filter's case costs little to compile.
+// Each row is {discrete, residual, gate}.
+constexpr ModelAxes kModelAxes[] = {
+    {false, false, false},
+    {false, false, true},
+    {false, true, false},
+    {false, true, true},
+    {true, false, false},
+    {true, false, true},
+    {true, true, false},
+    {true, true, true},
+};
+
+enum class Nonlinear { extended,
+                       unscented };
+
+/** @brief An ExtendedKalmanFilter or an UnscentedKalmanFilter of a model: one store, built with x0 and P0. */
+template<Nonlinear N>
+struct FromModel {
+    template<ModelAxes A>
+    struct Case {
+        template<typename T>
+        using Model = damp::conditional_t<A.discrete, DiscreteModel<SwingStep<T>>, Swing<T>>;
+        template<typename T>
+        using Filter = damp::conditional_t<N == Nonlinear::extended, ExtendedKalmanFilter<Model<T>, T>, UnscentedKalmanFilter<Model<T>, T>>;
+        template<typename T>
+        using Reading = damp::conditional_t<A.residual, WrappedAngle<T>, Angle<T>>;
+        static_assert(Filter<float>::discrete == A.discrete);
+        static_assert(!MovesPoint<Filter<float>>);                                                               // 4: no point
+        static_assert(!CopiesOnto<Filter<double>, Filter<float>> && !CopiesOnto<Filter<float>, Filter<double>>); // 6: no copy in another scalar
+
+        template<typename T>
+        static Filter<T> make(const ColVec<2, T>& x0, const Matrix<2, 2, T>& P0) {
+            if constexpr (A.discrete) {
+                return Filter<T>{DiscreteModel{SwingStep<T>{}, static_cast<T>(kTs)}, {.Q = kSwingStepNoise.template as<T>()}, x0, P0};
+            } else {
+                return Filter<T>{Swing<T>{}, static_cast<T>(kTs), {.Q = kSwingDensity.template as<T>()}, x0, P0};
+            }
+        }
+
+        /** @brief The update with the reading @p y of the angle, behind the gate where the case has one. */
+        template<typename T, typename E>
+        static void update(E& e, T y) {
+            const T r = static_cast<T>(1e-3);
+            if constexpr (A.gate) {
+                e.update(Reading<T>{}, ColVec{y}, r, InnovationGate<T>{.max_nis = T{25}});
+            } else {
+                e.update(Reading<T>{}, ColVec{y}, r);
+            }
+        }
+    };
+};
+
+/** @brief One tick @p k of a nonlinear filter: predict with the input, then the reading at the period's end, each handed over. */
+template<typename C, typename T, typename E>
+void tick_model(E& e, int k) {
+    const T u = handed_over(static_cast<T>((0.1 * static_cast<double>(k % 5)) - 0.2));
+    const T y = handed_over(static_cast<T>(0.3 + (0.05 * static_cast<double>(k % 7)) - (0.002 * static_cast<double>(k))));
+    e.predict(ColVec{u});
+    C::update(e, y);
+}
+
+template<typename C, typename T, typename E>
+void ticks_model(E& e, int n = 30) {
+    for (int k = 0; k < n; ++k) {
+        tick_model<C, T>(e, k);
+    }
+}
+
+/** @brief Whether @p e is where @p fresh is, bit for bit: its estimate, its covariance's factor, valid(), and no reading kept. */
+template<typename E>
+bool at_construction_of(const E& e, const E& fresh) {
+    return e.state() == fresh.state() && e.covariance_factor() == fresh.covariance_factor() && e.valid() == fresh.valid() && e.last_status() == UpdateStatus::ok && e.nis() == fresh.nis();
+}
+
+/** @brief 1, 2, 3, and 7 on a nonlinear filter, and a P0 that is not a covariance, in @p T. */
+template<typename C, typename T>
+void check_model_case() {
+    const ColVec x0{T{0.25}, T{-0.5}};
+    const Matrix P0{{static_cast<T>(0.04), static_cast<T>(0.01)}, {static_cast<T>(0.01), T{0.25}}};
+    auto         e = C::template make<T>(x0, P0);
+    const auto   fresh = e;
+    // 1. Fresh: x0, and P0 through its factor.
+    CHECK(e.state() == x0);
+    CHECK(within_ulps(e.covariance(), P0, T{4}, T{1}));
+    CHECK(e.valid());
+    // 2. reset() after ticks: the x0 and P0 of construction.
+    ticks_model<C, T>(e);
+    CHECK(e.last_status() == UpdateStatus::ok); // the gate passed the readings
+    CHECK_FALSE(e.state() == fresh.state());
+    CHECK_FALSE(e.covariance_factor() == fresh.covariance_factor());
+    e.reset();
+    CHECK(at_construction_of(e, fresh));
+    // 3. reset(x0, P0) restarts elsewhere; reset() returns to the construction's start, not to x0.
+    e.reset(ColVec{T{1}, T{1}}, Matrix<2, 2, T>::identity());
+    CHECK_FALSE(e.state() == fresh.state());
+    ticks_model<C, T>(e, 5);
+    e.reset();
+    CHECK(at_construction_of(e, fresh));
+    // 7. A NaN reading is refused: the estimate, the covariance, and valid() kept.
+    ticks_model<C, T>(e, 5);
+    e.predict(ColVec{handed_over(T{0})});
+    const auto x = e.state();
+    const auto S = e.covariance_factor();
+    C::update(e, runtime_nan<T>());
+    CHECK(e.last_status() == UpdateStatus::refused);
+    CHECK(e.state() == x);
+    CHECK(e.covariance_factor() == S);
+    CHECK(e.valid());
+    // A P0 that is not a covariance, a NaN above the diagonal: not valid(), nor after reset(); a reset(x0, P0) with one is.
+    Matrix<2, 2, T> broken = P0;
+    broken(0, 1) = runtime_nan<T>();
+    auto unsure = C::template make<T>(x0, broken);
+    CHECK_FALSE(unsure.valid());
+    unsure.reset();
+    CHECK_FALSE(unsure.valid());
+    unsure.reset(x0, P0);
+    CHECK(unsure.valid());
+    ticks_model<C, T>(unsure, 5);
+    CHECK(unsure.last_status() == UpdateStatus::ok);
+}
+
+/** @brief A nonlinear filter's case in float and double. */
+template<typename C>
+void check_model_contract() {
+    check_model_case<C, float>();
+    check_model_case<C, double>();
+}
+
 using KalmanObservers = cases_of<Observer<Spec::kalman>, kPairwise>;
 using PlacedObservers = cases_of<Observer<Spec::poles>, kCovering>;
 using GivenObservers = cases_of<Observer<Spec::gain>, kCovering>;
@@ -785,6 +968,8 @@ using Horizons = cases_of<Horizon, kPairwise>;
 using LqgFilters = cases_of<Loop<LawKind::lqg>, kCovering>;
 using LqgiFilters = cases_of<Loop<LawKind::lqgi>, kUnloaded>;
 using MpcFilters = cases_of<Loop<LawKind::mpc>, kCovering>;
+using ExtendedFilters = cases_of<FromModel<Nonlinear::extended>, kModelAxes>;
+using UnscentedFilters = cases_of<FromModel<Nonlinear::unscented>, kModelAxes>;
 
 } // namespace
 
@@ -811,6 +996,12 @@ TEST_CASE_TEMPLATE_APPLY(lqgi_filter, LqgiFilters);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: an MPC's filter, through the law", C, mpc_filter) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(mpc_filter, MpcFilters);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: ExtendedKalmanFilter, on each model and reading", C, extended_filter) { check_model_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(extended_filter, ExtendedFilters);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: UnscentedKalmanFilter, on each model and reading", C, unscented_filter) { check_model_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(unscented_filter, UnscentedFilters);
 
 TEST_CASE("The estimator contract: a store with an option left out is no larger than with it") {
     check_pays_for_use(static_cast<KalmanObservers*>(nullptr));
