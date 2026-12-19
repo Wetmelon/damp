@@ -32,10 +32,7 @@ constinit Law<kRes, float> attitude;
 // instead of turning there from the identity. Nothing comes back for a reading of 0 or at a magnetic pole.
 bool start(const Vec3<float>& accel, const Vec3<float>& mag) {
     const auto q0 = align_orientation(accel, mag); // in NED, as the filter
-    if (q0) {
-        attitude.set_orientation(*q0);
-    }
-    return q0.has_value();
+    return q0 && attitude.set_orientation(*q0);
 }
 
 struct Attitude {

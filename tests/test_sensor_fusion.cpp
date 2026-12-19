@@ -174,9 +174,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         REQUIRE(filter.set_accel_gate(0.2f));
 
         const float tilt = 0.12f;
-        filter.set_orientation(
-            Quaternion<float>::from_axis_angle(Vec3<float>{0.0f, 1.0f, 0.0f}, tilt).value()
-        );
+        REQUIRE(filter.set_orientation(Quaternion<float>::from_axis_angle(Vec3<float>{0.0f, 1.0f, 0.0f}, tilt).value()));
         const Vec3<float> g_nav{0.0f, 0.0f, -9.81f};
         const Vec3<float> accel{0.0f, 0.0f, 9.81f}; // level specific force
         const Vec3<float> gyro{};
@@ -683,7 +681,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         static_assert(!StateOnlyReset<ESKFOrientationFilter<double, 3>, Quaternion<double>>);
         const auto                       d = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3});
         ESKFOrientationFilter<double, 3> filt{d};
-        filt.reset(Quaternion<double>::identity(), Vec3<double>{}, d.P0);
+        REQUIRE(filt.reset(Quaternion<double>::identity(), Vec3<double>{}, d.P0));
         CHECK(filt.covariance()(3, 3) == doctest::Approx(d.P0(3, 3)));
     }
 
@@ -760,32 +758,32 @@ TEST_SUITE("Sensor Fusion Filters") {
         const auto          angle = [](const Quaternion<T>& a, const Quaternion<T>& b) { return static_cast<double>((a.conjugate() * b).log().norm()); };
 
         MadgwickFilter<T> madgwick{design::madgwick({.beta = 0.1})};
-        madgwick.set_orientation(doubled); // normalized
+        REQUIRE(madgwick.set_orientation(doubled)); // normalized
         CHECK(angle(madgwick.orientation(), q0) < 1e-6);
         CHECK(damp::abs(madgwick.orientation().norm() - T{1}) < static_cast<T>(1e-6));
         madgwick.reset();
         CHECK(angle(madgwick.orientation(), Quaternion<T>::identity()) == 0.0);
-        madgwick.reset(q0);
+        REQUIRE(madgwick.reset(q0));
         CHECK(angle(madgwick.orientation(), q0) < 1e-6);
 
         ComplementaryFilter<T> comp{design::complementary({.tau = 0.5})};
-        comp.set_orientation(q0);
+        REQUIRE(comp.set_orientation(q0));
         comp.step(level, zero, dt); // blends from q0: the accelerometer carries no heading
         CHECK(damp::abs(heading(comp.orientation()) - T{1}) < static_cast<T>(1e-5));
 
         MahonyFilter<T> mahony{design::mahony({.Kp = 1.0, .Ki = 0.1})};
         CHECK(mahony.gyro_bias().norm() == T{0});
         const Vec3<T> b{static_cast<T>(0.02), static_cast<T>(-0.01), static_cast<T>(0.015)};
-        mahony.set_gyro_bias(b);
+        REQUIRE(mahony.set_gyro_bias(b));
         CHECK((mahony.gyro_bias() - b).norm() == T{0});
         for (int k = 0; k < 100; ++k) {
             mahony.step(level, b, dt); // a gyroscope that reads its bias alone, taken off: no rotation
         }
         CHECK(angle(mahony.orientation(), Quaternion<T>::identity()) < 1e-6);
-        mahony.set_orientation(q0);
+        REQUIRE(mahony.set_orientation(q0));
         CHECK(angle(mahony.orientation(), q0) < 1e-6);
         CHECK((mahony.gyro_bias() - b).norm() == T{0}); // the bias stays
-        mahony.reset(q0);
+        REQUIRE(mahony.reset(q0));
         CHECK(angle(mahony.orientation(), q0) < 1e-6);
         CHECK(mahony.gyro_bias().norm() == T{0});
 
@@ -794,6 +792,44 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK(proportional.gyro_bias().norm() == T{0});
         static_assert(!requires(Law<kProportionalMahony, T>& f, const Vec3<T>& v) { f.set_gyro_bias(v); });
         static_assert(requires(MahonyFilter<T>& f, const Vec3<T>& v) { f.set_gyro_bias(v); });
+    }
+
+    TEST_CASE_TEMPLATE("set_orientation, reset(q0), and set_gyro_bias refuse a quaternion of norm 0 or not finite and a bias not finite, with nothing changed", T, float, double) {
+        const Quaternion<T> q0 = Quaternion<T>::from_axis_angle(Vec3<T>{T{0}, T{0}, T{1}}, T{1}).value();
+        const T             nan = runtime_nan<T>();
+        const T             huge = damp::numeric_limits<T>::max();
+        const Quaternion<T> bad[] = {Quaternion<T>{T{0}, T{0}, T{0}, T{0}}, Quaternion<T>{nan, T{0}, T{0}, T{0}}, Quaternion<T>{T{1}, huge, T{0}, T{0}}};
+        const Vec3<T>       b{static_cast<T>(0.02), static_cast<T>(-0.01), static_cast<T>(0.015)};
+        const Vec3<T>       bad_bias{T{0}, nan, T{0}};
+
+        ComplementaryFilter<T>      comp{design::complementary({.tau = 0.5})};
+        MadgwickFilter<T>           madgwick{design::madgwick({.beta = 0.1})};
+        MahonyFilter<T>             mahony{design::mahony({.Kp = 1.0, .Ki = 0.1})};
+        ESKFOrientationFilter<T, 3> eskf{kImu.template as<T>()};
+        REQUIRE(comp.set_orientation(q0));
+        REQUIRE(madgwick.set_orientation(q0));
+        REQUIRE(mahony.set_orientation(q0));
+        REQUIRE(mahony.set_gyro_bias(b));
+        REQUIRE(eskf.set_orientation(q0));
+        REQUIRE(eskf.set_gyro_bias(b));
+        for (const Quaternion<T>& q : bad) {
+            CHECK_FALSE(comp.set_orientation(q));
+            CHECK_FALSE(madgwick.set_orientation(q));
+            CHECK_FALSE(madgwick.reset(q));
+            CHECK_FALSE(mahony.set_orientation(q));
+            CHECK_FALSE(mahony.reset(q));
+            CHECK_FALSE(eskf.set_orientation(q));
+            CHECK_FALSE(eskf.reset(q, b, kImu.template as<T>().P0));
+        }
+        CHECK_FALSE(mahony.set_gyro_bias(bad_bias));
+        CHECK_FALSE(eskf.set_gyro_bias(bad_bias));
+        CHECK_FALSE(eskf.reset(q0, bad_bias, kImu.template as<T>().P0));
+        for (const Quaternion<T>& q : {comp.orientation(), madgwick.orientation(), mahony.orientation(), eskf.orientation()}) {
+            CHECK(q.w() == q0.w());
+            CHECK(q.z() == q0.z());
+        }
+        CHECK(mahony.gyro_bias() == b);
+        CHECK(eskf.gyro_bias() == b);
     }
 
     TEST_CASE_TEMPLATE("Mahony's bias estimate converges to the gyroscope's bias, and a retune keeps it (#550)", T, float, double) {

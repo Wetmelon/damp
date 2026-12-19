@@ -33,9 +33,8 @@
  * @code
  * // filt: an attitude filter in NED, such as a MahonyFilter; nav: an InsNavigator in NED
  * // at start-up, with the vehicle at rest, from one reading of accel [m/s²] and mag [µT]:
- * if (const auto q0 = align_orientation(accel, mag)) {
- *     filt.set_orientation(*q0);
- * }
+ * const auto q0 = align_orientation(accel, mag);
+ * const bool started = q0 && filt.set_orientation(*q0); // nothing for a reading of 0 or at a magnetic pole
  * const float psi = heading(filt.orientation()); // [rad], from magnetic north toward east
  *
  * // each GNSS fix, a Geodetic, about an origin such as the first fix:
@@ -171,9 +170,8 @@ template<typename T>
  * the filter's own rate would take seconds:
  *
  * @code
- * if (const auto q0 = align_orientation(accel, mag)) { // NED
- *     filt.set_orientation(*q0);
- * }
+ * const auto q0 = align_orientation(accel, mag); // NED
+ * const bool started = q0 && filt.set_orientation(*q0); // false for a reading of 0 or at a magnetic pole
  * @endcode
  *
  * Averaging a few readings at rest before the call takes out most of their noise.

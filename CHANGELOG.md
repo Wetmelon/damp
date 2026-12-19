@@ -62,6 +62,7 @@ and [known limitations](docs/known_limitations.md)).
 - `cbf_relative_degree_2(LgLf_h, Lf2_h, Lf_h, h, alpha1, alpha2)` forms the row of an exponential control barrier function of relative degree two, for a limit the command reaches through the second derivative, such as a position limit when the command is a force (#548).
 
 ### Changed
+- Breaking: every attitude filter's `set_orientation(q)`, `reset(q0)`, and `set_gyro_bias(b)`, `ESKFOrientationFilter`'s included, return false and change nothing for a quaternion of norm 0 or with an entry not finite and for a bias not finite, which left the filter at 0 or NaN for good; Madgwick's and Mahony's `reset()` restarts at the identity (#550).
 
 - Breaking: `EncoderTracker::reset()` with no argument returns to the design's `InitialEstimate`, as `RLS::reset()` returns to θ₀, where it went to zeros; `set_gains(res)` installs the new design's (#555).
 - Breaking: the complementary, Madgwick, and Mahony filters and `ESKFOrientationFilter`'s gravity default to NED, as `InsNavigator` and MATLAB®'s filters do, where they were ENU; `design::ReferenceFrame{NavFrame::ENU}` among the options of the first three keeps ENU (#550).
