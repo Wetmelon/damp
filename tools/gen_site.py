@@ -60,6 +60,7 @@ import textwrap
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1252,6 +1253,7 @@ def to_markdown(body: str) -> str:
     t = re.sub(r"\\\[(.*?)\\\]", r"\n$$\n\1\n$$\n", t, flags=re.S)
     t = re.sub(r"<a [^>]*>\s*<b>(.*?)</b>\s*<span>(.*?)</span>\s*(?:<small>(.*?)</small>)?\s*</a>", lambda m: f"\n- {m.group(1)}: {m.group(2)}" + (f" ({m.group(3)})" if m.group(3) else "") + "\n", t, flags=re.S)
     t = re.sub(r"<summary>(.*?)</summary>", lambda m: "\n\n- " + m.group(1).replace('<span class=s>', ": ") + "\n", t, flags=re.S)
+    t = re.sub(r'<span class="pick">(.*?)</span>', r" (\1)", t)
     t = re.sub(r"<h([1-4])[^>]*>(.*?)</h\1>", lambda m: f"\n\n{'#' * int(m.group(1))} {m.group(2)}\n\n", t, flags=re.S)
     t = re.sub(r"<li[^>]*>(?:\s*<p[^>]*>)?", "\n- ", t)
     t = re.sub(r"<p[^>]*>|</p>|</ul>|</ol>|</div>", "\n\n", t)
@@ -1933,14 +1935,19 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     # A note that names options of several kinds is said once, above the options, not under each of them.
     kind_of = {r.findtext("name"): k for k in listed.kinds for r in kind_types(k, c, labels)}
     shared = {h for h, (ns, _) in d.note_names.items() if len({kind_of[n] for n in ns if n in kind_of}) > 1}
-    for h in sorted(shared, key=list(d.note_names).index):
+    def named(h: str) -> str:
+        """A note said once for the options it names, with their names first."""
+        if h not in d.note_names:
+            return h
         ns, raw = d.note_names[h]
-        opt += raw.replace("<p>", "<p>" + option_table.listing([f"<code>{esc(n)}</code>" for n in ns]) + ": ", 1)
+        return raw.replace("<p>", "<p>" + option_table.listing([f"<code>{esc(n)}</code>" for n in ns]) + ": ", 1)
+    for h in sorted(shared, key=list(d.note_names).index):
+        opt += named(h)
     recs_of = {k: rs for k in listed.kinds if (rs := kind_types(k, c, labels))}
 
-    def option_row(rec: ET.Element) -> str:
+    def option_row(rec: ET.Element, said: list[str]) -> str:
         n = rec.findtext("name") or ""
-        notes = [h for h in dict.fromkeys(d.option_notes.get(n, [])) if h not in shared]
+        notes = [h for h in dict.fromkeys(d.option_notes.get(n, [])) if h not in shared and h not in said]
         if d.twin and n in ("InputDelay", "OutputDelay"):
             notes.insert(0, "<p>Available only with <code>Ts</code>: delays are discretized together with the continuous plant.</p>")
         inner = f"<h4>On {esc(q)}</h4>" + "".join(notes) if notes else ""
@@ -1954,8 +1961,12 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         for ks in [g for g in sets if g and BUILDER_ROW.get(g[0], "More") == row] + [[k for k in alone if BUILDER_ROW.get(k, "More") == row]]:
             rs = [r for k in ks for r in recs_of[k]]
             pick = '<span class="pick">pick one</span>' if ks in sets and len(rs) > 1 else ""
+            # A note that several options of the block share (the disturbance models') is said once, under its heading.
+            counts = Counter(h for r in rs for h in dict.fromkeys(d.option_notes.get(r.findtext("name") or "", [])) if h not in shared)
+            said = [h for h, k in counts.items() if k > 1]
+            note = f'<div class="note">{"".join(named(h) for h in said)}</div>' if said else ""
             if rs:
-                opt += f'<div class="rows g-{slug(row)}"><h3>{esc(row)}{pick}</h3>' + "".join(option_row(r) for r in rs) + "</div>"
+                opt += f'<div class="rows g-{slug(row)}"><h3>{esc(row)}{pick}</h3>{note}' + "".join(option_row(r, said) for r in rs) + "</div>"
     section("opt", "Options", opt, toc, body)
 
     # One entry per type the forms return, its text from the first form that says it: a design whose form with Ts

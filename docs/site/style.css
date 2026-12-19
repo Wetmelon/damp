@@ -181,6 +181,7 @@ summary .f{grid-column:1/-1;font:13px "JetBrains Mono",monospace;color:var(--mut
 .rows details{margin:0;border:0;border-radius:0;background:none}
 .rows details[open]{background:var(--stripe)}
 .rows>*+details{border-top:1px solid var(--rule)}
+.rows>.note{padding:8px 14px;font-size:14px}.rows>.note p{margin:0}.rows>.note p+p{margin-top:6px}  /* a note the block's options share, said once under its heading */
 .rows summary{grid-template-columns:176px minmax(0,1fr)}  /* the longest option name; the descriptions start where a table's do */
 .rows.forms summary{grid-template-columns:minmax(0,1fr)}  /* a call is as long as it is: its description goes under it */
 .rows:not(.forms) summary>code{color:var(--g,var(--ink))}
