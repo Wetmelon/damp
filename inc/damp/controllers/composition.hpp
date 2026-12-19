@@ -73,8 +73,8 @@ namespace damp {
  * // each tick of the current loop: v = cascade.step(w_ref, w, i);
  * @endcode
  * Where both laws report a `sample_time()`, the outer law's must be N times the inner law's, to a
- * few ulps: otherwise `valid()` is false, and a cascade built under constant evaluation does not
- * compile. So does N = 0. The first `step` after construction or `reset()` runs the outer law, and
+ * few ulps, and without `InnerTicks` the same as the inner law's: otherwise `valid()` is false, and a
+ * cascade built under constant evaluation does not compile. So does N = 0. The first `step` after construction or `reset()` runs the outer law, and
  * `track` keeps the count as `step` does. A tick that runs the outer law costs it; the others cost
  * the inner law alone.
  *
@@ -121,12 +121,24 @@ template<typename Outer, typename Inner, typename T = float>
     requires SisoController<Outer, T> && SisoController<Inner, T>
 class Cascade {
 public:
-    /** @brief Constructs a cascade of two default-constructed laws. */
-    constexpr Cascade() = default;
+    /**
+     * @brief Constructs a cascade of two default-constructed laws, both on every tick.
+     *
+     * Under constant evaluation, two laws whose periods differ (a `Law<kRes, T>` of each) do not
+     * compile: give the ratio, `design::InnerTicks{N}`. At run time they leave `valid()` false.
+     */
+    constexpr Cascade() { refuse_if_unpaced(); }
 
-    /** @brief Runs the outer law @p outer around the inner law @p inner, both on every tick. */
+    /**
+     * @brief Runs the outer law @p outer around the inner law @p inner, both on every tick.
+     *
+     * Under constant evaluation, two laws whose periods differ do not compile. At run time they
+     * leave `valid()` false.
+     */
     constexpr Cascade(const Outer& outer, const Inner& inner)
-        : outer_(outer), inner_(inner) {}
+        : outer_(outer), inner_(inner) {
+        refuse_if_unpaced();
+    }
 
     /**
      * @brief Runs the outer law on one tick in @p ticks of the inner law, both laws default-constructed
@@ -318,7 +330,7 @@ private:
         }
     }
 
-    /** @brief A count of 0, or laws whose periods are not in its ratio, does not compile under constant evaluation. */
+    /** @brief A count of 0, or laws whose periods are not in its ratio (1 without InnerTicks), does not compile under constant evaluation. */
     constexpr void refuse_if_unpaced() const {
         if (!paced() && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // constant-evaluated: InnerTicks{0}, or an outer law not at N times the inner law's period

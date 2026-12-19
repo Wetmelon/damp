@@ -352,6 +352,20 @@ TEST_SUITE("Cascade and SwitchedController") {
         CHECK(u > 0.0f);
         CHECK(cascade.outer().last_command() == doctest::Approx(4.0f + (2.0f * 2.0f * 1e-3f)));
     }
+
+    TEST_CASE("Cascade without InnerTicks of two Laws: constinit at one period, both on every tick") {
+        // Laws at 1e-3 and 1e-4 without InnerTicks{10} do not compile here, as with InnerTicks{3}: no compile-fail test holds it
+        static constexpr auto                                            kOuter = design::pid(design::Parallel{.Kp = 4.0, .Ki = 2.0}, 1e-3);
+        static constexpr auto                                            kInner = design::pid(design::Parallel{.Kp = 1.0, .Ki = 50.0}, 1e-3);
+        static constinit Cascade<Law<kOuter, float>, Law<kInner, float>> cascade;
+        static constinit Cascade<Law<kOuter, float>, Law<kInner, float>> given{Law<kOuter, float>{}, Law<kInner, float>{}};
+        CHECK(cascade.valid());
+        CHECK(given.valid());
+        CHECK(cascade.inner_ticks() == 1);
+        static_cast<void>(cascade.step(1.0f, 0.0f, 0.0f));
+        static_cast<void>(cascade.step(1.0f, 0.0f, 0.0f));
+        CHECK(cascade.outer().last_command() == doctest::Approx(4.0f + (2.0f * 2.0f * 1e-3f))); // the outer law on both ticks
+    }
 }
 
 // =============================================================================================
