@@ -1207,6 +1207,9 @@ public:
         }
         if constexpr (kPoint) {
             k_.set.point = detail::pid_point_of<GainSet, T>(design);
+            if constexpr (kIntegralLimit && kLimitsHeld) {
+                hold_integral(i_.lim); // the limits stay where they are: the box less the new u_op, as set_operating_point forms it
+            }
         }
         if constexpr (kHO) {
             k_.set.fade = detail::pid_fade_of<GainSet, T>(design);

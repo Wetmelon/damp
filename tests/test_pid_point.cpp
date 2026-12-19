@@ -213,6 +213,34 @@ TEST_SUITE("PID about an operating point") {
         CHECK(tunable.operating_point().y(0) == 4096.0f); // the gains, not the point
     }
 
+    TEST_CASE_TEMPLATE("set_gains(res) of a redesign at another point keeps the integral's limits absolute, as set_operating_point does", T, float, double) {
+        const auto at = [](double u_op) {
+            return design::pid(
+                kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, design::AntiWindup{.limits = {.lower = {-1.0}, .upper = {1.0}}},
+                design::OperatingPoint{.x = {0.0}, .u = {u_op}, .y = {0.0}}
+            );
+        };
+        const auto from = at(0.0);
+        const auto to = at(10.0);
+        REQUIRE(from.success);
+        REQUIRE(to.success);
+        PIDController redesigned{from.template as<T>()};
+        PIDController moved{from.template as<T>()};
+        PIDController fresh{to.template as<T>()};
+        REQUIRE(redesigned.set_gains(to));
+        REQUIRE(moved.set_operating_point(design::OperatingPoint{.x = {0.0}, .u = {10.0}, .y = {0.0}}));
+        for (int k = 0; k < 200; ++k) { // a held error winds I up to its limit
+            static_cast<void>(redesigned.step(T{1}, T{0}));
+            static_cast<void>(moved.step(T{1}, T{0}));
+            static_cast<void>(fresh.step(T{1}, T{0}));
+        }
+        CHECK(redesigned.limits().integral.lower(0) == T{-1});
+        CHECK(redesigned.limits().integral.upper(0) == T{1});
+        CHECK(T{10} + redesigned.i_term() <= T{1}); // u_op + I inside the absolute limits
+        CHECK(within_ulps(redesigned.i_term(), moved.i_term(), T{16}, T{10}));
+        CHECK(within_ulps(redesigned.last_command(), fresh.last_command(), T{16}, T{10}));
+    }
+
     TEST_CASE("A linearization as the plant: about its point, refused where it is not at rest") {
         const auto f = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{(-0.5 * x(0) * x(0) / 20.0) + (0.5 * u(0))}; };
         const auto h = [](const ColVec<1>& x, const ColVec<1>& /*u*/) { return ColVec{x(0)}; };
