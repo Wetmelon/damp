@@ -35,6 +35,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate_box.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/law.hpp"                        // IWYU pragma: export
@@ -170,16 +171,16 @@ template<typename T>
 }
 
 /** @brief An InnovationDOB's gains and limits: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<typename T, bool Limited = true, Checked C = Checked::at_run_time>
+template<typename T, EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_time>
 struct InnovationDOBGainSet {
     static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
-    design::InnovationDOBSpec<T>                        gains{};    ///< The bandwidth and leak time
-    T                                                   weight{};   ///< Per-sample innovation weight
-    T                                                   leak{};     ///< Per-sample leak
-    T                                                   Ts{};       ///< [s] The design's period, for set_gains
-    T                                                   deadband{}; ///< |ν| below this is 0
-    [[no_unique_address]] estimate_box_t<1, T, Limited> limits{};   ///< The box d̂ is clamped into: none where a `constexpr` design has no DisturbanceLimits
+    design::InnovationDOBSpec<T>                      gains{};    ///< The bandwidth and leak time
+    T                                                 weight{};   ///< Per-sample innovation weight
+    T                                                 leak{};     ///< Per-sample leak
+    T                                                 Ts{};       ///< [s] The design's period, for set_gains
+    T                                                 deadband{}; ///< |ν| below this is 0
+    [[no_unique_address]] estimate_box_t<1, T, Parts> limits{};   ///< The box d̂ is clamped into: none where a `constexpr` design has no DisturbanceLimits
 };
 
 } // namespace detail
@@ -754,15 +755,15 @@ struct IirDF2 {
 };
 
 /** @brief A DOB's filters and limits: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<size_t NBn, size_t NAn, typename T, bool Limited = true, Checked C = Checked::at_run_time>
+template<size_t NBn, size_t NAn, typename T, EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_time>
 struct DOBGainSet {
     static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
-    design::DOBSpec<T>                                  gains{};      ///< Q's corner ω_q
-    MonicIir<NAn, NBn, T>                               inverse{};    ///< Pₙ⁻¹ = Aₙ/Bₙ on the measurement
-    T                                                   q_step{T{0}}; ///< 1 − p, the step of each of Q's sections
-    T                                                   Ts{};         ///< [s] The design's period, for set_gains
-    [[no_unique_address]] estimate_box_t<1, T, Limited> limits{};     ///< The box d̂ is clamped into: none where a `constexpr` design has no DisturbanceLimits
+    design::DOBSpec<T>                                gains{};      ///< Q's corner ω_q
+    MonicIir<NAn, NBn, T>                             inverse{};    ///< Pₙ⁻¹ = Aₙ/Bₙ on the measurement
+    T                                                 q_step{T{0}}; ///< 1 − p, the step of each of Q's sections
+    T                                                 Ts{};         ///< [s] The design's period, for set_gains
+    [[no_unique_address]] estimate_box_t<1, T, Parts> limits{};     ///< The box d̂ is clamped into: none where a `constexpr` design has no DisturbanceLimits
 };
 
 } // namespace detail
@@ -1257,7 +1258,7 @@ struct law_family<design::InnovationDOBResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = InnovationDOBGainSet<T, bounds_anything(Res.limits.disturbance), Checked::where_declared>;
+        using Set = InnovationDOBGainSet<T, part_if(bounds_anything(Res.limits.disturbance), EstimateParts::box), Checked::where_declared>;
         constexpr auto d = Res.template as<T>();
         Set            set{.gains = d.gains, .weight = d.innovation_weight, .leak = d.leak, .Ts = d.Ts, .deadband = d.deadband};
         const bool     ok = innovation_dob_rates(d.gains, d.Ts).has_value() && take_estimate_box(set.limits, d.limits.disturbance);
@@ -1273,7 +1274,7 @@ struct law_family<design::DOBResult<NBn, NAn, NQn, NQd, U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = DOBGainSet<NBn, NAn, T, bounds_anything(Res.limits.disturbance), Checked::where_declared>;
+        using Set = DOBGainSet<NBn, NAn, T, part_if(bounds_anything(Res.limits.disturbance), EstimateParts::box), Checked::where_declared>;
         constexpr auto d = Res.template as<T>();
         const auto     inverse = MonicIir<NAn, NBn, T>::of(d.pn_den, d.pn_num);
         Set            set{.gains = d.gains, .q_step = d.q_step, .Ts = d.Ts};

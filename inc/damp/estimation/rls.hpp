@@ -41,6 +41,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/detail/estimate_box.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
@@ -397,24 +398,24 @@ struct RLSState {
 namespace detail {
 
 /** @brief An RLS's gains, limits, and θ₀: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<size_t NP, typename T, bool Limited = true, Checked C = Checked::at_run_time>
+template<size_t NP, typename T, EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_time>
 struct RLSGainSet {
-    using scalar = scalar_type_t<T>;            ///< The real scalar of T
-    static constexpr bool    limited = Limited; ///< The box on θ is held
-    static constexpr Checked checked = C;       ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+    using scalar = scalar_type_t<T>;              ///< The real scalar of T
+    static constexpr EstimateParts parts = Parts; ///< What it holds beyond its gains: the box on θ, or none
+    static constexpr Checked       checked = C;   ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
-    design::RLSGains<scalar>                                  gains{};               ///< The memory τ and prior p₀
-    scalar                                                    lambda{scalar{1}};     ///< λ = exp(−Ts/τ)
-    scalar                                                    inv_lambda{scalar{1}}; ///< 1/λ, which each update scales P by
-    scalar                                                    Ts{0};                 ///< [s] The design's period, for set_gains
-    [[no_unique_address]] estimate_box_t<NP, scalar, Limited> limits{};              ///< The box θ is projected into: none where a `constexpr` design has no ParameterLimits
-    ColVec<NP, T>                                             theta0{};              ///< The design's θ₀, for reset()
+    design::RLSGains<scalar>                                gains{};               ///< The memory τ and prior p₀
+    scalar                                                  lambda{scalar{1}};     ///< λ = exp(−Ts/τ)
+    scalar                                                  inv_lambda{scalar{1}}; ///< 1/λ, which each update scales P by
+    scalar                                                  Ts{0};                 ///< [s] The design's period, for set_gains
+    [[no_unique_address]] estimate_box_t<NP, scalar, Parts> limits{};              ///< The box θ is projected into: none where a `constexpr` design has no ParameterLimits
+    ColVec<NP, T>                                           theta0{};              ///< The design's θ₀, for reset()
 };
 
-/** @brief The gain set of an RLS's design @p r, with the box @p Limited holds. */
-template<bool Limited = true, Checked C = Checked::at_run_time, size_t NP, typename T>
-[[nodiscard]] constexpr RLSGainSet<NP, T, Limited, C> rls_gain_set(const design::RLSResult<NP, T>& r) {
-    RLSGainSet<NP, T, Limited, C> set{.gains = r.gains, .lambda = r.lambda, .inv_lambda = inverse_forgetting_factor(r.lambda), .Ts = r.Ts, .theta0 = r.theta0};
+/** @brief The gain set of an RLS's design @p r, with the box where @p Parts holds it. */
+template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_time, size_t NP, typename T>
+[[nodiscard]] constexpr RLSGainSet<NP, T, Parts, C> rls_gain_set(const design::RLSResult<NP, T>& r) {
+    RLSGainSet<NP, T, Parts, C> set{.gains = r.gains, .lambda = r.lambda, .inv_lambda = inverse_forgetting_factor(r.lambda), .Ts = r.Ts, .theta0 = r.theta0};
     static_cast<void>(take_estimate_box(set.limits, r.limits.parameters)); // a design's box is one
     return set;
 }
@@ -481,7 +482,7 @@ public:
         : state_{.theta = design.theta0, .covariance = prior_covariance(design.gains.p0)},
           valid_(detail::design_runs(design.success, design.status, detail::rls_tuning_valid(design.gains, design.Ts, NP))) {
         if constexpr (kHeld) {
-            k_.set = detail::rls_gain_set<Store::Set::limited, Store::Set::checked>(design);
+            k_.set = detail::rls_gain_set<Store::Set::parts, Store::Set::checked>(design);
         }
     }
 
@@ -683,9 +684,9 @@ struct law_family<design::RLSResult<NP, U>> : gain_set_family {
     /** @brief Returns the design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = RLSGainSet<NP, T, bounds_anything(Res.limits.parameters), Checked::where_declared>;
+        using Set = RLSGainSet<NP, T, part_if(bounds_anything(Res.limits.parameters), EstimateParts::box), Checked::where_declared>;
         const auto d = Res.template as<T>();
-        return d.success ? damp::optional<Set>{rls_gain_set<Set::limited, Checked::where_declared>(d)} : damp::nullopt;
+        return d.success ? damp::optional<Set>{rls_gain_set<Set::parts, Checked::where_declared>(d)} : damp::nullopt;
     }
 };
 

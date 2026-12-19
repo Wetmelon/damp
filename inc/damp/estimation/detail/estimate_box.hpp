@@ -14,6 +14,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -24,6 +25,16 @@ namespace detail {
 enum class EstimateSlot : uint8_t {
     estimate_limit, ///< A scalar estimator's box on its estimate (InnovationDOBGainSet, DOBGainSet, RLSGainSet: a design without one)
 };
+
+/** @brief What a scalar estimator's gain set holds beyond its gains (InnovationDOBGainSet, DOBGainSet, RLSGainSet). */
+enum class EstimateParts : uint8_t {
+    none = 0,     ///< Its gains alone
+    box = 1U << 0 ///< The box its estimate is clamped into: none where a `constexpr` design bounds nothing
+};
+
+/** @brief EstimateParts is a set of parts. */
+template<>
+inline constexpr bool is_parts<EstimateParts> = true;
 
 } // namespace detail
 
@@ -47,9 +58,9 @@ struct PlainGainSet {
     G gains{}; ///< The gains
 };
 
-/** @brief The box an estimator's gain set holds on its estimate: none where a `constexpr` design bounds nothing (@p Held false). */
-template<size_t N, typename T, bool Held>
-using estimate_box_t = maybe<Held, Bounds<N, T>, EstimateSlot::estimate_limit>;
+/** @brief The box an estimator's gain set holds on its estimate: none where a `constexpr` design bounds nothing (@p Parts without the box). */
+template<size_t N, typename T, EstimateParts Parts>
+using estimate_box_t = maybe<has(Parts, EstimateParts::box), Bounds<N, T>, EstimateSlot::estimate_limit>;
 
 /** @brief The box @p held, unbounded where it is none. */
 template<size_t N, typename T, typename Box>
