@@ -578,9 +578,27 @@ template<size_t NX, typename T, size_t NW, size_t NV>
 
 } // namespace detail
 
-/** @brief The Leverrier numerator's scale under the designs' own detail: design::pid reads a plant's numerator against it. */
+namespace detail {
+
+/** @brief Whether every zero, every pole, and the gain of @p sys is finite: a design refuses one that is not with DesignStatus::non_finite_model. */
+template<size_t Nz, size_t Np, typename T>
+[[nodiscard]] constexpr bool finite_zpk(const ZPK<Nz, Np, T>& sys) {
+    bool finite = damp::isfinite(sys.gain);
+    for (const auto& z : sys.zeros) {
+        finite = finite && damp::isfinite(z.real()) && damp::isfinite(z.imag());
+    }
+    for (const auto& p : sys.poles) {
+        finite = finite && damp::isfinite(p.real()) && damp::isfinite(p.imag());
+    }
+    return finite;
+}
+
+} // namespace detail
+
+/** @brief The Leverrier numerator's scale and the ZPK's finiteness under the designs' own detail: design::pid reads a plant's numerator against the first, and design::minreal and design::second_order_sections check a ZPK with the second. */
 namespace design::detail {
 
+using ::damp::detail::finite_zpk;
 using ::damp::detail::leverrier_num_scale;
 
 } // namespace design::detail

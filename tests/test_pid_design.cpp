@@ -771,6 +771,32 @@ TEST_SUITE("PID Design - Poles sampled at Ts") {
         CHECK(design::pid(plant, Ts, design::Poles{runtime_nan(), -5.0}).status == DesignStatus::invalid_parameter);
     }
 
+    TEST_CASE_TEMPLATE("A continuous plant or transfer function with an entry that is not finite is non_finite_model, under every rule", T, float, double) {
+        const T                     Ts = static_cast<T>(0.01);
+        const T                     one = T{1};
+        const design::Poles         poles{static_cast<T>(-6.9), T{-12}};
+        const design::PolePlacement pair{.omega = T{8}};
+        const design::LoopShape     shape{.wc = T{2}};
+        for (const T bad : {runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+            const TransferFunction<1, 2, T> tf{.num = {bad}, .den = {one, one}};
+            const TransferFunction<1, 2, T> tf_den{.num = {one}, .den = {one, bad}};
+            CHECK(design::pid(tf, Ts, poles).status == DesignStatus::non_finite_model);
+            CHECK(design::pid(tf_den, Ts, pair).status == DesignStatus::non_finite_model);
+            CHECK(design::pid(tf, Ts, shape).status == DesignStatus::non_finite_model);
+            const Matrix<1, 1, T> b{{bad}};
+            const Matrix<1, 1, T> m{{-one}};
+            const Matrix<1, 1, T> u{{one}};
+            for (const auto& sys : {StateSpace<1, 1, 1, T>{.A = b, .B = u, .C = u}, StateSpace<1, 1, 1, T>{.A = m, .B = b, .C = u}, StateSpace<1, 1, 1, T>{.A = m, .B = u, .C = b}}) {
+                CHECK(design::pid(sys, Ts, poles).status == DesignStatus::non_finite_model);
+                CHECK(design::pid(sys, Ts, pair).status == DesignStatus::non_finite_model);
+                CHECK(design::pid(sys, Ts, shape).status == DesignStatus::non_finite_model);
+            }
+        }
+        const StateSpace<1, 1, 1, T> lag{.A = Matrix<1, 1, T>{{-one}}, .B = Matrix<1, 1, T>{{one}}, .C = Matrix<1, 1, T>{{one}}};
+        CHECK(design::pid(lag, Ts, poles).success);
+        CHECK(design::pid(lag, runtime_nan<T>(), poles).status == DesignStatus::invalid_sample_time);
+    }
+
     TEST_CASE("Poles refuses Re(s) ≥ 0, so a braced list of z-plane poles is refused") {
         // Read as s, {0.95, 0.96} is z = e^{0.95 Ts} > 1: an unstable loop that came back with success.
         constexpr auto plant = TransferFunction<1, 2>{.num = {1.0}, .den = {1.0, 1.0}};

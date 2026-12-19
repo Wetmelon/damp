@@ -255,7 +255,7 @@ TEST_CASE_TEMPLATE("the weights and the noise per step refuse a period that is n
     }
 }
 
-TEST_CASE_TEMPLATE("discretize_lqr_cost(plant, Ts, cost) converts the cost's scalar, and refuses a weight that is not finite, an overflow, and a discrete plant (#547)", T, float, double) {
+TEST_CASE_TEMPLATE("discretize_lqr_cost(plant, Ts, cost) converts the cost's scalar, and refuses a plant or a weight that is not finite, an overflow, and a discrete plant (#547)", T, float, double) {
     using design::DesignStatus;
     const Matrix<1, 1, T>        one{{T{1}}};
     const StateSpace<1, 1, 1, T> integrator{.A = Matrix<1, 1, T>{{T{0}}}, .B = one, .C = one};
@@ -273,13 +273,16 @@ TEST_CASE_TEMPLATE("discretize_lqr_cost(plant, Ts, cost) converts the cost's sca
     CHECK(as_float.success);
     CHECK(as_float.cost.R(0, 0) == doctest::Approx(static_cast<float>(from_double.cost.R(0, 0))));
 
-    //! A weight or a model entry NaN or +Inf, built at run time: bad_weights.
+    //! A weight NaN or +Inf, built at run time: bad_weights; a model entry: non_finite_model, before the weights.
     for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
         const Matrix<1, 1, T> b{{bad}};
         CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = b, .R = one}).status == DesignStatus::bad_weights);
         CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = one, .R = b}).status == DesignStatus::bad_weights);
         CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = one, .R = one, .N = b}).status == DesignStatus::bad_weights);
-        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = b, .B = one, .C = one}, Ts, in_t.cost).status == DesignStatus::bad_weights);
+        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = b, .B = one, .C = one}, Ts, in_t.cost).status == DesignStatus::non_finite_model);
+        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = one, .B = b, .C = one}, Ts, in_t.cost).status == DesignStatus::non_finite_model);
+        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = one, .B = one, .C = b}, Ts, in_t.cost).status == DesignStatus::non_finite_model);
+        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = b, .B = one, .C = one}, Ts, design::LQRCost<1, 1, T>{.Q = b, .R = one}).status == DesignStatus::non_finite_model);
     }
 
     //! An unstable mode e^{a·Ts} past the range of T over the period: not_converged.

@@ -157,6 +157,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     return mat::all_of(sys.A, finite) && mat::all_of(sys.B, finite) && mat::all_of(sys.G, finite);
 }
 
+/** @brief Whether every entry of @p sys is finite: its dynamics (finite_dynamics), C, D, and H. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr bool finite_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    return finite_dynamics(sys) && mat::all_of(sys.C, finite) && mat::all_of(sys.D, finite) && mat::all_of(sys.H, finite);
+}
+
 /**
  * @brief Discretize using Forward Euler (explicit Euler)
  *
@@ -463,6 +470,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
  * @par Errors
  * - `invalid_sample_time`: @p sys is not discrete, or the new sample time is not finite and
  *   positive.
+ * - `non_finite_model`: an entry of the model is not finite.
  * - `not_converged`: a ratio that is not a whole number has no real logarithm: the matrix
  *   logarithm fails or does not reach a finite real parent.
  *
@@ -478,6 +486,9 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> resample(
     using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
     if (!finite_positive(sys.Ts) || !finite_positive(sampling_time)) {
         return detail::refused<Result>(design::DesignStatus::invalid_sample_time);
+    }
+    if (!detail::finite_model(sys)) {
+        return detail::refused<Result>(design::DesignStatus::non_finite_model);
     }
     constexpr size_t N = NX + NU + NW;
     Matrix<N, N, T>  M = Matrix<N, N, T>::identity();
@@ -651,8 +662,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize(
     if (!damp::finite_positive(sys.Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time); // a continuous model, or no time domain
     }
-    const auto finite = [](T v) { return damp::isfinite(v); };
-    if (!detail::finite_dynamics(sys) || !mat::all_of(sys.C, finite) || !mat::all_of(sys.D, finite) || !mat::all_of(sys.H, finite)) {
+    if (!detail::finite_model(sys)) {
         return detail::refused<Result>(DesignStatus::non_finite_model);
     }
     const auto checked = [](const Result& r) {

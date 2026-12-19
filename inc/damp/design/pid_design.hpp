@@ -36,7 +36,8 @@
  * @endcode
  *
  * Every design reports through PIDResult::success and status, with zero gains when it fails:
- * invalid_sample_time for a Ts that is not finite and positive or a discrete StateSpace, and
+ * invalid_sample_time for a Ts that is not finite and positive or a discrete StateSpace,
+ * non_finite_model for a plant or a transfer function with an entry that is not finite, and
  * invalid_parameter for a model, rule, or option number outside its domain, a gain that is not
  * finite, or one whose per-tick coefficient (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows; LoopShape
  * and the placements add singular, not_placeable, and not_stabilizable.
@@ -1090,7 +1091,8 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
- * - `invalid_sample_time`: the plant is discrete.
+ * - `invalid_sample_time`: the plant is discrete, or `Ts` is not finite and positive.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `not_at_rest`: a linearization at a point where its model is not at rest.
  * - `output_offset`: a linearization about no operating point whose output at the origin is not 0.
  * - `invalid_parameter`: under `PolePlacement` or `Poles`, a plant with a finite zero, with `D` not 0,
@@ -1147,7 +1149,17 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
 template<PlantModel P, typename Rule, typename... Opts>
 [[nodiscard]] constexpr detail::pid_plant_result_t<P, Opts...>
 pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_on_plant(plant, [&](const auto& sys) { return detail::pid_of(sys, Ts, rule, opts...); }, opts...);
+    return detail::pid_on_plant(
+        plant,
+        [&](const auto& sys) {
+        using Result = detail::pid_result_t<detail::plant_scalar_t<P>, detail::NoPoint, Opts...>;
+        if (const DesignStatus st = detail::plant_status(sys, Ts, detail::Domain::sampled); st != DesignStatus::ok) {
+            return detail::refused<Result>(st);
+        }
+        return Result{detail::pid_of(sys, Ts, rule, opts...)};
+    },
+        opts...
+    );
 }
 
 /**
@@ -1226,11 +1238,15 @@ template<PlantModel P, typename Rule, typename... Opts>
  * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
+ * - `non_finite_model`: a coefficient is not finite.
  * - `invalid_parameter`: a transfer function whose leading denominator coefficient is 0.
  */
 template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
 [[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
 pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    if (!detail::all_finite(tf.num) || !detail::all_finite(tf.den)) {
+        return detail::refused<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>>(DesignStatus::non_finite_model);
+    }
     return detail::pid_about(detail::pid_of(tf, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 

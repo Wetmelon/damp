@@ -437,7 +437,6 @@ TEST_SUITE("Second-order sections") {
         // The denominator's leading zero leaves more zeros than poles: not causal
         CHECK(design::second_order_sections(TransferFunction<3, 3, double>{.num = {1.0, 2.0, 3.0}, .den = {0.0, 1.0, 0.5}}, Ts).status == DesignStatus::invalid_parameter);
         CHECK(design::second_order_sections(TransferFunction<2, 2, double>{.num = {1.0, 0.0}, .den = {0.0, 0.0}}, Ts).status == DesignStatus::invalid_parameter); // zero denominator
-        CHECK(design::second_order_sections(TransferFunction<2, 2, double>{.num = {runtime_nan(), 0.0}, .den = {1.0, 0.5}}, Ts).status == DesignStatus::invalid_parameter);
         CHECK(design::second_order_sections(kZpk, 0.0).status == DesignStatus::invalid_sample_time);
         CHECK(design::second_order_sections(kZpk.to_transfer_function(), runtime_nan()).status == DesignStatus::invalid_sample_time);
         CHECK(design::lowpass_sections<4>({.cutoff = 600.0}, Ts).status == DesignStatus::invalid_parameter); // above Nyquist
@@ -447,6 +446,23 @@ TEST_SUITE("Second-order sections") {
         BiquadCascade run{design::lowpass_sections<4>({.cutoff = 600.0}, Ts)}; // a failed design outputs 0 at run time
         CHECK(run.step(1.0) == 0.0);
         CHECK(run.step(1.0) == 0.0);
+    }
+
+    TEST_CASE_TEMPLATE("a coefficient, a root, or a gain that is not finite is non_finite_model, as every design's model", T, float, double) {
+        using design::DesignStatus;
+        const T                period = static_cast<T>(Ts);
+        const T                one = T{1};
+        const T                half = static_cast<T>(0.5);
+        const damp::complex<T> root{half, T{0}};
+        for (const T bad : {runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+            const damp::complex<T> bad_root{bad, T{0}};
+            CHECK(design::second_order_sections(TransferFunction<2, 2, T>{.num = {bad, T{0}}, .den = {one, half}}, period).status == DesignStatus::non_finite_model);
+            CHECK(design::second_order_sections(TransferFunction<2, 2, T>{.num = {one, T{0}}, .den = {one, bad}}, period).status == DesignStatus::non_finite_model);
+            CHECK(design::second_order_sections(ZPK<1, 2, T>{.zeros = {bad_root}, .poles = {root, root}}, period).status == DesignStatus::non_finite_model);
+            CHECK(design::second_order_sections(ZPK<1, 2, T>{.zeros = {root}, .poles = {root, damp::complex<T>{T{0}, bad}}}, period).status == DesignStatus::non_finite_model);
+            CHECK(design::second_order_sections(ZPK<1, 2, T>{.zeros = {root}, .poles = {root, root}, .gain = bad}, period).status == DesignStatus::non_finite_model);
+        }
+        CHECK(design::second_order_sections(ZPK<1, 2, T>{.zeros = {root}, .poles = {root, root}}, period).success);
     }
 
     TEST_CASE("a cascade's sections share one period") {

@@ -506,18 +506,15 @@ minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>(
 template<size_t Nz, size_t Np, typename T = double>
 constexpr MinimalZPKResult<Nz, Np, T> minreal(const ZPK<Nz, Np, T>& sys, T tol = damp::sqrt(eps<T>())) {
     using Result = MinimalZPKResult<Nz, Np, T>;
-    T    largest = T{0}; // R: the model's scale, for the roundoff floor of computed roots
-    bool finite = damp::isfinite(sys.gain);
+    if (!detail::finite_zpk(sys)) {
+        return detail::refused<Result>(DesignStatus::non_finite_model);
+    }
+    T largest = T{0}; // R: the model's scale, for the roundoff floor of computed roots
     for (size_t i = 0; i < Nz; ++i) {
-        finite = finite && damp::isfinite(sys.zeros[i].real()) && damp::isfinite(sys.zeros[i].imag());
         largest = damp::max(largest, damp::abs(sys.zeros[i]));
     }
     for (size_t j = 0; j < Np; ++j) {
-        finite = finite && damp::isfinite(sys.poles[j].real()) && damp::isfinite(sys.poles[j].imag());
         largest = damp::max(largest, damp::abs(sys.poles[j]));
-    }
-    if (!finite) {
-        return detail::refused<Result>(DesignStatus::non_finite_model);
     }
     const T roundoff = static_cast<T>(Nz + Np) * T{4} * eps<T>() * largest;
 

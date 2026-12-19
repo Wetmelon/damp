@@ -1812,8 +1812,9 @@ consteval bool lq_cost_spec() {
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive, or the plant is not continuous: a
  *   discrete plant's cost is per step already.
- * - `bad_weights`: an entry of `A`, `B`, `Q`, `R`, or `N` is not finite. The weights' definiteness
- *   is not checked here: the design that takes them does.
+ * - `non_finite_model`: an entry of the plant is not finite.
+ * - `bad_weights`: an entry of `Q`, `R`, or `N` is not finite. The weights' definiteness is not
+ *   checked here: the design that takes them does.
  * - `not_converged`: an unstable mode overflows over the period.
  *
  * @par Algorithm
@@ -1854,7 +1855,11 @@ constexpr LQRCostResult<NX, NU, T> discretize_lqr_cost(const StateSpace<NX, NU, 
         if (!damp::finite_positive(Ts) || !damp::isfinite(plant.Ts) || plant.Ts != T{0}) {
             return detail::refused<Result>(DesignStatus::invalid_sample_time); // a continuous plant, one period
         }
-        if (!detail::all_finite(w.Q) || !detail::all_finite(w.R) || !detail::all_finite(w.N) || !detail::all_finite(plant.A) || !detail::all_finite(plant.B)) {
+        if (!detail::all_finite(plant.A) || !detail::all_finite(plant.B) || !detail::all_finite(plant.C) || !detail::all_finite(plant.D)
+            || !detail::all_finite(plant.G) || !detail::all_finite(plant.H)) {
+            return detail::refused<Result>(DesignStatus::non_finite_model); // the plant before its weights, as every design
+        }
+        if (!detail::all_finite(w.Q) || !detail::all_finite(w.R) || !detail::all_finite(w.N)) {
             return detail::refused<Result>(DesignStatus::bad_weights);
         }
         const auto per_step = detail::cost_per_step(plant.A, plant.B, w.Q, w.R, Ts, w.N);

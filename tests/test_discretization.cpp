@@ -376,6 +376,26 @@ TEST_SUITE("DiscretizationResult") {
         CHECK(resample(alternating, 0.2).status == DesignStatus::ok);
     }
 
+    TEST_CASE_TEMPLATE("resample and undiscretize refuse a model with an entry that is not finite: non_finite_model", T, float, double) {
+        using design::DesignStatus;
+        const T period = static_cast<T>(0.1);
+        for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+            const Matrix<1, 1, T> b{{bad}};
+            const Matrix<1, 1, T> a{{static_cast<T>(0.5)}};
+            const Matrix<1, 1, T> one{{T{1}}};
+            for (const auto& sys : {
+                     StateSpace<1, 1, 1, T>{.A = b, .B = one, .C = one, .Ts = period},
+                     StateSpace<1, 1, 1, T>{.A = a, .B = b, .C = one, .Ts = period},
+                     StateSpace<1, 1, 1, T>{.A = a, .B = one, .C = b, .Ts = period},
+                     StateSpace<1, 1, 1, T>{.A = a, .B = one, .C = one, .D = b, .Ts = period},
+                 }) {
+                CHECK(resample(sys, static_cast<T>(0.15)).status == DesignStatus::non_finite_model); // a logarithm
+                CHECK(resample(sys, static_cast<T>(0.2)).status == DesignStatus::non_finite_model);  // a power
+                CHECK(undiscretize(sys).status == DesignStatus::non_finite_model);
+            }
+        }
+    }
+
     TEST_CASE("value() of a success is a constant expression; a refusal is inspected through status") {
         //! value() of a failed result is no constant expression, so only a success reaches it here;
         //! at run time it is the zero model.

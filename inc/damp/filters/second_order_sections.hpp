@@ -342,8 +342,9 @@ constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a coefficient is not finite, the denominator is 0, or the numerator is of higher
- *   degree than the denominator (not causal).
+ * - `non_finite_model`: a coefficient is not finite.
+ * - `invalid_parameter`: the denominator is 0, or the numerator is of higher degree than the denominator
+ *   (not causal).
  * - `not_converged`: the search for the roots failed, or a complex root has no conjugate.
  *
  * @par Algorithm
@@ -362,15 +363,8 @@ constexpr SecondOrderSectionsResult<Nden / 2, T> second_order_sections(const Tra
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    for (size_t i = 0; i < Nnum; ++i) {
-        if (!damp::isfinite(tf.num[i])) {
-            return detail::refused<Result>(DesignStatus::invalid_parameter);
-        }
-    }
-    for (size_t i = 0; i < Nden; ++i) {
-        if (!damp::isfinite(tf.den[i])) {
-            return detail::refused<Result>(DesignStatus::invalid_parameter);
-        }
+    if (!detail::all_finite(tf.num) || !detail::all_finite(tf.den)) {
+        return detail::refused<Result>(DesignStatus::non_finite_model);
     }
     const auto zr = detail::finite_roots(tf.num);
     const auto pr = detail::finite_roots(tf.den);
@@ -395,7 +389,8 @@ constexpr SecondOrderSectionsResult<Nden / 2, T> second_order_sections(const Tra
  * @return The sections, one for each two poles, and their sample time (@ref SecondOrderSectionsResult).
  *
  * @par Errors
- * - `invalid_parameter`: a zero, a pole, or the gain is not finite.
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `non_finite_model`: a zero, a pole, or the gain is not finite.
  * - `not_converged`: a complex root has no conjugate.
  *
  * @note Compare with MATLAB®'s `zp2sos(z, p, k)`.
@@ -408,15 +403,8 @@ constexpr SecondOrderSectionsResult<(Np + 1) / 2, T> second_order_sections(const
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    for (size_t i = 0; i < Nz; ++i) {
-        if (!damp::isfinite(sys.zeros[i].real()) || !damp::isfinite(sys.zeros[i].imag())) {
-            return detail::refused<Result>(DesignStatus::invalid_parameter);
-        }
-    }
-    for (size_t j = 0; j < Np; ++j) {
-        if (!damp::isfinite(sys.poles[j].real()) || !damp::isfinite(sys.poles[j].imag())) {
-            return detail::refused<Result>(DesignStatus::invalid_parameter);
-        }
+    if (!detail::finite_zpk(sys)) {
+        return detail::refused<Result>(DesignStatus::non_finite_model);
     }
     return detail::sections_from_roots<NS>(sys.zeros, Nz, sys.poles, Np, sys.gain, Ts);
 }
