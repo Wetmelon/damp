@@ -143,6 +143,12 @@ struct UnscentedParams {
  * their time stamps, and `set_process_noise(Q)` replaces Q at run time. `step(h, y, R, u)` is `predict(u)` and
  * one update, for a filter with one reading.
  *
+ * @par Restart
+ * `reset()` returns the filter to the estimate x0 and the covariance P0 it was constructed with, as
+ * MATLAB®'s `reset` and the Reset port of Simulink®'s Kalman Filter block do, and forgets the last input,
+ * status, and NIS. `reset(x0, P0)` restarts it from another estimate and covariance, and `set_state(x)` moves
+ * the estimate alone.
+ *
  * @par Refusals
  * An update is refused, with the estimate and the covariance unchanged, for a gate whose threshold is not
  * finite and positive, a reading that is not finite, an
@@ -153,7 +159,7 @@ struct UnscentedParams {
  * `valid()` is false for a filter whose Ts is not finite and positive, or whose Q or P₀ is not positive
  * semidefinite and finite. None of these compiles when constant-evaluated. It also becomes false when f is not
  * finite at a sigma point in `predict`. The estimate then stays as it was, `predict` changes nothing and every
- * update is refused, until a `reset(x0, P0)`.
+ * update is refused, until a `reset()` or a `reset(x0, P0)`.
  *
  * @par Cost
  * `predict` evaluates f 4·(2·NX + 1) times, one RK4 step per sigma point, or 2·NX + 1 times on a discrete
@@ -259,7 +265,7 @@ struct UnscentedKalmanFilter {
         if (model_valid_) {
             Gamma_ = detail::half_step_noise_factor(noise.Q, Ts);
         }
-        start_covariance(P0);
+        start_at(P0);
         compute_weights();
     }
 
@@ -293,7 +299,7 @@ struct UnscentedKalmanFilter {
         if (model_valid_) {
             Gamma_ = detail::process_noise_factor(Matrix<NX, NX, T>::identity(), noise.Q);
         }
-        start_covariance(P0);
+        start_at(P0);
         compute_weights();
     }
 
@@ -310,7 +316,7 @@ struct UnscentedKalmanFilter {
      * @brief Propagates the estimate and its covariance over one sample time with the input `u`.
      *
      * A filter that is not valid() changes nothing. When f gives a value that is not finite at a sigma point,
-     * the estimate and the covariance stay as they were, and `valid()` is false until a `reset(x0, P0)`.
+     * the estimate and the covariance stay as they were, and `valid()` is false until a `reset()` or a `reset(x0, P0)`.
      *
      * @param u The input the plant holds over the period. The updates that follow pass it to h.
      */
@@ -465,19 +471,26 @@ struct UnscentedKalmanFilter {
     /** @brief Overwrites the estimate, to clamp it or to wrap an angle between updates, with the covariance and the last input kept. */
     constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = x_new; }
 
-    /** @brief Forgets the last input, the last status, and the last reading's NIS, with the estimate and its covariance kept. */
+    /**
+     * @brief Restarts the filter from the estimate and the covariance it was constructed with, and forgets the
+     *        last input, the last status, and the last reading's NIS.
+     *
+     * The filter holds that start, x₀ and the factor of P₀, NX + NX² scalars, so the restart factors nothing.
+     * A filter whose P₀ did not factor is not `valid()` again after it. `reset(x0, P0)` restarts it elsewhere.
+     */
     constexpr void reset() {
-        u_ = ColVec<NU, T>{};
-        last_status_ = UpdateStatus::ok;
-        fit_ = detail::InnovationFit<T>{};
+        x_ = x0_;
+        S_ = Matrix<NX, NX, T>(S0_); // a temporary: a copy into a constinit member is not a constant expression
+        covariance_valid_ = start_valid_;
+        forget();
     }
 
     /**
      * @brief Restarts the filter from an estimate and its covariance, with the model, the noise, and the sigma
      *        points' parameters kept.
      *
-     * The last input and the last status are forgotten. A covariance that is not positive semidefinite and
-     * finite does not compile when constant-evaluated. At run time the covariance becomes the identity, and
+     * The last input and the last status are forgotten, and the start that `reset()` returns to is kept. A
+     * covariance that is not positive semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes the identity, and
      * `valid()` is false until a reset with a good one.
      *
      * @param x0 The estimate.
@@ -486,7 +499,7 @@ struct UnscentedKalmanFilter {
     constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
         x_ = x0;
         start_covariance(P0);
-        reset();
+        forget();
     }
 
     /** @brief Holds the sigma points' spread and the centre's weight that `predict` and `update` use, from the params(). */
@@ -519,6 +532,21 @@ private:
         Matrix<NX, NX, T> S{};
         covariance_valid_ = detail::start_factor(P0, S);
         S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
+    }
+
+    /** @brief The constructor's start: S from @p P0 (start_covariance), then the estimate and S held as the start reset() returns to. */
+    constexpr void start_at(const Matrix<NX, NX, T>& P0) {
+        start_covariance(P0);
+        x0_ = ColVec<NX, T>(x_);
+        S0_ = Matrix<NX, NX, T>(S_);
+        start_valid_ = covariance_valid_;
+    }
+
+    /** @brief Forget the last input, the last status, and the last reading's NIS. */
+    constexpr void forget() {
+        u_ = ColVec<NU, T>{};
+        last_status_ = UpdateStatus::ok;
+        fit_ = detail::InnovationFit<T>{};
     }
 
     /** @brief The step of `predict` over @p dt, with Γ for it (Γ Γᵀ = Q_c·dt/2, or Q_d on a discrete model): each sigma point by RK4 or the model's own step, the factor from their images. */
@@ -739,6 +767,9 @@ private:
     detail::InnovationFit<T> fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
     bool                     model_valid_{false};            ///< A Ts finite and positive and a density that factors
     bool                     covariance_valid_{true};        ///< P₀ factored, and every predict since carried
+    ColVec<NX, T>            x0_{};                          ///< The estimate it was constructed with, which reset() returns to
+    Matrix<NX, NX, T>        S0_{};                          ///< The factor of the covariance it was constructed with, S₀ S₀ᵀ = P₀, which reset() returns to
+    bool                     start_valid_{true};             ///< P₀ factored at construction: what valid() returns to on reset()
 
     T    gamma_{T{1}};            ///< γ = √(n + λ): the sigma points' spread along each column of S
     T    inv_gamma_{T{1}};        ///< 1/γ

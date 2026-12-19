@@ -418,6 +418,56 @@ TEST_SUITE("Extended Kalman Filter") {
         CHECK(ekf.covariance()(1, 1) == doctest::Approx(3.0));
     }
 
+    TEST_CASE_TEMPLATE("reset() returns to the x0 and P0 of construction after updates moved them, and reset(x0, P0) leaves that start", T, float, double) {
+        struct Drift { // ṗ = v, v̇ = 0
+            ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<2, T>{x[1], T{0}}; }
+        };
+        struct Seen {
+            ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0]}; }
+        };
+        const T                            Ts = static_cast<T>(0.1);
+        const design::KalmanNoise<2, 0, T> noise{.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-2)};
+        const ColVec<2, T>                 x0{T{1}, static_cast<T>(0.5)};
+        const Matrix<2, 2, T>              P0{{T{4}, T{1}}, {T{1}, T{2}}};
+        ExtendedKalmanFilter<Drift, T>     ekf{Drift{}, Ts, noise, x0, P0};
+        const Matrix<2, 2, T>              S0 = ekf.covariance_factor();
+        const auto                         run = [&](auto& f) {
+            for (int k = 0; k < 10; ++k) {
+                f.predict(ColVec<1, T>{});
+                f.update(Seen{}, ColVec<1, T>{T{3}}, static_cast<T>(1e-2));
+                REQUIRE(f.last_status() == UpdateStatus::ok);
+            }
+        };
+        run(ekf);
+        CHECK(ekf.state()[0] != x0[0]); // the updates moved the estimate
+        CHECK(ekf.nis() != T{0});
+        ekf.reset();
+        CHECK(ekf.state() == x0); // the start, held: nothing refactored
+        CHECK(ekf.covariance_factor() == S0);
+        CHECK(ekf.last_status() == UpdateStatus::ok);
+        CHECK(ekf.nis() == T{0});
+        ekf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity()); // elsewhere: the start stays
+        run(ekf);
+        ekf.reset();
+        CHECK(ekf.state() == x0);
+        CHECK(ekf.covariance_factor() == S0);
+
+        //! Left out, the start is 0 and the identity.
+        ExtendedKalmanFilter<Drift, T> plain{Drift{}, Ts, noise};
+        run(plain);
+        plain.reset();
+        CHECK(plain.state() == ColVec<2, T>{});
+        CHECK(plain.covariance() == Matrix<2, 2, T>::identity());
+
+        //! A P₀ that did not factor: valid after a reset with one that does, and not again after reset().
+        ExtendedKalmanFilter<Drift, T> unsure{Drift{}, Ts, noise, x0, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}};
+        CHECK_FALSE(unsure.valid());
+        unsure.reset(x0, P0);
+        CHECK(unsure.valid());
+        unsure.reset();
+        CHECK_FALSE(unsure.valid());
+    }
+
     TEST_CASE("a Ts that is not finite and positive, a density or a P₀ that is not a covariance: not valid, and the filter changes nothing") {
         const Matrix<2, 2> Qc = Matrix<2, 2>::identity() * 1e-2;
         const ColVec       x0{1.0, 2.0};

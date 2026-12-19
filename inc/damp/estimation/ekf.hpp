@@ -113,6 +113,12 @@ namespace damp {
  * their time stamps, and `set_process_noise(Q)` replaces Q at run time. `step(h, y, R, u)` is `predict(u)` and
  * one update, for a filter with one reading.
  *
+ * @par Restart
+ * `reset()` returns the filter to the estimate x0 and the covariance P0 it was constructed with, as
+ * MATLAB®'s `reset` and the Reset port of Simulink®'s Kalman Filter block do, and forgets the last input,
+ * status, and NIS. `reset(x0, P0)` restarts it from another estimate and covariance, and `set_state(x)` moves
+ * the estimate alone.
+ *
  * @par Refusals
  * An update is refused, with the estimate and the covariance unchanged, for a gate whose threshold is not
  * finite and positive, a reading or an h that is not
@@ -122,7 +128,7 @@ namespace damp {
  * `valid()` is false for a filter whose Ts is not finite and positive, or whose Q or P₀ is not positive
  * semidefinite and finite. None of these compiles when constant-evaluated. It also becomes false when a
  * `predict` gives a state or a Jacobian that is not finite. The estimate then stays as it was, `predict`
- * changes nothing, and every update is refused, until a `reset(x0, P0)`.
+ * changes nothing, and every update is refused, until a `reset()` or a `reset(x0, P0)`.
  *
  * @par Cost
  * `predict` evaluates f 4 times and its Jacobian once, or f 2·NX more times without one. On a discrete model,
@@ -202,7 +208,7 @@ struct ExtendedKalmanFilter {
         if (model_valid_) {
             Gamma_ = detail::half_step_noise_factor(noise.Q, Ts);
         }
-        start_covariance(P0);
+        start_at(P0);
     }
 
     /**
@@ -232,7 +238,7 @@ struct ExtendedKalmanFilter {
         if (model_valid_) {
             Gamma_ = detail::process_noise_factor(Matrix<NX, NX, T>::identity(), noise.Q);
         }
-        start_covariance(P0);
+        start_at(P0);
     }
 
     /**
@@ -248,7 +254,7 @@ struct ExtendedKalmanFilter {
      * @brief Propagates the estimate and its covariance over one sample time with the input `u`.
      *
      * A filter that is not valid() changes nothing. When f or its Jacobian gives a value that is not finite,
-     * the estimate and the covariance stay as they were, and `valid()` is false until a `reset(x0, P0)`.
+     * the estimate and the covariance stay as they were, and `valid()` is false until a `reset()` or a `reset(x0, P0)`.
      *
      * @param u The input the plant holds over the period. The updates that follow pass it to h.
      */
@@ -409,18 +415,25 @@ struct ExtendedKalmanFilter {
      */
     constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = x_new; }
 
-    /** @brief Forgets the last input, the last status, and the last reading's NIS, with the estimate and its covariance kept. */
+    /**
+     * @brief Restarts the filter from the estimate and the covariance it was constructed with, and forgets the
+     *        last input, the last status, and the last reading's NIS.
+     *
+     * The filter holds that start, x₀ and the factor of P₀, NX + NX² scalars, so the restart factors nothing.
+     * A filter whose P₀ did not factor is not `valid()` again after it. `reset(x0, P0)` restarts it elsewhere.
+     */
     constexpr void reset() {
-        u_ = ColVec<NU, T>{};
-        last_status_ = UpdateStatus::ok;
-        fit_ = detail::InnovationFit<T>{};
+        x_ = x0_;
+        S_ = Matrix<NX, NX, T>(S0_); // a temporary: a copy into a constinit member is not a constant expression
+        covariance_valid_ = start_valid_;
+        forget();
     }
 
     /**
      * @brief Restarts the filter from an estimate and its covariance, with the model and the noise kept.
      *
-     * The last input and the last status are forgotten. A covariance that is not positive semidefinite and
-     * finite does not compile when constant-evaluated. At run time the covariance becomes the identity, and
+     * The last input and the last status are forgotten, and the start that `reset()` returns to is kept. A
+     * covariance that is not positive semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes the identity, and
      * `valid()` is false until a reset with a good one.
      *
      * @param x0 The estimate.
@@ -429,7 +442,7 @@ struct ExtendedKalmanFilter {
     constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
         x_ = x0;
         start_covariance(P0);
-        reset();
+        forget();
     }
 
 private:
@@ -438,6 +451,21 @@ private:
         Matrix<NX, NX, T> S{};
         covariance_valid_ = detail::start_factor(P0, S);
         S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
+    }
+
+    /** @brief The constructor's start: S from @p P0 (start_covariance), then the estimate and S held as the start reset() returns to. */
+    constexpr void start_at(const Matrix<NX, NX, T>& P0) {
+        start_covariance(P0);
+        x0_ = ColVec<NX, T>(x_);
+        S0_ = Matrix<NX, NX, T>(S_);
+        start_valid_ = covariance_valid_;
+    }
+
+    /** @brief Forget the last input, the last status, and the last reading's NIS. */
+    constexpr void forget() {
+        u_ = ColVec<NU, T>{};
+        last_status_ = UpdateStatus::ok;
+        fit_ = detail::InnovationFit<T>{};
     }
 
     /** @brief The step of `predict` over @p dt, with Γ for it (Γ Γᵀ = Q_c·dt/2, or Q_d on a discrete model): the estimate by RK4 or the model's own step, the factor through Φ. */
@@ -507,6 +535,9 @@ private:
     ColVec<NU, T>            u_{};                           ///< The input the last predict held, for the readings' h
     bool                     model_valid_{false};            ///< A Ts finite and positive and a density that factors
     bool                     covariance_valid_{true};        ///< P₀ factored, at construction or the last reset(x0, P0), and every predict since carried
+    ColVec<NX, T>            x0_{};                          ///< The estimate it was constructed with, which reset() returns to
+    Matrix<NX, NX, T>        S0_{};                          ///< The factor of the covariance it was constructed with, S₀ S₀ᵀ = P₀, which reset() returns to
+    bool                     start_valid_{true};             ///< P₀ factored at construction: what valid() returns to on reset()
 };
 
 /** @brief Deduce the filter from its model, a struct or a captureless lambda: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}}`. */

@@ -172,8 +172,8 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
  * The filter says whether it runs (valid(): false for a failed design, or a model, noise, or P₀
  * that cannot run, and an invalid filter changes nothing), reports its last update
  * (last_status()), carries its estimate and covariance (state(), covariance()), takes the input
- * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or forgets the held
- * input and status with reset(). Its measurement update returns nothing, and last_status() says
+ * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or returns to its
+ * start with reset(). Its measurement update returns nothing, and last_status() says
  * whether the reading was taken; its shape is the filter's own (update(y) and update(y, C, R) on KalmanFilter, update(h, y, R)
  * with a Measurement h on the EKF and UKF), so tests/test_contract.cpp checks it per filter.
  *

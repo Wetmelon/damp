@@ -60,6 +60,7 @@ and [known limitations](docs/known_limitations.md)).
 - A `FixedGainObserver` of a Kalman design reports each reading's `nis()` and `log_likelihood()` against the design's innovation covariance, formed when read so an update without a gate costs nothing more, and takes an `InnovationGate` after the reading that rejects an outlier with nothing changed, as `KalmanFilter` does; it refuses a gain of its own, `set_gains(M)`, since S follows the gain, and takes a redesign with `set_gains(res)` (#549).
 - `ErrorStateKalmanFilter::predict(F, dt)` takes the transition you formed, and `predict({.F, .G}, dt)` its noise input too, without a callable around them (#549).
 - `cbf_relative_degree_2(LgLf_h, Lf2_h, Lf_h, h, alpha1, alpha2)` forms the row of an exponential control barrier function of relative degree two, for a limit the command reaches through the second derivative, such as a position limit when the command is a force (#548).
+- `design::mhe` takes `design::InitialEstimate`, the state its `MHE` starts from and `reset()` returns to, absolute about an operating point, as `reset(x0)` takes it; left out, the estimator starts at 0 or the point as before, at no cost (#555).
 
 ### Changed
 - Breaking: every attitude filter's `set_orientation(q)`, `reset(q0)`, and `set_gyro_bias(b)`, `ESKFOrientationFilter`'s included, return false and change nothing for a quaternion of norm 0 or with an entry not finite and for a bias not finite, which left the filter at 0 or NaN for good; Madgwick's and Mahony's `reset()` restarts at the identity (#550).
@@ -116,6 +117,7 @@ and [known limitations](docs/known_limitations.md)).
 - The `plc::` latches, edges, timers, and `plc::TFF` run the steps of `Latch`, `RisingEdge`, `FallingEdge`, `OnDelayTimer`, `OffDelayTimer`, `PulseTimer`, and `Toggle`, so the two sets agree scan for scan; `PulseTimer::elapsed()` now returns to 0 once the input is false after a pulse, as `plc::TP`'s `ET` does (#554).
 - Breaking: `design::close_loop` names each output list for its loop: `design::InnerOutputs` lists the plant outputs the inner law reads, where it took `TrackedOutputs`, and `design::OuterOutputs` replaces `design::MeasuredOutputs`; `TrackedOutputs` keeps its one meaning, the outputs a law holds at y_ref (#555).
 - Breaking: every count refuses a 0 it cannot run, as `InnerTicks` and `QPIterations` did: `design::LogStride{0}` fails the sampled run where it recorded every step, and `AdmmSettings::adapt_every = 0` is refused, with `.adapt_rho = false` now keeping ρ as given (#555).
+- Breaking: `ExtendedKalmanFilter::reset()` and `UnscentedKalmanFilter::reset()` return the filter to the x0 and P0 it was constructed with, as MATLAB®'s `reset` does, where they kept the estimate and the covariance; call `reset(x0, P0)` to restart elsewhere (#555).
 
 ### Fixed
 
