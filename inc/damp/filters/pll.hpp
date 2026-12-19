@@ -352,7 +352,7 @@ struct pll_result<T, Input<U>> {
  * Deploy the result as `Law<kRes, T>`, or as `PLL pll{res.as<float>()}` to retune it at run time.
  * `step(…)` ticks at the design's `Ts`, and `step(…, Ts)` over a period you measure each time. θ̂ is a
  * `TurnPhase`, an angle held in turns on an integer count, which the Park transforms take as it is;
- * `theta.radians()` reads it in [−π, π]. A step advances θ̂ at f̂ to its sample, corrects f̂ from the
+ * `theta.to_radians()` reads it in [−π, π]. A step advances θ̂ at f̂ to its sample, corrects f̂ from the
  * sample, and returns θ̂ of that sample, the angle that turns the sample's currents into the grid's
  * frame. `phase()` reads it again, and `phase_after(dt)` gives the phase dt later, for a command
  * applied then.
@@ -687,7 +687,7 @@ private:
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
  * clamp. Call them between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
  *
- * θ̂ is a `TurnPhase`, which `park_transform` takes as it is: `theta.radians()` reads it in radians, in
+ * θ̂ is a `TurnPhase`, which `park_transform` takes as it is: `theta.to_radians()` reads it in radians, in
  * [−π, π], and `sincos_turns(theta)` gives its sine and cosine.
  *
  * @tparam T     Scalar type, float or double.
@@ -808,7 +808,7 @@ private:
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
  * clamp. Call them between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
  *
- * θ̂ is a `TurnPhase`, which `park_transform` takes as it is: `theta.radians()` reads it in radians, in
+ * θ̂ is a `TurnPhase`, which `park_transform` takes as it is: `theta.to_radians()` reads it in radians, in
  * [−π, π], and `sincos_turns(theta)` gives its sine and cosine.
  *
  * @tparam T     Scalar type, float or double.
@@ -958,7 +958,7 @@ template<typename T = float>
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
  * clamp. Call them between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
  *
- * θ̂ is a `TurnPhase`, which `park_transform` takes as it is: `theta.radians()` reads it in radians, in
+ * θ̂ is a `TurnPhase`, which `park_transform` takes as it is: `theta.to_radians()` reads it in radians, in
  * [−π, π], and `sincos_turns(theta)` gives its sine and cosine.
  *
  * @tparam T     Scalar type, float or double.
@@ -1137,7 +1137,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
  * | Member | What it is |
  * | --- | --- |
  * | step(x), step(x, Ts) | one tick on the sample x, at the design's Ts or over a measured period; returns θ̂ of that sample, a `TurnPhase`. x is the phases [a, b, c], the single-phase sample, or the vector αβ, as the PLL takes |
- * | phase(), phase_after(dt) | θ̂ of the last sample taken, in turns (`.radians()` in [−π, π]); θ̂ advanced at f̂ over dt [s], for a command applied then |
+ * | phase(), phase_after(dt) | θ̂ of the last sample taken, in turns (`.to_radians()` in [−π, π]); θ̂ advanced at f̂ over dt [s], for a command applied then |
  * | frequency() | the frequency estimate f̂ [Hz] |
  * | gains(), set_gains(spec), set_gains(res) | the nominal frequency, ωn, and ζ of the phase loop (design::PLLSpec); change them, or install another design, with the tracked frequency kept |
  * | limits(), set_limits(lim) | the band f̂ is clamped into (design::FrequencyLimits); move it |

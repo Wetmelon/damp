@@ -28,7 +28,7 @@ constinit Law<kPll, float> pll; // a ThreePhasePLL on the design's constants
 
 struct GridFrame {
     DirectQuadrature<float> i_dq;      // [A] this sample's current in the grid's frame: d in phase with the voltage
-    TurnPhase<float>        theta;     // the grid's phase at this sample, in turns: theta.radians() in [−π, π]
+    TurnPhase<float>        theta;     // the grid's phase at this sample, in turns: theta.to_radians() in [−π, π]
     TurnPhase<float>        command;   // its phase 1.5 periods on, where a voltage command computed now takes effect
     float                   frequency; // [Hz] the grid's frequency f̂
 };
@@ -62,15 +62,15 @@ TEST_CASE("Topic example: PLLs and SOGI") {
     double           settled_after = -1.0; // [s] from when the phase stays within 0.01 rad
     for (int n = 0; n < 5000; ++n) {
         out = grid_tick(phases(325.0, angle), phases(10.0, angle - kLag));
-        const bool locked = std::abs(wrapped(angle - static_cast<double>(out.theta.radians()))) < 0.01;
+        const bool locked = std::abs(wrapped(angle - static_cast<double>(out.theta.to_radians()))) < 0.01;
         settled_after = locked ? (settled_after < 0.0 ? n * kTs : settled_after) : -1.0;
-        CHECK(std::abs(out.theta.radians()) <= static_cast<float>(kPi));
+        CHECK(std::abs(out.theta.to_radians()) <= static_cast<float>(kPi));
         angle += kStep;
     }
     // Locked, the phase is this sample's to 1e-3 rad, a thirtieth of a period's turn (0.032 rad), and the
     // command's is 1.5 periods on
-    CHECK(std::abs(wrapped(angle - kStep - static_cast<double>(out.theta.radians()))) < 1e-3);
-    CHECK(std::abs(wrapped(angle + (0.5 * kStep) - static_cast<double>(out.command.radians()))) < 1e-3);
+    CHECK(std::abs(wrapped(angle - kStep - static_cast<double>(out.theta.to_radians()))) < 1e-3);
+    CHECK(std::abs(wrapped(angle + (0.5 * kStep) - static_cast<double>(out.command.to_radians()))) < 1e-3);
     // It locks in about 0.1 s, and follows the frequency
     CHECK(settled_after > 0.0);
     CHECK(settled_after < 0.12);

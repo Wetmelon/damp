@@ -86,10 +86,10 @@ TEST_SUITE("Single-Phase PLL") {
         }
 
         CHECK(damp::isfinite(pll.frequency()));
-        CHECK(damp::isfinite(pll.phase().radians()));
-        CHECK(pll.frequency() <= Fnom * 1.5f);                               // nominal + max offset
-        CHECK(pll.frequency() >= Fnom * 0.5f);                               // nominal − max offset
-        CHECK(std::abs(pll.phase().radians()) <= std::numbers::pi_v<float>); // in [−π, π]
+        CHECK(damp::isfinite(pll.phase().to_radians()));
+        CHECK(pll.frequency() <= Fnom * 1.5f);                                  // nominal + max offset
+        CHECK(pll.frequency() >= Fnom * 0.5f);                                  // nominal − max offset
+        CHECK(std::abs(pll.phase().to_radians()) <= std::numbers::pi_v<float>); // in [−π, π]
         CHECK(pll.frequency() == doctest::Approx(Fnom).epsilon(0.25f));
     }
 
@@ -195,7 +195,7 @@ TEST_SUITE("Single-Phase PLL") {
                 th = 2.0 * pi * 50.0 * k * Ts + ph0;
                 pll.step(std::cos(th), Ts);
             }
-            CHECK(std::cos(pll.phase().radians() - th) > 0.99);
+            CHECK(std::cos(pll.phase().to_radians() - th) > 0.99);
             CHECK(pll.frequency() == doctest::Approx(50.0).epsilon(1e-3));
         }
     }
@@ -225,7 +225,7 @@ TEST_SUITE("Three-Phase PLL") {
             CHECK(three.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
             CHECK(dsogi.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
             CHECK(single.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
-            CHECK(std::cos(three.phase().radians() - wt) > 0.99f);
+            CHECK(std::cos(three.phase().to_radians() - wt) > 0.99f);
         }
     }
 
@@ -256,7 +256,7 @@ TEST_SUITE("Three-Phase PLL") {
 
         // Phase estimate tracks the input phase (compare on the circle so the
         // cos residual is wrap-invariant (phase may sit in [0, 2π)).
-        CHECK(std::cos(pll.phase().radians() - phase) == doctest::Approx(1.0f).epsilon(0.02f));
+        CHECK(std::cos(pll.phase().to_radians() - phase) == doctest::Approx(1.0f).epsilon(0.02f));
     }
 
     TEST_CASE("Reset restores nominal frequency and zero phase") {
@@ -354,8 +354,8 @@ TEST_SUITE("A PLL's phase") {
             const TurnPhase<T> theta = pll.step(sample(angle(k)));
             CHECK(theta == predicted);   // the step advanced θ̂ as phase_after said, then corrected f̂ alone
             CHECK(theta == pll.phase()); // phase() is the sample's own
-            CHECK(std::abs(std::remainder(static_cast<double>(theta.radians()) - angle(k), 2.0 * pi)) < 3e-3);
-            CHECK(std::abs(std::remainder(static_cast<double>(pll.phase_after(static_cast<T>(kTs)).radians()) - angle(k + 1), 2.0 * pi)) < 3e-3);
+            CHECK(std::abs(std::remainder(static_cast<double>(theta.to_radians()) - angle(k), 2.0 * pi)) < 3e-3);
+            CHECK(std::abs(std::remainder(static_cast<double>(pll.phase_after(static_cast<T>(kTs)).to_radians()) - angle(k + 1), 2.0 * pi)) < 3e-3);
         }
     }
 

@@ -239,20 +239,20 @@ TEST_SUITE("Turns") {
 
     TEST_CASE_TEMPLATE("radians() and from_radians convert a phase, an angle, and a step with 2π rounded once", T, float, double) {
         constexpr T kPi = std::numbers::pi_v<T>;
-        static_assert(TurnPhase<T>{T{0.25}}.radians() == kPi / T{2});
-        static_assert(TurnPhase<T>{T{-0.5}}.radians() == -kPi); // −½ turn reads as −π
+        static_assert(TurnPhase<T>{T{0.25}}.to_radians() == kPi / T{2});
+        static_assert(TurnPhase<T>{T{-0.5}}.to_radians() == -kPi); // −½ turn reads as −π
         static_assert(TurnPhase<T>::from_radians(kPi / T{2}) == TurnPhase<T>{T{0.25}});
         static_assert(TurnPhase<T>::from_radians(T{5} * kPi).turns() == T{-0.5}); // whole turns dropped
         static_assert(MultiTurn<T>::from_radians(T{6} * kPi).turns() == T{3});
-        static_assert(MultiTurn<T>::from_count(int64_t{3} << 31).radians() == T{3} * kPi);
+        static_assert(MultiTurn<T>::from_count(int64_t{3} << 31).to_radians() == T{3} * kPi);
         static_assert(TurnStep::from_radians(kPi) == TurnStep{T{0.5}});
         CHECK(TurnPhase<T>::from_radians(test::runtime_nan<T>()).count == 0);
         CHECK(TurnStep::from_radians(test::runtime_inf<T>()).count == 0);
         for (uint32_t i = 0; i < 1000; ++i) {
             const auto   phase = TurnPhase<T>::from_count(i * 2654435769U);
             const double exact = static_cast<double>(static_cast<int32_t>(phase.count)) * 0x1p-31 * std::numbers::pi;
-            CHECK(std::fabs(static_cast<double>(phase.radians()) - exact) <= 4.0 * std::fabs(exact) * static_cast<double>(std::numeric_limits<T>::epsilon()));
-            const auto back = TurnPhase<T>::from_radians(phase.radians());
+            CHECK(std::fabs(static_cast<double>(phase.to_radians()) - exact) <= 4.0 * std::fabs(exact) * static_cast<double>(std::numeric_limits<T>::epsilon()));
+            const auto back = TurnPhase<T>::from_radians(phase.to_radians());
             CHECK(std::fabs(static_cast<double>(back - phase)) <= 4.0 * static_cast<double>(std::numeric_limits<T>::epsilon()));
         }
     }

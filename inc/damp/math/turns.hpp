@@ -24,7 +24,7 @@
  * TurnPhase<float>   theta{};                                      // an oscillator's or a rotor's angle
  * theta += kStep;                                                  // each tick: one integer addition
  * const auto [s, c] = sincos_turns(theta.electrical(7));           // the electrical angle of 7 pole pairs
- * const float rad = theta.radians();                               // in radians, for a call that takes them
+ * const float rad = theta.to_radians();                               // in radians, for a call that takes them
  * @endcode
  *
  * A speed measured each tick converts each tick, `theta += TurnStep{w * Ts}` with the speed `w`
@@ -33,7 +33,7 @@
  *
  * A PLL's `phase()` and its `step()` give a `TurnPhase`. Most of the rest of Damp takes an angle in
  * radians: `damp::sin` and `damp::sincos`, `wrap_pi`, and the rotations `DCM`, `Euler`, and
- * `Quaternion`. Read a `TurnPhase` in radians with `theta.radians()`, and make one from radians with
+ * `Quaternion`. Read a `TurnPhase` in radians with `theta.to_radians()`, and make one from radians with
  * `TurnPhase<float>::from_radians(rad)`.
  * Each conversion rounds once, so keep the angle in turns where it is integrated, convert it where
  * it is read, and take its sine and cosine with `sincos_turns`, which reduces it exactly. The Park
@@ -166,8 +166,9 @@ struct TurnPhase {
     /** @brief Returns the angle in turns, in [−½, ½]: a count within `T`'s resolution of ½ reads as ½. */
     [[nodiscard]] constexpr T turns() const { return static_cast<T>(static_cast<int32_t>(count)) * static_cast<T>(0x1p-32); }
 
+    // to_radians, not radians: Arduino.h defines radians(deg) as a macro (tests/test_arduino_macros.cpp)
     /** @brief Returns the angle in radians, in [−π, π], for a call that takes radians: one rounding of the count. */
-    [[nodiscard]] constexpr T radians() const { return static_cast<T>(static_cast<int32_t>(count)) * detail::radians_per_count<T>; }
+    [[nodiscard]] constexpr T to_radians() const { return static_cast<T>(static_cast<int32_t>(count)) * detail::radians_per_count<T>; }
 
     /** @brief Returns the same angle, read out in @p U: `theta.as<double>()` for a double sine, or a difference from a double phase. */
     template<typename U>
@@ -284,7 +285,7 @@ struct MultiTurn {
     }
 
     /** @brief Returns the angle in radians as one number, `turns()` times 2π: lossy for large angles, so prefer differences. */
-    [[nodiscard]] constexpr T radians() const { return turns() * (T{2} * damp::numbers::pi_v<T>); }
+    [[nodiscard]] constexpr T to_radians() const { return turns() * (T{2} * damp::numbers::pi_v<T>); }
 
     /** @brief Advances the angle by a step in place, carrying whole turns. */
     constexpr MultiTurn& operator+=(TurnStep step) {

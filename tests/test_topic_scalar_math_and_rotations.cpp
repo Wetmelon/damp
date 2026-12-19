@@ -35,7 +35,7 @@ void tick(const ColVec<3, float>& i_abc) {
 }
 
 // An angle for a call that takes radians
-float rotor_radians() { return rotor.radians(); } // in [−π, π]
+float rotor_radians() { return rotor.to_radians(); } // in [−π, π]
 
 // An attitude: the body's x axis in the world frame after 30° of yaw
 const auto q_yaw = Quaternion<float>::from_axis_angle(Vec3<float>{0.0f, 0.0f, 1.0f}, damp::deg2rad(30.0f));

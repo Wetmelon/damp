@@ -97,7 +97,7 @@ int main() {
 
         // What the SIL measures, from the true phase: the current in the grid's own frame, and the PLL's error
         const auto   i_true = park_transform(i, angle);
-        const double error = wrapped(static_cast<double>(converter.pll().phase().radians()) - angle);
+        const double error = wrapped(static_cast<double>(converter.pll().phase().to_radians()) - angle);
         log.t_ms.push_back(t * 1e3);
         log.id.push_back(i_true.d);
         log.iq.push_back(i_true.q);

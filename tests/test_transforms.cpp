@@ -180,7 +180,7 @@ TEST_SUITE("Transforms") {
         const ColVec<3, T>        abc{alpha, beta, -(alpha + beta)};
         for (const T turns : {static_cast<T>(0.1), static_cast<T>(-0.37), T{0.25}, static_cast<T>(0.49)}) {
             const auto phase = TurnPhase<T>{handed_over(turns)};
-            const T    theta = phase.radians();
+            const T    theta = phase.to_radians();
             const auto sc = sincos(theta);
 
             const auto by_angle = park_transform(ab, theta);
