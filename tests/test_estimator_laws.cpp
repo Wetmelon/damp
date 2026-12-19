@@ -79,14 +79,14 @@ inline constexpr auto kSoftSogi = design::pll(kLoop, 1e-4, design::PositiveSeque
 
 inline constexpr auto kTracker = design::encoder_tracker(design::EncoderTrackerSpec{.natural_frequency = 500.0}, 1e-4);
 
-inline constexpr auto kDob = design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3);
-inline constexpr auto kDobBoxed = design::innovation_dob({.bandwidth = 50.0}, 1e-3, design::DisturbanceLimits{.lower = {-0.2}, .upper = {0.2}});
+inline constexpr auto kInnovationDob = design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3);
+inline constexpr auto kInnovationDobBoxed = design::innovation_dob({.bandwidth = 50.0}, 1e-3, design::DisturbanceLimits{.lower = {-0.2}, .upper = {0.2}});
 
 /// 1/(s(s + 1)), and the same with more friction.
 constexpr auto plant_with(double damping) {
     return StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -damping}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
 }
-inline constexpr auto kClassical = design::dob<2>(plant_with(1.0), 1e-3, design::DOBSpec{.q_bandwidth = 60.0});
+inline constexpr auto kDob = design::dob<2>(plant_with(1.0), 1e-3, design::DOBSpec{.q_bandwidth = 60.0});
 
 inline constexpr auto kMadgwick = design::madgwick(design::MadgwickGains{.beta = 0.1});
 inline constexpr auto kMahony = design::mahony({.Kp = 2.0, .Ki = 0.05});
@@ -236,22 +236,22 @@ TEST_SUITE("Estimator Laws") {
         CHECK(red.gains().second_derivative == 100.0f);
     }
 
-    TEST_CASE("a disturbance observer's Law: a box the design leaves out is no RAM, and ::Tunable refuses one") {
-        static_assert(spellings_hold<kDob> && spellings_hold<kDobBoxed>);
-        static_assert(std::is_same_v<decltype(InnovationDOB{kDob.as<float>()}), Law<kDob, float>::Dense>);
-        static_assert(sizeof(Law<kDob, float>::Tunable) + (2 * sizeof(float)) == sizeof(Law<kDobBoxed, float>::Tunable));
+    TEST_CASE("an InnovationDOB's Law: a box the design leaves out is no RAM, and ::Tunable refuses one") {
+        static_assert(spellings_hold<kInnovationDob> && spellings_hold<kInnovationDobBoxed>);
+        static_assert(std::is_same_v<decltype(InnovationDOB{kInnovationDob.as<float>()}), Law<kInnovationDob, float>::Dense>);
+        static_assert(sizeof(Law<kInnovationDob, float>::Tunable) + (2 * sizeof(float)) == sizeof(Law<kInnovationDobBoxed, float>::Tunable));
         const auto tick = [](auto& dob, int k) {
             dob.update(0.0f, std::sin(0.01f * static_cast<float>(k)));
             return dob.compensate(0.0f);
         };
-        CHECK(widest_gap<kDob>(2000, tick) < 1e-5f);
-        CHECK(widest_gap<kDobBoxed>(2000, tick) < 1e-6f);
+        CHECK(widest_gap<kInnovationDob>(2000, tick) < 1e-5f);
+        CHECK(widest_gap<kInnovationDobBoxed>(2000, tick) < 1e-6f);
 
-        Law<kDob, float>::Tunable free{};
+        Law<kInnovationDob, float>::Tunable free{};
         CHECK_FALSE(free.set_limits({.disturbance = {.lower = {-1.0f}, .upper = {1.0f}}}));
         CHECK(free.set_limits({}));
         CHECK(free.limits().disturbance.upper(0) == damp::numeric_limits<float>::max());
-        Law<kDobBoxed, float>::Tunable boxed{};
+        Law<kInnovationDobBoxed, float>::Tunable boxed{};
         for (int k = 0; k < 500; ++k) {
             boxed.update(0.0f, 1.0f);
         }
@@ -260,23 +260,23 @@ TEST_SUITE("Estimator Laws") {
         CHECK(boxed.disturbance_estimate() == 0.1f);
     }
 
-    TEST_CASE("a disturbance observer's Law, and ::Tunable's redesign") {
-        static_assert(sizeof(Law<kClassical, float>) < sizeof(Law<kClassical, float>::Tunable));
-        static_assert(sizeof(Law<kClassical, float>::Tunable) < sizeof(Law<kClassical, float>::Dense)); // the box it has none of
-        static_assert(std::is_same_v<decltype(DOB{kClassical.as<float>()}), Law<kClassical, float>::Dense>);
+    TEST_CASE("a DOB's Law, and ::Tunable's redesign") {
+        static_assert(sizeof(Law<kDob, float>) < sizeof(Law<kDob, float>::Tunable));
+        static_assert(sizeof(Law<kDob, float>::Tunable) < sizeof(Law<kDob, float>::Dense)); // the box it has none of
+        static_assert(std::is_same_v<decltype(DOB{kDob.as<float>()}), Law<kDob, float>::Dense>);
         const auto tick = [](auto& dob, int k) { return dob.step(1e-3f * std::sin(0.01f * static_cast<float>(k)), 0.0f); };
-        CHECK(widest_gap<kClassical>(2000, tick) < 2e-3f);
+        CHECK(widest_gap<kDob>(2000, tick) < 2e-3f);
 
-        constexpr auto                  kFaster = design::dob<2>(plant_with(3.0), 1e-3, design::DOBSpec{.q_bandwidth = 120.0});
-        Law<kClassical, float>::Tunable retuned{};
-        DOB                             fresh{kFaster.as<float>()};
+        constexpr auto            kFaster = design::dob<2>(plant_with(3.0), 1e-3, design::DOBSpec{.q_bandwidth = 120.0});
+        Law<kDob, float>::Tunable retuned{};
+        DOB                       fresh{kFaster.as<float>()};
         REQUIRE(retuned.set_gains(kFaster));
         for (int k = 0; k < 500; ++k) {
             CHECK(tick(retuned, k) == doctest::Approx(tick(fresh, k)).epsilon(1e-4));
         }
         constexpr auto kFailed = design::dob<2>(plant_with(1.0), 1e-3, design::DOBSpec{.q_bandwidth = -1.0});
         CHECK_FALSE(retuned.set_gains(kFailed));
-        static constinit Law<kClassical, float> law;
+        static constinit Law<kDob, float> law;
         CHECK(law.valid());
     }
 
@@ -424,11 +424,11 @@ TEST_SUITE("Estimator Laws") {
         at_its_period(ExactDifferentiator<T>{kRate}, design::exact_differentiator({.second_derivative = 50.0}, 2e-3));
         redesigns("encoder tracker", EncoderTracker<T>{kTracker}, design::encoder_tracker({.natural_frequency = 900.0}, 1e-4, design::InterpolatePosition{}), design::encoder_tracker({.natural_frequency = -1.0}, 1e-4));
         at_its_period(EncoderTracker<T>{kTracker}, design::encoder_tracker({.natural_frequency = 900.0}, 2e-4));
-        redesigns("InnovationDOB", InnovationDOB<T>{kDobBoxed}, design::innovation_dob({.bandwidth = 80.0, .leak_time = 1.0}, 1e-3), design::innovation_dob({.bandwidth = -1.0}, 1e-3));
-        at_its_period(InnovationDOB<T>{kDob}, design::innovation_dob({.bandwidth = 80.0}, 2e-3));
-        const auto classical = [](double w, double Ts) { return design::dob<2>(plant_with(3.0), Ts, design::DOBSpec{.q_bandwidth = w}); };
-        redesigns("DOB", DOB{kClassical.as<T>()}, classical(120.0, 1e-3), classical(-1.0, 1e-3));
-        at_its_period(DOB{kClassical.as<T>()}, classical(120.0, 2e-3));
+        redesigns("InnovationDOB", InnovationDOB<T>{kInnovationDobBoxed}, design::innovation_dob({.bandwidth = 80.0, .leak_time = 1.0}, 1e-3), design::innovation_dob({.bandwidth = -1.0}, 1e-3));
+        at_its_period(InnovationDOB<T>{kInnovationDob}, design::innovation_dob({.bandwidth = 80.0}, 2e-3));
+        const auto dob_at = [](double w, double Ts) { return design::dob<2>(plant_with(3.0), Ts, design::DOBSpec{.q_bandwidth = w}); };
+        redesigns("DOB", DOB{kDob.as<T>()}, dob_at(120.0, 1e-3), dob_at(-1.0, 1e-3));
+        at_its_period(DOB{kDob.as<T>()}, dob_at(120.0, 2e-3));
         redesigns("RLS", RLS<2, T>{kRls}, design::rls<2>({.memory = 2.0, .p0 = 50.0}, 1e-2), design::rls<2>({.memory = -1.0}, 1e-2));
         at_its_period(RLS<2, T>{kRls}, design::rls<2>({.memory = 2.0}, 2e-2));
         redesigns("drift monitor", ParameterDriftMonitor<T>{kMonitor}, design::parameter_drift_monitor({.fast_time = 0.2, .slow_time = 2.0}, 1e-2), design::parameter_drift_monitor({.fast_time = 2.0, .slow_time = 0.2}, 1e-2));
@@ -442,7 +442,7 @@ TEST_SUITE("Estimator Laws") {
         static_assert(!std::is_constructible_v<ComplementaryFilter<T>, decltype(kScalar)> && !std::is_constructible_v<ComplementaryFilter<T, T>, decltype(kTilt)>);
 
         //! What a redesign holds beside its gains, and what stays.
-        InnovationDOB<T> dob{kDobBoxed};
+        InnovationDOB<T> dob{kInnovationDobBoxed};
         for (int k = 0; k < 500; ++k) {
             dob.update(T{0}, T{1});
         }
@@ -462,8 +462,8 @@ TEST_SUITE("Estimator Laws") {
         CHECK(plant.last_status() == UpdateStatus::ok);
 
         //! DOB's set_gains(spec) is the redesign at that corner.
-        DOB by_spec{kClassical.as<T>()};
-        DOB by_design{kClassical.as<T>()};
+        DOB by_spec{kDob.as<T>()};
+        DOB by_design{kDob.as<T>()};
         CHECK(by_spec.sample_time() == static_cast<T>(1e-3));
         REQUIRE(by_spec.set_gains({.q_bandwidth = T{90}}));
         REQUIRE(by_design.set_gains(design::dob<2>(plant_with(1.0), 1e-3, design::DOBSpec{.q_bandwidth = 90.0})));

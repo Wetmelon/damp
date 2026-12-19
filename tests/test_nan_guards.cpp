@@ -874,7 +874,7 @@ TEST_SUITE("NaN guards") {
         }
     }
 
-    TEST_CASE_TEMPLATE("the DOB designs and the classical DOB's kernel refuse a non-finite entry", T, float, double) {
+    TEST_CASE_TEMPLATE("design::innovation_dob, design::dob, and the DOB's kernel refuse a non-finite entry", T, float, double) {
         const T Ts = static_cast<T>(1e-3);
         for (const T bad : non_finite<T>()) {
             REQUIRE(design::innovation_dob<T>({.bandwidth = T{50}, .leak_time = T{2}}, Ts).success);

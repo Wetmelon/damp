@@ -616,19 +616,19 @@ TEST_SUITE("Runtime contract") {
         ComplementaryFilter<float, float> scalar{};
         MadgwickFilter<float>             madgwick{};
         MahonyFilter<float>               mahony{};
-        DOB<1, 2, 1, 2, float>            cdob{};
+        DOB<1, 2, 1, 2, float>            dob{};
         StateVariableFilter<2, float>     svf{};
-        InnovationDOB<float>              dob{};
+        InnovationDOB<float>              innovation_dob{};
         RLS<2, float>                     rls{};
         comp.step(level, Vec3<float>{}, 0.01F);
         scalar.step(1.0F, 0.0F, 0.01F);
         madgwick.step(level, Vec3<float>{}, north, 0.01F);
         mahony.step(level, Vec3<float>{}, north, 0.01F);
-        (void)cdob.step(1.0F, 0.5F);
+        (void)dob.step(1.0F, 0.5F);
         svf.step(ColVec<2, float>{1.0F, 1.0F});
-        dob.update(0.0F, 1.0F);
+        innovation_dob.update(0.0F, 1.0F);
         rls.update(ColVec<2, float>{1.0F, 1.0F}, 1.0F);
-        for (const UpdateStatus status : {comp.last_status(), scalar.last_status(), madgwick.last_status(), mahony.last_status(), cdob.last_status(), svf.last_status(), dob.last_status(), rls.last_status()}) {
+        for (const UpdateStatus status : {comp.last_status(), scalar.last_status(), madgwick.last_status(), mahony.last_status(), dob.last_status(), svf.last_status(), innovation_dob.last_status(), rls.last_status()}) {
             CHECK(status == UpdateStatus::refused);
         }
 
@@ -656,24 +656,24 @@ TEST_SUITE("Runtime contract") {
         // DOB: the filters and d̂ hold through the refused sample, and the command is less the d̂ held.
         const auto dob_design = design::detail::dob_from(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, damp::array<double, 1>{0.2}, damp::array<double, 2>{1.0, -0.8});
         REQUIRE(dob_design.success);
-        DOB<1, 2, 1, 2, T> cdob{dob_design.template as<T>()};
+        DOB<1, 2, 1, 2, T> dob{dob_design.template as<T>()};
         for (int k = 0; k < 10; ++k) {
-            (void)cdob.step(static_cast<T>(0.1 * k), static_cast<T>(0.5));
+            (void)dob.step(static_cast<T>(0.1 * k), static_cast<T>(0.5));
         }
-        CHECK(cdob.last_status() == UpdateStatus::ok);
+        CHECK(dob.last_status() == UpdateStatus::ok);
         for (const T bad : {nan, inf}) {
-            (void)cdob.step(T{1}, static_cast<T>(0.5)); // a good one first, so the refusal must write the status
-            REQUIRE(cdob.last_status() == UpdateStatus::ok);
-            const T d_hat = cdob.disturbance_estimate();
-            CHECK(static_cast<double>(cdob.step(bad, static_cast<T>(0.5))) == doctest::Approx(static_cast<double>(static_cast<T>(0.5) - d_hat)).epsilon(4.0 * static_cast<double>(eps<T>())));
-            CHECK(cdob.last_status() == UpdateStatus::refused);
-            CHECK(cdob.disturbance_estimate() == d_hat);
+            (void)dob.step(T{1}, static_cast<T>(0.5)); // a good one first, so the refusal must write the status
+            REQUIRE(dob.last_status() == UpdateStatus::ok);
+            const T d_hat = dob.disturbance_estimate();
+            CHECK(static_cast<double>(dob.step(bad, static_cast<T>(0.5))) == doctest::Approx(static_cast<double>(static_cast<T>(0.5) - d_hat)).epsilon(4.0 * static_cast<double>(eps<T>())));
+            CHECK(dob.last_status() == UpdateStatus::refused);
+            CHECK(dob.disturbance_estimate() == d_hat);
         }
-        (void)cdob.step(static_cast<T>(1.0), nan); // a NaN command is returned as it is, never held
-        CHECK(cdob.last_status() == UpdateStatus::ok);
-        CHECK(damp::isfinite(cdob.step(static_cast<T>(1.0), static_cast<T>(0.5))));
-        cdob.reset();
-        CHECK(cdob.last_status() == UpdateStatus::ok);
+        (void)dob.step(static_cast<T>(1.0), nan); // a NaN command is returned as it is, never held
+        CHECK(dob.last_status() == UpdateStatus::ok);
+        CHECK(damp::isfinite(dob.step(static_cast<T>(1.0), static_cast<T>(0.5))));
+        dob.reset();
+        CHECK(dob.last_status() == UpdateStatus::ok);
         DOB<1, 2, 1, 2, T> inert{};
         CHECK(inert.step(T{1}, static_cast<T>(0.5)) == static_cast<T>(0.5));
         CHECK(inert.last_status() == UpdateStatus::refused);
@@ -701,14 +701,14 @@ TEST_SUITE("Runtime contract") {
         CHECK(no_design.last_status() == UpdateStatus::refused);
 
         // InnovationDOB: an innovation that is not finite is refused, d̂ held.
-        InnovationDOB<T> dob{design::innovation_dob({.bandwidth = 700.0}, 1e-3).template as<T>()};
-        const auto       refused = [&dob](T y_predicted, T y_measured) { // after a good reading, so the refusal must write the status
-            dob.update(T{0}, T{1});
-            REQUIRE(dob.last_status() == UpdateStatus::ok);
-            const T held = dob.disturbance_estimate();
-            dob.update(y_predicted, y_measured);
-            CHECK(dob.last_status() == UpdateStatus::refused);
-            CHECK(dob.disturbance_estimate() == held);
+        InnovationDOB<T> innovation_dob{design::innovation_dob({.bandwidth = 700.0}, 1e-3).template as<T>()};
+        const auto       refused = [&innovation_dob](T y_predicted, T y_measured) { // after a good reading, so the refusal must write the status
+            innovation_dob.update(T{0}, T{1});
+            REQUIRE(innovation_dob.last_status() == UpdateStatus::ok);
+            const T held = innovation_dob.disturbance_estimate();
+            innovation_dob.update(y_predicted, y_measured);
+            CHECK(innovation_dob.last_status() == UpdateStatus::refused);
+            CHECK(innovation_dob.disturbance_estimate() == held);
         };
         for (const T bad : {nan, inf}) {
             refused(T{0}, bad);
