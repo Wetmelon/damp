@@ -36,7 +36,7 @@ and [known limitations](docs/known_limitations.md)).
 - `Delay` takes its delay when constructed, in samples or as a time and the sample time, `static constinit Delay<16> d{3};`, and a delay it cannot hold does not compile there (#552).
 - An example, `examples/control/grid_sync/`, runs a grid-tied converter: `design::pll` into its tick, the currents in the grid's frame with `clarke_park_transform`, a PI on each axis, and the command rotated to where it acts with `phase_after`, checked in a SIL on a grid that drifts and jumps in phase (#552).
 - `hadamard(A, B)` multiplies two matrices entry by entry and `kron(A, B)` forms their Kronecker product, MATLAB®'s `.*` and `kron`, also as `matlab::times` and `matlab::kron` (#544).
-- The Park transforms take the angle as a `TurnPhase`, reduced exactly by `sincos_turns`, or as a `SinCos` already taken, so an FOC tick takes one sine and cosine for both its rotations (#544, #340).
+- The Park transforms take the angle as a `TurnPhase`, reduced exactly by `sincos_turns`, or as a `SinCos` already taken, so an FOC tick takes one sine and cosine for both its rotations; only a named `SinCos` reaches them, so bare braces `{c, s}` that would swap the two do not compile (#544, #340).
 - `TurnPhase` and `MultiTurn` read out in radians with `to_radians()` (not `radians()`, which Arduino.h defines as a macro) and are made from radians with `from_radians(rad)`, as a `TurnStep` is with `TurnStep::from_radians(w * Ts)`, so no 2π is written by hand (#544).
 - `RowVec` has `ColVec`'s `size()`, `head<L>()`, `tail<L>()`, and constructors from an array, and its `as<U>()` returns a `RowVec` (#544).
 - `DCM::to_euler()` defaults to `ZYX`, yaw, pitch, and roll, as `Quaternion::to_euler()` does (#544).

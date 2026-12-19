@@ -26,6 +26,23 @@ T handed_over(T v) {
     volatile T held = v;
     return held;
 }
+
+// Each transform that takes a sine and cosine taken once, called with bare braces and with a named SinCos.
+template<typename T>
+concept park_takes_braces = requires(AlphaBeta<T> ab, T c, T s) { park_transform(ab, {c, s}); };
+template<typename T>
+concept inverse_park_takes_braces = requires(DirectQuadrature<T> dq, T c, T s) { inverse_park_transform(dq, {c, s}); };
+template<typename T>
+concept clarke_park_takes_braces = requires(ColVec<3, T> abc, T c, T s) { clarke_park_transform(abc, {c, s}); };
+template<typename T>
+concept inverse_park_clarke_takes_braces = requires(DirectQuadrature<T> dq, T c, T s) { inverse_park_clarke_transform(dq, {c, s}); };
+template<typename T>
+concept park_takes_named = requires(AlphaBeta<T> ab, DirectQuadrature<T> dq, ColVec<3, T> abc, T c, T s) {
+    park_transform(ab, SinCos<T>{.sin = s, .cos = c});
+    inverse_park_transform(dq, SinCos<T>{.sin = s, .cos = c});
+    clarke_park_transform(abc, SinCos<T>{.sin = s, .cos = c});
+    inverse_park_clarke_transform(dq, SinCos<T>{.sin = s, .cos = c});
+};
 } // namespace
 
 /**
@@ -211,13 +228,31 @@ TEST_SUITE("Transforms") {
         }
     }
 
+    TEST_CASE_TEMPLATE("Park takes a named SinCos and refuses bare braces, whose order it cannot check", T, float, double) {
+        static_assert(!park_takes_braces<T>);
+        static_assert(!inverse_park_takes_braces<T>);
+        static_assert(!clarke_park_takes_braces<T>);
+        static_assert(!inverse_park_clarke_takes_braces<T>);
+        static_assert(park_takes_named<T>);
+
+        const T            theta = handed_over(static_cast<T>(0.3));
+        const AlphaBeta<T> ab{.alpha = T{1}, .beta = T{0}};
+        const T            s = std::sin(theta);
+        const T            c = std::cos(theta);
+        const auto         by_hand = park_transform(ab, SinCos<T>{.sin = s, .cos = c});
+        const auto         by_angle = park_transform(ab, theta);
+        CHECK(test::within_ulps(by_hand.d, by_angle.d, T{4}, T{1}));
+        CHECK(test::within_ulps(by_hand.q, by_angle.q, T{4}, T{1}));
+        CHECK(by_hand.q < T{0}); // -sin θ: the d axis leads α by θ
+    }
+
     TEST_CASE("Park on a TurnPhase is exact at a quarter turn") {
         const AlphaBeta<float> ab{.alpha = 1.0f, .beta = 0.0f};
         const auto             dq = park_transform(ab, TurnPhase<float>{0.25f});
         CHECK(dq.d == 0.0f);
         CHECK(dq.q == -1.0f);
         constexpr auto sc = sincos_turns(TurnPhase<double>{0.5});
-        static_assert(sc == SinCos<double>{0.0, -1.0});
+        static_assert(sc == SinCos<double>{.sin = 0.0, .cos = -1.0});
         static_assert(park_transform(AlphaBeta<double>{.alpha = 2.0, .beta = 0.0}, sc) == DirectQuadrature<double>{.d = -2.0, .q = 0.0});
     }
 }

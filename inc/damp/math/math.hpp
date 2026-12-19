@@ -217,10 +217,12 @@ constexpr T sin(T x) {
 }
 
 /**
- * @brief Holds the sine and cosine of one angle, each by its name, so the two are never swapped.
+ * @brief Holds the sine and cosine of one angle, each by its name, `.sin` and `.cos`.
  *
  * `sincos` and `sincos_turns` return one, and the Park transforms take one, so a tick that rotates
- * at one angle twice takes its sine and cosine once:
+ * at one angle twice takes its sine and cosine once. The transforms take only a named `SinCos`:
+ * bare braces, `park_transform(ab, {c, s})`, do not compile, so the two are never read in the wrong
+ * order. Build one by hand as `SinCos{.sin = s, .cos = c}`.
  * @code
  * const auto sc   = sincos_turns(theta.electrical(kPolePairs)); // one sine and cosine per tick
  * const auto i_dq = park_transform(clarke_transform(i_abc), sc);
