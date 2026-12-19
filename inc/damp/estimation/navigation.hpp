@@ -29,13 +29,17 @@
  *   latitude, longitude, and height on the WGS-84 ellipsoid, in the local frame about an origin
  *   (MATLAB®'s `lla2ned` and `lla2enu`), for `InsNavigator::update_position`.
  *
+ * @par Example
  * @code
- * // at start-up, with the vehicle at rest:
+ * // filt: an attitude filter in NED, such as a MahonyFilter; nav: an InsNavigator in NED
+ * // at start-up, with the vehicle at rest, from one reading of accel [m/s²] and mag [µT]:
  * if (const auto q0 = align_orientation(accel, mag)) {
  *     filt.set_orientation(*q0);
  * }
- * // each GNSS fix, about the first one:
- * nav.update_position(ned_from_geodetic(fix, origin).as<float>()); // [m], in NED about the origin
+ * const float psi = heading(filt.orientation()); // [rad], from magnetic north toward east
+ *
+ * // each GNSS fix, a Geodetic, about an origin such as the first fix:
+ * nav.update_position(ned_from_geodetic(fix, origin).as<float>()); // [m], (north, east, down)
  * @endcode
  *
  * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013), §2.3–2.4

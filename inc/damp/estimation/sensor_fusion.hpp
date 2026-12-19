@@ -13,14 +13,14 @@
  *
  * | Runtime | Design | Tuning |
  * | --- | --- | --- |
- * | ComplementaryFilter (and ComplementaryFilter<T, T>, one scalar from a reading and its rate) | design::complementary | the crossover τ [s] |
- * | MadgwickFilter: gradient-descent AHRS (accel + mag) | design::madgwick | the gyro's error [rad/s], or β |
- * | MahonyFilter: nonlinear complementary filter with PI correction | design::mahony | Kp [rad/s], Ki [rad/s²] |
- * | ESKFOrientationFilter: attitude ESKF (IMU NY=3 or MARG NY=6) | design::eskf_imu, design::eskf_marg | the sensors' noise |
+ * | `ComplementaryFilter`, an orientation from a gyroscope and an accelerometer (`ComplementaryFilter<T, T>`: one scalar from a reading and its rate) | `design::complementary` | the crossover τ [s] |
+ * | `MadgwickFilter`, a gradient-descent filter with one gain | `design::madgwick` | the gyroscope's error [rad/s], or β |
+ * | `MahonyFilter`, a complementary filter on rotations with a proportional and an integral gain, the integral a bias estimate | `design::mahony` | Kp [rad/s] and Ki [rad/s²] |
+ * | `ESKFOrientationFilter`, an error-state Kalman filter of the orientation and the gyroscope's bias | `design::eskf_imu` (no magnetometer) and `design::eskf_marg` (with one) | the sensors' noise |
  *
- * Each design checks its tuning and says why it failed (DesignStatus); the runtime refuses a
- * failed one where it is constant-evaluated and is not valid() at run time. Every step takes its
- * own dt, so no design holds a sample time.
+ * Each design checks its tuning and says why it failed (`DesignStatus`): a runtime built from a failed
+ * one does not compile where it is constant-evaluated, and is not `valid()` at run time. Every step
+ * takes its own dt, so no design holds a sample time.
  *
  * Every filter estimates the orientation body to a navigation frame, NED by default: a
  * `design::ReferenceFrame` among the options of `design::complementary`, `madgwick`, or `mahony`
@@ -251,9 +251,21 @@ struct [[nodiscard]] ComplementaryResult {
  * orientation. With `ScalarEstimate` the design deploys as `ComplementaryFilter<T, T>`, which
  * estimates one scalar.
  *
+ * @code
+ * // an orientation from a gyroscope and an accelerometer, in NED
+ * constexpr auto kTilt = design::complementary({.tau = 0.5}); // [s]: the accelerometer below 2 rad/s
+ * static constinit Law<kTilt, float> tilt;                     // a failed design does not compile
+ * // each sample: q = tilt.step(accel, gyro, dt); dt the time since the last one
+ *
+ * // an altitude from a barometer and a climb rate
+ * constexpr auto kAltitude = design::complementary({.tau = 2.0}, design::ScalarEstimate{});
+ * static constinit Law<kAltitude, float> altitude;
+ * // each sample: h = altitude.step(baro_altitude, climb_rate, dt);
+ * @endcode
+ *
  * @param spec Crossover time constant τ [s].
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return Design result (@ref ComplementaryResult) holding τ, the frame, and status.
+ * @return The design, a @ref ComplementaryResult, with τ and the frame.
  *
  * @par Options
  * - `ReferenceFrame`: the frame of an orientation, NED by default. A ScalarEstimate has none, and refuses
@@ -347,8 +359,8 @@ struct [[nodiscard]] MadgwickResult {
  * magnetometer, or from the first two alone. Each step integrates the gyroscope's rates, and turns the
  * estimate toward the directions that the accelerometer and the magnetometer give, at a rate the gain β
  * sets. It has one gain and no estimate of the gyroscope's bias. For a bias estimate, see
- * `design::mahony`, and for a covariance too, `design::eskf_marg`. The result runs on MadgwickFilter,
- * `MadgwickFilter filt{res.as<float>()}` or `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)`, or
+ * `design::mahony`, and for a covariance too, `design::eskf_marg`. The result runs on MadgwickFilter
+ * (`MadgwickFilter filt{res.as<float>()}`), or as `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)`, or
  * `step(accel, gyro, dt)` without a magnetometer, takes its own dt, so the design takes no sample time.
  *
  * This form takes β itself, `design::madgwick({.beta = 0.1})`. The other form sets it from the
@@ -374,13 +386,18 @@ struct [[nodiscard]] MadgwickResult {
  * with @f$u@f$ up and @f$n@f$ north in the navigation frame: @f$u = -\hat z@f$ and @f$n = \hat x@f$ in NED,
  * @f$u = \hat z@f$ and @f$n = \hat y@f$ in ENU. The magnetic field's reference @f$b@f$ is the reading itself
  * with its horizontal part turned north, so an error in the field's dip has no effect. Without a
- * magnetometer, the second term is left out. The gradient of the error is normalized, and the step
- * integrates
+ * magnetometer, the second term is left out. The step integrates
  * @f[
  *   \dot{\hat q} = \tfrac12\,\hat q \otimes \omega + \beta\,\frac{g}{\lVert g \rVert}, \qquad
  *   g = \tfrac12\,\hat q \otimes e ,
  * @f]
- * over dt, with @f$\omega@f$ the gyroscope's rates, then normalizes @f$\hat q@f$.
+ * over dt, with @f$\omega@f$ the gyroscope's rates, then normalizes @f$\hat q@f$. The correction
+ * @f$g@f$ is the cross-product error of the Mahony filter, which is the direction of the paper's
+ * gradient @f$J^\top f@f$ on the unit sphere. The paper's gradient, over the four components of
+ * @f$\hat q@f$, also has a part along @f$\hat q@f$ that only changes its norm, and its normalization
+ * counts that part. Damp leaves it out, so the correction turns @f$\hat q@f$ at exactly 2β rad/s, where
+ * the paper's turns it slower while the error is large: the paper's reference code gives slightly
+ * different numbers.
  *
  * @see "An efficient orientation filter for inertial and inertial/magnetic sensor arrays"
  *      (Madgwick, 2010)
@@ -476,8 +493,8 @@ struct [[nodiscard]] MahonyResult {
  * Designs a Mahony filter, which estimates an orientation and corrects the gyroscope's bias from a
  * gyroscope, an accelerometer, and a magnetometer, or from the first two alone. It is the complementary
  * filter on rotations: a proportional-integral correction turns the gyroscope's rates toward the
- * directions that the accelerometer and the magnetometer give. The result runs on MahonyFilter,
- * `MahonyFilter filt{res.as<float>()}` or `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)`, or
+ * directions that the accelerometer and the magnetometer give. The result runs on MahonyFilter
+ * (`MahonyFilter filt{res.as<float>()}`), or as `Law<kRes, float>`. Its `step(accel, gyro, mag, dt)`, or
  * `step(accel, gyro, dt)` without a magnetometer, takes its own dt, so the design takes no sample time.
  * For a covariance, see `design::eskf_marg`.
  *
@@ -580,6 +597,9 @@ constexpr MahonyResult<T> mahony(const MahonyGains<T>& gains, const Opts&... opt
  * `valid()` is false and a step changes nothing.
  *
  * For a gyroscope bias estimate use @ref MahonyFilter, and for a covariance, @ref ESKFOrientationFilter.
+ *
+ * @note Compare with MATLAB®'s complementaryFilter, which also takes a magnetometer. For one, a
+ *       MahonyFilter with Ki = 0 is the same blend on rotations, with τ = 1/Kp.
  *
  * @see "A Comparison of Complementary and Kalman Filtering" (Higgins, 1975), IEEE Trans. Aerospace and Electronic Systems 11(3)
  * @see "Nonlinear Complementary Filters on the Special Orthogonal Group" (Mahony et al., 2008)
@@ -939,8 +959,9 @@ constexpr UpdateStatus field_readings_status(const FieldDirection<T>& a, const F
  * ReferenceFrame, NED by default (x toward magnetic north, z down) or ENU (y toward magnetic north, z up).
  * `accel` is the specific force in the body frame, the accelerometer's output: (0, 0, −g) at rest and level
  * in NED, (0, 0, +g) in ENU. The filter starts at the identity, and turns toward the readings at no more
- * than 2β rad/s. Without a magnetometer, `step(accel, gyro, dt)` corrects the tilt alone, and the
- * gyroscope alone carries the heading.
+ * than 2β rad/s: with the design above, β = 0.043, a start 90° off takes some 18 s. `set_orientation`
+ * with `align_orientation`'s result starts it at the readings instead. Without a magnetometer,
+ * `step(accel, gyro, dt)` corrects the tilt alone, and the gyroscope alone carries the heading.
  *
  * An accelerometer or a magnetometer reading that is 0 or not finite is left out of the correction, and
  * the other one still corrects. A gyroscope reading or a dt that is not finite, or a negative dt, refuses
@@ -1590,10 +1611,11 @@ constexpr void eskf_tick_marg(
  *   @f$b_g \leftarrow b_g + \delta b_g@f$, and resets the error state to zero.
  *
  * @tparam T  Scalar type (default: float).
- * @tparam NY Readings per sample: 3 for an accelerometer, 6 for an accelerometer and a magnetometer.
+ * @tparam NY Readings per sample: 3 for an accelerometer, 6 (the default) for an accelerometer and a
+ *            magnetometer. A design's filter deduces it.
  *
- * @note Compare with MATLAB®'s imufilter (no magnetometer) and ahrsfilter, which are error-state Kalman
- *       filters too.
+ * @note Compare with MATLAB®'s imufilter (no magnetometer) and `ahrsfilter`, which are error-state Kalman
+ *       filters too, and in NED by default, as this one is.
  *
  * @see design::eskf_imu
  * @see design::eskf_marg

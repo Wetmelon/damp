@@ -7,54 +7,41 @@
 
 /**
  * @file damp/estimation/ins_mechanization.hpp
- * @brief Integrates IMU samples into an attitude, a velocity, and a position (strapdown mechanization), in NED or ENU
+ * @brief Integrates IMU samples into an orientation, a velocity, and a position (strapdown mechanization), in NED or ENU
  *
- * ## What “mechanization” means
+ * Mechanization is the open-loop integration that turns a stream of IMU readings into a navigation
+ * state, without a filter or an aiding reading. "Strapdown" means the sensors are fixed to the vehicle,
+ * and the rotation is done in software. Without aiding it is dead reckoning: the IMU's biases and noise
+ * make the position drift without bound. `InsNavigator` (`damp/estimation/ins_eskf.hpp`) runs the same
+ * integration and corrects it with GNSS positions, velocities, headings, or poses. Use these functions to
+ * dead-reckon between fixes, or to simulate the readings of an IMU in a test or a SIL.
  *
- * In inertial navigation, mechanization is the open-loop integration that
- * turns a stream of IMU readings into a navigation state, without a Kalman
- * filter or a GNSS reading. Each step:
+ * @par Example
+ * @code
+ * InsState<double> x{};                 // at the origin, at rest, and level, in NED
+ * const ImuSample<double> imu{
+ *     .gyro = Vec3<double>{0.0, 0.0, 0.0},
+ *     .accel = specific_force_at_rest(x.q, NavFrame::NED), // (0, 0, −g): the reading points up
+ * };
+ * x = mechanize_step(x, imu, 0.01, NavFrame::NED); // still at rest, 10 ms later
+ * @endcode
  *
- * 1. Integrate the gyro → update orientation
- * 2. Rotate the accelerometer (specific force) into the map frame
- * 3. Add gravity
- * 4. Integrate once → velocity, twice → position
+ * @par Each step
+ * - It integrates the gyroscope's rates into the orientation.
+ * - It turns the accelerometer's reading, the specific force, into the navigation frame.
+ * - It adds gravity, which gives the acceleration.
+ * - It integrates the acceleration once into the velocity, and twice into the position.
  *
- * The textbook name is “strapdown inertial mechanization” (sensors fixed to the
- * vehicle; the rotation is done in software), or dead reckoning. mechanize_step
- * is one discrete sample of it.
- *
- * There is no aiding here. Biases and noise make position drift without bound;
- * absolute corrections (GPS, camera/mocap pose, ZUPT, dual-antenna heading, …)
- * live in ins_eskf.hpp.
- *
- * ## Model
- *
- * Bias-corrected body rates and specific force, gravity in the chosen NavFrame,
- * flat-Earth (no Earth rate / transport rate / WGS84).
- *
- * ## Frames
- *
- * NavFrame, gravity_nav, and the two frames' table are in damp/estimation/navigation.hpp.
- * Orientation @c q is body → nav: @c q.rotate(v_body) yields nav components.
- * IMU samples are body-frame (rad/s, m/s² specific force). With
- * @f$ a_n = R(q)\,a_b + g_n @f$, rest requires @f$ a_b = -R(q)^\top g_n @f$
- * (specific_force_at_rest). For @c q = I: ENU @f$ a_b \approx (0,0,+g) @f$
- * (Up), NED @f$ a_b \approx (0,0,-g) @f$ (Up in NED is −Down). Do not feed
- * @f$ -g_n @f$ as body accel without that rotation.
+ * @par Frames
+ * The navigation frame is a local level frame, NED or ENU (`NavFrame`, and the table in
+ * `damp/estimation/navigation.hpp`), on a flat Earth: the Earth's rate, the transport rate, and the
+ * ellipsoid are not modeled. The orientation `q` is body to navigation frame: `q.rotate(v_body)` is in
+ * the navigation frame. The samples are in the body frame, in rad/s and m/s². The accelerometer reads
+ * the reaction to gravity, so at rest @f$a_b = -R(q)^\top g_n@f$, which `specific_force_at_rest` gives:
+ * (0, 0, −g) level in NED, and (0, 0, +g) level in ENU.
  *
  * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017), §5.4
  * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013)
- *
- * Example:
- * @code
- * InsState<double> x{.q = Quaternion<double>::identity()};
- * ImuSample<double> imu{
- *     .gyro = {0, 0, 0},
- *     .accel = specific_force_at_rest(x.q, NavFrame::ENU), // ≈ (0,0,+g), not −g
- * };
- * x = mechanize_step(x, imu, 0.01, NavFrame::ENU);
- * @endcode
  */
 
 #include "damp/backend.hpp"
@@ -66,7 +53,8 @@
 namespace damp {
 
 /**
- * @brief Holds one IMU sample in the body frame
+ * @brief Holds one IMU sample in the body frame.
+ *
  * @tparam T Scalar type
  */
 template<typename T = double>
@@ -76,12 +64,12 @@ struct ImuSample {
 };
 
 /**
- * @brief Holds a strapdown navigation state: orientation, velocity, position, and the IMU's biases
+ * @brief Holds a strapdown navigation state: orientation, velocity, position, and the IMU's biases.
+ *
+ * `q` is the orientation body to navigation frame: `q.rotate(v_body)` is in the navigation frame. `v` and
+ * `p` are in the navigation frame of the mechanization or the navigator that moves them.
  *
  * @tparam T Scalar type
- *
- * @c q maps body → nav (@c q.rotate(v_body) is in nav). Position/velocity are in
- * the same NavFrame as the mechanization call.
  */
 template<typename T = double>
 struct InsState {
@@ -93,9 +81,9 @@ struct InsState {
 };
 
 /**
- * @brief Integrates one bias-corrected IMU sample into the navigation state (strapdown mechanization)
+ * @brief Integrates one IMU sample, its biases already taken off, into a navigation state.
  *
- * Open-loop only: updates @c q, @c v, @c p from gyro/accel. No GPS or other aid.
+ * It moves `q`, `v`, and `p` open loop, with no aiding reading, and keeps the biases. The step is
  *
  * @f[
  *   \omega = \omega_m - b_g,\quad
@@ -105,19 +93,16 @@ struct InsState {
  *   p^+ = p + v\,\Delta t + \tfrac12 a_n (\Delta t)^2,\quad
  *   q^+ = q \otimes \Delta q(\omega\,\Delta t)
  * @f]
- * with the first-order, renormalized @f$ \Delta q = (1, \tfrac12\omega\Delta t) @f$
- * (@c Quaternion::integrate_body_rates); @f$ a_n @f$ uses the start-of-step @c q.
+ * with the first-order, renormalized @f$\Delta q = (1, \tfrac12\omega\Delta t)@f$
+ * (`Quaternion::integrate_body_rates`), and @f$a_n@f$ from the orientation at the start of the step.
  *
- * Specific force: at rest @f$ a_b = -R^\top g_n @f$ (specific_force_at_rest).
- * With @c q = I: ENU @f$ a_b \approx (0,0,+g) @f$; NED @f$ a_b \approx (0,0,-g) @f$.
- *
- * @param x     state at the start of the interval
- * @param omega body-frame angular rate [rad/s] (bias-corrected)
- * @param a_b   body-frame specific force [m/s²] (bias-corrected)
- * @param dt    [s] step (a negative dt, or an @p omega, @p a_b, or dt that is not finite, returns @p x)
- * @param frame local-level frame for g_n and for interpreting @c v, @c p
- * @param g     gravity magnitude [m/s²]
- * @return state at the end of the interval
+ * @param x     The state at the start of the step.
+ * @param omega Angular rate in the body frame, less the gyroscope's bias [rad/s].
+ * @param a_b   Specific force in the body frame, less the accelerometer's bias [m/s²].
+ * @param dt    Length of the step [s]. A negative `dt`, or an `omega`, `a_b`, or `dt` that is not finite, returns `x`.
+ * @param frame Navigation frame, NED or ENU: the direction of gravity, and the frame of `v` and `p`.
+ * @param g     Magnitude of gravity [m/s²] (default: `kStandardGravity`).
+ * @return The state at the end of the step.
  */
 template<typename T = double>
 [[nodiscard]] constexpr InsState<T> mechanize_step_from_corrected(
@@ -142,17 +127,16 @@ template<typename T = double>
 }
 
 /**
- * @brief Integrates one raw IMU sample into the navigation state, less the state's biases
+ * @brief Integrates one IMU sample, as read, into a navigation state, less the state's biases.
  *
- * Equivalent to @ref mechanize_step_from_corrected with
- * @f$ \omega = \omega_m - b_g @f$ and @f$ a_b = a_m - b_a @f$.
+ * It is `mechanize_step_from_corrected` with @f$\omega = \omega_m - b_g@f$ and @f$a_b = a_m - b_a@f$.
  *
- * @param x     state at the start of the interval (biases taken from it)
- * @param imu   raw body-frame IMU sample
- * @param dt    [s] step (a negative dt, or a sample or dt that is not finite, returns @p x)
- * @param frame NED or ENU
- * @param g     gravity magnitude [m/s²]
- * @return state at the end of the interval
+ * @param x     The state at the start of the step, whose biases are taken off the sample.
+ * @param imu   The sample in the body frame, as read: the angular rate [rad/s] and the specific force [m/s²].
+ * @param dt    Length of the step [s]. A negative `dt`, or a sample or a `dt` that is not finite, returns `x`.
+ * @param frame Navigation frame, NED or ENU.
+ * @param g     Magnitude of gravity [m/s²] (default: `kStandardGravity`).
+ * @return The state at the end of the step.
  */
 template<typename T = double>
 [[nodiscard]] constexpr InsState<T> mechanize_step(
@@ -166,10 +150,15 @@ template<typename T = double>
 }
 
 /**
- * @brief Returns the specific force [m/s²] that an IMU at rest reads in a given orientation
+ * @brief Returns the specific force that an accelerometer at rest reads in an orientation.
  *
- * At rest @f$ a_n = 0 @f$ ⇒ @f$ a_b = -R(q)^\top g_n @f$ (body reading counters gravity).
- * Useful for synthetic IMU generation in tests and SIL.
+ * At rest @f$a_n = 0@f$, so @f$a_b = -R(q)^\top g_n@f$: the reading opposes gravity. Use it to simulate
+ * an IMU's readings in a test or a SIL.
+ *
+ * @param q     Orientation, body to navigation frame.
+ * @param frame Navigation frame, NED or ENU.
+ * @param g     Magnitude of gravity [m/s²] (default: `kStandardGravity`).
+ * @return The specific force in the body frame [m/s²].
  */
 template<typename T = double>
 constexpr Vec3<T> specific_force_at_rest(

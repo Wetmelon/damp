@@ -276,7 +276,8 @@ constexpr ESKFResult<6, NY, T> eskf_attitude_design(const AttitudeNoise<T>& nois
  * `design::eskf_marg`. Use this one where the magnetic field is not usable, such as near a steel structure.
  *
  * The result runs on ESKFOrientationFilter, whose `step(accel, gyro, dt)` takes its own dt. The noise is
- * integrated over it, so the design takes no sample time.
+ * integrated over it, so the design takes no sample time. The orientation is in NED, and in ENU when the
+ * step is given gravity in ENU, `gravity_nav(NavFrame::ENU, kStandardGravity<float>)`.
  *
  * @code
  * constexpr auto kDesign = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3});
@@ -300,8 +301,9 @@ constexpr ESKFResult<6, NY, T> eskf_attitude_design(const AttitudeNoise<T>& nois
  *   Q_c = \begin{bmatrix} \tfrac12 \sigma_g^2 I_3 & 0 \\ 0 & \sigma_{bg}^2 I_3 \end{bmatrix}, \qquad
  *   R = \sigma_a^2 I_3 ,
  * @f]
- * and a diagonal @f$P_0@f$ from the initial standard deviations. The page of ESKFOrientationFilter gives the
- * step.
+ * and a diagonal @f$P_0@f$ from the initial standard deviations. The ½ is not a typo: @f$\sigma_g@f$ is a
+ * one-sided density, whose white noise has the intensity @f$\tfrac12\sigma_g^2@f$ (`AttitudeNoise` gives
+ * the conversion from the other conventions). The page of ESKFOrientationFilter gives the step.
  *
  * @see design::eskf_marg, the same filter with a magnetometer
  * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017), §5–6
@@ -315,7 +317,8 @@ constexpr ESKFResult<6, 3, T> eskf_imu(const AttitudeNoise<T>& noise) {
  * @brief Designs an attitude filter for a gyroscope, an accelerometer, and a magnetometer, from their noise.
  *
  * Designs an attitude filter for an IMU with a magnetometer, which estimates an orientation and the
- * gyroscope's bias with their covariance. It is an error-state Kalman filter. The gyroscope's rates carry
+ * gyroscope's bias with their covariance. Such an IMU is a MARG sensor (magnetic, angular rate, and
+ * gravity), or a 9-axis IMU. It is an error-state Kalman filter. The gyroscope's rates carry
  * the orientation from one sample to the next, the accelerometer corrects roll and pitch, and the
  * magnetometer corrects yaw where the local field is usable. Without a magnetometer, use
  * `design::eskf_imu`. For a filter with one or two gains and no covariance, see `design::madgwick` and
