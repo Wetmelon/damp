@@ -249,13 +249,13 @@ template<typename T>
 [[nodiscard]] constexpr T highest_pll_frequency(const design::SinglePhase<T>& input, T Ts) {
     const T    share = input.integrator_leak * Ts;                                                                                                 // a tick bleeds the integral toward 0 and not past it: a leak from 0 to 1/Ts
     const bool bleeds = damp::finite_non_negative(input.integrator_leak) && damp::finite_non_negative(share) && share <= T{1} + (T{2} * eps<T>()); // 1/Ts rounds in float
-    return (bleeds && damp::finite_positive(input.sogi_gain)) ? highest_resonator_frequency<true>(input.sogi_gain, Ts) : T{0};
+    return (bleeds && damp::finite_positive(input.sogi_gain)) ? highest_resonator_frequency<Washout::held>(input.sogi_gain, Ts) : T{0};
 }
 
 /** @brief The same behind two quadrature generators. */
 template<typename T>
 [[nodiscard]] constexpr T highest_pll_frequency(const design::PositiveSequence<T>& input, T Ts) {
-    return damp::finite_positive(input.sogi_gain) ? highest_resonator_frequency<true>(input.sogi_gain, Ts) : T{0};
+    return damp::finite_positive(input.sogi_gain) ? highest_resonator_frequency<Washout::held>(input.sogi_gain, Ts) : T{0};
 }
 
 /** @brief Whether a PLL on @p input takes a DC offset out of the quadrature: what its reject_dc says, where it has one. */
@@ -273,12 +273,12 @@ template<typename Input>
  * @brief A PLL's spec, band, and input, beside its loop filter's own gains: the members it holds, or
  *        the constants of a `constexpr` design's Law<kRes, T>
  *
- * @tparam Washout Its quadrature generators hold a washout: false on the Law of a PositiveSequence without reject_dc
+ * @tparam W Whether its quadrature generators hold a washout: none on the Law of a PositiveSequence without reject_dc
  */
-template<typename T, template<typename> class Input, bool Washout = true, Checked C = Checked::at_run_time>
+template<typename T, template<typename> class Input, Washout W = Washout::held, Checked C = Checked::at_run_time>
 struct PLLGainSet {
-    static constexpr Checked checked = C;       ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
-    static constexpr bool    washout = Washout; ///< Its quadrature generators hold a washout
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+    static constexpr Washout washout = W; ///< Whether its quadrature generators hold a washout
 
     design::PLLSpec<T>         gains{};  ///< f, ω_n, and ζ
     design::FrequencyLimits<T> limits{}; ///< The band as given [Hz]
@@ -286,7 +286,7 @@ struct PLLGainSet {
     [[no_unique_address]] Input<T> input{}; ///< Its front end's settings: none on a three-phase input
 
     /** @brief Whether the PLL holds what @p in needs: a washout to reject a DC offset. */
-    [[nodiscard]] static constexpr bool admits(const Input<T>& in) { return Washout || !pll_rejects_dc(in); }
+    [[nodiscard]] static constexpr bool admits(const Input<T>& in) { return W == Washout::held || !pll_rejects_dc(in); }
 };
 
 /**
@@ -777,7 +777,7 @@ private:
         });
     }
 
-    detail::QuadratureGenerator<T, true> generator_{}; // an MSTOGI: it rejects a DC offset
+    detail::QuadratureGenerator<T, detail::Washout::held> generator_{}; // an MSTOGI: it rejects a DC offset
 };
 
 /**
@@ -1106,7 +1106,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = PLLGainSet<T, Input, pll_rejects_dc(Res.input), Checked::where_declared>;
+        using Set = PLLGainSet<T, Input, pll_rejects_dc(Res.input) ? Washout::held : Washout::none, Checked::where_declared>;
         const auto d = Res.template as<T>();
         return pll_offset_box(d.gains, d.limits, d.input, d.Ts) ? damp::optional{Set{.gains = d.gains, .limits = d.limits, .input = d.input}} : damp::nullopt;
     }

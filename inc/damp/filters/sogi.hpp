@@ -35,6 +35,12 @@ enum class SogiSlot : uint8_t {
     sogi_washout, ///< QuadratureGenerator's washout state (a generator that keeps the DC offset)
 };
 
+/** @brief Whether a quadrature generator holds the washout that takes a DC offset out of its quadrature: a SOGI does not, an MSTOGI does. */
+enum class Washout : uint8_t {
+    none, ///< It keeps the DC offset (SOGI)
+    held, ///< It holds the washout and rejects the DC offset (MSTOGI)
+};
+
 } // namespace detail
 
 namespace design {
@@ -301,9 +307,9 @@ struct ResonatorTurn {
  * @brief A quadrature generator's state and its tick on a turn formed outside, so that two
  *        generators at one frequency share its sine and cosine (DSOGIPLL)
  *
- * @tparam Washout It holds the washout that takes a DC offset out of the quadrature (MSTOGI)
+ * @tparam W Whether it holds the washout that takes a DC offset out of the quadrature (MSTOGI)
  */
-template<typename T, bool Washout>
+template<typename T, Washout W>
 struct QuadratureGenerator {
     /**
      * @brief One tick on the sample @p in at the damping gain @p gain: {v′ (band-pass), qv′ (quadrature)}
@@ -319,7 +325,7 @@ struct QuadratureGenerator {
             const T                u = (in - x(1)) * gain;
             const damp::pair<T, T> y{x(1), x(0)};
             turn.advance(x, u);
-            if constexpr (Washout) {
+            if constexpr (W == Washout::held) {
                 offset_ += (u - offset_) * turn.angle;
                 return reject_dc ? damp::pair<T, T>{y.first, y.second - offset_} : y;
             } else {
@@ -332,7 +338,7 @@ struct QuadratureGenerator {
 
     /** @brief The pair at the state held: what a refused sample returns. */
     [[nodiscard]] constexpr damp::pair<T, T> held() const {
-        if constexpr (Washout) {
+        if constexpr (W == Washout::held) {
             return {x_(1), x_(0) - offset_};
         } else {
             return {x_(1), x_(0)};
@@ -340,12 +346,12 @@ struct QuadratureGenerator {
     }
 
 private:
-    ColVec<2, T>                                                    x_{};      ///< [quadrature, band-pass]
-    [[no_unique_address]] maybe<Washout, T, SogiSlot::sogi_washout> offset_{}; ///< The quadrature's DC offset, as the washout tracks it
+    ColVec<2, T>                                                               x_{};      ///< [quadrature, band-pass]
+    [[no_unique_address]] maybe<W == Washout::held, T, SogiSlot::sogi_washout> offset_{}; ///< The quadrature's DC offset, as the washout tracks it
 };
 
 /** @brief What SOGI and MSTOGI share: a quadrature generator whose frequency, gain, and period are given each tick. */
-template<typename T, bool Washout>
+template<typename T, Washout W>
 class LiveQuadratureGenerator {
 public:
     /**
@@ -374,8 +380,8 @@ public:
     }
 
 private:
-    QuadratureGenerator<T, Washout> generator_{};                   ///< The resonator, and its washout
-    UpdateStatus                    last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+    QuadratureGenerator<T, W> generator_{};                   ///< The resonator, and its washout
+    UpdateStatus              last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
 };
 
 } // namespace detail
@@ -419,7 +425,7 @@ private:
  * @see "Understanding Digital Signal Processing" (Lyons, 2011), §13.36
  */
 template<typename T = float>
-class SOGI : public detail::LiveQuadratureGenerator<T, false> {};
+class SOGI : public detail::LiveQuadratureGenerator<T, detail::Washout::none> {};
 
 /**
  * @brief Generates a signal's in-phase and quadrature pair about one frequency, the quadrature free of the input's DC offset.
@@ -453,7 +459,7 @@ class SOGI : public detail::LiveQuadratureGenerator<T, false> {};
  *      (Rodríguez et al., 2008), IECON, https://doi.org/10.1109/IECON.2008.4757983
  */
 template<typename T = float>
-class MSTOGI : public detail::LiveQuadratureGenerator<T, true> {};
+class MSTOGI : public detail::LiveQuadratureGenerator<T, detail::Washout::held> {};
 
 namespace design {
 
@@ -556,13 +562,13 @@ template<typename T>
 /**
  * @brief The highest frequency [Hz] a quadrature generator of damping gain @p gain is run at over
  *        @p Ts: 90 % of its stability bound, since the damping is fed back from the sample before and
- *        the resonator is stable for ω·Ts < 2·atan(1/k), and a washout (@p Washout), stepped by
+ *        the resonator is stable for ω·Ts < 2·atan(1/k), and a washout (@p W held), stepped by
  *        forward Euler, for ω·Ts < 2
  */
-template<bool Washout, typename T>
+template<Washout W, typename T>
 [[nodiscard]] constexpr T highest_resonator_frequency(T gain, T Ts) {
     const T half_turn = damp::atan(T{1} / gain); // ω·Ts/2 at the bound
-    return static_cast<T>(0.9) * (Washout ? damp::min(half_turn, T{1}) : half_turn) / (damp::numbers::pi_v<T> * Ts);
+    return static_cast<T>(0.9) * (W == Washout::held ? damp::min(half_turn, T{1}) : half_turn) / (damp::numbers::pi_v<T> * Ts);
 }
 
 /** @brief A SOGIFLL's gains, its band, and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
@@ -586,7 +592,7 @@ template<Checked C = Checked::at_run_time, typename T>
     if (!damp::finite_positive(Ts) || !damp::finite_positive(spec.gain) || !damp::finite_non_negative(spec.fll_gain)) {
         return damp::nullopt;
     }
-    const auto band = tracked_band(limits, spec.frequency, highest_resonator_frequency<false>(spec.gain, Ts));
+    const auto band = tracked_band(limits, spec.frequency, highest_resonator_frequency<Washout::none>(spec.gain, Ts));
     if (!band) {
         return damp::nullopt;
     }
