@@ -7,11 +7,11 @@
 
 /**
  * @file adrc.hpp
- * @brief Active Disturbance Rejection Control: design::adrc<NX>(gains, Ts, opts...) → ADRCResult
- *        → ADRCController
+ * @brief Active Disturbance Rejection Control: design::adrc(plant, Ts, gains, opts...) or
+ *        design::adrc<NX>(gains, Ts, opts...) → ADRCResult → ADRCController
  *
- * Linear ADRC: an extended-state observer (ESO) estimates the plant output, its derivatives,
- * and the total disturbance f on the model y⁽ⁿ⁾ = f + b₀u, and a PD law on the estimate cancels
+ * Linear ADRC: an extended-state observer (ESO) estimates the plant output, its derivatives, and
+ * the total disturbance f on the model y⁽ⁿ⁾ = f + b₀u, and a PD law on the estimate cancels
  * f̂. The observer is @ref design::eso / @ref ESO; this header is that observer plus the PD law.
  * The runtime's ESO is the discrete one of Miklosovic, Radke, and Gao: the ESO's linear
  * dynamics discretized by ZOH, in current-estimator form, with its poles at the image
@@ -53,6 +53,13 @@ namespace design {
  * or on a plant, `design::adrc(plant, Ts, ADRCGains{.wc = 10.0, .wo = 50.0})`, where the order and a
  * `b0` left at 0 are the plant's. Stored in `ADRCResult::gains`, and retuned at run time with
  * `ADRCController::gains()` and `set_gains()`.
+ *
+ * Choose @f$\omega_c@f$ as the closed loop's bandwidth, and @f$\omega_o@f$ 3 to 10 times faster,
+ * so that the estimate settles before the law acts on it; a faster observer passes more of the
+ * sensor's noise to the command. @f$b_0@f$ is the gain from the input to the n-th derivative of the
+ * output: @f$K_t / J@f$ for a motor's speed (n = 1) or angle (n = 2) from its current, with torque
+ * constant @f$K_t@f$ and inertia @f$J@f$. Where @f$b_0@f$ differs from the plant's, the rest of
+ * @f$b u@f$ is part of @f$f@f$, which the observer estimates: check how far it may differ in a SIL.
  *
  * @tparam T Scalar type (deduced from wc when the type is named)
  */
@@ -257,14 +264,18 @@ using adrc_spec = spec_set<kind::ADRCGains>;
  * @brief Designs a linear ADRC law from controller and observer bandwidths and the plant gain,
  *        deployed at Ts.
  *
- * Designs a linear active disturbance rejection controller (ADRC) for a first- or second-order
- * plant @f$y^{(n)} = f + b_0 u@f$. The template argument `NX` is the plant's order; on a plant,
- * `adrc(plant, Ts, ADRCGains{…})`, the order and @f$b_0@f$ are the plant's, and the loop is
- * certified as it runs. An extended-state
- * observer (ESO) estimates the output, its derivative, and the total disturbance @f$f@f$. A PD law
- * on that estimate, with bandwidth @f$\omega_c@f$, cancels @f$\hat f@f$. The observer is the one
- * `design::eso` gives, with its poles at @f$-\omega_o@f$. Deploy as `Law<kRes, T>` or construct an
- * `ADRCController` from the result.
+ * Designs a linear active disturbance rejection controller (ADRC), which estimates everything that
+ * acts on a first- or second-order plant besides its own input, and cancels it. The plant is taken
+ * as the chain @f$y^{(n)} = f + b_0 u@f$, where @f$f@f$, the total disturbance, holds the load, the
+ * model's error, and the plant's own dynamics. An extended-state observer (ESO) estimates the
+ * output, its derivative, and @f$f@f$, and a PD law on that estimate, with bandwidth
+ * @f$\omega_c@f$, cancels @f$\hat f@f$. The observer is the one `design::eso` gives, with its poles
+ * at @f$-\omega_o@f$. Use it on a plant you know only by its order and its input's gain @f$b_0@f$,
+ * where a PID would need a model to tune: a constant load leaves no offset, with no integrator. The
+ * template argument `NX` is the plant's order; on a plant, `adrc(plant, Ts, ADRCGains{…})`, the order
+ * and @f$b_0@f$ are the plant's, and the loop is certified as it runs. Choose @f$\omega_c@f$ as the
+ * closed loop's bandwidth and @f$\omega_o@f$ 3 to 10 times faster; `ADRCGains` says more. Deploy as
+ * `Law<kRes, T>` or construct an `ADRCController` from the result.
  *
  * Only plant orders `NX = 1` and `NX = 2` are supported, as in typical linear ADRC toolboxes and
  * MATLAB®'s discrete ADRC. The scalar type follows `Ts`, so braced gains need no template argument.
@@ -435,7 +446,9 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * disturbance f̂: the load, the model error, and the plant's own dynamics together. A proportional
  * law (`NX = 1`) or a PD law (`NX = 2`) acts on that estimate and cancels f̂, so a constant load
  * leaves no offset and the law needs no integrator. The two gains to tune are the bandwidths `wc`
- * of the law and `wo` of the observer.
+ * of the law and `wo` of the observer. `Law<kRes, float>` of a `constexpr` design is this type with
+ * its gains and the ESO's matrices as constants of the type. Use `ADRCController` for a design made
+ * at start-up.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -459,6 +472,11 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * of `step(r, y)`. The ESO ticks with the input applied, so its estimate follows the plant. Nothing
  * is preloaded: the first `step` after it returns the law's own command on that current estimate.
  * It is u where the plant rests at r under u.
+ *
+ * @par A design that failed
+ * A failed design does not compile when it is constant-evaluated. The same goes for a sample period
+ * that is not positive, a gain out of its domain, or a limit that is not a box. At run time it
+ * leaves `valid()` false, and `step()` returns 0.
  *
  * | Member | What it is |
  * | --- | --- |

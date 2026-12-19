@@ -10,42 +10,26 @@
  * @brief Lead-lag compensators: design::lead, lag, and lead_lag → design::LeadLagResult
  *        → LeadLagController, one first-order section or a lead and a lag in series
  *
+ * A section is @f$C(s) = K(s + z)/(s + p)@f$. A lead (@f$z < p@f$) adds phase at the crossover,
+ * which raises the phase margin, as a derivative does over a band of frequencies. A lag
+ * (@f$z > p@f$) adds gain below the crossover, which shrinks the steady-state error, as an integral
+ * does over a band. On a plant, each design sets the gain so that the loop crosses at the
+ * @f$\omega_c@f$ of its spec, and certifies the loop as it runs.
+ *
  * @code
  * using namespace damp;
  * constexpr double kTs = 1e-3;
- * constexpr auto kLead = design::lead({.phase_max = 0.5, .wc = 100.0}, kTs); // φ_max [rad], ωc [rad/s], Ts [s]
- * constexpr auto tf = kLead.to_continuous_transfer_function();                                             // C(s) = K (s + z)/(s + p)
- * static constinit LeadLagController<float> c{kLead};
- * constexpr auto kBoth = design::lead_lag({.phase_max = 0.5, .wc = 100.0, .dc_gain_boost = 10.0}, kTs,
- *                                         design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
- * static constinit LeadLagController<float, 2> both{kBoth};                     // the lead, then the lag
+ * constexpr auto   kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}}; // 50/(s(s + 5))
+ * constexpr auto   kLoop = design::lead_lag(kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
+ *                                           design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * static constinit Law<kLoop, float> loop; // the lead, then the lag; each tick: u = loop.step(r, y);
  * @endcode
  *
  * @defgroup lead_lag Lead-Lag Compensator
  * @brief Lead/lag compensator design and discrete runtime for classical loop shaping
  *
- * A lead-lag section has the transfer function:
- *
- *   C(s) = K * (s + z) / (s + p)
- *
- * - Lead (z < p): Adds phase at a target frequency. Used to increase
- *   phase margin and improve transient response. Analogous to adding
- *   derivative action in a bounded frequency range.
- *
- * - Lag (z > p): Adds low-frequency gain without disturbing crossover.
- *   Used to reduce steady-state error. Analogous to adding integral
- *   action in a bounded frequency range.
- *
- * Design functions compute zero/pole locations and gain from intuitive
- * specifications (desired phase boost, crossover frequency, etc.); lead_lag puts a lead and a lag
- * in series, C(s) = Π K_i(s + z_i)/(s + p_i), which the same runtime runs section by section.
- * Each design's scalar follows Ts, so a braced spec needs no template argument.
- *
- * Common applications:
- * - Voltage/current loop compensation in DC-DC converters
- * - Phase margin improvement in feedback loops
- * - Gain shaping for disturbance rejection
- * - Cascade compensator design (lead + lag sections)
+ * Typical uses: the voltage or current loop of a DC-DC converter, a position loop on a motor, and
+ * the phase margin of a loop a PID cannot shape without amplifying the sensor's noise.
  */
 
 #include "damp/backend.hpp"
@@ -504,18 +488,24 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
 /**
  * @brief Designs a lead compensator that adds phase boost at crossover, deployed at Ts.
  *
- * Designs a first-order lead compensator @f$C(s) = K(s + z)/(s + p)@f$ with @f$z < p@f$. It adds
- * phase at the crossover frequency, which raises the phase margin and improves the transient
- * response. The largest phase advance, @f$\varphi_{\max}@f$, is at @f$\omega_c@f$. On a plant,
- * `lead(plant, kTs, LeadSpec{…})`, the gain makes the loop cross the unit circle there, and the
- * loop is certified as it runs. Without one, this form's gain at @f$\omega_c@f$ is 1, and the
- * loop's gain is the one you set. Deploy as `Law<kRes, T>` or construct a `LeadLagController` from
- * the result. It accepts the same trailing options as `design::lead_lag`.
+ * Designs a lead compensator, which adds phase at the crossover to raise the phase margin and speed
+ * up the response. It is one first-order section @f$C(s) = K(s + z)/(s + p)@f$ with @f$z < p@f$,
+ * whose largest phase advance, @f$\varphi_{\max}@f$, is at @f$\omega_c@f$. Use it on a plant you
+ * have a model of, where a PD's derivative would amplify the sensor's noise: the lead's gain stops
+ * rising above @f$p@f$. On a plant, `lead(plant, kTs, LeadSpec{…})`, the gain makes the loop cross
+ * the unit circle at @f$\omega_c@f$, and the loop is certified as it runs. Without one, this form's
+ * gain at @f$\omega_c@f$ is 1, so the loop crosses there only where the plant's gain is 1. Deploy as
+ * `Law<kRes, T>` or construct a `LeadLagController` from the result. It accepts the same trailing
+ * options as `design::lead_lag`.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kLead = design::lead({.phase_max = 0.6, .wc = 20.0}, kTs);
- * static constinit LeadLagController<float> lead{kLead};
+ * // A motor's angle from its voltage, 50/(s(s + 5)): −166° at 20 rad/s, and the lead adds 46°
+ * constexpr auto kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}};
+ * constexpr auto kLead = design::lead(kMotor, kTs, design::LeadSpec{.phase_max = 0.8, .wc = 20.0},
+ *                                     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * static constinit Law<kLead, float> lead; // each tick: u = lead.step(r, y);
+ * // Without the plant, a section of unit gain at ωc: design::lead({.phase_max = 0.8, .wc = 20.0}, kTs)
  * @endcode
  *
  * @param spec Desired phase boost φmax and target crossover frequency ωc.
@@ -524,8 +514,11 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  * @return Single-section design result (@ref LeadLagResult).
  *
  * @par Options
- * - `Handover`: only where the last section's pole is at `z = 0`, `p = 2/Ts`, which holds no memory
- *   of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
+ * - `ActuatorLimits`: clamps the output `step()` returns, and the section's recursion runs on that
+ *   clamped output, so it holds at the clamp.
+ * - `ActuatorRateLimits`: limits the output's rate, and the recursion runs on that clamped output too.
+ * - `Handover`: only where the last section's pole is at `p = 2/Ts`, which Tustin maps to the
+ *   origin of the z-plane, and which holds no memory of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
  *   clamped into the actuator limits, and the mismatch with the law's own decays by
  *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
  *   refuses the option there.
@@ -537,7 +530,7 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
- *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `z = 0` or
+ *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
@@ -547,7 +540,7 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  *   p = \frac{\omega_c}{\sqrt{\alpha}},\qquad K = \frac{1}{\sqrt{\alpha}} .
  * @f]
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lead compensation
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lead compensation
  * @see lag() for the lag dual; lead_lag() for a lead and a lag in series
  */
 template<typename T = double, typename... Opts>
@@ -580,7 +573,7 @@ template<typename T = double, typename... Opts>
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `z = 0`).
+ *   section's pole is not at `p = 2/Ts`).
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
@@ -616,7 +609,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `z = 0`).
+ *   section's pole is not at `p = 2/Ts`).
  *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
@@ -630,17 +623,23 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
 /**
  * @brief Designs a lag compensator that raises the DC gain below a crossover, deployed at Ts.
  *
- * Designs a first-order lag compensator @f$C(s) = K(s + z)/(s + p)@f$ with @f$z > p@f$. It adds gain
- * at low frequency, which reduces the steady-state error, without disturbing the crossover. On a
- * plant, `lag(plant, kTs, LagSpec{…})`, the gain makes the loop cross the unit circle at
- * @f$\omega_c@f$, and the loop is certified as it runs. Without one, this form's gain at high
- * frequency is 1. Deploy as `Law<kRes, T>` or construct a `LeadLagController` from the result. It
- * accepts the same trailing options as `design::lead_lag`.
+ * Designs a lag compensator, which raises the loop's gain below the crossover to shrink the
+ * steady-state error, and leaves the crossover where it is. It is one first-order section
+ * @f$C(s) = K(s + z)/(s + p)@f$ with @f$z > p@f$, whose zero sits a margin factor below
+ * @f$\omega_c@f$. Use it where a loop has the margin it needs but too little gain at low
+ * frequency, and an integral's unbounded gain is not wanted. On a plant,
+ * `lag(plant, kTs, LagSpec{…})`, the gain makes the loop cross the unit circle at @f$\omega_c@f$,
+ * and the loop is certified as it runs. Without one, this form's gain at high frequency is 1.
+ * Deploy as `Law<kRes, T>` or construct a `LeadLagController` from the result. It accepts the same
+ * trailing options as `design::lead_lag`.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kLag = design::lag({.wc = 20.0, .dc_gain_boost = 10.0}, kTs);
- * static constinit LeadLagController<float> lag{kLag};
+ * // A first-order plant, 2/(0.5s + 1): ten times its DC gain, crossing at 20 rad/s
+ * constexpr auto kPlant = TransferFunction{.num = {2.0}, .den = {0.5, 1.0}};
+ * constexpr auto kLag = design::lag(kPlant, kTs, design::LagSpec{.wc = 20.0, .dc_gain_boost = 10.0},
+ *                                   design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+ * static constinit Law<kLag, float> lag; // each tick: u = lag.step(r, y);
  * @endcode
  *
  * @param spec Desired crossover frequency ωc, DC gain boost, and margin factor.
@@ -649,8 +648,11 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @return Single-section design result (@ref LeadLagResult).
  *
  * @par Options
- * - `Handover`: only where the last section's pole is at `z = 0`, `p = 2/Ts`, which holds no memory
- *   of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
+ * - `ActuatorLimits`: clamps the output `step()` returns, and the section's recursion runs on that
+ *   clamped output, so it holds at the clamp.
+ * - `ActuatorRateLimits`: limits the output's rate, and the recursion runs on that clamped output too.
+ * - `Handover`: only where the last section's pole is at `p = 2/Ts`, which Tustin maps to the
+ *   origin of the z-plane, and which holds no memory of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
  *   clamped into the actuator limits, and the mismatch with the law's own decays by
  *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
  *   refuses the option there.
@@ -662,7 +664,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
- *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `z = 0` or
+ *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
@@ -671,7 +673,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *   z = \frac{\omega_c}{m},\qquad p = \frac{z}{\beta},\qquad K = 1 .
  * @f]
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lag compensation
  * @see lead() for phase boost at crossover
  */
 template<typename T = double, typename... Opts>
@@ -704,7 +706,7 @@ template<typename T = double, typename... Opts>
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `z = 0`).
+ *   section's pole is not at `p = 2/Ts`).
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
@@ -740,7 +742,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `z = 0`).
+ *   section's pole is not at `p = 2/Ts`).
  *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
@@ -754,7 +756,8 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
 /**
  * @brief Designs a lead and a lag in series at one crossover frequency, deployed at Ts.
  *
- * Designs a lead-lag compensator for classical loop shaping: first-order sections in series,
+ * Designs a lead-lag compensator, which shapes a loop at one crossover: a lead for the phase margin
+ * and a lag for the gain below it. Its sections are first-order and in series,
  * @f$C(s) = \prod K_i(s + z_i)/(s + p_i)@f$. A lead section (@f$z < p@f$) adds phase at the
  * crossover, which raises the phase margin and improves the transient response. A lag section
  * (@f$z > p@f$) adds gain at low frequency, which reduces the steady-state error, without
@@ -775,8 +778,12 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kLoop = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, kTs);
- * static constinit LeadLagController<float, 2> loop{kLoop};
+ * // A motor's angle from its voltage, 50/(s(s + 5)): the lead's phase at 20 rad/s, the lag's gain below it
+ * constexpr auto kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}};
+ * constexpr auto kLoop = design::lead_lag(kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
+ *                                         design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * static constinit Law<kLoop, float> loop; // each tick: u = loop.step(r, y);
+ * // Without the plant, the lead's gain at ωc is 1: design::lead_lag({.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0}, kTs)
  * @endcode
  *
  * @param spec Lead phase boost φmax, crossover frequency ωc, lag DC gain boost, and margin factor.
@@ -791,8 +798,8 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *   The sections before the last run on their own outputs.
  * - `ActuatorRateLimits`: limits the output's rate. The last section's recursion runs on that
  *   clamped output too.
- * - `Handover`: only where the last section's pole is at `z = 0`, `p = 2/Ts`, which holds no memory
- *   of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
+ * - `Handover`: only where the last section's pole is at `p = 2/Ts`, which Tustin maps to the
+ *   origin of the z-plane, and which holds no memory of its output for `track()` to preload. After a `track(u, e)` the first output is then `u`
  *   clamped into the actuator limits, and the mismatch with the law's own decays by
  *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
  *   refuses the option there.
@@ -805,7 +812,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
- *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `z = 0` or
+ *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
@@ -824,8 +831,8 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * crosses at @f$\omega_c@f$. `LeadLagController` runs each section by Tustin at `Ts`, as
  * `LeadLagResult::to_state_space()` does.
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lead compensation
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lead compensation
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lag compensation
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 2, Opts...> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -857,7 +864,7 @@ template<typename T = double, typename... Opts>
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `z = 0`).
+ *   section's pole is not at `p = 2/Ts`).
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  */
@@ -893,7 +900,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `z = 0`).
+ *   section's pole is not at `p = 2/Ts`).
  *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
@@ -914,7 +921,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kSection = design::lead_lag(design::LeadLagGains{.K = 2.0, .z = 100.0, .p = 500.0}, kTs);
- * static constinit LeadLagController<float> section{kSection};
+ * static constinit Law<kSection, float> section; // each tick: u = section.step(r, y);
  * @endcode
  *
  * @param gains Section gain K, zero z, and pole p, for C(s) = K(s + z)/(s + p).
@@ -940,6 +947,8 @@ template<typename T = double, typename... Opts>
  * @brief Runs a lead-lag compensator, first-order sections in series, on the tracking error.
  *
  * Each section is @f$K(s + z)/(s + p)@f$, discretized by Tustin at the design's sample period.
+ * `Law<kRes, float>` of a `constexpr` design is this type with its sections as constants of the
+ * type. Use `LeadLagController` for a design made at start-up.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -961,7 +970,7 @@ template<typename T = double, typename... Opts>
  *
  * @par Handover
  * A `track` preloads the last section, so the next output is the input tracked. A last section
- * with its pole at `z = 0` (`p = 2/Ts`) holds no memory to preload: with a
+ * with its pole at `p = 2/Ts`, at the origin of the z-plane, holds no memory to preload: with a
  * `design::Handover{.fade_time}` among the design's options, the first `step` after a `track` is
  * the input tracked, clamped into the actuator limits, and the mismatch with the law's own output
  * decays by `exp(−Ts/fade_time)` each tick, a feedforward the last section's recursion does not
@@ -1112,8 +1121,8 @@ public:
      *
      * The sections before the last run on @p e. The last one's memory is preloaded so that a `step`
      * at the same @p e returns @p u clamped into `limits().actuator`. @p u is recorded as the
-     * output applied, so the first move is from it. A last section with its pole at `z = 0`
-     * (`p = 2/Ts`) has no memory of its output to preload: the next `step` returns the law's own
+     * output applied, so the first move is from it. A last section with its pole at `p = 2/Ts`,
+     * at the origin of the z-plane, has no memory of its output to preload: the next `step` returns the law's own
      * output, or with a `design::Handover` @p u clamped into the actuator limits, the mismatch
      * fading by `exp(−Ts/fade_time)` a tick.
      *

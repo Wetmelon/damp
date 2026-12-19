@@ -50,7 +50,8 @@ template<typename T, size_t N, typename U>
  *
  * The poles are in the plant's own time domain, as `matlab::place` takes them. On a continuous
  * plant they are in the s-plane, in rad/s, and a design at `Ts` maps them to @f$ z = e^{s T_s} @f$.
- * On a discrete plant they are in the z-plane.
+ * On a discrete plant they are in the z-plane. `design::pid` is the exception: its form without `Ts`
+ * takes s-plane poles on a discrete plant too, and maps them at the plant's period.
  *
  * Give complex poles as adjacent conjugate pairs:
  * `Poles{damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}`. A real pole converts:

@@ -51,12 +51,11 @@
  *   C = Kp + 2*Ki*wc*s / (s^2 + 2*wc*s + w0^2);
  * @endcode
  *
- * @see R. Teodorescu et al., "Proportional-resonant controllers and filters for
- *      grid-connected voltage-source converters," IEE Proc. Electr. Power Appl.,
- *      2006. DOI: 10.1049/ip-epa:20060008
- * @see D. N. Zmood and D. G. Holmes, "Stationary frame current regulation of PWM
- *      inverters with zero steady-state error," IEEE Trans. Power Electron.,
- *      2003. DOI: 10.1109/TPEL.2003.810852
+ * @see "Proportional-resonant controllers and filters for grid-connected voltage-source
+ *      converters" (Teodorescu, Blaabjerg, Liserre & Loh, 2006), IEE Proc. Electric Power
+ *      Applications 153(5), doi:10.1049/ip-epa:20060008
+ * @see "Stationary frame current regulation of PWM inverters with zero steady-state error"
+ *      (Zmood & Holmes, 2003), IEEE Trans. Power Electronics 18(3), doi:10.1109/TPEL.2003.810852
  * @see filters/spectral.hpp (Goertzel, HarmonicAnalyzer) for detecting which harmonics to target
  */
 
@@ -379,8 +378,9 @@ template<size_t NH, typename... Opts>
 /**
  * @brief Designs a proportional-resonant controller from its gains and resonant frequency, deployed at Ts.
  *
- * Designs a proportional-resonant (PR) controller, the AC counterpart of a PI. It has a
- * proportional term and a resonant term. With @f$\omega_c = 0@f$ the resonant term's gain is
+ * Designs a proportional-resonant (PR) controller, the AC counterpart of a PI. Use it for a sine at a
+ * known frequency, such as a grid current in a stationary frame, where a PI would need the signal
+ * turned to DC by a Park transform first. It has a proportional term and a resonant term. With @f$\omega_c = 0@f$ the resonant term's gain is
  * infinite at @f$\omega_0@f$, so a sinusoidal reference or disturbance at that frequency leaves no
  * steady-state error. With a `design::Harmonics` option the controller is a bank, with one resonant
  * term per listed harmonic of @f$\omega_0@f$. Deploy as `Law<kRes, T>` or construct a
@@ -393,12 +393,14 @@ template<size_t NH, typename... Opts>
  *
  * @code
  * constexpr double kTs = 1e-4;
+ * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
  * // 50 Hz grid current controller at 10 kHz, clamped to the bus, unwinding over 2 ms
- * constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, kTs,
+ * constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = kGrid, .wc = 10.0}, kTs,
  *                                      design::ActuatorLimits{.lower = {-400.0}, .upper = {400.0}},
  *                                      design::AntiWindup{.tracking_time = 2e-3});
+ * static constinit Law<kCurrent, float> current; // each tick: v = current.step(i_ref, i_meas);
  * // Fundamental plus 5th and 7th line harmonics, Kᵢ/h at h·ω₀
- * constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, kTs,
+ * constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = kGrid, .wc = 5.0}, kTs,
  *                                   design::Harmonics{{1, 5, 7}});
  * @endcode
  *
@@ -446,12 +448,11 @@ template<size_t NH, typename... Opts>
  *
  * @note Compare with MATLAB®'s transfer-function form of the non-ideal law: `s = tf('s')` and
  *       `C = Kp + 2 * Ki * wc * s / (s^2 + 2 * wc * s + w0^2)`.
- * @see R. Teodorescu et al., "Proportional-resonant controllers and filters for
- *      grid-connected voltage-source converters," IEE Proc. Electr. Power Appl.,
- *      2006. DOI: 10.1049/ip-epa:20060008
- * @see D. N. Zmood and D. G. Holmes, "Stationary frame current regulation of PWM
- *      inverters with zero steady-state error," IEEE Trans. Power Electron.,
- *      2003. DOI: 10.1109/TPEL.2003.810852
+ * @see "Proportional-resonant controllers and filters for grid-connected voltage-source
+ *      converters" (Teodorescu, Blaabjerg, Liserre & Loh, 2006), IEE Proc. Electric Power
+ *      Applications 153(5), doi:10.1049/ip-epa:20060008
+ * @see "Stationary frame current regulation of PWM inverters with zero steady-state error"
+ *      (Zmood & Holmes, 2003), IEEE Trans. Power Electronics 18(3), doi:10.1109/TPEL.2003.810852
  */
 template<typename T = double, typename... Opts>
 constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::pr_handover<Opts...>> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -491,10 +492,14 @@ constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::pr_handover<Opts..
  *
  * A proportional path runs beside one resonant section per resonance. `NH = 1` is the PR law at
  * `ω₀`. A bank (`design::Harmonics`) runs one resonator per harmonic `h`, of gain `Ki/h` at `h·ω₀`.
+ * `Law<kRes, float>` of a `constexpr` design is this type with its gains as constants of the type.
+ * Use `PRController` for a design made at start-up. `set_gains` and `set_frequency`, to follow the
+ * grid, need gains held as members: a `PRController`, or the `Law`'s `::Tunable`.
  *
  * @code
  * constexpr double kTs = 1e-4;
- * static constinit PRController pr{design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, kTs).as<float>()};
+ * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
+ * static constinit PRController pr{design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = kGrid, .wc = 10.0}, kTs).as<float>()};
  * // each tick:
  * float u = pr.step(i_ref, i_meas);
  * @endcode

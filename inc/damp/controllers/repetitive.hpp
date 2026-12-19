@@ -46,9 +46,9 @@
  * offset plant transport lag. The design takes it as a time, the spec's lead in seconds, and
  * rounds it to whole samples, m = round(lead/Ts), reported as RepetitiveGains::lead_samples.
  *
- * @see S. Hara, Y. Yamamoto, T. Omata, M. Nakano, "Repetitive Control System: A
- *      New Type Servo System for Periodic Exogenous Signals," IEEE TAC 33(7),
- *      1988, https://doi.org/10.1109/9.1274
+ * @see "Repetitive control system: a new type servo system for periodic exogenous signals"
+ *      (Hara, Yamamoto, Omata & Nakano, 1988), IEEE Trans. Automatic Control 33(7),
+ *      doi:10.1109/9.1274
  */
 
 
@@ -70,9 +70,9 @@ namespace design {
 
 /**
  * @brief Specifies a repetitive controller's fundamental frequency, learning gain, robustness filter
- *        DC gain, and phase lead; Ts is passed beside it.
+ *        DC gain, and phase lead.
  *
- * Example: `design::repetitive({.w0 = 2.0 * pi * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, kTs)`
+ * Example: `design::repetitive({.w0 = 2.0 * numbers::pi_v<double> * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, kTs)`
  * at 1 kHz has a 50 Hz period of `N = 20` samples, and applies the correction one sample early.
  */
 template<typename T = double>
@@ -245,7 +245,9 @@ inline constexpr size_t repetitive_taps = [] {
  * positive-feedback delay line of one fundamental period,
  * @f$N = \operatorname{round}(2\pi / (\omega_0 T_s))@f$ samples. That one model puts infinite or
  * nearly infinite loop gain at the fundamental and at every harmonic at once, so it rejects more than
- * a stack of individual resonators does. It sits beside any base controller and adds a correction:
+ * a stack of individual resonators does. Use it where the disturbance has many harmonics, such as
+ * a rectifier's load on an inverter or a cogging torque; for a few harmonics, a `design::pr` with
+ * `Harmonics` targets each one. It sits beside any base controller and adds a correction:
  * `u = base.step(r, y) + rc.step(r - y)`. It takes no limits, because the correction is clamped
  * together with the command of the law it adds to, and that law holds them. Deploy as
  * `Law<kRes, T>` or construct a `RepetitiveController` from the result.
@@ -257,9 +259,10 @@ inline constexpr size_t repetitive_taps = [] {
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, kTs, design::BinomialFilter{.half_width = 2}); // 50 Hz at 10 kHz: N = 200
+ * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
+ * constexpr auto kRep = design::repetitive({.w0 = kGrid}, kTs, design::BinomialFilter{.half_width = 2}); // at 10 kHz: N = 200
  * static constinit Law<kRep, float> rc;                                   // delay buffer of N + 2 samples
- * float u = base.step(r, y) + rc.step(r - y);                             // plug-in correction
+ * float u = base.step(r, y) + rc.step(r - y); // base: the loop's own law, such as a PR; rc adds its correction
  * @endcode
  *
  * A design made at start-up, for example from a grid frequency measured at init, names its buffer's
@@ -315,9 +318,9 @@ inline constexpr size_t repetitive_taps = [] {
  * @note Compare with MATLAB®, which has no single builtin: the internal model is a delay loop,
  *       `N = round(2 * pi / (w0 * Ts))`, `w(k) = q * w(k-N) + e(k)` and
  *       `u_rc(k) = k_rc * q * w(k-N+m)`.
- * @see S. Hara, Y. Yamamoto, T. Omata, M. Nakano, "Repetitive Control System: A
- *      New Type Servo System for Periodic Exogenous Signals," IEEE TAC 33(7),
- *      1988, https://doi.org/10.1109/9.1274
+ * @see "Repetitive control system: a new type servo system for periodic exogenous signals"
+ *      (Hara, Yamamoto, Omata & Nakano, 1988), IEEE Trans. Automatic Control 33(7),
+ *      doi:10.1109/9.1274
  */
 template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
 constexpr RepetitiveResult<T, detail::repetitive_taps<Opts...>, MaxPeriod> repetitive(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -380,9 +383,10 @@ template<size_t M2, typename T, size_t M>
  *
  * @code
  * constexpr double kTs = 1e-4;
- * static constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, kTs); // 50 Hz at 10 kHz
+ * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
+ * static constexpr auto kRep = design::repetitive({.w0 = kGrid}, kTs); // at 10 kHz: N = 200
  * static constinit Law<kRep, float> rep;
- * // each tick:
+ * // each tick, beside base, the loop's own law (a PI, a PR):
  * const float base_u = base.step(r, y);
  * const float u = clamp(base_u + rep.step(r - y), lo, hi);
  * rep.back_calculate(u, base_u); // what the plant received, and the base's command
@@ -401,7 +405,7 @@ template<size_t M2, typename T, size_t M>
  * what it learned. `set_frequency(w0)` moves the period to a fundamental that drifts, a PLL's
  * estimate of the grid's, in whole samples; a longer period needs a buffer that holds it:
  * @code
- * static constexpr auto kRep = design::repetitive<220>({.w0 = 2.0 * pi * 50.0}, kTs, design::BinomialFilter{});
+ * static constexpr auto kRep = design::repetitive<220>({.w0 = kGrid}, kTs, design::BinomialFilter{});
  * static constinit Law<kRep, float>::Tunable rep; // room for 45 Hz and up at 10 kHz
  * if (!rep.set_frequency(w_grid)) { } // a PLL's 2π·f̂: refused past the buffer, nothing changed
  * @endcode

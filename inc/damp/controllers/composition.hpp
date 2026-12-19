@@ -7,19 +7,16 @@
 
 /**
  * @file composition.hpp
- * @brief SISO composition: cascade and switched controller / experiment paths.
+ * @brief SISO composition: Cascade runs an outer law around an inner one, and SwitchedController
+ *        hands one actuator between a normal law, an experiment, and a backup
  *
- * - Cascade — outer.step(r, y_outer) → inner.step(outer_u, y_inner), the outer law on every
- *   InnerTicks-th tick of the inner one
- * - SwitchedController — Normal | Experiment | Backup ownership of u
- *
- * SwitchedController stays on the SisoController concept so it nests and drops
- * into simulate_sampled / multi-rate harnesses, and is a SisoLaw itself. Cascade takes a distinct measurement for each loop
- * (step(r, y_outer, y_inner)) and is not a SisoController — one shared y would regulate the inner
- * loop to the outer measurement; its handover is track(u, r, y_outer, y_inner). Experiments
- * (relay, FRF drivers) that are not SisoControllers are not stored inside SwitchedController;
- * call SwitchedController::set_mode and feed the experiment yourself, or wrap a thin
- * SisoController adapter that holds the experiment output.
+ * `Cascade` takes a reading for each loop, `step(r, y_outer, y_inner)`, so it is not itself a SISO
+ * controller: one shared reading would regulate the inner loop to the outer one. Its outer law runs
+ * on one tick in N of the inner one with `design::InnerTicks{N}`, and its handover is
+ * `track(u, r, y_outer, y_inner)`. `SwitchedController` is a SISO controller and a SisoLaw, so it
+ * nests in a cascade, in another switch, and in `simulate_sampled`. An experiment that is not a SISO
+ * controller, such as a relay test or a frequency-response driver, runs outside it: switch to
+ * `SwitchMode::Experiment` and record each of its commands with `inject(u)`.
  *
  * @see concepts.hpp SisoController, SisoLaw
  */
@@ -57,13 +54,23 @@ namespace damp {
  * Built with `design::InnerTicks{N}`, the cascade runs its outer law on one tick in N, and the
  * inner law on every tick, on the outer command held in between: `step` is called at the inner
  * law's rate. It is the timing `design::close_loop` models with the same option, so an outer law
- * designed on that closed loop runs as it was designed:
+ * designed on that closed loop runs as it was designed. The outer design takes the closed inner
+ * loop as its plant, discrete at the outer period, in the form of `design::pid` without `Ts`:
  * @code
- * constexpr double kTs = 1e-4;  // the current loop's period
- * constexpr double kTsOuter = 1e-3;
- * static constexpr auto kSpeed = design::pid(design::Parallel{.Kp = 4.0, .Ki = 2.0}, kTsOuter);
- * static constexpr auto kCurrent = design::pid(design::Parallel{.Kp = 1.0, .Ki = 50.0}, kTs);
+ * // A DC motor, v to [i; ω]: its current loop at 10 kHz, and its speed loop at 1 kHz on it
+ * constexpr double     kTs = 1e-4; // the current loop's period
+ * constexpr StateSpace kMotor{
+ *     .A = Matrix{{-500.0, -50.0}, {100.0, -2.0}},
+ *     .B = Matrix{{1000.0}, {0.0}},
+ *     .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+ * };
+ * static constexpr auto kCurrent = design::pid(design::Parallel{.Kp = 3.0, .Ki = 1500.0}, kTs);
+ * // The closed current loop, i held at its reference and ω read, sampled at one tick in 10
+ * static constexpr auto kInner = design::close_loop(kMotor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1},
+ *                                                   design::InnerTicks{10});
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 300.0, .mode = PIDMode::PI}); // at 1 ms
  * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * // each tick of the current loop: v = cascade.step(w_ref, w, i);
  * @endcode
  * Where both laws report a `sample_time()`, the outer law's must be N times the inner law's, to a
  * few ulps: otherwise `valid()` is false, and a cascade built under constant evaluation does not
@@ -102,6 +109,7 @@ namespace damp {
  * | inner_ticks() | the inner ticks per outer tick, `design::InnerTicks::per_outer_tick` |
  * | outer(), inner() | the two laws |
  *
+ * @see design::close_loop, which gives the closed inner loop as the plant of the outer design
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: anti-windup by conditional
  *      integration and by tracking, and bumpless transfer
  *
@@ -374,8 +382,12 @@ struct SwitchedLimits {
  * `Cascade` or another switch.
  *
  * @code
- * // Normal, Relay and Backup are SISO controllers, such as a PIController<float> or a Law<kRes, float>
- * static constinit SwitchedController<Normal, Relay, Backup> ctrl;
+ * constexpr double kTs = 0.01;
+ * constexpr design::ActuatorLimits kHeater{.lower = {0.0}, .upper = {100.0}};
+ * static constexpr auto kNormal = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.5}, kTs, kHeater);
+ * static constexpr auto kTest = design::pid(design::Parallel{.Kp = 1.0}, kTs, kHeater);           // a P law for a test
+ * static constexpr auto kBackup = design::pid(design::Parallel{.Kp = 0.5, .Ki = 0.05}, kTs, kHeater); // slow and safe
+ * static constinit SwitchedController<Law<kNormal, float>, Law<kTest, float>, Law<kBackup, float>> ctrl;
  * // each tick:
  * float u = ctrl.step(r, y);
  * // on a fault:
