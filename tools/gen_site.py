@@ -163,6 +163,9 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
     "Eigenvalues and singular values": [],
     "Matrix functions": ["expm", "sqrt", "log", "pow", "sin", "cos", "sincos", "sinh", "cosh", "det", "rank"],
     "Riccati and Lyapunov equations": ["dare", "care", "lyap", "dlyap"],
+    "Frequency response and margins": ["bode", "loop_response", "loop_metrics", "disk_margin", "nyquist", "nichols", "sigma"],
+    "Simulation": ["simulate", "simulate_sampled", "simulate_lti", "simulate_state_feedback", "simulate_discrete"],
+    "Integrators and cached ZOH": ["fixed_solve", "adaptive_solve", "simulate_cached_zoh"],
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: laws and estimators"]
@@ -2229,7 +2232,7 @@ def function_rows(fs: list[ET.Element], c: Corpus) -> str:
         docs = [(p.findtext("name") or "", stopped(inlines(p, c))) for p in f.findall("doc/params/param")]
         inner += table(["Argument", "Meaning"], [[f"<code>{esc(n)}</code>", t] for n, t in docs]) if docs else ""
         ret = f.find("doc/returns/returns")
-        inner += f"<p>Returns: {inlines(ret, c)}</p>" if ret is not None else ""
+        inner += f"<p>Returns: {stopped(inlines(ret, c))}</p>" if ret is not None else ""
         inner += "".join(f"<h4>{t}</h4>{blocks(secs[t], c)}" for t in SECTIONS if t in secs)
         inner += "".join(block(a, c) for a in secs.get("MATLAB", []))
         for title, entries in zip(("References", "See also"), sees([f], c)):
