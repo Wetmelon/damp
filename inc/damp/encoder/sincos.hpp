@@ -97,7 +97,7 @@ struct SinCosSample {
  * // A sin/cos encoder whose zero crossings clock a hardware counter, 4 counts a period, at 10 kHz
  * constexpr double                   kTs = 1e-4; // [s]
  * constexpr SinCosCalibration<float> kTrim{.cos_gain = 0.98f};
- * static constinit EncoderTracker    tracker{design::encoder_tracker({.bandwidth = 500.0}, kTs).as<float>()};
+ * static constinit EncoderTracker    tracker{design::encoder_tracker({.natural_frequency = 500.0}, kTs).as<float>()};
  *
  * float speed(float adc_sin, float adc_cos, int64_t timer_count) { // each tick, in periods a second
  *     const auto s = decode_sincos(adc_sin, adc_cos, kTrim);        // the phase in the period
