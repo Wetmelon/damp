@@ -89,7 +89,7 @@ struct runtime_estimator {
 /** @brief An ObserverResult, any kind, runs as the FixedGainObserver of its sizes (its fixed gain M), in the runtime's scalar @p T. */
 template<size_t NXK, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, FilterStart S, typename T>
 struct runtime_estimator<design::ObserverResult<NXK, NU, NY, U, NW, NV, ND, Spec, OP, S>, T> {
-    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, OP, ND == 0, false, S.estimate>>; ///< The observer and the disturbance, about the design's point where it took one, holding its InitialEstimate's x̂₀; the law holds the box on d̂ (without d, the default's type)
+    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, OP, ND == 0, false, starts_estimate(S)>>; ///< The observer and the disturbance, about the design's point where it took one, holding its InitialEstimate's x̂₀; the law holds the box on d̂ (without d, the default's type)
 };
 
 /** @brief The runtime of a design's filter half (`Filter`: an ObserverResult or NoEstimator), in the scalar @p T. */

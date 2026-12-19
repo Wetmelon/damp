@@ -142,7 +142,7 @@ BLOCKS: dict[str, list[str]] = {
 BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
     "Disturbance model": ["Disturbance"],
-    "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
+    "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "ArrivalCost"],
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
@@ -263,7 +263,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
-        ("Estimators", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "RecursiveArrival"]),
+        ("Estimators", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "RecursiveArrival"]),
         ("Delays", ["InputDelay", "OutputDelay"]),
         ("Closed inner loops", ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"]),
         ("MPC terminal set and solver", ["DareCost", "InvariantSet", "TerminalCost", "QPIterations"]),
@@ -348,6 +348,8 @@ REDIRECTS = {
     "spec.TickJitter.html": "option.TickJitter.html",
     "runtime.RobustExactDifferentiator.html": "runtime.ExactDifferentiator.html",  # renamed for its design (#552)
     "option.MeasuredOutputs.html": "option.OuterOutputs.html",  # named for its loop (#555)
+    "design.lowpass_sections.html": "design.lowpass.html",  # the same sections, one spelling (#557)
+    "design.highpass_sections.html": "design.highpass.html",
 }
 
 
@@ -390,7 +392,7 @@ CATEGORY_NOTES = {
     "Limits": "Bounds on the command and its slew rate, an MPC's constraints on outputs and states, bounds on an estimate (a disturbance, an operating point, parameters, a frequency), and caps on what an LQ gain asks of one state.",
     "Reference and handover": "What a law holds at its reference (integral action, tracked outputs, a PID's setpoint weights), and the bumpless return after track().",
     "Disturbances": "Models of an unmeasured disturbance that a filter estimates, one of four per design, and a measured disturbance fed forward.",
-    "Estimators": "A filter's gain, one of a noise, error poles, or a gain you give, a recursive estimator's start, a DOB's deadband, and an MHE's arrival weight.",
+    "Estimators": "A filter's gain, one of a noise, error poles, or a gain you give, an estimator's start and a Kalman filter's starting covariance, a DOB's deadband, and an MHE's arrival weight.",
     "Delays": "The time from a reading to its command reaching the plant, and the age of a late reading, modeled in the sampled design.",
     "Closed inner loops": "In a cascade: the inner references the outer command drives, the plant outputs each law reads, and the inner ticks per outer tick.",
     "MPC terminal set and solver": "How an MPC's horizon ends, one of the DARE cost, a terminal set, or an output weight, and the QP's iteration cap.",

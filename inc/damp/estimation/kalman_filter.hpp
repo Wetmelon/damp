@@ -53,16 +53,32 @@ enum class KalmanSlot : uint8_t {
  *        parameter of design::ObserverResult, so that a runtime on members holds x̂₀ only where the
  *        design gave one
  */
-struct FilterStart {
-    bool estimate = false;   ///< An InitialEstimate gave x̂₀: the result holds it as x0
-    bool covariance = false; ///< An InitialCovariance gave P₀: the result holds it as P0 (a Kalman design's)
+enum class FilterStart : uint8_t {
+    none = 0,       ///< 0 (or the point) and the steady-state P
+    estimate = 1,   ///< An InitialEstimate gave x̂₀: the result holds it as x0
+    covariance = 2, ///< An InitialCovariance gave P₀: the result holds it as P0 (a Kalman design's)
+    both = 3,       ///< Both
 };
+
+/** @brief The FilterStart of a design that gave an InitialEstimate (@p estimate) and an InitialCovariance (@p covariance). */
+[[nodiscard]] constexpr FilterStart filter_start(bool estimate, bool covariance) {
+    return static_cast<FilterStart>((estimate ? 1U : 0U) | (covariance ? 2U : 0U));
+}
+
+/** @brief Whether a design of FilterStart @p s gave an InitialEstimate. */
+[[nodiscard]] constexpr bool starts_estimate(FilterStart s) { return (static_cast<unsigned>(s) & 1U) != 0U; }
+
+/** @brief Whether a design of FilterStart @p s gave an InitialCovariance. */
+[[nodiscard]] constexpr bool starts_covariance(FilterStart s) { return (static_cast<unsigned>(s) & 2U) != 0U; }
 
 } // namespace detail
 
 namespace design {
 namespace detail {
 
+using ::damp::detail::filter_start;
+using ::damp::detail::starts_covariance;
+using ::damp::detail::starts_estimate;
 using ::damp::detail::FilterStart;
 using ::damp::detail::KalmanSlot;
 
@@ -456,24 +472,24 @@ struct ObserverLimits {
  * @see "Optimal State Estimation" (Simon, 2006), §5.3
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, typename Spec = kind::KalmanNoise, auto OP = false, detail::FilterStart S = {}>
+template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, typename Spec = kind::KalmanNoise, auto OP = false, detail::FilterStart S = detail::FilterStart::none>
 struct [[nodiscard]] ObserverResult {
     static_assert(
         damp::is_same_v<Spec, kind::KalmanNoise> || damp::is_same_v<Spec, kind::ObserverPoles> || damp::is_same_v<Spec, kind::ObserverGain>,
         "A filter's gain spec is a KalmanNoise, ObserverPoles or an ObserverGain: Spec is its kind."
     );
     static_assert(detail::point_parameter<OP>(), "A filter design's last parameter is the operating point it runs about: false for none, or the detail::PointPlant it is of, which design::observer and design::kalman deduce.");
-    static constexpr bool               kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;                                  ///< The steady-state Kalman gain: the noise and P are stored
-    static constexpr bool               kPoint = detail::about_point<OP>;                                                    ///< The design runs about an operating point
-    static constexpr auto               kAbout = OP;                                                                         ///< The point parameter itself, for a runtime's store: false, or the plant
-    static constexpr detail::PointPlant kPlant = detail::plant_about<OP>();                                                  ///< The plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point)
-    using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::KalmanSlot::filter_process_noise>;                ///< Q, or none
-    using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::KalmanSlot::filter_reading_noise>;                ///< R, or none
-    using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::KalmanSlot::filter_covariance>;                     ///< P, or none
-    using Point = detail::maybe<kPoint, OperatingPoint<NX - ND, NU, NY, T>, detail::KalmanSlot::filter_point>;               ///< The operating point, or none
-    static constexpr detail::FilterStart kStart = S;                                                                         ///< What the runtime starts from beyond 0 and P
-    using Start = detail::maybe<S.estimate, ColVec<NX, T>, detail::KalmanSlot::filter_start>;                                ///< x̂₀ less the point, or none
-    using StartCovariance = detail::maybe<kKalman && S.covariance, Matrix<NX, NX, T>, detail::KalmanSlot::filter_start_cov>; ///< P₀, or none
+    static constexpr bool               kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;                                                  ///< The steady-state Kalman gain: the noise and P are stored
+    static constexpr bool               kPoint = detail::about_point<OP>;                                                                    ///< The design runs about an operating point
+    static constexpr auto               kAbout = OP;                                                                                         ///< The point parameter itself, for a runtime's store: false, or the plant
+    static constexpr detail::PointPlant kPlant = detail::plant_about<OP>();                                                                  ///< The plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point)
+    using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::KalmanSlot::filter_process_noise>;                                ///< Q, or none
+    using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::KalmanSlot::filter_reading_noise>;                                ///< R, or none
+    using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::KalmanSlot::filter_covariance>;                                     ///< P, or none
+    using Point = detail::maybe<kPoint, OperatingPoint<NX - ND, NU, NY, T>, detail::KalmanSlot::filter_point>;                               ///< The operating point, or none
+    static constexpr detail::FilterStart kStart = S;                                                                                         ///< What the runtime starts from beyond 0 and P
+    using Start = detail::maybe<detail::starts_estimate(S), ColVec<NX, T>, detail::KalmanSlot::filter_start>;                                ///< x̂₀ less the point, or none
+    using StartCovariance = detail::maybe<kKalman && detail::starts_covariance(S), Matrix<NX, NX, T>, detail::KalmanSlot::filter_start_cov>; ///< P₀, or none
 
     /** @brief The design in another scalar: as<U>()'s type. */
     template<typename U>
@@ -532,7 +548,7 @@ struct [[nodiscard]] ObserverResult {
  * @brief The steady-state Kalman filter's design: ObserverResult of the Kalman kind, design::kalman's
  *        result (and design::observer's with a KalmanNoise)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, auto OP = false, detail::FilterStart S = {}>
+template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, auto OP = false, detail::FilterStart S = detail::FilterStart::none>
 using KalmanResult = ObserverResult<NX, NU, NY, T, NW, NV, ND, kind::KalmanNoise, OP, S>;
 
 
@@ -606,7 +622,7 @@ struct HeldKalman {
 /** @brief The covariance a Kalman design's recursive filter starts from: its InitialCovariance's P₀, else its steady-state P. */
 template<typename R>
 [[nodiscard]] constexpr auto start_covariance_of(const R& result) {
-    if constexpr (R::kStart.covariance) {
+    if constexpr (starts_covariance(R::kStart)) {
         return result.P0;
     } else {
         return result.P;
@@ -616,7 +632,7 @@ template<typename R>
 /** @brief The estimate a filter design's runtime starts from, as it stores it: its InitialEstimate's x̂₀ less the point, else 0. */
 template<typename R>
 [[nodiscard]] constexpr auto start_estimate_of(const R& result) {
-    if constexpr (R::kStart.estimate) {
+    if constexpr (starts_estimate(R::kStart)) {
         return result.x0;
     } else {
         return ColVec<decltype(result.L)::rows(), damp::remove_cvref_t<decltype(result.sys.Ts)>>{};
@@ -856,7 +872,7 @@ struct KalmanFilter {
         }
         start_covariance(result.success ? detail::start_covariance_of(result) : Matrix<NX, NX, U>::identity());
         hold_start();
-        start_.absolute = S.estimate;
+        start_.absolute = detail::starts_estimate(S);
     }
 
     /**
