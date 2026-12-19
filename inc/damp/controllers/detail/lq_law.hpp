@@ -347,14 +347,14 @@ struct LqMatrices {
  */
 template<const auto& Res, typename T, bool Constant>
 struct LqStore : LqMatrices<Res, T> {
-    using Matrices = LqMatrices<Res, T>;                                       ///< The design's matrices
-    static constexpr bool constant = Constant;                                 ///< The matrices are constants of the type
-    static constexpr bool checked = true;                                      ///< The design was checked where the Law is declared: valid() is true
-    static constexpr bool feedforward = Matrices::kFeedforward;                ///< The target takes y_ref
-    static constexpr bool actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
-    static constexpr bool integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
-    static constexpr bool disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
-    static constexpr bool pairing_held = false;                                ///< Whether the integrators are paired with inputs is the design's, Matrices::kPaired
+    using Matrices = LqMatrices<Res, T>;                                          ///< The design's matrices
+    static constexpr bool    constant = Constant;                                 ///< The matrices are constants of the type
+    static constexpr Checked checked = Checked::where_declared;                   ///< The design was checked where the Law is declared: valid() is true
+    static constexpr bool    feedforward = Matrices::kFeedforward;                ///< The target takes y_ref
+    static constexpr bool    actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
+    static constexpr bool    integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
+    static constexpr bool    disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
+    static constexpr bool    pairing_held = false;                                ///< Whether the integrators are paired with inputs is the design's, Matrices::kPaired
 
     template<size_t, size_t, typename>
     using K = OnDesign<Matrices::kK, Constant>; ///< The gain

@@ -397,11 +397,11 @@ struct RLSState {
 namespace detail {
 
 /** @brief An RLS's gains, limits, and θ₀: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<size_t NP, typename T, bool Limited = true, bool Checked = false>
+template<size_t NP, typename T, bool Limited = true, Checked C = Checked::at_run_time>
 struct RLSGainSet {
-    using scalar = scalar_type_t<T>;         ///< The real scalar of T
-    static constexpr bool limited = Limited; ///< The box on θ is held
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    using scalar = scalar_type_t<T>;            ///< The real scalar of T
+    static constexpr bool    limited = Limited; ///< The box on θ is held
+    static constexpr Checked checked = C;       ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     design::RLSGains<scalar>                                  gains{};               ///< The memory τ and prior p₀
     scalar                                                    lambda{scalar{1}};     ///< λ = exp(−Ts/τ)
@@ -412,9 +412,9 @@ struct RLSGainSet {
 };
 
 /** @brief The gain set of an RLS's design @p r, with the box @p Limited holds. */
-template<bool Limited = true, bool Checked = false, size_t NP, typename T>
-[[nodiscard]] constexpr RLSGainSet<NP, T, Limited, Checked> rls_gain_set(const design::RLSResult<NP, T>& r) {
-    RLSGainSet<NP, T, Limited, Checked> set{.gains = r.gains, .lambda = r.lambda, .inv_lambda = inverse_forgetting_factor(r.lambda), .Ts = r.Ts, .theta0 = r.theta0};
+template<bool Limited = true, Checked C = Checked::at_run_time, size_t NP, typename T>
+[[nodiscard]] constexpr RLSGainSet<NP, T, Limited, C> rls_gain_set(const design::RLSResult<NP, T>& r) {
+    RLSGainSet<NP, T, Limited, C> set{.gains = r.gains, .lambda = r.lambda, .inv_lambda = inverse_forgetting_factor(r.lambda), .Ts = r.Ts, .theta0 = r.theta0};
     static_cast<void>(take_estimate_box(set.limits, r.limits.parameters)); // a design's box is one
     return set;
 }
@@ -683,9 +683,9 @@ struct law_family<design::RLSResult<NP, U>> : gain_set_family {
     /** @brief Returns the design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = RLSGainSet<NP, T, bounds_anything(Res.limits.parameters), true>;
+        using Set = RLSGainSet<NP, T, bounds_anything(Res.limits.parameters), Checked::where_declared>;
         const auto d = Res.template as<T>();
-        return d.success ? damp::optional<Set>{rls_gain_set<Set::limited, true>(d)} : damp::nullopt;
+        return d.success ? damp::optional<Set>{rls_gain_set<Set::limited, Checked::where_declared>(d)} : damp::nullopt;
     }
 };
 

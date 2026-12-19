@@ -241,9 +241,9 @@ template<typename R>
  *
  * The numerator and the denominator at z = 1 in place of b1 and a1, as in BiquadSet.
  */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct FirstOrderSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     T b0{T{0}};   ///< On x[n] − x[n−1]
     T b_dc{T{0}}; ///< b0 + b1, the numerator at z = 1, on x[n−1]
@@ -257,13 +257,13 @@ struct FirstOrderSet {
  * The sums are the design's, b_dc and a_dc, rounded to T once. Refused, too, where T loses the margin
  * 1 − a1 = 2 − a_dc that the set holds (margin_kept).
  */
-template<typename T, bool Checked = false, typename U>
-[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, Checked>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
-    const auto                      sums = kept_sums(design);
-    const FirstOrderSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .Ts = static_cast<T>(design.Ts)};
-    const U                         nyquist = U{2} - static_cast<U>(assoc_barrier(set.a_dc));
-    const bool                      finite = damp::isfinite(set.b0) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc);
-    const bool                      runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(design.a1, U{0}).nyquist, nyquist);
+template<typename T, Checked C = Checked::at_run_time, typename U>
+[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, C>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
+    const auto                sums = kept_sums(design);
+    const FirstOrderSet<T, C> set{.b0 = static_cast<T>(design.b0), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .Ts = static_cast<T>(design.Ts)};
+    const U                   nyquist = U{2} - static_cast<U>(assoc_barrier(set.a_dc));
+    const bool                finite = damp::isfinite(set.b0) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc);
+    const bool                runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(design.a1, U{0}).nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
 
@@ -445,7 +445,7 @@ struct law_family<design::FirstOrderSectionResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return first_order_set<T, true>(Res);
+        return first_order_set<T, Checked::where_declared>(Res);
     }
 };
 

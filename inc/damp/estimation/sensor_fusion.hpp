@@ -115,9 +115,9 @@ template<typename T>
 }
 
 /** @brief An orientation filter's gain set: its design's gains @p G and navigation frame, members of the runtime or constants of a `constexpr` design's Law. */
-template<typename G, bool Checked = false>
+template<typename G, Checked C = Checked::at_run_time>
 struct AttitudeGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     G        gains{};              ///< The gains
     NavFrame frame{NavFrame::NED}; ///< The navigation frame the orientation is in
@@ -1194,10 +1194,10 @@ MadgwickFilter(const design::MadgwickResult<T>&) -> MadgwickFilter<T>;
 namespace detail {
 
 /** @brief A MahonyFilter's gains and frame: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>, whose structure leaves the bias estimate out at Ki = 0. */
-template<typename T, bool Integral = true, bool Checked = false>
+template<typename T, bool Integral = true, Checked C = Checked::at_run_time>
 struct MahonyGainSet {
-    static constexpr bool checked = Checked;   ///< A `constexpr` design's, checked where its Law is declared: valid() is true
-    static constexpr bool integral = Integral; ///< The estimate of the gyroscope's bias is held
+    static constexpr Checked checked = C;         ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+    static constexpr bool    integral = Integral; ///< The estimate of the gyroscope's bias is held
 
     design::MahonyGains<T> gains{};              ///< Kp and Ki
     NavFrame               frame{NavFrame::NED}; ///< The navigation frame the orientation is in
@@ -1466,10 +1466,10 @@ struct law_family<design::ComplementaryResult<U, E>> : gain_set_family {
     [[nodiscard]] static constexpr auto gain_set() {
         const auto gains = Res.gains.template as<T>();
         if constexpr (damp::is_same_v<E, design::ScalarEstimate>) {
-            using Set = PlainGainSet<design::ComplementarySpec<T>, true>;
+            using Set = PlainGainSet<design::ComplementarySpec<T>, Checked::where_declared>;
             return damp::finite_positive(gains.tau) ? damp::optional<Set>{Set{.gains = gains}} : damp::nullopt;
         } else {
-            using Set = AttitudeGainSet<design::ComplementarySpec<T>, true>;
+            using Set = AttitudeGainSet<design::ComplementarySpec<T>, Checked::where_declared>;
             return damp::finite_positive(gains.tau) ? damp::optional<Set>{Set{.gains = gains, .frame = Res.frame}} : damp::nullopt;
         }
     }
@@ -1483,7 +1483,7 @@ struct law_family<design::MadgwickResult<U>> : gain_set_family {
     /** @brief The design's set: β and the frame. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = AttitudeGainSet<design::MadgwickGains<T>, true>;
+        using Set = AttitudeGainSet<design::MadgwickGains<T>, Checked::where_declared>;
         const auto g = Res.gains.template as<T>();
         return damp::finite_positive(g.beta) ? damp::optional<Set>{Set{.gains = g, .frame = Res.frame}} : damp::nullopt;
     }
@@ -1497,7 +1497,7 @@ struct law_family<design::MahonyResult<U>> : gain_set_family {
     /** @brief The design's set: Kp, Ki, and the frame. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = MahonyGainSet<T, (Res.gains.Ki != U{0}), true>;
+        using Set = MahonyGainSet<T, (Res.gains.Ki != U{0}), Checked::where_declared>;
         const auto g = Res.gains.template as<T>();
         return (damp::finite_positive(g.Kp) && damp::finite_non_negative(g.Ki)) ? damp::optional<Set>{Set{.gains = g, .frame = Res.frame}} : damp::nullopt;
     }

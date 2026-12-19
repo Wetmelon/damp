@@ -1556,7 +1556,7 @@ struct StateFeedforward {
     }
 
 private:
-    [[no_unique_address]] detail::Validity<Store::constant> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law
+    [[no_unique_address]] detail::Validity<Store::constant ? detail::Checked::where_declared : detail::Checked::at_run_time> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law
 
     /** @brief Whether @p result is a design the stores can hold: it succeeded, every entry is finite, and each map fits its store. */
     template<typename U, auto OP>
@@ -1829,7 +1829,7 @@ struct OutputInverse {
     constexpr void reset() { zero_dynamics_state = ColVec<NX, T>{}; }
 
 private:
-    [[no_unique_address]] detail::Validity<Store::constant> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law
+    [[no_unique_address]] detail::Validity<Store::constant ? detail::Checked::where_declared : detail::Checked::at_run_time> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law
 
     /** @brief Whether @p result is a design the stores can hold: it succeeded, every entry is finite, and each map fits its store. */
     template<typename U, auto OP>

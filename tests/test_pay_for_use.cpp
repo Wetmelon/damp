@@ -132,7 +132,7 @@ TEST_SUITE("Pay for what you use") {
         static_assert(sizeof(Law<kLqrBare, float>::Tunable) < sizeof(Law<kLqrBox, float>::Tunable));
         static_assert(sizeof(Law<kLqrBare, float>) == sizeof(Law<kLqrBox, float>));
         //! The flag valid() reads takes no room on a checked design's law.
-        static_assert(std::is_empty_v<detail::Validity<true>> && !std::is_empty_v<detail::Validity<false>>);
+        static_assert(std::is_empty_v<detail::Validity<detail::Checked::where_declared>> && !std::is_empty_v<detail::Validity<detail::Checked::at_run_time>>);
         static_assert(!detail::holds_actuator_limit_v<Law<kPidBare, float>> && !detail::holds_move_limit_v<Law<kPidBare, float>>);
         static_assert(detail::holds_actuator_limit_v<Law<kPidAll, float>> && detail::holds_move_limit_v<Law<kPidAll, float>>);
         static_assert(detail::holds_actuator_limit_v<Law<kPidBare, float>::Dense> && detail::holds_move_limit_v<Law<kPidBare, float>::Dense>);

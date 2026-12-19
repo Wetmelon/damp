@@ -15,6 +15,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/law.hpp"
 #include "damp/math/math.hpp"
 
@@ -60,9 +61,9 @@ template<typename T>
  * set_gains refuses one other than 0.
  */
 struct ESCStructure {
-    SisoShape siso{.actuator = true, .actuator_rate = false, .checked = false}; ///< The ActuatorLimits' box on the applied input (no move limit), and whether the design was checked
-    bool      operating_point{true};                                            ///< The OperatingPointLimits' box on û
-    bool      low_pass{true};                                                   ///< The gradient's low-pass: left out at lp_omega = 0
+    SisoShape siso{.actuator = true, .actuator_rate = false, .checked = Checked::at_run_time}; ///< The ActuatorLimits' box on the applied input (no move limit), and whether the design was checked
+    bool      operating_point{true};                                                           ///< The OperatingPointLimits' box on û
+    bool      low_pass{true};                                                                  ///< The gradient's low-pass: left out at lp_omega = 0
 };
 
 /** @brief The structure of the `constexpr` extremum-seeking design `r`: the limits it bounds, its low-pass where its corner is not 0, checked. */
@@ -70,7 +71,7 @@ template<typename Result>
 [[nodiscard]] constexpr ESCStructure esc_structure(const Result& r) {
     using U = damp::remove_cvref_t<decltype(r.gains.lp_omega)>;
     return {
-        .siso = {.actuator = bounds_anything(r.limits.actuator), .actuator_rate = false, .checked = true},
+        .siso = {.actuator = bounds_anything(r.limits.actuator), .actuator_rate = false, .checked = Checked::where_declared},
         .operating_point = bounds_anything(r.limits.operating_point),
         .low_pass = r.gains.lp_omega != U{0},
     };

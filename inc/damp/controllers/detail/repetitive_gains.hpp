@@ -14,6 +14,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {
@@ -41,9 +42,9 @@ template<typename T>
  *
  * @tparam Gains design::RepetitiveGains in the runtime's scalar
  */
-template<typename Gains, bool Checked = false>
+template<typename Gains, Checked C = Checked::at_run_time>
 struct RepetitiveGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     Gains                  gains{}; ///< The period N, the gain k_rc, the taps of Q and the lead m
     typename Gains::scalar Ts{};    ///< [s] The sample period, which set_frequency reads the period at

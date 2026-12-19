@@ -57,9 +57,9 @@ template<typename T, typename Outer, typename Inner>
 }
 
 /** @brief The operator's data. */
-template<typename T, bool Checked = false>
+template<typename T, detail::Checked C = detail::Checked::at_run_time>
 struct ChainSet {
-    static constexpr bool checked = Checked;
+    static constexpr detail::Checked checked = C;
 
     T weight{};
 
@@ -128,6 +128,6 @@ struct damp::detail::law_family<damp::test::ChainResult<U, Outer, Inner>> : comp
     using runtime = damp::test::Chain<T, composite_store_t<Res, T, Gains, damp::test::ChainSet<T>>>;
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return damp::test::ChainSet<T, true>::of(Res);
+        return damp::test::ChainSet<T, Checked::where_declared>::of(Res);
     }
 };

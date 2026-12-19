@@ -275,10 +275,10 @@ template<typename Input>
  *
  * @tparam Washout Its quadrature generators hold a washout: false on the Law of a PositiveSequence without reject_dc
  */
-template<typename T, template<typename> class Input, bool Washout = true, bool Checked = false>
+template<typename T, template<typename> class Input, bool Washout = true, Checked C = Checked::at_run_time>
 struct PLLGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
-    static constexpr bool washout = Washout; ///< Its quadrature generators hold a washout
+    static constexpr Checked checked = C;       ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+    static constexpr bool    washout = Washout; ///< Its quadrature generators hold a washout
 
     design::PLLSpec<T>         gains{};  ///< f, ω_n, and ζ
     design::FrequencyLimits<T> limits{}; ///< The band as given [Hz]
@@ -1106,7 +1106,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = PLLGainSet<T, Input, pll_rejects_dc(Res.input), true>;
+        using Set = PLLGainSet<T, Input, pll_rejects_dc(Res.input), Checked::where_declared>;
         const auto d = Res.template as<T>();
         return pll_offset_box(d.gains, d.limits, d.input, d.Ts) ? damp::optional{Set{.gains = d.gains, .limits = d.limits, .input = d.input}} : damp::nullopt;
     }

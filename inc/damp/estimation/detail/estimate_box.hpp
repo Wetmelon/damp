@@ -40,9 +40,9 @@ namespace damp {
 namespace detail {
 
 /** @brief A gain set that is a design's gains @p G and nothing else (a Madgwick filter's β). */
-template<typename G, bool Checked = false>
+template<typename G, Checked C = Checked::at_run_time>
 struct PlainGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     G gains{}; ///< The gains
 };

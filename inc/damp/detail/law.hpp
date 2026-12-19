@@ -38,8 +38,17 @@ template<bool present, typename Feature, auto slot>
 using maybe = damp::conditional_t<present, Feature, Off<slot>>;
 
 /**
+ * @brief Where a law's design is checked: at run time, which its runtime keeps the answer of, or
+ *        where its Law is declared, a `constexpr` design's, whose valid() is the constant true
+ */
+enum class Checked : uint8_t {
+    at_run_time,    ///< The runtime checks its design and keeps the answer: valid() reports it
+    where_declared, ///< A `constexpr` design's Law<kRes, T> or ::Tunable: a failed design does not compile
+};
+
+/**
  * @brief Whether a law runs, as its tick tests it: a flag the runtime sets from its design, or,
- *        @p Checked, always true in no storage and no code
+ *        checked where declared (@p C), always true in no storage and no code
  *
  * The runtime checks its design at run time and keeps the answer: valid() reports it and the tick
  * returns 0 when it is false. It starts false: a runtime default-constructed has no design to run
@@ -48,7 +57,7 @@ using maybe = damp::conditional_t<present, Feature, Off<slot>>;
  * so their flag is the constant true and the tick's test folds away. It reads and assigns as the
  * bool it stands for.
  */
-template<bool Checked>
+template<Checked C>
 struct Validity {
     bool value{false}; ///< Whether the law runs
 
@@ -67,7 +76,7 @@ struct Validity {
 
 /** @brief A `constexpr` design's: always true, no storage. */
 template<>
-struct Validity<true> {
+struct Validity<Checked::where_declared> {
     /** @brief Checked where the law is declared: nothing to keep. */
     constexpr explicit Validity(bool /*runs*/ = false) {}
 

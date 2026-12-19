@@ -874,7 +874,7 @@ struct law_family<design::SmithPredictorResult<U, N, About>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = Res.template as<T>();
-        return smith_gain_set<N, true, (d.b_stale != T{0})>(d.a, d.b, d.b_fresh, d.b_stale, d.delay_samples);
+        return smith_gain_set<N, Checked::where_declared, (d.b_stale != T{0})>(d.a, d.b, d.b_fresh, d.b_stale, d.delay_samples);
     }
 };
 

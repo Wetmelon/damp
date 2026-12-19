@@ -184,9 +184,9 @@ namespace detail {
  * The numerator and the denominator at z = 1 in place of b1 and a1, and 1 − a2 in place of a2: each small where
  * the poles are next to the unit circle, and held with its own relative precision (Biquad).
  */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct BiquadSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     T b0{T{0}};           ///< On x[n] − x[n−1]
     T b2{T{0}};           ///< On −(x[n−1] − x[n−2])
@@ -215,23 +215,23 @@ template<typename U>
  * the gain its design formed, which its taps hold only to ε (#528). Refused, too, where T loses the margin
  * 1 − a1 + a2 = 2·(2 − (1 − a2)) − a_dc that the set holds (within_half).
  */
-template<typename T, bool Checked = false, typename U>
-[[nodiscard]] constexpr damp::optional<BiquadSet<T, Checked>> biquad_set(const design::BiquadResult<U>& design) {
-    const auto                  margins = section_margins(design.a1, design.a2);
-    const auto                  sums = kept_sums(design);
-    const BiquadSet<T, Checked> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .one_minus_a2 = static_cast<T>(kept_one_minus_a2(design)), .Ts = static_cast<T>(design.Ts)};
-    const U                     nyquist = assoc_barrier(U{2} * assoc_barrier(U{2} - static_cast<U>(assoc_barrier(set.one_minus_a2)))) - static_cast<U>(assoc_barrier(set.a_dc));
-    const bool                  finite = damp::isfinite(set.b0) && damp::isfinite(set.b2) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc) && damp::isfinite(set.one_minus_a2);
-    const bool                  runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(margins.nyquist, nyquist);
+template<typename T, Checked C = Checked::at_run_time, typename U>
+[[nodiscard]] constexpr damp::optional<BiquadSet<T, C>> biquad_set(const design::BiquadResult<U>& design) {
+    const auto            margins = section_margins(design.a1, design.a2);
+    const auto            sums = kept_sums(design);
+    const BiquadSet<T, C> set{.b0 = static_cast<T>(design.b0), .b2 = static_cast<T>(design.b2), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .one_minus_a2 = static_cast<T>(kept_one_minus_a2(design)), .Ts = static_cast<T>(design.Ts)};
+    const U               nyquist = assoc_barrier(U{2} * assoc_barrier(U{2} - static_cast<U>(assoc_barrier(set.one_minus_a2)))) - static_cast<U>(assoc_barrier(set.a_dc));
+    const bool            finite = damp::isfinite(set.b0) && damp::isfinite(set.b2) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc) && damp::isfinite(set.one_minus_a2);
+    const bool            runs = design.template as<T>().success && damp::finite_positive(set.Ts) && finite && margin_kept(margins.nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
 
 /** @brief The coefficients of every section of the cascade @p r in the scalar @p T: nullopt where one is refused (biquad_set), or is at another period than the cascade's. */
-template<typename T, bool Checked = false, size_t NS, typename U>
-[[nodiscard]] constexpr damp::optional<damp::array<BiquadSet<T, Checked>, NS>> biquad_sets(const design::SecondOrderSectionsResult<NS, U>& r) {
-    damp::array<BiquadSet<T, Checked>, NS> out{};
+template<typename T, Checked C = Checked::at_run_time, size_t NS, typename U>
+[[nodiscard]] constexpr damp::optional<damp::array<BiquadSet<T, C>, NS>> biquad_sets(const design::SecondOrderSectionsResult<NS, U>& r) {
+    damp::array<BiquadSet<T, C>, NS> out{};
     for (size_t i = 0; i < NS; ++i) {
-        const auto set = biquad_set<T, Checked>(r.sections[i]);
+        const auto set = biquad_set<T, C>(r.sections[i]);
         if (!r.success || !set || set->Ts != static_cast<T>(r.Ts)) {
             return damp::nullopt;
         }
@@ -800,7 +800,7 @@ struct law_family<design::BiquadResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return biquad_set<T, true>(Res);
+        return biquad_set<T, Checked::where_declared>(Res);
     }
 };
 
@@ -812,7 +812,7 @@ struct law_family<design::SecondOrderSectionsResult<NS, U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return biquad_sets<T, true>(Res);
+        return biquad_sets<T, Checked::where_declared>(Res);
     }
 };
 

@@ -747,7 +747,7 @@ struct law_family<design::RepetitiveResult<U, M, P>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = Res.template as<T>();
-        return damp::optional{RepetitiveGainSet<design::RepetitiveGains<T, repetitive_side_taps<Res>()>, true>{repetitive_gains_in<repetitive_side_taps<Res>()>(d.gains), d.Ts}};
+        return damp::optional{RepetitiveGainSet<design::RepetitiveGains<T, repetitive_side_taps<Res>()>, Checked::where_declared>{repetitive_gains_in<repetitive_side_taps<Res>()>(d.gains), d.Ts}};
     }
 };
 

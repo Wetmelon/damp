@@ -144,7 +144,7 @@ struct HeldObserver {
     static constexpr bool          point = about_point<Point>;                   ///< The observer runs about an operating point, held as members
     static constexpr auto          about = Point;                                ///< The point parameter itself
     static constexpr PointPlant    plant = plant_about<Point>();                 ///< The plant the point is of (zeros without one)
-    static constexpr bool          checked = false;                              ///< The design is checked at run time: valid() reports it
+    static constexpr Checked       checked = Checked::at_run_time;               ///< The design is checked at run time: valid() reports it
     static constexpr bool          feedthrough = true;                           ///< D is held, any value: the observer holds the input for it
     static constexpr bool          disturbance_limited = true;                   ///< A law on it holds a box on d̂, unbounded by default (set_limits)
     static constexpr ObserverParts parts = Parts;                                ///< What it holds beyond the model, the gain, and the start
@@ -1401,12 +1401,12 @@ struct ObserverMatrices {
  */
 template<const auto& Res, typename T, size_t NXE, bool Constant>
 struct ObserverStore : ObserverMatrices<Res, T> {
-    using Matrices = ObserverMatrices<Res, T>;                                   ///< The design's matrices
-    static constexpr bool constant = Constant;                                   ///< The matrices are constants of the type
-    static constexpr bool checked = true;                                        ///< The design was checked where the Law is declared: valid() is true
-    static constexpr bool standalone = !requires { Matrices::design.observer; }; ///< The observer's own design, not a law's filter
-    static constexpr bool boxed = standalone && Matrices::disturbance_limited;   ///< Its DisturbanceLimits bounds d̂: the observer holds the box and clamps into it
-    static constexpr bool fitted = [] {
+    using Matrices = ObserverMatrices<Res, T>;                                      ///< The design's matrices
+    static constexpr bool    constant = Constant;                                   ///< The matrices are constants of the type
+    static constexpr Checked checked = Checked::where_declared;                     ///< The design was checked where the Law is declared: valid() is true
+    static constexpr bool    standalone = !requires { Matrices::design.observer; }; ///< The observer's own design, not a law's filter
+    static constexpr bool    boxed = standalone && Matrices::disturbance_limited;   ///< Its DisturbanceLimits bounds d̂: the observer holds the box and clamps into it
+    static constexpr bool    fitted = [] {
         if constexpr (standalone) {
             return damp::remove_cvref_t<decltype(Res)>::kKalman;
         } else {

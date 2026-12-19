@@ -115,9 +115,9 @@ template<typename T>
 }
 
 /** @brief An EncoderTracker's loop: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct TrackerGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     T            natural_frequency{}; ///< [rad/s] ω_n
     T            kp{};                ///< The speed loop's proportional gain, 2ω_n
@@ -128,12 +128,12 @@ struct TrackerGainSet {
 };
 
 /** @brief The loop at @p natural_frequency with a reading every @p Ts, starting from @p x0, or nullopt for an ω_n that is not finite and positive or where it is unstable (tracker_loop_stable). */
-template<bool Checked = false, typename T>
-[[nodiscard]] constexpr damp::optional<TrackerGainSet<T, Checked>> tracker_gain_set(T natural_frequency, T Ts, bool interpolate, const ColVec<2, T>& x0 = ColVec<2, T>{}) {
+template<Checked C = Checked::at_run_time, typename T>
+[[nodiscard]] constexpr damp::optional<TrackerGainSet<T, C>> tracker_gain_set(T natural_frequency, T Ts, bool interpolate, const ColVec<2, T>& x0 = ColVec<2, T>{}) {
     if (!damp::finite_positive(natural_frequency) || !tracker_loop_stable(natural_frequency, Ts)) {
         return damp::nullopt;
     }
-    return TrackerGainSet<T, Checked>{.natural_frequency = natural_frequency, .kp = T{2} * natural_frequency, .ki = natural_frequency * natural_frequency, .Ts = Ts, .interpolate = interpolate, .x0 = x0};
+    return TrackerGainSet<T, C>{.natural_frequency = natural_frequency, .kp = T{2} * natural_frequency, .ki = natural_frequency * natural_frequency, .Ts = Ts, .interpolate = interpolate, .x0 = x0};
 }
 
 } // namespace detail
@@ -455,7 +455,7 @@ struct law_family<design::EncoderTrackerResult<U>> : gain_set_family {
     using runtime = EncoderTracker<T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
-    [[nodiscard]] static constexpr auto gain_set() { return tracker_gain_set<true>(static_cast<T>(Res.gains.natural_frequency), static_cast<T>(Res.Ts), Res.interpolate_position, Res.x0.template as<T>()); }
+    [[nodiscard]] static constexpr auto gain_set() { return tracker_gain_set<Checked::where_declared>(static_cast<T>(Res.gains.natural_frequency), static_cast<T>(Res.Ts), Res.interpolate_position, Res.x0.template as<T>()); }
 };
 
 } // namespace detail

@@ -122,13 +122,13 @@ struct HeldEntries {
  *        its products are dense, every entry a term.
  */
 struct HeldGains {
-    static constexpr bool constant = false;           ///< The matrices are members
-    static constexpr bool checked = false;            ///< The design is checked at run time: valid() reports it
-    static constexpr bool actuator_limited = true;    ///< The box on u is held, unbounded by default
-    static constexpr bool integral_limited = true;    ///< The box on the integrators is held, unbounded by default
-    static constexpr bool disturbance_limited = true; ///< The box on d̂ is held, unbounded by default
-    static constexpr bool feedforward = true;         ///< The reference's feedforward beside the integrators is held, at a reference weight of 0 too: set_gains(res) may install another
-    static constexpr bool pairing_held = true;        ///< Whether the integrators are paired with inputs is held, as a redesign's set_gains(res) sets it
+    static constexpr bool    constant = false;               ///< The matrices are members
+    static constexpr Checked checked = Checked::at_run_time; ///< The design is checked at run time: valid() reports it
+    static constexpr bool    actuator_limited = true;        ///< The box on u is held, unbounded by default
+    static constexpr bool    integral_limited = true;        ///< The box on the integrators is held, unbounded by default
+    static constexpr bool    disturbance_limited = true;     ///< The box on d̂ is held, unbounded by default
+    static constexpr bool    feedforward = true;             ///< The reference's feedforward beside the integrators is held, at a reference weight of 0 too: set_gains(res) may install another
+    static constexpr bool    pairing_held = true;            ///< Whether the integrators are paired with inputs is held, as a redesign's set_gains(res) sets it
 
     template<size_t R, size_t C, typename T>
     using K = Matrix<R, C, T>; ///< The gain

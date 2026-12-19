@@ -479,11 +479,11 @@ namespace detail {
 /** @brief Where an ESO keeps its maps: in the object, dense, any value at run time (Law<kRes, T>::Dense's). */
 template<size_t NX, typename T>
 struct HeldESO {
-    static constexpr bool constant = false; ///< The matrices are members
-    static constexpr bool checked = false;  ///< The design is checked at run time: valid() reports it
-    using Phi = Matrix<NX + 1, NX + 1, T>;  ///< Φ
-    using Gamma = ColVec<NX + 1, T>;        ///< Γ
-    using L = ColVec<NX + 1, T>;            ///< L
+    static constexpr bool    constant = false;               ///< The matrices are members
+    static constexpr Checked checked = Checked::at_run_time; ///< The design is checked at run time: valid() reports it
+    using Phi = Matrix<NX + 1, NX + 1, T>;                   ///< Φ
+    using Gamma = ColVec<NX + 1, T>;                         ///< Γ
+    using L = ColVec<NX + 1, T>;                             ///< L
 };
 
 /**
@@ -496,8 +496,8 @@ struct HeldESO {
  */
 template<const auto& Res, typename T, bool Constant>
 struct ESOStore {
-    static constexpr bool constant = Constant; ///< The maps are constants of the type
-    static constexpr bool checked = true;      ///< The design was checked where the Law is declared
+    static constexpr bool    constant = Constant;               ///< The maps are constants of the type
+    static constexpr Checked checked = Checked::where_declared; ///< The design was checked where the Law is declared
 
     static constexpr auto            design = Res.template as<T>();    ///< The design, in the runtime's scalar
     static constexpr size_t          N = decltype(design.Phi)::rows(); ///< The observer's states

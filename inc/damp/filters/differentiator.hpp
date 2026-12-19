@@ -102,9 +102,9 @@ struct [[nodiscard]] ExactDifferentiatorResult {
 namespace detail {
 
 /** @brief A ExactDifferentiator's gains and their products: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct DifferentiatorSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     design::ExactDifferentiatorSpec<T> gains{};      ///< L, λ₀, and λ₁
     T                                  value_gain{}; ///< λ₀·√L·Ts, on |e|^½·sign(e) in z0's step
@@ -113,8 +113,8 @@ struct DifferentiatorSet {
 };
 
 /** @brief The gain set of @p spec at the period @p Ts, or nullopt for an L, a λ, or a Ts that is not finite and positive, or a product of them that is not in this scalar. */
-template<bool Checked = false, typename T>
-[[nodiscard]] constexpr damp::optional<DifferentiatorSet<T, Checked>> differentiator_set(const design::ExactDifferentiatorSpec<T>& spec, T Ts) {
+template<Checked C = Checked::at_run_time, typename T>
+[[nodiscard]] constexpr damp::optional<DifferentiatorSet<T, C>> differentiator_set(const design::ExactDifferentiatorSpec<T>& spec, T Ts) {
     if (!damp::finite_positive(spec.second_derivative) || !damp::finite_positive(spec.lambda0) || !damp::finite_positive(spec.lambda1) || !damp::finite_positive(Ts)) {
         return damp::nullopt;
     }
@@ -123,7 +123,7 @@ template<bool Checked = false, typename T>
     if (!damp::finite_positive(value_gain) || !damp::finite_positive(rate_step)) {
         return damp::nullopt;
     }
-    return DifferentiatorSet<T, Checked>{.gains = spec, .value_gain = value_gain, .rate_step = rate_step, .Ts = Ts};
+    return DifferentiatorSet<T, C>{.gains = spec, .value_gain = value_gain, .rate_step = rate_step, .Ts = Ts};
 }
 
 } // namespace detail
@@ -357,7 +357,7 @@ struct law_family<design::ExactDifferentiatorResult<U>> : gain_set_family {
     using runtime = ExactDifferentiator<T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
-    [[nodiscard]] static constexpr auto gain_set() { return differentiator_set<true>(Res.gains.template as<T>(), static_cast<T>(Res.Ts)); }
+    [[nodiscard]] static constexpr auto gain_set() { return differentiator_set<Checked::where_declared>(Res.gains.template as<T>(), static_cast<T>(Res.Ts)); }
 };
 
 } // namespace detail

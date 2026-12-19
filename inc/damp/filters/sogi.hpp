@@ -566,9 +566,9 @@ template<bool Washout, typename T>
 }
 
 /** @brief A SOGIFLL's gains, its band, and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct SOGIFLLSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     design::SOGIFLLSpec<T>     gains{};  ///< The starting frequency and both loops' gains
     design::FrequencyLimits<T> limits{}; ///< The band as given [Hz]
@@ -581,8 +581,8 @@ struct SOGIFLLSet {
  *        is not finite, a Ts, a frequency, or a gain that is not positive, Γ < 0, or a band tracked_band
  *        refuses
  */
-template<bool Checked = false, typename T>
-[[nodiscard]] constexpr damp::optional<SOGIFLLSet<T, Checked>> sogi_fll_set(const design::SOGIFLLSpec<T>& spec, const design::FrequencyLimits<T>& limits, T Ts) {
+template<Checked C = Checked::at_run_time, typename T>
+[[nodiscard]] constexpr damp::optional<SOGIFLLSet<T, C>> sogi_fll_set(const design::SOGIFLLSpec<T>& spec, const design::FrequencyLimits<T>& limits, T Ts) {
     if (!damp::finite_positive(Ts) || !damp::finite_positive(spec.gain) || !damp::finite_non_negative(spec.fll_gain)) {
         return damp::nullopt;
     }
@@ -590,7 +590,7 @@ template<bool Checked = false, typename T>
     if (!band) {
         return damp::nullopt;
     }
-    return SOGIFLLSet<T, Checked>{.gains = spec, .limits = limits, .Ts = Ts, .band = *band};
+    return SOGIFLLSet<T, C>{.gains = spec, .limits = limits, .Ts = Ts, .band = *band};
 }
 
 } // namespace detail
@@ -883,7 +883,7 @@ struct law_family<design::SOGIFLLResult<U>> : gain_set_family {
     using runtime = SOGIFLL<T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
-    [[nodiscard]] static constexpr auto gain_set() { return sogi_fll_set<true>(Res.gains.template as<T>(), Res.limits.template as<T>(), static_cast<T>(Res.Ts)); }
+    [[nodiscard]] static constexpr auto gain_set() { return sogi_fll_set<Checked::where_declared>(Res.gains.template as<T>(), Res.limits.template as<T>(), static_cast<T>(Res.Ts)); }
 };
 
 } // namespace detail
