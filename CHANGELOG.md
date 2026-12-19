@@ -95,6 +95,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::sogi` and `design::mstogi` default their scalar to double in the form with `Ts`, as without it and as every design does, where it was float (#552).
 - Breaking: each PLL's `step()` returns the phase of the sample it takes, which `clarke_park_transform` of that sample's currents needs, where it returned the next sample's, 1.8° ahead at 50 Hz and 10 kHz; `phase()` reads it again, and `phase_after(dt)` gives the phase dt later, for a command applied then (#552).
 - Breaking: a PLL's phase is a `TurnPhase`, held in turns on an integer count, which the Park transforms take as it is and `.radians()` reads in [−π, π], as every other phase of the PLLs and SOGI topic, where it was a float in [0, 2π) (#552).
+- Breaking: `design::discretize_lqr_cost(plant, kTs, LQRCost{.Q, .R})` takes the plant and the cost as the designs do and returns an `LQRCostResult`, whose `status` says why a conversion was refused, where it took bare `A`, `B`, `Q`, `R`, `Ts`, and `N` and returned an empty optional (#547).
 
 ### Fixed
 

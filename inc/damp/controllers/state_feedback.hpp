@@ -367,21 +367,6 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
 using state_feedback_spec = spec_set<kind::GainSpec>;
 
 /**
- * @brief An LQRCost sized to the plant: NX states and NU inputs. A compile error otherwise, the
- *        sizes its template arguments.
- */
-template<size_t kStatesExpected, size_t kInputsExpected, size_t kStatesGiven, size_t kInputsGiven>
-consteval bool lq_cost_size() {
-    static_assert(
-        kStatesExpected == kStatesGiven && kInputsExpected == kInputsGiven,
-        "LQRCost is sized to the plant (the comparison: its states and inputs == the cost's): .Q NX x NX, .R NU x NU, .N NX x NU. "
-        "A field left out takes its size from the others; a lone .Q or .R, which the deduction guides cannot tell apart, sizes both (NX = NU): "
-        "give both, or name the type, LQRCost<NX, NU>{...}."
-    );
-    return kStatesExpected == kStatesGiven && kInputsExpected == kInputsGiven;
-}
-
-/**
  * @brief BrysonWeights sized to the plant: a tolerance per state (or per output) and per input. A
  *        compile error otherwise, the sizes its template arguments.
  */

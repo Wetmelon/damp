@@ -243,24 +243,64 @@ TEST_CASE("LQRResult::as<float>() round-trips every field") {
 
 TEST_CASE_TEMPLATE("the weights and the noise per step refuse a period that is not finite and positive (#515)", T, float, double) {
     //! Ts = −0.1 gave negative weights in a filled optional.
-    const Matrix<1, 1, T> zero{{T{0}}};
-    const Matrix<1, 1, T> one{{T{1}}};
-    REQUIRE(design::discretize_lqr_cost(zero, one, one, one, static_cast<T>(0.1)).has_value());
+    const Matrix<1, 1, T>          zero{{T{0}}};
+    const Matrix<1, 1, T>          one{{T{1}}};
+    const StateSpace<1, 1, 1, T>   integrator{.A = zero, .B = one, .C = one};
+    const design::LQRCost<1, 1, T> cost{.Q = one, .R = one};
+    REQUIRE(design::discretize_lqr_cost(integrator, static_cast<T>(0.1), cost).success);
     REQUIRE(design::discretize_process_noise(zero, one, one, static_cast<T>(0.1)).has_value());
     for (const T Ts : {static_cast<T>(-0.1), T{0}, damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
-        CHECK_FALSE(design::discretize_lqr_cost(zero, one, one, one, Ts).has_value());
+        CHECK(design::discretize_lqr_cost(integrator, Ts, cost).status == design::DesignStatus::invalid_sample_time);
         CHECK_FALSE(design::discretize_process_noise(zero, one, one, Ts).has_value());
     }
+}
+
+TEST_CASE_TEMPLATE("discretize_lqr_cost(plant, Ts, cost) converts the cost's scalar, and refuses a weight that is not finite, an overflow, and a discrete plant (#547)", T, float, double) {
+    using design::DesignStatus;
+    const Matrix<1, 1, T>        one{{T{1}}};
+    const StateSpace<1, 1, 1, T> integrator{.A = Matrix<1, 1, T>{{T{0}}}, .B = one, .C = one};
+    const T                      Ts = static_cast<T>(0.1);
+
+    //! A cost in double on a plant in T designs in T, as state_feedback reads it.
+    const auto from_double = design::discretize_lqr_cost(integrator, Ts, design::LQRCost{.Q = 1.0, .R = 1.0});
+    const auto in_t = design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = one, .R = one});
+    static_assert(std::is_same_v<decltype(from_double), const design::LQRCostResult<1, 1, T>>);
+    REQUIRE((from_double.success && in_t.success && from_double.status == DesignStatus::ok));
+    CHECK(from_double.cost.Q == in_t.cost.Q);
+    CHECK(from_double.cost.R == in_t.cost.R);
+    CHECK(from_double.cost.N == in_t.cost.N);
+    const auto as_float = from_double.template as<float>();
+    CHECK(as_float.success);
+    CHECK(as_float.cost.R(0, 0) == doctest::Approx(static_cast<float>(from_double.cost.R(0, 0))));
+
+    //! A weight or a model entry NaN or +Inf, built at run time: bad_weights.
+    for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+        const Matrix<1, 1, T> b{{bad}};
+        CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = b, .R = one}).status == DesignStatus::bad_weights);
+        CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = one, .R = b}).status == DesignStatus::bad_weights);
+        CHECK(design::discretize_lqr_cost(integrator, Ts, design::LQRCost<1, 1, T>{.Q = one, .R = one, .N = b}).status == DesignStatus::bad_weights);
+        CHECK(design::discretize_lqr_cost(StateSpace<1, 1, 1, T>{.A = b, .B = one, .C = one}, Ts, in_t.cost).status == DesignStatus::bad_weights);
+    }
+
+    //! An unstable mode e^{a·Ts} past the range of T over the period: not_converged.
+    const StateSpace<1, 1, 1, T> fast{.A = Matrix<1, 1, T>{{T{1000}}}, .B = one, .C = one};
+    const auto                   overflowed = design::discretize_lqr_cost(fast, T{10}, in_t.cost);
+    CHECK(overflowed.status == DesignStatus::not_converged);
+    CHECK_FALSE(overflowed);
+
+    //! A discrete plant's cost is per step already: invalid_sample_time, as a design with Ts refuses it.
+    const StateSpace<1, 1, 1, T> sampled{.A = one, .B = one, .C = one, .Ts = Ts};
+    CHECK(design::discretize_lqr_cost(sampled, Ts, in_t.cost).status == DesignStatus::invalid_sample_time);
 }
 
 TEST_CASE("discretize_lqr_cost matches closed-form for A=0 integrator") {
     //! ẋ = u (A=0,B=1), x(τ)=x0+uτ over a sample h gives exact weights:
     //!   Qd = h,  Nd = h²/2,  Rd = h + h³/3
-    const double h = 0.1;
-    const auto   cost = design::discretize_lqr_cost(
-                            Matrix{{0.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, h
-    )
-                            .value();
+    constexpr double     h = 0.1;
+    constexpr StateSpace integrator{.A = Matrix{{0.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+    constexpr auto       step = design::discretize_lqr_cost(integrator, h, design::LQRCost{.Q = 1.0, .R = 1.0});
+    static_assert(step.success && step.status == design::DesignStatus::ok);
+    const auto& cost = step.cost;
 
     CHECK(cost.Q(0, 0) == doctest::Approx(h));
     CHECK(cost.N(0, 0) == doctest::Approx(h * h / 2.0));
@@ -285,11 +325,11 @@ TEST_CASE_TEMPLATE("discretize_lqr_cost and lqr(sys, Ts, w) keep a fast stable m
         CAPTURE(c.a);
         const StateSpace               sys{.A = Matrix<2, 2, T>{{T{-1}, T{1}}, {T{0}, static_cast<T>(c.a)}}, .B = Matrix<2, 1, T>{{T{0}}, {T{1}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
         const design::LQRCost<2, 1, T> w{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{T{1}}}};
-        const auto                     cost = design::discretize_lqr_cost(sys.A, sys.B, w.Q, w.R, T{1});
-        REQUIRE(cost.has_value());
-        CHECK(static_cast<double>(cost->R(0, 0)) == doctest::Approx(c.Rd).epsilon(tol));
-        CHECK(static_cast<double>(cost->N(0, 0)) == doctest::Approx(c.Nd0).epsilon(tol));
-        CHECK(static_cast<double>(cost->N(1, 0)) == doctest::Approx(c.Nd1).epsilon(10.0 * tol));
+        const auto                     step = design::discretize_lqr_cost(sys, T{1}, w);
+        REQUIRE(step.success);
+        CHECK(static_cast<double>(step.cost.R(0, 0)) == doctest::Approx(c.Rd).epsilon(tol));
+        CHECK(static_cast<double>(step.cost.N(0, 0)) == doctest::Approx(c.Nd0).epsilon(tol));
+        CHECK(static_cast<double>(step.cost.N(1, 0)) == doctest::Approx(c.Nd1).epsilon(10.0 * tol));
         const auto res = design::state_feedback(sys, T{1}, w);
         REQUIRE(res.success);
         CHECK(static_cast<double>(res.K(0, 0)) == doctest::Approx(c.K0).epsilon(tol));

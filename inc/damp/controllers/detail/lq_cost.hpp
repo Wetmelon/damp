@@ -87,7 +87,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T>
     Matrix<NS, NU, T> Ns{};
     Qs.template block<NZ, NZ>(0, 0) = weights.Q;
     Ns.template block<NZ, NU>(0, 0) = weights.N;
-    const auto cost_opt = discretize_lqr_cost(As, Bs, Qs, weights.R, Ts, Ns);
+    const auto cost_opt = cost_per_step(As, Bs, Qs, weights.R, Ts, Ns);
     if (!cost_opt) {
         return damp::nullopt;
     }

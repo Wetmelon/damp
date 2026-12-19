@@ -94,7 +94,7 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
     if constexpr (NI == 0) {
         LQRCost<NX, NU, T> cd{w.Q, w.R, w.N};
         if constexpr (D == Domain::sampled) {
-            const auto c = discretize_lqr_cost(sys.A, sys.B, w.Q, w.R, Ts, w.N);
+            const auto c = cost_per_step(sys.A, sys.B, w.Q, w.R, Ts, w.N);
             if (!c) {
                 return refused<Result>(DesignStatus::bad_weights); // the plant was sampled: a non-finite weight
             }

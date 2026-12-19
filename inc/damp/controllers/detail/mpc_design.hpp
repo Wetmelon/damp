@@ -517,7 +517,7 @@ template<size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
     const Matrix<NPS, NY, T>  EtQ = E.transpose() * Qy;
     const LQRCost<NPS, NU, T> integrand{.Q = EtQ * E, .R = Ds.transpose() * (Qy * Ds), .N = EtQ * Ds};
     Matrix<NW, NW, T>         Wp{};
-    const auto                c_opt = discretize_lqr_cost(Ap, Bp, integrand.Q, integrand.R, plant.Ts, integrand.N);
+    const auto                c_opt = cost_per_step(Ap, Bp, integrand.Q, integrand.R, plant.Ts, integrand.N);
     if (!c_opt) {
         return damp::nullopt;
     }

@@ -103,7 +103,9 @@ constexpr auto cart_zoh_opt = discretize(cart::upright.to_state_space(), cart::T
 static_assert(cart_zoh_opt.has_value());
 constexpr auto cart_zoh = *cart_zoh_opt;
 // Van Loan (Qd, Rd, Nd) is the DARE that S actually solves — not the continuous Q, R.
-constexpr auto cart_cost = design::discretize_lqr_cost(cart::upright.A, cart::upright.B, cart::Q, Matrix<1, 1>(cart::R), cart::Ts).value();
+constexpr auto cart_step = design::discretize_lqr_cost(cart::upright.to_state_space(), cart::Ts, design::LQRCost{.Q = cart::Q, .R = cart::R});
+static_assert(cart_step.success);
+constexpr auto cart_cost = cart_step.cost;
 constexpr auto cart_Ad_f = cart_zoh.A.as<float>();
 constexpr auto cart_Bd_f = cart_zoh.B.as<float>();
 constexpr auto cart_Qd_f = cart_cost.Q.as<float>();
@@ -123,7 +125,9 @@ constexpr auto pend_plant = pend::linearized_at(pend::upright.operating_point).t
 constexpr auto pend_zoh_opt = discretize(pend_plant, pend::kTs, DiscretizationMethod::ZOH);
 static_assert(pend_zoh_opt.has_value());
 constexpr auto pend_zoh = *pend_zoh_opt;
-constexpr auto pend_cost = design::discretize_lqr_cost(pend_plant.A, pend_plant.B, pend::Q, Matrix<1, 1>(pend::R), pend::kTs).value();
+constexpr auto pend_step = design::discretize_lqr_cost(pend_plant, pend::kTs, design::LQRCost{.Q = pend::Q, .R = pend::R});
+static_assert(pend_step.success);
+constexpr auto pend_cost = pend_step.cost;
 constexpr auto pend_Ad_f = pend_zoh.A.as<float>();
 constexpr auto pend_Bd_f = pend_zoh.B.as<float>();
 constexpr auto pend_Qd_f = pend_cost.Q.as<float>();
