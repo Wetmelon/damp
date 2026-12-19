@@ -54,10 +54,13 @@ namespace design {
 
 /**
  * @struct JacobianStep
- * @brief Sets the relative perturbation step for central-difference Jacobians in `design::linearize`
- *        and `design::trim`: hᵢ = ε·max(|pᵢ|, 1).
+ * @brief Sets the relative step of the central differences that `design::linearize` and
+ *        `design::trim` take for a Jacobian.
  *
- * Example: `JacobianStep{1e-6}`. Left out, ε is @f$\sqrt[3]{\varepsilon_{\text{mach}}}@f$ of the
+ * Each entry pᵢ of the point (a state or an input) is moved by hᵢ = ε·max(|pᵢ|, 1) either way, so
+ * the step is relative to an entry far from 0 and absolute near it. Example: `JacobianStep{1e-6}`,
+ * as in `design::linearize(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::JacobianStep{1e-6})`.
+ * Left out, ε is @f$\sqrt[3]{\varepsilon_{\text{mach}}}@f$ of the
  * design's scalar type, which balances the @f$O(h^2)@f$ truncation error of a central difference
  * against round-off. A Jacobian the model supplies (its `jacobian(x, u)`) takes no step. An ε that
  * is not finite and positive is refused with `DesignStatus::invalid_parameter`.
@@ -65,7 +68,7 @@ namespace design {
 template<typename T = double>
 struct JacobianStep {
     using option_kind = kind::JacobianStep;         ///< Design option kind
-    T epsilon = detail::default_jacobian_step<T>(); ///< Relative step ε applied to max(|pᵢ|, 1), finite and > 0
+    T epsilon = detail::default_jacobian_step<T>(); ///< Relative step ε applied to max(|pᵢ|, 1), finite and > 0 (default ∛ε of the scalar type, about 6e-6 in double)
 };
 
 /**

@@ -144,7 +144,8 @@ struct MPCCost {
 
 /**
  * @struct OutputLimits
- * @brief Bounds the listed plant outputs over the whole prediction horizon, soft by default.
+ * @brief Constrains the listed plant outputs over an MPC's whole horizon, as soft constraints by
+ *        default.
  *
  * `OutputLimits{.outputs = {1, 2}, .lower = {-0.4, -0.26}, .upper = {0.4, 0.26}}` bounds outputs 1
  * and 2 and leaves the others free. The indices are zero-based rows of `C`, as in a
@@ -158,7 +159,9 @@ struct MPCCost {
  * relaxes every soft row by its softness times `ε`, in the output's own units. A limit that is too
  * tight then degrades the plan instead of making the QP infeasible. Where outputs of very different
  * sizes share the slack (a speed in rpm and an angle in rad), give each a softness about its range.
- * `Softness` gives the range that works.
+ * At the default slack weight, a softness of 0.001 to 10 times the signal's range `upper − lower`
+ * works, and the range itself is a good first value: the default `1` suits a range between 0.1 and
+ * 1000 (`Softness` gives the reasons).
  *
  * A listed output with both ends left out still has its rows, so `set_limits()` can bound it at run
  * time (`MPCLimits::output`, in the order of `.outputs`). An index out of range or listed twice is

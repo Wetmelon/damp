@@ -44,6 +44,24 @@ namespace damp::design {
  * move.
  *
  * A `fade_time` that is not finite and positive is refused with `DesignStatus::invalid_parameter`.
+ *
+ * @code
+ * // A heater handed from an operator's duty cycle to its PI without a bump
+ * constexpr double kTs = 1.0; // [s]
+ * constexpr auto kHeat = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
+ *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}},
+ *                                    design::Handover{.fade_time = 20.0});
+ * static constinit Law<kHeat, float> heater;
+ * float heater_tick(bool manual, float duty, float r, float y) {
+ *     if (manual) {
+ *         heater.track(duty, r, y); // the operator drives the plant, the law follows
+ *         return duty;
+ *     }
+ *     return heater.step(r, y); // starts at the operator's last duty, fades to the law's own in about 20 s
+ * }
+ * @endcode
+ *
+ * The guide's section on handing over covers every law (docs/guide.md, "Bumpless transfer").
  */
 struct Handover {
     using option_kind = kind::Handover; ///< Design option kind

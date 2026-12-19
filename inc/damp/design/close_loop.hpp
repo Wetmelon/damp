@@ -44,6 +44,11 @@ namespace damp::design {
  * index that is out of range or listed twice is refused with `DesignStatus::bad_index_lists`. The
  * count is deduced from `DrivenReferences{0, 2}` or `DrivenReferences{.references = {0, 2}}`.
  *
+ * It picks among the inner law's references, where `InnerOutputs` and `OuterOutputs` pick among the
+ * plant's outputs. An inner LQ law that holds a current and a flux at its references, with the
+ * outer loop commanding the current alone, takes `DrivenReferences{0}`: the flux reference stays
+ * where you set it. The cascade on the `design::close_loop` page shows the other options at work.
+ *
  * @tparam N Number of driven inner references
  */
 template<size_t N>
@@ -75,6 +80,25 @@ DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
  * range or listed twice is refused with `DesignStatus::bad_index_lists`. The count is deduced from
  * `InnerOutputs{0, 1}` or `InnerOutputs{.outputs = {0, 1}}`.
  *
+ * @code
+ * // A DC motor: x = y = [current, speed], u = voltage
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{-1000.0, -50.0}, {500.0, -0.1}},
+ *     .B = Matrix{{1000.0}, {0.0}},
+ *     .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+ * };
+ * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
+ * constexpr double kTs = 1e-4; // [s] the current loop's period
+ * static constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * // The current loop reads the current, the speed loop the speed, every 10th tick
+ * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * float current_tick(float w_ref, float w, float i) {
+ *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
+ * }
+ * @endcode
+ *
  * @tparam N Number of plant outputs the inner law reads
  */
 template<size_t N>
@@ -104,6 +128,25 @@ InnerOutputs(size_t (&&)[N]) -> InnerOutputs<N>;
  * Listing more indices than the plant has outputs does not compile. An index that is out of range
  * or listed twice is refused with `DesignStatus::bad_index_lists`. The count is deduced from
  * `OuterOutputs{1, 2}` or `OuterOutputs{.outputs = {1, 2}}`.
+ *
+ * @code
+ * // A DC motor: x = y = [current, speed], u = voltage
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{-1000.0, -50.0}, {500.0, -0.1}},
+ *     .B = Matrix{{1000.0}, {0.0}},
+ *     .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+ * };
+ * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
+ * constexpr double kTs = 1e-4; // [s] the current loop's period
+ * static constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * // The current loop reads the current, the speed loop the speed, every 10th tick
+ * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * float current_tick(float w_ref, float w, float i) {
+ *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
+ * }
+ * @endcode
  *
  * @tparam N Number of plant outputs the outer law reads
  */

@@ -30,6 +30,7 @@ namespace design {
  *        that a design's deviation model is about.
  *
  * @code
+ * // pendulum: a PlantModel, x = [angle, rate], u = torque, y = angle; kTs: a relay test's period
  * const auto lin = design::linearize(pendulum, design::OperatingPoint{.x = {0.5, 0.0}, .u = {-4.7}});
  * const auto held = design::trim(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
  * const auto test = design::relay_test({.amplitude = 1.0}, kTs, design::OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
@@ -57,8 +58,30 @@ namespace design {
  * state as a deviation, and adds the point back to the command and to an estimate it returns. So
  * the point costs no precision beyond the reading's own: a `float` reading near `y_op` already
  * carries half an ulp of `y_op`. A point that is large against the resolution the loop needs is a
- * limit of the `float` reading, not of the law (see `docs/known_limitations.md`, "A large operating
+ * limit of the `float` reading, not of the law (see docs/known_limitations.md, "A large operating
  * point in float", for the remedy).
+ *
+ * @code
+ * // A DC motor's speed held about 1000 rad/s, where 100 V holds it: the model is the deviation's
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace speed{.A = Matrix{{-20.0}}, .B = Matrix{{200.0}}, .C = Matrix{{1.0}}};
+ * static constexpr auto kLqi = design::state_feedback(speed, kTs, design::LQRCost{.Q = 1.0, .R = 0.1},
+ *                                                     design::IntegralAction{.Q = 100.0},
+ *                                                     design::OperatingPoint{.x = {1000.0}, .u = {100.0}},
+ *                                                     design::ActuatorLimits{.lower = {0.0}, .upper = {120.0}});
+ * static constinit Law<kLqi, float>::Tunable law;
+ * float speed_tick(float w_ref, float w) {
+ *     return law.step(w_ref, ColVec{w}); // rad/s in, volts out, inside [0, 120] V
+ * }
+ * bool faster() { // at run time, the point a redesign moved to
+ *     return law.set_operating_point(design::OperatingPoint{.x = {1500.0f}, .u = {150.0f}, .y = {1500.0f}});
+ * }
+ * @endcode
+ *
+ * At run time, `set_operating_point(op)` moves a law or a filter to another point of the same plant,
+ * with `.x` and `.u` left out 0, and `.y` given where the runtime reads it (a filter's readings,
+ * `y_ref` in y's units, output limits). The estimate and the limits stay where they are, and a
+ * point with an entry that is not finite is refused (false, nothing changed).
  *
  * The law holds the point as a rest point: at `x_op` it commands `u_op`, and its filter predicts no
  * motion there. With a `StateSpace`, you state that the model is that of the deviations about this
@@ -87,9 +110,9 @@ struct OperatingPoint {
     static constexpr size_t inputs = NU;  ///< Input dimension (0 if omitted)
     static constexpr size_t outputs = NY; ///< Output dimension (0 if omitted)
 
-    ColVec<NX, T> x{}; ///< State at the point
-    ColVec<NU, T> u{}; ///< Input at the point
-    ColVec<NY, T> y{}; ///< Output at the point
+    ColVec<NX, T> x{}; ///< State at the point, in x's units (left out: none given, which a design reads as 0)
+    ColVec<NU, T> u{}; ///< Input at the point, in u's units (left out: none given, which a design reads as 0)
+    ColVec<NY, T> y{}; ///< Output at the point, in y's units (left out: none given, which a design reads as C·x + D·u)
 
     /** @brief The same point in the scalar @p U. */
     template<typename U>

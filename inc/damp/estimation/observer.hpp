@@ -59,7 +59,8 @@ namespace design {
 
 /**
  * @struct ObserverPoles
- * @brief Places a filter's error poles, in place of a KalmanNoise's Kalman gain.
+ * @brief Places a filter's error poles, as a Luenberger observer's, in place of a KalmanNoise's
+ *        Kalman gain.
  *
  * `design::observer` takes it as its spec, the argument after the plant (and Ts):
  * `design::observer(plant, kTs, ObserverPoles{-30.0, -35.0, -40.0}, InputDisturbance{})`.

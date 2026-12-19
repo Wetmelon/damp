@@ -32,6 +32,22 @@ namespace damp::design {
  * every step is recorded, as with `LogStride{1}`. A stride of 0 is refused: the run records nothing
  * and its `success` is false. What the law read, returned, and recorded is kept at every tick
  * whatever the stride.
+ *
+ * @code
+ * // A tank's level under a PI every 0.1 s, the solver taking 10 steps a period
+ * constexpr double kTs = 0.1; // [s]
+ * constexpr auto kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * bool simulate() {
+ *     PIController<double> pi{kPi};
+ *     const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; }; // inflow less outflow
+ *     const auto level = [](const ColVec<1>& x) { return x; };
+ *     const auto tick = [&](double, const ColVec<1>& y) { return pi.step(2.0, y[0]); }; // [m] held at 2 m
+ *     // Two samples a period, the 5th step and the 10th: a fifth of the rows
+ *     const auto run = sim::simulate_sampled(tank, level, tick, sim::FixedStepSolver(sim::RK4<1>{}, kTs / 10.0), kTs,
+ *                                            ColVec{0.0}, {0.0, 60.0}, design::LogStride{5});
+ *     return run.success;
+ * }
+ * @endcode
  */
 struct LogStride {
     using option_kind = kind::LogStride; ///< Its kind of option
@@ -47,6 +63,22 @@ struct LogStride {
  * nothing, as on target. The time the tick is handed is the one it fired at. The same seed gives the
  * same ticks. The plant holds 0 until the first tick fires, or an OperatingPoint's `.u`. A peak
  * that is negative, not finite, or not below Ts makes the run fail (`success` false).
+ *
+ * @code
+ * // A tank's level under a PI every 0.1 s, the solver taking 10 steps a period
+ * constexpr double kTs = 0.1; // [s]
+ * constexpr auto kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * bool simulate() {
+ *     PIController<double> pi{kPi};
+ *     const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; }; // inflow less outflow
+ *     const auto level = [](const ColVec<1>& x) { return x; };
+ *     const auto tick = [&](double, const ColVec<1>& y) { return pi.step(2.0, y[0]); }; // [m] held at 2 m
+ *     // Each tick up to 20 ms late, by the same times on every run of seed 7
+ *     const auto run = sim::simulate_sampled(tank, level, tick, sim::FixedStepSolver(sim::RK4<1>{}, kTs / 10.0), kTs,
+ *                                            ColVec{0.0}, {0.0, 60.0}, design::TickJitter{.peak = 0.02, .seed = 7});
+ *     return run.success;
+ * }
+ * @endcode
  */
 struct TickJitter {
     using option_kind = kind::TickJitter; ///< Its kind of option

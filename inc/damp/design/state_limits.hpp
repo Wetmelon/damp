@@ -77,7 +77,8 @@ struct Softness {
 
 /**
  * @struct StateLimits
- * @brief Bounds the listed states over an MPC's horizon or an MHE's window, soft by default.
+ * @brief Constrains the listed states over an MPC's horizon or an MHE's window, as soft constraints
+ *        by default.
  *
  * `StateLimits{.states = {2}, .lower = {-0.26}, .upper = {0.26}}` bounds state 2 of the design's
  * model. The indices are zero-based, and a delayed model's delay states come after the plant's
@@ -92,7 +93,9 @@ struct Softness {
  * `softness.lower(i)` for the lower end and `softness.upper(i)` for the upper one. `0` makes that
  * end hard, and a larger value relaxes it more readily than the others. @f$ \rho_\varepsilon @f$ is
  * the design's slack penalty: `MPCCost::slack_weight` in `design::mpc` (10⁵ by default), and 10⁵ in
- * `design::mhe`.
+ * `design::mhe`. At the default slack weight, a softness of 0.001 to 10 times the signal's range `upper − lower`
+ * works, and the range itself is a good first value: the default `1` suits a range between 0.1 and
+ * 1000 (`Softness` gives the reasons).
  *
  * A listed state with both ends left out still has its rows, so `set_limits()` can bound it at run
  * time, in the order of `.states`. An index out of range or listed twice is refused with

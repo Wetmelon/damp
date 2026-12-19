@@ -123,7 +123,12 @@ struct TickJitter {};            ///< TickJitter: how late the ticks of a sample
  * Write it as `InitialEstimate{1.25, -0.5}` or `InitialEstimate{{1.25, -0.5}}`. The count comes
  * from the list, and the scalar from its first entry (`double` for an integer). Left out, the
  * estimate starts from 0. A count other than the design's states or parameters does not compile,
- * and an entry that is not finite is refused with `DesignStatus::invalid_parameter`.
+ * and an entry that is not finite is refused with `DesignStatus::invalid_parameter`. The runtime's
+ * `reset()` returns to its own start, which its page states.
+ *
+ * A Kalman filter, an observer, and an MHE take no `InitialEstimate`: they start from 0, or from
+ * the plant's point about one, and `reset(x0)` starts them elsewhere (`reset(x0, P0)` gives a
+ * recursive `KalmanFilter` its covariance too).
  */
 template<size_t NP = 1, typename T = double>
 struct InitialEstimate {

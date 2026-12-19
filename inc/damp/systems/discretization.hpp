@@ -778,12 +778,31 @@ template<size_t N, typename T>
 namespace design {
 
 /**
- * @brief Models an actuator transport delay of θ seconds between issuing a command and the plant
- *        receiving it, using N delay states per input (0 ≤ θ ≤ N·Ts).
+ * @brief Models a delay of θ seconds between a command and the plant receiving it, such as a
+ *        computation, PWM, or bus latency, in N delay states per input.
  *
  * The delay states hold the inputs already sent, `v(k−1) ... v(k−N)`.
  * `discretize(sys, Ts, design::InputDelay<N>{θ})` returns the model with them, and you design on it
- * like any other. `InputDelay{θ}` is `N = 1`.
+ * like any other. `InputDelay{θ}` is `N = 1`. A loop ticked in a PWM interrupt waits for its
+ * computation and the hold, about 1.5 `Ts`: `InputDelay<2>{1.5 * kTs}`. The library adds no delay
+ * of its own.
+ *
+ * @code
+ * // A DC motor: x = [angle, speed], u = voltage, y = angle
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * // An LQI whose voltage reaches the motor 1.5 ticks after the reading it answers
+ * static constexpr auto kLqi = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1},
+ *                                                     design::IntegralAction{.Q = 1000.0}, design::InputDelay<2>{1.5 * kTs});
+ * static constinit Law<kLqi, float> law;
+ * float motor_tick(float angle_ref, const ColVec<2, float>& x) {
+ *     return law.step(angle_ref, x); // the plant's state alone: the law holds the commands on their way
+ * }
+ * @endcode
  *
  * `seconds` is one delay for every input, or a `ColVec<NU>` with one per input. For example,
  * `InputDelay<3, ColVec<2>>{{0.012, 0.025}}` holds a 12 ms and a 25 ms actuator in three delay
@@ -797,7 +816,8 @@ namespace design {
  * `constexpr` design holds those matrices as constants, so a delay state costs only its nonzero
  * terms. A runtime that holds its matrices pays for every state: `(NX + N * NU)²` per tick for a
  * filter's products, and more for a recursive `KalmanFilter`. For many samples of dead time, sample
- * slower or, for a single loop, use a `SmithPredictor`.
+ * slower or, for a single loop, use a `SmithPredictor`. The guide lists every design that takes it
+ * (docs/guide.md, "Delays").
  *
  * A design takes this as a trailing option in its form with `Ts`, because the delay is sampled with
  * the plant. With a discrete plant it does not compile: design on the model that `discretize`
@@ -806,7 +826,12 @@ namespace design {
  * which acts at once, use `CustomDisturbance{.Bd = sys.B, .Cd = sys.D}` or a `PlantDisturbance`.
  *
  * `design::pid` takes it as the loop's delay, and its law holds no delay states: the delay is in
- * the design's fit and its certificate only. `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`.
+ * the design's fit and its certificate only. `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`. A
+ * sampled simulation (`sim::simulate_sampled` and its siblings) takes it as the time from a tick's
+ * reading to its command reaching the plant.
+ *
+ * @note Compare with MATLAB®'s `InputDelay` and `ioDelay` properties of a model, which `absorbDelay`
+ *       turns into delay states as `discretize` does here.
  *
  * @tparam N Delay states per input, the longest delay the model can hold in samples (≥ 1)
  * @tparam S Type of the delay: a scalar, the same on every input, or `ColVec<NU, T>`, one per input
@@ -823,10 +848,10 @@ template<typename S>
 InputDelay(S) -> InputDelay<1, S>;
 
 /**
- * @brief Models a measurement transport delay of θ seconds using N delay states per output
- *        (0 ≤ θ ≤ N·Ts), so the reading arriving at sample k is y(t_k − θ).
+ * @brief Models a reading that arrives θ seconds after it was taken, such as a camera's or a GPS
+ *        fix's latency, in N delay states per output.
  *
- * A sensor that reports late (a camera pipeline, a GPS fix, a reading over a bus, a sensor's own
+ * The reading that arrives at sample k is y(t_k − θ), with 0 ≤ θ ≤ N·Ts. A sensor that reports late (a camera pipeline, a GPS fix, a reading over a bus, a sensor's own
  * filter) is a plant whose output is delayed. Each delay state holds a reading already taken, and
  * the model's `y` is the one that arrives now. A filter designed on that model estimates the
  * current state from the late readings. `discretize(sys, Ts, design::OutputDelay<N>{θ})` returns
@@ -843,7 +868,29 @@ InputDelay(S) -> InputDelay<1, S>;
  * this model with its noise exact. The filter carries the readings already taken in its delay
  * states. `update(y)` takes each reading as it arrives, and the estimate is the current state.
  * `design::state_feedback` and `design::mpc` take it beside a filter (`KalmanNoise`,
- * `ObserverPoles`, or `ObserverGain`). Without one it does not compile.
+ * `ObserverPoles`, or `ObserverGain`). Without one it does not compile. The guide lists every design
+ * that takes it (docs/guide.md, "Delays").
+ *
+ * @code
+ * // A DC motor: x = [angle, speed], u = voltage, y = angle, read by a camera 1.5 ms late
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * static constexpr auto kKf = design::kalman(motor, kTs, design::KalmanNoise{.Q = diag(0.0, 10.0), .R = 1e-6},
+ *                                         design::OutputDelay<2>{1.5 * kTs});
+ * static constinit Law<kKf, float> kf;
+ * ColVec<2, float> motor_tick(float volts, float angle) {
+ *     kf.predict(ColVec{volts});
+ *     kf.update(ColVec{angle}); // the reading taken 1.5 ms ago
+ *     const auto x = kf.state(); // [angle, speed] now, then the readings on their way
+ *     return ColVec{x[0], x[1]};
+ * }
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s `OutputDelay` property of a model.
  *
  * @tparam N Delay states per output, the longest delay the model can hold in samples (≥ 1)
  * @tparam S Type of the delay: a scalar, the same on every output, or `ColVec<NY, T>`, one per output

@@ -154,6 +154,24 @@ template<typename M, NoiseField F>
  * ẋ = Ax + Bu + Gw, or @f$x[k+1] = A x[k] + B u[k] + G w[k]@f$ on a discrete plant, read as
  * y = Cx + Du + Hv. `Q` is the covariance of w, and `R` that of v.
  *
+ * `design::kalman`, `design::observer`, and `design::mhe` take the noise as the argument after the
+ * plant (and Ts): `design::kalman(plant, kTs, KalmanNoise{.Q = Qc, .R = 0.01})`.
+ * `design::state_feedback` and `design::mpc` take it among their trailing options, where it selects a
+ * law that runs on a Kalman filter. The noise deduces its sizes from its fields: a matrix gives its own
+ * size, and a scalar is 1 × 1, so `KalmanNoise{.Q = diag(1e-6, 1e-2), .R = 0.01}` is a
+ * `KalmanNoise<2, 1>`. The design converts its scalar to the plant's. A noise not sized to the plant
+ * does not compile.
+ *
+ * @code
+ * // A double integrator read by its position: x = [position, speed]
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * // Q: a density, none on the position and 0.5 (m/s²)²·s on the speed; R: 1 mm RMS, a variance [m²]
+ * constexpr auto kKf = design::kalman(plant, kTs, design::KalmanNoise{.Q = diag(0.0, 0.5), .R = 1e-6});
+ * // The same R from a datasheet: 30 µm/√Hz behind a filter whose noise bandwidth is 1 kHz
+ * constexpr double kR = reading_variance(30e-6, 1000.0); // 9·10⁻⁷ m², about 1 mm RMS
+ * @endcode
+ *
  * On a continuous plant (the `kalman(sys, Ts, noise)` form) `Q` and `R` are not the same kind of
  * number: `Q` is a density and `R` is a variance. This is the continuous-discrete Kalman filter, also
  * called the sampled-data or hybrid filter, the model of a continuous process read at instants:
@@ -179,24 +197,6 @@ template<typename M, NoiseField F>
  *
  * On a discrete plant both are covariances per sample: `Q` is the covariance added per step, and `R`
  * is as above. The meaning of `Q` follows the plant's time domain, as that of LQRCost does.
- *
- * `design::kalman`, `design::observer`, and `design::mhe` take the noise as the argument after the
- * plant (and Ts): `design::kalman(plant, kTs, KalmanNoise{.Q = Qc, .R = 0.01})`.
- * `design::state_feedback` and `design::mpc` take it among their trailing options, where it selects a
- * law that runs on a Kalman filter. The noise deduces its sizes from its fields: a matrix gives its own
- * size, and a scalar is 1 × 1, so `KalmanNoise{.Q = diag(1e-6, 1e-2), .R = 0.01}` is a
- * `KalmanNoise<2, 1>`. The design converts its scalar to the plant's. A noise not sized to the plant
- * does not compile.
- *
- * @code
- * // A double integrator read by its position: x = [position, speed]
- * constexpr double     kTs = 0.01;
- * constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
- * // Q: a density, none on the position and 0.5 (m/s²)²·s on the speed; R: 1 mm RMS, a variance [m²]
- * constexpr auto kKf = design::kalman(plant, kTs, design::KalmanNoise{.Q = diag(0.0, 0.5), .R = 1e-6});
- * // The same R from a datasheet: 30 µm/√Hz behind a filter whose noise bandwidth is 1 kHz
- * constexpr double kR = reading_variance(30e-6, 1000.0); // 9·10⁻⁷ m², about 1 mm RMS
- * @endcode
  *
  * Both fields are required, and braces that leave one out do not compile. No value could stand for it:
  * Q = 0 is a model with no error, and R = 0 a perfect reading. The exception is a field with no entries,

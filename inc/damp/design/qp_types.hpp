@@ -221,7 +221,7 @@ namespace design {
 
 /**
  * @struct QPIterations
- * @brief Caps the number of QP solver iterations per tick.
+ * @brief Caps the QP solver's iterations per tick, an iteration limit that bounds the tick's time.
  *
  * `QPIterations{40}` limits each tick's QP solve to 40 iterations (changes of the active set, with
  * the default solver), which bounds the tick's worst-case time. Left out, the budget is the
