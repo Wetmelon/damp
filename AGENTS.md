@@ -174,7 +174,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 - **Solve, don’t invert** — `mat::solve` / `cholesky_solve` / `lu_solve`.
 - Prefer ZOH (`discretize`) over a hand-rolled Euler step when an LTI model exists.
 - Braces always on `if`/`for`/`while`. ~One-screen functions (~50 lines).
-- No `bool` template parameter: `HeldObserver<…, true, false>` says nothing where it is read. What a store or a result holds beyond its base is one parameter of a parts enum, an enum class whose values are bits, marked with `detail::is_parts` and combined with `|`, `has()`, and `part_if()` (`detail/parts.hpp`, as `ObserverParts`); a choice between two behaviors is a two-valued enum class named for the choice. `make template-bool-check` counts the ones left.
+- No `bool` template parameter: `HeldObserver<…, true, false>` says nothing where it is read. What a store or a result holds beyond its base is one parameter of a parts enum, an enum class whose values are bits, marked with `detail::is_parts` and combined with `|`, `has()`, and `part_if()` (`detail/parts.hpp`, as `ObserverParts`); a choice between two behaviors is a two-valued enum class named for the choice. `make template-bool-check` fails on one, `detail::maybe` aside.
 - Templated literals: `T{1}` / `T{0.5}`; non-dyadic decimals
   `static_cast<T>(0.98)`.
 - A literal names no size: a `ColVec` is written flat, `ColVec{a, b}` and `ColVec{x}`, a `Matrix` by rows, `Matrix{{a}, {b}}`, and both deduce their size and scalar from the entries (integers give double).

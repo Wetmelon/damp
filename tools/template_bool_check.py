@@ -10,8 +10,8 @@ This script reads every header under inc/damp, finds each template parameter lis
 parameters it declares, of type templates (struct, class, using, concept) and of function templates apart.
 `detail::maybe<present, T, Slot>` is left out: it selects a member's type from a named condition, as
 std::conditional_t does, and every use passes a named constant (`maybe<kFitted, …>`), never a bare true or false.
-Comments are not read. Without --strict it prints one line, the count left, and exits 0; with --strict, or
---list, it names each and --strict exits 1 when any is left.
+Comments are not read. make runs it with --strict, which names each and exits 1 on any; without it, it prints
+the count, and --list names them.
 """
 
 import re

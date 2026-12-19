@@ -293,10 +293,9 @@ codegen-budget:
 detail-namespace-check:
 	@$(PYTHON) tools/detail_namespace_check.py
 
-# No bool template parameter (AGENTS.md, Code style): a parts enum or a two-valued enum class instead. Reports
-# the count left until the last ones go; then it fails on any (--strict).
+# No bool template parameter (AGENTS.md, Code style): a parts enum or a two-valued enum class instead.
 template-bool-check:
-	@$(PYTHON) tools/template_bool_check.py
+	@$(PYTHON) tools/template_bool_check.py --strict
 
 # Regenerate REFERENCE*.md and fail if the committed copies are stale. For main: a PR
 # leaves REFERENCE*.md alone, so a stacked PR doesn't conflict on them.
