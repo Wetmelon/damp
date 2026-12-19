@@ -1020,7 +1020,7 @@ TEST_SUITE("ADRC on a plant: the order deduced (#546)") {
         const auto sampled = *discretize(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.0}}}, kTs);
         CHECK(design::adrc(sampled, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, runtime_nan(), design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, runtime_nan()}}, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::bad_weights);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, runtime_nan()}}, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::non_finite_model);
         CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCGains{.wc = -1.0, .wo = 50.0}).status == design::DesignStatus::invalid_parameter);
     }
 

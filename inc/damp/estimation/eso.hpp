@@ -434,7 +434,7 @@ constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... op
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive, or the plant is discrete.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: as without a plant, and for a `TransferFunction` with `den[0] = 0`, or a `StateSpace` whose relative degree is
  *   below its states (a feedthrough, or @f$C A^k B
 eq 0@f$ for @f$k < n - 1@f$), so that it gives

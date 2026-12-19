@@ -577,7 +577,7 @@ template<typename T = double, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a discrete one), or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `z = 0`).
@@ -613,7 +613,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a continuous one), or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `z = 0`).
@@ -701,7 +701,7 @@ template<typename T = double, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a discrete one), or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `z = 0`).
@@ -737,7 +737,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a continuous one), or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `z = 0`).
@@ -854,7 +854,7 @@ template<typename T = double, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a discrete one), or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `z = 0`).
@@ -890,7 +890,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a continuous one), or `Ts` is not finite and positive.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `z = 0`).
