@@ -77,7 +77,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `ResonanceSpec`'s `.Q` is required, so a notch, a band-pass, or an all-pass whose braces leave it out does not compile, where it was refused at run time (#551).
 - Breaking: a default-constructed `Biquad` or `BiquadCascade` outputs 0 until it has a design, as a `FirstOrderSection`, a `LowPass`, and a refused design do, where it passed its input (#551).
 - Breaking: `BiquadCascade::section(i)` is `section<I>()`, which does not compile for an `I` past the last section, where `i` was not checked, and also returns a section of a `Law` (#551).
-- Breaking: `damp::sincos` and `sincos_turns` return a `SinCos{.sin, .cos}` instead of a pair: `const auto [s, c] = sincos(x);` still works, and `.first` and `.second` become `.sin` and `.cos` (#544, #340).
+- Breaking: `damp::sincos`, `sincos_turns`, and `mat::sincos(A)` return a `SinCos{.sin, .cos}` instead of a pair, of matrices for `mat::sincos`: `const auto [s, c] = sincos(x);` still works, and `.first` and `.second` become `.sin` and `.cos` (#544, #340).
 - Breaking: `blkdiag`, `hcat`, `vcat`, and `diag` refuse a float and a double together, as the operators do, where they silently gave double: convert one with `.as<U>()` (#544).
 - Breaking: `ConstMatrix<kA>` is the store a `Law` holds its matrices in, a `PatternMatrix` of constants: a 1 needs no multiply, it multiplies a `Matrix` and goes where a filter takes a `PatternMatrix`, and `to_matrix()` replaces its conversion to the matrix (#544).
 - Breaking: `complex<T>`'s parts are private, read with `real()` and `imag()`, and 0 unless given (#544).

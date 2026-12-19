@@ -37,6 +37,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/math/math.hpp" // SinCos, which sincos() returns
 #include "damp/matrix/core.hpp"
 #include "damp/matrix/eigen.hpp" // sqrt() uses the real Schur form
 #include "damp/matrix/matrix_traits.hpp"
@@ -1351,13 +1352,14 @@ template<typename T, size_t N>
  *
  * @code
  * constexpr Matrix A{{0.0, 1.0}, {-1.0, 0.0}};
- * constexpr auto   sc = mat::sincos(A); // sc.first is sin(A), sc.second is cos(A)
+ * constexpr auto   sc = mat::sincos(A); // sc.sin is sin(A), sc.cos is cos(A)
+ * const auto [S, C] = mat::sincos(A);  // or both by position, sine first
  * @endcode
  *
  * @see "Functions of Matrices" (Higham, 2008), §12.3
  *
  * @param A Square matrix
- * @return {sin(A), cos(A)}
+ * @return sin(A) and cos(A), `.sin` and `.cos`, as the scalar `damp::sincos` returns them
  *
  * @par Algorithm
  * A is scaled down so @f$ \|A/2^s\|_\infty \le 1/2 @f$, where the Taylor series converges
@@ -1369,9 +1371,9 @@ template<typename T, size_t N>
  * double-angle formulas apply directly.
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr damp::pair<Matrix<N, N, T>, Matrix<N, N, T>> sincos(const Matrix<N, N, T>& A) {
+constexpr SinCos<Matrix<N, N, T>> sincos(const Matrix<N, N, T>& A) {
     const auto p = detail::trig_pair(A, T{-1}, true);
-    return {p.odd, p.even};
+    return {.sin = p.odd, .cos = p.even};
 }
 
 /**
@@ -1388,7 +1390,7 @@ template<typename T, size_t N>
  */
 template<typename T, size_t N>
 constexpr Matrix<N, N, T> sin(const Matrix<N, N, T>& A) {
-    return sincos(A).first;
+    return sincos(A).sin;
 }
 
 /**

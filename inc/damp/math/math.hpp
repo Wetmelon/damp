@@ -216,6 +216,20 @@ constexpr T sin(T x) {
     return MathBackend<T>::sin(x);
 }
 
+namespace detail {
+
+/** @brief 1 in T: a scalar's 1, or a square matrix's identity (`T::identity()`). */
+template<typename T>
+[[nodiscard]] constexpr T unit_of() {
+    if constexpr (requires { T::identity(); }) {
+        return T::identity();
+    } else {
+        return T{1};
+    }
+}
+
+} // namespace detail
+
 /**
  * @brief Holds the sine and cosine of one angle, each by its name, `.sin` and `.cos`.
  *
@@ -228,14 +242,15 @@ constexpr T sin(T x) {
  * const auto i_dq = park_transform(clarke_transform(i_abc), sc);
  * const auto v_ab = inverse_park_transform(v_dq, sc);
  * @endcode
- * `const auto [s, c] = sincos(x);` reads both.
+ * `const auto [s, c] = sincos(x);` reads both. `mat::sincos(A)` returns the sine and cosine of a
+ * square matrix in one too, a `SinCos<Matrix<N, N, T>>`.
  *
- * @tparam T Scalar
+ * @tparam T Scalar, or a square `Matrix`
  */
 template<typename T>
 struct [[nodiscard]] SinCos {
-    T sin{T{0}}; ///< The sine of the angle
-    T cos{T{1}}; ///< The cosine of the angle; with `sin`, the angle 0 by default
+    T sin{};                     ///< The sine of the angle
+    T cos{detail::unit_of<T>()}; ///< The cosine of the angle; with `sin`, the angle 0 by default (1, or the identity)
 
     /** @brief Compares both exactly. */
     [[nodiscard]] friend constexpr bool operator==(const SinCos&, const SinCos&) = default;
