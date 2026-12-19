@@ -181,6 +181,8 @@ template<typename T>
     return unwrapped;
 }
 
+namespace detail {
+
 /**
  * @brief Maps a phase margin in degrees into (−180°, 180°].
  *
@@ -196,6 +198,28 @@ template<typename T>
     }
     return wrapped;
 }
+
+/**
+ * @brief Returns the point a frequency response is evaluated at: jω for a continuous model, e^(jωTs) for a discrete one.
+ *
+ * bode(), nyquist(), loop_response(), sigma(), and the impedance functions evaluate here. Only Ts = 0 is jω: a
+ * model with no time domain (Ts NaN, ±Inf, or negative) takes the e^{jωTs} branch, so a NaN Ts
+ * gives a NaN point, never the continuous one. Each caller refuses such a model first.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::complex<T> frf_s_or_z(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    T                                        omega
+) {
+    using Cplx = damp::complex<T>;
+    if (!sys.is_continuous()) {
+        const auto [s, c] = damp::sincos(omega * sys.Ts);
+        return Cplx{c, s};
+    }
+    return Cplx{T{0}, omega};
+}
+
+} // namespace detail
 
 /**
  * @brief Returns the phase margin of Bode data at its critical gain crossover, the phase unwrapped.
@@ -231,7 +255,7 @@ template<typename T>
         const T frac = (T{0} - mag_prev) / (mag_curr - mag_prev);
         const T omega_cross = result.points[i - 1].omega + frac * (result.points[i].omega - result.points[i - 1].omega);
         const T phase_cross = unwrapped[i - 1] + frac * (unwrapped[i] - unwrapped[i - 1]);
-        const T pm = canonical_phase_margin(T{180} + phase_cross);
+        const T pm = detail::canonical_phase_margin(T{180} + phase_cross);
         if (!smallest || damp::abs(pm) < damp::abs(smallest->first)) {
             smallest = damp::pair{pm, omega_cross};
         }
@@ -316,11 +340,7 @@ constexpr BodeResult<T> bode(
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        Cplx s_or_z{T{0}, w};
-        if (sys.is_discrete()) {
-            const auto [s, c] = damp::sincos(w * sys.Ts);
-            s_or_z = Cplx{c, s};
-        }
+        const Cplx s_or_z = detail::frf_s_or_z(sys, w);
         const auto G_frf = eval_frf(sys, s_or_z);
         if (!G_frf) {
             continue; // pole on the evaluation contour — skip honestly
@@ -552,11 +572,7 @@ constexpr NyquistResult<T> nyquist(
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        Cplx s_or_z{T{0}, w};
-        if (sys.is_discrete()) {
-            const auto [s, c] = damp::sincos(w * sys.Ts);
-            s_or_z = Cplx{c, s};
-        }
+        const Cplx s_or_z = detail::frf_s_or_z(sys, w);
         const auto G_frf_opt = eval_frf(sys, s_or_z);
         if (!G_frf_opt) {
             continue; // pole on contour — skip
@@ -641,11 +657,7 @@ constexpr LoopResponseResult<T> loop_response(
     result.nyquist.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        Cplx s_or_z{T{0}, w};
-        if (loop.is_discrete()) {
-            const auto [s, c] = damp::sincos(w * loop.Ts);
-            s_or_z = Cplx{c, s};
-        }
+        const Cplx s_or_z = detail::frf_s_or_z(loop, w);
 
         const auto L_frf_opt = eval_frf(loop, s_or_z);
         if (!L_frf_opt) {
@@ -885,12 +897,7 @@ constexpr SigmaResult<(NY < NU ? NY : NU), T> sigma(
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        // Same boundary dispatch as bode()/nyquist() (frf_s_or_z is defined later).
-        Cplx s_or_z{T{0}, w};
-        if (sys.is_discrete()) {
-            const auto [s, c] = damp::sincos(w * sys.Ts);
-            s_or_z = Cplx{c, s};
-        }
+        const Cplx s_or_z = detail::frf_s_or_z(sys, w);
         const auto G_opt = eval_frf(sys, s_or_z);
         if (!G_opt) {
             continue; // pole on contour — skip
@@ -1042,26 +1049,6 @@ struct [[nodiscard]] MiddlebrookResult {
 };
 
 /**
- * @brief Returns the point a frequency response is evaluated at: jω for a continuous model, e^(jωTs) for a discrete one.
- *
- * Matches the auto-dispatch used by bode() / nyquist() / loop_response(). Only Ts = 0 is jω: a
- * model with no time domain (Ts NaN, ±Inf, or negative) takes the e^{jωTs} branch, so a NaN Ts
- * gives a NaN point, never the continuous one. The impedance functions refuse such a model first.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::complex<T> frf_s_or_z(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        omega
-) {
-    using Cplx = damp::complex<T>;
-    if (!sys.is_continuous()) {
-        const auto [s, c] = damp::sincos(omega * sys.Ts);
-        return Cplx{c, s};
-    }
-    return Cplx{T{0}, omega};
-}
-
-/**
  * @brief Computes an impedance over a grid from a SISO admittance model, Z = 1/G.
  *
  * Given a model G = I/V (an admittance: the current out per voltage in), computes Z = 1/G = V/I
@@ -1086,7 +1073,7 @@ constexpr ImpedanceResult<T> impedance_from_admittance(
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        const Cplx s_or_z = frf_s_or_z(admittance_sys, w);
+        const Cplx s_or_z = detail::frf_s_or_z(admittance_sys, w);
         auto       G_opt = eval_frf(admittance_sys, s_or_z);
         if (!G_opt) {
             continue;
@@ -1131,7 +1118,7 @@ constexpr ImpedanceResult<T> impedance(
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        const Cplx s_or_z = frf_s_or_z(impedance_sys, w);
+        const Cplx s_or_z = detail::frf_s_or_z(impedance_sys, w);
         auto       G_opt = eval_frf(impedance_sys, s_or_z);
         if (!G_opt) {
             continue;

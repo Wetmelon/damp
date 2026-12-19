@@ -2088,14 +2088,14 @@ def constructors(rec: ET.Element, c: Corpus) -> list[ET.Element]:
 
 
 # Public members a caller has no use for, which internals and other members call (alias checks). A member whose
-# brief says "Not API", or that takes a detail:: type (detail::Unfilled) but an alias of the user's own (detail::run_scalar_t), is left out too (callable_by_users).
+# brief says "Not API", or that takes a detail:: type (detail::Unfilled) but an alias of the user's own (detail::chain_plant_scalar_t), is left out too (callable_by_users).
 INTERNAL_MEMBERS = {"storage_first", "storage_last", "aliases"}
 
 
 def callable_by_users(f: ET.Element, c: Corpus) -> bool:
     """Whether a page shows @p f: not an internal (INTERNAL_MEMBERS, "Not API" in its brief, or a detail:: parameter)."""
     return (f.findtext("name") not in INTERNAL_MEMBERS and "Not API" not in plain_text(brief(f, c))
-            and not any("detail::" in re.sub(r"detail::\w+_t\b", "", type_text(p.find("type"))) for p in f.findall("params/param")))  # detail::run_scalar_t<Run> is the user's own type
+            and not any("detail::" in re.sub(r"detail::\w+_t\b", "", type_text(p.find("type"))) for p in f.findall("params/param")))  # detail::chain_plant_scalar_t<P> is the user's own type
 
 
 def one_of_each(fs: list[ET.Element]) -> list[ET.Element]:

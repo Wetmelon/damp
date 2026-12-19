@@ -259,14 +259,14 @@ TEST_SUITE("Analysis - Stability Margins") {
 
 TEST_SUITE("Analysis - Phase Wrapping") {
     TEST_CASE("canonical phase margin maps to (-180, 180]") {
-        CHECK(analysis::canonical_phase_margin(540.0) == doctest::Approx(180.0));
-        CHECK(analysis::canonical_phase_margin(181.0) == doctest::Approx(-179.0));
-        CHECK(analysis::canonical_phase_margin(-180.0) == doctest::Approx(180.0));
-        CHECK(analysis::canonical_phase_margin(-179.0) == doctest::Approx(-179.0));
+        CHECK(analysis::detail::canonical_phase_margin(540.0) == doctest::Approx(180.0));
+        CHECK(analysis::detail::canonical_phase_margin(181.0) == doctest::Approx(-179.0));
+        CHECK(analysis::detail::canonical_phase_margin(-180.0) == doctest::Approx(180.0));
+        CHECK(analysis::detail::canonical_phase_margin(-179.0) == doctest::Approx(-179.0));
     }
 
     TEST_CASE("canonical phase margin supports float") {
-        constexpr float wrapped = analysis::canonical_phase_margin(181.0f);
+        constexpr float wrapped = analysis::detail::canonical_phase_margin(181.0f);
         static_assert(wrapped < 0.0f);
         CHECK(wrapped == doctest::Approx(-179.0f));
     }

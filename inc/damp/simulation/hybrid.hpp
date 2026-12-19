@@ -85,7 +85,7 @@ struct [[nodiscard]] HybridSimulationResult {
     std::vector<ColVec<NX, T>> x{};            ///< State at each sample
     std::vector<ColVec<NY, T>> y{};            ///< Output at each sample
     std::vector<ColVec<NU, T>> u{};            ///< Held input at each sample
-    std::vector<std::uint32_t> mode{};         ///< Active mode at each sample
+    std::vector<std::size_t>   mode{};         ///< Active mode at each sample
     bool                       success{true};  ///< false when the run stopped before tf: max_events, an invalid mode or span, a non-finite mode, a mode whose cached ZOH map fails, or a non-advancing schedule
     std::size_t                event_count{0}; ///< Events applied
 };
@@ -130,7 +130,7 @@ void push_sample(
     const ColVec<NX, T>&                   x,
     const ColVec<NY, T>&                   y,
     const ColVec<NU, T>&                   u,
-    std::uint32_t                          mode
+    std::size_t                            mode
 ) {
     tr.t.push_back(t);
     tr.x.push_back(x);
@@ -219,7 +219,7 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
     T             t = t0;
 
     const auto& sys0 = plant.modes[mode];
-    detail::push_sample(tr, t, x, detail::output_of(sys0, x, u), u, static_cast<std::uint32_t>(mode));
+    detail::push_sample(tr, t, x, detail::output_of(sys0, x, u), u, mode);
 
     std::size_t events = 0;
     while (t < tf) {
@@ -260,7 +260,7 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
                 t_cursor = t_k;
                 if (k < n_fine) {
                     detail::push_sample(
-                        tr, t_cursor, x, detail::output_of(sys, x, u), u, static_cast<std::uint32_t>(mode)
+                        tr, t_cursor, x, detail::output_of(sys, x, u), u, mode
                     );
                 }
             }
@@ -271,7 +271,7 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
         }
 
         const ColVec<NY, T> y = detail::output_of(plant.modes[mode], x, u);
-        detail::push_sample(tr, t, x, y, u, static_cast<std::uint32_t>(mode));
+        detail::push_sample(tr, t, x, y, u, mode);
 
         if (t >= tf) {
             break;
@@ -295,9 +295,9 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
             tr.x.back() = x;
             tr.y.back() = y2;
             tr.u.back() = u;
-            tr.mode.back() = static_cast<std::uint32_t>(mode);
+            tr.mode.back() = mode;
         } else {
-            detail::push_sample(tr, t, x, y2, u, static_cast<std::uint32_t>(mode));
+            detail::push_sample(tr, t, x, y2, u, mode);
         }
     }
 

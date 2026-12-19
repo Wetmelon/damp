@@ -83,7 +83,6 @@
 #include <vector>
 
 #include "damp/backend.hpp"
-#include "damp/systems/model_concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -92,6 +91,7 @@
 #include "damp/simulation/sampled_options.hpp"
 #include "damp/simulation/solver.hpp"      // detail::step_count / grid_time
 #include "damp/systems/discretization.hpp" // design::InputDelay
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp::sim {
@@ -345,8 +345,6 @@ private:
     ColVec<NU, T>                  u_{};
 };
 
-} // namespace detail
-
 /**
  * @brief Turns a SISO law's `step(r, y)` into the `u = f(y)` or `u = f(t, y)` a simulation calls, its reference held constant.
  *
@@ -384,6 +382,8 @@ template<typename C, typename T>
 siso_ref(C& c, T r, T Ts) {
     return SisoReferenceAdapter<std::remove_reference_t<C>, T>{&c, r, Ts};
 }
+
+} // namespace detail
 
 /**
  * @brief Holds a closed-loop simulation's run: its times, states, outputs, and inputs, and what each tick read and returned.
@@ -786,7 +786,7 @@ SimulationResult<NX, NU, NY, T> simulate_lti(
  * that period's u.
  *
  * A law in another precision than the plant, a `Law<kRes, float>` on a double plant, is stepped in
- * its own (@ref SisoReferenceAdapter).
+ * its own: r and each reading are cast to it, and its command to the plant's.
  *
  * @param sys          Continuous plant (SISO: NU = NY = 1)
  * @param controller   Object with `step(T r, T y) -> T` (e.g. PIDController after discretize)
@@ -818,7 +818,7 @@ SimulationResult<NX, 1, 1, T> simulate_lti_siso(
     auto output = [&](const ColVec<NX, T>& x, const ColVec<1, T>& u) -> ColVec<1, T> {
         return ColVec<1, T>{sys.C * x + sys.D * u};
     };
-    const auto adapted = siso_ref(controller, r, Ts);
+    const auto adapted = detail::siso_ref(controller, r, Ts);
     const auto tick = [&](std::size_t /*k*/, T t, const ColVec<1, T>& y) { return adapted(t, y); };
 
     SimulationResult<NX, 1, 1, T> sim;

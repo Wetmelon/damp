@@ -106,6 +106,9 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: every estimator reads its disturbance estimate with `disturbance_estimate()`, which `ESO` and `DOB` called `disturbance()`, and `InnovationDOB` reads its last innovation with `innovation()`, in place of `state()` (#549).
 - Breaking: `project_affine`, `cbf_relative_degree_1`, `CBFConstraint`, `QPStatus`, `QPResult`, `ActiveSetResult`, `TwoSidedRows`, and `unbounded_bound` move from `design::` to `damp::`, beside `project_box` and the runtimes that report them, since they run on a tick: drop the `design::` (#548).
 - Breaking: `design::STSMCSpec` and `design::STSMCGains` take the plant's input gain `.b0`, required as on `SMCGains` and `ADRCGains`, and the law divides its gains by it, so a plant ÿ = f + b₀u needs no division by hand; add `.b0 = 1.0` to keep a design as it was (#548).
+- `analysis::run_window_t`, `run_scalar_t`, `OutputRun`, and `RunChannel` are public, so `step_info`, `response_info`, `error_info`, and `command_info` on a run take no `detail::` type (#554).
+- Breaking: `sim::siso_ref`, `sim::SisoReferenceAdapter`, `analysis::frf_s_or_z`, and `analysis::canonical_phase_margin` are internals and move to `detail` (#554).
+- Breaking: `HybridSimulationResult::mode` holds `std::size_t`, the type of `HybridEventAction::mode` and `mode0`, in place of `std::uint32_t` (#554).
 
 ### Fixed
 
