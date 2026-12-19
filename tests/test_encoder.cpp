@@ -184,6 +184,30 @@ TEST_SUITE("EncoderTracker") {
         CHECK(zeroed.omega() == doctest::Approx(12.5));
     }
 
+    TEST_CASE_TEMPLATE("reset() returns to the design's InitialEstimate, on members and on Law, and set_gains(res) installs another's", T, float, double) {
+        static constexpr auto kStart = design::encoder_tracker<T>({.natural_frequency = T{1000}}, T{1} / T{8192}, design::InitialEstimate<2, T>{{T{-2}, T{40}}});
+        static constexpr auto kZero = design::encoder_tracker<T>({.natural_frequency = T{1000}}, T{1} / T{8192});
+        const auto            run_and_reset = [](auto tracker) {
+            tracker.predict(T{1} / T{64});
+            tracker.update(SplitReal<T>{T{7}}, T{1} / T{64});
+            tracker.reset();
+            return ColVec{tracker.position().value(), tracker.omega()};
+        };
+        CHECK(run_and_reset(EncoderTracker<T>{kStart}) == ColVec{T{-2}, T{40}});
+        CHECK(run_and_reset(Law<kStart, T>{}) == ColVec{T{-2}, T{40}});
+        CHECK(run_and_reset(typename Law<kStart, T>::Tunable{}) == ColVec{T{-2}, T{40}});
+        CHECK(run_and_reset(EncoderTracker<T>{kZero}) == ColVec{T{0}, T{0}}); // none given: 0
+        static_assert(sizeof(Law<kStart, T>) == sizeof(Law<kZero, T>));       // a constant of the type
+
+        EncoderTracker<T> retuned{kZero};
+        REQUIRE(retuned.set_gains({.natural_frequency = T{500}})); // the spec keeps the state reset() returns to
+        retuned.reset();
+        CHECK(retuned.omega() == T{0});
+        REQUIRE(retuned.set_gains(kStart)); // a design installs its own
+        retuned.reset();
+        CHECK(retuned.omega() == T{40});
+    }
+
     TEST_CASE("predict advances the position with seeded omega") {
         auto obs = tracker_at(2000.0, 1e-4, ColVec{0.0, 10.0}); // 10 counts/s
         obs.predict(0.01);                                      // 0.1 counts

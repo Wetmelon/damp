@@ -63,6 +63,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- Breaking: `EncoderTracker::reset()` with no argument returns to the design's `InitialEstimate`, as `RLS::reset()` returns to θ₀, where it went to zeros; `set_gains(res)` installs the new design's (#555).
 - Breaking: the complementary, Madgwick, and Mahony filters and `ESKFOrientationFilter`'s gravity default to NED, as `InsNavigator` and MATLAB®'s filters do, where they were ENU; `design::ReferenceFrame{NavFrame::ENU}` among the options of the first three keeps ENU (#550).
 - Breaking: `design::AttitudeNoise::gyro_density` and `design::InsNoise`'s `gyro_density` and `accel_density` are required, since a density left at 0 let the covariance collapse; their convention, the datasheet's one-sided density, is unchanged and documented against MATLAB®, Kalibr, and IEEE 952 (#550).
 - `MahonyFilter` holds its bias estimate itself, so a retune of `Ki` keeps the bias where it scaled the integral before (#550).

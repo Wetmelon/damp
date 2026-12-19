@@ -119,20 +119,21 @@ template<typename T, bool Checked = false>
 struct TrackerGainSet {
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
-    T    natural_frequency{}; ///< [rad/s] ω_n
-    T    kp{};                ///< The speed loop's proportional gain, 2ω_n
-    T    ki{};                ///< Its integral gain, ω_n²
-    T    Ts{};                ///< [s] The design's reading period, for set_gains
-    bool interpolate{false};  ///< position() returns the loop's estimate
+    T            natural_frequency{}; ///< [rad/s] ω_n
+    T            kp{};                ///< The speed loop's proportional gain, 2ω_n
+    T            ki{};                ///< Its integral gain, ω_n²
+    T            Ts{};                ///< [s] The design's reading period, for set_gains
+    bool         interpolate{false};  ///< position() returns the loop's estimate
+    ColVec<2, T> x0{};                ///< The design's starting state, position [counts] then speed [counts/s], that reset() returns to
 };
 
-/** @brief The loop at @p natural_frequency with a reading every @p Ts, or nullopt for an ω_n that is not finite and positive or where it is unstable (tracker_loop_stable). */
+/** @brief The loop at @p natural_frequency with a reading every @p Ts, starting from @p x0, or nullopt for an ω_n that is not finite and positive or where it is unstable (tracker_loop_stable). */
 template<bool Checked = false, typename T>
-[[nodiscard]] constexpr damp::optional<TrackerGainSet<T, Checked>> tracker_gain_set(T natural_frequency, T Ts, bool interpolate) {
+[[nodiscard]] constexpr damp::optional<TrackerGainSet<T, Checked>> tracker_gain_set(T natural_frequency, T Ts, bool interpolate, const ColVec<2, T>& x0 = ColVec<2, T>{}) {
     if (!damp::finite_positive(natural_frequency) || !tracker_loop_stable(natural_frequency, Ts)) {
         return damp::nullopt;
     }
-    return TrackerGainSet<T, Checked>{.natural_frequency = natural_frequency, .kp = T{2} * natural_frequency, .ki = natural_frequency * natural_frequency, .Ts = Ts, .interpolate = interpolate};
+    return TrackerGainSet<T, Checked>{.natural_frequency = natural_frequency, .kp = T{2} * natural_frequency, .ki = natural_frequency * natural_frequency, .Ts = Ts, .interpolate = interpolate, .x0 = x0};
 }
 
 } // namespace detail
@@ -181,8 +182,8 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  *
  * @par Options
  * - `InitialEstimate`: two entries, the state the tracker starts from: its position in counts, then
- *   its speed in counts/s. Another number of entries does not compile. `reset()` with no argument
- *   restarts from zeros, not from this state.
+ *   its speed in counts/s, which `reset()` with no argument returns to. Another number of entries
+ *   does not compile.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -296,7 +297,7 @@ public:
           omega_(design.x0(1)),
           valid_(detail::design_runs(design.success, design.status, detail::tracker_gain_set(design.gains.natural_frequency, design.Ts, design.interpolate_position).has_value())) {
         if constexpr (kHeld) {
-            k_.set = {.natural_frequency = design.gains.natural_frequency, .kp = design.kp, .ki = design.ki, .Ts = design.Ts, .interpolate = design.interpolate_position};
+            k_.set = {.natural_frequency = design.gains.natural_frequency, .kp = design.kp, .ki = design.ki, .Ts = design.Ts, .interpolate = design.interpolate_position, .x0 = design.x0};
         }
     }
 
@@ -304,7 +305,7 @@ public:
     [[nodiscard]] constexpr design::EncoderTrackerSpec<T> gains() const { return {.natural_frequency = k_->natural_frequency}; }
 
     /**
-     * @brief Changes the loop's natural frequency, with the position and the speed kept.
+     * @brief Changes the loop's natural frequency, with the position, the speed, and the state reset() returns to kept.
      *
      * The gains kₚ and kᵢ are computed again from it.
      *
@@ -316,7 +317,7 @@ public:
     [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerSpec<T>& spec)
         requires kHeld
     {
-        const auto set = detail::tracker_gain_set<Store::Set::checked>(spec.natural_frequency, k_->Ts, k_->interpolate);
+        const auto set = detail::tracker_gain_set<Store::Set::checked>(spec.natural_frequency, k_->Ts, k_->interpolate, k_->x0);
         if (!valid_ || !set) {
             return false;
         }
@@ -327,8 +328,8 @@ public:
     /**
      * @brief Installs another design, in any scalar, with the position and the speed kept.
      *
-     * It takes the natural frequency and whether `position()` interpolates. On a tracker that is not valid() it starts
-     * the tracker, as the constructor does.
+     * It takes the natural frequency, whether `position()` interpolates, and the InitialEstimate that reset()
+     * returns to. On a tracker that is not valid() it starts the tracker, as the constructor does.
      *
      * @param result The design, at the same Ts.
      * @return True when it is in force. False, with nothing changed, for a failed design, one for another
@@ -338,10 +339,12 @@ public:
     template<typename U>
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerResult<U>& result) {
-        if (!detail::install_redesign(*this, result.template as<T>())) {
+        const auto design = result.template as<T>();
+        if (!detail::install_redesign(*this, design)) {
             return false;
         }
-        k_.set.interpolate = result.interpolate_position;
+        k_.set.interpolate = design.interpolate_position;
+        k_.set.x0 = design.x0;
         return true;
     }
 
@@ -396,14 +399,15 @@ public:
     /** @brief Returns the smoothed speed [counts/s]. */
     [[nodiscard]] constexpr T omega() const { return omega_; }
 
+    /** @brief Restarts the tracker from the design's InitialEstimate, or from 0 where it gave none. */
+    constexpr void reset() { reset(k_->x0); }
+
     /**
      * @brief Restarts the tracker from a position [counts] and a speed [counts/s].
      *
-     * Left out, both are 0, and not the design's InitialEstimate.
-     *
      * @param x0 The position, then the speed.
      */
-    constexpr void reset(const ColVec<2, T>& x0 = ColVec<2, T>{}) { reset(SplitReal<T>{x0[0]}, x0[1]); }
+    constexpr void reset(const ColVec<2, T>& x0) { reset(SplitReal<T>{x0[0]}, x0[1]); }
 
     /** @brief Restarts the tracker from an exact position [counts], such as one after homing, and a speed [counts/s]. */
     constexpr void reset(const SplitReal<T>& pos, T omega) {
@@ -429,7 +433,7 @@ private:
     /** @brief Keep an update's outcome, or a predict's refusal, for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    [[no_unique_address]] Store                                 k_{};                           ///< ω_n, kₚ, kᵢ, the design's period, and whether position() interpolates: members, or no storage on a `constexpr` design's Law<kRes, T>
+    [[no_unique_address]] Store                                 k_{};                           ///< ω_n, kₚ, kᵢ, the design's period, whether position() interpolates, and the state reset() returns to: members, or no storage on a `constexpr` design's Law<kRes, T>
     SplitReal<T>                                                meas_{};                        ///< [counts] last reading
     SplitReal<T>                                                est_{};                         ///< [counts] velocity loop's internal position estimate
     T                                                           omega_{T{0}};                   ///< [counts/s] smoothed speed
@@ -451,7 +455,7 @@ struct law_family<design::EncoderTrackerResult<U>> : gain_set_family {
     using runtime = EncoderTracker<T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
-    [[nodiscard]] static constexpr auto gain_set() { return tracker_gain_set<true>(static_cast<T>(Res.gains.natural_frequency), static_cast<T>(Res.Ts), Res.interpolate_position); }
+    [[nodiscard]] static constexpr auto gain_set() { return tracker_gain_set<true>(static_cast<T>(Res.gains.natural_frequency), static_cast<T>(Res.Ts), Res.interpolate_position, Res.x0.template as<T>()); }
 };
 
 } // namespace detail
