@@ -48,6 +48,18 @@ namespace mat {
 
 namespace detail {
 
+/** @brief Whether a Cholesky factorization keeps the reciprocals of its diagonal, which the solve after it multiplies by, or the solve divides by the diagonal. */
+enum class Reciprocals : uint8_t {
+    skipped, ///< None kept: the solve divides by L(i, i)
+    kept,    ///< 1/L(i, i) kept beside L: the solve multiplies by them
+};
+
+/** @brief Whether a symmetric eigensolver or an SVD computes the vectors as well as the values. */
+enum class Vectors : uint8_t {
+    skipped,  ///< The values alone
+    computed, ///< The values and the vectors
+};
+
 /** @brief Multiplies the block of @p M on rows and columns [@p first, @p last) by 2^@p exp, clipped to its shape; the whole matrix by default. Exact, short of the ends of the range. */
 template<size_t P, size_t Q, typename T>
 constexpr void scale_entries(Matrix<P, Q, T>& M, int exp, size_t first = 0, size_t last = (P > Q ? P : Q)) {
@@ -199,7 +211,7 @@ namespace detail {
  * passed as __restrict__ parameters), so a tick keeps that. A change to one copy goes into both:
  * tests/test_decomposition.cpp ("cholesky kernels agree") runs the two on the same matrices.
  */
-template<bool Reciprocals, size_t N, typename T>
+template<Reciprocals Recips, size_t N, typename T>
 [[nodiscard]] constexpr bool cholesky_lower_stored(const Matrix<N, N, T>& A, Matrix<N, N, T>& L, damp::array<scalar_type_t<T>, N>& inv) {
     using real_t = scalar_type_t<T>;
     const T* const a = A.data();
@@ -233,7 +245,7 @@ template<bool Reciprocals, size_t N, typename T>
         }
         const real_t d = damp::sqrt(diag_val);
         lrow[i] = d;
-        if constexpr (Reciprocals) {
+        if constexpr (Recips == Reciprocals::kept) {
             inv[i] = real_t{1} / d;
         }
     }
@@ -242,7 +254,7 @@ template<bool Reciprocals, size_t N, typename T>
 
 /**
  * @brief cholesky()'s recursion into @p L, its lower triangle and diagonal only, and the
- *        reciprocals of the diagonal into @p inv when `Reciprocals`: what a solve reads. The
+ *        reciprocals of the diagonal into @p inv when @p Recips is `kept`: what a solve reads. The
  *        strict upper triangle is not written.
  *
  * A pivot is the square root of a value above a floor relative to its terms, so it is at least
@@ -250,10 +262,10 @@ template<bool Reciprocals, size_t N, typename T>
  *
  * @return false if A is not positive definite (cholesky()'s test): L and inv are then partly written
  */
-template<bool Reciprocals, size_t N, typename T>
+template<Reciprocals Recips, size_t N, typename T>
 [[nodiscard]] constexpr bool cholesky_lower(const Matrix<N, N, T>& A, Matrix<N, N, T>& L, damp::array<scalar_type_t<T>, N>& inv) {
     if (damp::is_constant_evaluated()) {
-        return cholesky_lower_stored<Reciprocals>(A, L, inv);
+        return cholesky_lower_stored<Recips>(A, L, inv);
     }
     using real_t = scalar_type_t<T>;
     for (size_t i = 0; i < N; ++i) {
@@ -292,7 +304,7 @@ template<bool Reciprocals, size_t N, typename T>
         }
         const real_t d = damp::sqrt(diag_val);
         L(i, i) = d;
-        if constexpr (Reciprocals) {
+        if constexpr (Recips == Reciprocals::kept) {
             inv[i] = real_t{1} / d;
         }
     }
@@ -313,7 +325,7 @@ template<size_t N, typename T>
     damp::optional<Matrix<N, N, T>>  out{damp::in_place, unfilled};
     Matrix<N, N, T>&                 L = *out;
     damp::array<scalar_type_t<T>, N> inv{};
-    if (cholesky_lower<false>(A, L, inv)) {
+    if (cholesky_lower<Reciprocals::skipped>(A, L, inv)) {
         for (size_t i = 0; i < N; ++i) {
             for (size_t j = 0; j < N; ++j) {
                 if (j > i) {
@@ -336,7 +348,7 @@ constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A) {
         // uninitialized: the factor in a local, from zeros, and a fresh optional either way.
         Matrix<N, N, T>                  L{};
         damp::array<scalar_type_t<T>, N> inv{};
-        if (!detail::cholesky_lower<false>(A, L, inv)) {
+        if (!detail::cholesky_lower<detail::Reciprocals::skipped>(A, L, inv)) {
             return damp::nullopt;
         }
         return L;

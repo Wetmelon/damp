@@ -120,7 +120,7 @@ template<size_t M, size_t N, typename T>
 /**
  * @brief Direct one-sided Jacobi SVD kernel on a P×Q matrix (P ≥ Q).
  *
- * When @p ComputeVectors is false, skips accumulating right rotations V and
+ * When @p Want is `skipped`, skips accumulating right rotations V and
  * completing the left unitary factor U, returning SingularValuesResult.
  *
  * Orthogonalizes the columns of A by a sequence of two-sided rotations; the
@@ -151,12 +151,12 @@ template<size_t M, size_t N, typename T>
  * @see "Jacobi's method is more accurate than QR" (Demmel & Veselić, 1992), SIAM J. Matrix Anal. Appl. 13(4)
  * @see "New fast and accurate Jacobi SVD algorithm I" (Drmač & Veselić, 2008), SIAM J. Matrix Anal. Appl. 29(4)
  */
-template<bool ComputeVectors, size_t P, size_t Q, typename T>
-[[nodiscard]] constexpr damp::conditional_t<ComputeVectors, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>
+template<Vectors Want, size_t P, size_t Q, typename T>
+[[nodiscard]] constexpr damp::conditional_t<Want == Vectors::computed, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>
 jacobi_svd_core(const Matrix<P, Q, T>& A) {
     static_assert(P >= Q, "jacobi_svd_core requires P >= Q (transpose wide inputs)");
     using real_t = scalar_type_t<T>;
-    using result_t = damp::conditional_t<ComputeVectors, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>;
+    using result_t = damp::conditional_t<Want == Vectors::computed, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>;
     const real_t tol = static_cast<real_t>(P) * damp::eps<T>();
     // Below min/eps a column norm has lost relative precision: its direction is noise.
     const real_t tiny = damp::numeric_limits<real_t>::min() / damp::eps<T>();
@@ -166,7 +166,7 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
     scale_entries(W, -e);
 
     // Fast path for a single column when only singular values are requested.
-    if constexpr (!ComputeVectors && Q == 1) {
+    if constexpr (Want == Vectors::skipped && Q == 1) {
         result_t     out;
         const real_t n = detail::scaled_norm2<real_t>(P, [&](size_t i) { return damp::abs(W(i, 0)); });
         const real_t s0 = (n >= tiny) ? scale_by_pow2(n, e) : real_t{0};
@@ -176,7 +176,7 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
     }
 
     Matrix<Q, Q, T> V{};
-    if constexpr (ComputeVectors) {
+    if constexpr (Want == Vectors::computed) {
         V = Matrix<Q, Q, T>::identity();
     }
 
@@ -274,7 +274,7 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
                     }
                     renormalize(p, d[p]);
                     renormalize(q, d[q]);
-                    if constexpr (ComputeVectors) {
+                    if constexpr (Want == Vectors::computed) {
                         for (size_t i = 0; i < Q; ++i) {
                             const T vip = V(i, p);
                             const T viq = V(i, q);
@@ -297,7 +297,7 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
     for (size_t j = 0; j < Q; ++j) {
         out.singular_values[j] = d[j];
     }
-    if constexpr (ComputeVectors) {
+    if constexpr (Want == Vectors::computed) {
         out.singular_V = V;
     }
 
@@ -311,7 +311,7 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
         }
         if (best != i) {
             damp::swap(out.singular_values[i], out.singular_values[best]);
-            if constexpr (ComputeVectors) {
+            if constexpr (Want == Vectors::computed) {
                 for (size_t r = 0; r < P; ++r) {
                     damp::swap(W(r, i), W(r, best));
                 }
@@ -322,7 +322,7 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
         }
     }
 
-    if constexpr (ComputeVectors) {
+    if constexpr (Want == Vectors::computed) {
         // Every nonzero column is orthogonal to the others in the relative sense,
         // so it normalizes into a left singular vector (sorted: zeros trail).
         // Residue columns (norm below min/eps) were zeroed by renormalize and are not
@@ -406,7 +406,7 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
  *   row too (Cox & Higham, 1998, Theorem 2.5). Without the sort a 6×4 graded by 10^±8 lost every
  *   digit of its small singular values in float.
  *
- * With @p ComputeVectors, the reflectors applied in reverse to @f$ \mathrm{blkdiag}(U_R, I) @f$
+ * With @p Want `computed`, the reflectors applied in reverse to @f$ \mathrm{blkdiag}(U_R, I) @f$
  * give the full P×P unitary U, with no Gram–Schmidt completion.
  *
  * @see "New Fast and Accurate Jacobi SVD Algorithm: I" (Drmač & Veselić, 2008),
@@ -414,12 +414,12 @@ jacobi_svd_core(const Matrix<P, Q, T>& A) {
  * @see "Stability of Householder QR Factorization for Weighted Least Squares Problems"
  *      (Cox & Higham, 1998), §2
  */
-template<bool ComputeVectors, size_t P, size_t Q, typename T>
-[[nodiscard]] constexpr damp::conditional_t<ComputeVectors, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>
+template<Vectors Want, size_t P, size_t Q, typename T>
+[[nodiscard]] constexpr damp::conditional_t<Want == Vectors::computed, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>>
 jacobi_svd_tall(const Matrix<P, Q, T>& A) {
     static_assert(P >= Q, "jacobi_svd_tall requires P >= Q (transpose wide inputs)");
     if constexpr (P == Q || Q < 2) {
-        return jacobi_svd_core<ComputeVectors, P, Q, T>(A);
+        return jacobi_svd_core<Want, P, Q, T>(A);
     } else {
         using real_t = scalar_type_t<T>;
 
@@ -483,16 +483,16 @@ jacobi_svd_tall(const Matrix<P, Q, T>& A) {
                 L(j, i) = damp::conj(W(i, j));
             }
         }
-        const auto sl = jacobi_svd_core<ComputeVectors, Q, Q, T>(L);
+        const auto sl = jacobi_svd_core<Want, Q, Q, T>(L);
 
-        damp::conditional_t<ComputeVectors, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>> out;
+        damp::conditional_t<Want == Vectors::computed, SVDResult<P, Q, T>, SingularValuesResult<P, Q, T>> out;
         out.success = sl.success;
         for (size_t j = 0; j < Q; ++j) {
             out.singular_values[j] = scale_by_pow2(sl.singular_values[j], e);
             out.success = out.success && damp::isfinite(out.singular_values[j]);
         }
 
-        if constexpr (ComputeVectors) {
+        if constexpr (Want == Vectors::computed) {
             // Rᴴ = U_L·Σ·V_Lᴴ ⇒ W = Q₁·V_L·Σ·U_Lᴴ, with V and U put back in A's order.
             Matrix<P, P, T> U{};
             for (size_t i = 0; i < P; ++i) {
@@ -570,9 +570,9 @@ constexpr SingularValuesResult<M, N, T> singular_values(const Matrix<M, N, T>& A
         return SingularValuesResult<M, N, T>{};
     }
     if constexpr (M >= N) {
-        return detail::jacobi_svd_tall<false, M, N, T>(A);
+        return detail::jacobi_svd_tall<detail::Vectors::skipped, M, N, T>(A);
     } else {
-        const auto r = detail::jacobi_svd_tall<false, N, M, T>(A.conjugate_transpose());
+        const auto r = detail::jacobi_svd_tall<detail::Vectors::skipped, N, M, T>(A.conjugate_transpose());
         return SingularValuesResult<M, N, T>{r.singular_values, r.success};
     }
 }
@@ -608,10 +608,10 @@ constexpr SVDResult<M, N, T> svd(const Matrix<M, N, T>& A) {
         return SVDResult<M, N, T>{};
     }
     if constexpr (M >= N) {
-        return detail::jacobi_svd_tall<true, M, N, T>(A);
+        return detail::jacobi_svd_tall<detail::Vectors::computed, M, N, T>(A);
     } else {
         // A = (Aᴴ)ᴴ = (Uᵣ·Σ·Vᵣᴴ)ᴴ = Vᵣ·Σ·Uᵣᴴ ⇒ swap the factors.
-        const auto r = detail::jacobi_svd_tall<true, N, M, T>(A.conjugate_transpose());
+        const auto r = detail::jacobi_svd_tall<detail::Vectors::computed, N, M, T>(A.conjugate_transpose());
         return SVDResult<M, N, T>{r.singular_V, r.singular_values, r.singular_U, r.success};
     }
 }

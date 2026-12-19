@@ -1423,21 +1423,27 @@ template<typename Result, typename A, typename B, typename Op>
     return result;
 }
 
+/** @brief The type of an entrywise operation's result: a Matrix always, or the operand's own type where it keeps one (ColVec, RowVec, Quaternion). */
+enum class ResultType : uint8_t {
+    matrix,  ///< A Matrix of the operand's shape
+    operand, ///< The operand's own type where it keeps it, else a Matrix (a sum of two operands of one type, a negation, a scalar's operation)
+};
+
 /**
  * @brief op over the entries of @p a and @p b, elements `T`: of @p a's own type when it keeps it
- *        and @p MayKeep (a sum of two operands of one type, a negation, a scalar's operation), else
- *        a Matrix
+ *        and @p R is `operand` (a sum of two operands of one type, a negation, a scalar's
+ *        operation), else a Matrix
  *
  * A ColVec or a RowVec is built in its own storage (zipped), so nothing is copied out of a Matrix
  * into it. A type that keeps its own but has no unfilled constructor (Quaternion) is converted
  * from the Matrix.
  */
-template<typename T, bool MayKeep, typename A, typename B, typename Op>
+template<typename T, ResultType R, typename A, typename B, typename Op>
 [[nodiscard]] constexpr auto entrywise(const A& a, const B& b, Op op) {
     using M = Matrix<A::rows(), A::cols(), T>;
-    if constexpr (MayKeep && keeps_operand_type<A> && damp::is_constructible_v<A, const Unfilled&>) {
+    if constexpr (R == ResultType::operand && keeps_operand_type<A> && damp::is_constructible_v<A, const Unfilled&>) {
         return zipped<A>(a, b, op);
-    } else if constexpr (MayKeep && keeps_operand_type<A>) {
+    } else if constexpr (R == ResultType::operand && keeps_operand_type<A>) {
         return A(zipped<M>(a, b, op));
     } else {
         return zipped<M>(a, b, op);
@@ -1455,7 +1461,7 @@ template<MatrixLike A, MatrixLike B>
     requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
 [[nodiscard]] constexpr auto operator+(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
-    return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) + static_cast<T>(y); });
+    return detail::entrywise<T, damp::is_same_v<A, B> ? detail::ResultType::operand : detail::ResultType::matrix>(a, b, [](auto x, auto y) { return static_cast<T>(x) + static_cast<T>(y); });
 }
 
 /**
@@ -1467,7 +1473,7 @@ template<MatrixLike A, MatrixLike B>
     requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
 [[nodiscard]] constexpr auto operator-(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
-    return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) - static_cast<T>(y); });
+    return detail::entrywise<T, damp::is_same_v<A, B> ? detail::ResultType::operand : detail::ResultType::matrix>(a, b, [](auto x, auto y) { return static_cast<T>(x) - static_cast<T>(y); });
 }
 
 /**
@@ -1489,7 +1495,7 @@ template<MatrixLike A, MatrixLike B>
     requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
 [[nodiscard]] constexpr auto hadamard(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
-    return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) * static_cast<T>(y); });
+    return detail::entrywise<T, damp::is_same_v<A, B> ? detail::ResultType::operand : detail::ResultType::matrix>(a, b, [](auto x, auto y) { return static_cast<T>(x) * static_cast<T>(y); });
 }
 
 /**
@@ -1649,7 +1655,7 @@ constexpr Matrix<N, N, T> symmetric_product(const Matrix<N, K, T>& a, const Matr
 template<MatrixLike A>
 [[nodiscard]] constexpr auto operator-(const A& a) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, a, [](auto x, auto /*same*/) { return -static_cast<T>(x); });
+    return detail::entrywise<T, detail::ResultType::operand>(a, a, [](auto x, auto /*same*/) { return -static_cast<T>(x); });
 }
 
 // MatrixLike + Scalar
@@ -1658,7 +1664,7 @@ template<MatrixLike A, typename Scalar>
 /** @brief Adds a scalar to every entry. */
 [[nodiscard]] constexpr auto operator+(const A& a, Scalar scalar) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) + s; });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) + s; });
 }
 
 // MatrixLike - Scalar
@@ -1667,7 +1673,7 @@ template<MatrixLike A, typename Scalar>
 /** @brief Subtracts a scalar from every entry. */
 [[nodiscard]] constexpr auto operator-(const A& a, Scalar scalar) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) - s; });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) - s; });
 }
 
 // Scalar - MatrixLike
@@ -1676,7 +1682,7 @@ template<typename Scalar, MatrixLike A>
 /** @brief Subtracts every entry from a scalar. */
 [[nodiscard]] constexpr auto operator-(Scalar scalar, const A& a) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return s - static_cast<T>(x); });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return s - static_cast<T>(x); });
 }
 
 // MatrixLike * Scalar
@@ -1685,7 +1691,7 @@ template<MatrixLike A, typename Scalar>
 /** @brief Multiplies every entry by a scalar. */
 [[nodiscard]] constexpr auto operator*(const A& a, Scalar scalar) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) * s; });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) * s; });
 }
 
 // Scalar * MatrixLike
@@ -1702,7 +1708,7 @@ template<MatrixLike A, typename Scalar>
 /** @brief Divides every entry by a scalar. */
 [[nodiscard]] constexpr auto operator/(const A& a, Scalar scalar) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) / s; });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) / s; });
 }
 
 namespace detail {

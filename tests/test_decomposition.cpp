@@ -1171,6 +1171,7 @@ using mat::detail::cholesky_lower;
 using mat::detail::cholesky_lower_stored;
 using mat::detail::cholesky_swept;
 using mat::detail::cholesky_swept_stored;
+using mat::detail::Reciprocals;
 
 /** @brief @p x through a volatile, as a sensor's reading would arrive: nothing about it is known at compile time. */
 template<typename T>
@@ -1270,32 +1271,32 @@ template<size_t N, typename T>
 }
 
 /** @brief Both factorizations of @p A at run time: each accepts it when @p expected, else refuses it, and where both accept, the same L and reciprocals. */
-template<bool Reciprocals, size_t N, typename T>
+template<Reciprocals Recips, size_t N, typename T>
 [[nodiscard]] bool factors_agree(const Matrix<N, N, T>& A, bool expected) {
     Matrix<N, N, T>                  L_called{};
     Matrix<N, N, T>                  L_stored{};
     damp::array<scalar_type_t<T>, N> inv_called{};
     damp::array<scalar_type_t<T>, N> inv_stored{};
-    const bool                       called = cholesky_lower<Reciprocals>(A, L_called, inv_called); // run time: the operator() form
-    const bool                       stored = cholesky_lower_stored<Reciprocals>(A, L_stored, inv_stored);
+    const bool                       called = cholesky_lower<Recips>(A, L_called, inv_called); // run time: the operator() form
+    const bool                       stored = cholesky_lower_stored<Recips>(A, L_stored, inv_stored);
     INFO("N ", N, ", the operator() form ", called, ", the storage form ", stored, ", expected ", expected);
     if (called != expected || stored != expected) {
         return false;
     }
-    return !expected || (agree(L_called, L_stored) && (!Reciprocals || agree(inv_called, inv_stored)));
+    return !expected || (agree(L_called, L_stored) && (Recips == Reciprocals::skipped || agree(inv_called, inv_stored)));
 }
 
 /** @brief Both sweeps at run time on one factor of @p A and @p B. */
-template<bool Reciprocals, size_t N, size_t M, typename T>
+template<Reciprocals Recips, size_t N, size_t M, typename T>
 [[nodiscard]] bool sweeps_agree(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
     Matrix<N, N, T>                  L{};
     damp::array<scalar_type_t<T>, N> inv{};
-    if (!cholesky_lower_stored<true>(A, L, inv)) {
+    if (!cholesky_lower_stored<Reciprocals::kept>(A, L, inv)) {
         return false;
     }
     Matrix<N, M, T> X_stored{};
-    cholesky_swept_stored<Reciprocals>(L, inv, B, X_stored);
-    const auto X_called = cholesky_swept<Reciprocals>(L, inv, B); // run time: the operator() form
+    cholesky_swept_stored<Recips>(L, inv, B, X_stored);
+    const auto X_called = cholesky_swept<Recips>(L, inv, B); // run time: the operator() form
     return X_called.has_value() && agree(*X_called, X_stored);
 }
 
@@ -1303,10 +1304,10 @@ template<size_t N, typename T>
 void check_positive_definite() {
     CAPTURE(N);
     const auto A = handed_over(positive_definite<N, T>());
-    CHECK(factors_agree<true>(A, true));
-    CHECK(factors_agree<false>(A, true));
-    CHECK(sweeps_agree<true>(A, handed_over(right_side<N, 1, T>())));
-    CHECK(sweeps_agree<false>(A, handed_over(right_side<N, 4, T>())));
+    CHECK(factors_agree<Reciprocals::kept>(A, true));
+    CHECK(factors_agree<Reciprocals::skipped>(A, true));
+    CHECK(sweeps_agree<Reciprocals::kept>(A, handed_over(right_side<N, 1, T>())));
+    CHECK(sweeps_agree<Reciprocals::skipped>(A, handed_over(right_side<N, 4, T>())));
     // The storage form under constant evaluation, against the operator() form at run time.
     constexpr auto L_constant = cholesky(positive_definite<N, T>());
     constexpr auto X_constant = cholesky_solve(positive_definite<N, T>(), right_side<N, 4, T>());
@@ -1348,10 +1349,10 @@ void check_floor() {
     // estimate (RCPPS), whose 1/1 is 1 − 2⁻²⁴. The pivot is then δ to an ulp, and either form, vectorized
     // or not, can come out on either side of the floor: compile time holds that case.
     if constexpr (!damp::is_same_v<T, complex<float>>) {
-        CHECK(factors_agree<true>(handed_over(at_the_floor<N, T>(below)), false));
-        CHECK(factors_agree<false>(handed_over(at_the_floor<N, T>(below)), false));
-        CHECK(factors_agree<true>(handed_over(at_the_floor<N, T>(below + 1)), true));
-        CHECK(factors_agree<false>(handed_over(at_the_floor<N, T>(below + 1)), true));
+        CHECK(factors_agree<Reciprocals::kept>(handed_over(at_the_floor<N, T>(below)), false));
+        CHECK(factors_agree<Reciprocals::skipped>(handed_over(at_the_floor<N, T>(below)), false));
+        CHECK(factors_agree<Reciprocals::kept>(handed_over(at_the_floor<N, T>(below + 1)), true));
+        CHECK(factors_agree<Reciprocals::skipped>(handed_over(at_the_floor<N, T>(below + 1)), true));
     }
 }
 
@@ -1381,10 +1382,10 @@ TEST_SUITE("cholesky kernels agree") {
         using R = scalar_type_t<T>;
         constexpr Matrix<3, 3, T> indefinite{{T{R{2}}, T{R{1}}, T{R{0}}}, {T{R{1}}, T{R{2}}, T{R{3}}}, {T{R{0}}, T{R{3}}, T{R{1}}}};
         static_assert(!cholesky(indefinite).has_value());
-        CHECK(factors_agree<true>(handed_over(indefinite), false));
-        CHECK(factors_agree<false>(handed_over(indefinite), false));
+        CHECK(factors_agree<Reciprocals::kept>(handed_over(indefinite), false));
+        CHECK(factors_agree<Reciprocals::skipped>(handed_over(indefinite), false));
         const Matrix<1, 1, T> negative{{T{R{-1}}}};
-        CHECK(factors_agree<true>(handed_over(negative), false));
+        CHECK(factors_agree<Reciprocals::kept>(handed_over(negative), false));
     }
 
     TEST_CASE_TEMPLATE("on a pivot either side of its floor", T, float, double, complex<float>, complex<double>) {
@@ -1408,14 +1409,14 @@ TEST_SUITE("cholesky kernels agree") {
                     CAPTURE(imaginary);
                     auto A = handed_over(positive_definite<4, T>());
                     A(s.row, s.col) = entry_of<T>(bad, imaginary);
-                    CHECK(factors_agree<true>(A, false));
-                    CHECK(factors_agree<false>(A, false));
+                    CHECK(factors_agree<Reciprocals::kept>(A, false));
+                    CHECK(factors_agree<Reciprocals::skipped>(A, false));
                     // Only the lower triangle is read: its mirror image above the diagonal is not.
                     if (s.row != s.col) {
                         auto upper = handed_over(positive_definite<4, T>());
                         upper(s.col, s.row) = entry_of<T>(bad, imaginary);
-                        CHECK(factors_agree<true>(upper, true));
-                        CHECK(factors_agree<false>(upper, true));
+                        CHECK(factors_agree<Reciprocals::kept>(upper, true));
+                        CHECK(factors_agree<Reciprocals::skipped>(upper, true));
                     }
                 }
             }
