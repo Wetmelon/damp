@@ -2224,9 +2224,17 @@ def call_name(f: ET.Element, c: Corpus) -> str:
 def function_rows(fs: list[ET.Element], c: Corpus) -> str:
     """A row per function: its call and its @brief, opened its declaration, its text, its arguments, and what it returns."""
     out = ""
-    for f in fs:
+
+    def call_of(f: ET.Element, typed: bool) -> str:  # an unnamed parameter by its type: Matrix(const Matrix&)
+        def arg(p: ET.Element) -> str:
+            n = p.findtext("name") or ""
+            t = type_text(p.find("type")) if not n else re.sub(r"^(?:\w+::)+", "", arg_type(p)) if typed else ""
+            return " ".join(x for x in (t, n) if x) + ("..." if is_pack(p) else "")
+        return f"{call_name(f, c)}({', '.join(arg(p) for p in f.findall('params/param'))})"
+    plain = [call_of(f, False) for f in fs]
+    for f, untyped in zip(fs, plain):
         name = f.findtext("name") or ""
-        call = f"{call_name(f, c)}({', '.join((p.findtext('name') or type_text(p.find('type'))) + ('...' if is_pack(p) else '') for p in f.findall('params/param'))})"  # an unnamed parameter by its type: Matrix(const Matrix&)
+        call = call_of(f, True) if plain.count(untyped) > 1 else untyped  # two rows that would read the same (BiquadCascade(result)) give their types
         body, secs = split_sections(f.find("doc/document"))
         inner = f'<pre class="decl"><code class=hl>{esc(declaration(f, name))}</code></pre>' + blocks(body, c)
         docs = [(p.findtext("name") or "", stopped(inlines(p, c))) for p in f.findall("doc/params/param")]
