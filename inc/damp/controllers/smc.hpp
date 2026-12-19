@@ -19,6 +19,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/systems/transfer_function.hpp"
@@ -472,7 +473,7 @@ public:
 private:
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::SMCGains<T>& g, T Ts) {
-        const auto set = detail::smc_gain_set<kLayer, GainSet::siso>(g.lambda, g.k, g.b0, g.phi, Ts);
+        const auto set = detail::smc_gain_set<GainSet::parts, GainSet::siso>(g.lambda, g.k, g.b0, g.phi, Ts);
         if (!set) {
             return false;
         }
@@ -519,7 +520,7 @@ struct law_family<design::SMCResult<U>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = Res.template as<T>();
-        return smc_gain_set<(Res.gains.phi != U{0}), siso_shape_of(Res.limits)>(d.gains.lambda, d.gains.k, d.gains.b0, d.gains.phi, d.Ts);
+        return smc_gain_set<part_if(Res.gains.phi != U{0}, SmcParts::layer), siso_shape_of(Res.limits)>(d.gains.lambda, d.gains.k, d.gains.b0, d.gains.phi, d.Ts);
     }
 };
 

@@ -22,6 +22,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -587,7 +588,7 @@ public:
 private:
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::STSMCGains<T>& g, T Ts) {
-        const auto set = detail::stsmc_gain_set<kLinear, kSmoothed, GainSet::siso>(g.k1, g.k2, g.b0, g.lambda, g.k_lin, g.phi, Ts);
+        const auto set = detail::stsmc_gain_set<GainSet::parts, GainSet::siso>(g.k1, g.k2, g.b0, g.lambda, g.k_lin, g.phi, Ts);
         if (!set) {
             return false;
         }
@@ -662,7 +663,7 @@ struct law_family<design::STSMCResult<U>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = Res.template as<T>();
-        return stsmc_gain_set<(Res.gains.k_lin != U{0}), (Res.gains.phi != U{0}), siso_shape_of(Res.limits)>(d.gains.k1, d.gains.k2, d.gains.b0, d.gains.lambda, d.gains.k_lin, d.gains.phi, d.Ts);
+        return stsmc_gain_set<part_if(Res.gains.k_lin != U{0}, SmcParts::linear) | part_if(Res.gains.phi != U{0}, SmcParts::layer), siso_shape_of(Res.limits)>(d.gains.k1, d.gains.k2, d.gains.b0, d.gains.lambda, d.gains.k_lin, d.gains.phi, d.Ts);
     }
 };
 
