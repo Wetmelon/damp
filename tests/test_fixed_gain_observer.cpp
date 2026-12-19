@@ -932,8 +932,8 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
 
     TEST_CASE("an InitialEstimate left out costs the observer no memory on any store; on a Law x̂₀ and P₀ are constants of the type") {
         static_assert(sizeof(Law<kStartGiven, float>) == sizeof(Law<kStartBare, float>));
-        static_assert(sizeof(Law<kStartGiven, float>::Tunable) == sizeof(Law<kStartBare, float>::Tunable)); // about no point: x̂₀ a constant
-        static_assert(sizeof(Law<kStartGiven, float>::Dense) > sizeof(Law<kStartBare, float>::Dense)); // x̂₀ a member only where given
+        static_assert(sizeof(Law<kStartGiven, float>::Tunable) > sizeof(Law<kStartBare, float>::Tunable)); // x̂₀ a member only where given, which set_gains(res) moves
+        static_assert(sizeof(Law<kStartGiven, float>::Dense) > sizeof(Law<kStartBare, float>::Dense));     // x̂₀ a member only where given
         static_assert(sizeof(Law<kStartBoth, float>::Recursive) == sizeof(Law<kStartBare, float>::Recursive));
         CHECK(true);
     }
@@ -948,7 +948,56 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
         CHECK(bad_p.status == design::DesignStatus::invalid_parameter);
         const auto nan_p = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialCovariance{.P0 = Matrix<2, 2, T>{{nan, T{0}}, {T{0}, T{1}}}});
         CHECK(nan_p.status == design::DesignStatus::invalid_parameter);
+        const auto nan_upper = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialCovariance{.P0 = Matrix<2, 2, T>{{T{1}, nan}, {T{0}, T{1}}}});
+        CHECK(nan_upper.status == design::DesignStatus::invalid_parameter); // the upper triangle too, which the factor does not read
+        const auto lopsided = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialCovariance{.P0 = Matrix<2, 2, T>{{T{1}, T{5}}, {T{0}, T{1}}}});
+        CHECK(lopsided.status == design::DesignStatus::invalid_parameter);                                                             // not symmetric
         const auto fine = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialCovariance{.P0 = Matrix<2, 2, T>{}}); // P₀ = 0: known exactly
         CHECK(fine.success);
+        // reset(x0, P0) with a P₀ that is not symmetric leaves the filter not valid(), and reset() brings it back, on every store
+        const Matrix<2, 2, T> lopsided_p{{T{1}, T{5}}, {T{0}, T{1}}};
+        const auto            back = [&](auto& kf) {
+            kf.reset(ColVec<2, T>{}, lopsided_p);
+            CHECK_FALSE(kf.valid());
+            kf.reset();
+            CHECK(kf.valid());
+        };
+        typename Law<kStartBoth, T>::Recursive on_constants;
+        back(on_constants);
+        KalmanFilter on_members{kStartBoth.as<T>()};
+        back(on_members);
+    }
+
+    TEST_CASE_TEMPLATE("an observer built from a model and a gain starts from the x0 it was given, and reset() returns there; without one, 0", T, float, double) {
+        const auto         sys = kStartCart.as<T>();
+        const auto         M = kStartGiven.M.template as<T>();
+        const ColVec<2, T> x0{T{1.5}, T{-0.25}};
+        FixedGainObserver  started{sys, M, x0};
+        FixedGainObserver  bare{sys, M};
+        static_assert(sizeof(started) > sizeof(bare));
+        CHECK(started.state_estimate() == x0);
+        for (int k = 0; k < 10; ++k) {
+            static_cast<void>(started.step(ColVec{T{0.3}}, ColVec{T{1}}));
+            static_cast<void>(bare.step(ColVec{T{0.3}}, ColVec{T{1}}));
+        }
+        CHECK(started.state_estimate() != x0);
+        started.reset();
+        bare.reset();
+        CHECK(started.state_estimate() == x0);
+        CHECK(bare.state_estimate() == ColVec<2, T>{});
+    }
+
+    TEST_CASE_TEMPLATE("set_gains(res) on a ::Tunable installs a redesign's InitialEstimate, which reset() returns to, as on ::Dense", T, float, double) {
+        const auto redesign = design::kalman(kStartCart, kStartNoise, design::InitialEstimate{3.0, 1.0}).template as<T>();
+        const auto check = [&](auto& obs) {
+            CHECK(obs.set_gains(redesign));
+            obs.reset();
+            CHECK(obs.state_estimate()(0) == doctest::Approx(3.0));
+            CHECK(obs.state_estimate()(1) == doctest::Approx(1.0));
+        };
+        typename Law<kStartGiven, T>::Tunable tunable;
+        check(tunable);
+        typename Law<kStartGiven, T>::Dense dense{kStartGiven.as<T>()};
+        check(dense);
     }
 }

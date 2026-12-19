@@ -714,7 +714,7 @@ template<typename... Opts, size_t NX, size_t NU, size_t NY, typename T, size_t N
     }();
     static_assert(
         kCount,
-        "InitialEstimate gives the filter's start as reset(x0) takes it: one entry per state of the model (the plant's, then an InputDelay's delay states), "
+        "InitialEstimate gives the filter's start as reset(x0) takes it: one entry per state of the model (the plant's, then an InputDelay's delay states and an OutputDelay's late readings), "
         "absolute as state_estimate() reports it, then optionally one per disturbance state, d0 (left out: 0)."
     );
     constexpr bool kKalmanStart = !kCovariance || damp::is_same_v<Spec, kind::KalmanNoise>;
@@ -729,7 +729,7 @@ template<typename... Opts, size_t NX, size_t NU, size_t NY, typename T, size_t N
             return true;
         }
     }();
-    static_assert(kSized, "InitialCovariance's P0 is NX x NX on the filter's model: the plant's states, an InputDelay's delay states, then the disturbance states.");
+    static_assert(kSized, "InitialCovariance's P0 is NX x NX on the filter's model: the plant's states, an InputDelay's delay states, an OutputDelay's late readings, then the disturbance states.");
     using Out = ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP, filter_start(kEstimate, kCovariance && kKalmanStart)>;
     if constexpr (!kEstimate && !kCovariance) {
         return res;
@@ -1006,8 +1006,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `DisturbanceLimits`: the result holds the box as `limits.disturbance`, and both runtimes clamp d̂ into
  *   it, FixedGainObserver and the recursive KalmanFilter. M, L, and P are those of the design without it.
  * - `InitialEstimate`: x̂₀ of both runtimes, as their `reset(x0)` takes it: one entry per state of the
- *   model before the disturbance, the plant's and then an InputDelay's, or one per state with d̂₀ last.
- *   The result holds it less the point, `x0`.
+ *   model before the disturbance (the plant's, an InputDelay's delay states, and an OutputDelay's late
+ *   readings), or one per state with d̂₀ last. The result holds it less the point, `x0`.
  * - `InitialCovariance`: P₀ of the recursive KalmanFilter, the result's `P0`, in place of P. The
  *   fixed-gain observer has no covariance and ignores it.
  *

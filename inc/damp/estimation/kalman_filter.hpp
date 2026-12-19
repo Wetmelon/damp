@@ -77,10 +77,10 @@ namespace design {
 namespace detail {
 
 using ::damp::detail::filter_start;
-using ::damp::detail::starts_covariance;
-using ::damp::detail::starts_estimate;
 using ::damp::detail::FilterStart;
 using ::damp::detail::KalmanSlot;
+using ::damp::detail::starts_covariance;
+using ::damp::detail::starts_estimate;
 
 } // namespace detail
 } // namespace design
@@ -1307,6 +1307,7 @@ struct KalmanFilter {
         if constexpr (Store::constant) {
             x = Store::initial_estimate;
             S_ = Store::initial_factor;
+            covariance_valid_ = true; // the design's P₀, which it checked: valid again after a reset(x0, P0) with a bad one
         } else {
             x = start_.x0;
             S_ = start_.S0;
@@ -1560,7 +1561,7 @@ private:
     template<typename U>
     constexpr void start_covariance(const Matrix<NX, NX, U>& P) {
         Matrix<NX, NX, U> S{};
-        covariance_valid_ = detail::semidefinite_factor(P, S);
+        covariance_valid_ = detail::symmetric_finite(P) && detail::semidefinite_factor(P, S);
         if (!covariance_valid_) {
             S = detail::covariance_factor_or_identity(P); // the identity at run time; a refusal when constant-evaluated
         }

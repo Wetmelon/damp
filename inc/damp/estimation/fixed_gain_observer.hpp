@@ -233,9 +233,9 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  *
  * @par Start
  * The observer starts from the design's InitialEstimate x̂₀, else from 0, or the point on a design about
- * one, and `reset()` returns there. A dense observer holds x̂₀ as a member only where its design gave one, and so
- * does a `::Tunable` about a point, so that `set_operating_point(op)` leaves it where it is, absolute, as the
- * estimate; elsewhere, on a `Law<kRes, T>` too, x̂₀ is a constant of the type. `reset(x0)` restarts it elsewhere.
+ * one, and `reset()` returns there. A dense observer and a `::Tunable` hold x̂₀ as a member only where its design
+ * gave one, so that `set_gains(res)` installs a redesign's and `set_operating_point(op)` leaves it where it is,
+ * absolute, as the estimate; on a `Law<kRes, T>` x̂₀ is a constant of the type. `reset(x0)` restarts it elsewhere.
  *
  * @par Constant model
  * `Law<kRes, T>` of a `constexpr` design is this observer with its model and gain as constants of the type,
@@ -325,13 +325,33 @@ public:
      * @param model The discrete model.
      * @param M     The innovation gain, x̂ ← x̂ + M·(y − C·x̂ − D·u), which is MATLAB®'s Mx. The predictor gain is A·M.
      *
-     * The estimate starts from 0, and reset() returns there: `reset(x0)` starts it elsewhere.
+     * The estimate starts from 0, and reset() returns there: give the start as a third argument,
+     * `FixedGainObserver{sys, M, x0}`, or `reset(x0)` starts it elsewhere.
      */
     template<size_t NW, size_t NV>
         requires(!Store::constant)
     constexpr FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>& model, const Matrix<NX, NY, T>& M)
         : valid_(usable(true, design::DesignStatus::ok, model.Ts)) {
         take(model, M);
+    }
+
+    /**
+     * @brief Constructs the observer from a discrete model, an innovation gain of your own, and the estimate it
+     *        starts from and reset() returns to.
+     *
+     * As the constructor without @p x0, which starts from 0, and as `KalmanFilter{sys, noise, x0, P0}` holds its
+     * start: the observer holds x0 as a member, NX entries.
+     *
+     * @param model The discrete model.
+     * @param M     The innovation gain, x̂ ← x̂ + M·(y − C·x̂ − D·u).
+     * @param x0    The estimate the observer starts from and reset() returns to.
+     */
+    template<size_t NW, size_t NV>
+        requires(!Store::constant && Store::start_held && !Store::point && ND == 0)
+    constexpr FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>& model, const Matrix<NX, NY, T>& M, const ColVec<NX, T>& x0)
+        : FixedGainObserver(model, M) {
+        x0_ = x0;
+        x_ = x0;
     }
 
     /** @brief Constructs the same observer, with its state, in another scalar, or from a Law<kRes, T> onto members. */
@@ -1363,7 +1383,7 @@ struct ObserverStore : ObserverMatrices<Res, T> {
         }
     }(); ///< A Kalman design: the observer holds the whitener W, for nis() and a gate
     static constexpr bool                    started = starts_estimate(damp::remove_cvref_t<decltype(Matrices::filter)>::kStart); ///< The design gave an x̂₀, which reset() returns to
-    static constexpr bool                    start_held = started && !Constant && ObserverMatrices<Res, T>::point;                ///< x̂₀ is a member on a ::Tunable about a point, which moves, else a constant of the type, kX0
+    static constexpr bool                    start_held = started && !Constant;                                                   ///< x̂₀ is a member on a ::Tunable, which set_gains(res) and set_operating_point(op) move, and a constant of the type, kX0, on the Law
     static constexpr ColVec<Matrices::NX, T> kX0 = start_estimate_of(Matrices::filter);                                           ///< x̂₀ less the point, as stored (0 without an InitialEstimate)
 
     /**
@@ -1508,6 +1528,11 @@ FixedGainObserver(const design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, 
 /** @brief From the model and an innovation gain: FixedGainObserver obs{sys, M}; */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&) -> FixedGainObserver<NX, NU, NY, T>;
+
+/** @brief From the model, an innovation gain, and the estimate it starts from and reset() returns to: FixedGainObserver obs{sys, M, x0}; */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const ColVec<NX, T>&)
+    -> FixedGainObserver<NX, NU, NY, T, 0, detail::HeldObserver<NX, NU, NY, T, false, true, false, true>>;
 
 
 } // namespace damp

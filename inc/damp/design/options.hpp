@@ -129,11 +129,13 @@ struct TickJitter {};            ///< TickJitter: how late the ticks of a sample
  *
  * On a filter (a Kalman filter, an observer, an MHE, and the filter of an LQG, an LQGI, or an MPC)
  * the entries are the `x0` of the runtime's `reset(x0)`, in the same frame: absolute, as
- * `state_estimate()` reports it, an InputDelay's delay states after the plant's. A filter with a
- * disturbance model takes the model's states alone, d̂ then starting from 0, or the model's states
- * and then d̂₀. About an operating point x̂₀ stays where it is when `set_operating_point(op)` moves the
- * point, as the estimate and the limits do; without it the filter starts from the point, wherever it is. A design that leaves it out costs its `Law`
- * no code and no memory.
+ * `state_estimate()` reports it: the plant's states, then an InputDelay's delay states and an
+ * OutputDelay's late readings. A Kalman filter or an observer with a disturbance model takes those
+ * alone, d̂ then starting from 0, or those and then d̂₀; an MHE takes every state of its model, d̂
+ * included, as its `reset(x0)` does. About an operating point x̂₀ stays where it is when
+ * `set_operating_point(op)` moves the point, as the estimate and the limits do; without it the filter
+ * starts from the point, wherever it is. A design that leaves it out costs its `Law` no code and no
+ * memory.
  */
 template<size_t NP = 1, typename T = double>
 struct InitialEstimate {

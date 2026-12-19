@@ -259,6 +259,32 @@ template<size_t N, typename T>
 }
 
 /**
+ * @brief Whether every entry of @p P is finite and P is symmetric to the rounding of the computation that
+ *        produced it: what a P₀ must be past its lower triangle, which semidefinite_factor() reads alone
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool symmetric_finite(const Matrix<N, N, T>& P) {
+    T top{0};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            if (!damp::isfinite(P(i, j))) {
+                return false;
+            }
+            top = damp::max(top, damp::abs(P(i, j)));
+        }
+    }
+    const T band = static_cast<T>(N) * T{64} * eps<T>() * top; // semidefinite_factor()'s floor
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < i; ++j) {
+            if (damp::abs(P(i, j) - P(j, i)) > band) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * @brief The factor a filter starts from: of @p P when it is a covariance; otherwise refused under
  *        constant evaluation, and the identity at run time
  *
@@ -268,7 +294,7 @@ template<size_t N, typename T>
 template<size_t N, typename T>
 constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P) {
     Matrix<N, N, T> S{};
-    if (semidefinite_factor(P, S)) {
+    if (symmetric_finite(P) && semidefinite_factor(P, S)) {
         return S;
     }
     if (damp::is_constant_evaluated()) {
@@ -285,18 +311,18 @@ constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool start_factor(const Matrix<N, N, T>& P0, Matrix<N, N, T>& S) {
-    if (semidefinite_factor(P0, S)) {
+    if (symmetric_finite(P0) && semidefinite_factor(P0, S)) {
         return true;
     }
     S = covariance_factor_or_identity(P0); // the identity at run time; a refusal when constant-evaluated
     return false;
 }
 
-/** @brief Whether @p P is a covariance a filter can factor: positive semidefinite and finite, as semidefinite_factor() takes it. */
+/** @brief Whether @p P is a covariance a filter can factor: every entry finite, symmetric (symmetric_finite), and positive semidefinite. */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool factorable_covariance(const Matrix<N, N, T>& P) {
     Matrix<N, N, T> S{};
-    return semidefinite_factor(P, S);
+    return symmetric_finite(P) && semidefinite_factor(P, S);
 }
 
 /**

@@ -440,7 +440,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   into the box after each update: FixedGainObserver, and on a design with a KalmanNoise the recursive
  *   KalmanFilter too. The gain is the same without it.
  * - `InitialEstimate`: x̂₀ of the runtime, as its `reset(x0)` takes it: one entry per state of the model
- *   before the disturbance, the plant's and then an InputDelay's, or one per state with d̂₀ last.
+ *   before the disturbance (the plant's, an InputDelay's delay states, and an OutputDelay's late
+ *   readings), or one per state with d̂₀ last.
  * - `InitialCovariance`: with a KalmanNoise only, P₀ of the recursive KalmanFilter in place of P. A gain
  *   placed or given has no covariance, and it does not compile.
  *
