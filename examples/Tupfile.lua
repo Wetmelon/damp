@@ -39,6 +39,7 @@ local product_dirs = {
     'control/relay_autotune',
     'control/grid_sync',
     'control/servo_cascade',
+    'control/trajectory_feedforward',
     'estimation/eskf',
     'estimation/ins_navigator',
     'estimation/encoder_velocity',

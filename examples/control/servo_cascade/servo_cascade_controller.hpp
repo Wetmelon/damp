@@ -38,7 +38,7 @@ inline constexpr double kTsCurrent = 1e-4;                      // [s] current l
 inline constexpr size_t kInnerTicks = 10;                       // current-loop ticks per position-loop tick
 inline constexpr double kTsPosition = kTsCurrent * kInnerTicks; // [s] position loop, 1 kHz
 
-inline constexpr double kEncoderStep = 2.0 * 3.14159265358979323846 / 4096.0; // [rad] a 12-bit encoder's count
+inline constexpr double kEncoderStep = 2.0 * damp::numbers::pi_v<double> / 4096.0; // [rad] a 12-bit encoder's count
 
 // x = [current, speed, angle], u = voltage, y = [current, angle]: the current sensor and the encoder
 inline constexpr auto motor = StateSpace{
