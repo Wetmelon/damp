@@ -17,6 +17,7 @@
 #include "damp/design/fopdt.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export
 
@@ -80,23 +81,32 @@ template<typename T, size_t N>
     return e;
 }
 
-/** @brief The mean of y over the samples [first, last). */
+/**
+ * @brief y[i] less the first sample y[0], formed once: the record's move from where it starts,
+ *        which keeps the digits a far level (y ≈ 4096 in float) would round away from a sum of the samples
+ */
 template<typename T, size_t N>
-[[nodiscard]] constexpr T mean_of(const damp::array<T, N>& y, size_t first, size_t last) {
+[[nodiscard]] constexpr T moved(const damp::array<T, N>& y, size_t i) {
+    return formed(y[i] - y[0]);
+}
+
+/** @brief The mean of y − y[0] over the samples [first, last). */
+template<typename T, size_t N>
+[[nodiscard]] constexpr T mean_move(const damp::array<T, N>& y, size_t first, size_t last) {
     T sum{};
     for (size_t i = first; i < last; ++i) {
-        sum += y[i];
+        sum += moved(y, i);
     }
     return sum / static_cast<T>(last - first);
 }
 
-/** @brief ∫ s dt over [t[from], t_end] of s = (y − y0)/dy, by trapezoids, the last one cut at t_end by interpolation. */
+/** @brief ∫ s dt over [t[from], t_end] of s = (y − y0)/dy, by trapezoids, the last one cut at t_end by interpolation; @p m0 is y0 less y[0]. */
 template<typename T, size_t N>
-[[nodiscard]] constexpr T rise_area(const damp::array<T, N>& t, const damp::array<T, N>& y, size_t from, T y0, T dy, T t_end) {
+[[nodiscard]] constexpr T rise_area(const damp::array<T, N>& t, const damp::array<T, N>& y, size_t from, T m0, T dy, T t_end) {
     T area{};
     for (size_t i = from + 1; i < N && t[i - 1] < t_end; ++i) {
-        const T s0 = (y[i - 1] - y0) / dy;
-        const T s1 = (y[i] - y0) / dy;
+        const T s0 = (moved(y, i - 1) - m0) / dy;
+        const T s1 = (moved(y, i) - m0) / dy;
         const T h = damp::min(t[i], t_end) - t[i - 1];
         const T s_end = s0 + ((s1 - s0) * (h / (t[i] - t[i - 1])));
         area += h * (s0 + s_end) / T{2};
@@ -138,7 +148,8 @@ template<typename T, size_t N>
  * - `invalid_parameter`: a sample is not finite, the times do not increase, the input is not one step
  *   (it does not move, it moves again, or it starts at the new level), the output does not move, the
  *   response is not a lag plus a delay (τ ≤ 0, or a dead time below 0 by more than a sample period),
- *   or the record ends before L + 4τ after the step, when the output has not settled.
+ *   the record ends before L + 4τ after the step, when the output has not settled, or the gain K
+ *   overflows, the output's move over a step too small for it.
  *
  * @par Algorithm
  * The area method. With @f$s(t) = (y(t) - y_0)/(y_\infty - y_0)@f$ the normalized response from the
@@ -148,7 +159,9 @@ template<typename T, size_t N>
  *   \tau = e \int_{t_s}^{t_s + T_{ar}} s(t)\,dt, \qquad L = T_{ar} - \tau,
  * @f]
  * by trapezoids on the samples. Both are integrals, so the noise on each sample averages out, where a
- * method that reads two points of the curve (Smith's 28 % and 63 % times) takes it whole.
+ * method that reads two points of the curve (Smith's 28 % and 63 % times) takes it whole. Every sum
+ * runs on each sample's move from the first, @f$y_i - y_0@f$ formed once, so a record far from 0
+ * (a small step on a large level, in float) fits as the same record shifted to start at 0.
  *
  * @note Compare with MATLAB®'s procest with a 'P1D' model, which fits the same model by prediction
  *       error.
@@ -172,30 +185,34 @@ constexpr FOPDTFitResult<T> fit_fopdt(const damp::array<T, N>& t, const damp::ar
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     const size_t k = edge.at;
-    const T      y0 = detail::mean_of(y, 0, k);
-    const T      y_inf = detail::mean_of(y, N - damp::max((N - k) / 10, size_t{1}), N);
-    const T      dy = y_inf - y0;
+    const T      m0 = detail::mean_move(y, 0, k); // y0 and y∞ less y[0]: their difference never formed from absolute levels
+    const T      m_inf = detail::mean_move(y, N - damp::max((N - k) / 10, size_t{1}), N);
+    const T      dy = m_inf - m0;
     const T      t_s = t[k];
     if (!(damp::abs(dy) > T{0})) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     // T_ar = ∫(1 − s) dt over the record: the span less the area under s
-    const T t_ar = (t[N - 1] - t_s) - detail::rise_area(t, y, k, y0, dy, t[N - 1]);
-    const T tau = damp::numbers::e_v<T> * detail::rise_area(t, y, k, y0, dy, t_s + t_ar);
+    const T t_ar = (t[N - 1] - t_s) - detail::rise_area(t, y, k, m0, dy, t[N - 1]);
+    const T tau = damp::numbers::e_v<T> * detail::rise_area(t, y, k, m0, dy, t_s + t_ar);
     const T L = t_ar - tau;
     // Finite first: a response divided by a step that rounds to almost nothing can overflow the areas
     if (!damp::finite_positive(t_ar) || !damp::finite_positive(tau) || L < -spacing || t[N - 1] - t_s < damp::max(L, T{0}) + (T{4} * tau)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
+    const T K = dy / edge.du;
+    if (!damp::isfinite(K)) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter); // a move of the output over a step that rounds to almost nothing
+    }
     Result out{
-        .model = {.K = dy / edge.du, .L = damp::max(L, T{0}), .tau = tau},
-        .point = {.x = {}, .u = ColVec<1, T>{edge.u0}, .y = ColVec<1, T>{y0}},
+        .model = {.K = K, .L = damp::max(L, T{0}), .tau = tau},
+        .point = {.x = {}, .u = ColVec<1, T>{edge.u0}, .y = ColVec<1, T>{y[0] + m0}},
     };
     T sq{};
     for (size_t i = 0; i < N; ++i) {
         const T since = t[i] - t_s - out.model.L;
         const T rise = (since > T{0}) ? (T{1} - damp::exp(-since / tau)) : T{0};
-        const T e = y[i] - (y0 + (dy * rise));
+        const T e = detail::moved(y, i) - (m0 + (dy * rise));
         sq += e * e;
     }
     out.rms_residual = damp::sqrt(sq / static_cast<T>(N));

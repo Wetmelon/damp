@@ -18,6 +18,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 
@@ -349,7 +350,7 @@ TEST_CASE("design::first_order_plant_estimator is design::rls's pieces, and its 
 
 namespace {
 
-/** @brief A step test on K·e^{−Ls}/(τs + 1) sampled with a ZOH at Ts, the input stepped from u0 to u1 at sample `at`, about y0, with a ± noise. */
+/** @brief A step test on K·e^{−Ls}/(τs + 1) sampled with a ZOH at Ts, the input stepped from u0 to u1 at sample `at`, about y0 = level, with a ± noise. */
 template<typename T, size_t N>
 struct StepRecord {
     damp::array<T, N> t{};
@@ -358,20 +359,20 @@ struct StepRecord {
 };
 
 template<typename T, size_t N>
-constexpr StepRecord<T, N> step_record(double K, double L, double tau, double Ts, size_t at, double noise = 0.0) {
+constexpr StepRecord<T, N> step_record(double K, double L, double tau, double Ts, size_t at, double noise = 0.0, double level = 5.0) {
     StepRecord<T, N> r{};
     const double     a = damp::exp(-Ts / tau);
     const auto       delay = static_cast<size_t>((L / Ts) + 0.5);
     const double     u0 = 1.0;
     const double     u1 = 3.0;
-    double           x = 0.0; // the deviation of y from y0 = 5
+    double           x = 0.0; // the deviation of y from y0 = level
     std::uint32_t    seed = 12345U;
     for (size_t k = 0; k < N; ++k) {
         seed = (seed * 1664525U) + 1013904223U;
         const double n = noise * ((static_cast<double>(seed >> 8) / static_cast<double>(1U << 24)) - 0.5) * 2.0;
         r.t[k] = static_cast<T>(static_cast<double>(k) * Ts);
         r.u[k] = static_cast<T>((k >= at) ? u1 : u0);
-        r.y[k] = static_cast<T>(5.0 + x + n);
+        r.y[k] = static_cast<T>(level + x + n);
         const double u_late = (k >= at + delay) ? (u1 - u0) : 0.0;
         x = (a * x) + ((1.0 - a) * K * u_late);
     }
@@ -411,6 +412,39 @@ TEST_SUITE("FOPDT fit") {
         CHECK(fit.model.K == doctest::Approx(2.0).epsilon(0.01));
         CHECK(fit.model.tau == doctest::Approx(1.5).epsilon(0.05));
         CHECK(fit.model.L == doctest::Approx(0.5).epsilon(0.1));
+    }
+
+    TEST_CASE_TEMPLATE("design::fit_fopdt fits a small step on a far level as the same record shifted to start at 0", T, float, double) {
+        constexpr double kTs = 0.01;
+        constexpr double kLevel = 4096.0;
+        const auto       rec = step_record<T, 1200>(0.025, 0.5, 1.5, kTs, 100, 0.0, kLevel); // a move of 0.05 on 4096
+        auto             shifted = rec;
+        for (auto& y : shifted.y) {
+            y = y - static_cast<T>(kLevel); // exact: the same samples, about 0
+        }
+        const auto fit = design::fit_fopdt(rec.t, rec.u, rec.y);
+        const auto ref = design::fit_fopdt(shifted.t, shifted.u, shifted.y);
+        REQUIRE(fit.success);
+        REQUIRE(ref.success);
+        CHECK(damp::test::within_ulps(fit.model.K, ref.model.K, T{16}));
+        CHECK(damp::test::within_ulps(fit.model.L, ref.model.L, T{16}));
+        CHECK(damp::test::within_ulps(fit.model.tau, ref.model.tau, T{16}));
+        CHECK(damp::test::within_ulps(fit.rms_residual, ref.rms_residual, T{16}, static_cast<T>(1e-3)));
+        CHECK(fit.point.y(0) == static_cast<T>(kLevel));
+        CHECK(fit.model.K == doctest::Approx(0.025).epsilon(0.02)); // the samples' rounding at 4096, in float
+        CHECK(fit.model.tau == doctest::Approx(1.5).epsilon(0.05));
+        CHECK(fit.model.L == doctest::Approx(0.5).epsilon(0.1));
+    }
+
+    TEST_CASE_TEMPLATE("design::fit_fopdt refuses a gain that overflows, a move over a step too small for it", T, float, double) {
+        auto    rec = step_record<T, 1200>(200.0, 0.5, 1.5, 0.01, 100); // a move of 400
+        const T tiny = T{2} * damp::numeric_limits<T>::min();
+        for (size_t k = 0; k < rec.u.size(); ++k) {
+            rec.u[k] = (k >= 100) ? tiny : T{0}; // 400 over 2 · min overflows T
+        }
+        const auto fit = design::fit_fopdt(rec.t, rec.u, rec.y);
+        CHECK_FALSE(fit.success);
+        CHECK(fit.status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("design::fit_fopdt is constexpr") {
