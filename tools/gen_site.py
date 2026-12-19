@@ -107,6 +107,7 @@ BLOCKS: dict[str, list[str]] = {
     "Actuators": ["toolbox/actuator.hpp"],
     "Thermistors": ["toolbox/thermistor.hpp"],
     "Bounds": ["toolbox/bounds.hpp"],
+    "Holds": ["holds.hpp"],
     "QP results and bounds": ["design/qp_types.hpp"],
     "Safety filters": ["controllers/action_governor.hpp"],
     "Encoder decoding": ["encoder/quadrature.hpp", "encoder/sincos.hpp", "encoder/unwrap.hpp", "encoder/gate.hpp", "encoder/axis_position.hpp"],
@@ -169,7 +170,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
-CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Concepts: laws and estimators"], "MPC": ["QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
+CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "MPC": ["QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 
@@ -318,7 +319,7 @@ TOPIC_ORDER = {
     "LTI models": ["StateSpace", "TransferFunction", "ZPK", "Conversions and connections", "Discretization", "Realizations and zeros"],
     "Nonlinear models": ["Dynamics, measurements, and friction", "LuGre", "trim", "linearize"],
     "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
-    "Laws and limits": ["Law", "Bounds", "Concepts: laws and estimators"],
+    "Laws and limits": ["Law", "Holds", "Bounds", "Concepts: laws and estimators"],
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding", "Trajectory types"],
 }
