@@ -7,18 +7,35 @@
 
 /**
  * @file stability.hpp
- * @brief Tests the stability of linear models.
+ * @brief Tests a linear model's stability, controllability, and observability, and computes its Gramians.
  *
  * @defgroup stability_analysis Stability Analysis
  * @brief Controllability, observability, and related structural stability checks
  *
- * For continuous systems: stable if all eigenvalues have Re(λ) < 0 (left half plane)
- * For discrete systems: stable if all eigenvalues have |λ| < 1 (inside unit circle)
+ * Check a plant before you design on it. Each test takes a `StateSpace` and reads its time domain
+ * from `.Ts`: a continuous model is stable when every eigenvalue of A has Re λ < 0, a discrete one
+ * when every eigenvalue has |λ| < 1.
  *
- * @note The eigenvalue-based routines (is_stable, stability_margin,
- *       closed_loop_poles) use mat::compute_eigenvalues, which resolves
- *       fully-complex eigenvalues for any N (closed form for N ≤ 2, Francis QR
- *       beyond).
+ * @par Example
+ * @code
+ * // An inverted pendulum's upright, θ from vertical: unstable, and the torque reaches both states
+ * constexpr StateSpace upright{.A = {{0.0, 1.0}, {9.81, -0.2}}, .B = {{0.0}, {2.0}}, .C = {{1.0, 0.0}}};
+ * static_assert(!stability::is_stable(upright));
+ * static_assert(stability::is_controllable(upright) && stability::is_observable(upright));
+ * constexpr double margin = stability::stability_margin(upright); // about −3.0: a pole 3 rad/s into the right half plane
+ * @endcode
+ *
+ * Which test for which question:
+ * - `is_stable` and `stability_margin`: does the model decay, and by how much?
+ * - `is_controllable` and `is_stabilizable`: can a state feedback place every pole, or at least
+ *   move every unstable one? A design refuses a plant that is not stabilizable.
+ * - `is_observable`: can a filter estimate every state from the readings?
+ * - `controllability_gramian` and `observability_gramian`: how strongly, for a stable model; the
+ *   balanced reduction of `design::balanced_reduction` starts from them.
+ * - `controllability_matrix` and `observability_matrix`: the Kalman matrices, for teaching and
+ *   for small models. The tests above decide the rank without forming them.
+ *
+ * The eigenvalues come from `mat::compute_eigenvalues`: closed form to N = 2, Francis QR above.
  */
 
 #include "damp/backend.hpp"
@@ -66,16 +83,18 @@ namespace stability {
 // ============================================================================
 
 /**
- * @brief Compute the controllability matrix [B, AB, A²B, ..., A^(N-1)B]
+ * @brief Forms the controllability matrix [B, AB, A²B, …, Aⁿ⁻¹B].
  *
- * The system (A, B) is controllable iff controllability_matrix(A, B) has full row rank.
+ * The pair (A, B) is controllable if and only if it has full row rank. Its columns line up with the
+ * dominant mode as n grows, so `is_controllable` decides the rank another way.
  *
  * @tparam NX Number of states
  * @tparam NU Number of inputs
  * @tparam T  Scalar type
  * @param A   State matrix
  * @param B   Input matrix
- * @return Matrix<NX, NX*NU, T> controllability matrix
+ * @return The NX × NX·NU controllability matrix
+ * @note Compare with MATLAB®'s ctrb.
  */
 template<size_t NX, size_t NU, typename T = double>
 constexpr Matrix<NX, NX * NU, T>
@@ -96,16 +115,18 @@ controllability_matrix(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) n
 }
 
 /**
- * @brief Compute the observability matrix [C; CA; CA²; ...; CA^(N-1)]
+ * @brief Forms the observability matrix [C; CA; CA²; …; CAⁿ⁻¹].
  *
- * The system (A, C) is observable iff observability_matrix(A, C) has full column rank.
+ * The pair (A, C) is observable if and only if it has full column rank; `is_observable` decides
+ * the rank another way.
  *
  * @tparam NX Number of states
  * @tparam NY Number of outputs
  * @tparam T  Scalar type
  * @param A   State matrix
  * @param C   Output matrix
- * @return Matrix<NX*NY, NX, T> observability matrix
+ * @return The NX·NY × NX observability matrix
+ * @note Compare with MATLAB®'s obsv.
  */
 template<size_t NX, size_t NY, typename T = double>
 constexpr Matrix<NX * NY, NX, T>
@@ -396,7 +417,7 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
  * - continuous (Ts = 0): @f$ A W_c + W_c A^\top + B B^\top = 0 @f$
  * - discrete (Ts > 0):   @f$ A W_c A^\top - W_c + B B^\top = 0 @f$
  *
- * @f$ W_c \succ 0 @f$ iff @f$ (A,B) @f$ is controllable. The Gramian is finite only for a stable
+ * @f$ W_c @f$ is positive definite if and only if @f$ (A,B) @f$ is controllable. The Gramian is finite only for a stable
  * @f$ A @f$ (Hurwitz / Schur); an unstable @f$ A @f$ returns damp::nullopt even when the Lyapunov
  * equation itself is solvable. Only A, B, and Ts are read.
  *
@@ -405,8 +426,8 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
  * constexpr auto       Wc = stability::controllability_gramian(sys); // continuous: Ts = 0
  * @endcode
  *
- * @note Compare with MATLAB®'s @c gram(sys,'c').
- * @see observability_gramian(), damp::lyap(), damp::dlyap().
+ * @note Compare with MATLAB®'s `gram(sys, 'c')`.
+ * @see `observability_gramian`, `lyap`, and `dlyap`.
  *
  * @param sys Model, continuous or discrete.
  * @return W_c (NX × NX), or damp::nullopt if A is not stable, the solve is singular, or Ts gives no
@@ -428,11 +449,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * - continuous (Ts = 0): @f$ A^\top W_o + W_o A + C^\top C = 0 @f$
  * - discrete (Ts > 0):   @f$ A^\top W_o A - W_o + C^\top C = 0 @f$
  *
- * @f$ W_o \succ 0 @f$ iff @f$ (A,C) @f$ is observable. The Gramian is finite only for a stable
+ * @f$ W_o @f$ is positive definite if and only if @f$ (A,C) @f$ is observable. The Gramian is finite only for a stable
  * @f$ A @f$; an unstable @f$ A @f$ returns damp::nullopt. Only A, C, and Ts are read.
  *
- * @note Compare with MATLAB®'s @c gram(sys,'o').
- * @see controllability_gramian(), damp::lyap(), damp::dlyap().
+ * @note Compare with MATLAB®'s `gram(sys, 'o')`.
+ * @see `controllability_gramian`, `lyap`, and `dlyap`.
  *
  * @param sys Model, continuous or discrete.
  * @return W_o (NX × NX), or damp::nullopt if A is not stable, the solve is singular, or Ts gives no
@@ -447,27 +468,26 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Numerical rank of a matrix (forwards to mat::rank)
+ * @brief Returns the numerical rank of a matrix, as `mat::rank` does.
  *
  * @param M   Input matrix
- * @return size_t rank of the matrix
+ * @return The number of singular values above the default tolerance
  */
 template<size_t R, size_t C, typename T>
 [[nodiscard]] constexpr size_t rank(const Matrix<R, C, T>& M) {
     return mat::rank(M);
 }
 
-/** @brief Numerical rank with an explicit relative tolerance: singular values ≤ tol·σ_max count as zero. */
+/** @brief Returns the numerical rank of a matrix to a relative tolerance: singular values ≤ tol·σ_max count as zero. */
 template<size_t R, size_t C, typename T>
 [[nodiscard]] constexpr size_t rank(const Matrix<R, C, T>& M, T tol) {
     return mat::rank(M, tol);
 }
 
 /**
- * @brief Check if a system is controllable
+ * @brief Returns whether the pair (A, B) is controllable.
  *
- * The controllable subspace (detail::controllable_subspace, the staircase construction)
- * has dimension NX. The tolerance NX·64·eps is relative to the plant's fastest rate and
+ * The controllable subspace, built by the staircase construction, has dimension NX. The tolerance NX·64·eps is relative to the plant's fastest rate and
  * to B, so the answer is invariant to the signal and time units.
  *
  * @param A State matrix
@@ -480,7 +500,7 @@ template<size_t NX, size_t NU, typename T = double>
 }
 
 /**
- * @brief Check if a system is observable
+ * @brief Returns whether the pair (A, C) is observable.
  *
  * Dual of is_controllable(): the controllable subspace of (Aᵀ, Cᵀ) has dimension NX.
  *
@@ -494,7 +514,7 @@ template<size_t NX, size_t NY, typename T = double>
 }
 
 /**
- * @brief Check if the pair (A, B) of @p sys is controllable
+ * @brief Returns whether a model's pair (A, B) is controllable: its input reaches every state.
  *
  * As is_controllable(A, B): controllability does not depend on the time domain, so Ts is not read.
  *
@@ -507,7 +527,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Check if the pair (A, C) of @p sys is observable
+ * @brief Returns whether a model's pair (A, C) is observable: its readings show every state.
  *
  * As is_observable(A, C): observability does not depend on the time domain, so Ts is not read.
  *
@@ -520,13 +540,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Check if (A, B) of @p sys is a stabilizable pair, in the domain of @p sys
+ * @brief Returns whether a model's pair (A, B) is stabilizable: every mode its input cannot reach is stable.
  *
  * (A, B) is stabilizable iff every uncontrollable eigenvalue of A is stable: |λ| < 1
  * (discrete, sys.Ts > 0) or Re λ < 0 (continuous, sys.Ts = 0). An eigenvalue λ is
  * uncontrollable when rank([λI − A, B]) < n (the PBH test).
  *
- * The pair is balanced first (mat::detail::balance_exponents), so the verdict does not
+ * The pair is balanced first, by a diagonal scaling, so the verdict does not
  * depend on the units of the states. An eigenvalue within √ε of the boundary (relative to
  * ‖A‖ when continuous) counts as unstable: one on it (an integrator, a random-walk
  * disturbance) is computed to roundoff on either side, and the Riccati certificates use the
@@ -547,7 +567,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Stability of a state-space model, in the domain of @p sys
+ * @brief Returns whether a model is stable, in the time domain its Ts gives.
  *
  * Continuous (sys.Ts = 0): every eigenvalue of A has Re(λ) < 0. Discrete (sys.Ts > 0):
  * every eigenvalue has |λ| < 1. An eigenvalue computation that does not converge
@@ -576,7 +596,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Distance from the poles of @p sys to its domain's stability boundary
+ * @brief Returns the distance from a model's poles to its stability boundary, positive inside.
  *
  * Continuous (sys.Ts = 0): −max Re(λ), the distance to the imaginary axis. Discrete
  * (sys.Ts > 0): 1 − max |λ|, the distance to the unit circle. Positive is stable; a
@@ -604,10 +624,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Compute closed-loop poles (eigenvalues) with state feedback
- *
- * Computes the eigenvalues of the closed-loop state matrix A_cl = A - B*K.
- * These poles determine the closed-loop system dynamics.
+ * @brief Computes the poles of a plant under state feedback u = −K·x, the eigenvalues of A − B·K.
  *
  * @tparam NX  Number of states
  * @tparam NU  Number of inputs

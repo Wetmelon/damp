@@ -7,7 +7,7 @@
 
 /**
  * @file linearization.hpp
- * @brief Nonlinear model linearization (design-time)
+ * @brief Linearizes a nonlinear model about an operating point, to give a design its linear plant.
  *
  * @defgroup linearization Nonlinear Model Linearization
  * @brief Jacobian linearization of a Dynamics / Measurement model to continuous A/B/C/D at an operating point
@@ -38,13 +38,13 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/systems/model_concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export
 #include "damp/systems/state_space.hpp"
 
@@ -601,10 +601,26 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * `LinearizationResult` to a controller or observer design as its plant, which keeps its operating
  * point, or convert it to a plain `StateSpace` with `to_state_space()`.
  *
+ * A model is a lambda, a function, or a struct whose `operator()(x, u)` returns ẋ as a `ColVec`:
+ *
  * @code
- * constexpr auto upright = design::linearize(cart_pole, encoders);                          // at the origin
- * constexpr auto tilted = design::linearize(cart_pole, encoders, design::OperatingPoint{.x = {0.0, 0.0, 0.1, 0.0}, .u = {0.98}});
- * constexpr auto plant = upright.to_state_space();
+ * // A pendulum, θ from straight down: x = [θ, ω], u = torque [N·m]
+ * constexpr double kTs = 0.01;     // [s]
+ * constexpr double kGL = 9.81;     // [1/s²] g/ℓ
+ * constexpr double kDamping = 0.2; // [1/s]
+ * constexpr double kInertia = 0.5; // [kg·m²]
+ * constexpr auto   pendulum = [](const ColVec<2>& x, const ColVec<1>& u) {
+ *     return ColVec{x[1], (-kGL * damp::sin(x[0])) - (kDamping * x[1]) + (u[0] / kInertia)};
+ * };
+ *
+ * // At the origin, hanging still: about no point, y = x
+ * constexpr auto hanging = design::linearize(pendulum);
+ * constexpr auto poles = mat::compute_eigenvalues(hanging.to_state_space().A); // −0.1 ± 3.13j
+ *
+ * // Held at 0.5 rad by the torque that balances gravity there: a law about that point
+ * constexpr double kHold = kInertia * kGL * damp::sin(0.5); // I·(g/ℓ)·sin 0.5 [N·m]
+ * constexpr auto   tilted = design::linearize(pendulum, design::OperatingPoint{.x = {0.5, 0.0}, .u = {kHold}});
+ * constexpr auto   res = design::state_feedback(tilted, kTs, design::BrysonWeights{.x_max = {0.05, 0.5}, .u_max = {2.0}});
  * @endcode
  *
  * An `OperatingPoint` option gives the `x` and `u` to linearize at, and a field left out is 0. The

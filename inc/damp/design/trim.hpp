@@ -21,7 +21,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/systems/model_concepts.hpp"
 #include "damp/design/linearization.hpp" // IWYU pragma: export (JacobianStep, and the linearization a trim feeds)
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -32,6 +31,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/dynamics.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export
 
 namespace damp::design {
@@ -695,19 +695,29 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * Finds the state and input at which a nonlinear model rests, as an operating point to linearize it
  * about. The model is @f$\dot x = f(x, u),\; y = h(x, u)@f$, in continuous time. You fix some states
  * and inputs and give some outputs a target, and the trim solves for the other states and inputs. It
- * returns an `OperatingPoint` to pass to `design::linearize`.
+ * returns a `TrimResult`: test its `success`, then pass its `operating_point` to `design::linearize`.
  *
  * @code
- * // Pendulum held still at 0.5 rad: θ fixed, θ̇ and τ solved (τ = −m g ℓ sin θ)
- * const auto held = design::trim(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
- * // Heater steady state at 60 °C on its sensor: power and temperature solved together
- * const auto hot = design::trim(heater, sensor, design::OperatingPoint{.x = {}, .u = {}, .y = {60.0}});
+ * // A pendulum, θ from straight down: x = [θ, ω], u = torque [N·m]
+ * constexpr double kGL = 9.81;     // [1/s²] g/ℓ
+ * constexpr double kDamping = 0.2; // [1/s]
+ * constexpr double kInertia = 0.5; // [kg·m²]
+ * constexpr auto   pendulum = [](const ColVec<2>& x, const ColVec<1>& u) {
+ *     return ColVec{x[1], (-kGL * damp::sin(x[0])) - (kDamping * x[1]) + (u[0] / kInertia)};
+ * };
+ *
+ * // Held still at 0.5 rad: θ fixed, ω and the torque found (τ = I·(g/ℓ)·sin θ)
+ * constexpr auto held = design::trim(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
+ * static_assert(held.success); // the linearization does not carry the trim's status: test it here
+ * constexpr auto lin = design::linearize(pendulum, held.operating_point);
  * @endcode
  *
  * The system must be square: as many free entries as equations
  * @f$r = [f(x, u) - \dot x;\; y_i - \text{target}_i] = 0@f$. So the fixed states, the fixed inputs,
  * and the outputs held at a target must together number the model's inputs. Any other count does
- * not compile.
+ * not compile. To hold an output at a target, give the measurement after the model and the target
+ * in the point's `.y`: `design::trim(plant, sensor, design::OperatingPoint{.x = {}, .u = {}, .y = {60.0}})`
+ * finds the input and the state that read 60 there.
  *
  * The answer is certified: each equation must hold to the rounding of its terms, or to the
  * `RestTolerance` entry for it. Otherwise the status is `not_converged`, and `operating_point` holds
@@ -729,9 +739,9 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * linearization does not carry the trim's status, so test the trim's own `success` first.
  *
  * @see "An Algorithm for Least-Squares Estimation of Nonlinear Parameters" (Marquardt, 1963),
- *      SIAM J. Appl. Math. 11(2): the damped step and the rule for λ
+ *      SIAM J. Appl. Math. 11(2): the damped step and the rule for its damping, μ below
  * @see "The Levenberg-Marquardt Algorithm: Implementation and Theory" (Moré, 1978), Lecture
- *      Notes in Mathematics 630: the scaling D and the step by QR of [J; √λ·D]
+ *      Notes in Mathematics 630: the scaling D and the step by QR of [J; μ·D]
  * @see "Numerical Methods for Unconstrained Optimization and Nonlinear Equations" (Dennis &
  *      Schnabel, 1983), §7.2: stopping on the residual and on the step
  * @note Compare with MATLAB®'s `findop` with `operspec` (Simulink Control Design®) and

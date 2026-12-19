@@ -15,10 +15,9 @@
  * A model may carry its own Jacobians (AnalyticDynamics, AnalyticMeasurement);
  * without them the consumers take central differences. A DiscreteDynamics steps
  * xₖ₊₁ = f(xₖ, uₖ) instead, and a ResidualMeasurement forms its own innovation.
- *
- * The static_asserts of tests/test_dynamics_model.cpp, test_discrete_model.cpp, test_ekf.cpp, and
- * test_pattern_matrix.cpp pin them.
  */
+// The static_asserts of tests/test_dynamics_model.cpp, test_discrete_model.cpp, test_ekf.cpp, and
+// test_pattern_matrix.cpp pin these concepts.
 
 
 #include "damp/backend.hpp"

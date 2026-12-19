@@ -15,14 +15,13 @@
  * | Role                     | Per-tick shape                    | Examples                          |
  * |--------------------------|-----------------------------------|-----------------------------------|
  * | SisoController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
- * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController (tests/test_contract.cpp) |
+ * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
  * | FeedbackLaw              | FeedbackRuntime + `control(y_ref)`, `step(y_ref, m)`, `track(u, y_ref, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
- * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter (tests/test_contract.cpp) |
+ * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter |
  * | SignalSource             | `u = step()`, `done()`            | Chirp, PRBS, StepTrain, Ramp, MultiSine, SteppedSine, Impulse, Step |
- * | ParameterEstimator       | `parameters()`, `valid()`,        | FirstOrderPlantEstimator          |
- * |                          | `confidence()`                    |                                   |
+ * | ParameterEstimator       | `parameters()`, `valid()`, `confidence()` | FirstOrderPlantEstimator  |
  *
  * Naming convention the concepts encode: estimators say `predict` (time update)
  * and `update` (measurement update), an LQ or MPC law says `control` for its command, and `step`
@@ -46,8 +45,7 @@
  * input the plant received; without it the next predict assumes the last command
  * went out unchanged.
  *
- * Deliberately outside the taxonomy (documented, pinned by the conformance
- * tests in tests/test_concepts.cpp):
+ * Outside the taxonomy, on purpose:
  * - Experiments (RelayAutotuner): controllers
  *   with a lifecycle and a product; they get a concept when a generic
  *   controller-switch consumer exists.
@@ -59,9 +57,9 @@
  * A nonlinear model's shapes, Dynamics ẋ = f(x, u) and Measurement y = h(x, u), are in
  * systems/model_concepts.hpp.
  *
- * Conformance is enforced by static_asserts in tests/test_concepts.cpp: any
- * runtime API drift becomes a compile error there.
  */
+// The static_asserts of tests/test_concepts.cpp and tests/test_contract.cpp pin every runtime to its
+// concept: a drift of a runtime's API is a compile error there.
 
 #include "damp/backend.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -77,11 +75,11 @@ namespace damp {
  *
  * A 3-arg variable-rate step(r, y, dt) overload stays *outside* the concept
  * and is allowed only where the sample time enters the law in closed form at runtime
- * (PIDController::step(r, y, dt): `I += Ki*e*dt` with I the integral term, the filtered
+ * (`PIDController::step(r, y, dt)`: `I += Ki * e * dt` with I the integral term, the filtered
  * derivative's coefficients from one reciprocal 1/(dt + Tf)), so a measured dt is exact and
- * cheap. Fixed-rate controllers bake Ts at design time (PIDController's step(r, y) at
- * design::pid's Ts, Kalman F/Q, LQG, PR) and must NOT expose a runtime Ts: that would be a lie
- * unless the coeffs are re-discretized every tick. Multirate = several blocks each storing their own fixed Ts, not
+ * cheap. A fixed-rate controller holds the Ts of its design (`PIDController`'s `step(r, y)` at
+ * `design::pid`'s Ts, a Kalman filter's F and Q, an LQG, a PR) and takes no Ts at run time: its
+ * coefficients would have to be discretized again on every tick. Multirate = several blocks each storing their own fixed Ts, not
  * one block driven at two rates.
  *
  * `back_calculate(u_sat, u_ff)` reports the input the plant received after a clamp

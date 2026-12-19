@@ -9,16 +9,28 @@
  * @file transfer_function.hpp
  * @brief Holds a SISO transfer function G(s) or G(z) as numerator and denominator polynomials.
  *
- * Coefficients are highest power first, as MATLAB® writes them and as a characteristic
- * equation reads: num = {b_m, …, b_1, b_0} is b_m s^m + … + b_1 s + b_0.
- * There is no @c Ts field: continuous vs discrete is the caller's convention
- * (same as ZPK). Realize with to_state_space then discretize for c2d.
+ * A `TransferFunction` is a plant or a filter by its polynomials, the form a datasheet or a
+ * textbook gives. Coefficients are highest power first, as MATLAB® writes them and as a
+ * characteristic equation reads: `.num = {b_m, …, b_1, b_0}` is b_m sᵐ + … + b_1 s + b_0.
  *
- * Algebra (@c *, @c +, @c feedback) expands polynomials without cancellation —
- * use design::minreal (on the StateSpace or on the ZPK) when degree growth matters.
+ * It has no sample time. A design that takes one (`design::pid`, for one) reads it as continuous,
+ * in s. For a model in z, keep track of the domain yourself, or realize it with `to_state_space()`
+ * and set the `StateSpace`'s `.Ts`; for c2d, realize it, then `discretize`. `ZPK` holds the same
+ * model by its roots.
+ *
+ * @par Example
+ * @code
+ * constexpr TransferFunction plant{.num = {2.0}, .den = {1.0, 3.0, 2.0}}; // 2/((s + 1)(s + 2))
+ * constexpr TransferFunction lead{.num = {1.0, 2.0}, .den = {1.0, 10.0}}; // (s + 2)/(s + 10)
+ * constexpr auto             loop = feedback(lead * plant, TransferFunction{.num = {1.0}, .den = {1.0}});
+ * constexpr auto             ss = loop.to_state_space(); // an optional StateSpace, continuous
+ * @endcode
+ *
+ * The algebra (`*`, `+`, `-`, and `feedback`) multiplies the polynomials out and cancels nothing,
+ * so the order grows with each connection: `design::minreal`, on the `StateSpace` or on the `ZPK`,
+ * takes out the poles and zeros that cancel.
  *
  * @note Compare with MATLAB®'s tf.
- * @see TransferFunction::to_state_space, systems/state_space.hpp, systems/zpk.hpp
  */
 
 
@@ -117,11 +129,21 @@ using transfer_function_scalar_t = damp::conditional_t<
     double>;
 
 /**
- * @brief SISO polynomial transfer function G(s) = num(s)/den(s)
+ * @brief Holds a SISO transfer function, num(s)/den(s) or num(z)/den(z), as its two polynomials.
  *
- * Coefficients are highest power first, as in MATLAB®'s tf: den[0] multiplies the highest
- * power, den[Nden-1] is the constant term. Same convention for num, so
- * `{.num = {1, 2}, .den = {1, 3, 2}}` is (s + 2)/(s² + 3s + 2).
+ * Coefficients are highest power first, as in MATLAB®'s tf: `den[0]` multiplies the highest
+ * power, and the last entry is the constant term. The same holds for the numerator, so
+ * `TransferFunction{.num = {1.0, 2.0}, .den = {1.0, 3.0, 2.0}}` is (s + 2)/(s² + 3s + 2). The braces
+ * give the sizes and the scalar.
+ *
+ * There is no sample time: a design that takes a `TransferFunction` reads it as continuous, and
+ * takes the sample time beside it.
+ *
+ * @code
+ * constexpr double           kTs = 0.01;                                     // [s]
+ * constexpr TransferFunction plant{.num = {1.0}, .den = {1.0, 3.0, 2.0}};    // 1/((s + 1)(s + 2))
+ * constexpr auto             res = design::pid(plant, kTs, design::PolePlacement{.omega = 4.0, .zeta = 0.8, .omega_i = 2.0});
+ * @endcode
  *
  * @tparam Nnum Number of numerator coefficients
  * @tparam Nden Number of denominator coefficients
@@ -130,8 +152,8 @@ using transfer_function_scalar_t = damp::conditional_t<
 template<size_t Nnum, size_t Nden, typename T = double>
     requires damp::is_floating_point_v<T>
 struct TransferFunction {
-    damp::array<T, Nnum> num{}; ///< Numerator coefficients, highest power of s first
-    damp::array<T, Nden> den{}; ///< Denominator coefficients, highest power of s first
+    damp::array<T, Nnum> num{}; ///< Numerator coefficients, highest power of s (or z) first
+    damp::array<T, Nden> den{}; ///< Denominator coefficients, highest power of s (or z) first
 
     /** @brief Converts the coefficients to the scalar U. */
     template<typename U>
@@ -140,20 +162,20 @@ struct TransferFunction {
     }
 
     /**
-     * @brief Controllable companion-form state-space realization
+     * @brief Realizes the transfer function as a `StateSpace` in controllable companion form.
      *
-     * Realizes @f$ G = \mathrm{num}/\mathrm{den} @f$ as SISO StateSpace with
-     * @c Nden−1 states. Requires a proper TF (@c Nnum ≤ Nden) and nonzero leading
-     * denominator coefficient. Biproper systems set @f$ D = \mathrm{num}[0]/\mathrm{den}[0] @f$ and reduce C.
+     * Realizes @f$ G = \mathrm{num}/\mathrm{den} @f$ as a SISO `StateSpace` with `Nden − 1`
+     * states. The transfer function must be proper (`Nnum ≤ Nden`, checked at compile time), with a
+     * leading denominator coefficient that is not 0. A biproper one sets
+     * @f$ D = \mathrm{num}[0]/\mathrm{den}[0] @f$.
      *
-     * Only an exactly zero leading coefficient is rejected: polynomial
-     * coefficients scale as powers of the frequency unit, so no magnitude
-     * threshold on them is unit-invariant.
+     * Only an exactly zero leading coefficient is refused: polynomial coefficients scale as powers
+     * of the frequency unit, so no threshold on their size holds in every unit.
      *
-     * @return Continuous realization (@c Ts = 0), or @c nullopt if
-     *         @f$ \mathrm{den}[0] = 0 @f$ (padded / improper array)
-     * @note Compare with MATLAB®'s ss(tf(...)) / tf2ss (companion form).
-     * @see to_observable_canonical_form for the dual realization
+     * @return A continuous realization (Ts = 0), or an empty optional where den[0] = 0 (a padded or
+     *         improper array)
+     * @note Compare with MATLAB®'s tf2ss, or ss(tf(...)), in companion form.
+     * @see `to_observable_canonical_form`, the dual realization.
      */
     [[nodiscard]] constexpr damp::optional<StateSpace<Nden - 1, 1, 1, T>> to_state_space() const {
         static_assert(Nnum <= Nden, "TransferFunction must be proper (deg num <= deg den)");
@@ -206,23 +228,24 @@ struct TransferFunction {
     }
 
     /**
-     * @copybrief to_state_space
-     * The controllable companion form by its canonical name; see @ref to_state_space.
+     * @brief Realizes the transfer function in controllable canonical form, as `to_state_space()` does.
+     *
+     * The controllable companion form by its canonical name.
      */
     [[nodiscard]] constexpr damp::optional<StateSpace<Nden - 1, 1, 1, T>> to_controllable_canonical_form() const {
         return to_state_space();
     }
 
     /**
-     * @brief Observable companion-form state-space realization
+     * @brief Realizes the transfer function as a `StateSpace` in observable companion form.
      *
-     * The dual of @ref to_state_space(): @f$ A_o = A_c^\top,\; B_o = C_c^\top,\; C_o = B_c^\top @f$,
+     * The dual of `to_state_space()`, @f$ A_o = A_c^\top,\; B_o = C_c^\top,\; C_o = B_c^\top @f$,
      * @f$ D @f$ unchanged, so the denominator coefficients sit in the last column of A and
      * the numerator coefficients in B. Same transfer function and poles; (A, C) is observable
      * by construction, which suits an observer or Kalman design the way the controllable
      * form suits state feedback.
      *
-     * @return Continuous realization (@c Ts = 0), or @c nullopt as @ref to_state_space
+     * @return A continuous realization (Ts = 0), or an empty optional where `to_state_space()` gives one
      * @note Compare with MATLAB®'s canon(sys, 'companion') on the transposed system.
      * @see "Linear System Theory and Design" (Chen, 1999), §7.2
      */
@@ -335,12 +358,12 @@ template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
 }
 
 /**
- * @brief Negative feedback of two TFs: G/(1+GH) (polynomial form)
+ * @brief Closes a negative feedback loop around two transfer functions, G/(1 + G·H).
  *
- * Expands without cancellation; pair with ZPK cancel / design::minreal after
- * realization when a minimal order is needed.
+ * The polynomials are multiplied out without cancellation: `design::minreal`, on the realized
+ * `StateSpace` or on the `ZPK`, takes out what cancels.
  *
- * @note Compare with MATLAB®'s feedback(sys1,sys2).
+ * @note Compare with MATLAB®'s feedback(sys1, sys2).
  */
 template<size_t Nnum1, size_t Nden1, size_t Nnum2, size_t Nden2, typename T>
 [[nodiscard]] constexpr auto feedback(

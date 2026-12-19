@@ -7,55 +7,44 @@
 
 /**
  * @file state_space.hpp
- * @brief Holds a linear time-invariant model as state-space matrices, continuous or discrete.
+ * @brief Holds a linear time-invariant model as state-space matrices, continuous or discrete, and connects models in series, in parallel, and in feedback.
  *
- * Shared LTI type: continuous (@c Ts == 0) or discrete (@c Ts > 0), with
- * optional process/measurement noise channels @c G/@c H preserved through
- * interconnections.
+ * A `StateSpace` is the plant every linear design takes. Write it in braces: the sizes and the
+ * scalar come from the matrices, and `.Ts` left out (0) makes it continuous. A design takes a
+ * continuous plant with the sample time beside it, `design::state_feedback(plant, kTs, …)`, and
+ * samples it itself; a discrete plant (`.Ts > 0`) goes in without one.
  *
- * Interconnection operators (MATLAB®-compatible):
- * | damp | MATLAB® | Signal path |
+ * @par Example
+ * @code
+ * // A motor's speed, a 0.1 s lag, read through a sensor's 10 ms filter
+ * constexpr StateSpace motor{.A = {{-10.0}}, .B = {{10.0}}, .C = {{1.0}}};
+ * constexpr StateSpace sensor{.A = {{-100.0}}, .B = {{100.0}}, .C = {{1.0}}};
+ * constexpr auto       open = sensor * motor;            // the motor, then the sensor: an optional
+ * constexpr auto       closed = feedback(motor, sensor); // y = motor(r − sensor(y)): an optional
+ * static_assert(open && closed);
+ * @endcode
+ *
+ * The connections take their names from MATLAB®'s:
+ * | Damp | MATLAB® | Signal path |
  * | --- | ------- | ----------- |
- * | @c series(sys1, sys2) | @c series(sys1,sys2) | @f$ u \to \mathrm{sys1} \to \mathrm{sys2} \to y @f$ |
- * | @c sys2 * sys1 | @c sys2*sys1 | same as @c series(sys1,sys2) |
- * | @c parallel / @c + | @c parallel / @c + | shared @f$u@f$, sum outputs |
- * | @c subtract / @c - | @c - | shared @f$u@f$, @f$ y = y_1 - y_2 @f$ |
- * | @c feedback | @c feedback | negative feedback @f$ y = \mathrm{sys1}(r - \mathrm{sys2}(y)) @f$ |
- * | @c lft(P,K) | @c lft(P,K) | K closes P's last outputs to its last inputs (u = K y); w → z open |
- * | @c select(sys,iy,iu) | @c sys(iy+1,iu+1) | SISO slice |
- * | @c mix | — | @f$ v = g u + \sum k_i y_i @f$ on one input column |
- * | @c ss_gain | — | D-only gain |
+ * | `series(sys1, sys2)` or `sys2 * sys1` | `series(sys1, sys2)` or `sys2 * sys1` | u → sys1 → sys2 → y |
+ * | `parallel(sys1, sys2)` or `sys1 + sys2` | `parallel(sys1, sys2)` or `sys1 + sys2` | one u to both, y = y₁ + y₂ |
+ * | `subtract(sys1, sys2)` or `sys1 - sys2` | `sys1 - sys2` | one u to both, y = y₁ − y₂ |
+ * | `feedback(sys1, sys2)` | `feedback(sys1, sys2)` | negative feedback, y = sys1(r − sys2(y)) |
+ * | `lft(P, K)` | `lft(P, K)` | K closes P's last outputs to its last inputs (u = K·y), w → z open |
+ * | `select(sys, iy, iu)` | `sys(iy + 1, iu + 1)` | the channel from one input to one output |
+ * | `mix(sys, iu, g, terms)` | none | v = g·u + Σ kᵢ·yᵢ on one input |
+ * | `ss_gain(k)` | `ss(k)` | a static gain y = k·u |
  *
- * Mismatched sample times or a singular algebraic loop return
- * @c damp::nullopt (MATLAB® errors in those cases).
+ * Each returns an optional, empty where the sample times differ or the loop is ill-posed (where
+ * MATLAB® stops with an error). The operators `*`, `+`, and `-` also take that optional, on either
+ * side, so a chain is checked once: an empty operand gives an empty result, and `P * C * F` is
+ * `series(series(F, C), P)`. There is no `/`: MATLAB®'s is right division (`a/b` is a·inv(b)), so
+ * a loop is closed with `feedback` only.
  *
- * The operators `*`, `+`, and `-` also take that optional, on either side, so a chain composes
- * and is checked once: an empty operand gives @c nullopt, and `P * C * F` is
- * `series(series(F, C), P)`.
+ * The noise inputs G and H, which a Kalman design reads, are carried through every connection
+ * that succeeds.
  *
- * There is no `/`: MATLAB®'s is right division (`a/b` is a·inv(b)), so feedback is spelled
- * @c feedback only.
- *
- * @code
- * const auto L = P * C * F; // damp::optional<StateSpace<…>>
- * if (L) {
- *     // *L is the series path
- * }
- * @endcode
- *
- * @code
- * using namespace damp;
- * constexpr StateSpace<2, 1, 1> sys{
- *     .A = Matrix{{0.0, 1.0}, {0.0, -0.1}},
- *     .B = Matrix{{0.0}, {1.0}},
- *     .C = Matrix{{1.0, 0.0}},
- *     .Ts = 0.0, // continuous
- * };
- * static_assert(sys.is_continuous());
- * @endcode
- *
- * @see discretize() in systems/discretization.hpp
- * @see TransferFunction::to_state_space()
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini)
  * @note Compare with MATLAB®'s ss, series, parallel, feedback, lft, and the *, +, and - operators.
  */
@@ -122,27 +111,44 @@ template<size_t R, size_t K, size_t C, typename T>
 } // namespace detail
 
 /**
- * @brief State-space representation for linear time-invariant systems (discrete or continuous)
+ * @brief Holds a linear model ẋ = Ax + Bu, y = Cx + Du as its matrices, continuous (Ts = 0) or discrete.
  *
- * Fixed-size, stack-allocated LTI container. @c Ts == 0 is continuous; @c Ts > 0 is discrete.
- * Process/measurement noise channels @c G (NX×NW) and @c H (NY×NV) are preserved through
- * interconnections (* series, + parallel, − differencing, @ref feedback) when the composition
- * succeeds.
+ * Write a plant in braces and leave the sizes out: `StateSpace{.A = …, .B = …, .C = …}` deduces
+ * them, and the scalar, from the matrices, with `.D` and `.Ts` optional. `.Ts` left out is 0, a
+ * continuous plant: give a design the sample time beside it, `design::fn(plant, kTs, …)`, and the
+ * design samples it. A discrete plant sets `.Ts`, or comes from `discretize`, and goes to a design
+ * without one.
  *
- * Discrete-time (@c Ts > 0):
- * @f[
- *   x_{k+1} = A x_k + B u_k + G w_k,\qquad
- *   y_k = C x_k + D u_k + H v_k
- * @f]
+ * @code
+ * // A mass on a spring and a damper: x = [position, speed], u = force [N], y = position
+ * constexpr double     kTs = 0.01;               // [s]
+ * constexpr double     m = 1.0, k = 4.0, c = 0.8; // [kg], [N/m], [N·s/m]
+ * constexpr StateSpace plant{
+ *     .A = {{0.0, 1.0}, {-k / m, -c / m}},
+ *     .B = {{0.0}, {1.0 / m}},
+ *     .C = {{1.0, 0.0}},
+ * }; // StateSpace<2, 1, 1>, continuous
+ * constexpr auto res = design::state_feedback(plant, kTs, design::LQRCost{.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}});
+ * @endcode
  *
- * Continuous-time (@c Ts = 0):
+ * Continuous (`Ts` = 0):
  * @f[
  *   \dot x = A x + B u + G w,\qquad
  *   y = C x + D u + H v
  * @f]
  *
- * @see discretize() in systems/discretization.hpp for continuous→discrete maps
- * @see TransferFunction::to_state_space() for companion-form realization
+ * Discrete (`Ts` > 0):
+ * @f[
+ *   x_{k+1} = A x_k + B u_k + G w_k,\qquad
+ *   y_k = C x_k + D u_k + H v_k
+ * @f]
+ *
+ * The noise inputs G (NX × NW) and H (NY × NV) say where a Kalman design's process and
+ * measurement noise enter; left out, the noise is on every state and on every reading. They are
+ * carried through the connections (`*`, `+`, `-`, and `feedback`) when the connection succeeds.
+ *
+ * @see `discretize`, `undiscretize`, `to_transfer_function`, `to_zpk`, `stability::is_stable`, and
+ *      `stability::is_controllable`.
  *
  * @tparam NX Number of states (rows/cols of A)
  * @tparam NU Number of control inputs (cols of B and D)
@@ -173,11 +179,14 @@ struct StateSpace {
     }
 
     /**
-     * @brief Ts finite and > 0. A NaN, ±Inf, or negative Ts is neither discrete nor continuous: no
-     *        time domain, which every design and analysis that reads one refuses.
+     * @brief Returns whether the model is discrete: Ts finite and > 0.
+     *
+     * A NaN, ±Inf, or negative Ts is neither discrete nor continuous: no time domain, which every
+     * design and analysis that reads one refuses.
      */
     [[nodiscard]] constexpr bool is_discrete() const { return damp::finite_positive(Ts); }
-    /** @brief Ts exactly 0, tested finite first: under -ffast-math x86 reads NaN == 0 as true. */
+    /** @brief Returns whether the model is continuous: Ts exactly 0. */
+    // Tested finite first: under -ffast-math x86 reads NaN == 0 as true.
     [[nodiscard]] constexpr bool is_continuous() const { return damp::isfinite(Ts) && Ts == T{0}; }
 };
 
@@ -272,15 +281,15 @@ StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, N
     -> StateSpace<NX, NU, NY, T, NW, NV>;
 
 /**
- * @brief Evaluate frequency response of a state-space system
+ * @brief Evaluates a model's frequency response, G(s) or G(z), at one complex point.
  *
  * Continuous: @f$ G(s) = C(sI-A)^{-1}B + D @f$.
  * Discrete: @f$ G(z) = C(zI-A)^{-1}B + D @f$.
  *
- * Uses mat::solve (no explicit inverse). Returns @c nullopt if
- * @f$ sI-A @f$ (or @f$ zI-A @f$) is singular — e.g. evaluating exactly at a pole.
+ * It solves with `mat::solve`, forming no inverse, and returns an empty optional where
+ * @f$ sI-A @f$ (or @f$ zI-A @f$) is singular, such as exactly at a pole.
  *
- * @note Compare with MATLAB®'s evalfr / freqresp at a single complex point.
+ * @note Compare with MATLAB®'s evalfr and freqresp at a single complex point.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::optional<Matrix<NY, NU, damp::complex<T>>>
@@ -297,7 +306,7 @@ eval_frf(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::complex<T> s) {
 }
 
 /**
- * @brief Series connection: @p sys2 follows @p sys1 (u → sys1 → sys2 → y)
+ * @brief Connects two models in series, sys1 first: u → sys1 → sys2 → y.
  *
  * @f[
  *   A = \begin{bmatrix} A_1 & 0 \\ B_2 C_1 & A_2 \end{bmatrix},\;
@@ -311,8 +320,8 @@ eval_frf(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::complex<T> s) {
  * is not representable in the (G, H) split, where only @f$ w @f$ drives states,
  * and is dropped; model it as an extra process-noise input if it matters.
  *
- * @return Composed system, or @c nullopt if sample times differ
- * @note Compare with MATLAB®'s series(sys1,sys2) (≡ @c sys2*sys1).
+ * @return The connected model, or an empty optional where the sample times differ
+ * @note Compare with MATLAB®'s series(sys1, sys2), which is also `sys2 * sys1`.
  */
 template<
     size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
@@ -365,10 +374,10 @@ template<
 }
 
 /**
- * @brief Parallel connection (shared input, summed outputs)
+ * @brief Connects two models in parallel: one input to both, their outputs summed.
  *
- * @return Composed system, or @c nullopt if sample times differ
- * @note Compare with MATLAB®'s parallel(sys1,sys2) / @c sys1+sys2.
+ * @return The connected model, or an empty optional where the sample times differ
+ * @note Compare with MATLAB®'s parallel(sys1, sys2), which is also `sys1 + sys2`.
  */
 template<
     size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
@@ -420,7 +429,7 @@ template<
 }
 
 /**
- * @brief Negative feedback: y = sys1(u − sys2(y))
+ * @brief Closes a negative feedback loop around two models, y = sys1(u − sys2(y)).
  *
  * With @f$ V=(I+D_2 D_1)^{-1} @f$, @f$ W=(I+D_1 D_2)^{-1} @f$ (solved via LU, not explicit inverse).
  * Returns @c nullopt if sample times differ or the algebraic loop is ill-posed: either matrix
@@ -435,7 +444,7 @@ template<
  * @f$ B_2 @f$, @f$ v_2 @f$ through @f$ B_1 @f$) are not representable in the (G, H)
  * split, where only @f$ w @f$ drives states, and are dropped.
  *
- * @note Compare with MATLAB®'s feedback(sys1,sys2) (negative feedback).
+ * @note Compare with MATLAB®'s feedback(sys1, sys2), negative feedback.
  */
 template<
     size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
@@ -520,7 +529,7 @@ template<
 }
 
 /**
- * @brief Lower linear fractional transformation: K closes the loop from P's last outputs to its last inputs
+ * @brief Closes K around the last outputs and inputs of P, the lower linear fractional transformation.
  *
  * Closes the measured / controlled channels of a MIMO plant while the disturbance → performance
  * channels stay open for analysis. @p P maps [w; u] → [z; y]: its last NYK inputs are the controls
@@ -628,9 +637,9 @@ template<
 }
 
 /**
- * @brief Differencing connection: outputs y = y₁ − y₂
+ * @brief Subtracts one model's output from another's, one input to both: y = y₁ − y₂.
  *
- * @return Composed system, or @c nullopt if sample times differ
+ * @return The connected model, or an empty optional where the sample times differ
  */
 template<
     size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
@@ -687,10 +696,10 @@ template<state_space_operand S>
 } // namespace detail
 
 /**
- * @brief Parallel connection matching MATLAB®: @c sys1 + sys2 ≡ @c parallel(sys1, sys2)
+ * @brief Connects two models in parallel, as `parallel(sys1, sys2)` does.
  *
  * Either operand may be the optional an earlier operator returned, so a chain is checked once:
- * an empty operand gives @c nullopt.
+ * an empty operand gives an empty result.
  */
 template<detail::state_space_operand S1, detail::state_space_operand S2>
 [[nodiscard]] constexpr auto operator+(const S1& sys1, const S2& sys2) {
@@ -702,10 +711,10 @@ template<detail::state_space_operand S1, detail::state_space_operand S2>
 }
 
 /**
- * @brief Differencing connection: @c sys1 - sys2 ≡ @c subtract(sys1, sys2)
+ * @brief Subtracts one model's output from another's, as `subtract(sys1, sys2)` does.
  *
  * Either operand may be the optional an earlier operator returned, so a chain is checked once:
- * an empty operand gives @c nullopt.
+ * an empty operand gives an empty result.
  */
 template<detail::state_space_operand S1, detail::state_space_operand S2>
 [[nodiscard]] constexpr auto operator-(const S1& sys1, const S2& sys2) {
@@ -717,12 +726,12 @@ template<detail::state_space_operand S1, detail::state_space_operand S2>
 }
 
 /**
- * @brief Series product matching MATLAB®: @c sys1 * sys2 ≡ @c series(sys2, sys1)
+ * @brief Connects two models in series, the right one first, as `series(sys2, sys1)` does.
  *
  * Signal path: @f$ u \to \mathrm{sys2} \to \mathrm{sys1} \to y @f$
- * (right factor acts first), so `a * b * c` is `series(series(c, b), a)`. Prefer @ref series
- * when reading left-to-right. Either operand may be the optional an earlier operator returned,
- * so a chain is checked once: an empty operand gives @c nullopt.
+ * (the right factor acts first), so `a * b * c` is `series(series(c, b), a)`. `series` reads left
+ * to right. Either operand may be the optional an earlier operator returned, so a chain is checked
+ * once: an empty operand gives an empty result.
  */
 template<detail::state_space_operand S1, detail::state_space_operand S2>
 [[nodiscard]] constexpr auto operator*(const S1& sys1, const S2& sys2) {
@@ -734,9 +743,9 @@ template<detail::state_space_operand S1, detail::state_space_operand S2>
 }
 
 /**
- * @brief One term of a linear output mix: k · y_iy
+ * @brief Weighs one output in a mix, k · y_iy.
  *
- * Used by @ref mix (u-path feedforward of a plant output) and @ref mix_outputs.
+ * A term of `mix` (a plant output fed forward into an input) and of `mix_outputs`.
  */
 template<typename T = double>
 struct SsFeed {
@@ -745,9 +754,9 @@ struct SsFeed {
 };
 
 /**
- * @brief Static gain y = k u (no states)
+ * @brief Makes a static gain y = k·u, with no states.
  *
- * Use as the second argument of @ref feedback for unity (or weighted) loops.
+ * As the second argument of `feedback`, it closes a unity (or weighted) loop: `feedback(plant, ss_gain(1.0))`.
  */
 template<typename T = double>
 [[nodiscard]] constexpr StateSpace<0, 1, 1, T> ss_gain(T k) {
@@ -757,10 +766,10 @@ template<typename T = double>
 }
 
 /**
- * @brief SISO channel slice y_iy / u_iu
+ * @brief Takes the channel of a model from one input to one output, y_iy / u_iu.
  *
- * @return Sliced system, or @c nullopt if @p iy / @p iu is out of range
- * @note Compare with MATLAB®'s @c sys(iy+1, iu+1) (1-based).
+ * @return The channel's model, or an empty optional where @p iy or @p iu is out of range
+ * @note Compare with MATLAB®'s `sys(iy + 1, iu + 1)`, whose indices count from 1.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, 1, T, NW, NV>> select(
@@ -791,7 +800,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Fold plant outputs into one input: v = g u + Σ kᵢ yᵢ
+ * @brief Folds plant outputs into one input, v = g·u + Σ kᵢ·yᵢ.
  *
  * Example: a summer on a controlled-source command
  * (@f$ v_{\mathrm{sw}} = u + V_{\mathrm{out}} @f$). Returns NU=1, same NY.
@@ -866,7 +875,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
     return out;
 }
 
-/** @brief mix() with no feedforward terms. */
+/** @brief Scales one input by the path gain, `mix` with no output fed forward. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr auto mix(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
@@ -877,7 +886,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Linear combination of outputs: y = Σ αⱼ yⱼ
+ * @brief Combines a model's outputs into one, y = Σ αⱼ·yⱼ.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NT>
     requires(NT > 0)
@@ -913,10 +922,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 }
 
 /**
- * @brief Unity (or weighted) negative feedback around @p G_loop, read @p G_out
+ * @brief Closes unity (or weighted) negative feedback around G_loop and reads the output of G_out.
  *
  * @p G_loop and @p G_out must share A, B, and Ts (same realization, different C/D) —
- * typically @c series(C, P_i) and @c series(C, P_v) from one mixed plant. G is that of
+ * typically `series(C, P_i)` and `series(C, P_v)` from one mixed plant. G is that of
  * @p G_loop; H is the exact map of v to the read output,
  * @f$ H_{out} - D_{out} k H_{loop} / (1 + k D_{loop}) @f$.
  * Returns @c nullopt if A, B, or Ts differ, or the loop is ill-posed (as feedback).
