@@ -53,6 +53,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::adrc(plant, kTs, ADRCGains{.wc, .wo})` and `design::eso(plant, kTs, ESOGains{.wo})` deduce the order from the plant (a `StateSpace`'s states, a `TransferFunction`'s relative degree) and take its high-frequency gain as `b0` where it is left out; the ADRC also certifies the loop as it runs (#546).
 - `ZPK{.zeros = {-2.0}, .poles = {-1.0, -3.0}, .gain = 5.0}` deduces its sizes and scalar from its braces, a real root written as it is and a complex one as a `damp::complex`, so a model no longer spells `ZPK<1, 2>` (#545).
 - `undiscretize(sys)` (`matlab::d2c`) gives the continuous model a discrete one samples, inverting ZOH by the matrix logarithm, Tustin with its pre-warp frequency, or forward Euler, so a model identified or given in discrete time can go back to a continuous design (#545).
+- An example, `examples/control/servo_cascade/`, designs a motor's position LQGI on its current loop closed with `design::close_loop`, and its SIL checks the cascade on the motor against that model, a load, and the current limit (#547).
 - `StateFeedforward::Command`, `StateFeedback::State` and `Measurement`, and the same on `MPC` name the types the ticks take and return, so the pages show `control(const State& x_ref, â€¦)` and a declaration can spell them (#547).
 
 ### Changed

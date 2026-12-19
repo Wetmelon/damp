@@ -38,6 +38,7 @@ local product_dirs = {
     'control/heater_lqg',
     'control/relay_autotune',
     'control/grid_sync',
+    'control/servo_cascade',
     'estimation/eskf',
     'estimation/ins_navigator',
     'estimation/encoder_velocity',
