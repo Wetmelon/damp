@@ -34,6 +34,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::state_feedback` takes `design::DemandLimits{DemandLimit{…}, DemandLimit{…}}`, nested caps on what the gain's terms ask of one state, so a balancer's integral can be held to a share of its lean cap without designing twice; a single cap keeps its type and tick (#254).
 - `FirstOrderSection`, `LowPass`, and `BiquadCascade` return their last output with `last_output()`, as `Biquad` does (#551).
 - `Delay` takes its delay when constructed, in samples or as a time and the sample time, `static constinit Delay<16> d{3};`, and a delay it cannot hold does not compile there (#552).
+- An example, `examples/control/grid_sync/`, runs a grid-tied converter: `design::pll` into its tick, the currents in the grid's frame with `clarke_park_transform`, a PI on each axis, and the command rotated to where it acts with `phase_after`, checked in a SIL on a grid that drifts and jumps in phase (#552).
 - `hadamard(A, B)` multiplies two matrices entry by entry and `kron(A, B)` forms their Kronecker product, MATLAB®'s `.*` and `kron`, also as `matlab::times` and `matlab::kron` (#544).
 - The Park transforms take the angle as a `TurnPhase`, reduced exactly by `sincos_turns`, or as a `SinCos` already taken, so an FOC tick takes one sine and cosine for both its rotations (#544, #340).
 - `TurnPhase` and `MultiTurn` read out in radians with `radians()` and are made from radians with `from_radians(rad)`, as a `TurnStep` is with `TurnStep::from_radians(w * Ts)`, so no 2π is written by hand (#544).
