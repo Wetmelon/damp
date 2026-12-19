@@ -150,6 +150,11 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Estimate": ["ComplementaryEstimate", "ReferenceFrame"],
     "More": [],
 }
+# The fields of a design's result a user reads, where most of the others are only its runtime's (MHE's QP data): the
+# design's page lists these, then the rest under one collapsed row.
+READ_BY_USERS: dict[str, list[str]] = {
+    "MHEResult": ["success", "status", "limits", "operating_point"],
+}
 # Block pages whose functions are what a reader came for: the functions first, those named here leading, then the
 # result types they return.
 FUNCTIONS_FIRST: dict[str, list[str]] = {
@@ -1648,6 +1653,29 @@ class Design:
         return f"form-{self.twin.get(i, i) + 1}"
 
 
+def result_doc(rec: ET.Element, c: Corpus) -> str:
+    """A design's result under Output arguments: its whole Doxygen (an example of taps entered by hand), its fields, those
+    only its runtime reads folded under one row (READ_BY_USERS), and its member functions."""
+    name = rec.findtext("name") or ""
+    if name in c.type_pages:
+        return f"<p>See {type_link(name, c)}.</p>"
+    text = blocks(split_sections(rec.find("doc/document"))[0], c)
+    out = details(f"<code>{esc(name)}</code><span class=s>{stopped(brief(rec, c))}</span>", text) if text else ""
+    fields = c.members(rec, "variables")
+    users = READ_BY_USERS.get(name)
+    shown = sorted((v for v in fields if v.findtext("name") in users), key=lambda v: users.index(v.findtext("name"))) if users else fields
+    rest = [v for v in fields if v not in shown]
+
+    def rows(vs: list[ET.Element]) -> list[list[str]]:
+        return [[f'<code>{esc(v.findtext("name"))}</code>', stopped(brief(v, c))] for v in vs]
+    out += table(["Member", "Meaning"], rows(shown))
+    if rest:
+        out += '<div class="rows">' + details(f"{len(rest)} more fields<span class=s>The data its runtime reads.</span>", table(["Member", "Meaning"], rows(rest))) + "</div>"
+    if fs := [f for f in own_functions(rec, c) if brief(f, c)]:
+        out += "<h4>Functions</h4>" + function_rows(fs, c)
+    return out
+
+
 def arg_type(p: ET.Element) -> str:
     """A parameter's type as Input arguments shows it: without const, &, and a detail:: spelling."""
     t = type_text(p.find("type"))
@@ -1950,7 +1978,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         out += text
         if found is not None:
             fields = c.members(found, "variables")
-            out += table(["Member", "Meaning"], [[f'<code>{esc(v.findtext("name"))}</code>', stopped(brief(v, c))] for v in fields])
+            out += result_doc(found, c)
             if any(v.findtext("name") == "status" for v in fields) and not any("Errors" in secs for _, secs in d.parts):
                 warn(f"design::{name} returns a status but has no @par Errors ({header})")
     runs = c.runs.get(name, [])
