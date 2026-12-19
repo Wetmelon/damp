@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the topic "PLLs and SOGI": tools/gen_site.py shows the lines
+// The example on the site's page of the topic "PLLs and tones": tools/gen_site.py shows the lines
 // between the markers, and the checks after them hold what its comments say.
 
 #include <cmath>
@@ -52,7 +52,7 @@ double wrapped(double angle) {
 
 } // namespace
 
-TEST_CASE("Topic example: PLLs and SOGI") {
+TEST_CASE("Topic example: PLLs and tones") {
     // A 325 V grid at 50.5 Hz, 30° ahead of where the PLL starts, and 10 A of current 30° behind the voltage
     constexpr double kGridHz = 50.5;
     constexpr double kLag = kPi / 6.0;
