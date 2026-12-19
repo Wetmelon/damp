@@ -74,7 +74,7 @@ struct OutputDelay {};           ///< OutputDelay: measurement transport delay
 struct Handover {};              ///< Handover: the fade of a law's command after track()
 struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
-struct DOBSpec {};      ///< DOBSpec: design::dob's Q filter, the argument after the plant (and Ts), never an option
+struct DOBSpec {};               ///< DOBSpec: design::dob's Q filter, the argument after the plant (and Ts), never an option
 struct LeadSpec {};              ///< LeadSpec: design::lead's spec, the argument after the plant (and Ts), never an option
 struct LagSpec {};               ///< LagSpec: design::lag's spec, the argument after the plant (and Ts), never an option
 struct LeadLagSpec {};           ///< LeadLagSpec: design::lead_lag's spec, the argument after the plant (and Ts), never an option
@@ -108,7 +108,8 @@ struct StateDerivative {};       ///< StateDerivative: the ẋ a trim solves for
 struct LimitCycle {};            ///< LimitCycle: the half-periods a relay test discards and averages, and the spread it allows
 struct Timeout {};               ///< Timeout: how long a relay test may run before it fails
 struct DrivenReferences {};      ///< DrivenReferences: the references of a closed inner loop that the outer command drives
-struct MeasuredOutputs {};       ///< MeasuredOutputs: the plant outputs that the outer law of a closed inner loop reads
+struct InnerOutputs {};          ///< InnerOutputs: the plant outputs that the inner law of a closed inner loop reads
+struct OuterOutputs {};          ///< OuterOutputs: the plant outputs that the outer law of a closed inner loop reads
 struct InnerTicks {};            ///< InnerTicks: the inner loop's ticks per tick of the outer loop
 struct LogStride {};             ///< LogStride: the integration steps per sample that a sampled simulation records
 struct TickJitter {};            ///< TickJitter: how late the ticks of a sampled simulation fire
@@ -301,8 +302,10 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One RestTolerance holds every tolerance: RestTolerance{.drift = {...}, .output = {...}}, one entry per state and one per output.");
     } else if constexpr (damp::is_same_v<Kind, kind::DrivenReferences>) {
         static_assert(N <= 1, "One DrivenReferences lists every inner reference the outer command drives: DrivenReferences{i, ...}.");
-    } else if constexpr (damp::is_same_v<Kind, kind::MeasuredOutputs>) {
-        static_assert(N <= 1, "One MeasuredOutputs lists every plant output the outer law reads: MeasuredOutputs{j, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::InnerOutputs>) {
+        static_assert(N <= 1, "One InnerOutputs lists every plant output the inner law reads: InnerOutputs{i, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::OuterOutputs>) {
+        static_assert(N <= 1, "One OuterOutputs lists every plant output the outer law reads: OuterOutputs{j, ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::DemandLimit>) {
         static_assert(N <= 1, "One demand limit per design: nest several caps on one state as DemandLimits{DemandLimit{...}, DemandLimit{...}}.");
     } else {
@@ -498,7 +501,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::IntegralAction>) {
         static_assert(option_of_kinds<Given, Kinds...>, "IntegralAction makes an LQ law an LQI or LQGI: an option of design::state_feedback, not of this design. An MPC holds y_ref without offset through a disturbance model and a filter: InputDisturbance{.walk = ...} and KalmanNoise{.Q = ..., .R = ...} (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::TrackedOutputs>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "TrackedOutputs lists the outputs held at y_ref: an option of design::state_feedback, mpc, output_inverse, trim and close_loop, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "TrackedOutputs lists the outputs held at y_ref: an option of design::state_feedback, mpc, output_inverse, and trim, not of this design. On design::close_loop, the plant outputs the inner law reads are InnerOutputs{i, ...} (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::Disturbance>) {
         static_assert(option_of_kinds<Given, Kinds...>, "A disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance) is an option of design::state_feedback, mpc, observer, kalman and mhe, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::MeasuredDisturbance>) {
@@ -545,8 +548,8 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "FixedStates, FixedInputs and StateDerivative are options of design::trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::LimitCycle> || damp::is_same_v<K, kind::Timeout>) {
         static_assert(option_of_kinds<Given, Kinds...>, "LimitCycle and Timeout are options of design::relay_test, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
-    } else if constexpr (damp::is_same_v<K, kind::DrivenReferences> || damp::is_same_v<K, kind::MeasuredOutputs> || damp::is_same_v<K, kind::InnerTicks>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "DrivenReferences, MeasuredOutputs and InnerTicks are options of design::close_loop, not of this design: they say what the closed inner loop is to the outer design, which takes the model close_loop returns as its plant (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::DrivenReferences> || damp::is_same_v<K, kind::InnerOutputs> || damp::is_same_v<K, kind::OuterOutputs> || damp::is_same_v<K, kind::InnerTicks>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "DrivenReferences, InnerOutputs, OuterOutputs, and InnerTicks are options of design::close_loop, not of this design: they say what the closed inner loop is to the outer design, which takes the model close_loop returns as its plant (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::GainSpec>) {
         static_assert(option_of_kinds<Given, Kinds...>, "LQRCost, BrysonWeights, Poles and Gain are design::state_feedback's spec, the argument after the plant and its Ts, never an option: design::state_feedback(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::MPCCost>) {

@@ -219,9 +219,9 @@ static_assert(takes_exactly<
 static_assert(takes_exactly<
               detail::close_loop_options,
               kind::DrivenReferences,
-              kind::MeasuredOutputs,
+              kind::InnerOutputs,
+              kind::OuterOutputs,
               kind::InnerTicks,
-              kind::TrackedOutputs, // the outputs a single-loop inner law reads
               kind::InputDelay,
               kind::OutputDelay>);
 
@@ -345,7 +345,7 @@ constexpr bool specs_deduce_in_a_template() {
     constexpr ObserverPoles       filter_poles{T{-1}};
     constexpr ObserverJordanPoles filter_chain{.blocks = {JordanBlock{T{-1}, 2}}};
     constexpr ObserverGain        filter_gain{.M = kQ};
-    constexpr DOBSpec    q_filter{.q_bandwidth = T{200}};
+    constexpr DOBSpec             q_filter{.q_bandwidth = T{200}};
     constexpr PLLSpec             loop{.frequency = T{50}, .natural_frequency = 60.0, .damping = 0.75};
     constexpr TerminalCost        terminal{.Qy = kQ};
     return std::is_same_v<decltype(lq), const LQRCost<1, 1>> && std::is_same_v<decltype(lone), const LQRCost<2, 2, T>> && std::is_same_v<decltype(poles), const Poles<2, T>>

@@ -887,7 +887,7 @@ template<PlantModel P, typename Design, typename... Opts>
 [[nodiscard]] constexpr pid_plant_result_t<P, Opts...> pid_on_plant(const P& plant, const Design& design, const Opts&... opts) {
     using Result = pid_plant_result_t<P, Opts...>;
     constexpr bool kSiso = plant_inputs<P> == 1 && plant_outputs<P> == 1;
-    static_assert(kSiso, "A PID has one input and one output: a StateSpace<NX, 1, 1>, or a closed loop with one reference driven and one output measured (DrivenReferences{i}, MeasuredOutputs{j}).");
+    static_assert(kSiso, "A PID has one input and one output: a StateSpace<NX, 1, 1>, or a closed loop with one reference driven and one output read (DrivenReferences{i}, OuterOutputs{j}).");
     if constexpr (!kSiso || !check_point<P, Opts...>()) {
         static_cast<void>(plant);
         static_cast<void>(design);
@@ -1161,7 +1161,7 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  * `PolePlacement` take a continuous model and do not compile here.
  *
  * @code
- * constexpr auto kInner = design::close_loop(motor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+ * constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * @endcode
  *

@@ -151,11 +151,11 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 <!-- option-matrix: close_loop -->
 | Option | `close_loop` |
 | --- | --- |
-| `TrackedOutputs` | ✓ |
 | `InputDelay` | ✓ |
 | `OutputDelay` | ✓ |
 | `DrivenReferences` | ✓ |
-| `MeasuredOutputs` | ✓ |
+| `InnerOutputs` | ✓ |
+| `OuterOutputs` | ✓ |
 | `InnerTicks` | ✓ |
 <!-- /option-matrix -->
 

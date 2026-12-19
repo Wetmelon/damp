@@ -28,7 +28,7 @@ The PI is designed on the winding alone, $`L\,\dot i = -R\,i + v`$, its poles pl
 ## The closed current loop
 
 ```cpp
-design::close_loop(motor, current, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10})
+design::close_loop(motor, current, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10})
 ```
 
 The PI reads output 0, the current. The outer law reads output 1, the angle. The PI ticks 10 times per outer tick, and the outer command is held over those 10. The model samples the motor under a zero-order hold at 0.1 ms, closes the PI's discrete tick on it, and takes 10 of those steps per 1 ms. It is exact for the linear loop: the motor's three states and the PI's two, from $`i_{\mathrm{ref}}`$ to $`\theta`$. The angle is an integrator outside the current loop, a mode the PI does not read, so `close_loop` leaves it to the outer design.
@@ -67,7 +67,7 @@ The SIL returns nonzero when a result leaves its band.
 
 - Another motor: change the nameplate. Keep the current poles a few times above the electrical pole and well below the PWM rate.
 - Another outer law: any design that takes a discrete plant takes `current_loop`, for example `design::mpc<NP, NC>(current_loop, …)` or `design::pid(current_loop, design::LoopShape{…})`.
-- A speed loop: read the speed in place of the angle with `design::MeasuredOutputs{…}` on a plant whose `C` has it.
+- A speed loop: read the speed in place of the angle with `design::OuterOutputs{…}` on a plant whose `C` has it.
 
 ## Files
 

@@ -112,6 +112,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `HybridSimulationResult::mode` holds `std::size_t`, the type of `HybridEventAction::mode` and `mode0`, in place of `std::uint32_t` (#554).
 - Breaking: trajectory_types.hpp holds only `TrajectoryState`, which the Actuators blocks read; `TrajectoryLimits`, `Jet`, and `TrajectoryBoundary` had no reader in Damp and return with the profile generators of #462 (#554).
 - The `plc::` latches, edges, timers, and `plc::TFF` run the steps of `Latch`, `RisingEdge`, `FallingEdge`, `OnDelayTimer`, `OffDelayTimer`, `PulseTimer`, and `Toggle`, so the two sets agree scan for scan; `PulseTimer::elapsed()` now returns to 0 once the input is false after a pulse, as `plc::TP`'s `ET` does (#554).
+- Breaking: `design::close_loop` names each output list for its loop: `design::InnerOutputs` lists the plant outputs the inner law reads, where it took `TrackedOutputs`, and `design::OuterOutputs` replaces `design::MeasuredOutputs`; `TrackedOutputs` keeps its one meaning, the outputs a law holds at y_ref (#555).
 
 ### Fixed
 

@@ -465,8 +465,8 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 - The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, lead-lag, and ADRC; a Smith predictor's is its `primary_pid()`'s.
 - A failed design's block is the zero system.
 - `design::close_loop(plant, inner, opts...)` closes the inner law on its plant and returns a `ClosedLoopModel`, a `PlantModel` the outer design takes as a discrete plant, in its form without `Ts` (#431).
-  - `DrivenReferences` names the inner references the outer command drives, `MeasuredOutputs` the plant outputs the outer law reads, and `InnerTicks` how many inner ticks an outer one takes.
-  - `TrackedOutputs` names the output a single-loop inner law reads and holds at its r.
+  - `DrivenReferences` names the inner references the outer command drives, `InnerOutputs` and `OuterOutputs` the plant outputs the inner and the outer law read, and `InnerTicks` how many inner ticks an outer one takes.
+  - Each list names its loop: `InnerOutputs` maps the inner law's readings to the plant's outputs, and the outputs it holds at its r stay its own design's `TrackedOutputs`.
   - The resampling is exact for a command held over the inner ticks, Φ = Aᴺ and Γ = Σ Aᵏ B.
   - A `Cascade` built with the same `InnerTicks` runs its outer law on one inner tick in N, the timing the model has, and checks that the outer law's period is N times the inner law's.
 - The inner loop has to be stable on the part of the plant its law reads. A mode it does not read, the position outside a speed loop, stays for the outer law. `design::pid` on the model certifies the modes its own reading shows, and refuses one it does not show only where it grows.

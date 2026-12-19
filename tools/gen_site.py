@@ -144,7 +144,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
-    "Closed loop": ["DrivenReferences", "MeasuredOutputs", "InnerTicks"],
+    "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
     "Input": ["PLLInput"],
     "Estimate": ["ComplementaryEstimate", "ReferenceFrame"],
@@ -254,7 +254,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
         ("Estimators", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "RecursiveArrival"]),
         ("Delays", ["InputDelay", "OutputDelay"]),
-        ("Closed inner loops", ["DrivenReferences", "MeasuredOutputs", "InnerTicks"]),
+        ("Closed inner loops", ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"]),
         ("MPC terminal set and solver", ["DareCost", "InvariantSet", "TerminalCost", "QPIterations"]),
         ("PID and PR", ["DerivativeFilter", "AntiWindup", "Harmonics"]),
         ("Repetitive control", ["BinomialFilter"]),
@@ -330,6 +330,7 @@ REDIRECTS = {
     "spec.LogStride.html": "option.LogStride.html",  # the sampled simulations' options were filed as specs
     "spec.TickJitter.html": "option.TickJitter.html",
     "runtime.RobustExactDifferentiator.html": "runtime.ExactDifferentiator.html",  # renamed for its design (#552)
+    "option.MeasuredOutputs.html": "option.OuterOutputs.html",  # named for its loop (#555)
 }
 
 
@@ -373,7 +374,7 @@ CATEGORY_NOTES = {
     "Disturbances": "Unmeasured disturbance models estimated by the filter, and measured disturbances fed forward directly.",
     "Estimators": "Estimator gain selection (noise, poles, or direct gain), initial estimates, innovation deadbands, and MHE arrival-cost propagation.",
     "Delays": "Input and measurement delays modeled directly in the sampled design.",
-    "Closed inner loops": "Inner-loop reference channels driven by the outer command, plant outputs read by the outer law, and multi-rate tick ratios.",
+    "Closed inner loops": "Inner-loop reference channels driven by the outer command, plant outputs read by the inner and the outer law, and multi-rate tick ratios.",
     "MPC terminal set and solver": "Terminal cost, maximal invariant terminal set, and QP iteration budget.",
     "PID and PR": "Derivative filtering, anti-windup tracking and limits, and harmonic resonators for PR control.",
     "Repetitive control": "The robustness filter that bounds what a repetitive controller learns above its harmonics.",

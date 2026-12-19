@@ -284,7 +284,7 @@ TEST_SUITE("close_loop") {
         CHECK(design::lowpass_sections<4>({.cutoff = 50.0}, 0.0).to_state_space().A(0, 0) == 0.0); // a failed design's block is zeros
     }
 
-    TEST_CASE_TEMPLATE("DrivenReferences and MeasuredOutputs select the channels, and a wrong index is refused", T, double, float) {
+    TEST_CASE_TEMPLATE("DrivenReferences and OuterOutputs select the channels, and a wrong index is refused", T, double, float) {
         // Two coupled lags under an LQI on both outputs: two references.
         const auto plant = StateSpace{.A = Matrix{{-20.0, 5.0}, {0.0, -10.0}}, .B = Matrix{{20.0, 0.0}, {3.0, 10.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}}.template as<T>();
         const auto I2 = Matrix<2, 2, T>::identity();
@@ -294,25 +294,25 @@ TEST_SUITE("close_loop") {
 
         CHECK(worst_error<2>(plant, design::close_loop(plant, res), tick) < kTol<T>);
 
-        const auto picked = design::close_loop(plant, res, design::DrivenReferences{1}, design::MeasuredOutputs{0}, design::InnerTicks{5});
+        const auto picked = design::close_loop(plant, res, design::DrivenReferences{1}, design::OuterOutputs{0}, design::InnerTicks{5});
         REQUIRE(picked.status == design::DesignStatus::ok);
         static_assert(decltype(picked.loop.B)::cols() == 1 && decltype(picked.loop.C)::rows() == 1);
         CHECK(worst_error<2>(plant, picked, tick) < kTol<T>);
 
-        const auto swapped = design::close_loop(plant, res, design::DrivenReferences{1, 0}, design::MeasuredOutputs{.outputs = {1, 0}});
+        const auto swapped = design::close_loop(plant, res, design::DrivenReferences{1, 0}, design::OuterOutputs{.outputs = {1, 0}});
         REQUIRE(swapped.success);
         CHECK(worst_error<2>(plant, swapped, tick) < kTol<T>);
 
         CHECK(design::close_loop(plant, res, design::DrivenReferences{2}).status == design::DesignStatus::bad_index_lists);
         CHECK(design::close_loop(plant, res, design::DrivenReferences{1, 1}).status == design::DesignStatus::bad_index_lists);
-        CHECK(design::close_loop(plant, res, design::MeasuredOutputs{2}).status == design::DesignStatus::bad_index_lists);
-        CHECK(design::close_loop(motor<T>(), current_pi<T>(), design::TrackedOutputs{2}).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::close_loop(plant, res, design::OuterOutputs{2}).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::close_loop(motor<T>(), current_pi<T>(), design::InnerOutputs{2}).status == design::DesignStatus::bad_index_lists);
         CHECK(design::close_loop(plant, res, design::InnerTicks{0}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE_TEMPLATE("an outer PID designed on the closed inner loop has its crossover and margin, and holds its reference on the real cascade", T, double, float) {
         constexpr auto kPlant = motor<T>();
-        constexpr auto kInner = design::close_loop(kPlant, current_pi<T>(), design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+        constexpr auto kInner = design::close_loop(kPlant, current_pi<T>(), design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
         static_assert(kInner.success);
         static_assert(design::PlantModel<std::remove_cv_t<decltype(kInner)>>);
         constexpr double kFit = std::is_same_v<T, float> ? 1e-2 : 1e-9;
@@ -352,7 +352,7 @@ TEST_SUITE("close_loop") {
     }
 
     TEST_CASE("setpoint weights, a reverse-acting loop, Poles and the refusals of the discrete form") {
-        const auto inner = design::close_loop(motor<double>(), current_pi<double>(), design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+        const auto inner = design::close_loop(motor<double>(), current_pi<double>(), design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
         const auto one = design::pid(inner, design::LoopShape{.wc = 100.0, .mode = PIDMode::PI});
         const auto weighted = design::pid(inner, design::LoopShape{.wc = 100.0, .mode = PIDMode::PI}, design::SetpointWeights{.b = 0.3});
         REQUIRE(one.success);
@@ -384,13 +384,13 @@ TEST_SUITE("close_loop") {
 
         CHECK(design::pid(lag, design::LoopShape{.wc = 50.0}).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::pid(*discretize(lag, 1e-2), design::LoopShape{.wc = 400.0}).status == design::DesignStatus::invalid_parameter); // past Nyquist, 314 rad/s
-        const auto refused = design::close_loop(motor<double>(), current_pi<double>(), design::TrackedOutputs{7}, design::MeasuredOutputs{1});
+        const auto refused = design::close_loop(motor<double>(), current_pi<double>(), design::InnerOutputs{7}, design::OuterOutputs{1});
         CHECK(design::pid(refused, design::LoopShape{.wc = 50.0}).status == design::DesignStatus::bad_index_lists); // the model's own status
     }
 
     TEST_CASE_TEMPLATE("an outer PID leaves a mode its reading does not show, unless it grows", T, double, float) {
         const auto speed_model = [](const auto& plant) {
-            return design::close_loop(plant, current_pi<T>(), design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+            return design::close_loop(plant, current_pi<T>(), design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
         };
         const auto same = [](const auto& a, const auto& b) {
             constexpr double tol = std::is_same_v<T, float> ? 1e-2 : 1e-6;
@@ -450,7 +450,7 @@ TEST_SUITE("close_loop") {
 
     TEST_CASE_TEMPLATE("an outer LQGI and MPC take the model, and hold the speed on the real cascade", T, double, float) {
         const auto plant = motor<T>();
-        const auto inner = design::close_loop(plant, current_pi<T>(), design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+        const auto inner = design::close_loop(plant, current_pi<T>(), design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
         REQUIRE(inner.success);
         const auto                I4 = Matrix<4, 4, T>::identity();
         const design::KalmanNoise noise{.Q = Matrix<4, 4, T>(static_cast<T>(1e-2) * I4), .R = static_cast<T>(1e-4)};
@@ -484,25 +484,25 @@ TEST_SUITE("close_loop") {
     TEST_CASE_TEMPLATE("an inner loop that is not stable is refused, a mode it does not read is left to the outer law", T, double, float) {
         const auto plant = motor<T>();
         const auto p_law = [](T Kp) { return design::pid(design::Parallel<T>{.Kp = Kp}, kTs<T>); };
-        CHECK(design::close_loop(plant, p_law(T{50}), design::TrackedOutputs{0}).status == design::DesignStatus::not_stabilizable);
-        CHECK(design::close_loop(plant, p_law(T{-5}), design::TrackedOutputs{0}).status == design::DesignStatus::not_stabilizable);
+        CHECK(design::close_loop(plant, p_law(T{50}), design::InnerOutputs{0}).status == design::DesignStatus::not_stabilizable);
+        CHECK(design::close_loop(plant, p_law(T{-5}), design::InnerOutputs{0}).status == design::DesignStatus::not_stabilizable);
 
         // The angle integrates outside the current loop.
         const auto servo = motor<T, 3>();
-        const auto outer = design::close_loop(servo, current_pi<T>(), design::TrackedOutputs{0}, design::MeasuredOutputs{2}, design::InnerTicks{10});
+        const auto outer = design::close_loop(servo, current_pi<T>(), design::InnerOutputs{0}, design::OuterOutputs{2}, design::InnerTicks{10});
         REQUIRE(outer.status == design::DesignStatus::ok);
         CHECK(worst_error<1>(servo, outer, on_output<T>(PIDController{current_pi<T>()})) < 5.0 * kTol<T>);
         CHECK(design::pid(outer, design::LoopShape{.wc = 50.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
         // A law that reads it has to hold it.
-        CHECK(design::close_loop(servo, p_law(T{-1}), design::TrackedOutputs{2}).status == design::DesignStatus::not_stabilizable);
+        CHECK(design::close_loop(servo, p_law(T{-1}), design::InnerOutputs{2}).status == design::DesignStatus::not_stabilizable);
 
         // A failed inner design, another period, a feedthrough.
-        CHECK(design::close_loop(plant, design::pid(design::Parallel<T>{.Kp = T{1}}, T{0}), design::TrackedOutputs{0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::close_loop(*discretize(plant, static_cast<T>(2e-4)), current_pi<T>(), design::TrackedOutputs{0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::close_loop(*discretize(plant, kTs<T>), current_pi<T>(), design::TrackedOutputs{0}).status == design::DesignStatus::ok);
+        CHECK(design::close_loop(plant, design::pid(design::Parallel<T>{.Kp = T{1}}, T{0}), design::InnerOutputs{0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::close_loop(*discretize(plant, static_cast<T>(2e-4)), current_pi<T>(), design::InnerOutputs{0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::close_loop(*discretize(plant, kTs<T>), current_pi<T>(), design::InnerOutputs{0}).status == design::DesignStatus::ok);
         auto through = plant;
         through.D(0, 0) = T{1};
-        CHECK(design::close_loop(through, current_pi<T>(), design::TrackedOutputs{0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::close_loop(through, current_pi<T>(), design::InnerOutputs{0}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("the plant's delay is in the model of a law designed with it") {
@@ -665,18 +665,18 @@ TEST_SUITE("close_loop") {
         };
         constexpr auto here = about(T{0.5}, T{0.75});
         static_assert(here.success);
-        constexpr auto model = design::close_loop(plant, here, design::TrackedOutputs{1}, design::MeasuredOutputs{0}, design::InnerTicks{10});
+        constexpr auto model = design::close_loop(plant, here, design::InnerOutputs{1}, design::OuterOutputs{0}, design::InnerTicks{10});
         static_assert(model.status == design::DesignStatus::ok);
         CHECK(static_cast<double>(model.operating_point.u[0]) == doctest::Approx(0.5)); // the current's reference
         CHECK(static_cast<double>(model.operating_point.y[0]) == doctest::Approx(10.0));
         CHECK(static_cast<double>(model.operating_point.x[1]) == doctest::Approx(10.0));
 
         // One point in two scalars is one point.
-        CHECK(design::close_loop(plant, here.template as<float>(), design::TrackedOutputs{1}).status == design::DesignStatus::ok);
+        CHECK(design::close_loop(plant, here.template as<float>(), design::InnerOutputs{1}).status == design::DesignStatus::ok);
 
         constexpr auto there = about(T{0.25}, T{0.625});
         static_assert(there.success);
-        CHECK(design::close_loop(plant, there, design::TrackedOutputs{1}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::close_loop(plant, there, design::InnerOutputs{1}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("an inner law's point goes to the outputs it reads, on a plant that carries none") {
@@ -690,7 +690,7 @@ TEST_SUITE("close_loop") {
             design::OperatingPoint{.x = ColVec{0.2, 10.0}, .u = ColVec{0.6}}
         );
         REQUIRE(inner.status == design::DesignStatus::ok);
-        const auto model = design::close_loop(plant, inner, design::TrackedOutputs{1, 0});
+        const auto model = design::close_loop(plant, inner, design::InnerOutputs{1, 0});
         REQUIRE(model.status == design::DesignStatus::ok);
         CHECK(model.operating_point.u[0] == doctest::Approx(10.0)); // the speed's reference
         CHECK(model.operating_point.y[0] == doctest::Approx(0.2));
@@ -701,7 +701,7 @@ TEST_SUITE("close_loop") {
         auto plant = motor<double>();
         for (const double Ts : {test::runtime_nan(), test::runtime_inf()}) {
             plant.Ts = Ts;
-            CHECK(design::close_loop(plant, current_pi<double>(), design::TrackedOutputs{0}).status == design::DesignStatus::invalid_sample_time);
+            CHECK(design::close_loop(plant, current_pi<double>(), design::InnerOutputs{0}).status == design::DesignStatus::invalid_sample_time);
         }
     }
 
@@ -721,7 +721,7 @@ TEST_SUITE("close_loop") {
     }
 
     TEST_CASE("the model converts to float") {
-        constexpr auto kModel = design::close_loop(motor<double>(), current_pi<double>(), design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+        constexpr auto kModel = design::close_loop(motor<double>(), current_pi<double>(), design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
         constexpr auto kFloat = kModel.as<float>();
         static_assert(kFloat.success && kFloat.inner_ticks == 10 && kFloat.outputs[0] == 1);
         CHECK(static_cast<double>(kFloat.loop.A(1, 1)) == doctest::Approx(kModel.loop.A(1, 1)));

@@ -56,11 +56,11 @@ inline constexpr auto current = design::pid(winding, kTsCurrent, design::PolePla
 /**
  * @brief The current loop closed on the whole motor: from the current reference to the angle, at the position loop's period
  *
- * The current PI reads the plant's output 0 (TrackedOutputs), the outer law reads output 1, the
- * angle (MeasuredOutputs), and the PI ticks 10 times per outer tick (InnerTicks). The model's
+ * The current PI reads the plant's output 0 (InnerOutputs), the outer law reads output 1, the
+ * angle (OuterOutputs), and the PI ticks 10 times per outer tick (InnerTicks). The model's
  * states are the motor's current, speed, and angle, then the current PI's two.
  */
-inline constexpr auto current_loop = design::close_loop(motor, current, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{kInnerTicks});
+inline constexpr auto current_loop = design::close_loop(motor, current, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{kInnerTicks});
 
 /**
  * @brief The position LQGI, designed on the closed current loop: it reads the angle and commands the current

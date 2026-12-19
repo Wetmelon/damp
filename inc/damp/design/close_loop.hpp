@@ -21,7 +21,6 @@
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
@@ -64,7 +63,38 @@ template<size_t N>
 DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
 
 /**
- * @brief Selects the plant outputs that the outer law reads, as in `MeasuredOutputs{1}`.
+ * @brief Selects the plant outputs that the inner law reads, as in `InnerOutputs{0}`.
+ *
+ * Lists zero-based indices of the plant's outputs, each once, one per reading of the inner law, in
+ * the order the law reads them. Name them when the inner law reads fewer outputs than the plant
+ * has: a PID on the current of a motor whose plant also gives its speed reads `InnerOutputs{0}`.
+ * Without this option, the inner law reads every output, in order. A law on the measured state
+ * reads the state and takes no `InnerOutputs`. Only `design::close_loop` takes it: which of its
+ * readings a law holds at its reference is its own design's `TrackedOutputs`.
+ * A list of another length than the inner law's readings does not compile. An index that is out of
+ * range or listed twice is refused with `DesignStatus::bad_index_lists`. The count is deduced from
+ * `InnerOutputs{0, 1}` or `InnerOutputs{.outputs = {0, 1}}`.
+ *
+ * @tparam N Number of plant outputs the inner law reads
+ */
+template<size_t N>
+struct InnerOutputs {
+    static_assert(N >= 1, "InnerOutputs lists at least one plant output: InnerOutputs{0}.");
+    static constexpr size_t listed = N;     ///< Number of listed outputs
+    using option_kind = kind::InnerOutputs; ///< Design option kind
+    size_t outputs[N]{};                    ///< Indices of the plant's outputs, each once, in the order the inner law reads them
+};
+
+/** @brief InnerOutputs{0, 2}: deduces N from the index list. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+InnerOutputs(I, Rest...) -> InnerOutputs<1 + sizeof...(Rest)>;
+/** @brief InnerOutputs{{0, 2}} and InnerOutputs{.outputs = {0, 2}}: deduces N from braces. */
+template<size_t N>
+InnerOutputs(size_t (&&)[N]) -> InnerOutputs<N>;
+
+/**
+ * @brief Selects the plant outputs that the outer law reads, as in `OuterOutputs{1}`.
  *
  * Lists zero-based indices of the plant's outputs, each once. They become the outputs of the
  * closed-loop model, in the listed order. Without this option, the outer law reads every output.
@@ -73,25 +103,25 @@ DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
  * `MeasuredDisturbance`.
  * Listing more indices than the plant has outputs does not compile. An index that is out of range
  * or listed twice is refused with `DesignStatus::bad_index_lists`. The count is deduced from
- * `MeasuredOutputs{1, 2}` or `MeasuredOutputs{.outputs = {1, 2}}`.
+ * `OuterOutputs{1, 2}` or `OuterOutputs{.outputs = {1, 2}}`.
  *
- * @tparam N Number of measured plant outputs
+ * @tparam N Number of plant outputs the outer law reads
  */
 template<size_t N>
-struct MeasuredOutputs {
-    static_assert(N >= 1, "MeasuredOutputs lists at least one plant output: MeasuredOutputs{0}.");
-    static constexpr size_t listed = N;        ///< Number of listed outputs
-    using option_kind = kind::MeasuredOutputs; ///< Design option kind
-    size_t outputs[N]{};                       ///< Indices of the plant's outputs, each once, in the outer law's order
+struct OuterOutputs {
+    static_assert(N >= 1, "OuterOutputs lists at least one plant output: OuterOutputs{0}.");
+    static constexpr size_t listed = N;     ///< Number of listed outputs
+    using option_kind = kind::OuterOutputs; ///< Design option kind
+    size_t outputs[N]{};                    ///< Indices of the plant's outputs, each once, in the outer law's order
 };
 
-/** @brief MeasuredOutputs{0, 2}: deduces N from the index list. */
+/** @brief OuterOutputs{0, 2}: deduces N from the index list. */
 template<typename I, typename... Rest>
     requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
-MeasuredOutputs(I, Rest...) -> MeasuredOutputs<1 + sizeof...(Rest)>;
-/** @brief MeasuredOutputs{{0, 2}} and MeasuredOutputs{.outputs = {0, 2}}: deduces N from braces. */
+OuterOutputs(I, Rest...) -> OuterOutputs<1 + sizeof...(Rest)>;
+/** @brief OuterOutputs{{0, 2}} and OuterOutputs{.outputs = {0, 2}}: deduces N from braces. */
 template<size_t N>
-MeasuredOutputs(size_t (&&)[N]) -> MeasuredOutputs<N>;
+OuterOutputs(size_t (&&)[N]) -> OuterOutputs<N>;
 
 /**
  * @brief Holds a closed inner loop as the plant of an outer design: a discrete model from the
@@ -121,7 +151,7 @@ struct [[nodiscard]] ClosedLoopModel {
     Inner                     inner{};                             ///< The inner law's result, as given
     StateSpace<NX, NU, NY, T> loop{};                              ///< The closed inner loop at the outer period, in deviations from the point where there is one
     damp::array<size_t, NU>   references{};                        ///< Inner reference indices driven by the outer command (DrivenReferences)
-    damp::array<size_t, NY>   outputs{};                           ///< Plant output indices measured by the outer law (MeasuredOutputs)
+    damp::array<size_t, NY>   outputs{};                           ///< Plant output indices the outer law reads (OuterOutputs)
     size_t                    inner_ticks{1};                      ///< Inner-loop ticks per outer-loop tick (InnerTicks)
     Point                     operating_point{};                   ///< The point: the states (the inner law's at rest there), the driven references as .u and the measured outputs as .y
     bool                      success{false};                      ///< True when status == DesignStatus::ok
@@ -153,7 +183,7 @@ struct [[nodiscard]] ClosedLoopModel {
 namespace detail {
 
 /** @brief The options design::close_loop takes. */
-using close_loop_options = option_set<kind::DrivenReferences, kind::MeasuredOutputs, kind::InnerTicks, kind::TrackedOutputs, kind::InputDelay, kind::OutputDelay>;
+using close_loop_options = option_set<kind::DrivenReferences, kind::InnerOutputs, kind::OuterOutputs, kind::InnerTicks, kind::InputDelay, kind::OutputDelay>;
 
 /** @brief A block's inputs and outputs, from a law's to_state_space(). */
 template<typename R>
@@ -247,7 +277,7 @@ consteval bool check_close_loop() {
         static_assert(!damp::is_same_v<R, R>, "close_loop(plant, inner, opts...) takes a linear law's design as its inner: the result of design::pid, pr, lead_lag, adrc, smith_predictor, state_feedback or mpc, which has a to_state_space().");
         return false;
     } else if constexpr (InnerLaw<R>::references == 0) {
-        static_assert(InnerLaw<R>::references > 0, "The inner law takes no reference for an outer command to drive: give its design an IntegralAction, a TrackedOutputs or a disturbance model.");
+        static_assert(InnerLaw<R>::references > 0, "The inner law takes no reference for an outer command to drive: give its design an IntegralAction, a TrackedOutputs, or a disturbance model.");
         return false;
     } else {
         using Law = law_shape<R>;
@@ -255,27 +285,27 @@ consteval bool check_close_loop() {
         constexpr size_t NR = InnerLaw<R>::references;
         constexpr size_t NY = plant_outputs<P>;
         constexpr size_t NZ = Law::NU - NR;
-        constexpr size_t kTracked = listed_by<kind::TrackedOutputs, Opts...>;
+        constexpr size_t kInnerListed = listed_by<kind::InnerOutputs, Opts...>;
         constexpr bool   kReads = InnerLaw<R>::reads_state;
         constexpr bool   kInputs = Law::NY == plant_inputs<P>;
         constexpr bool   kState = !kReads || NZ == plant_states<P> + delay_states<Delay, plant_inputs<P>, NY>;
-        constexpr bool   kOutputs = kReads || NZ == ((kTracked > 0) ? kTracked : NY);
-        constexpr bool   kTrackedRead = !kReads || option_count<kind::TrackedOutputs, Opts...> == 0;
+        constexpr bool   kOutputs = kReads || NZ == ((kInnerListed > 0) ? kInnerListed : NY);
+        constexpr bool   kInnerRead = !kReads || option_count<kind::InnerOutputs, Opts...> == 0;
         constexpr bool   kFeeds = listed_by<kind::DrivenReferences, Opts...> <= NR;
-        constexpr bool   kMeasures = listed_by<kind::MeasuredOutputs, Opts...> <= NY;
+        constexpr bool   kOuterRead = listed_by<kind::OuterOutputs, Opts...> <= NY;
         constexpr bool   kPoints = !carries_point<P>() || law_has_point<R> || NR == Law::NY;
         constexpr bool   kHeld = !siso_law_result<R> || !law_has_point<R> || carries_point<P>();
         constexpr bool   kPlaced = !kHeld || places_point<P, R, NZ>();
         static_assert(kInputs, "The inner law commands the plant's inputs: its design and the plant given to close_loop have the same number of them.");
         static_assert(kState, "The inner law reads the state of its model: give close_loop the plant it was designed on and the same InputDelay, and no OutputDelay, which only a filter carries.");
-        static_assert(kOutputs, "The inner law reads fewer outputs than the plant has: name them with TrackedOutputs{i}, the plant outputs the inner loop holds at its r, one per reading.");
-        static_assert(kTrackedRead, "The inner law reads the plant's state, not its outputs: no TrackedOutputs on close_loop.");
+        static_assert(kOutputs, "The inner law reads another number of outputs than the plant has, or than InnerOutputs lists: name them with InnerOutputs{i, ...}, the plant outputs the inner law reads, one per reading.");
+        static_assert(kInnerRead, "The inner law reads the plant's state, not its outputs: no InnerOutputs on close_loop.");
         static_assert(kFeeds, "DrivenReferences lists more references than the inner law has.");
-        static_assert(kMeasures, "MeasuredOutputs lists more outputs than the plant has.");
+        static_assert(kOuterRead, "OuterOutputs lists more outputs than the plant has.");
         static_assert(kPoints, "The plant is linearized about a point and the inner law was designed about none: design the inner law on the same linearization.");
         static_assert(kHeld, "The inner law was designed about an operating point, its u_op and y_op, which holds none of the plant's states: give close_loop the linearization of the plant about the same point, which carries them.");
         static_assert(kPlaced, "The inner law was designed about a point of another plant, in its states or its outputs: give close_loop the linearization of the whole plant, which carries its own point, or the plant the inner law was designed on.");
-        return kInputs && kState && kOutputs && kTrackedRead && kFeeds && kMeasures && kPoints && kHeld && kPlaced;
+        return kInputs && kState && kOutputs && kInnerRead && kFeeds && kOuterRead && kPoints && kHeld && kPlaced;
     }
 }
 
@@ -429,7 +459,7 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * law, which is exact while no constraint is active.
  *
  * A single-loop inner law (PID, PR, lead-lag, ADRC, or Smith predictor) reads one output. On a plant
- * with several, name that output with `TrackedOutputs`. One designed about an operating point (a
+ * with several, name that output with `InnerOutputs`. One designed about an operating point (a
  * PID or a Smith predictor with an `OperatingPoint`) holds only its `u_op` and `y_op`, so its plant
  * is the linearization about the same point, and the model carries it, with `y_op` as the
  * reference's value there. An inner design or a linearization that failed is refused with its own
@@ -448,7 +478,7 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * constexpr double kTs = 1e-4; // [s] the current loop's period
  * static constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
  * // The current loop closed on the motor: from i_ref to the speed, at the speed loop's 1 ms
- * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+ * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
@@ -458,9 +488,6 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * @return A @ref ClosedLoopModel holding the plant, the inner result, and the discrete closed-loop model.
  *
  * @par Options
- * - `TrackedOutputs`: the plant outputs the inner law reads and holds at its `r`, for a law that
- *   reads fewer than the plant has. Left out, the law reads every output, in order. A law on the
- *   measured state reads the state and takes no `TrackedOutputs`.
  * - `InputDelay`: the delay of the plant's input. It can be the one the inner law was designed with
  *   or a different one.
  * - `OutputDelay`: the delay of the plant's readings, including those the outer law reads.
@@ -471,7 +498,7 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  *   outer design, even one that grows. An outer `design::pid` takes a mode its own reading does not
  *   show only where that mode does not grow.
  * - `non_finite_model`: an entry of the plant is not finite.
- * - `bad_index_lists`: an index of `DrivenReferences`, `MeasuredOutputs`, or `TrackedOutputs` is out
+ * - `bad_index_lists`: an index of `DrivenReferences`, `InnerOutputs`, or `OuterOutputs` is out
  *   of range or listed twice.
  * - `invalid_sample_time`: the inner law has no sample period, or a discrete plant has a different
  *   one.
@@ -517,8 +544,8 @@ template<PlantModel P, typename Inner, typename... Opts>
         constexpr size_t NR = Law::references;
         constexpr size_t NZ = detail::law_shape<Inner>::NU - NR;
         constexpr size_t kDriven = detail::listed_by<kind::DrivenReferences, Opts...>;
-        constexpr size_t kMeasured = detail::listed_by<kind::MeasuredOutputs, Opts...>;
-        constexpr size_t kTracked = detail::listed_by<kind::TrackedOutputs, Opts...>;
+        constexpr size_t kMeasured = detail::listed_by<kind::OuterOutputs, Opts...>;
+        constexpr size_t kRead = detail::listed_by<kind::InnerOutputs, Opts...>;
         constexpr size_t NF = (kDriven > 0) ? kDriven : NR;
         constexpr size_t NM = (kMeasured > 0) ? kMeasured : NY;
         constexpr bool   kPoint = detail::carries_point<P>() || detail::law_has_point<Inner>;
@@ -529,15 +556,15 @@ template<PlantModel P, typename Inner, typename... Opts>
         out.inner_ticks = detail::option<kind::InnerTicks>(InnerTicks{}, opts...).per_outer_tick;
         damp::array<size_t, kDriven>   driven{};
         damp::array<size_t, kMeasured> measured{};
-        damp::array<size_t, kTracked>  tracked{};
+        damp::array<size_t, kRead>     read{};
         if constexpr (kDriven > 0) {
             detail::copy_listed(driven, detail::the<kind::DrivenReferences>(opts...).references);
         }
         if constexpr (kMeasured > 0) {
-            detail::copy_listed(measured, detail::the<kind::MeasuredOutputs>(opts...).outputs);
+            detail::copy_listed(measured, detail::the<kind::OuterOutputs>(opts...).outputs);
         }
-        if constexpr (kTracked > 0) {
-            detail::copy_listed(tracked, detail::the<kind::TrackedOutputs>(opts...).outputs);
+        if constexpr (kRead > 0) {
+            detail::copy_listed(read, detail::the<kind::InnerOutputs>(opts...).outputs);
         }
 
         if (!inner.success) {
@@ -548,7 +575,7 @@ template<PlantModel P, typename Inner, typename... Opts>
         }
         const auto references = detail::selected_outputs<NR>(driven); // each the list, or every index without one
         const auto outputs = detail::selected_outputs<NY>(measured);
-        const auto reads = detail::selected_outputs<(Law::reads_state ? NZ : NY)>(tracked);
+        const auto reads = detail::selected_outputs<(Law::reads_state ? NZ : NY)>(read);
         if (!references || !outputs || !reads) {
             return detail::set_status(out, DesignStatus::bad_index_lists);
         }

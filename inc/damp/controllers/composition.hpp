@@ -66,7 +66,7 @@ namespace damp {
  * };
  * static constexpr auto kCurrent = design::pid(design::Parallel{.Kp = 3.0, .Ki = 1500.0}, kTs);
  * // The closed current loop, i held at its reference and ω read, sampled at one tick in 10
- * static constexpr auto kInner = design::close_loop(kMotor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1},
+ * static constexpr auto kInner = design::close_loop(kMotor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1},
  *                                                   design::InnerTicks{10});
  * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 300.0, .mode = PIDMode::PI}); // at 1 ms
  * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};

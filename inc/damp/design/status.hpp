@@ -41,7 +41,7 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
     not_placeable,       ///< Pole placement cannot assign the requested spectrum
     invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
     invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping, or bandwidth; a limit that is not a box
-    bad_index_lists,     ///< A list of indices (TrackedOutputs, MeasuredOutputs, DrivenReferences, FixedStates, FixedInputs, the .states or .outputs of a limit, an .outputs, an IntegralAction's .paired_inputs) holds an index past what it indexes or one twice; an IntegralAction's or a disturbance model's .outputs lists an output a TrackedOutputs beside it does not, both list the same one, or an IntegralAction lists every tracked output in another order; an MPC's TrackedOutputs lists every output in another order than the plant's; an IntegralAction pairs an integrator with an input it does not move
+    bad_index_lists,     ///< A list of indices (TrackedOutputs, InnerOutputs, OuterOutputs, DrivenReferences, FixedStates, FixedInputs, the .states or .outputs of a limit, an .outputs, an IntegralAction's .paired_inputs) holds an index past what it indexes or one twice; an IntegralAction's or a disturbance model's .outputs lists an output a TrackedOutputs beside it does not, both list the same one, or an IntegralAction lists every tracked output in another order; an MPC's TrackedOutputs lists every output in another order than the plant's; an IntegralAction pairs an integrator with an input it does not move
     not_at_rest,         ///< The plant is a linearization whose point is not an equilibrium of its model, ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would hold a point the plant leaves. design::trim finds a point at rest
     output_offset,       ///< The plant is a linearization about no point (no OperatingPoint, so at the origin) whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about no point reads y as it is and would take that offset for a deviation. OperatingPoint{} names the origin as the point, and its law subtracts it
     non_finite_model,    ///< An entry of the model is NaN or ±Inf: A, B, C, D, G, or H, a disturbance model's B_d or C_d, a measured disturbance's B_d, or a nonlinear model's f, h, or Jacobian at the point
@@ -160,7 +160,7 @@ inline void invalid_parameter() noexcept {
 /**
  * @brief Refused: a list of indices holds one past what it indexes or one twice, or two lists do not share out the tracked outputs.
  *
- * A TrackedOutputs, MeasuredOutputs, DrivenReferences, FixedStates, FixedInputs, a limit's .states or
+ * A TrackedOutputs, InnerOutputs, OuterOutputs, DrivenReferences, FixedStates, FixedInputs, a limit's .states or
  * .outputs, an .outputs, and an IntegralAction's .paired_inputs each list indices into the plant's
  * outputs, states, or inputs. Beside a TrackedOutputs each of the .outputs of an IntegralAction and of a
  * disturbance model lists outputs the TrackedOutputs beside it lists (every output without one), none
