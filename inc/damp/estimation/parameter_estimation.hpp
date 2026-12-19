@@ -144,7 +144,7 @@ using first_order_plant_estimator_options = rls_options;
  * }
  * @endcode
  *
- * @param config RLS memory, prior covariance scale, and confidence scale.
+ * @param spec RLS memory, prior covariance scale, and confidence scale.
  * @param Ts Sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind, applied to θ = (a, b).
  * @return Design result (@ref FirstOrderPlantEstimatorResult) holding the two-parameter RLS design and confidence scale.
@@ -167,17 +167,17 @@ using first_order_plant_estimator_options = rls_options;
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const FirstOrderPlantEstimatorSpec<T>& config, T Ts, const Opts&... opts) {
+constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const FirstOrderPlantEstimatorSpec<T>& spec, T Ts, const Opts&... opts) {
     using Result = FirstOrderPlantEstimatorResult<T>;
     detail::first_order_plant_estimator_options::check<Opts...>();
-    const auto rls = detail::rls_design<2>(RLSGains<T>{config.memory, config.p0}, Ts, opts...);
+    const auto rls = detail::rls_design<2>(RLSGains<T>{spec.memory, spec.p0}, Ts, opts...);
     if (!rls.success) {
         return detail::refused<Result>(rls.status);
     }
-    if (!damp::finite_positive(config.confidence_scale)) {
+    if (!damp::finite_positive(spec.confidence_scale)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
-    Result out{.rls = rls, .confidence_scale = config.confidence_scale};
+    Result out{.rls = rls, .confidence_scale = spec.confidence_scale};
     return detail::set_status(out, DesignStatus::ok);
 }
 

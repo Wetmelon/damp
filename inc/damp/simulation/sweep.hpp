@@ -30,8 +30,8 @@
  * each. Variants whose designs differ are different types, one `Law<kRes, T>` each, so they are a
  * call per variant, and their results make the Sweep's cases (examples/control/pid).
  *
- * A run starts from a law of its own, constructed in it: one that keeps its memory from the last case
- * (reset() keeps a filter's estimate) makes the cases depend on their order.
+ * A run starts from a law of its own, constructed in it: one that keeps its memory, its run-time gains, or its
+ * limits from the last case makes the cases depend on their order.
  */
 
 #include <cstddef>

@@ -350,6 +350,25 @@ REDIRECTS = {
     "option.MeasuredOutputs.html": "option.OuterOutputs.html",  # named for its loop (#555)
     "design.lowpass_sections.html": "design.lowpass.html",  # the same sections, one spelling (#557)
     "design.highpass_sections.html": "design.highpass.html",
+    "design.classical_dob.html": "design.dob.html",  # dob is Ohnishi's, the classical one (#549)
+    "runtime.ClassicalDOB.html": "runtime.DOB.html",
+    "spec.ClassicalDOBSpec.html": "spec.DOBSpec.html",
+    "design.lead_lag_direct.html": "design.lead_lag.html",
+    "design.minreal_zpk.html": "design.minreal.html",
+    "design.repetitive_binomial.html": "design.repetitive.html",
+    "design.cbf_relative_degree_1.html": "block.safety-filters.html",  # in damp:: since #548
+    "design.project_affine.html": "block.safety-filters.html",
+    "design.unbounded_bound.html": "block.qp-results-and-bounds.html",
+    "spec.StepConfig.html": "spec.StepSpec.html",  # the settings are *Spec (#553)
+    "spec.StepTrainConfig.html": "spec.StepTrainSpec.html",
+    "spec.RampConfig.html": "spec.RampSpec.html",
+    "spec.ImpulseConfig.html": "spec.ImpulseSpec.html",
+    "spec.ChirpConfig.html": "spec.ChirpSpec.html",
+    "spec.PRBSConfig.html": "spec.PRBSSpec.html",
+    "spec.MultiSineConfig.html": "spec.MultiSineSpec.html",
+    "spec.SteppedSineConfig.html": "spec.SteppedSineSpec.html",
+    "spec.FirstOrderPlantEstimatorConfig.html": "spec.FirstOrderPlantEstimatorSpec.html",
+    "spec.ModeExtractorConfig.html": "spec.ModeExtractorSpec.html",
 }
 
 
