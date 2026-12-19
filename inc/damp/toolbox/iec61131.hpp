@@ -8,6 +8,45 @@
 /**
  * @file iec61131.hpp
  * @brief Provides the IEC 61131-3 standard function blocks (latches, edge detectors, timers, counters, and selection functions) and the PLC data type names in `damp::plc`.
+ *
+ * Use these to port a PLC program, ladder logic or structured text, to C++ line for
+ * line. Each block has the standard's name, inputs, and outputs: `plc::TON` takes `IN`
+ * and a preset `PT` and has the outputs `Q` and `ET` as public members, as a PLC
+ * program reads them. In new code, the blocks of the Edges, latches, and timers page
+ * (`OnDelayTimer`, `Latch`, `RisingEdge`, …) do the same jobs with the delay set when
+ * the block is built and the state private.
+ *
+ * Which block for which job: latches `plc::SR` (set wins) and `plc::RS` (reset wins);
+ * edges `plc::R_TRIG` and `plc::F_TRIG`; timers `plc::TON` (on delay), `plc::TOF` (off
+ * delay), `plc::TP` (pulse), and `plc::BLINK` (flasher); counters `plc::CTU`, `plc::CTD`,
+ * and `plc::CTUD`; flip-flops `plc::DFF`, `plc::DLATCH`, and `plc::TFF`; and the
+ * selection functions `plc::LIMIT`, `plc::SEL`, and `plc::MUX`.
+ *
+ * The timers take the time since their last call, `ton(IN, dt)`, in the units of `PT`,
+ * so a scan of any period, or a jittery one, keeps their times. The PLC data types are
+ * names of C++ types: `plc::BOOL` is `bool`, `plc::INT` `int16_t`, `plc::DINT`
+ * `int32_t`, `plc::UDINT` `uint32_t`, `plc::REAL` `float`, `plc::LREAL` `double`, and
+ * so on for `SINT`, `LINT`, `BYTE`, `WORD`, `DWORD`, and the rest. Each block is
+ * `constexpr` and allocation-free.
+ *
+ * @par Example
+ * @code
+ * // A pump that starts on a button, stops on a low level held for 5 s, and counts its starts
+ * constexpr plc::REAL kScan = 0.01f; // [s]
+ * plc::R_TRIG         start_pressed;
+ * plc::TON            low_level_for{.PT = 5.0f};
+ * plc::SR             run;
+ * plc::CTU<plc::DINT> starts{.PV = 1000};
+ *
+ * plc::BOOL scan(plc::BOOL start_button, plc::BOOL low_level) {
+ *     const plc::BOOL start = start_pressed(start_button);
+ *     run(start, low_level_for(low_level, kScan));
+ *     starts(start, false);
+ *     return run.Q1;
+ * }
+ * @endcode
+ *
+ * @see OnDelayTimer, Latch, RisingEdge, Counter
  */
 
 

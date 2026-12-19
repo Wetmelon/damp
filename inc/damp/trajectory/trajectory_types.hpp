@@ -9,15 +9,21 @@
  * @file trajectory_types.hpp
  * @brief Defines the value types that describe a motion profile: its kinematic limits, its position, velocity, and acceleration at a time, and the derivative chain and boundary conditions of a polynomial profile.
  *
- * - TrajectoryLimits holds the kinematic bounds (Vmax, Amax, Dmax, Jmax).
- * - TrajectoryState holds the time-domain command (position to jerk) of a servo,
- *   point-to-point or S-curve profile.
- * - Jet holds an order-N derivative chain, for polynomials and cams of order beyond
- *   jerk.
- * - TrajectoryBoundary holds the fixed-size endpoint conditions (position to jerk) of
- *   the common polynomial orders.
+ * These are the value types a motion profile is written in. Damp has no profile
+ * generator yet (no trapezoid, S-curve, or polynomial planner): a planner of your own
+ * fills them, and the Actuators blocks read them.
+ * - `TrajectoryState` holds the command at one time, position to jerk: what `ServoBank`
+ *   turns into drive setpoints.
+ * - `TrajectoryLimits` holds the kinematic bounds, the velocity, acceleration,
+ *   deceleration, and jerk limits a planner keeps to.
+ * - `Jet` holds an order-N derivative chain, for a profile of an order beyond jerk.
+ * - `TrajectoryBoundary` holds the endpoint conditions of a polynomial profile,
+ *   position to jerk.
  *
- * Include it for these types, for example a TrajectoryState for toolbox/actuator.hpp.
+ * Each is a `constexpr` aggregate in your own length unit (rad, m, or counts), with
+ * time in seconds.
+ *
+ * @see ServoBank, ServoAxis
  */
 
 
@@ -35,8 +41,8 @@ namespace damp {
  * deceleration limits must be > 0, and the jerk limit too for an S-curve.
  *
  * Units are consistent with the caller's length unit LU: velocity LU/s,
- * acceleration LU/s², jerk LU/s³. Profile times (`Ta`, `duration`, and
- * runtime `step(dt)`) are in seconds. Use the same LU for position endpoints.
+ * acceleration LU/s², jerk LU/s³, and time in seconds. Use the same LU for position
+ * endpoints.
  *
  * @tparam T Scalar type
  */
@@ -83,7 +89,7 @@ struct TrajectoryState {
 /**
  * @brief Holds the position and its first N − 1 time derivatives of a scalar motion sample, d[k] = s⁽ᵏ⁾.
  *
- * @f$ d[0] @f$ is position, @f$ d[1] @f$ velocity, @f$ d[2] @f$ acceleration, and so
+ * @f$d[0]@f$ is position, @f$d[1]@f$ velocity, @f$d[2]@f$ acceleration, and so
  * on. @p N sets the order, so septic and nonic profiles and cam parameter maps can
  * carry snap and beyond, which TrajectoryState cannot.
  *
@@ -170,7 +176,7 @@ struct Jet {
  * @brief Holds the position and its time derivatives through jerk at one endpoint of a polynomial trajectory.
  *
  * It serves the cubic to septic polynomials (order up to 7). For nonic and above, use
- * a Jet of length @f$ (\text{order}+1)/2 @f$ instead.
+ * a Jet of length @f$(\text{order}+1)/2@f$ instead.
  *
  * @tparam T Scalar type
  * @see Jet

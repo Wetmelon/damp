@@ -9,18 +9,48 @@
  * @file toolbox/logic.hpp
  * @brief Provides edge detectors, set and reset latches, on-delay, off-delay, and pulse timers, a debounce, a toggle, and an up/down counter as blocks whose call returns their output.
  *
- * These are value-returning counterparts of the PLC function blocks: `operator()`
- * returns the primary output, the state is private with named accessors, and
- * everything is `constexpr` and allocation-free.
+ * These are the bits of logic around a control loop: which inputs are on, when a fault
+ * counts, when a mode starts and stops. Which block for which job:
+ * - a switch or a contact that bounces: `Debounce`;
+ * - a fault that counts only once it has lasted (an over-temperature for 2 s):
+ *   `OnDelayTimer`; a run signal held on after its input drops (a fan that runs on):
+ *   `OffDelayTimer`; a pulse of fixed width on an edge: `PulseTimer`;
+ * - an event on a change: `RisingEdge` and `FallingEdge`;
+ * - a trip that stays until it is reset: `Latch`, set-dominant by default, or
+ *   `ResetDominantLatch`, where a reset wins;
+ * - a push-button that turns a mode on and off: `Toggle`; a count of events: `Counter`;
+ * - run a task every so often, time out, or measure a time: `Periodic`, `Timeout`, and
+ *   `Stopwatch`.
  *
- * Timers take the elapsed time per call (`operator()(in, dt)`), as the rest of Damp
- * does (`PIDController` and others), so they tolerate jitter and run at any rate. The
- * time type is a template argument: `OnDelayTimer<float>` counts seconds, and an
- * integral `OnDelayTimer<int>` with `dt = 1` counts ticks exactly.
+ * Each block's call returns its output, `debounce(in, dt)`, and keeps its state private
+ * behind named accessors. The timers take the time since their last call, as the rest
+ * of Damp does, so they hold their times at any tick rate and through jitter. The time
+ * type is a template argument: `OnDelayTimer<float>` counts seconds, and
+ * `OnDelayTimer<int>` with `dt = 1` counts ticks exactly. Each block is `constexpr` and
+ * allocation-free.
  *
- * @see toolbox/iec61131.hpp (namespace `damp::plc`) for the IEC 61131-3 blocks with
- *      their standard `.Q` members.
- * @see toolbox/conditioning.hpp for the analog signal-shaping siblings.
+ * The `plc::` blocks (`plc::TON`, `plc::SR`, `plc::R_TRIG`, …) do the same jobs with
+ * IEC 61131-3's names and public members (`.Q`, `.ET`, `.PT`). Use them to port ladder
+ * logic or structured text line for line, and these in new code.
+ *
+ * @par Example
+ * @code
+ * // An over-temperature trip: it counts after 2 s above 90 °C, and holds until a
+ * // reset button's press, which needs 20 ms without bounce
+ * constexpr float     kTs = 0.001f; // [s]
+ * OnDelayTimer<float> too_hot_for{2.0f};
+ * Debounce<float>     reset_button{0.02f};
+ * RisingEdge          reset_pressed;
+ * Latch<>             trip;
+ *
+ * bool tripped(float temp_c, bool reset_pin) { // each tick
+ *     const bool hot = too_hot_for(temp_c > 90.0f, kTs);
+ *     const bool reset = reset_pressed(reset_button(reset_pin, kTs));
+ *     return trip(hot, reset); // set wins: a reset while hot does not clear it
+ * }
+ * @endcode
+ *
+ * @see Hysteresis, io::Button
  */
 
 #include "damp/backend.hpp"

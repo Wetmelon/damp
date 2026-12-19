@@ -9,18 +9,37 @@
  * @file damp/toolbox/lookup.hpp
  * @brief Interpolates fixed-size breakpoint tables in one, two, and three dimensions, and adapts the cell values of a table online.
  *
- * The tables are `constexpr` and allocation-free. They map a raw reading to an
- * engineering value where an AffineCal cannot: sensor linearization, gain-scheduling
- * maps, fan, efficiency, and torque-speed curves, motor (id, iq) maps, and
- * three-parameter efficiency maps. The 1-D table interpolates linearly or with a
- * cubic, or takes the nearest value, the 2-D table is bilinear, and the 3-D table is
- * trilinear, all over increasing breakpoints. A 2-D spline surface gives a smooth
- * alternative, and the adaptive tables update their cells from measurements.
+ * A table maps a reading to a value where a straight line (`AffineCal`) does not fit:
+ * a sensor's curve, a gain schedule, a fan, efficiency, or torque-speed curve, or a
+ * motor's (id, iq) map. Which table for which data:
+ * - one input: `Lut1D`, linear between breakpoints by default, `Interpolation::Cubic` for
+ *   a curve with a continuous slope, or `nearest` for a value per band;
+ * - two inputs: `Lut2D`, bilinear, or `SplineSurface` for a surface with a continuous
+ *   slope;
+ * - three inputs: `Lut3D`, trilinear;
+ * - a table that learns its values from measurements as it runs, such as a feedforward
+ *   map that a law's error corrects: `AdaptiveLut1D` and `AdaptiveLut2D`.
  *
- * Breakpoints and grids are ColVec and Matrix (3-D values are a flat damp::array),
- * so a table composes with the linear-algebra core.
+ * Breakpoints increase strictly. A query past the ends holds the end value by default
+ * (`Extrapolation::Clamp`), or continues the end segment's slope
+ * (`Extrapolation::Linear`).
  *
- * @see toolbox/scaling.hpp for the affine and polynomial conversions.
+ * @par Example
+ * @code
+ * // A gain schedule: a law's gain against speed [rad/s], smooth between the points
+ * constexpr Lut1D<4, float> kp_of_speed{{0.0f, 100.0f, 300.0f, 600.0f},
+ *                                       {2.0f, 1.6f, 1.1f, 0.8f},
+ *                                       Extrapolation::Clamp,
+ *                                       Interpolation::Cubic};
+ * const float kp = kp_of_speed(speed);
+ * @endcode
+ *
+ * The tables are `constexpr` and allocation-free, built at compile time and read on a
+ * tick. Breakpoints and values are `ColVec` and `Matrix` (a 3-D table's values are a flat
+ * `damp::array`), and a lookup finds its segment by a binary search, about log₂ N steps
+ * over N breakpoints.
+ *
+ * @see AffineCal, poly_horner, Thermistor
  */
 
 
@@ -99,6 +118,8 @@ template<size_t N, typename T, typename Yf>
  * constexpr Lut1D<3, float> ntc{{3.6f, 10.0f, 32.6f}, {50.0f, 25.0f, 0.0f}};
  * float t = ntc(measured_kohm);
  * @endcode
+ *
+ * @note Compare with MATLAB®'s interp1(xs, ys, x), and Simulink®'s 1-D Lookup Table.
  *
  * @tparam N Number of breakpoints (must be ≥ 1).
  * @tparam T Scalar type (default: float)
@@ -188,6 +209,8 @@ struct Lut1D {
  *                        {{0.80f, 0.85f}, {0.88f, 0.92f}}};
  * float e = eff(speed, torque);
  * @endcode
+ *
+ * @note Compare with MATLAB®'s interp2(cols, rows, z, c, r), and Simulink®'s 2-D Lookup Table.
  *
  * @tparam R Number of row breakpoints (must be ≥ 1).
  * @tparam C Number of column breakpoints (must be ≥ 1).

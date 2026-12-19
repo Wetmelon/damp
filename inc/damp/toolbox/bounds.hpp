@@ -23,9 +23,20 @@
  * coefficient or a slack penalty per channel) pairs a `Bounds` with a weight, which
  * `Bounds` does not hold.
  *
- * @see controllers/pid.hpp (Bounds<1> on output + integrator),
- *      design/actuator_limits.hpp (ActuatorLimits), design/state_limits.hpp (StateLimits),
- *      estimation/mhe.hpp (MHELimits).
+ * A law's `limits()` returns its limits as `Bounds`, and its `set_limits(lim)` takes
+ * them: the same box its design's `ActuatorLimits`, `OutputLimits`, or `StateLimits`
+ * option gave. A clamp of your own on a vector, a saturation channel by channel, is
+ * `saturate(x)`, and `contains(x)` tests whether every channel is inside.
+ *
+ * @par Example
+ * @code
+ * // A two-input command, each clamped to its own range
+ * constexpr Bounds<2> kBox{.lower = {-12.0, 0.0}, .upper = {12.0, 1.0}};
+ * constexpr auto      u = kBox.saturate(ColVec{15.0, 0.5}); // 12, 0.5
+ * static_assert(kBox.contains(u));
+ * @endcode
+ *
+ * @see design::ActuatorLimits, design::OutputLimits, design::StateLimits, PIDController
  */
 
 

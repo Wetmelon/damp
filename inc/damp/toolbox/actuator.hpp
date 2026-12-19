@@ -9,27 +9,30 @@
  * @file toolbox/actuator.hpp
  * @brief Converts a trajectory's joint-unit motion into the position, velocity, and torque setpoints of a servo drive.
  *
- * A trajectory generator emits motion in SI joint units: position in rad (or m for
- * a linear axis), velocity in rad/s, acceleration in rad/s². A field servo drive
- * wants a setpoint triple per axis in its own mechanical units: position in turns,
- * velocity feedforward in turns/s, and torque feedforward in Nm at the motor.
+ * A motion planner emits motion in SI joint units: position in rad (or m for a linear
+ * axis), velocity in rad/s, acceleration in rad/s². A field servo drive wants a
+ * setpoint triple per axis in its own mechanical units: position in turns, velocity
+ * feedforward in turns/s, and torque feedforward in Nm at the motor. This header
+ * converts the one into the other. It holds no planner: the `TrajectoryState` of each
+ * axis comes from a planner of your own.
  *
- * - ServoCommand holds the drive-native `{position, velocity, torque}` triple.
- * - ServoAxis holds one transmission: a signed ratio from the joint unit to motor
+ * - `ServoCommand` holds the drive-native `{position, velocity, torque}` triple.
+ * - `ServoAxis` holds one transmission: a signed ratio from the joint unit to motor
  *   turns, plus a homing offset. The torque reflection follows from the same ratio
- *   by power conservation (below), so one number describes an axis.
- * - ConstantInertiaFeedforward is the per-axis torque feedforward of a decoupled
+ *   by power conservation (below), so one number describes an axis. Build one with
+ *   `rotary_gearbox` or `linear_screw`.
+ * - `ConstantInertiaFeedforward` is the per-axis torque feedforward of a decoupled
  *   drivetrain (single actuators, Cartesian, CoreXY, gantry, polar):
  *   `τ = J·a + b·v + τ_c·sign(v) + g`, an inertia term with viscous and Coulomb
  *   friction and a settable gravity term. The coupled torque of a serial arm
  *   (mass matrix `M(q)`, Coriolis, gravity) is not a per-axis constant and is not
  *   modelled.
- * - ServoBank maps a whole `array<TrajectoryState, NAxes>` (one
- *   `TrajectoryBank::eval(t)` or `step(dt)` call) to an `array<ServoCommand, NAxes>`
- *   to write to the drives.
+ * - `ServoBank` maps a whole `array<TrajectoryState, NAxes>`, one sample of every
+ *   axis's plan, to an `array<ServoCommand, NAxes>` to write to the drives.
  *
- * ### Power-consistent transmission
+ * Each is `constexpr` and allocation-free.
  *
+ * @par Power-consistent transmission
  * For an ideal (lossless, backlash-free) transmission, one signed ratio
  * @p turns_per_unit `r` describes the whole axis. Kinematics scale forward:
  * @f[
@@ -52,8 +55,7 @@
  *       J_\text{load} + (2\pi r)^2 J_\text{motor}@f$, when populating the
  *       feedforward inertia.
  *
- * @see damp/trajectory/trajectory_types.hpp for the source @ref damp::TrajectoryState.
- * @see damp/toolbox/scaling.hpp for the affine-calibration primitives this builds on.
+ * @see TrajectoryState, AffineCal
  */
 
 
@@ -205,16 +207,18 @@ struct ConstantInertiaFeedforward {
 /**
  * @brief Maps a synchronized multi-axis TrajectoryState array to drive commands in one call.
  *
- * It holds one ServoAxis per axis and pairs with TrajectoryBank, or any planner
- * that produces an `array<TrajectoryState, NAxes>`. The loop body is:
+ * It holds one ServoAxis per axis and takes one sample of every axis's plan, an
+ * `array<TrajectoryState, NAxes>` from a planner of your own, in SI joint units.
+ *
  * @code
- *   auto states = bank.step(dt);            // array<TrajectoryState, N> in SI joint units
- *   auto cmds   = servos.command(states, ff); // array<ServoCommand, N> in drive units
- *   for (size_t i = 0; i < N; ++i) {
- *       drive[i].input_pos    = cmds[i].position;   // turns
- *       drive[i].vel_ff       = cmds[i].velocity;   // turns/s
- *       drive[i].torque_ff    = cmds[i].torque;     // Nm
- *   }
+ * // Two axes: a rotary joint behind a 10:1 gearbox, and a 5 mm leadscrew
+ * constexpr ServoBank<2> servos{{rotary_gearbox(10.0), linear_screw(0.005)}};
+ * ConstantInertiaFeedforward<2> ff{.inertia = {0.02, 1.5}}; // kg·m², kg
+ *
+ * // Each tick: the plan's sample in rad and m, to turns, turns/s, and Nm at each motor
+ * damp::array<ServoCommand<double>, 2> to_drives(const damp::array<TrajectoryState<double>, 2>& plan) {
+ *     return servos.command(plan, ff);
+ * }
  * @endcode
  *
  * @tparam NAxes Number of axes

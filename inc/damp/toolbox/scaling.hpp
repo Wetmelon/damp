@@ -9,10 +9,29 @@
  * @file toolbox/scaling.hpp
  * @brief Converts a raw reading to an engineering value with linear interpolation, range rescaling, an affine calibration, and a polynomial evaluation.
  *
- * All are `constexpr`, allocation-free, and keep no state, so they run in an interrupt
- * handler.
+ * These are the first step after an ADC or a counter: a raw number in, a value in units out.
+ * Which one for which sensor:
+ * - a sensor that is linear, with a gain and an offset from its datasheet or from two
+ *   readings at known points: `AffineCal`, built with `two_point_cal`, which also converts
+ *   back with `invert`;
+ * - a range onto another, as Arduino®'s `map()` does: `rescale`, and `lerp` and
+ *   `inverse_lerp` for a fraction of a range;
+ * - a curve given as a polynomial, such as a calibration fitted offline: `poly_horner`;
+ * - a curve given as a table of points: `Lut1D` on the Lookup tables page.
  *
- * @see toolbox/lookup.hpp for breakpoint-table (non-affine) sensor linearization.
+ * @par Example
+ * @code
+ * // A 4-20 mA transmitter for 0 to 10 bar, on a 165 Ω shunt into a 12-bit ADC at 3.3 V:
+ * // 4 mA reads 819 counts and 20 mA reads 4095
+ * constexpr auto kBar = two_point_cal(819.0f, 0.0f, 4095.0f, 10.0f); // counts → bar
+ * const float    bar = kBar.apply(static_cast<float>(adc_counts));
+ * const float    volts = rescale(static_cast<float>(adc_counts), 0.0f, 4095.0f, 0.0f, 3.3f);
+ * @endcode
+ *
+ * Each is `constexpr`, allocation-free, and keeps no state, so it runs in an interrupt
+ * handler and in a `constexpr` table of constants alike.
+ *
+ * @see Lut1D, io::AnalogInput
  */
 
 #include "damp/backend.hpp"
@@ -119,7 +138,7 @@ template<typename T>
  *
  * @code
  * // Calibration curve c0 + c1·r + c2·r²:
- * constexpr RowVec<3, float> c{0.1f, 2.0e-3f, -5.0e-7f};
+ * constexpr RowVec c{0.1f, 2.0e-3f, -5.0e-7f};
  * float eng = poly_horner(c, raw);
  * @endcode
  *

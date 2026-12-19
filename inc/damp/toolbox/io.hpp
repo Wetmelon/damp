@@ -9,15 +9,43 @@
  * @file toolbox/io.hpp
  * @brief Reads analog inputs, operator sticks, and push-buttons, and mixes stick commands into drive outputs, in `damp::io`.
  *
- * toolbox/conditioning.hpp, toolbox/logic.hpp and toolbox/scaling.hpp provide the
- * single steps (range monitor, debounce, edge detect, affine calibration). This
- * header combines them into the channels a machine wires up: a calibrated and
- * validated analog input, a redundant pair, an operator axis, a debounced push-button
- * with edges and hold, and the mixers from stick commands to track and wheel
- * commands. A maintained switch is a plain @ref damp::Debounce, with
- * @ref damp::RisingEdge or @ref damp::FallingEdge if the change matters.
+ * These are the input channels a machine wires up, each built from the single blocks
+ * of the toolbox (a range monitor, a calibration, a debounce, an edge):
+ * - a sensor on an ADC, in volts, mA, or counts: `io::AnalogInput`, which checks the
+ *   raw reading for a broken wire, then scales it to units; two redundant sensors that
+ *   must agree: `io::RedundantAnalogPair`;
+ * - a joystick or an RC stick: `io::AxisInput`, its calibration, center dead zone, and
+ *   expo;
+ * - a momentary push-button: `io::Button`, debounced, with its press and release edges
+ *   and a long press. A maintained switch is a plain `Debounce`, with a `RisingEdge` or
+ *   a `FallingEdge` where the change matters;
+ * - stick commands into the wheels or tracks of a vehicle (drive mixing):
+ *   `io::differential_drive` (tank), `io::iso_c_drive`, `io::h_pattern`, and
+ *   `io::steer_map` for two tracks, and `io::holonomic_drive` for four mecanum or omni
+ *   wheels.
  *
- * @see toolbox/conditioning.hpp, toolbox/logic.hpp, toolbox/scaling.hpp.
+ * Each channel ticks with its raw reading, `step(raw)`, and the button with the time
+ * since its last call, `step(raw, dt)`. Each is `constexpr` and allocation-free.
+ *
+ * @par Example
+ * @code
+ * // A mecanum base on a stick's three axes, in 12-bit ADC counts, that moves only while
+ * // a button is held down for more than 1 s, debounced for 20 ms
+ * constexpr float      kTs = 0.01f;                                    // [s]
+ * constexpr auto       kStick = two_point_cal(0.0f, -1.0f, 4095.0f, 1.0f); // counts → [-1, 1]
+ * io::AxisInput<float> stick_x{kStick, 0.05f};
+ * io::AxisInput<float> stick_y{kStick, 0.05f};
+ * io::AxisInput<float> stick_r{kStick, 0.05f, 0.5f}; // rotation: softer near center
+ * io::Button<float>    enable{0.02f, 1.0f};
+ *
+ * io::HolonomicOutput<float> wheels(float x, float y, float r, bool enable_pin) { // each tick
+ *     enable.step(enable_pin, kTs);
+ *     const auto out = io::holonomic_drive(stick_x.step(x), stick_y.step(y), stick_r.step(r));
+ *     return enable.held() ? out : io::HolonomicOutput<float>{};
+ * }
+ * @endcode
+ *
+ * @see RangeMonitor, AffineCal, Debounce
  */
 
 #include "damp/toolbox/conditioning.hpp" // RangeMonitor, SignalStatus, is_valid/is_fault
