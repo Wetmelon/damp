@@ -113,10 +113,10 @@ BLOCKS: dict[str, list[str]] = {
     "Trajectory types": ["trajectory/trajectory_types.hpp"],
     "Strapdown mechanization": ["estimation/ins_mechanization.hpp"],
     "Navigation frames, alignment, and geodetic coordinates": ["estimation/navigation.hpp"],
-    "LTI models": ["systems/state_space.hpp", "systems/transfer_function.hpp", "systems/zpk.hpp"],
+    "Conversions and connections": ["systems/state_space.hpp", "systems/transfer_function.hpp", "systems/zpk.hpp"],
     "Discretization": ["systems/discretization.hpp"],
     "Realizations and zeros": ["systems/realization.hpp", "systems/zeros.hpp"],
-    "Nonlinear models": ["systems/model_concepts.hpp", "systems/dynamics.hpp", "systems/friction.hpp"],
+    "Dynamics, measurements, and friction": ["systems/model_concepts.hpp", "systems/dynamics.hpp", "systems/friction.hpp"],
     "Concepts: laws and estimators": ["concepts.hpp"],
     "Riccati and Lyapunov equations": ["design/riccati.hpp", "design/lyapunov.hpp"],
     "Stability tests": ["design/stability.hpp"],
@@ -168,10 +168,10 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
     "Integrators and cached ZOH": ["fixed_solve", "adaptive_solve", "simulate_cached_zoh"],
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
-MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models"]
+MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
 CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Concepts: laws and estimators"], "MPC": ["QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
-MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
+MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 
 # The MATLAB® names page (matlab.html), grouped as python-control's MATLAB compatibility page is: each matlab:: name in
 # one group. A name matlab.hpp takes from another namespace with a using-declaration (bode, step) shows that function.
@@ -216,7 +216,9 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
         ("Matrices and matrix operations", []),
         ("Scalar math and rotations", []),
-        ("Models", ["linearize", "trim", "minreal", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
+        ("LTI models", ["pade_delay_1st", "pade_delay_2nd"]),
+        ("Nonlinear models", ["trim", "linearize"]),
+        ("Model checks and reduction", ["minreal", "balanced_reduction", "eliminate_states", "balanced_realization", "hankel_singular_values"]),
         ("Laws and limits", []),
         ("Classical SISO", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
@@ -235,7 +237,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     ],
     "runtime": [
         ("Matrices and matrix operations", ["Matrix", "ColVec", "RowVec"]),
-        ("Models", ["StateSpace", "TransferFunction", "ZPK", "LuGre"]),
+        ("LTI models", ["StateSpace", "TransferFunction", "ZPK"]),
+        ("Nonlinear models", ["LuGre"]),
         ("Laws and limits", ["Law"]),
         ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "ADRCController", "SmithPredictor", "RepetitiveController", "Cascade", "SwitchedController"]),
         ("State feedback (MIMO)", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
@@ -253,11 +256,11 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "block": [
         ("Matrices and matrix operations", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
         ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
-        ("Models", MODEL_BLOCKS + ["Stability tests"]),
+        *MODEL_BLOCKS.items(),
         *CONTROL_BLOCKS.items(),
         ("Attitude and navigation", ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]),
         ("Analysis and simulation", HOST_BLOCKS),
-        ("Embedded toolbox", [b for b in BLOCKS if b not in NAVIGATION_BLOCKS + MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS + sum(CONTROL_BLOCKS.values(), [])]),
+        ("Embedded toolbox", [b for b in BLOCKS if b not in NAVIGATION_BLOCKS + MATH_BLOCKS + sum(MODEL_BLOCKS.values(), []) + HOST_BLOCKS + sum(CONTROL_BLOCKS.values(), [])]),
     ],
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
@@ -312,8 +315,9 @@ APART = {n for ns in SUBLISTS.values() for n in ns}
 # blocks, designs, and runtimes together, as its overview does. Every page at the topic's top level is in the list, and a
 # runtime listed leaves the Runtimes fold. A topic not here lists its core types, its designs, then its blocks.
 TOPIC_ORDER = {
-    "Models": ["StateSpace", "TransferFunction", "ZPK", "LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "LuGre",
-               "trim", "linearize", "Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
+    "LTI models": ["StateSpace", "TransferFunction", "ZPK", "Conversions and connections", "Discretization", "Realizations and zeros"],
+    "Nonlinear models": ["Dynamics, measurements, and friction", "LuGre", "trim", "linearize"],
+    "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
     "Laws and limits": ["Law", "Bounds", "Concepts: laws and estimators"],
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding", "Trajectory types"],
@@ -335,7 +339,7 @@ SLOT_TYPES = {
 # one. A group of one topic shows as that topic; a pack's group goes near the end.
 TOPIC_GROUPS: list[tuple[str, list[str]]] = [
     ("Linear algebra", ["Matrices and matrix operations", "Scalar math and rotations"]),
-    ("Models", ["Models"]),
+    ("Models", ["LTI models", "Nonlinear models", "Model checks and reduction"]),
     ("Control", ["Laws and limits", "Classical SISO", "State feedback (MIMO)", "MPC", "Nonlinear"]),
     ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
     ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and tones"]),
@@ -349,6 +353,7 @@ REDIRECTS = {
     "topic.estimation.html": "group.estimation.html",
     "topic.filters.html": "group.filters.html",
     "topic.identification.html": "group.identification.html",
+    "topic.models.html": "group.models.html",
     "topic.pid-and-single-loop-control.html": "topic.classical-siso.html",
     "topic.plls-and-signal-analysis.html": "topic.plls-and-tones.html",
     "topic.qp-solvers-and-safety-filters.html": "topic.mpc.html",
@@ -392,6 +397,7 @@ def redirect_page(target: str) -> str:
 # A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
 GROUP_NOTES = {
     "Linear algebra": "The matrices every design and tick runs on, the linear algebra a design calls, and the scalar math and rotations a tick calls.",
+    "Models": "Models of the plant every design starts from: linear models and their conversions, nonlinear models with their rest points and linearizations, and the checks and reductions to run before a design.",
     "Control": "Laws that command a plant: classical single-loop control, state feedback on every state, model-predictive control, and nonlinear control.",
     "Estimation": "Filters and observers that estimate a plant's state, its disturbances, and its attitude and position from its readings.",
     "Filters": "Signal filters, from one pole to cascades and FIRs, and the loops that lock onto a sine.",
@@ -401,7 +407,9 @@ GROUP_NOTES = {
 CATEGORY_NOTES = {
     "Matrices and matrix operations": "Fixed-size matrices and vectors, linear solves and the factorizations under them, eigenvalues and singular values, matrix functions, the Riccati and Lyapunov equations, and sparse and constant matrices. The ODE solvers of a simulation are under Analysis and simulation.",
     "Scalar math and rotations": "Scalar math in designs and ticks, complex numbers, angles in turns, 3D rotations, and the three-phase transforms.",
-    "Models": "State-space, transfer-function, and zero-pole-gain models, discretization, the shapes a model takes, nonlinear models and friction, linearization at an operating point, equilibrium (trim) finding, model reduction, stability tests, and Padé delays.",
+    "LTI models": "State-space, transfer-function, and zero-pole-gain models, the conversions between them, connections in series, in parallel, and in feedback, discretization, realizations and zeros, and Padé delays.",
+    "Nonlinear models": "Plants written as their equations, in a lambda or a struct, with their Jacobians or without, friction, equilibrium (trim) finding, and linearization at an operating point.",
+    "Model checks and reduction": "Stability, controllability, and observability tests, Gramians, minimal realizations, balanced reduction, and the elimination of chosen states.",
     "Laws and limits": "How every design deploys, as a Law whose gains and limits are constants of its type, members you retune, or the runtime of a design made at start-up, the Bounds every limit is, and the shapes every law and estimator follows.",
     "Classical SISO": "PID and PR controllers, lead-lag compensators, ADRC, Smith predictors, repetitive control, and cascades of them.",
     "State feedback (MIMO)": "LQ controllers on every state, with tracking, integrators, filters, delays, and limits, model inverses for feedforward, and inner loops closed for a cascade.",
