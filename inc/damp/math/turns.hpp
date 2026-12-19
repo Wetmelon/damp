@@ -31,9 +31,10 @@
  * [turns/s] and `Ts` in `float`, or `TurnStep::from_radians(w * Ts)` with `w` in rad/s, which
  * costs no library call on a single-precision FPU.
  *
- * Most of the rest of Damp takes an angle in radians: `damp::sin` and `damp::sincos`, `wrap_pi`,
- * the rotations `DCM`, `Euler`, and `Quaternion`, and a PLL's `phase()`. Read a `TurnPhase` in
- * radians with `theta.radians()`, and make one from radians with `TurnPhase<float>::from_radians(rad)`.
+ * A PLL's `phase()` and its `step()` give a `TurnPhase`. Most of the rest of Damp takes an angle in
+ * radians: `damp::sin` and `damp::sincos`, `wrap_pi`, and the rotations `DCM`, `Euler`, and
+ * `Quaternion`. Read a `TurnPhase` in radians with `theta.radians()`, and make one from radians with
+ * `TurnPhase<float>::from_radians(rad)`.
  * Each conversion rounds once, so keep the angle in turns where it is integrated, convert it where
  * it is read, and take its sine and cosine with `sincos_turns`, which reduces it exactly. The Park
  * transforms take a `TurnPhase` as it is, and reduce it that way.

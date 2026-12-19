@@ -321,22 +321,18 @@ TEST_SUITE("NaN guards") {
         const T                  two_pi = T{2} * numbers::pi_v<T>;
         const design::PLLSpec<T> loop{.frequency = T{50}, .natural_frequency = T{100}, .damping = static_cast<T>(0.707)};
         const auto               wave = [&](int k, T shift) { return damp::cos((two_pi * T{50} * static_cast<T>(k) * ts) + shift); };
-        const auto               coasted = [&](T theta, T f) { // θ̂ advanced at f̂ over the period: the prediction
-            const T next = theta + (two_pi * f * ts);
-            return (next >= two_pi) ? next - two_pi : next;
-        };
-        const auto refuses = [&](auto& pll, const auto& good, const auto& bad) {
+        const auto               refuses = [&](auto& pll, const auto& good, const auto& bad) {
             static_cast<void>(pll.step(good));
             REQUIRE(pll.last_status() == UpdateStatus::ok);
-            const T theta = pll.phase();
-            const T f = pll.frequency();
+            const TurnPhase<T> coasted = pll.phase_after(ts); // θ̂ advanced at f̂ over the period: the prediction
+            const T            f = pll.frequency();
             static_cast<void>(pll.step(bad));
             CHECK(pll.last_status() == UpdateStatus::refused);
             CHECK(pll.frequency() == f); // the loop filter held
-            CHECK(static_cast<double>(pll.phase()) == doctest::Approx(static_cast<double>(coasted(theta, f))).epsilon(16.0 * static_cast<double>(eps<T>())));
+            CHECK(pll.phase() == coasted);
             static_cast<void>(pll.step(good));
             REQUIRE(pll.last_status() == UpdateStatus::ok);
-            const T held = pll.phase();
+            const TurnPhase<T> held = pll.phase();
             static_cast<void>(pll.step(good, runtime_nan<T>())); // a measured period that is not finite: nothing moves
             CHECK(pll.last_status() == UpdateStatus::refused);
             CHECK(pll.phase() == held);
@@ -389,7 +385,7 @@ TEST_SUITE("NaN guards") {
 
         //! One that is not valid() refuses every sample, and nothing moves.
         SinglePhasePLL<T> none{};
-        CHECK(none.step(T{1}) == T{0});
+        CHECK(none.step(T{1}) == TurnPhase<T>{});
         CHECK(none.last_status() == UpdateStatus::refused);
         SOGIFLL<T> no_fll{};
         static_cast<void>(no_fll.step(T{1}));

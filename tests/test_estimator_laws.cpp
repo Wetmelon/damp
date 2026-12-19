@@ -180,7 +180,7 @@ TEST_SUITE("Estimator Laws") {
         for (int k = 0; k < 2000; ++k) {
             pll.step(std::cos(grid(k)));
         }
-        const float phase = pll.phase();
+        const TurnPhase<float> phase = pll.phase();
         CHECK_FALSE(pll.set_gains(leak(-1.0)));
         CHECK_FALSE(pll.set_gains(design::pll(kLoop, 2e-4, design::SinglePhase{}))); // another period
         CHECK(pll.input().integrator_leak == 0.0f);

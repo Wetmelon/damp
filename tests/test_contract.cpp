@@ -426,11 +426,11 @@ static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&,
 static_assert(!StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>); // the local field has no default (#516)
 static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
 static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredSignal<float>, 2>&, ColVec<2, float>>);
-static_assert(StepsTo<SinglePhasePLL<float>, float, float> && StepsTo<SinglePhasePLL<float>, float, float, float>);
-static_assert(StepsTo<ThreePhasePLL<float>, float, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, float, AlphaBeta<float>>);
+static_assert(StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float> && StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float, float>); // θ̂ of its sample, in turns
+static_assert(StepsTo<ThreePhasePLL<float>, TurnPhase<float>, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, TurnPhase<float>, AlphaBeta<float>>);
 static_assert(StepsTo<SOGIFLL<float>, float, float>);
 static_assert(StepsTo<ClassicalDOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
-static_assert(StepsTo<ExactDifferentiator<float>, float, float>);       // ḟ, by value
+static_assert(StepsTo<ExactDifferentiator<float>, float, float>);             // ḟ, by value
 
 // What a tick that is all step did with its sample: the PLLs, the SOGI-FLL and the differentiator.
 static_assert(ReportsUpdateStatus<SinglePhasePLL<float>> && ReportsUpdateStatus<ThreePhasePLL<float>> && ReportsUpdateStatus<DSOGIPLL<float>>);

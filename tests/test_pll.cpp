@@ -63,13 +63,13 @@ TEST_SUITE("Single-Phase PLL") {
         static_assert(pll.loop_filter().limits().actuator.upper(0) == Fnom * 0.5f);
         static_assert(pll.loop_filter().limits().actuator.lower(0) == -Fnom * 0.5f);
         static_assert(pll.frequency() == Fnom);
-        static_assert(pll.phase() == 0.0f);
+        static_assert(pll.phase() == TurnPhase<float>{});
 
         CHECK(pll.loop_filter().gains().Kp == doctest::Approx(10.0f));
         CHECK(pll.loop_filter().gains().Ki == doctest::Approx(100.0f));
         CHECK(pll.loop_filter().gains().tracking_time == doctest::Approx(10.0f / 100.0f)); // T_t = T_i = Kp/Ki anti-windup
         CHECK(pll.frequency() == doctest::Approx(Fnom));
-        CHECK(pll.phase() == doctest::Approx(0.0f));
+        CHECK(pll.phase().turns() == 0.0f);
     }
 
     TEST_CASE("Step keeps estimates finite and within configured bounds") {
@@ -86,11 +86,10 @@ TEST_SUITE("Single-Phase PLL") {
         }
 
         CHECK(damp::isfinite(pll.frequency()));
-        CHECK(damp::isfinite(pll.phase()));
-        CHECK(pll.frequency() <= Fnom * 1.5f); // nominal + max offset
-        CHECK(pll.frequency() >= Fnom * 0.5f); // nominal − max offset
-        CHECK(pll.phase() >= 0.0f);
-        CHECK(pll.phase() < (2.0f * std::numbers::pi_v<float>)+1e-4f); // wrapped to [0, 2π)
+        CHECK(damp::isfinite(pll.phase().radians()));
+        CHECK(pll.frequency() <= Fnom * 1.5f);                               // nominal + max offset
+        CHECK(pll.frequency() >= Fnom * 0.5f);                               // nominal − max offset
+        CHECK(std::abs(pll.phase().radians()) <= std::numbers::pi_v<float>); // in [−π, π]
         CHECK(pll.frequency() == doctest::Approx(Fnom).epsilon(0.25f));
     }
 
@@ -184,7 +183,7 @@ TEST_SUITE("Single-Phase PLL") {
         pll.reset();
 
         CHECK(pll.frequency() == doctest::Approx(Fnom));
-        CHECK(pll.phase() == doctest::Approx(0.0f));
+        CHECK(pll.phase() == TurnPhase<float>{});
     }
 
     TEST_CASE("SinglePhasePLL locks phase, not just frequency") {
@@ -196,7 +195,7 @@ TEST_SUITE("Single-Phase PLL") {
                 th = 2.0 * pi * 50.0 * k * Ts + ph0;
                 pll.step(std::cos(th), Ts);
             }
-            CHECK(std::cos(pll.phase() - th) > 0.99);
+            CHECK(std::cos(pll.phase().radians() - th) > 0.99);
             CHECK(pll.frequency() == doctest::Approx(50.0).epsilon(1e-3));
         }
     }
@@ -226,7 +225,7 @@ TEST_SUITE("Three-Phase PLL") {
             CHECK(three.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
             CHECK(dsogi.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
             CHECK(single.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
-            CHECK(std::cos(three.phase() - wt) > 0.99f);
+            CHECK(std::cos(three.phase().radians() - wt) > 0.99f);
         }
     }
 
@@ -257,7 +256,7 @@ TEST_SUITE("Three-Phase PLL") {
 
         // Phase estimate tracks the input phase (compare on the circle so the
         // cos residual is wrap-invariant (phase may sit in [0, 2π)).
-        CHECK(std::cos(pll.phase() - phase) == doctest::Approx(1.0f).epsilon(0.02f));
+        CHECK(std::cos(pll.phase().radians() - phase) == doctest::Approx(1.0f).epsilon(0.02f));
     }
 
     TEST_CASE("Reset restores nominal frequency and zero phase") {
@@ -269,7 +268,7 @@ TEST_SUITE("Three-Phase PLL") {
         pll.reset();
 
         CHECK(pll.frequency() == doctest::Approx(Fnom));
-        CHECK(pll.phase() == doctest::Approx(0.0f));
+        CHECK(pll.phase() == TurnPhase<float>{});
     }
 }
 
@@ -334,6 +333,49 @@ TEST_SUITE("DSOGI-PLL") {
 
 } // TEST_SUITE
 
+TEST_SUITE("A PLL's phase") {
+    /**
+     * @brief Locks @p pll to a 50.5 Hz input 0.4 rad off its start, then checks over a few samples that a
+     *        step returns its sample's phase, which phase() reads again, and that phase_after(Ts) is the
+     *        phase the next step starts from
+     *
+     * The tolerance, 3e-3 rad, is a tenth of the period's turn 2π·50.5·Ts = 0.032 rad, by which the phase of
+     * the next sample, what step returned before #552, is off.
+     */
+    template<typename T, typename PLL, typename Sample>
+    void returns_its_samples_phase(PLL & pll, const Sample& sample) {
+        constexpr double kTs = 1e-4;
+        const auto       angle = [](int k) { return (2.0 * pi * 50.5 * kTs * k) + 0.4; };
+        for (int k = 0; k < 10000; ++k) {
+            static_cast<void>(pll.step(sample(angle(k))));
+        }
+        for (int k = 10000; k < 10010; ++k) {
+            const TurnPhase<T> predicted = pll.phase_after(pll.sample_time());
+            const TurnPhase<T> theta = pll.step(sample(angle(k)));
+            CHECK(theta == predicted);   // the step advanced θ̂ as phase_after said, then corrected f̂ alone
+            CHECK(theta == pll.phase()); // phase() is the sample's own
+            CHECK(std::abs(std::remainder(static_cast<double>(theta.radians()) - angle(k), 2.0 * pi)) < 3e-3);
+            CHECK(std::abs(std::remainder(static_cast<double>(pll.phase_after(static_cast<T>(kTs)).radians()) - angle(k + 1), 2.0 * pi)) < 3e-3);
+        }
+    }
+
+    TEST_CASE_TEMPLATE("each PLL's step returns its sample's phase, phase() reads it again, and phase_after(Ts) is the next one's", T, float, double) {
+        const auto phases = [](double angle) {
+            return ColVec{static_cast<T>(std::cos(angle)), static_cast<T>(std::cos(angle - (2.0 * pi / 3.0))), static_cast<T>(std::cos(angle + (2.0 * pi / 3.0)))};
+        };
+        ThreePhasePLL<T> three{loop_at(T{50})};
+        returns_its_samples_phase<T>(three, phases);
+        SinglePhasePLL<T> single{loop_at<design::SinglePhase>(T{50})};
+        returns_its_samples_phase<T>(single, [](double angle) { return static_cast<T>(std::cos(angle)); });
+        DSOGIPLL<T> dsogi{loop_at<design::PositiveSequence>(T{50})};
+        returns_its_samples_phase<T>(dsogi, [&](double angle) { return clarke_transform(phases(angle)); });
+        // A step over a measured period advances θ̂ over it, from the last sample to this one
+        ThreePhasePLL<T>   measured{loop_at(T{50})};
+        const TurnPhase<T> start = measured.phase_after(static_cast<T>(3e-4));
+        CHECK(measured.step(phases(0.0), static_cast<T>(3e-4)) == start);
+    }
+}
+
 TEST_SUITE("design::pll") {
     TEST_CASE_TEMPLATE("the phase loop's ω_n and ζ give Kp = 2ζω_n/2π, Ki = ω_n²/2π, tracking time Kp/Ki, ±f/2 on the offset", T, float, double) {
         const T    f_nom = T{60};
@@ -397,7 +439,7 @@ TEST_SUITE("design::pll") {
         ThreePhasePLL<double> bad{design::pll({.frequency = 50.0, .natural_frequency = -1.0}, 1e-4)};
         CHECK_FALSE(bad.valid());
         bad.step({1.0, -0.5, -0.5}, 1e-4);
-        CHECK(bad.phase() == 0.0);
+        CHECK(bad.phase() == TurnPhase<double>{});
         CHECK_FALSE(ThreePhasePLL<double>{}.valid());
     }
 
@@ -467,14 +509,14 @@ TEST_SUITE("design::pll") {
         CHECK(three_fixed.frequency() == doctest::Approx(three_measured.frequency()).epsilon(tol));
         CHECK(single_fixed.frequency() == doctest::Approx(single_measured.frequency()).epsilon(tol));
         CHECK(dsogi_fixed.frequency() == doctest::Approx(dsogi_measured.frequency()).epsilon(tol));
-        CHECK(std::cos(three_fixed.phase() - three_measured.phase()) > T{1} - tol);
-        CHECK(std::cos(single_fixed.phase() - single_measured.phase()) > T{1} - tol);
-        CHECK(std::cos(dsogi_fixed.phase() - dsogi_measured.phase()) > T{1} - tol);
+        CHECK(std::cos(two_pi * (three_fixed.phase() - three_measured.phase())) > T{1} - tol); // the difference in turns
+        CHECK(std::cos(two_pi * (single_fixed.phase() - single_measured.phase())) > T{1} - tol);
+        CHECK(std::cos(two_pi * (dsogi_fixed.phase() - dsogi_measured.phase())) > T{1} - tol);
         CHECK(three_fixed.frequency() == doctest::Approx(T{52}).epsilon(static_cast<T>(1e-2)));
         //! A PLL that is not valid() does nothing at either rate.
         ThreePhasePLL<T> idle{};
         idle.step({T{1}, static_cast<T>(-0.5), static_cast<T>(-0.5)});
-        CHECK(idle.phase() == T{0});
+        CHECK(idle.phase() == TurnPhase<T>{});
     }
 
     TEST_CASE_TEMPLATE("set_gains retunes the phase loop with the integral kept, all or none", T, float, double) {
