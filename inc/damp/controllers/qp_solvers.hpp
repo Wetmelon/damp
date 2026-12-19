@@ -47,14 +47,14 @@ namespace damp {
  * then holds both sides of every limit as rows of their own, which the default does not need.
  *
  * A solver of your own has the same call, `solver(H, f, A, b, max_iterations)`, and returns a
- * `design::QPResult`: the Solver section of `MPC` says how the law calls it.
+ * `QPResult`: the Solver section of `MPC` says how the law calls it.
  *
  * @see design::solve_qp(), WarmStartActiveSetSolver, AdmmSolver, InteriorPointSolver
  */
 struct ActiveSetSolver {
-    /** @brief Solves the QP of H, f, A, and b, and returns its `design::QPResult`. */
+    /** @brief Solves the QP of H, f, A, and b, and returns its `QPResult`. */
     template<size_t NV, size_t NI, typename T>
-    constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -102,8 +102,8 @@ struct ActiveSetSolver {
  *
  * | Member | What it is |
  * | --- | --- |
- * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `design::QPResult` with a multiplier per row |
- * | solve_active_set(H, f, rows, b, max_iterations) | solves on two-sided rows, `l ≤ aᵀx ≤ u` (`design::TwoSidedRows` and a `Bounds`), and returns the active sides and their multipliers (`design::ActiveSetResult`) |
+ * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `QPResult` with a multiplier per row |
+ * | solve_active_set(H, f, rows, b, max_iterations) | solves on two-sided rows, `l ≤ aᵀx ≤ u` (`TwoSidedRows` and a `Bounds`), and returns the active sides and their multipliers (`ActiveSetResult`) |
  * | prepare(H, rows) | factors H and reads the rows before the first solve; false when H does not factor |
  * | reset() | forgets the last active set, the factor, and the rows; call it when H or A changes |
  *
@@ -146,7 +146,7 @@ public:
     constexpr On() = default;
 
     /** @brief Solves on rows aᵀx ≤ b, and returns a multiplier per row (the policies' call shape). */
-    constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -163,12 +163,12 @@ public:
      * Side i is the upper one of row i and NI + i its lower one (dense<2 * NI>() gives a multiplier per
      * side). The sides with a positive multiplier start the next call.
      */
-    constexpr design::ActiveSetResult<NV, KMAX, T> solve_active_set(
-        const Matrix<NV, NV, T>&               H,
-        const ColVec<NV, T>&                   f,
-        const design::TwoSidedRows<NV, NI, T>& rows,
-        const Bounds<NI, T>&                   b,
-        size_t                                 max_iterations
+    constexpr ActiveSetResult<NV, KMAX, T> solve_active_set(
+        const Matrix<NV, NV, T>&       H,
+        const ColVec<NV, T>&           f,
+        const TwoSidedRows<NV, NI, T>& rows,
+        const Bounds<NI, T>&           b,
+        size_t                         max_iterations
     ) {
         return solve(H, f, detail::two_sided(rows, b), max_iterations);
     }
@@ -182,7 +182,7 @@ public:
      *
      * @return Whether H factored (false: no factor is kept, and a solve reports why)
      */
-    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const design::TwoSidedRows<NV, NI, T>& rows) {
+    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const TwoSidedRows<NV, NI, T>& rows) {
         constexpr Bounds<NI, T> free{}; // what is cached reads no bound
         return prepare(H, detail::two_sided(rows, free));
     }
@@ -190,9 +190,9 @@ public:
 private:
     /** @brief The solve on @p sides from the caches and the last solve's active set, which its own replaces. */
     template<bool Two>
-    constexpr design::ActiveSetResult<NV, KMAX, T> solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const detail::QPSides<NV, NI, T, Two>& sides, size_t max_iterations) {
+    constexpr ActiveSetResult<NV, KMAX, T> solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const detail::QPSides<NV, NI, T, Two>& sides, size_t max_iterations) {
         if (!prepare(H, sides)) {
-            design::ActiveSetResult<NV, KMAX, T> failed{};
+            ActiveSetResult<NV, KMAX, T> failed{};
             failed.status = detail::factor_failure(H);
             return failed;
         }
@@ -237,8 +237,8 @@ private:
  *
  * An `AdmmSolver` needs its settings in the scalar of its law:
  * `AdmmSolver{AdmmSettings<float>{.rho = 0.5F}}` for a `float` one. A setting that is NaN or ±Inf
- * refuses every solve (`design::QPStatus::NonFinite`), and so does one out of its range below
- * (`design::QPStatus::Refused`).
+ * refuses every solve (`QPStatus::NonFinite`), and so does one out of its range below
+ * (`QPStatus::Refused`).
  *
  * @tparam T Scalar type of the solve (`float` or `double`)
  */
@@ -287,7 +287,7 @@ struct AdmmSettings<void> {};
  *
  * | Member | What it is |
  * | --- | --- |
- * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `design::QPResult` with a multiplier per row |
+ * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `QPResult` with a multiplier per row |
  * | reset() | forgets the last solution, the penalty ρ it adapted, and the factor; call it when H or A changes |
  *
  * @tparam S Scalar type of the settings, deduced from them; `void` for the defaults
@@ -385,30 +385,30 @@ public:
     }
 
     /** @brief Solves on rows aᵀx ≤ b from the last solution, and returns a multiplier per row (the policies' call shape). */
-    constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
         const ColVec<NI, T>&     b,
         size_t                   max_iterations
     ) {
-        constexpr T big = design::unbounded_bound<T>();
+        constexpr T big = unbounded_bound<T>();
         constexpr T skip_threshold = big / T{4};
 
-        design::QPResult<NV, NI, T> result{};
+        QPResult<NV, NI, T> result{};
         if (!detail::all_finite(b) || !settings_finite()) {
             // A NaN bound is no sentinel, and -ffast-math would drop its row; a NaN tolerance
             // could pass the convergence test on the first iterate.
-            result.status = design::QPStatus::NonFinite;
+            result.status = QPStatus::NonFinite;
             return result;
         }
         if (!settings_in_range()) {
-            result.status = design::QPStatus::Refused; // an α of 2 or more diverges, and a ρ ≤ 0 weights no constraint
+            result.status = QPStatus::Refused; // an α of 2 or more diverges, and a ρ ≤ 0 weights no constraint
             return result;
         }
 
         if (!factored_) {
-            if (const design::QPStatus why = factor(H, A, settings_.rho); why != design::QPStatus::Success) {
+            if (const QPStatus why = factor(H, A, settings_.rho); why != QPStatus::Success) {
                 result.status = why; // NonFinite for a NaN or ±Inf in H or A
                 return result;
             }
@@ -418,8 +418,8 @@ public:
         const T alpha = settings_.alpha;
         size_t  until_adapt = settings_.adapt_every;
 
-        size_t           it = 0;
-        design::QPStatus status = design::QPStatus::MaxIterations;
+        size_t   it = 0;
+        QPStatus status = QPStatus::MaxIterations;
         for (; it < max_iterations; ++it) {
             const T rho = rho_;
             // x̃ = K⁻¹(σx − f + Aᵀ(ρz − y))
@@ -497,15 +497,15 @@ public:
             const T eps_prim = settings_.eps_abs + settings_.eps_rel * scale_prim;
             const T eps_dual = settings_.eps_abs + settings_.eps_rel * scale_dual;
             if (!damp::isfinite(r_sum)) {
-                status = design::QPStatus::NonFinite; // a non-finite H, f, A, or b
+                status = QPStatus::NonFinite; // a non-finite H, f, A, or b
             } else if (r_prim <= eps_prim && r_dual <= eps_dual) {
-                status = design::QPStatus::Success;
+                status = QPStatus::Success;
             } else if (primal_infeasible(A, b, dy)) {
-                status = design::QPStatus::Infeasible;
+                status = QPStatus::Infeasible;
             } else if (dual_infeasible(H, f, A, b, dx)) {
-                status = design::QPStatus::Unbounded;
+                status = QPStatus::Unbounded;
             }
-            if (status != design::QPStatus::MaxIterations) {
+            if (status != QPStatus::MaxIterations) {
                 ++it;
                 break;
             }
@@ -517,8 +517,8 @@ public:
 
         result.iterations = it;
         result.status = status;
-        result.success = (status == design::QPStatus::Success);
-        if (status == design::QPStatus::NonFinite) {
+        result.success = (status == QPStatus::Success);
+        if (status == QPStatus::NonFinite) {
             reset(); // non-finite iterates are no warm start, and no solution: x, λ, and the objective zero
             return result;
         }
@@ -535,7 +535,7 @@ public:
             obj += x_(r) * (static_cast<T>(0.5) * hx + f(r));
         }
         result.objective = obj;
-        if (status == design::QPStatus::Infeasible || status == design::QPStatus::Unbounded) {
+        if (status == QPStatus::Infeasible || status == QPStatus::Unbounded) {
             reset(); // diverging iterates, and the ρ they led to, are no start for the next call
         }
         return result;
@@ -551,7 +551,7 @@ public:
 
 private:
     /** @brief The factor of K = H + σI + ρAᵀA at @p rho, which it then runs on; not Success, and nothing changed, where K has none. */
-    constexpr design::QPStatus factor(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T rho) {
+    constexpr QPStatus factor(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T rho) {
         // Sentinel rows included: harmless regularization, and it keeps the factorization
         // independent of which bounds are active.
         Matrix<NV, NV, T> K = H;
@@ -571,7 +571,7 @@ private:
         }
         L_ = L_opt.value();
         rho_ = rho;
-        return design::QPStatus::Success;
+        return QPStatus::Success;
     }
 
     /** @brief ρ·√(@p primal / @p dual), the relative residuals' ratio cross-multiplied, inside OSQP's [10⁻⁶, 10⁶], where that moves ρ fivefold or more. */
@@ -605,7 +605,7 @@ private:
      * negative, each relative to the terms that form it. The O(NI) support test runs first.
      */
     [[nodiscard]] constexpr bool primal_infeasible(const Matrix<NI, NV, T>& A, const ColVec<NI, T>& b, const ColVec<NI, T>& dy) const {
-        constexpr T   skip_threshold = design::unbounded_bound<T>() / T{4};
+        constexpr T   skip_threshold = unbounded_bound<T>() / T{4};
         const T       tol = settings_.eps_infeasible;
         ColVec<NI, T> y_hat{};
         T             support = T{0};
@@ -649,7 +649,7 @@ private:
     [[nodiscard]] constexpr bool dual_infeasible(
         const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Matrix<NI, NV, T>& A, const ColVec<NI, T>& b, const ColVec<NV, T>& dx
     ) const {
-        constexpr T skip_threshold = design::unbounded_bound<T>() / T{4};
+        constexpr T skip_threshold = unbounded_bound<T>() / T{4};
         const T     tol = settings_.eps_infeasible;
         T           descent = T{0};
         T           descent_scale = T{0};
@@ -728,9 +728,9 @@ private:
  * @see design::solve_qp_interior_point(), WarmStartActiveSetSolver, AdmmSolver
  */
 struct InteriorPointSolver {
-    /** @brief Solves the QP of H, f, A, and b in at most 50 Newton steps, and returns its `design::QPResult`. */
+    /** @brief Solves the QP of H, f, A, and b in at most 50 Newton steps, and returns its `QPResult`. */
     template<size_t NV, size_t NI, typename T>
-    constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -776,7 +776,7 @@ struct sized_solver<Policy, NV, N, T> {
  */
 template<typename Policy, size_t NV, size_t NI, typename T>
 class TickSolver {
-    using Rows = design::TwoSidedRows<NV, NI, T>;
+    using Rows = TwoSidedRows<NV, NI, T>;
 
     template<typename S>
     static constexpr bool takes_two_sided = requires(S& s, const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Rows& rows, const Bounds<NI, T>& b) { s.solve_active_set(H, f, rows, b, size_t{}); };

@@ -35,7 +35,7 @@ ActionGovernor<1, 1> governor;       // one input, one row: the barrier's, forme
 
 float tick(float r, float y, float v) {
     const float u_des = smc.step(r, y);
-    const auto  row = design::cbf_relative_degree_1(ColVec{-kB0}, kC * v, kVmax - v, kAlpha);
+    const auto  row = cbf_relative_degree_1(ColVec{-kB0}, kC * v, kVmax - v, kAlpha);
     const float u = governor.filter(ColVec{u_des}, row.A, row.b).u(0); // the last safe one if it fails
 
     // The law's next move starts from the command sent

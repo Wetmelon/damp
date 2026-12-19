@@ -549,7 +549,7 @@ public:
                 x_ = point_.x; // the delay states at u_op, the plant at the point with them, as without a point they are 0
             }
         }
-        last_qp_status_ = design::QPStatus::Success;
+        last_qp_status_ = QPStatus::Success;
         last_iterations_ = 0;
         last_slack_ = T{0};
         last_cost_ = T{0};
@@ -691,7 +691,7 @@ public:
     /** @brief The input target of every move over the control horizon, as input_target(). */
     [[nodiscard]] constexpr const InputPreview& input_target_preview() const { return u_target_; }
     /** @brief The status of the last QP solve, or Refused for a tick on a law that is not valid(). */
-    constexpr design::QPStatus last_qp_status() const { return last_qp_status_; }
+    constexpr QPStatus last_qp_status() const { return last_qp_status_; }
     /** @brief False when default-constructed (no design) and when built from a failed design: control holds the last input, last_qp_status() Refused. */
     [[nodiscard]] constexpr bool valid() const { return art.success; }
     /** @brief The iterations of the last QP solve. */
@@ -989,11 +989,11 @@ private:
     {
         ColVec<NU, T> du{qp_.gain * f};
         qp_.f = f;
-        last_qp_status_ = design::QPStatus::Success;
+        last_qp_status_ = QPStatus::Success;
         if (!mat::all_of(du, [](T v) { return damp::isfinite(v); })) {
             du = ColVec<NU, T>{};
             qp_.f = ColVec<NZ, T>{};
-            last_qp_status_ = design::QPStatus::NonFinite;
+            last_qp_status_ = QPStatus::NonFinite;
         }
         return du;
     }
@@ -1221,7 +1221,7 @@ private:
         constexpr size_t NDQ = NDE + ND;
         // A failed (or default) design has zero scale factors: hold the last input.
         if (!art.success) {
-            last_qp_status_ = design::QPStatus::Refused;
+            last_qp_status_ = QPStatus::Refused;
             return ColVec<NU, T>(applied_.applied - applied_.feedforward);
         }
 
@@ -1272,8 +1272,8 @@ private:
             }
             last_cost_ = qp.objective;
 
-            bool take = qp.status == design::QPStatus::Success;
-            if (!take && (qp.status == design::QPStatus::MaxIterations || qp.status == design::QPStatus::Degenerate || qp.status == design::QPStatus::Infeasible)) {
+            bool take = qp.status == QPStatus::Success;
+            if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) {
                 take = !hard_output_or_terminal() || qp_primal_feasible(qp.x, b);
             }
             ColVec<NU, T> du{};
@@ -1461,7 +1461,7 @@ private:
 
     /** @brief Row @p row's bounds moved by its state term @p sh, an end its limit leaves out kept the unbounded sentinel. */
     constexpr void shift_bounds(Bounds<NI1, T>& b, size_t row, T sh) const {
-        constexpr T sentinel = design::unbounded_bound<T>();
+        constexpr T sentinel = unbounded_bound<T>();
         const T     lo = art.b_bound.lower(row);
         const T     hi = art.b_bound.upper(row);
         b.lower(row) = (lo <= -sentinel / T{4}) ? -sentinel : lo + sh;
@@ -1487,7 +1487,7 @@ private:
 
     /** @brief True when @p z is inside both bounds of every row, an unbounded end (a sentinel) left out. */
     [[nodiscard]] constexpr bool qp_primal_feasible(const ColVec<Artifacts::NZ1, T>& z, const Bounds<Artifacts::NI1, T>& b) const {
-        constexpr T      skip = design::unbounded_bound<T>() / T{4};
+        constexpr T      skip = unbounded_bound<T>() / T{4};
         constexpr T      tol = T{32} * eps<T>();
         constexpr size_t last = NZ1 - 1;
         const auto       met = [](T az, T size, T beta) { return !(beta < skip) || az <= beta + (tol * (damp::abs(beta) + size)); };
@@ -1522,7 +1522,7 @@ private:
     detail::AppliedRecord<NU, T>         applied_{};           ///< The held input (the base of Δu)
     InputPreview                         u_target_{};          ///< The input target of each move: the target's input the last control used, or the one set
     bool                                 follow_target_{true}; ///< Whether Ru pulls toward the target's input (no set_input_target since clear_input_target)
-    design::QPStatus                     last_qp_status_{design::QPStatus::Success};
+    QPStatus                             last_qp_status_{QPStatus::Success};
     size_t                               last_iterations_{0};
     T                                    last_slack_{0};
     T                                    last_cost_{0};

@@ -395,7 +395,7 @@ TEST_CASE_TEMPLATE("offset-free MPC with soft output bounds, started outside the
         size_t    unsolved = 0;
         for (size_t k = 0; k < 600; ++k) {
             const auto u = controller.step(ColVec<1, T>{T{0}}, ColVec<1, T>{static_cast<T>(x(0))});
-            unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
+            unsolved += (controller.last_qp_status() != QPStatus::Success) ? 1U : 0U;
             x = plant_step(x, static_cast<double>(u) + load);
         }
         CHECK(unsolved == 0);
@@ -576,8 +576,8 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     admm.back_calculate(ColVec{2.0});
     const auto ue = exact.step(r, y);
     const auto ua = admm.step(r, y);
-    CHECK(exact.last_qp_status() == design::QPStatus::Infeasible);
-    CHECK(admm.last_qp_status() == design::QPStatus::Infeasible);
+    CHECK(exact.last_qp_status() == QPStatus::Infeasible);
+    CHECK(admm.last_qp_status() == QPStatus::Infeasible);
     CHECK(admm.last_iterations() < 1000);
     CHECK(ue == doctest::Approx(0.5));
     CHECK(ua == doctest::Approx(0.5));
@@ -586,8 +586,8 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     admm.back_calculate(ColVec{0.3});
     const auto ue2 = exact.step(r, y);
     const auto ua2 = admm.step(r, y);
-    CHECK(exact.last_qp_status() == design::QPStatus::Success);
-    CHECK(admm.last_qp_status() == design::QPStatus::Success);
+    CHECK(exact.last_qp_status() == QPStatus::Success);
+    CHECK(admm.last_qp_status() == QPStatus::Success);
     CHECK(ua2 == doctest::Approx(ue2).epsilon(1e-4));
 }
 
@@ -698,7 +698,7 @@ TEST_SUITE("offset-free MPC float runtime") {
         for (int k = 0; k < 300; ++k) {
             const float y = static_cast<float>((kHeater.C * x)(0, 0));
             u = mpc.step(ColVec{185.0f}, ColVec<1, float>{y});
-            failed_solves += (mpc.last_qp_status() != design::QPStatus::Success) ? 1 : 0;
+            failed_solves += (mpc.last_qp_status() != QPStatus::Success) ? 1 : 0;
             u_peak = std::max(u_peak, u);
             x = kHeater.A * x + kHeater.B * ColVec<1>{static_cast<double>(u)};
         }
@@ -829,7 +829,7 @@ TEST_SUITE("offset-free MPC terminal") {
         ColVec       x{0.02, 0.0};
         for (size_t k = 0; k < 300; ++k) {
             const auto u = law.step(r, ColVec<1>{x(0)});
-            CHECK(law.last_qp_status() == design::QPStatus::Success);
+            CHECK(law.last_qp_status() == QPStatus::Success);
             CHECK(u <= 1.0 + 1e-9);
             CHECK(u >= -1.0 - 1e-9);
             x = plant_step(x, u + 0.2);

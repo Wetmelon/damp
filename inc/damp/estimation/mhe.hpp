@@ -1688,7 +1688,7 @@ private:
         u_held_ = ColVec<NUT, T>{};
         x_hat_ = absolute(ColVec<NXE, T>{}); // the point, about one
         last_status_ = UpdateStatus::ok;
-        last_qp_status_ = design::QPStatus::Success;
+        last_qp_status_ = QPStatus::Success;
         last_iterations_ = 0;
         last_slack_ = T{0};
         arrival_status_ = UpdateStatus::ok;
@@ -1765,7 +1765,7 @@ public:
     constexpr void update(const ColVec<NY, T>& y) {
         if (!valid_) {
             last_status_ = UpdateStatus::refused; // no design to run: changes nothing
-            last_qp_status_ = design::QPStatus::Refused;
+            last_qp_status_ = QPStatus::Refused;
             return;
         }
         const ColVec<NUW, T> uw = window_input(u_held_);
@@ -1777,7 +1777,7 @@ public:
         const auto qp = solve_window();
         last_qp_status_ = qp.status;
         last_iterations_ = qp.iterations;
-        const bool solved = (qp.status == design::QPStatus::Success) || (qp.status == design::QPStatus::MaxIterations);
+        const bool solved = (qp.status == QPStatus::Success) || (qp.status == QPStatus::MaxIterations);
         last_status_ = solved ? UpdateStatus::ok : UpdateStatus::refused;
         if (solved) {
             for (size_t v = 0; v < NV; ++v) {
@@ -1980,7 +1980,7 @@ public:
     /** @brief Returns whether the last update gave an estimate (`ok`), or gave none and the prediction stands (`refused`). `last_qp_status()` says why. */
     constexpr UpdateStatus last_status() const { return last_status_; }
     /** @brief Returns the status of the last QP solve, or Refused for a reading given to an estimator that is not valid(). */
-    constexpr design::QPStatus last_qp_status() const { return last_qp_status_; }
+    constexpr QPStatus last_qp_status() const { return last_qp_status_; }
     /** @brief Returns the iterations of the last QP solve. */
     [[nodiscard]] constexpr size_t last_iterations() const { return last_iterations_; }
     /**
@@ -2399,7 +2399,7 @@ private:
         };
         if (!factors_) {
             decltype(solve()) none{};
-            none.status = design::QPStatus::NotPositiveDefinite;
+            none.status = QPStatus::NotPositiveDefinite;
             return none;
         }
         return solve();
@@ -2503,7 +2503,7 @@ private:
     Matrix<Result::nxw, Result::nxw, T> S_{};                           ///< The arrival covariance's factor, P = S Sᵀ (propagated with a RecursiveArrival)
     detail::ReadingNoiseScale<NY, T>    arrival_scale_{};               ///< The reciprocals of the reading factor's pivots, taken once: what the arrival's measurement update multiplies by
     UpdateStatus                        last_status_{UpdateStatus::ok}; ///< What the last update did
-    design::QPStatus                    last_qp_status_{design::QPStatus::Success};
+    QPStatus                            last_qp_status_{QPStatus::Success};
     size_t                              last_iterations_{0};
     T                                   last_slack_{0};
     UpdateStatus                        arrival_status_{UpdateStatus::ok}; ///< What the last arrival step did

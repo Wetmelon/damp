@@ -151,7 +151,7 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
         const ColVec<1> y{x_true + noise(k)};
 
         const auto x_mhe = estimator.step(y, ColVec<1>{u});
-        CHECK(estimator.last_qp_status() == design::QPStatus::Success);
+        CHECK(estimator.last_qp_status() == QPStatus::Success);
 
         kf.predict(ColVec<1>{u});
         kf.update(y);
@@ -383,7 +383,7 @@ TEST_CASE("MHE with a state pinned at zero by equal limits solves every tick") {
     size_t failed = 0;
     for (size_t k = 0; k < 40; ++k) {
         const auto x_hat = estimator.step(ColVec<1>{0.5 + (0.3 * noise(k))}, {});
-        if (estimator.last_qp_status() != design::QPStatus::Success) {
+        if (estimator.last_qp_status() != QPStatus::Success) {
             ++failed;
         }
         CHECK(damp::abs(x_hat(1)) < 1e-12);
@@ -439,7 +439,7 @@ double float_gap(const Art& art, const Deployed& deployed) {
         const double y = (0.3 * damp::sin(0.3 * static_cast<double>(k))) + noise(k);
         const auto   xd = est_d.step(ColVec<1>{y}, ColVec<1>{0.1});
         const auto   xf = est_f.step(ColVec<1, float>{static_cast<float>(y)}, ColVec<1, float>{0.1F});
-        CHECK(est_f.last_qp_status() == design::QPStatus::Success);
+        CHECK(est_f.last_qp_status() == QPStatus::Success);
         worst = damp::max(worst, (xd - xf.template as<double>()).norm());
         scale = damp::max(scale, xd.norm());
     }
@@ -513,7 +513,7 @@ TEST_CASE("MHE refuses a float deployment of noise on fewer channels than states
     MHE estimator{deployed};
     CHECK_FALSE(estimator.valid());
     estimator.update(ColVec<1, float>{0.1F});
-    CHECK(estimator.last_qp_status() == design::QPStatus::Refused); // the reading is refused, not a stale Success
+    CHECK(estimator.last_qp_status() == QPStatus::Refused); // the reading is refused, not a stale Success
 }
 
 TEST_CASE("Unconstrained MHE endpoint equals the steady-state Kalman filter") {
@@ -603,7 +603,7 @@ TEST_CASE("A StateLimits bounds only the states it lists, and the QP carries row
         const auto      a = est_one.step(y, ColVec<1>{u});
         const auto      b = est_every.step(y, ColVec<1>{u});
         (void)est_free.step(y, ColVec<1>{u});
-        CHECK(est_one.last_qp_status() == design::QPStatus::Success);
+        CHECK(est_one.last_qp_status() == QPStatus::Success);
         for (size_t w = 0; w <= 6; ++w) {
             fastest = damp::max(fastest, damp::abs(est_one.window_state(w)(1)));
         }
@@ -661,7 +661,7 @@ TEST_CASE_TEMPLATE("A StateLimits' softness is in the state's units: an end that
         damp::array<T, 40> out{};
         for (size_t k = 0; k < out.size(); ++k) {
             (void)est.step(ColVec{static_cast<T>(-0.2 + noise(k))}, ColVec{T{0}});
-            CHECK(est.last_qp_status() == design::QPStatus::Success);
+            CHECK(est.last_qp_status() == QPStatus::Success);
             out[k] = est.state()(0) / static_cast<T>(per_unit);
         }
         CHECK(est.last_slack() > T{0});

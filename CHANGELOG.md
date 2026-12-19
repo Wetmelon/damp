@@ -59,6 +59,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::kalman` and `design::observer` take a `DisturbanceLimits`, which `FixedGainObserver` and `KalmanFilter` clamp the disturbance estimate into after each update and move with `limits()` and `set_limits(lim)`, as the LQG, MPC, and MHE laws do (#549).
 - A `FixedGainObserver` of a Kalman design reports each reading's `nis()` and `log_likelihood()` against the design's innovation covariance, and takes an `InnovationGate` after the reading that rejects an outlier with nothing changed, as `KalmanFilter` does (#549).
 - `ErrorStateKalmanFilter::predict(F, dt)` takes the transition you formed, and `predict({.F, .G}, dt)` its noise input too, without a callable around them (#549).
+- `cbf_relative_degree_2(LgLf_h, Lf2_h, Lf_h, h, alpha1, alpha2)` forms the row of an exponential control barrier function of relative degree two, for a limit the command reaches through the second derivative, such as a position limit when the command is a force (#548).
 
 ### Changed
 
@@ -103,6 +104,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `design::discretize_lqr_cost(plant, kTs, LQRCost{.Q, .R})` takes the plant and the cost as the designs do and returns an `LQRCostResult`, whose `status` says why a conversion was refused, where it took bare `A`, `B`, `Q`, `R`, `Ts`, and `N` and returned an empty optional (#547).
 - Breaking: `design::dob` and `DOB` are the disturbance observer an engineer expects, Ohnishi's Pₙ⁻¹·Q on a nominal plant (they were `classical_dob` and `ClassicalDOB`, with `DOBSpec{.q_bandwidth}`), and the observer that integrates your own prediction's error is `design::innovation_dob` and `InnovationDOB`, with `InnovationDOBSpec` and `InnovationDOBResult` (#549).
 - Breaking: every estimator reads its disturbance estimate with `disturbance_estimate()`, which `ESO` and `DOB` called `disturbance()`, and `InnovationDOB` reads its last innovation with `innovation()`, in place of `state()` (#549).
+- Breaking: `project_affine`, `cbf_relative_degree_1`, `CBFConstraint`, `QPStatus`, `QPResult`, `ActiveSetResult`, `TwoSidedRows`, and `unbounded_bound` move from `design::` to `damp::`, beside `project_box` and the runtimes that report them, since they run on a tick: drop the `design::` (#548).
 
 ### Fixed
 

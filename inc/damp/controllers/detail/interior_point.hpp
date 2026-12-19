@@ -27,28 +27,28 @@ namespace detail {
 
 /** @brief The solve of design::solve_qp_interior_point, which has the method and its limits. */
 template<size_t NV, size_t NI, typename T>
-constexpr design::QPResult<NV, NI, T> interior_point(
+constexpr QPResult<NV, NI, T> interior_point(
     const Matrix<NV, NV, T>& H,
     const ColVec<NV, T>&     f,
     const Matrix<NI, NV, T>& A,
     const ColVec<NI, T>&     b,
     size_t                   max_iterations
 ) {
-    constexpr T big = design::unbounded_bound<T>();
+    constexpr T big = unbounded_bound<T>();
     constexpr T skip_threshold = big / T{4};
     constexpr T sigma = static_cast<T>(0.1); // centering
     constexpr T tau = static_cast<T>(0.995); // fraction to boundary
     // Residuals are tested relative to the terms that form them (scale-invariant).
     const T tol = damp::sqrt(eps<T>());
 
-    design::QPResult<NV, NI, T> result{};
+    QPResult<NV, NI, T> result{};
 
     // Active-row mask (sentinel rows are absent from the problem; a NaN bound is not one).
     damp::array<bool, NI> active{};
     size_t                m = 0;
     for (size_t i = 0; i < NI; ++i) {
         if (!damp::isfinite(b(i))) {
-            result.status = design::QPStatus::NonFinite;
+            result.status = QPStatus::NonFinite;
             return result;
         }
         active[i] = (b(i) < skip_threshold);
@@ -63,14 +63,14 @@ constexpr design::QPResult<NV, NI, T> interior_point(
     ColVec<NV, T> x = -mat::backward_substitute_transpose(L_opt.value(), mat::forward_substitute(L_opt.value(), f));
     for (size_t v = 0; v < NV; ++v) {
         if (!damp::isfinite(x(v))) {
-            result.status = design::QPStatus::NonFinite; // a non-finite H or f
+            result.status = QPStatus::NonFinite; // a non-finite H or f
             return result;
         }
     }
 
     if (m == 0) {
         result.x = x;
-        result.status = design::QPStatus::Success;
+        result.status = QPStatus::Success;
         result.success = true;
         T obj = T{0};
         for (size_t r = 0; r < NV; ++r) {
@@ -146,11 +146,11 @@ constexpr design::QPResult<NV, NI, T> interior_point(
         mu /= static_cast<T>(m);
 
         if (!damp::isfinite(r_sum + mu)) {
-            result.status = design::QPStatus::NonFinite; // a non-finite row of A, or an iterate: the tests below could read it as converged
+            result.status = QPStatus::NonFinite; // a non-finite row of A, or an iterate: the tests below could read it as converged
             break;
         }
         if (dual_ok && primal_ok && (static_cast<T>(m) * mu <= tol * gap_scale)) {
-            result.status = design::QPStatus::Success;
+            result.status = QPStatus::Success;
             result.success = true;
             break;
         }
@@ -179,7 +179,7 @@ constexpr design::QPResult<NV, NI, T> interior_point(
         }
         const auto M_chol = mat::cholesky(M);
         if (!M_chol) {
-            result.status = design::QPStatus::Degenerate;
+            result.status = QPStatus::Degenerate;
             break;
         }
         const ColVec<NV, T> dx = mat::backward_substitute_transpose(M_chol.value(), mat::forward_substitute(M_chol.value(), rhs));
@@ -211,7 +211,7 @@ constexpr design::QPResult<NV, NI, T> interior_point(
         if (step < static_cast<T>(1.0e-10)) {
             ++stalls;
             if (stalls >= 3) {
-                result.status = design::QPStatus::Infeasible;
+                result.status = QPStatus::Infeasible;
                 break;
             }
         } else {
@@ -230,9 +230,9 @@ constexpr design::QPResult<NV, NI, T> interior_point(
         result.iterations = it + 1;
     }
 
-    if (result.status == design::QPStatus::NonFinite || !all_finite(x)) {
-        design::QPResult<NV, NI, T> refused{}; // no solution: x, λ and the objective zero
-        refused.status = design::QPStatus::NonFinite;
+    if (result.status == QPStatus::NonFinite || !all_finite(x)) {
+        QPResult<NV, NI, T> refused{}; // no solution: x, λ and the objective zero
+        refused.status = QPStatus::NonFinite;
         refused.iterations = result.iterations;
         return refused;
     }

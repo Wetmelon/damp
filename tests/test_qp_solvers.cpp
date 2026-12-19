@@ -120,10 +120,10 @@ TEST_CASE("warm-start policy solves on two-sided rows and hands back its active 
     //! Box limits on two variables, each l ≤ aᵢᵀz ≤ u in one row with a softness of its own per
     //! side on the slack, as design::mpc writes them, and the slack's own row. The answer is the
     //! cold solve's on both sides written as rows aᵀz ≤ b, side for side.
-    const Matrix<3, 3>               H{{2.0, 0.5, 0.0}, {0.5, 1.0, 0.0}, {0.0, 0.0, 200.0}};
-    const ColVec<3>                  f{-4.0, 3.0, 0.0};
-    constexpr double                 big = design::unbounded_bound<double>();
-    const design::TwoSidedRows<3, 3> rows{.A = {{1.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}}, .lower_offset = {-1.5, 0.0, 0.0}};
+    const Matrix<3, 3>       H{{2.0, 0.5, 0.0}, {0.5, 1.0, 0.0}, {0.0, 0.0, 200.0}};
+    const ColVec<3>          f{-4.0, 3.0, 0.0};
+    constexpr double         big = unbounded_bound<double>();
+    const TwoSidedRows<3, 3> rows{.A = {{1.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}}, .lower_offset = {-1.5, 0.0, 0.0}};
     CHECK(rows.one_sided() == Matrix{{1.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}, {-1.0, 0.0, -0.5}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}});
     for (const double width : {0.2, 0.6, 1.0, 5.0}) {
         const Bounds<3>                    b{.lower = {-width, -width, -big}, .upper = {width, width, 0.0}};
@@ -147,10 +147,10 @@ TEST_CASE("warm-start policy solves on two-sided rows and hands back its active 
     }
     // A NaN in a row, in its lower side's softness or in either bound refuses the solve.
     const Bounds<3> box{.lower = {-0.2, -0.2, -big}, .upper = {0.2, 0.2, 0.0}};
-    const auto      refuses = [&](const design::TwoSidedRows<3, 3>& r, const Bounds<3>& b) {
+    const auto      refuses = [&](const TwoSidedRows<3, 3>& r, const Bounds<3>& b) {
         WarmStartActiveSetSolver::On<3, 3> warm{};
         const auto                         res = warm.solve_active_set(H, f, r, b, 50);
-        CHECK(res.status == design::QPStatus::NonFinite);
+        CHECK(res.status == QPStatus::NonFinite);
         CHECK(res.active == 0);
     };
     auto bad_row = rows;
@@ -167,12 +167,12 @@ TEST_CASE("warm-start policy solves on two-sided rows and hands back its active 
 
 TEST_CASE_TEMPLATE("a two-sided row with nothing but its coefficients holds both its sides, on the last variable too (#494)", T, float, double) {
     const Matrix<2, 2, T>                 H = Matrix<2, 2, T>::identity();
-    const design::TwoSidedRows<2, 1, T>   rows{.A = {{T{0}, T{1}}}};
+    const TwoSidedRows<2, 1, T>           rows{.A = {{T{0}, T{1}}}};
     const Bounds<1, T>                    b{.lower = {T{-1}}, .upper = {T{1}}};
     WarmStartActiveSetSolver::On<2, 1, T> solver{};
     for (const T f : {T{5}, T{-5}}) {
         const auto res = solver.solve_active_set(H, ColVec<2, T>{T{0}, f}, rows, b, 10);
-        REQUIRE(res.status == design::QPStatus::Success);
+        REQUIRE(res.status == QPStatus::Success);
         CHECK(res.x(1) == doctest::Approx((f > T{0}) ? -1.0 : 1.0));
     }
 }
@@ -182,7 +182,7 @@ struct RowsAddress {
     const void* rows{nullptr};
 
     template<size_t NV, size_t NI, typename T>
-    design::QPResult<NV, NI, T> operator()(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Matrix<NI, NV, T>& A, const ColVec<NI, T>& b, size_t max_iterations) {
+    QPResult<NV, NI, T> operator()(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Matrix<NI, NV, T>& A, const ColVec<NI, T>& b, size_t max_iterations) {
         rows = &A;
         return ActiveSetSolver{}(H, f, A, b, max_iterations);
     }
@@ -209,8 +209,8 @@ TEST_CASE_TEMPLATE("a solver policy named without a size runs an MPC and an MHE 
             const ColVec<1, T> y{m(0)};
             const auto         xh = reference.step(y, ColVec<1, T>{u});
             CHECK((estimator.step(y, ColVec<1, T>{u}) - xh).norm() <= static_cast<T>(tol));
-            CHECK(controller.last_qp_status() == design::QPStatus::Success);
-            CHECK(estimator.last_qp_status() == design::QPStatus::Success);
+            CHECK(controller.last_qp_status() == QPStatus::Success);
+            CHECK(estimator.last_qp_status() == QPStatus::Success);
             x = plant.A * x + plant.B * ColVec<1>{static_cast<double>(u)};
         }
     };
@@ -241,10 +241,10 @@ TEST_CASE_TEMPLATE("two-sided rows in the active set agree with their one-sided 
         state ^= state << 5U;
         return static_cast<T>((static_cast<double>(state) / 2147483648.0) - 1.0);
     };
-    constexpr T big = design::unbounded_bound<T>();
+    constexpr T big = unbounded_bound<T>();
     for (size_t problem = 0; problem < 20; ++problem) {
-        design::TwoSidedRows<5, 8, T> rows{};
-        Matrix<5, 5, T>               H{};
+        TwoSidedRows<5, 8, T> rows{};
+        Matrix<5, 5, T>       H{};
         for (size_t i = 0; i < 4; ++i) {
             H(i, i) = T{1} + (T{3} * damp::abs(draw()));
         }
@@ -273,8 +273,8 @@ TEST_CASE_TEMPLATE("two-sided rows in the active set agree with their one-sided 
             b.upper(7) = T{0};
             const auto two = warm.solve_active_set(H, f, rows, b, 200);
             const auto one = design::solve_qp(H, f, rows.one_sided(), rows.one_sided_bounds(b), 200);
-            REQUIRE(two.status == design::QPStatus::Success);
-            REQUIRE(one.status == design::QPStatus::Success);
+            REQUIRE(two.status == QPStatus::Success);
+            REQUIRE(one.status == QPStatus::Success);
             for (size_t v = 0; v < 5; ++v) {
                 CHECK(within_ulps(two.x(v), one.x(v), T{4096}, T{8}));
             }
@@ -409,7 +409,7 @@ TEST_CASE("ADMM adapts ρ, so a QP of any scale converges, from any ρ (#508)") 
         CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{AdmmSettings<double>{.rho = rho}}}(qp.H, qp.f, qp.A, qp.b, 1000).success);
     }
     const AdmmSettings<double> fixed{.rho = 1e5, .adapt_every = 0}; // kept as given
-    CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{fixed}}(qp.H, qp.f, qp.A, qp.b, 1000).status == design::QPStatus::MaxIterations);
+    CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{fixed}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::MaxIterations);
 }
 
 TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own iteration budget (#508)", T, float, double) {
@@ -437,7 +437,7 @@ TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own i
             exact.step(ColVec{static_cast<T>(y)}, ColVec{static_cast<T>(u)});
             admm.step(ColVec{static_cast<T>(y)}, ColVec{static_cast<T>(u)});
             if (k >= 5) {
-                capped += (admm.last_qp_status() == design::QPStatus::Success) ? 0 : 1;
+                capped += (admm.last_qp_status() == QPStatus::Success) ? 0 : 1;
                 worst = damp::max(worst, static_cast<double>((admm.state() - exact.state()).norm()));
             }
         }
@@ -481,15 +481,15 @@ TEST_CASE("ADMM certifies a primal-infeasible QP from its dual iterate differenc
     AdmmSolver<>::On<2, 4> solver{};
     const auto             res = solver(qp.H, qp.f, A, b, 4000);
     CHECK(!res.success);
-    CHECK(res.status == design::QPStatus::Infeasible);
+    CHECK(res.status == QPStatus::Infeasible);
     CHECK(res.iterations < 200); // certified long before the 4000-iteration budget
-    CHECK(design::solve_qp(qp.H, qp.f, A, b).status == design::QPStatus::Infeasible);
+    CHECK(design::solve_qp(qp.H, qp.f, A, b).status == QPStatus::Infeasible);
 
     // The certificate clears the warm start: the next feasible solve (same A,
     // row 3 disabled) runs as on a fresh solver: the same iterations, and the same
     // iterate up to rounding (the two calls are inlined at different sites, which
     // -ffast-math and FMA contraction may round differently).
-    const ColVec<4> b_ok{2.0, 2.0, 3.0, design::unbounded_bound<double>()};
+    const ColVec<4> b_ok{2.0, 2.0, 3.0, unbounded_bound<double>()};
     const auto      after = solver(qp.H, qp.f, A, b_ok, 4000);
     const auto      fresh = design::solve_qp_admm(qp.H, qp.f, A, b_ok);
     REQUIRE(after.success);
@@ -506,7 +506,7 @@ TEST_CASE("ADMM primal certificate: contradictory bounds, and one infeasible var
     const Matrix A1{{1.0}, {-1.0}};
     const ColVec b1{-1.0, -1.0}; // x <= -1 and x >= 1
     const auto   one = design::solve_qp_admm(H1, f1, A1, b1);
-    CHECK(one.status == design::QPStatus::Infeasible);
+    CHECK(one.status == QPStatus::Infeasible);
     CHECK(one.iterations < 10);
 
     // x1 infeasible as above; x2 pushed onto its bound x2 <= 1, whose multiplier settles.
@@ -515,14 +515,14 @@ TEST_CASE("ADMM primal certificate: contradictory bounds, and one infeasible var
     const Matrix A2{{1.0, 0.0}, {-1.0, 0.0}, {0.0, 1.0}};
     const ColVec b2{-1.0, -1.0, 1.0};
     const auto   two = design::solve_qp_admm(H2, f2, A2, b2);
-    CHECK(two.status == design::QPStatus::Infeasible);
+    CHECK(two.status == QPStatus::Infeasible);
     CHECK(two.iterations < 400);
 
     // Scaling a row (aᵢ, bᵢ) or the whole problem leaves the certificate in place.
     const Matrix A1s{{1.0e3}, {-1.0}};
     const ColVec b1s{-1.0e3, -1.0};
-    CHECK(design::solve_qp_admm(H1, f1, A1s, b1s).status == design::QPStatus::Infeasible);
-    CHECK(design::solve_qp_admm(H2, f2, A2 * 1.0e4, b2 * 1.0e4).status == design::QPStatus::Infeasible);
+    CHECK(design::solve_qp_admm(H1, f1, A1s, b1s).status == QPStatus::Infeasible);
+    CHECK(design::solve_qp_admm(H2, f2, A2 * 1.0e4, b2 * 1.0e4).status == QPStatus::Infeasible);
 }
 
 TEST_CASE("ADMM certifies a dual-infeasible (unbounded) QP from its primal iterate difference") {
@@ -533,7 +533,7 @@ TEST_CASE("ADMM certifies a dual-infeasible (unbounded) QP from its primal itera
     const ColVec       b_lp{1.0};
     const auto         lp = design::solve_qp_admm(H0, f_lp, A_lp, b_lp);
     CHECK(!lp.success);
-    CHECK(lp.status == design::QPStatus::Unbounded);
+    CHECK(lp.status == QPStatus::Unbounded);
 
     // Semidefinite H with a coupled null direction: ½(x1 − x2)² − x1 − 2x2 with
     // x1 − x2 <= 1 and x1 >= 0 decreases without bound along (1, 1).
@@ -542,11 +542,11 @@ TEST_CASE("ADMM certifies a dual-infeasible (unbounded) QP from its primal itera
     const Matrix A{{1.0, -1.0}, {-1.0, 0.0}};
     const ColVec b{1.0, 0.0};
     const auto   res = design::solve_qp_admm(H, f, A, b);
-    CHECK(res.status == design::QPStatus::Unbounded);
+    CHECK(res.status == QPStatus::Unbounded);
     CHECK(res.iterations < 200);
     // The factoring solvers cannot factor this H.
-    CHECK(design::solve_qp(H, f, A, b).status == design::QPStatus::NotPositiveDefinite);
-    CHECK(design::solve_qp_interior_point(H, f, A, b).status == design::QPStatus::NotPositiveDefinite);
+    CHECK(design::solve_qp(H, f, A, b).status == QPStatus::NotPositiveDefinite);
+    CHECK(design::solve_qp_interior_point(H, f, A, b).status == QPStatus::NotPositiveDefinite);
 }
 
 TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
@@ -597,8 +597,8 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     admm.back_calculate(ColVec{2.0});
     const auto ue = exact.step(r, x);
     const auto ua = admm.step(r, x);
-    CHECK(exact.last_qp_status() == design::QPStatus::Infeasible);
-    CHECK(admm.last_qp_status() == design::QPStatus::Infeasible);
+    CHECK(exact.last_qp_status() == QPStatus::Infeasible);
+    CHECK(admm.last_qp_status() == QPStatus::Infeasible);
     CHECK(admm.last_iterations() < 2000); // was the whole 20000 budget, reported as MaxIterations
     CHECK(ue == doctest::Approx(0.5));
     CHECK(ua == doctest::Approx(0.5));
@@ -607,8 +607,8 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     admm.back_calculate(ColVec{0.3});
     const auto ue2 = exact.step(r, x);
     const auto ua2 = admm.step(r, x);
-    CHECK(exact.last_qp_status() == design::QPStatus::Success);
-    CHECK(admm.last_qp_status() == design::QPStatus::Success);
+    CHECK(exact.last_qp_status() == QPStatus::Success);
+    CHECK(admm.last_qp_status() == QPStatus::Success);
     CHECK(ua2 == doctest::Approx(ue2).epsilon(1e-6));
 }
 
@@ -629,7 +629,7 @@ TEST_CASE("interior point returns the unconstrained minimum on sentinel rows") {
     const QuadprogExample qp;
     ColVec<3>             b_open{};
     for (size_t i = 0; i < 3; ++i) {
-        b_open(i) = design::unbounded_bound<double>();
+        b_open(i) = unbounded_bound<double>();
     }
     const auto res = design::solve_qp_interior_point(qp.H, qp.f, qp.A, b_open);
     REQUIRE(res.success);
@@ -645,7 +645,7 @@ TEST_CASE("interior point flags an infeasible constraint set") {
 
     const auto res = design::solve_qp_interior_point(H, f, A, b, 100);
     CHECK(!res.success);
-    CHECK(res.status != design::QPStatus::Success);
+    CHECK(res.status != QPStatus::Success);
 }
 
 TEST_CASE("interior-point solver policy drives the MPC like the active-set default") {
@@ -678,7 +678,7 @@ TEST_CASE("MIQP matches the continuous solve when the relaxation is integral") {
     const auto   H = Matrix<2, 2>::identity();
     const ColVec f{-3.0, 2.0};
     Matrix       A{{1.0, 0.0}};
-    ColVec<1>    b{design::unbounded_bound<double>()};
+    ColVec<1>    b{unbounded_bound<double>()};
 
     damp::array<bool, 2> all_int{};
     all_int[0] = true;
@@ -686,7 +686,7 @@ TEST_CASE("MIQP matches the continuous solve when the relaxation is integral") {
 
     const auto mi = design::solve_miqp(H, f, A, b, all_int);
     REQUIRE(mi.success);
-    CHECK(mi.status == design::QPStatus::Success);
+    CHECK(mi.status == QPStatus::Success);
     CHECK(mi.x(0) == doctest::Approx(3.0));
     CHECK(mi.x(1) == doctest::Approx(-2.0));
     CHECK(mi.iterations == 1); // root relaxation only
@@ -706,7 +706,7 @@ TEST_CASE("MIQP branches to the best lattice point under a coupling constraint")
 
     const auto mi = design::solve_miqp(H, f, A, b, all_int);
     REQUIRE(mi.success);
-    CHECK(mi.status == design::QPStatus::Success);
+    CHECK(mi.status == QPStatus::Success);
     CHECK(mi.x(0) == doctest::Approx(2.0));
     CHECK(mi.x(1) == doctest::Approx(1.0));
     CHECK(mi.iterations > 1); // branching actually happened
@@ -717,7 +717,7 @@ TEST_CASE("MIQP handles mixed integer and continuous variables") {
     const auto   H = Matrix<2, 2>::identity();
     const ColVec f{-0.6, -0.7};
     Matrix       A{{1.0, 0.0}};
-    ColVec<1>    b{design::unbounded_bound<double>()};
+    ColVec<1>    b{unbounded_bound<double>()};
 
     damp::array<bool, 2> mask{};
     mask[0] = true;
@@ -740,7 +740,7 @@ TEST_CASE("MIQP proves infeasibility when no lattice point fits") {
 
     const auto mi = design::solve_miqp(H, f, A, b, mask);
     CHECK(!mi.success);
-    CHECK(mi.status == design::QPStatus::Infeasible);
+    CHECK(mi.status == QPStatus::Infeasible);
 }
 
 TEST_CASE_TEMPLATE("MIQP reports an H that is not positive definite as solve_qp does (#515)", T, float, double) {
@@ -750,7 +750,7 @@ TEST_CASE_TEMPLATE("MIQP reports an H that is not positive definite as solve_qp 
         const Matrix<2, 2, T> H{{T{1}, T{0}}, {T{0}, h}};
         const auto            mi = design::solve_miqp(H, ColVec<2, T>{T{1}, T{1}}, A, ColVec<1, T>{T{3}}, damp::array<bool, 2>{true, true});
         CHECK_FALSE(mi.success);
-        CHECK(mi.status == design::QPStatus::NotPositiveDefinite);
+        CHECK(mi.status == QPStatus::NotPositiveDefinite);
         CHECK(mi.status == design::solve_qp(H, ColVec<2, T>{T{1}, T{1}}, A, ColVec<1, T>{T{3}}).status);
     }
 }
@@ -768,7 +768,7 @@ TEST_CASE_TEMPLATE("ADMM refuses a setting out of its range (#515)", T, float, d
     //! With α = 3 this QP ran off to x = −3e60 and ended as MaxIterations.
     for (const AdmmSettings<T>& bad : {AdmmSettings<T>{.alpha = T{3}}, AdmmSettings<T>{.alpha = T{2}}, AdmmSettings<T>{.alpha = T{0}}, AdmmSettings<T>{.rho = T{0}}, AdmmSettings<T>{.rho = T{-1}}, AdmmSettings<T>{.sigma = T{-1}}, AdmmSettings<T>{.eps_abs = T{-1}}, AdmmSettings<T>{.eps_rel = T{-1}}, AdmmSettings<T>{.eps_infeasible = T{-1}}}) {
         const auto res = solve(bad);
-        CHECK(res.status == design::QPStatus::Refused);
+        CHECK(res.status == QPStatus::Refused);
         CHECK_FALSE(res.success);
         CHECK(res.x(0) == T{0});
     }
@@ -786,13 +786,13 @@ TEST_CASE("alternative solvers are constexpr") {
     constexpr auto admm = design::solve_qp_admm(qp.H, qp.f, qp.A, qp.b);
     static_assert(admm.success);
     constexpr auto admm_infeasible = design::solve_qp_admm(Matrix{{1.0}}, ColVec{0.0}, Matrix{{1.0}, {-1.0}}, ColVec{-1.0, -1.0});
-    static_assert(admm_infeasible.status == design::QPStatus::Infeasible);
+    static_assert(admm_infeasible.status == QPStatus::Infeasible);
 
     constexpr auto mi = [] {
         constexpr auto       H = Matrix{{1.0}};
         constexpr ColVec     f{-1.4};
         constexpr Matrix     A{{1.0}};
-        constexpr ColVec<1>  b{design::unbounded_bound<double>()};
+        constexpr ColVec<1>  b{unbounded_bound<double>()};
         damp::array<bool, 1> mask{};
         mask[0] = true;
         return design::solve_miqp(H, f, A, b, mask);
@@ -818,13 +818,13 @@ TEST_CASE("interior-point QP is invariant to scaling the cost") {
 TEST_CASE("ADMM reports a NaN input as NonFinite and its warm start recovers on finite data") {
     //! The residual maxima dropped the NaN: Success at iteration 1, and x = NaN on every later
     //! call until reset().
-    const QuadprogExample        qp;
-    AdmmSolver<>::On<2, 3>       solver;
-    const ColVec<3>              b_nan{2.0, runtime_nan(), 3.0};
-    const design::QPResult<2, 3> bad = solver(qp.H, qp.f, qp.A, b_nan, 1000);
-    CHECK(bad.status == design::QPStatus::NonFinite);
+    const QuadprogExample  qp;
+    AdmmSolver<>::On<2, 3> solver;
+    const ColVec<3>        b_nan{2.0, runtime_nan(), 3.0};
+    const QPResult<2, 3>   bad = solver(qp.H, qp.f, qp.A, b_nan, 1000);
+    CHECK(bad.status == QPStatus::NonFinite);
     CHECK_FALSE(bad.success);
-    const design::QPResult<2, 3> good = solver(qp.H, qp.f, qp.A, qp.b, 1000);
+    const QPResult<2, 3> good = solver(qp.H, qp.f, qp.A, qp.b, 1000);
     REQUIRE(good.success);
     CHECK(good.x(0) == doctest::Approx(2.0 / 3.0).epsilon(1e-6));
     CHECK(good.x(1) == doctest::Approx(4.0 / 3.0).epsilon(1e-6));
@@ -840,7 +840,7 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
     const ColVec<3, T>    b{T{2}, T{2}, T{3}};
     const auto            zero = [](T v) { return damp::isfinite(v) && v == T{0}; }; // the bits first: NaN == 0 may read true
     const auto            refused = [&zero](const auto& res) {
-        return res.status == design::QPStatus::NonFinite && !res.success && mat::all_of(res.x, zero) && mat::all_of(res.lambda, zero)
+        return res.status == QPStatus::NonFinite && !res.success && mat::all_of(res.x, zero) && mat::all_of(res.lambda, zero)
             && zero(res.objective);
     };
     for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
@@ -885,8 +885,8 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
         CHECK(admm(H, f, A, b, 4000).success);
 
         // The action governor's projection (solve_qp) fails closed on a bad bound.
-        const auto projected = design::project_affine(ColVec<2, T>{T{3}, T{3}}, A, b_bad);
-        CHECK(projected.status == design::QPStatus::NonFinite);
+        const auto projected = project_affine(ColVec<2, T>{T{3}, T{3}}, A, b_bad);
+        CHECK(projected.status == QPStatus::NonFinite);
         CHECK_FALSE(projected.success);
 
         // A tolerance reaches a comparison too: a NaN one could pass ADMM's convergence test on the
@@ -907,11 +907,11 @@ TEST_CASE("ActionGovernor::as keeps a NaN or ±Inf bound one, and the converted 
         auto                               narrow = gov.as<float>();
         CHECK_FALSE(damp::isfinite(narrow.limits().b(1)));
         const auto res = narrow.filter(ColVec<2, float>{3.0F, 3.0F});
-        CHECK(res.status == design::QPStatus::NonFinite);
+        CHECK(res.status == QPStatus::NonFinite);
         CHECK_FALSE(res.success);
     }
-    auto sound = ActionGovernor<2, 3, double>{A, ColVec<3>{2.0, design::unbounded_bound<double>(), 3.0}}.as<float>();
-    CHECK(sound.limits().b(1) == design::unbounded_bound<float>());
+    auto sound = ActionGovernor<2, 3, double>{A, ColVec<3>{2.0, unbounded_bound<double>(), 3.0}}.as<float>();
+    CHECK(sound.limits().b(1) == unbounded_bound<float>());
     CHECK(sound.filter(ColVec<2, float>{3.0F, 3.0F}).success);
 }
 
@@ -986,7 +986,7 @@ TEST_CASE("float MIQP solves at 1e4, where a bound sits inside the relaxation's 
     const ColVec<1, float>    b{(2.0F * t) + 0.1F};
     const auto                mi = design::solve_miqp(H, f, A, b, damp::array<bool, 2>{true, true});
     REQUIRE(mi.success);
-    CHECK(mi.status == design::QPStatus::Success);
+    CHECK(mi.status == QPStatus::Success);
     CHECK(mi.x(0) == 9999.0F);
     CHECK(mi.x(1) == 10000.0F);
 }
@@ -997,7 +997,7 @@ TEST_CASE("float MIQP does not take a half-integer at 1.5e5 as integral") {
     const Matrix<4, 4, float> H = Matrix<4, 4, float>::identity();
     const ColVec              f{-150000.5F, 0.0F, 0.0F, 0.0F};
     const Matrix<1, 4, float> A{};
-    const ColVec<1, float>    b{design::unbounded_bound<float>()};
+    const ColVec<1, float>    b{unbounded_bound<float>()};
     const auto                mi = design::solve_miqp(H, f, A, b, damp::array<bool, 4>{true, true, true, true});
     REQUIRE(mi.success);
     CHECK((mi.x(0) == 150000.0F || mi.x(0) == 150001.0F));
@@ -1009,7 +1009,7 @@ TEST_CASE("MIQP refuses non-finite data") {
     const ColVec<2>    f{runtime_nan(), -1.0};
     const Matrix       A{{1.0, 1.0}};
     const auto         mi = design::solve_miqp(H, f, A, ColVec{2.0}, damp::array<bool, 2>{true, true});
-    CHECK(mi.status == design::QPStatus::NonFinite);
+    CHECK(mi.status == QPStatus::NonFinite);
     CHECK_FALSE(mi.success);
 }
 

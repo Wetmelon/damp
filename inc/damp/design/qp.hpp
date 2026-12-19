@@ -89,7 +89,7 @@ template<typename T>
  *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b,
  * @f]
  * with H symmetric positive definite, so the minimizer is unique. A row whose bound is at or above
- * `design::unbounded_bound()`/4 is skipped, so a fixed set of rows can hold optional limits.
+ * `unbounded_bound()`/4 is skipped, so a fixed set of rows can hold optional limits.
  *
  * It runs in constant expressions and on target, without allocating. Four functions solve this problem:
  *
@@ -148,7 +148,7 @@ template<typename T>
  * and an update of the orthogonal factors of the active normals. Those factors resolve a nearly
  * dependent constraint in single precision, where a Cholesky factor of their Gram matrix does not.
  *
- * @see design::unbounded_bound(), WarmStartActiveSetSolver
+ * @see unbounded_bound(), WarmStartActiveSetSolver
  * @see "A numerically stable dual method for solving strictly convex quadratic programs"
  *      (Goldfarb & Idnani, 1983), Mathematical Programming 27, https://doi.org/10.1007/BF02591962
  * @see "Numerical Optimization" (Nocedal & Wright, 2006), §16.5
@@ -240,7 +240,7 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b,
  * @f]
  * with H symmetric positive semidefinite. A row whose bound is at or above
- * `design::unbounded_bound()`/4 is skipped.
+ * `unbounded_bound()`/4 is skipped.
  *
  * Pick it when H is singular, or when an answer to the tolerance of `settings` is accurate enough.
  * `design::solve_qp` is exact, and is the one to start with: its page compares the four QP solvers. A
@@ -314,7 +314,7 @@ constexpr QPResult<NV, NI, T> solve_qp_admm(
  * @f[
  *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b.
  * @f]
- * A row whose bound is at or above `design::unbounded_bound()`/4 is skipped.
+ * A row whose bound is at or above `unbounded_bound()`/4 is skipped.
  *
  * Pick it when many constraints bind at once, where an active-set method takes a step for each, or
  * when a solve that runs out of iterations must still come close to feasible. `design::solve_qp` is

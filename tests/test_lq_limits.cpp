@@ -1472,7 +1472,7 @@ TEST_SUITE("LQ limits") {
         REQUIRE(law.set_limits(mpc_lim));
         CHECK(lqr.control() == 0.1);
         CHECK(law.control() == doctest::Approx(0.1).epsilon(1e-12));
-        CHECK(law.last_qp_status() == design::QPStatus::Success);
+        CHECK(law.last_qp_status() == QPStatus::Success);
 
         lq_lim.actuator = {.lower = 0.1, .upper = -0.1};
         mpc_lim.actuator = {.lower = 0.1, .upper = -0.1};

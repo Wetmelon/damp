@@ -1814,6 +1814,6 @@ TEST_SUITE("NaN guards") {
         CHECK(law.limits().output.upper(0) == T{2});
         CHECK(of_law.limits().disturbance.upper(0) == mpc_dist_before.disturbance.upper(0));
         static_cast<void>(law.step(ColVec<1, T>{T{1}}, ColVec<2, T>{}));
-        CHECK(law.last_qp_status() == design::QPStatus::Success);
+        CHECK(law.last_qp_status() == QPStatus::Success);
     }
 }

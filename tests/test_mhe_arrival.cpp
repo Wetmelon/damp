@@ -266,7 +266,7 @@ TEST_CASE("A StateLimits on a delayed design bounds the plant's states at every 
         x_true = (model->A * x_true) + (model->B * ColVec<1>{u});
         const ColVec<1> y{(model->C * x_true)(0) + (0.3 * noise(k))};
         (void)est.step(y, ColVec<1>{u});
-        CHECK(est.last_qp_status() == design::QPStatus::Success);
+        CHECK(est.last_qp_status() == QPStatus::Success);
         for (size_t w = 0; w <= 8; ++w) {
             fastest = damp::max(fastest, damp::abs(est.window_state(w)(1)));
         }
@@ -291,7 +291,7 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
         const ColVec<1> y{(model->C * x_true)(0) + (0.3 * noise(k))};
         const auto      x_fused = fused.step(y, ColVec<1>{u_prev});
         split.update(y); // update → control → write → predict
-        CHECK(split.last_qp_status() == design::QPStatus::Success);
+        CHECK(split.last_qp_status() == QPStatus::Success);
         CHECK(within_ulps(split.state(), x_fused, 64.0, x_fused.norm() + 1.0));
 
         const double u = (-0.8 * split.state()(0)) - (1.2 * split.state()(1)) + (0.1 * damp::sin(0.4 * static_cast<double>(k)));
@@ -308,7 +308,7 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
     MHE<2, 1, 1, 8, double, 1, 2> none{};
     none.predict(ColVec<1>{1.0});
     none.update(ColVec<1>{1.0});
-    CHECK(none.last_qp_status() == design::QPStatus::Refused);
+    CHECK(none.last_qp_status() == QPStatus::Refused);
     CHECK(none.state() == ColVec<4>{});
 }
 
@@ -371,7 +371,7 @@ TEST_CASE("A RecursiveArrival from P∞ is the steady-state estimator, to roundi
         const auto      xb = b.step(y, {});
         const auto      xc = c.step(y, {});
         CHECK(b.last_arrival_status() == UpdateStatus::ok);
-        CHECK(c.last_qp_status() == design::QPStatus::Success);
+        CHECK(c.last_qp_status() == QPStatus::Success);
         worst = damp::max(worst, (xa - xb).norm());
         worst_policy = damp::max(worst_policy, (xb - xc).norm());
     }
@@ -416,8 +416,8 @@ TEST_CASE_TEMPLATE("The window grows from the first sample: with no limit active
             recursive.update(y);
             observer.update(y);
             kf.update(y);
-            REQUIRE(steady.last_qp_status() == design::QPStatus::Success);
-            REQUIRE(recursive.last_qp_status() == design::QPStatus::Success);
+            REQUIRE(steady.last_qp_status() == QPStatus::Success);
+            REQUIRE(recursive.last_qp_status() == QPStatus::Success);
             CHECK(static_cast<double>((steady.state() - observer.state()).norm()) < tol);
             CHECK(static_cast<double>((recursive.state() - kf.state()).norm()) < tol);
         }
@@ -436,7 +436,7 @@ TEST_CASE("A window still filling holds the limits where it has a sample, and re
         const ColVec y{-0.2};
         const double xa = a.step(y, {})(0);
         const double xb = b.step(y, {})(0);
-        CHECK(a.last_qp_status() == design::QPStatus::Success);
+        CHECK(a.last_qp_status() == QPStatus::Success);
         CHECK(xa >= 0.0);
         CHECK(within_ulps(xa, xb, 4096.0, 1.0));
         if (k < 8) {
@@ -536,11 +536,11 @@ TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not f
             (void)twin.step(y_true, u);
             est.predict(u_est);
             est.update(y);
-            const bool solved = (est.last_qp_status() == design::QPStatus::Success) || (est.last_qp_status() == design::QPStatus::MaxIterations);
+            const bool solved = (est.last_qp_status() == QPStatus::Success) || (est.last_qp_status() == QPStatus::MaxIterations);
             CHECK(est.last_status() == (solved ? UpdateStatus::ok : UpdateStatus::refused)); // as on a Kalman filter: the estimate took its reading, or the prediction stands
             if (k >= 20 && k <= 28) {                                                        // the NaN reading is in the window: no QP, the prediction stands
                 CHECK_FALSE(solved);
-                CHECK(est.last_qp_status() == design::QPStatus::NonFinite);
+                CHECK(est.last_qp_status() == QPStatus::NonFinite);
                 CHECK(damp::isfinite(est.state()(0)));
             } else if (k >= 50 && k <= 57) { // the NaN input is in the window
                 CHECK_FALSE(solved);
@@ -586,7 +586,7 @@ TEST_CASE("A delayed MHE deploys in float: the input's delay states cost the win
         const ColVec<1> y{(model->C * x_true)(0) + (0.3 * noise(k))};
         const auto      xd = est_d.step(y, ColVec<1>{u});
         const auto      xf = est_f.step(ColVec<1, float>{static_cast<float>(y(0))}, ColVec<1, float>{static_cast<float>(u)});
-        CHECK(est_f.last_qp_status() == design::QPStatus::Success);
+        CHECK(est_f.last_qp_status() == QPStatus::Success);
         worst = damp::max(worst, (xd - xf.as<double>()).norm());
         x_true = (model->A * x_true) + (model->B * ColVec<1>{u});
     }
@@ -789,7 +789,7 @@ TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturban
         const ColVec<1> y{(model->C * x_true)(0) + (0.05 * noise(k))};
         (void)free.step(y, ColVec<1>{u});
         (void)capped.step(y, ColVec<1>{u});
-        CHECK(capped.last_qp_status() == design::QPStatus::Success);
+        CHECK(capped.last_qp_status() == QPStatus::Success);
         for (size_t w = 0; w <= 10; ++w) {
             highest = damp::max(highest, capped.window_state(w)(2));
         }
@@ -859,7 +859,7 @@ TEST_CASE("An offset-free MHE's update and predict are step split, and predict h
         const ColVec<1> y{(model.C * x_true)(0) + (0.3 * noise(k))};
         const auto      x_fused = fused.step(y, ColVec<1>{u_prev});
         split.update(y);
-        CHECK(split.last_qp_status() == design::QPStatus::Success);
+        CHECK(split.last_qp_status() == QPStatus::Success);
         CHECK(within_ulps(split.state(), x_fused, 64.0, x_fused.norm() + 1.0));
 
         const double d_hat = split.disturbance_estimate()(0);
@@ -913,7 +913,7 @@ TEST_CASE_TEMPLATE("reset(x0, P0) tests P0 on the window it starts, so a restart
             const ColVec<1, T> y{static_cast<T>(0.3)};
             est.step(y, ColVec<1, T>{T{0}});
             untouched.step(y, ColVec<1, T>{T{0}});
-            CHECK(est.last_qp_status() == design::QPStatus::Success);
+            CHECK(est.last_qp_status() == QPStatus::Success);
             CHECK(within_ulps(est.state(), untouched.state(), T{64}));
         }
     }

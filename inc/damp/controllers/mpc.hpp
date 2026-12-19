@@ -884,7 +884,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * limits on `u` and `Δu`.
  *
  * A solver of your own is a type with the call `solver(H, f, A, b, max_iterations)` that returns a
- * `design::QPResult`. The law gives it the rows @f$ A x \le b @f$ as one-sided rows: the upper side
+ * `QPResult`. The law gives it the rows @f$ A x \le b @f$ as one-sided rows: the upper side
  * of each limit, then the lower side of each. It forms `A` once, when it is built, and only `f` and
  * `b` change from tick to tick. A solver that keeps state sized on the QP puts the class that holds
  * it in a member template `On<NV, NI, T>`, as `AdmmSolver` does: the law sizes it, and
@@ -913,7 +913,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
  * | `estimator` | the `FixedGainObserver` that estimates the state. Retune it with `estimator.set_gains(M)`, restart it with `estimator.reset(x0)` | an estimator; an empty `NoEstimator` otherwise |
  * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that | except on the `Law` of a design with no limits, which solves no QP |
- * | `last_qp_status()` | how the last solve ended (`design::QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down; or `Refused`, a law with no design | Always |
+ * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down; or `Refused`, a law with no design | Always |
  * | `last_iterations()` | the iterations of the last solve | Always |
  * | `last_cost()` | the QP's objective at the last solve | Always |
  * | `last_slack()` | how far the last solve relaxed the soft limits, 0 for not at all | Always |

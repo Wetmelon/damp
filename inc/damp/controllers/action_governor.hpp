@@ -9,35 +9,32 @@
  * @file action_governor.hpp
  * @brief Projects a controller's command onto its limits, before the actuator.
  *
- * A layer between any controller and the actuator: given a desired command
- * @f$u_{\mathrm{des}}@f$, it returns the nearest @f$u@f$ that satisfies the stated
- * constraints. A command that already satisfies them passes unchanged.
+ * A safety filter goes between any controller and the actuator: given a desired command
+ * @f$u_{\mathrm{des}}@f$, it returns the nearest @f$u@f$ that meets the limits. A command that already
+ * meets them passes unchanged. These run on each tick, and are in `damp::` with the runtimes.
  *
- * Two projection modes:
- * - Box @f$\text{lower} \le u \le \text{upper}@f$ (a Bounds) — closed-form per-channel clamp
- *   (no solver; bounded per-tick cost).
- * - Affine @f$A u \le b@f$ — Euclidean projection
- *   @f$\min_u \tfrac12\|u - u_{\mathrm{des}}\|^2@f$ subject to the inequalities,
- *   solved by design::solve_qp (Goldfarb–Idnani). Intended for small
- *   @f$N_U@f$ (1–4) on-target.
- *
- * A relative-degree-1 control barrier function (CBF) condition
- * @f$\dot h \ge -\alpha h@f$ is encoded as one affine row via
- * design::cbf_relative_degree_1.
+ * - `project_box` clamps each input into its own interval of a `Bounds`, in closed form.
+ * - `project_affine` projects onto linear inequalities @f$A u \le b@f$ that may couple the inputs: it
+ *   solves @f$\min_u \tfrac12\|u - u_{\mathrm{des}}\|^2@f$ subject to them, by the active set of
+ *   `design::solve_qp` (Goldfarb and Idnani), for a few inputs, 1 to 4. `ActionGovernor` runs it and
+ *   holds the last safe command when it fails.
+ * - `cbf_relative_degree_1` and `cbf_relative_degree_2` form the row of a control barrier function
+ *   (CBF) on each tick, which keeps the state in a safe set @f$h(x) \ge 0@f$: of relative degree one
+ *   when the command moves @f$\dot h@f$, and of relative degree two when it moves @f$\ddot h@f$, as on a
+ *   position limit of a double integrator.
  *
  * @code
  * using namespace damp;
  *
  * // Box: clamp a 2-input command into [-1, 1] × [-2, 2]
- * constexpr Bounds<2, float> box{.lower = {-1.f, -2.f}, .upper = {1.f, 2.f},};
+ * constexpr Bounds<2, float> box{.lower = {-1.f, -2.f}, .upper = {1.f, 2.f}};
  * auto u = project_box(ColVec{1.5f, -3.f}, box); // → {1, -2}
  *
  * // Affine half-space: u₀ + u₁ ≤ 1
  * constexpr Matrix A{{1.0, 1.0}};
  * constexpr ColVec b{1.0};
- * constexpr auto res = design::project_affine(ColVec{2.0, 2.0}, A, b);
- * static_assert(res.success);
- * // res.u ≈ {0.5, 0.5}
+ * constexpr auto res = project_affine(ColVec{2.0, 2.0}, A, b);
+ * static_assert(res.success); // res.u ≈ {0.5, 0.5}
  * @endcode
  *
  * @see design::solve_qp
@@ -45,10 +42,9 @@
  *      https://doi.org/10.23919/ECC.2019.8796030
  */
 
-
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/active_set.hpp"
-#include "damp/design/qp_types.hpp"
+#include "damp/design/qp_types.hpp" // IWYU pragma: export (CommandProjectionResult holds a QPStatus)
 #include "damp/detail/convert.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -86,10 +82,10 @@ constexpr ColVec<NU, T> project_box(const ColVec<NU, T>& u, const Bounds<NU, T>&
  */
 template<size_t NU, typename T = double>
 struct [[nodiscard]] CommandProjectionResult {
-    ColVec<NU, T>    u{};                                     ///< The projected command. On a failure, the desired command as it was (design::project_affine) or the last safe one (ActionGovernor::filter)
-    bool             success{false};                          ///< True when status is Success: u meets every inequality
-    bool             modified{false};                         ///< True when u differs from the desired command by more than roundoff, at any size of the command
-    design::QPStatus status{design::QPStatus::MaxIterations}; ///< How the projection's QP ended (design::QPStatus)
+    ColVec<NU, T> u{};                             ///< The projected command. On a failure, the desired command as it was (project_affine) or the last safe one (ActionGovernor::filter)
+    bool          success{false};                  ///< True when status is Success: u meets every inequality
+    bool          modified{false};                 ///< True when u differs from the desired command by more than roundoff, at any size of the command
+    QPStatus      status{QPStatus::MaxIterations}; ///< How the projection's QP ended (QPStatus)
 
     /** @brief The same result in the scalar @p U. */
     template<typename U>
@@ -97,8 +93,6 @@ struct [[nodiscard]] CommandProjectionResult {
         return detail::convert<T, U>(*this);
     }
 };
-
-namespace design {
 
 /**
  * @brief Projects a command onto linear inequalities: finds the nearest command that meets them.
@@ -113,7 +107,7 @@ namespace design {
  *   \quad\text{s.t.}\quad A u \le b.
  * @f]
  * A command that already meets the inequalities is returned as it is. A row whose bound is at or above
- * `design::unbounded_bound()`/4 is skipped. It is meant for a few inputs, 1 to 4.
+ * `unbounded_bound()`/4 is skipped. It is meant for a few inputs, 1 to 4.
  *
  * When the projection fails, `success` is false and `u` is `u_des` as you gave it, which may violate
  * the inequalities. Do not send it to the actuator. `ActionGovernor` runs this projection on each tick
@@ -122,7 +116,7 @@ namespace design {
  * @code
  * constexpr Matrix A{{1.0, 1.0}}; // u₀ + u₁ ≤ 1
  * constexpr ColVec b{1.0};
- * constexpr auto kSafe = design::project_affine(ColVec{2.0, 2.0}, A, b);
+ * constexpr auto kSafe = project_affine(ColVec{2.0, 2.0}, A, b);
  * static_assert(kSafe.success && kSafe.modified); // kSafe.u = [0.5, 0.5]
  * @endcode
  *
@@ -143,7 +137,7 @@ namespace design {
  * The active set of `design::solve_qp` with @f$ H = I @f$ and @f$ f = -u_{\mathrm{des}} @f$. The
  * factor of the identity is known, so a call has no factorization and no triangular solve.
  *
- * @see ActionGovernor, design::cbf_relative_degree_1(), design::solve_qp()
+ * @see ActionGovernor, cbf_relative_degree_1(), cbf_relative_degree_2(), design::solve_qp()
  * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
  *      https://doi.org/10.23919/ECC.2019.8796030
  */
@@ -186,14 +180,16 @@ constexpr CommandProjectionResult<NU, T> project_affine(
 /**
  * @brief Holds one linear inequality A u ≤ b on the command, from a control barrier function.
  *
+ * `cbf_relative_degree_1` and `cbf_relative_degree_2` form it on each tick. Give `A` and `b` to
+ * `ActionGovernor::filter` or to `project_affine`.
+ *
  * @tparam NU Number of inputs
  * @tparam T  Scalar type
- * @see design::cbf_relative_degree_1()
  */
 template<size_t NU, typename T = double>
 struct CBFConstraint {
-    Matrix<1, NU, T> A{}; ///< The row of the inequality, −L_g h (1 × NU)
-    ColVec<1, T>     b{}; ///< Its bound, L_f h + α·h
+    Matrix<1, NU, T> A{}; ///< The row of the inequality (1 × NU): −L_g h at relative degree one, −L_g L_f h at two
+    ColVec<1, T>     b{}; ///< Its bound: L_f h + α·h at relative degree one, L_f² h + (α₁ + α₂)·L_f h + α₁α₂·h at two
 };
 
 /**
@@ -206,7 +202,7 @@ struct CBFConstraint {
  * @f$ \dot h @f$ directly: @f$ L_g h @f$ is not zero.
  *
  * Evaluate h and its two Lie derivatives at the state on each tick, and give the row to an
- * `ActionGovernor` or to `design::project_affine`. Far inside the safe set the inequality leaves the
+ * `ActionGovernor` or to `project_affine`. Far inside the safe set the inequality leaves the
  * command free. Near its edge it limits how fast h may fall.
  *
  * @code
@@ -214,7 +210,7 @@ struct CBFConstraint {
  * ActionGovernor<1, 1, double> governor; // one input, one row: the barrier's, given on each call
  *
  * // each tick, x read and u_des the law's command:
- * const auto row = design::cbf_relative_degree_1(ColVec{-1.0}, 0.0, 1.0 - x, 2.0); // u ≤ 2·(1 − x)
+ * const auto row = cbf_relative_degree_1(ColVec{-1.0}, 0.0, 1.0 - x, 2.0); // u ≤ 2·(1 − x)
  * const auto safe = governor.filter(ColVec{u_des}, row.A, row.b);                  // safe.u(0) to the actuator
  * @endcode
  *
@@ -223,7 +219,7 @@ struct CBFConstraint {
  * @param h      Value of the barrier h(x), ≥ 0 where the state is safe.
  * @param alpha  Rate α at which h may fall towards 0, relative to h [1/s], > 0 (default 1). It is not checked: at 0, h may not fall at all.
  * @return The row (@ref CBFConstraint) as `A` (1 × NU) and `b`, the arguments of
- *         `design::project_affine`.
+ *         `project_affine`.
  *
  * @par Algorithm
  * The barrier condition
@@ -235,7 +231,7 @@ struct CBFConstraint {
  *   \bigl(-L_g h\bigr)\, u \;\le\; L_f h + \alpha\, h.
  * @f]
  *
- * @see ActionGovernor, design::project_affine()
+ * @see ActionGovernor, project_affine(), cbf_relative_degree_2()
  * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
  *      https://doi.org/10.23919/ECC.2019.8796030
  */
@@ -255,7 +251,81 @@ template<size_t NU, typename T = double>
     return row;
 }
 
-} // namespace design
+/**
+ * @brief Builds the inequality on the command that keeps a system in its safe set, from a barrier
+ *        the command moves through its second derivative.
+ *
+ * Builds the inequality on the command from an exponential control barrier function (ECBF) of
+ * relative degree two, for a barrier whose first derivative the command does not move: @f$ L_g h = 0 @f$,
+ * and @f$ L_g L_f h @f$ is not zero. The common case is a limit on a position when the command is a
+ * force or an acceleration: on a double integrator @f$ \ddot x = u @f$, the barrier
+ * @f$ h = x_{\max} - x @f$ has @f$ \dot h = -v @f$ and @f$ \ddot h = -u @f$. A row of relative degree
+ * one cannot hold such a limit, since the command does not appear in @f$ \dot h @f$.
+ *
+ * Evaluate h, @f$ L_f h @f$ (which is @f$ \dot h @f$ here), and the derivatives of the second order at
+ * the state on each tick, and give the row to an `ActionGovernor` or to `project_affine`. The two rates
+ * place the poles of the approach to the edge at @f$ -\alpha_1 @f$ and @f$ -\alpha_2 @f$: far inside
+ * the safe set the command is free, and near its edge the state brakes onto it with no overshoot.
+ *
+ * The state has to start with @f$ \dot h + \alpha_1 h \ge 0 @f$ as well as @f$ h \ge 0 @f$. At rest
+ * inside the limit it does. Moving toward the edge at the rate @f$ |\dot h| @f$, it needs
+ * @f$ \alpha_1 \ge |\dot h| / h @f$, or it may pass the edge before the row brakes it.
+ *
+ * @code
+ * // ẍ = u, kept at x ≤ 1: h = 1 − x, so L_f h = −v, L_f² h = 0, and L_g L_f h = −1
+ * ActionGovernor<1, 1> governor; // one input, one row: the barrier's, given on each call
+ *
+ * // each tick, x and v read and u_des the law's command:
+ * const auto  row = cbf_relative_degree_2(ColVec{-1.0F}, 0.0F, -v, 1.0F - x, 5.0F, 5.0F); // u ≤ −10·v + 25·(1 − x)
+ * const float u = governor.filter(ColVec{u_des}, row.A, row.b).u(0);                      // the last safe command if it fails
+ * @endcode
+ *
+ * @param LgLf_h Derivative of L_f h along the input, L_g L_f h (NU): how each input moves the second derivative of h.
+ * @param Lf2_h  Second derivative of h along the drift, L_f² h [units of h per second squared].
+ * @param Lf_h   Derivative of h along the drift, L_f h, which is ḣ when L_g h = 0 [units of h per second].
+ * @param h      Value of the barrier h(x), ≥ 0 where the state is safe.
+ * @param alpha1 Rate α₁ of the first stage, ḣ ≥ −α₁·h [1/s], > 0. Not checked: a NaN reaches `b`, which `project_affine` refuses.
+ * @param alpha2 Rate α₂ of the second stage, which brings ḣ + α₁·h back to it [1/s], > 0. Not checked either.
+ * @return The row (@ref CBFConstraint) as `A` (1 × NU) and `b`, the arguments of `project_affine`.
+ *
+ * @par Algorithm
+ * With @f$ \psi_1 = \dot h + \alpha_1 h @f$, the condition @f$ \dot\psi_1 + \alpha_2 \psi_1 \ge 0 @f$
+ * keeps @f$ \psi_1 \ge 0 @f$, which in turn keeps @f$ h \ge 0 @f$. It is
+ * @f[
+ *   \ddot h + (\alpha_1 + \alpha_2)\, \dot h + \alpha_1 \alpha_2\, h \;\ge\; 0,
+ *   \qquad \ddot h = L_f^2 h + L_g L_f h\, u ,
+ * @f]
+ * the exponential CBF condition with the gains @f$ K_\alpha = [\alpha_1 \alpha_2,\; \alpha_1 + \alpha_2] @f$,
+ * whose poles are @f$ -\alpha_1 @f$ and @f$ -\alpha_2 @f$. It is linear in u:
+ * @f[
+ *   \bigl(-L_g L_f h\bigr)\, u \;\le\; L_f^2 h + (\alpha_1 + \alpha_2)\, L_f h + \alpha_1 \alpha_2\, h .
+ * @f]
+ * The set it keeps the state in is @f$ h \ge 0 @f$ and @f$ \psi_1 \ge 0 @f$. The condition is
+ * of continuous time. With the command held over each tick of period @f$ T_s @f$, a double integrator
+ * stays inside while both rates are below about @f$ 0.5/T_s @f$, and passes the edge a little nearer
+ * @f$ 1/T_s @f$: keep @f$ \alpha_1 T_s @f$ and @f$ \alpha_2 T_s @f$ well below 1.
+ *
+ * @see ActionGovernor, project_affine(), cbf_relative_degree_1()
+ * @see "Exponential Control Barrier Functions for Enforcing High Relative-Degree Safety-Critical
+ *      Constraints" (Nguyen & Sreenath, 2016), ACC, https://doi.org/10.1109/ACC.2016.7524935
+ */
+template<size_t NU, typename T = double>
+    requires damp::is_floating_point_v<T>
+[[nodiscard]] constexpr CBFConstraint<NU, T> cbf_relative_degree_2(
+    const ColVec<NU, T>& LgLf_h,
+    T                    Lf2_h,
+    T                    Lf_h,
+    T                    h,
+    T                    alpha1,
+    T                    alpha2
+) {
+    CBFConstraint<NU, T> row{};
+    for (size_t i = 0; i < NU; ++i) {
+        row.A(0, i) = -LgLf_h(i);
+    }
+    row.b = Lf2_h + ((alpha1 + alpha2) * Lf_h) + (alpha1 * alpha2 * h);
+    return row;
+}
 
 /**
  * @brief Projects a controller's command onto linear limits, a safety filter before the actuator, and
@@ -264,8 +334,8 @@ template<size_t NU, typename T = double>
  * It goes between any controller and the actuator. Each tick, `governor(u_des)` returns the command
  * nearest `u_des` that meets every row of @f$ A u \le b @f$. A command that already meets them passes
  * unchanged. Use it for limits that couple several inputs, or for the row of a control barrier
- * function (`design::cbf_relative_degree_1`). For a separate interval per input, a law's own
- * `ActuatorLimits` are enough.
+ * function (`cbf_relative_degree_1`, `cbf_relative_degree_2`). For a separate interval per input, a
+ * law's own `ActuatorLimits` are enough.
  *
  * @code
  * // u₀ + u₁ ≤ 1 around a law with two inputs
@@ -276,14 +346,15 @@ template<size_t NU, typename T = double>
  * @endcode
  *
  * A control barrier function gives a row that moves with the state: form it on each tick with
- * `design::cbf_relative_degree_1`, and give it to that call of `filter`.
+ * `cbf_relative_degree_1`, or with `cbf_relative_degree_2` for a position limit when the command is a
+ * force, and give it to that call of `filter`.
  *
  * @code
  * // ẋ = u kept at x ≤ 1: the barrier h = 1 − x gives the row u ≤ α·(1 − x)
  * static constinit ActionGovernor<1, 1> barrier; // one input, one row, given on each call
  *
  * // each tick, x read and u_des the law's command:
- * const auto  row = design::cbf_relative_degree_1(ColVec{-1.0F}, 0.0F, 1.0F - x, 2.0F);
+ * const auto  row = cbf_relative_degree_1(ColVec{-1.0F}, 0.0F, 1.0F - x, 2.0F);
  * const float u = barrier.filter(ColVec{u_des}, row.A, row.b).u(0); // the last safe command if it fails
  * @endcode
  *
@@ -298,7 +369,7 @@ template<size_t NU, typename T = double>
  * @tparam NI Number of rows
  * @tparam T  Scalar type (default `float`)
  *
- * @see design::project_affine(), design::cbf_relative_degree_1(), project_box()
+ * @see project_affine(), cbf_relative_degree_1(), cbf_relative_degree_2(), project_box()
  * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
  *      https://doi.org/10.23919/ECC.2019.8796030
  */
@@ -309,7 +380,7 @@ public:
     /** @brief Holds the governor's limits, the rows of A u ≤ b. */
     struct Limits {
         Matrix<NI, NU, T> A{}; ///< Constraint matrix, one constraint aᵢᵀu ≤ bᵢ per row
-        ColVec<NI, T>     b{}; ///< Bounds of the rows; a row at design::unbounded_bound() is skipped
+        ColVec<NI, T>     b{}; ///< Bounds of the rows; a row at unbounded_bound() is skipped
     };
 
     constexpr ActionGovernor() = default;
@@ -318,7 +389,7 @@ public:
      * @brief Projects onto the rows A u ≤ b.
      *
      * @param A Constraint matrix (NI × NU), one constraint aᵢᵀu ≤ bᵢ per row
-     * @param b Bounds of the rows (NI), finite, or `design::unbounded_bound()` for a row without one
+     * @param b Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one
      */
     constexpr ActionGovernor(const Matrix<NI, NU, T>& A, const ColVec<NI, T>& b) : lim_{A, b} {}
 
@@ -330,7 +401,7 @@ public:
      *
      * @param lim The new rows
      * @return False, with nothing changed, when an entry of A or b is not finite. A row without a
-     *         bound takes `design::unbounded_bound()`, not +Inf.
+     *         bound takes `unbounded_bound()`, not +Inf.
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
         if (!finite(lim.A) || !finite(lim.b)) {
@@ -364,7 +435,7 @@ public:
      *         `last_safe()`, never @p u_des.
      */
     constexpr CommandProjectionResult<NU, T> filter(const ColVec<NU, T>& u_des) {
-        return hold(design::project_affine(u_des, lim_.A, lim_.b));
+        return hold(project_affine(u_des, lim_.A, lim_.b));
     }
 
     /**
@@ -382,7 +453,7 @@ public:
         const ColVec<NU, T>& u_des,
         const ColVec<NI, T>& b
     ) {
-        return hold(design::project_affine(u_des, lim_.A, b));
+        return hold(project_affine(u_des, lim_.A, b));
     }
 
     /**
@@ -401,7 +472,7 @@ public:
         const Matrix<NI, NU, T>& A,
         const ColVec<NI, T>&     b
     ) {
-        return hold(design::project_affine(u_des, A, b));
+        return hold(project_affine(u_des, A, b));
     }
 
     /**

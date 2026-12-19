@@ -34,7 +34,7 @@ namespace design {
  * @brief Holds the polytope G x ≤ h that `design::maximal_invariant_set` computed, and its status.
  *
  * The first `n_rows` rows of `G` and `h` are the set's facets. The unused entries of `h` hold the
- * unbounded sentinel (`design::unbounded_bound`), so a fixed-size QP can take all `NT_max` rows and
+ * unbounded sentinel (`unbounded_bound`), so a fixed-size QP can take all `NT_max` rows and
  * skip them.
  */
 template<size_t NT_max, size_t NX, size_t NG, typename T = double, size_t K_max = 32>
@@ -240,7 +240,7 @@ template<size_t NT_max, size_t NX, typename T>
  * A predictive controller can use it as its terminal set. `design::mpc` computes one itself when it is
  * given an `InvariantSet`. Call this function for a set of your own.
  *
- * A row with @f$ h_{0,i} \ge @f$ `design::unbounded_bound()`/4 is no limit, and is left out. A row of
+ * A row with @f$ h_{0,i} \ge @f$ `unbounded_bound()`/4 is no limit, and is left out. A row of
  * zeros is left out too, unless its offset is negative: then no state meets it.
  *
  * @code

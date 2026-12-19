@@ -637,16 +637,16 @@ TEST_SUITE("Runtime contract") {
         MHE<1, 1, 1, 4, float> mhe{};
         REQUIRE_FALSE(mhe.valid());
         REQUIRE(mhe.last_status() == UpdateStatus::ok);
-        CHECK(mhe.last_qp_status() == design::QPStatus::Success);
+        CHECK(mhe.last_qp_status() == QPStatus::Success);
         mhe.update(ColVec<1, float>{1.0F});
         CHECK(mhe.last_status() == UpdateStatus::refused);
-        CHECK(mhe.last_qp_status() == design::QPStatus::Refused);
+        CHECK(mhe.last_qp_status() == QPStatus::Refused);
         mhe.reset();
         CHECK(mhe.last_status() == UpdateStatus::ok);
-        CHECK(mhe.last_qp_status() == design::QPStatus::Success);
+        CHECK(mhe.last_qp_status() == QPStatus::Success);
         (void)mhe.step(ColVec<1, float>{1.0F}, ColVec<1, float>{0.0F});
         CHECK(mhe.last_status() == UpdateStatus::refused);
-        CHECK(mhe.last_qp_status() == design::QPStatus::Refused);
+        CHECK(mhe.last_qp_status() == QPStatus::Refused);
     }
 
     TEST_CASE_TEMPLATE("DOB, StateVariableFilter, and InnovationDOB refuse a reading that is not finite, and say so", T, float, double) {
@@ -1439,7 +1439,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(lqgi.step(T{1}, T{1}) == T{0});
         CHECK(lqg_dist.step(T{1}, T{1}) == T{0});
         CHECK(mpc.step(T{1}, T{1}) == T{0});
-        CHECK(mpc.last_qp_status() == design::QPStatus::Refused);
+        CHECK(mpc.last_qp_status() == QPStatus::Refused);
         CHECK_FALSE(typename Law<kKalmanSpring, T>::Dense{}.valid());
         CHECK_FALSE(typename Law<kPlacedSpring, T>::Dense{}.valid());
         CHECK_FALSE(typename Law<kEsoChain, T>::Dense{}.valid());

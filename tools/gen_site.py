@@ -106,6 +106,8 @@ BLOCKS: dict[str, list[str]] = {
     "Actuators": ["toolbox/actuator.hpp"],
     "Thermistors": ["toolbox/thermistor.hpp"],
     "Bounds": ["toolbox/bounds.hpp"],
+    "QP results and bounds": ["design/qp_types.hpp"],
+    "Safety filters": ["controllers/action_governor.hpp"],
     "Encoder decoding": ["encoder/quadrature.hpp", "encoder/sincos.hpp", "encoder/unwrap.hpp", "encoder/gate.hpp", "encoder/axis_position.hpp"],
     "Trajectory types": ["trajectory/trajectory_types.hpp"],
     "Strapdown mechanization": ["estimation/ins_mechanization.hpp"],
@@ -158,6 +160,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "Concepts: laws and estimators"]
+CONTROL_BLOCKS = {"MPC": ["QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 
@@ -207,8 +210,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Models", ["linearize", "trim", "minreal", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
         ("Classical SISO", ["pid", "pr", "lead_lag", "lead", "lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
-        ("MPC", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "unbounded_bound"]),
-        ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt", "project_affine", "cbf_relative_degree_1"]),
+        ("MPC", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
+        ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt"]),
         ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "state_variable_filter", "discretize_process_noise"]),
         ("Attitude and navigation", ["complementary", "madgwick", "mahony", "eskf_imu", "eskf_marg", "ins_eskf"]),
         ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
@@ -240,9 +243,10 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Matrices and matrix operations", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
         ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
         ("Models", MODEL_BLOCKS + ["Stability tests"]),
+        *CONTROL_BLOCKS.items(),
         ("Attitude and navigation", ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]),
         ("Analysis and simulation", HOST_BLOCKS),
-        ("Embedded toolbox", [b for b in BLOCKS if b not in NAVIGATION_BLOCKS + MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS]),
+        ("Embedded toolbox", [b for b in BLOCKS if b not in NAVIGATION_BLOCKS + MATH_BLOCKS + MODEL_BLOCKS + HOST_BLOCKS + sum(CONTROL_BLOCKS.values(), [])]),
     ],
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
@@ -285,7 +289,6 @@ MORE = {
     "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf",
     "schroeder_multi_sine", "with_schroeder_phases",
     "balanced_realization", "hankel_singular_values", "pade_delay_1st", "pade_delay_2nd",
-    "project_affine", "cbf_relative_degree_1", "unbounded_bound",
     "steinhart_hart", "thermistor_beta",
 }
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.

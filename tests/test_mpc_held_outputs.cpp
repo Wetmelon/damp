@@ -121,7 +121,7 @@ TEST_SUITE("MPC held outputs") {
         CHECK(law.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-6)); // the load found
         CHECK(law.applied() == doctest::Approx(t(2)).epsilon(1e-6));              // and the input the target's
         CHECK(law.input_target() == doctest::Approx(t(2)).epsilon(1e-6));         // Ru's anchor, followed
-        CHECK(law.last_qp_status() == design::QPStatus::Success);
+        CHECK(law.last_qp_status() == QPStatus::Success);
     }
 
     TEST_CASE("Ru measures the input from the target's: no offset by default; set_input_target's leaves one, clear_input_target returns") {
