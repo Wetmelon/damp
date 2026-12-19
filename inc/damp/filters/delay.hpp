@@ -71,7 +71,8 @@ public:
      * @brief Constructs a delay of the given number of samples.
      *
      * A delay past MaxDelay − 1 samples does not compile where the constructor is constant-evaluated
-     * (`constinit`). At run time it is refused as set_delay refuses it, and the delay is the default one.
+     * (`constinit`). At run time it is refused as set_delay refuses it, and the delay is the default one, 1 sample:
+     * `delay_samples()` shows it. (`MovingAverage` clamps a window past its capacity instead.)
      *
      * @param samples The delay, 0 to MaxDelay − 1 samples.
      */
@@ -85,7 +86,7 @@ public:
      * @brief Constructs a delay from a time, which must be a whole number of samples.
      *
      * A delay set_delay(seconds, Ts) refuses does not compile where the constructor is constant-evaluated
-     * (`constinit`). At run time the delay is then the default one.
+     * (`constinit`). At run time the delay is then the default one, 1 sample, which `delay_samples()` shows.
      *
      * @param seconds The delay [s].
      * @param Ts      The sample time [s], finite and positive.

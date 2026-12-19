@@ -1228,7 +1228,8 @@ constexpr SecondOrderSectionsResult<(N + 1) / 2, T> lowpass_sections(const Cutof
  * @endcode
  *
  * In float, a cutoff far below the sample rate keeps its place, as `design::lowpass_2nd` explains, down to about
- * fc·Ts = 5e-5, below which the design is refused.
+ * fc·Ts = 5e-5 at low orders, below which the design is refused; a higher order refuses sooner (order 8 at
+ * about 8e-5).
  *
  * @tparam N The order of the filter, 1 or more.
  * @param spec The cutoff [Hz], inside (0, Nyquist).

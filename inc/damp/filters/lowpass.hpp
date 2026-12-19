@@ -125,7 +125,8 @@ private:
  * @endcode
  *
  * In float it keeps its gain at DC to a few ulps and its cutoff in place, designed in float or in double, down
- * to about fc·Ts = 5e-5, below which the design is refused in float.
+ * to about fc·Ts = 5e-5 at low orders, below which the design is refused in float. A higher order refuses
+ * sooner: order 8 needs about 8e-5.
  *
  * `set_gains` needs the coefficients as members: the runtime itself or `Law<kRes, T>::Tunable`. `Law<kRes, T>`
  * holds them as constants of its type and has no `set_gains`.

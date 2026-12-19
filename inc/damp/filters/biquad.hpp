@@ -379,7 +379,12 @@ public:
         construct(c);
     }
 
-    /** @brief Constructs the filter from one in another scalar, its coefficients and its delay line converted. */
+    /**
+     * @brief Constructs the filter from one in another scalar, its coefficients and its delay line converted.
+     *
+     * From a `Law<kRes, T>`, which keeps no last output step, the first set_gains after it retunes from a delay
+     * line whose last step is 0: its output departs by about the change in 1 − a2 times that step, once.
+     */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit Biquad(const Biquad<U, G>& o)

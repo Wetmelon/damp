@@ -553,8 +553,8 @@ public:
     /**
      * @brief Returns θ̂ advanced at f̂ over @p dt [s]: the phase a command applied dt after the last sample meets.
      *
-     * `phase_after(sample_time())` is the next sample's phase, as the next step() predicts it before its sample
-     * corrects it. A converter whose command takes effect 1.5 periods after its sample, the computation's
+     * `phase_after(sample_time())` is exactly what the next step() returns: θ̂ of a sample is predicted from the
+     * samples before it, and the sample itself corrects only f̂ and the phase after it. A converter whose command takes effect 1.5 periods after its sample, the computation's
      * period and half the PWM's, rotates it with `phase_after(1.5f * pll.sample_time())`.
      */
     [[nodiscard]] constexpr TurnPhase<T> phase_after(T dt) const { return phase_ + TurnStep{frequency_ * dt}; }
