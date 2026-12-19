@@ -430,7 +430,7 @@ static_assert(StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float> && StepsTo
 static_assert(StepsTo<ThreePhasePLL<float>, TurnPhase<float>, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, TurnPhase<float>, AlphaBeta<float>>);
 static_assert(StepsTo<SOGIFLL<float>, float, float>);
 static_assert(StepsTo<DOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
-static_assert(StepsTo<ExactDifferentiator<float>, float, float>);             // ḟ, by value
+static_assert(StepsTo<ExactDifferentiator<float>, float, float>);    // ḟ, by value
 
 // What a tick that is all step did with its sample: the PLLs, the SOGI-FLL and the differentiator.
 static_assert(ReportsUpdateStatus<SinglePhasePLL<float>> && ReportsUpdateStatus<ThreePhasePLL<float>> && ReportsUpdateStatus<DSOGIPLL<float>>);
@@ -778,8 +778,8 @@ TEST_SUITE("Runtime contract") {
 // The matrix families (#160): the LQ laws, the observers, the ESO and MPC. Law<kRes, T> holds the
 // nonzeros of the design's matrices as constants of the type, every product masked by its zeros
 // (detail::sparse_mul); ::Tunable holds the same nonzeros as members; ::Dense holds every entry. RAM is Law ≤ ::Tunable ≤ ::Dense. ::Tunable and ::Dense retune (an LQ law's
-// set_gains(K) and set_gains(res), an observer's set_gains(M) and set_gains(res), an ESO's
-// set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
+// set_gains(K) and set_gains(res), an observer's set_gains(M), refused on a Kalman design's, and
+// set_gains(res), an ESO's set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
 // refuses a gain that needs a nonzero where the design has an exact 0. An observer's three
 // spellings are the same for every kind of gain spec: a noise, poles, a gain given.
 // ---------------------------------------------------------------------------------------------
@@ -1154,17 +1154,21 @@ TEST_SUITE("Runtime contract") {
     }
 
     TEST_CASE("an observer's and an ESO's Law keep the design's zeros on a retune") {
+        // A Kalman design's filter reports the NIS, whose S follows the gain: it takes a redesign, never a gain alone.
         Law<kKalmanSpring, float>::Tunable kf;
-        Matrix<3, 1, float>                M = kf.gains();
+        const Matrix<3, 1, float>          M = kf.gains();
         CHECK(M(2, 0) == 0.0F); // the delay state's row
-        CHECK(kf.set_gains(M * 0.5F));
-        M(2, 0) = 0.25F;
-        CHECK(!kf.set_gains(M));
-        M(2, 0) = 0.0F;
-        M(0, 0) = damp::test::runtime_nan<float>();
-        CHECK(!kf.set_gains(M));
-        CHECK(static_cast<double>(kf.gains()(1, 0)) == doctest::Approx(0.5 * kKalmanSpring.M(1, 0)));
-        CHECK(kf.set_gains(design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn * 9.0, .R = 1e-4})));
+        CHECK(!kf.set_gains(M * 0.5F));
+        const auto redesign = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn * 9.0, .R = 1e-4});
+        auto       unfit_kf = redesign;
+        unfit_kf.M(2, 0) = 0.25;
+        CHECK(!kf.set_gains(unfit_kf));
+        unfit_kf.M(2, 0) = 0.0;
+        unfit_kf.M(0, 0) = damp::test::runtime_nan<double>();
+        CHECK(!kf.set_gains(unfit_kf));
+        CHECK(kf.gains() == M); // nothing changed
+        CHECK(kf.set_gains(redesign));
+        CHECK(static_cast<double>(kf.gains()(1, 0)) == doctest::Approx(redesign.M(1, 0)).epsilon(1e-6));
         CHECK(kf.valid());
 
         Law<kEsoChain, float>::Tunable eso;

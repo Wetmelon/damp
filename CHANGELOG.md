@@ -57,7 +57,7 @@ and [known limitations](docs/known_limitations.md)).
 - An example, `examples/control/trajectory_feedforward/`, feeds a planned move forward through `design::state_feedforward` into an LQR's `x_ref` and `u_ref`, and its SIL checks the tracking error with and without it, on the model's axis and on a heavier one (#547).
 - `StateFeedforward::Command`, `StateFeedback::State` and `Measurement`, and the same on `MPC` name the types the ticks take and return, so the pages show `control(const State& x_ref, â€¦)` and a declaration can spell them (#547).
 - `design::kalman` and `design::observer` take a `DisturbanceLimits`, which `FixedGainObserver` and `KalmanFilter` clamp the disturbance estimate into after each update and move with `limits()` and `set_limits(lim)`, as the LQG, MPC, and MHE laws do (#549).
-- A `FixedGainObserver` of a Kalman design reports each reading's `nis()` and `log_likelihood()` against the design's innovation covariance, and takes an `InnovationGate` after the reading that rejects an outlier with nothing changed, as `KalmanFilter` does (#549).
+- A `FixedGainObserver` of a Kalman design reports each reading's `nis()` and `log_likelihood()` against the design's innovation covariance, formed when read so an update without a gate costs nothing more, and takes an `InnovationGate` after the reading that rejects an outlier with nothing changed, as `KalmanFilter` does; it refuses a gain of its own, `set_gains(M)`, since S follows the gain, and takes a redesign with `set_gains(res)` (#549).
 - `ErrorStateKalmanFilter::predict(F, dt)` takes the transition you formed, and `predict({.F, .G}, dt)` its noise input too, without a callable around them (#549).
 - `cbf_relative_degree_2(LgLf_h, Lf2_h, Lf_h, h, alpha1, alpha2)` forms the row of an exponential control barrier function of relative degree two, for a limit the command reaches through the second derivative, such as a position limit when the command is a force (#548).
 
@@ -118,6 +118,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Fixed
 
 - `discretize` and `undiscretize` by Tustin refuse a result whose `C` or `D` overflows with `not_converged`, where they returned it with an infinite entry, and `discretize` refuses a `C`, `D`, or `H` that is not finite with `non_finite_model`, where it passed it through (#545).
+- A `FixedGainObserver`'s clamp of d̂ into its `DisturbanceLimits`, and an LQG's or MPC's of its filter's, leaves an estimate inside the box as it is; each update rounded it through its absolute value, so a float d̂ of 1000 drifted by 3·10⁻⁴ over 200 readings (#549).
 - An `MHE` on `ActiveSetSolver` or `InteriorPointSolver`, which factor the Hessian alone, is not `valid()` where that Hessian does not factor in its scalar; a float one deployed and then failed every update. One on `AdmmSolver` takes no such check, as ADMM factors H + σI + ρAᵀA.
 - A `Biquad`, `BiquadCascade`, or `FirstOrderSection` given taps that disagree with their sums at z = 1, as after `g.a1 *= 0.99f` on its `gains()` or a result filled member by member, runs the taps; it kept the old sums and so the old gain at DC.
 - A PID about an operating point holds its `AntiWindup::limits` absolute, as the bounds of u_op + I, as it does the command's; they bounded the I term alone, so u_op = 50 with limits of 0 to 100 let the command sit at 50 + P after an overshoot.

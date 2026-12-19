@@ -62,7 +62,8 @@
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/law.hpp"
-#include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export
+#include "damp/estimation/kalman_filter.hpp"   // IWYU pragma: export
+#include "damp/estimation/sqrt_covariance.hpp" // innovation_whitener
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -147,7 +148,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     // Scrub DARE round-off asymmetry before gain solve (S = CPCᵀ + R must stay SPD).
     result.P = static_cast<T>(0.5) * (sol.X + sol.X.transpose());
 
-    // Innovation gain: M = PCᵀS⁻¹ → solve S Mᵀ = CP (Cholesky, LU if S semi-def)
+    // S must factor as L Lᵀ with W = L⁻¹ finite: every runtime of the design whitens its readings with W, for
+    // nis() and a gate, and one S that a solve takes by LU but that does not factor would leave none to use.
+    if (!innovation_whitener(sys.C, result.P, sys.H, R)) {
+        return set_status(result, DesignStatus::singular);
+    }
+    // Innovation gain: M = PCᵀS⁻¹ → solve S Mᵀ = CP
     const Matrix<NY, NY, T> S = sys.C * result.P * sys.C.t() + R_eff;
     const auto              M_opt = mat::solve(S, Matrix<NY, NX, T>(sys.C * result.P));
     if (!M_opt) {
@@ -934,8 +940,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `not_detectable`: (A, C) is not detectable, so no gain stabilizes the filter; or the readings do not
  *   detect the disturbance model's d. The rank of `[A − I, B_d; C, C_d]`, on the filter's model before d,
  *   is then below that model's states plus ND.
- * - `singular`: the innovation covariance S = C·P·Cᵀ + H·R·Hᵀ, which the gain inverts, is singular. A
- *   singular R alone is accepted: a reading, or a combination of readings, with no noise of its own.
+ * - `singular`: the innovation covariance S = C·P·Cᵀ + H·R·Hᵀ, which the gain inverts, is singular, or
+ *   its Cholesky factor's inverse, which the runtimes whiten each reading with for the NIS, is not
+ *   finite. A singular R alone is accepted: a reading, or a combination of readings, with no noise of its own.
  * - `not_converged`: the DARE does not converge.
  * - `invalid_parameter`: the operating point has an entry that is not finite, or the DisturbanceLimits is
  *   not a box (an end is NaN or ±Inf, or the lower end is above the upper one).

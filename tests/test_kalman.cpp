@@ -95,11 +95,13 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and r
     const auto& x = sskf.step(ColVec{2.0}, ColVec{0.0});
     CHECK(x[0] != 0.0);
 
-    CHECK(sskf.set_gains(Matrix{{0.0}})); // open-loop (no correction)
+    CHECK_FALSE(sskf.set_gains(Matrix{{0.0}})); // a Kalman design's S, which its NIS reads, follows its gain: set_gains(res)
     sskf.reset(ColVec{0.0});
-    sskf.predict(ColVec{0.0});
-    sskf.update(ColVec{5.0});
-    CHECK(sskf.state()[0] == doctest::Approx(0.0)); // L=0 → state unchanged by y
+    CHECK(sskf.state()[0] == 0.0);
+    FixedGainObserver open_loop{result.sys, Matrix{{0.0}}}; // a gain of your own, on the same model: no correction
+    open_loop.predict(ColVec{0.0});
+    open_loop.update(ColVec{5.0});
+    CHECK(open_loop.state()[0] == doctest::Approx(0.0)); // M = 0 → state unchanged by y
 }
 
 TEST_CASE("Kalman design R!=0, square C (NY=NX=2)") {

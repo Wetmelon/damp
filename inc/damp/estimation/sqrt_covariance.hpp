@@ -42,6 +42,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 
@@ -111,6 +112,34 @@ struct InnovationFit {
         return spread - (T{0.5} * (nis + (entries * kLogTwoPi)));
     }
 };
+
+/**
+ * @brief The whitener W = L⁻¹ of a Kalman design's innovation covariance S = C P Cᵀ + H R Hᵀ = L Lᵀ,
+ *        lower triangular: a reading's NIS is ‖W ν‖², with no division on the tick, and 1/√det S is
+ *        the product of W's diagonal. Empty where S does not factor or W is not finite, which
+ *        design::kalman refuses (`singular`), so a FixedGainObserver of a successful design has one.
+ */
+template<size_t NX, size_t NY, typename T, size_t NV>
+[[nodiscard]] constexpr damp::optional<Matrix<NY, NY, T>> innovation_whitener(const Matrix<NY, NX, T>& C, const Matrix<NX, NX, T>& P, const Matrix<NY, NV, T>& H, const Matrix<NV, NV, T>& R) {
+    const auto L = mat::cholesky(Matrix<NY, NY, T>(quadratic_form(C, P) + quadratic_form(H, R)));
+    if (!L) {
+        return damp::nullopt;
+    }
+    Matrix<NY, NY, T> W{};
+    for (size_t j = 0; j < NY; ++j) {
+        for (size_t i = j; i < NY; ++i) { // column j of L⁻¹: L w = e_j, by forward substitution
+            T s = (i == j) ? T{1} : T{0};
+            for (size_t k = j; k < i; ++k) {
+                s -= (*L)(i, k) * W(k, j);
+            }
+            W(i, j) = s / (*L)(i, i);
+        }
+    }
+    if (!mat::all_of(W, [](T v) { return damp::isfinite(v); })) {
+        return damp::nullopt;
+    }
+    return W;
+}
 
 /** @brief The tag for an update with no InnovationGate: what the update forms then costs nothing for one. */
 struct NoGate {};
@@ -1283,6 +1312,13 @@ template<size_t N, typename T>
 }
 
 } // namespace damp::detail
+
+/** @brief design::kalman refuses an innovation covariance that the observer's whitener does not factor. */
+namespace damp::design::detail {
+
+using ::damp::detail::innovation_whitener;
+
+} // namespace damp::design::detail
 
 /** @brief The smoother on a filter's log works on the filter's factors as the filters do (sim::smooth). */
 namespace damp::sim::detail {

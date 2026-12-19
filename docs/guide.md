@@ -22,7 +22,7 @@ You call the same `design::` functions in every case. The line that declares the
 - **`Law<kRes, float>::Tunable`: retuned at run time.** It has the same structure, with the values as members in RAM.
   - `set_gains()` changes the values within that structure. It refuses a gain outside it (a `Kd` on a PI's law, a nonzero where the design's `K` is 0): it returns `false` and changes nothing.
   - An LQ law takes `set_gains(K)`, which also recomputes what is derived from `K` (the integrators' back-calculation map), or `set_gains(res)`, a redesign of the same shape, its filter included.
-  - An observer takes `set_gains(M)` or `set_gains(res)`. An ESO and a model inverse take `set_gains(res)`.
+  - An observer takes `set_gains(M)` or `set_gains(res)`, and one of a Kalman design, which reports the NIS, `set_gains(res)` alone: its innovation covariance follows the gain. An ESO and a model inverse take `set_gains(res)`.
   - Retune an `MPC`'s filter through `law.estimator`.
   - A zero that comes from the model stays a zero in any redesign on that model. A zero that one choice of weights happened to give may not. If a retune can make that entry nonzero, use `::Dense`.
 - **`Law<kRes, float>::Dense`: any design of the same shape.** It is the family's runtime class with dense members (`PIDController<float>`, `StateFeedback`, `FixedGainObserver`, `MPC`), with its type taken from `kRes`.
