@@ -957,7 +957,7 @@ private:
             xhat += M_ * innovation;
             last_status_ = UpdateStatus::ok;
             if constexpr (kFitted) {
-                weighed_ = detail::WeighedReading::taken; // beside last_status_: one store with it
+                weighed_ = detail::WeighedReading::taken; // the byte beside last_status_, which the compiler may store with it
             }
         }
         if constexpr (kBoxed) {
