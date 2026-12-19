@@ -402,7 +402,7 @@ struct DecayAndBias {
 /// The reading: the state plus the sensor's bias.
 template<typename T>
 struct BiasedReading {
-    ColVec<1, T>                    operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0] + x[1]}; }
+    ColVec<1, T>                                  operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0] + x[1]}; }
     [[nodiscard]] MeasurementJacobian<2, 1, 1, T> jacobian(const ColVec<2, T>& /*x*/, const ColVec<1, T>& /*u*/) const {
         return {.C = Matrix<1, 2, T>{{T{1}, T{1}}}};
     }
