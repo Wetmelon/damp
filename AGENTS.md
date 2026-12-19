@@ -126,6 +126,7 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
   - `set_limits` refuses a limit that is not a box (false, nothing changed);
   - gains a user retunes go through `gains()` / `set_gains(g)`.
 - A move limit is multiplied by the period where the limit or the period is set, never on a fixed-rate tick.
+- A count is the number it says: 0 never stands for "every" or "a default". A count that cannot be 0 refuses it (`invalid_parameter`, or `success` false on a simulation), and one where 0 is a real number (`LimitCycle::warmup`) keeps it.
 - An option a design leaves out costs its `Law` no code and no RAM: `checks/pay_for_use.cpp` fails `make` where it costs code, and the tests, comparing sizes as relations and never byte counts, where it costs RAM (#274).
 - Every product with a matrix of a `constexpr` design's `Law` goes through `detail::sparse_mul`. A new runtime with a matrix gets the three stores through it: dense members, and one `Store<Res, T, Constant>` template whose matrices are `detail::OnDesign<kM, Constant>` (the nonzeros as members or as constants of the type).
 - `Law` is written once, in `damp/law.hpp`. A family registers its result with a `detail::law_family` specialization and writes no `Law` of its own (`detail/law_family.hpp`):
