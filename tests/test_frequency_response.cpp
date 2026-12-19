@@ -167,6 +167,19 @@ TEST_SUITE("Frequency response estimator") {
         }
     }
 
+    TEST_CASE("a multi-sine's block is found, or refused, as a constant expression, inside Clang's budget") {
+        constexpr double                kTs = 1e-3;
+        constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 1.0}, {.amplitude = 1.0, .freq_hz = 2.3}, {.amplitude = 1.0, .freq_hz = 5.7}, {.amplitude = 1.0, .freq_hz = 13.1}, {.amplitude = 1.0, .freq_hz = 29.9}}};
+        static_assert(design::frequency_response_estimator(kTones, kTs).block_samples[4] == 10000); // 23 periods of 2.3 Hz, 299 of 29.9 Hz
+        static_assert(design::frequency_response_estimator(kTones.as<float>(), static_cast<float>(kTs)).block_samples[4] == 10000);
+        // A refusal tests every count up to 2¹⁶: a tone of 33.7123 Hz holds no whole period at 1 ms, nor one of 0.01 Hz within the block
+        constexpr design::MultiSineSpec kNone{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 33.7123}}};
+        static_assert(design::frequency_response_estimator(kNone, kTs).status == design::DesignStatus::invalid_parameter);
+        constexpr design::MultiSineSpec<2, float> kSlow{.tones = {{.amplitude = 1.0f, .freq_hz = 0.01f}, {.amplitude = 1.0f, .freq_hz = 10.0f}}};
+        static_assert(design::frequency_response_estimator(kSlow, static_cast<float>(kTs)).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::frequency_response_estimator(kNone, kTs).status == design::DesignStatus::invalid_parameter);
+    }
+
     TEST_CASE("SteppedSine walks the frequency table") {
         constexpr design::SteppedSineSpec spec{
             .frequencies_hz = {10.0, 20.0, 40.0},

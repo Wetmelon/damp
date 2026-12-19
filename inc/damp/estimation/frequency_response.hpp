@@ -86,19 +86,47 @@ struct [[nodiscard]] FrequencyResponseEstimatorResult {
 
 namespace detail {
 
-/** @brief A multi-sine's block, the fewest samples, up to 2¹⁶, that hold whole periods of every tone; nullopt when none does. */
+/**
+ * @brief Whether @p n samples hold a whole number of periods, one or more, of a tone of @p x cycles
+ *        a sample (0 < x < 1/2), to 16 ulps of the cycles
+ */
+template<typename T>
+[[nodiscard]] constexpr bool whole_periods(T x, size_t n) {
+    const T cycles = x * static_cast<T>(n);
+    const T off = cycles - static_cast<T>(static_cast<size_t>(cycles + T{0.5})); // from the nearest whole cycle; cycles < n/2, in range
+    const T tol = T{16} * damp::numeric_limits<T>::epsilon();
+    return off <= tol * cycles && -off <= tol * cycles && cycles >= T{1} - tol;
+}
+
+/**
+ * @brief A multi-sine's block, the fewest samples, up to 2¹⁶, that hold whole periods of every tone
+ *        (whole_periods), each below the Nyquist frequency; nullopt when none does
+ *
+ * The search screens each count with the lowest tone, whose whole periods are the sparsest, its test
+ * written out in the loop, and tests the other tones only where it holds. A count takes a few
+ * statements, so a refusal, which tests every count, stays well inside Clang's budget of 2²⁰ steps
+ * for a constant expression, where a test of every tone through a call took more.
+ */
 template<size_t NTones, typename T>
 [[nodiscard]] constexpr damp::optional<size_t> common_period_samples(const MultiSineSpec<NTones, T>& tones, T Ts) {
     constexpr size_t kMaxSamples = size_t{1} << 16U;
-    const T          tol = T{16} * damp::numeric_limits<T>::epsilon();
+    size_t           low = 0;
+    for (size_t i = 1; i < NTones; ++i) {
+        low = (tones.tones[i].freq_hz < tones.tones[low].freq_hz) ? i : low;
+    }
+    const T x = tones.tones[low].freq_hz * Ts;
+    const T tol = T{16} * damp::numeric_limits<T>::epsilon();
     for (size_t n = 1; n <= kMaxSamples; ++n) {
-        bool whole = true;
-        for (size_t i = 0; i < NTones && whole; ++i) {
-            const T cycles = tones.tones[i].freq_hz * Ts * static_cast<T>(n);
-            whole = cycles >= T{1} - tol && damp::abs(cycles - damp::nearbyint(cycles)) <= tol * cycles;
-        }
-        if (whole) {
-            return n;
+        const T cycles = x * static_cast<T>(n); // whole_periods(x, n), each tone tested once a count
+        const T off = cycles - static_cast<T>(static_cast<size_t>(cycles + T{0.5}));
+        if (off <= tol * cycles && -off <= tol * cycles && cycles >= T{1} - tol) {
+            bool whole = true;
+            for (size_t i = 0; i < NTones && whole; ++i) {
+                whole = i == low || whole_periods(tones.tones[i].freq_hz * Ts, n);
+            }
+            if (whole) {
+                return n;
+            }
         }
     }
     return damp::nullopt;
