@@ -556,6 +556,22 @@ TEST_CASE("MHE refuses a float deployment of noise on fewer channels than states
     CHECK(estimator.last_qp_status() == QPStatus::Refused); // the reading is refused, not a stale Success
 }
 
+TEST_CASE("MHE in its design's own scalar keeps the design: as<double>() of a double design with noise-free directions, and its Law") {
+    //! An InputDisturbance on a delayed input estimates the delay state, which has no noise: its
+    //! pivot sits near √ε of the design's scalar, which the float test refuses and the design
+    //! certified. Its copy in double, and Law<kRes, double>, run (the estimator contract found it).
+    static constexpr auto art = design::mhe<3>(
+        StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}, 0.01,
+        design::KalmanNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::InputDelay<1>{0.005}
+    );
+    static_assert(art.success);
+    CHECK(art.as<double>().success);
+    CHECK_FALSE(art.as<float>().success); // the float deployment is still refused
+    Law<art, double> law;
+    CHECK(law.valid());
+    CHECK(MHE{art.as<double>()}.valid());
+}
+
 TEST_CASE("Unconstrained MHE endpoint equals the steady-state Kalman filter") {
     // Arrival cost weight is P∞⁻¹ (a-priori). Its mean must be the matching
     // a-priori prediction, not the previous smoothed estimate (which already

@@ -556,7 +556,7 @@ struct [[nodiscard]] MHEResult {
     /** @brief The Hessian H of the window's QP, the window full and its arrival weighted by P∞⁻¹ (positive definite), 2ρ_ε·scale_slack² on the scaled ε: formed on the call, as the estimator holds its factor by blocks and never H. */
     constexpr Matrix<NZ, NZ, T> hessian() const { return detail::mhe_hessian(*this, M_a, 0); }
 
-    /** @brief The design in another scalar; refused (singular) when its window factor loses more than half of that scalar's digits. The factors are converted, not refactored. */
+    /** @brief The design in another scalar; refused (singular) when its window factor loses more than half of that scalar's digits, and never in its own scalar, where the design certified it. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
         static_assert(detail::member_count<MHEResult> == 29, "MHEResult: a member added here needs a line in as<U>()");
@@ -598,7 +598,9 @@ struct [[nodiscard]] MHEResult {
         //! The design certified its factor in its own scalar. Noise on fewer channels than states
         //! weights the noise-free directions by 1/√ε_T: the rounding of U would then hide what the
         //! readings say, on a factor converted from the design's too (detail::mhe_factor_holds).
-        if (out.success && !detail::mhe_factor_holds<U>(*this, out)) {
+        //! In the design's own scalar the factor is copied, and the design's certificate stands: the
+        //! test, at √ε of that scalar, would refuse the pivots of those directions it certified.
+        if (out.success && !damp::is_same_v<U, T> && !detail::mhe_factor_holds<U>(*this, out)) {
             out.success = false;
             out.status = DesignStatus::singular;
         }

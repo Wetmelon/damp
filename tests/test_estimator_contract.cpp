@@ -1,0 +1,824 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/**
+ * @file test_estimator_contract.cpp
+ * @brief The estimators' contract, checked on every combination of a family's options: the
+ *        counterpart of test_contract.cpp's SISO laws, run on the estimates
+ *
+ * Each estimator family has variants that multiply: three stores (`Law<kRes, T>`, `::Tunable`, and
+ * `::Dense`), about an operating point or not, with a disturbance model or not, an InputDelay, an
+ * InitialEstimate, and a DisturbanceLimits. A review finds its bugs where two of them meet, so each
+ * family here runs a table of designs, one line per case, that meets every pair of the option axes
+ * (or each level of each, where a family's designs cost more to compile), and every case runs on
+ * every store of its design, in float and in double.
+ *
+ * What each case checks, where the family has it:
+ * 1. A fresh runtime's estimate is the InitialEstimate, absolute, else the point, else 0.
+ * 2. After ticks with readings, `reset()` gives what a fresh runtime gives, and a law's `reset()`
+ *    does so for its filter.
+ * 3. `reset(x0)` and then `reset()` return to the design's start, not to x0.
+ * 4. `set_operating_point(op)` keeps the estimate and the limits absolute, and the start where it
+ *    was an InitialEstimate; without one the start is the new point.
+ * 5. `set_gains(res)` refused changes nothing observable; accepted, it installs the redesign's start
+ *    and point, on `::Dense` and `::Tunable` alike.
+ * 6. A scalar conversion (a design's `.as<float>()`, a runtime in another scalar, a `Law` copied
+ *    onto `::Dense`) carries the estimate and the start.
+ * 7. A NaN reading, from its bits at run time, is refused: the estimate stays and `valid()` too.
+ * 8. The stores of one design give the same estimates to a few ulps on the same inputs, every input
+ *    handed over through a volatile as a sensor's is.
+ * 9. Pay for use: a store with an option left out is no larger than with it.
+ *
+ * Where a family has no such function, its case asserts that (Redesigns, MovesPoint, CopiesOnto),
+ * so a property is skipped only where the family lacks it, never by a typo: the KalmanFilter, the
+ * MHE, and an MPC take no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
+ * onto ::Dense, and an MHE none in another scalar, so their conversion is the design's `.as<T>()`.
+ * An MHE whose window has noise-free directions (an InputDisturbance on a delayed input) does not
+ * deploy in float: its stores are checked not valid() there.
+ *
+ * No store's flags are spelled here: every type is deduced from its design (`Law<kRes, T>`,
+ * `::Tunable`, `::Dense`, `KalmanFilter kf{res}`).
+ */
+
+#include <cstddef>
+#include <iterator>
+#include <tuple>
+#include <type_traits>
+
+#include "damp/backend.hpp"
+#include "damp/controllers/mpc.hpp"
+#include "damp/controllers/state_feedback.hpp"
+#include "damp/design/disturbance.hpp"
+#include "damp/design/status.hpp"
+#include "damp/estimation/ekf.hpp"
+#include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/kalman.hpp"
+#include "damp/estimation/kalman_filter.hpp"
+#include "damp/estimation/mhe.hpp"
+#include "damp/estimation/observer.hpp"
+#include "damp/estimation/ukf.hpp"
+#include "damp/law.hpp"
+#include "damp/math/complex.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
+#include "damp/systems/state_space.hpp"
+#include "doctest.h"
+#include "nonfinite.hpp"
+#include "ulps.hpp"
+
+using namespace damp;
+using damp::test::runtime_nan;
+using damp::test::within_ulps;
+
+namespace {
+
+// ---------------------------------------------------------------------------------------------
+// The plant, the options, and the axes
+// ---------------------------------------------------------------------------------------------
+
+constexpr double kTs = 0.01;
+
+// A cart, x = [position, speed], read in position: test_operating_point_design.cpp's.
+constexpr StateSpace          kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+constexpr design::KalmanNoise kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4};
+constexpr design::LQRCost     kWeights{.Q = Matrix{{4.0, 0.0}, {0.0, 0.5}}, .R = 0.2};
+constexpr design::MPCCost     kCost{.Qy = 10.0, .Rdu = 0.5, .Ru = 0.05};
+
+constexpr design::InputDisturbance  kLoad{.walk = 1e-2};
+constexpr design::InputDelay<1>     kDelay{0.005}; // half a period: one delay state, after the plant's
+constexpr design::DisturbanceLimits kBox{.lower = {-0.5}, .upper = {0.5}};
+
+/** @brief The options of one design: each axis on or off. A box needs a disturbance model. */
+struct Axes {
+    bool point = false; ///< About a point far from 0 (x_op = 4096), where float resolves 4.9e-4
+    bool load = false;  ///< An InputDisturbance, d̂ after the model's states
+    bool delay = false; ///< An InputDelay, one delay state per input
+    bool start = false; ///< An InitialEstimate
+    bool box = false;   ///< A DisturbanceLimits
+};
+
+// The tables, one line per case. kPairwise meets every pair of the five axes at each of its four
+// levels (a box only with a disturbance model). kCovering, for a family whose designs cost more to
+// compile, has each axis on in one row and off in another.
+// Each row is {point, load, delay, start, box}.
+constexpr Axes kPairwise[] = {
+    {false, false, false, false, false},
+    {true, true, false, false, true},
+    {true, false, true, false, false},
+    {true, false, false, true, false},
+    {false, true, true, false, true},
+    {false, true, false, true, true},
+    {false, false, true, true, false},
+    {true, true, true, true, false},
+};
+constexpr Axes kCovering[] = {
+    {false, false, false, false, false},
+    {true, true, false, false, true},
+    {false, false, true, true, false},
+    {true, true, true, true, false},
+};
+// An LQGI has no disturbance model on a plant with one output: its integrator and d̂ would remove
+// the same offset (design::detail::target_design refuses it). Each other axis on in one row and off
+// in another.
+constexpr Axes kUnloaded[] = {
+    {false, false, false, false, false},
+    {true, false, true, false, false},
+    {true, false, false, true, false},
+    {false, false, true, true, false},
+};
+
+/** @brief Whether every option of @p a is among @p b's. */
+constexpr bool within(const Axes& a, const Axes& b) {
+    return (!a.point || b.point) && (!a.load || b.load) && (!a.delay || b.delay) && (!a.start || b.start) && (!a.box || b.box);
+}
+
+template<Axes A>
+inline constexpr size_t kStates = 2 + (A.delay ? 1 : 0); ///< The model's states, an input's delay state after the plant's
+template<Axes A>
+inline constexpr size_t kLoads = A.load ? 1 : 0; ///< The disturbance states
+
+/** @brief The point, far from 0; @p s moves it, for a redesign or a point set at run time. */
+constexpr design::OperatingPoint<2, 1, 1, double> far_point(double s) {
+    return {.x = {4096.0 + (8.0 * s), 0.0}, .u = {2.0 + (0.5 * s)}, .y = {4096.0 + (8.0 * s)}};
+}
+
+/** @brief The InitialEstimate, absolute, with @p ND entries of d̂₀ after the model's states (an MHE's); @p s moves it. */
+template<Axes A, size_t ND>
+constexpr auto initial_estimate(double s) {
+    design::InitialEstimate<kStates<A> + ND, double> ie{};
+    ie.values[0] = (A.point ? 4096.0 : 0.0) + 0.25 + s;
+    ie.values[1] = -0.5;
+    if constexpr (A.delay) {
+        ie.values[2] = (A.point ? 2.0 : 0.0) + 0.125 + s; // an input, about the point's u
+    }
+    if constexpr (ND > 0) {
+        ie.values[kStates<A>] = 0.0625;
+    }
+    return ie;
+}
+
+/**
+ * @brief Calls @p f with the options of @p A, in a fixed order; @p s moves the point and the start
+ *        of a redesign of the same shape. @p NDStart is 1 where the InitialEstimate carries d̂₀.
+ */
+template<Axes A, size_t NDStart, typename F>
+constexpr auto with_axes(double s, F f) {
+    const auto boxed = [&](auto... os) {
+        if constexpr (A.box) {
+            return f(os..., kBox);
+        } else {
+            return f(os...);
+        }
+    };
+    const auto started = [&](auto... os) {
+        if constexpr (A.start) {
+            return boxed(os..., initial_estimate<A, (A.load ? NDStart : 0)>(s));
+        } else {
+            return boxed(os...);
+        }
+    };
+    const auto delayed = [&](auto... os) {
+        if constexpr (A.delay) {
+            return started(os..., kDelay);
+        } else {
+            return started(os...);
+        }
+    };
+    const auto loaded = [&](auto... os) {
+        if constexpr (A.load) {
+            return delayed(os..., kLoad);
+        } else {
+            return delayed(os...);
+        }
+    };
+    if constexpr (A.point) {
+        return loaded(far_point(s));
+    } else {
+        return loaded();
+    }
+}
+
+/** @brief Error poles in the s-plane, one per state of the plant and of the disturbance model: a delay state takes its own at 0. */
+template<size_t N>
+constexpr design::ObserverPoles<N, double> error_poles() {
+    design::ObserverPoles<N, double> p{};
+    for (size_t i = 0; i < N; ++i) {
+        p.poles[i] = damp::complex<double>(-20.0 - (5.0 * static_cast<double>(i)), 0.0);
+    }
+    return p;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The designs, each a function of the shift s: s = 0 the case's `constexpr` design, s = 1 a
+// redesign of the same shape made at run time
+// ---------------------------------------------------------------------------------------------
+
+enum class Spec { kalman,
+                  poles,
+                  gain };
+
+template<Axes A>
+constexpr auto kalman_design(double s) {
+    return with_axes<A, 0>(s, [](auto... os) { return design::kalman(kCart, kTs, kNoise, os...); });
+}
+template<Axes A>
+inline constexpr auto kKalman = kalman_design<A>(0.0);
+
+template<Axes A, Spec S>
+constexpr auto observer_design(double s) {
+    if constexpr (S == Spec::kalman) {
+        return kalman_design<A>(s);
+    } else if constexpr (S == Spec::poles) {
+        return with_axes<A, 0>(s, [](auto... os) { return design::observer(kCart, kTs, error_poles<2 + kLoads<A>>(), os...); });
+    } else {
+        return with_axes<A, 0>(s, [](auto... os) { return design::observer(kCart, kTs, design::ObserverGain{.M = kKalman<A>.M}, os...); });
+    }
+}
+template<Axes A, Spec S>
+inline constexpr auto kObserver = observer_design<A, S>(0.0);
+
+template<Axes A>
+constexpr auto mhe_design(double s) {
+    return with_axes<A, 1>(s, [](auto... os) { return design::mhe<3>(kCart, kTs, kNoise, os...); });
+}
+template<Axes A>
+inline constexpr auto kMhe = mhe_design<A>(0.0);
+
+enum class LawKind { lqg,
+                     lqgi,
+                     mpc };
+
+template<Axes A, LawKind L>
+constexpr auto law_design(double s) {
+    if constexpr (L == LawKind::lqg) {
+        return with_axes<A, 0>(s, [](auto... os) { return design::state_feedback(kCart, kTs, kWeights, kNoise, os...); });
+    } else if constexpr (L == LawKind::lqgi) {
+        return with_axes<A, 0>(s, [](auto... os) { return design::state_feedback(kCart, kTs, kWeights, kNoise, design::IntegralAction{.Q = 20.0}, os...); });
+    } else {
+        return with_axes<A, 0>(s, [](auto... os) { return design::mpc<8, 2>(kCart, kTs, kCost, kNoise, os...); });
+    }
+}
+template<Axes A, LawKind L>
+inline constexpr auto kLaw = law_design<A, L>(0.0);
+
+// ---------------------------------------------------------------------------------------------
+// The cases: a family's design and its stores, named from the design alone
+// ---------------------------------------------------------------------------------------------
+
+/** @brief @p v as a sensor or an actuator hands it over: read back from memory the compiler cannot see through. */
+template<typename T>
+T handed_over(T v) {
+    volatile T held = v;
+    return held;
+}
+
+/** @brief A store that installs a redesign @p R with set_gains(res). */
+template<typename E, typename R>
+concept Redesigns = requires(E& e, const R& r) { e.set_gains(r); };
+
+/** @brief A store whose point moves at run time, set_operating_point(op). */
+template<typename E>
+concept MovesPoint = requires(E& e) { e.set_operating_point(far_point(1.0)); };
+
+/** @brief A store copied onto @p To, another store or scalar. */
+template<typename To, typename E>
+concept CopiesOnto = damp::is_constructible_v<To, const E&> && !damp::is_same_v<To, E>;
+
+/**
+ * @brief What every case of a family shares: its axes, and the d̂₀ entries of its InitialEstimate.
+ */
+template<Axes A, size_t StartLoads>
+struct CaseBase {
+    static constexpr Axes   axes = A;
+    static constexpr size_t start_loads = StartLoads; ///< d̂₀ entries in the InitialEstimate (an MHE's)
+};
+
+/** @brief A FixedGainObserver of design::kalman or design::observer: Law, ::Tunable, and ::Dense. */
+template<Spec S>
+struct Observer {
+    template<Axes A>
+    struct Case : CaseBase<A, 0> {
+        template<typename T>
+        using Deployed = Law<kObserver<A, S>, T>;
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
+        static auto             make(double s) { return observer_design<A, S>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> && Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
+        static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && !MovesPoint<Deployed<float>>);
+        static_assert(CopiesOnto<typename Deployed<float>::Dense, Deployed<float>> && CopiesOnto<typename Deployed<float>::Dense, typename Deployed<double>::Dense>);
+        template<typename T>
+        static void with_stores(auto&& run) {
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{kObserver<A, S>.template as<T>()};
+            run(law, tunable, dense);
+        }
+    };
+};
+
+/** @brief The recursive KalmanFilter of design::kalman: Law<kRes, T>::Recursive, and KalmanFilter kf{res}. */
+struct Recursive {
+    template<Axes A>
+    struct Case : CaseBase<A, 0> {
+        template<typename T>
+        using Deployed = Law<kKalman<A>, T>;
+        template<typename T>
+        using Members = decltype(KalmanFilter{kKalman<A>.template as<T>()});
+        static constexpr size_t sizes[] = {sizeof(typename Deployed<float>::Recursive), sizeof(Members<float>)};
+        static auto             make(double s) { return kalman_design<A>(s); }
+        static_assert(MovesPoint<Members<float>> == A.point && !MovesPoint<typename Deployed<float>::Recursive>);
+        static_assert(CopiesOnto<Members<float>, Members<double>>);
+        template<typename T>
+        static void with_stores(auto&& run) {
+            typename Deployed<T>::Recursive on_constants;
+            KalmanFilter                    on_members{kKalman<A>.template as<T>()};
+            run(on_constants, on_members);
+        }
+    };
+};
+
+/** @brief The MHE of design::mhe: its Law, which is its ::Tunable, and ::Dense. */
+struct Horizon {
+    template<Axes A>
+    struct Case : CaseBase<A, kLoads<A>> {
+        template<typename T>
+        using Deployed = Law<kMhe<A>, T>;
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Dense)};
+        static auto             make(double s) { return mhe_design<A>(s); }
+        static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
+        /** @brief Whether the design deploys in @p T: an MHE whose window has noise-free directions does not in float (detail::mhe_factor_holds). */
+        template<typename T>
+        static bool deploys() {
+            return kMhe<A>.template as<T>().success;
+        }
+        template<typename T>
+        static void with_stores(auto&& run) {
+            Deployed<T>                 law;
+            typename Deployed<T>::Dense dense{kMhe<A>.template as<T>()};
+            run(law, dense);
+        }
+    };
+};
+
+/** @brief The filter of an LQG, an LQGI, or an MPC, reached through the law: Law, ::Tunable, and ::Dense. */
+template<LawKind L>
+struct Loop {
+    template<Axes A>
+    struct Case : CaseBase<A, 0> {
+        template<typename T>
+        using Deployed = Law<kLaw<A, L>, T>;
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
+        static auto             make(double s) { return law_design<A, L>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(Redesigns<typename Deployed<float>::Tunable, Redesign> == (L != LawKind::mpc) && Redesigns<typename Deployed<float>::Dense, Redesign> == (L != LawKind::mpc)); // an MPC retunes its filter alone, estimator.set_gains(M)
+        static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && !MovesPoint<Deployed<float>>);
+        template<typename T>
+        static void with_stores(auto&& run) {
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{kLaw<A, L>.template as<T>()};
+            run(law, tunable, dense);
+        }
+    };
+};
+
+/** @brief The cases of family @p F, one per row of @p Rows. */
+template<typename F, const auto& Rows, size_t... I>
+auto cases_of_rows(damp::index_sequence<I...>) -> std::tuple<typename F::template Case<Rows[I]>...>;
+template<typename F, const auto& Rows>
+using cases_of = decltype(cases_of_rows<F, Rows>(damp::make_index_sequence<sizeof(Rows) / sizeof(Rows[0])>{}));
+
+
+// ---------------------------------------------------------------------------------------------
+// What a runtime reports, the same on every family
+// ---------------------------------------------------------------------------------------------
+
+template<typename E>
+concept IsLaw = requires(E& e) { e.estimator; };
+
+/** @brief The start the case's design gives, absolute: x̂₀, else the point on the model, else 0. */
+template<typename C, typename T>
+ColVec<kStates<C::axes>, T> start_of(double s, double point_shift) {
+    constexpr Axes        A = C::axes;
+    ColVec<kStates<A>, T> x{};
+    if constexpr (A.start) {
+        const auto ie = initial_estimate<A, C::start_loads>(s);
+        for (size_t i = 0; i < kStates<A>; ++i) {
+            x(i) = static_cast<T>(ie.values[i]);
+        }
+    } else if constexpr (A.point) {
+        const auto p = far_point(point_shift);
+        x(0) = static_cast<T>(p.x(0));
+        x(1) = static_cast<T>(p.x(1));
+        if constexpr (A.delay) {
+            x(2) = static_cast<T>(p.u(0)); // a delay state holds an input: the point's u
+        }
+    }
+    return x;
+}
+
+/** @brief d̂'s start: an MHE's InitialEstimate gives it, every other family starts it from 0. */
+template<typename C, typename T>
+ColVec<kLoads<C::axes>, T> disturbance_start() {
+    ColVec<kLoads<C::axes>, T> d{};
+    if constexpr (C::axes.start && C::start_loads > 0) {
+        d(0) = static_cast<T>(0.0625);
+    }
+    return d;
+}
+
+/** @brief The estimate of the model's states, absolute: a law's is its filter's, the delay states after the plant's. */
+template<typename T, typename E>
+auto estimate_of(const E& e) {
+    if constexpr (IsLaw<E>) {
+        return e.estimator.state_estimate();
+    } else {
+        return e.state_estimate();
+    }
+}
+
+/** @brief The estimate of the disturbance, with no entries without a disturbance model. */
+template<typename T, typename E>
+auto disturbance_of(const E& e) {
+    if constexpr (IsLaw<E>) {
+        return e.estimator.disturbance_estimate();
+    } else {
+        return e.disturbance_estimate();
+    }
+}
+
+template<typename E>
+auto box_of(const E& e) {
+    return e.limits().disturbance;
+}
+
+template<typename B>
+bool same_box(const B& a, const B& b) {
+    return a.lower == b.lower && a.upper == b.upper;
+}
+
+/** @brief The point a case's runtime ticks about, as plain numbers: 0 without one. */
+template<typename C>
+constexpr design::OperatingPoint<2, 1, 1, double> ticked_point() {
+    if constexpr (C::axes.point) {
+        return far_point(0.0);
+    } else {
+        return {.x = {0.0, 0.0}, .u = {0.0}, .y = {0.0}};
+    }
+}
+
+/**
+ * @brief One tick @p k: the input the plant took and the reading at the period's end, each handed
+ *        over, absolute about the point.
+ *
+ * A law reads, commands, and then predicts with the input applied (back_calculate), so that its
+ * stores predict on the same input whatever their commands' rounding.
+ */
+template<typename C, typename T, typename E>
+void tick(E& e, int k) {
+    constexpr auto p = ticked_point<C>();
+    const T        u = handed_over(static_cast<T>(p.u(0) + (0.1 * static_cast<double>(k % 5)) - 0.2));
+    const T        y = handed_over(static_cast<T>(p.y(0) + (0.05 * static_cast<double>(k % 7)) - 0.1 + (0.002 * static_cast<double>(k))));
+    if constexpr (IsLaw<E>) {
+        const T r = handed_over(static_cast<T>(p.y(0) + 0.1));
+        e.update(ColVec{y});
+        if constexpr (requires { e.control(); }) {
+            static_cast<void>(e.control());
+        } else if constexpr (requires { e.control(r); }) {
+            static_cast<void>(e.control(r));
+        } else {
+            static_cast<void>(e.control(ColVec{r}));
+        }
+        e.back_calculate(ColVec{u});
+        e.predict();
+    } else {
+        e.predict(ColVec{u});
+        e.update(ColVec{y});
+    }
+}
+
+template<typename C, typename T, typename E>
+void ticks(E& e, int n = 30) {
+    for (int k = 0; k < n; ++k) {
+        tick<C, T>(e, k);
+    }
+}
+
+/** @brief Restarts @p e from an estimate off its start, as each family's reset(x0) takes one. */
+template<typename T, typename E>
+void restart_elsewhere(E& e) {
+    auto             x0 = estimate_of<T>(e);
+    const auto       d0 = disturbance_of<T>(e);
+    constexpr size_t NXE = decltype(x0)::rows();
+    constexpr size_t ND = decltype(d0)::rows();
+    for (size_t i = 0; i < NXE; ++i) {
+        x0(i) += T{3};
+    }
+    ColVec<NXE + ND, T> full{};
+    for (size_t i = 0; i < NXE; ++i) {
+        full(i) = x0(i);
+    }
+    for (size_t i = 0; i < ND; ++i) {
+        full(NXE + i) = d0(i) + T{1};
+    }
+    if constexpr (IsLaw<E>) {
+        e.estimator.reset(x0);
+    } else if constexpr (requires { e.covariance_factor(); }) {
+        e.reset(full, Matrix<NXE + ND, NXE + ND, T>::identity()); // a KalmanFilter's, with its covariance
+    } else if constexpr (requires { e.reset(x0, d0); }) {
+        e.reset(x0, ColVec<ND, T>(d0 + ColVec<ND, T>::constant(T{1}))); // an observer's, d̂ after
+    } else {
+        static_cast<void>(e.reset(full)); // an MHE's, d̂ among its states
+    }
+}
+
+/** @brief Whether @p e is where @p fresh is: its estimate, d̂, covariance, and valid(). */
+template<typename T, typename E>
+bool at_start_of(const E& e, const E& fresh) {
+    bool same = within_ulps(estimate_of<T>(e), estimate_of<T>(fresh), T{2}, T{1}) && within_ulps(disturbance_of<T>(e), disturbance_of<T>(fresh), T{2}, T{1}) && e.valid() == fresh.valid();
+    if constexpr (requires { e.covariance_factor(); }) {
+        same = same && within_ulps(e.covariance_factor(), fresh.covariance_factor(), T{2}, T{1});
+    }
+    return same;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The properties, each on one store
+// ---------------------------------------------------------------------------------------------
+
+/** @brief 1, 2, 3, and 7: the start, reset() after ticks, reset(x0) then reset(), and a NaN reading. */
+template<typename C, typename T, typename E>
+void check_start_and_reset(E& e) {
+    const E fresh = e;
+    // 1. Fresh: x̂₀, absolute, else the point, else 0.
+    CHECK(within_ulps(estimate_of<T>(e), start_of<C, T>(0.0, 0.0), T{4}, T{1}));
+    CHECK(within_ulps(disturbance_of<T>(e), disturbance_start<C, T>(), T{4}, T{1}));
+    CHECK(e.valid());
+    // 2. reset() after ticks: where a fresh runtime is.
+    ticks<C, T>(e);
+    CHECK_FALSE(within_ulps(estimate_of<T>(e), estimate_of<T>(fresh), T{2}, T{1}));
+    e.reset();
+    CHECK(at_start_of<T>(e, fresh));
+    // 3. reset(x0) restarts elsewhere; reset() returns to the design's start, not to x0.
+    restart_elsewhere<T>(e);
+    CHECK_FALSE(within_ulps(estimate_of<T>(e), estimate_of<T>(fresh), T{2}, T{1}));
+    e.reset();
+    CHECK(at_start_of<T>(e, fresh));
+    // 7. A NaN reading is refused, the estimate kept, valid() kept.
+    ticks<C, T>(e, 5);
+    if constexpr (IsLaw<E>) {
+        e.predict();
+    } else {
+        e.predict(ColVec{handed_over(static_cast<T>(ticked_point<C>().u(0)))});
+    }
+    const auto x = estimate_of<T>(e);
+    const auto d = disturbance_of<T>(e);
+    e.update(ColVec{runtime_nan<T>()});
+    if constexpr (IsLaw<E>) {
+        CHECK(e.estimator.last_status() == UpdateStatus::refused);
+    } else {
+        CHECK(e.last_status() == UpdateStatus::refused);
+    }
+    CHECK(estimate_of<T>(e) == x);
+    CHECK(disturbance_of<T>(e) == d);
+    CHECK(e.valid());
+}
+
+/** @brief 4: set_operating_point keeps the estimate and the limits absolute; the start stays x̂₀, else is the new point. */
+template<typename C, typename T, typename E>
+void check_point_moves(E& e) {
+    if constexpr (MovesPoint<E>) {
+        ticks<C, T>(e);
+        const auto                              x = estimate_of<T>(e);
+        const auto                              d = disturbance_of<T>(e);
+        const auto                              box = box_of(e);
+        design::OperatingPoint<2, 1, 1, double> broken = far_point(1.0);
+        broken.x(0) = runtime_nan<double>();
+        CHECK_FALSE(e.set_operating_point(broken)); // refused, nothing changed
+        CHECK(estimate_of<T>(e) == x);
+        CHECK(e.set_operating_point(far_point(1.0)));
+        CHECK(within_ulps(estimate_of<T>(e), x, T{4}, T{1}));
+        CHECK(within_ulps(disturbance_of<T>(e), d, T{4}, T{1}));
+        CHECK(same_box(box_of(e), box));
+        CHECK(within_ulps(e.operating_point().x, far_point(1.0).x.template as<T>(), T{2}, T{1}));
+        CHECK(within_ulps(e.operating_point().u, far_point(1.0).u.template as<T>(), T{2}, T{1}));
+        e.reset();
+        CHECK(within_ulps(estimate_of<T>(e), start_of<C, T>(0.0, 1.0), T{4}, T{1}));
+        CHECK(within_ulps(disturbance_of<T>(e), disturbance_start<C, T>(), T{4}, T{1}));
+    }
+}
+
+/** @brief Spoils one entry of a design: its filter's gain, or its point. */
+template<typename R>
+auto& gain_entry(R& res) {
+    if constexpr (requires { res.observer; }) {
+        return res.observer.M(0, 0);
+    } else {
+        return res.M(0, 0);
+    }
+}
+template<typename R>
+auto& point_entry(R& res) {
+    if constexpr (requires { res.observer; }) {
+        return res.observer.operating_point.x(0);
+    } else {
+        return res.operating_point.x(0);
+    }
+}
+
+/** @brief 5: set_gains(res) refused changes nothing; accepted, it installs the redesign's start and point. */
+template<typename C, typename T, typename E>
+void check_redesign(E& e) {
+    using R = decltype(C::make(0.0));
+    if constexpr (Redesigns<E, R>) {
+        ticks<C, T>(e);
+        const auto x = estimate_of<T>(e);
+        const auto d = disturbance_of<T>(e);
+        const auto box = box_of(e);
+        const auto unchanged = [&](const char* what) {
+            INFO(what);
+            CHECK(estimate_of<T>(e) == x);
+            CHECK(disturbance_of<T>(e) == d);
+            CHECK(same_box(box_of(e), box));
+            if constexpr (C::axes.point) {
+                CHECK(within_ulps(e.operating_point().x, far_point(0.0).x.template as<T>(), T{2}, T{1}));
+            }
+            E probe = e;
+            probe.reset();
+            CHECK(within_ulps(estimate_of<T>(probe), start_of<C, T>(0.0, 0.0), T{4}, T{1}));
+        };
+        R failed = C::make(handed_over(1.0));
+        failed.success = false;
+        CHECK_FALSE(e.set_gains(failed));
+        unchanged("a failed design");
+        R bad_gain = C::make(handed_over(1.0));
+        gain_entry(bad_gain) = runtime_nan<double>();
+        CHECK_FALSE(e.set_gains(bad_gain));
+        unchanged("a gain that is not finite");
+        if constexpr (C::axes.point) {
+            R bad_point = C::make(handed_over(1.0));
+            point_entry(bad_point) = runtime_nan<double>();
+            CHECK_FALSE(e.set_gains(bad_point));
+            unchanged("a point that is not finite");
+        }
+        // Accepted: the estimate stays absolute; the redesign's point and start are in force.
+        CHECK(e.set_gains(C::make(handed_over(1.0))));
+        CHECK(within_ulps(estimate_of<T>(e), x, T{4}, T{1}));
+        if constexpr (C::axes.point) {
+            CHECK(within_ulps(e.operating_point().x, far_point(1.0).x.template as<T>(), T{2}, T{1}));
+        }
+        e.reset();
+        CHECK(within_ulps(estimate_of<T>(e), start_of<C, T>(1.0, 1.0), T{4}, T{1}));
+    }
+}
+
+/** @brief 6: a copy onto another store or scalar carries the estimate and the start. */
+template<typename C, typename To, typename T, typename E>
+void check_conversion(E& e) {
+    if constexpr (CopiesOnto<To, E>) {
+        using U = damp::remove_cvref_t<decltype(estimate_of<T>(damp::declval<To&>())(0))>;
+        ticks<C, T>(e);
+        To copy{e};
+        CHECK(within_ulps(estimate_of<U>(copy), estimate_of<T>(e).template as<U>(), U{4}, U{1}));
+        CHECK(within_ulps(disturbance_of<U>(copy), disturbance_of<T>(e).template as<U>(), U{4}, U{1}));
+        CHECK(copy.valid());
+        copy.reset();
+        CHECK(within_ulps(estimate_of<U>(copy), start_of<C, U>(0.0, 0.0), U{4}, U{1}));
+    }
+}
+
+/** @brief The largest entry of @p v, at least @p floor. */
+template<size_t N, typename T>
+T largest(const ColVec<N, T>& v, T floor) {
+    for (size_t i = 0; i < N; ++i) {
+        floor = damp::max(floor, damp::abs(v(i)));
+    }
+    return floor;
+}
+
+/**
+ * @brief 8: the stores of one design give the same estimates over a run, to a few ulps of the
+ *        largest estimate the run has reached: the terms an update sums are of that size, and a
+ *        filter with a large gain carries their rounding into an estimate that is their small sum.
+ */
+template<typename C, typename T, typename First, typename... Rest>
+void check_agree(First& first, Rest&... rest) {
+    T scale{1};
+    for (int k = 0; k < 40; ++k) {
+        tick<C, T>(first, k);
+        (tick<C, T>(rest, k), ...);
+        scale = largest(estimate_of<T>(first), largest(disturbance_of<T>(first), scale));
+        INFO("tick ", k);
+        CHECK((within_ulps(estimate_of<T>(rest), estimate_of<T>(first), T{8}, scale) && ...));
+        CHECK((within_ulps(disturbance_of<T>(rest), disturbance_of<T>(first), T{8}, scale) && ...));
+    }
+}
+
+/** @brief Every property on every store of the case @p C, in @p T. */
+template<typename C, typename T>
+void check_case() {
+    C::template with_stores<T>([](auto&... store) { (check_start_and_reset<C, T>(store), ...); });
+    C::template with_stores<T>([](auto&... store) { (check_point_moves<C, T>(store), ...); });
+    C::template with_stores<T>([](auto&... store) { (check_redesign<C, T>(store), ...); });
+    C::template with_stores<T>([](auto&... store) { check_agree<C, T>(store...); });
+    // 6: each store onto each other one, and the double runtime onto float's.
+    C::template with_stores<T>([](auto&... from) {
+        const auto onto = [&](auto& source) {
+            C::template with_stores<T>([&](auto&... to) { (check_conversion<C, damp::remove_cvref_t<decltype(to)>, T>(source), ...); });
+            if constexpr (damp::is_same_v<T, double>) {
+                C::template with_stores<float>([&](auto&... to) { (check_conversion<C, damp::remove_cvref_t<decltype(to)>, T>(source), ...); });
+            }
+        };
+        (onto(from), ...);
+    });
+}
+
+/** @brief 9: where @p Small's options are among @p Large's, each store of @p Small is no larger than @p Large's. */
+template<typename Small, typename Large>
+constexpr bool pays_for_use() {
+    if constexpr (within(Small::axes, Large::axes)) {
+        static_assert(std::size(Small::sizes) == std::size(Large::sizes));
+        for (size_t i = 0; i < std::size(Small::sizes); ++i) {
+            if (Small::sizes[i] > Large::sizes[i]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/** @brief A type, as a value. */
+template<typename T>
+struct Tag {};
+
+/** @brief 9 on every pair of the cases of @p Cases. */
+template<typename... Cs>
+void check_pays_for_use(std::tuple<Cs...>* /*cases*/) {
+    const auto against = []<typename Small>(Tag<Small>) { return (pays_for_use<Small, Cs>() && ...); };
+    CHECK((against(Tag<Cs>{}) && ...));
+}
+
+/** @brief Every property on every store of the case @p C, in float and double. */
+template<typename C>
+void check_contract() {
+    const auto in = [](auto scalar) {
+        using T = decltype(scalar);
+        if constexpr (requires { C::template deploys<T>(); }) {
+            if (!C::template deploys<T>()) {
+                C::template with_stores<T>([](auto&... store) { CHECK((!store.valid() && ...)); }); // refused, at run time
+                return;
+            }
+        }
+        check_case<C, T>();
+    };
+    in(0.0f);
+    in(0.0);
+}
+
+using KalmanObservers = cases_of<Observer<Spec::kalman>, kPairwise>;
+using PlacedObservers = cases_of<Observer<Spec::poles>, kCovering>;
+using GivenObservers = cases_of<Observer<Spec::gain>, kCovering>;
+using KalmanFilters = cases_of<Recursive, kPairwise>;
+using Horizons = cases_of<Horizon, kPairwise>;
+using LqgFilters = cases_of<Loop<LawKind::lqg>, kCovering>;
+using LqgiFilters = cases_of<Loop<LawKind::lqgi>, kUnloaded>;
+using MpcFilters = cases_of<Loop<LawKind::mpc>, kCovering>;
+
+} // namespace
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: FixedGainObserver of design::kalman, every pair of options", C, kalman_observer) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(kalman_observer, KalmanObservers);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: FixedGainObserver of design::observer with ObserverPoles", C, placed_observer) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(placed_observer, PlacedObservers);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: FixedGainObserver of design::observer with an ObserverGain", C, given_observer) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(given_observer, GivenObservers);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: Law<kRes, T>::Recursive and KalmanFilter kf{res}, every pair of options", C, kalman_filter) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(kalman_filter, KalmanFilters);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE, every pair of options", C, horizon) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(horizon, Horizons);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: an LQG's filter, through the law", C, lqg_filter) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(lqg_filter, LqgFilters);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: an LQGI's filter, through the law", C, lqgi_filter) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(lqgi_filter, LqgiFilters);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: an MPC's filter, through the law", C, mpc_filter) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(mpc_filter, MpcFilters);
+
+TEST_CASE("The estimator contract: a store with an option left out is no larger than with it") {
+    check_pays_for_use(static_cast<KalmanObservers*>(nullptr));
+    check_pays_for_use(static_cast<PlacedObservers*>(nullptr));
+    check_pays_for_use(static_cast<GivenObservers*>(nullptr));
+    check_pays_for_use(static_cast<KalmanFilters*>(nullptr));
+    check_pays_for_use(static_cast<Horizons*>(nullptr));
+    check_pays_for_use(static_cast<LqgFilters*>(nullptr));
+    check_pays_for_use(static_cast<LqgiFilters*>(nullptr));
+    check_pays_for_use(static_cast<MpcFilters*>(nullptr));
+}
