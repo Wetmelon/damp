@@ -388,7 +388,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
  * @par Errors
  * - `invalid_sample_time`: @p sampling_time is not finite and positive, or @p sys is discrete at
  *   another sample time, or its Ts is negative or not finite.
- * - `non_finite_model`: A, B, or G has an entry that is not finite.
+ * - `non_finite_model`: an entry of the model is not finite.
  * - `singular`: Tustin's bilinear factor @f$ I - A T_s/2 @f$ is singular. There is no silent
  *   fallback to ZOH.
  * - `invalid_parameter`: ω₀ is negative or not finite, or ω₀Ts ≥ π.
@@ -423,13 +423,13 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
         }
         return detail::refused<Result>(DesignStatus::invalid_sample_time); // another rate: resample, not discretize
     }
-    if (!detail::finite_dynamics(sys)) {
+    if (!detail::finite_model(sys)) {
         return detail::refused<Result>(DesignStatus::non_finite_model);
     }
 
     const auto checked = [](const Result& r) {
-        if (r && !detail::finite_dynamics(*r)) {
-            return detail::refused<Result>(DesignStatus::not_converged); // overflowed within one period
+        if (r && !detail::finite_model(*r)) {
+            return detail::refused<Result>(DesignStatus::not_converged); // overflowed within one period: Tustin forms C and D too
         }
         return r;
     };
@@ -666,8 +666,8 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize(
         return detail::refused<Result>(DesignStatus::non_finite_model);
     }
     const auto checked = [](const Result& r) {
-        if (r && !detail::finite_dynamics(*r)) {
-            return detail::refused<Result>(DesignStatus::not_converged); // overflowed
+        if (r && !detail::finite_model(*r)) {
+            return detail::refused<Result>(DesignStatus::not_converged); // overflowed: Tustin forms C and D too
         }
         return r;
     };

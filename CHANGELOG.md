@@ -117,6 +117,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `discretize` and `undiscretize` by Tustin refuse a result whose `C` or `D` overflows with `not_converged`, where they returned it with an infinite entry, and `discretize` refuses a `C`, `D`, or `H` that is not finite with `non_finite_model`, where it passed it through (#545).
 - An `MHE` on `ActiveSetSolver` or `InteriorPointSolver`, which factor the Hessian alone, is not `valid()` where that Hessian does not factor in its scalar; a float one deployed and then failed every update. One on `AdmmSolver` takes no such check, as ADMM factors H + σI + ρAᵀA.
 - A `Biquad`, `BiquadCascade`, or `FirstOrderSection` given taps that disagree with their sums at z = 1, as after `g.a1 *= 0.99f` on its `gains()` or a result filled member by member, runs the taps; it kept the old sums and so the old gain at DC.
 - A PID about an operating point holds its `AntiWindup::limits` absolute, as the bounds of u_op + I, as it does the command's; they bounded the I term alone, so u_op = 50 with limits of 0 to 100 let the command sit at 50 + P after an overshoot.

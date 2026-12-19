@@ -56,7 +56,7 @@ constexpr DesignStatus plant_status(const StateSpace<NX, NU, NY, T, NW, NV>& sys
     const auto finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(sys.A, finite) || !mat::all_of(sys.B, finite) || !mat::all_of(sys.C, finite) || !mat::all_of(sys.D, finite)
         || !mat::all_of(sys.G, finite) || !mat::all_of(sys.H, finite)) {
-        return DesignStatus::non_finite_model; // which discretize would not see on C, D, or H
+        return DesignStatus::non_finite_model; // every entry, of a discrete plant too, which reaches no discretize
     }
     return DesignStatus::ok;
 }
