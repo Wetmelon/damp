@@ -244,13 +244,14 @@ private:
  */
 template<typename T = double>
 struct AdmmSettings {
-    T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, > 0 (default 0.1). The solve adapts it from here, unless adapt_every is 0
+    T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, > 0 (default 0.1). The solve adapts it from here, unless adapt_rho is false
     T      sigma{static_cast<T>(1.0e-6)};        ///< Regularization σ added to H, > 0 (default 1e-6)
     T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α, above 0 and below 2 (default 1.6)
     T      eps_abs{damp::sqrt(eps<T>())};        ///< Absolute tolerance on both residuals, ≥ 0 (default √ε)
     T      eps_rel{damp::sqrt(eps<T>())};        ///< Tolerance on both residuals relative to the size of their terms, ≥ 0 (default √ε)
     T      eps_infeasible{damp::sqrt(eps<T>())}; ///< Tolerance of the certificates that a problem is infeasible or unbounded, relative to the size of their terms, ≥ 0 (default √ε)
-    size_t adapt_every{25};                      ///< Iterations between updates of ρ (default 25); 0 keeps rho as given
+    size_t adapt_every{25};                      ///< Iterations between updates of ρ, ≥ 1 (default 25)
+    bool   adapt_rho{true};                      ///< Whether the solve adapts ρ every adapt_every iterations; false keeps rho as given (default true)
 };
 
 /** @brief No settings given: AdmmSettings' defaults in the scalar of the QP solved (`AdmmSolver{}`). */
@@ -509,7 +510,7 @@ public:
                 ++it;
                 break;
             }
-            if (until_adapt > 0 && --until_adapt == 0) {
+            if (settings_.adapt_rho && --until_adapt == 0) {
                 until_adapt = settings_.adapt_every;
                 balance_penalty(H, A, r_prim * scale_dual, r_dual * scale_prim);
             }
@@ -591,10 +592,10 @@ private:
             && damp::isfinite(settings_.eps_abs) && damp::isfinite(settings_.eps_rel) && damp::isfinite(settings_.eps_infeasible);
     }
 
-    /** @brief Every setting, finite, in the range AdmmSettings gives it: ρ, σ > 0 and 0 < α < 2, where the splitting converges, and no negative tolerance. */
+    /** @brief Every setting, finite, in the range AdmmSettings gives it: ρ, σ > 0 and 0 < α < 2, where the splitting converges, no negative tolerance, and ρ adapted every 1 or more iterations. */
     [[nodiscard]] constexpr bool settings_in_range() const {
         return settings_.rho > T{0} && settings_.sigma > T{0} && settings_.alpha > T{0} && settings_.alpha < T{2}
-            && settings_.eps_abs >= T{0} && settings_.eps_rel >= T{0} && settings_.eps_infeasible >= T{0};
+            && settings_.eps_abs >= T{0} && settings_.eps_rel >= T{0} && settings_.eps_infeasible >= T{0} && settings_.adapt_every >= 1;
     }
 
     /**

@@ -165,6 +165,7 @@ What the gain does not depend on is an option, not part of the cost.
 - A list of indices is a C array: `DemandLimit::outer`, `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, and the disturbance models' `outputs`.
   - Its length is deduced from bare braces, which no class member's is.
   - The type with none listed (NZ = 0) is a specialization without the array.
+- A count is the number it says, and 0 never stands for every or for a default. A count that cannot be 0, `InnerTicks`, `QPIterations`, `LogStride`, and `LimitCycle`'s `.measure`, refuses it: a design with `invalid_parameter`, a simulation with `success` false (#555).
 - `ActuatorLimits`' and `ActuatorRateLimits`' ends are C arrays too, one entry per input.
   - An end left out starts at the other end's unbounded value (`detail::end_left_out`).
 - A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the spec.

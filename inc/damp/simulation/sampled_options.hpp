@@ -29,12 +29,13 @@ namespace damp::design {
  *
  * `LogStride{10}` on a solver that takes 20 steps a period records two samples a period. The steps
  * count from the period's tick, across the arrival of a command an InputDelay holds back. Left out,
- * or 0, every step is recorded. What the law read, returned, and recorded is kept at every tick
+ * every step is recorded, as with `LogStride{1}`. A stride of 0 is refused: the run records nothing
+ * and its `success` is false. What the law read, returned, and recorded is kept at every tick
  * whatever the stride.
  */
 struct LogStride {
     using option_kind = kind::LogStride; ///< Its kind of option
-    std::size_t steps{1};                ///< Integration steps per recorded sample (default 1)
+    std::size_t steps{1};                ///< Integration steps per recorded sample, at least 1 (default 1); 0 is refused
 };
 
 /**

@@ -521,6 +521,18 @@ TEST_CASE("LogStride counts the steps of a period across a command's arrival") {
     }
 }
 
+TEST_CASE("LogStride refuses a stride of 0, as every count option refuses a 0 it cannot run") {
+    const FixedStepSolver fine(RK4<2>{}, 0.0005);
+    const auto            tick = [](double t, const ColVec<1>&) { return kSwept(t); };
+    const auto            run = [&](design::LogStride stride) {
+        return simulate_sampled(kOscillatorRhs, kPosition, tick, fine, kPeriod, ColVec{1.0, 0.0}, {0.0, 0.1}, stride);
+    };
+    CHECK(run(design::LogStride{1}).success);
+    const auto refused = run(design::LogStride{0});
+    CHECK_FALSE(refused.success);
+    CHECK(refused.t.empty());
+}
+
 TEST_CASE("TickJitter fires each tick late inside its peak, the same for a seed") {
     const FixedStepSolver fine(RK4<2>{}, 0.001);
     const auto            tick = [](double t, const ColVec<1>&) { return kSwept(t); };

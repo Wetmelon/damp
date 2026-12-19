@@ -408,8 +408,10 @@ TEST_CASE("ADMM adapts ρ, so a QP of any scale converges, from any ρ (#508)") 
         CAPTURE(rho);
         CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{AdmmSettings<double>{.rho = rho}}}(qp.H, qp.f, qp.A, qp.b, 1000).success);
     }
-    const AdmmSettings<double> fixed{.rho = 1e5, .adapt_every = 0}; // kept as given
+    const AdmmSettings<double> fixed{.rho = 1e5, .adapt_rho = false}; // kept as given
     CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{fixed}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::MaxIterations);
+    const AdmmSettings<double> never{.adapt_every = 0}; // a count of 0 is refused, as every count option's
+    CHECK(AdmmSolver<double>::On<2, 3>{AdmmSolver<double>{never}}(qp.H, qp.f, qp.A, qp.b, 1000).status == QPStatus::Refused);
 }
 
 TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own iteration budget (#508)", T, float, double) {

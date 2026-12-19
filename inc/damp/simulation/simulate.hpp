@@ -253,10 +253,10 @@ template<size_t NU, typename T, typename... Opts>
     const auto point = design::detail::option<design::kind::OperatingPoint>(design::OperatingPoint<0, NU, 0, T>{}, opts...);
     static_assert(decltype(point)::inputs == NU, "A sampled simulation's OperatingPoint gives the input the plant holds before the first command, one entry per input: OperatingPoint{.x = {}, .u = {...}}.");
 
-    out.stride = (stride.steps == 0) ? 1 : stride.steps;
+    out.stride = stride.steps;
     out.jitter = static_cast<T>(jitter.peak);
     out.seed = jitter.seed;
-    if (!damp::finite_non_negative(out.jitter) || !(out.jitter < Ts)) {
+    if (out.stride == 0 || !damp::finite_non_negative(out.jitter) || !(out.jitter < Ts)) {
         return out;
     }
     for (size_t i = 0; i < NU; ++i) {
