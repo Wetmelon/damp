@@ -1247,7 +1247,8 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     # The rules first, then the docs, then each page without what only a reader of the method needs. A design's
     # Options are left out and each option's Designs kept: the same notes, once, from the option's side.
     skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples|Options|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
-    order = [page for _, _, page in DOCS[:START_DOCS] if page != "examples.html"] + [page_file(k, n) for k in ("design", "option", "spec") for _, ns in CATEGORIES[k] for n in ns if n not in MORE]
+    # Find a tool is left out too: its rows restate the pages' ledes, and llms.txt links it for a lookup.
+    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html")] + [page_file(k, n) for k in ("design", "option", "spec") for _, ns in CATEGORIES[k] for n in ns if n not in MORE]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     words = lambda code: "".join(re.sub(r"//[^\n]*", "", code).split())  # noqa: E731: clang-format wraps the check's copy its own way
