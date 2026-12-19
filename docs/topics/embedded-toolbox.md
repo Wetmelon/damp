@@ -4,4 +4,4 @@ A signal goes through the pages in order. Read and validate: `io::AnalogInput` c
 
 The `plc::` blocks (`plc::TON`, `plc::SR`, `plc::R_TRIG`, and the rest) have IEC 61131-3's names and public outputs (`.Q`, `.ET`), and their latches, edges, and timers run the logic blocks' own steps: use them to port ladder logic or structured text line for line, and the `damp::` blocks in new code. An encoder's signals become a position on the Encoder decoding page (quadrature counts, a resolver or a sin/cos encoder, a single-turn absolute encoder), which `EncoderTracker` turns into a position and a speed.
 
-`Bounds` is the box of every limit in the library: a law's `limits()` returns one, and `saturate(x)` clamps a vector into it channel by channel.
+`Bounds`, the box of every limit in the library, whose `saturate(x)` clamps a vector into it channel by channel, is on [Laws and limits](topic.laws-and-limits.html).

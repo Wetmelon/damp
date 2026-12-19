@@ -170,7 +170,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = ["LTI models", "Discretization", "Realizations and zeros", "Nonlinear models"]
 CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Concepts: laws and estimators"], "MPC": ["QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
-HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Integrators and cached ZOH", "Noise and quantization", "Recording, export, and sweeps"]
+HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Stability tests", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 
 # The MATLAB® names page (matlab.html), grouped as python-control's MATLAB compatibility page is: each matlab:: name in
@@ -218,17 +218,17 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Scalar math and rotations", []),
         ("Models", ["linearize", "trim", "minreal", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
         ("Laws and limits", []),
-        ("Classical SISO", ["pid", "pr", "lead_lag", "lead", "lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
+        ("Classical SISO", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
         ("MPC", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
         ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt"]),
         ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator", "discretize_process_noise"]),
-        ("Attitude and navigation", ["complementary", "madgwick", "mahony", "eskf_imu", "eskf_marg", "ins_eskf"]),
+        ("Attitude and navigation", ["complementary", "mahony", "madgwick", "eskf_imu", "eskf_marg", "ins_eskf"]),
         ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
-        ("Biquads and cascades", ["lowpass_2nd", "lowpass", "highpass_2nd", "highpass", "bandpass", "notch", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
+        ("Biquads and cascades", ["lowpass_2nd", "highpass_2nd", "notch", "bandpass", "lowpass", "highpass", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
         ("FIR and averages", ["fir"]),
         ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
-        ("Identification and adaptation", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test", "frequency_response_estimator", "fit_fopdt", "fit_friction", "state_variable_filter", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
+        ("Identification and adaptation", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "first_order_plant_estimator", "parameter_drift_monitor", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
         ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
@@ -241,13 +241,13 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("State feedback (MIMO)", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
         ("MPC", ["MPC", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
         ("Nonlinear", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
-        ("Kalman filters and observers", ["KalmanFilter", "FixedGainObserver", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
-        ("Attitude and navigation", ["ComplementaryFilter", "MadgwickFilter", "MahonyFilter", "ESKFOrientationFilter", "InsNavigator"]),
+        ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
+        ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "InsNavigator"]),
         ("First order", ["FirstOrderSection"]),
         ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
         ("FIR and averages", ["FirFilter", "MovingAverage", "MedianFilter", "Delay", "NlmsFilter"]),
-        ("PLLs and tones", ["PLL", "ThreePhasePLL", "SinglePhasePLL", "DSOGIPLL", "SOGIFLL", "SOGI", "MSTOGI", "Goertzel", "HarmonicAnalyzer"]),
-        ("Identification and adaptation", ["RLS", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate", "RelayAutotuner", "FrequencyResponseEstimator", "StateVariableFilter"]),
+        ("PLLs and tones", ["PLL", "ThreePhasePLL", "DSOGIPLL", "SinglePhasePLL", "SOGIFLL", "SOGI", "MSTOGI", "Goertzel", "HarmonicAnalyzer"]),
+        ("Identification and adaptation", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
     "block": [
@@ -315,6 +315,8 @@ TOPIC_ORDER = {
     "Models": ["StateSpace", "TransferFunction", "ZPK", "LTI models", "Discretization", "Realizations and zeros", "Nonlinear models", "LuGre",
                "trim", "linearize", "Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
     "Laws and limits": ["Law", "Bounds", "Concepts: laws and estimators"],
+    "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
+                         "Actuators", "IEC 61131-3 blocks", "Encoder decoding", "Trajectory types"],
 }
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
@@ -1551,7 +1553,7 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
             if (stray := [n for n in order if n not in by_name]) or (left := [n for _, n, _ in top if n not in order]):
                 sys.exit(f"gen_site: TOPIC_ORDER[{cat!r}] in tools/gen_site.py: {'names ' + ', '.join(stray) + ', not at its top level' if stray else 'leaves out ' + ', '.join(left)}")
             top, runtimes = [by_name[n] for n in order], [ln for ln in runtimes if ln[1] not in order]
-        tree.append(Topic(cat, top, [*apart, ("Runtimes", runtimes), ("More functions", more)], list(own.get(cat, {}).items())))
+        tree.append(Topic(cat, top, [("Runtimes", runtimes), *apart, ("More functions", more)], list(own.get(cat, {}).items())))
     return tree
 
 
