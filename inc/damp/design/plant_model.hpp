@@ -37,8 +37,7 @@ namespace damp::design {
 
 namespace detail {
 
-using ::damp::detail::is_state_space_v; // a StateSpace: the plant as it is
-using ::damp::detail::point_finite;     // a point's: every entry finite, a design refuses one that is not with invalid_parameter
+using ::damp::detail::point_finite; // a point's: every entry finite, a design refuses one that is not with invalid_parameter
 
 } // namespace detail
 

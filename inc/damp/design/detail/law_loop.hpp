@@ -55,10 +55,10 @@ struct InnerLaw<R> {
 };
 
 /**
- * @brief The plant at the inner law's period @p Ts, its delays in it: sampled where it is
- *        continuous, as given where it is discrete
+ * @brief The plant at the inner law's period @p Ts, its delays and the filter on its reading in it:
+ *        sampled where it is continuous, as given where it is discrete
  * @return its SampledModel, whose status is invalid_sample_time where @p Ts is not finite and
- *         positive or a discrete plant has another period, else sampled_model's
+ *         positive or a discrete plant has another period, else filtered_model's
  */
 template<typename P, typename T, typename... Opts>
 [[nodiscard]] constexpr auto plant_at_inner_period(const P& plant, T Ts, const Opts&... opts) {
@@ -68,11 +68,11 @@ template<typename P, typename T, typename... Opts>
     const bool                                   discrete = given.Ts != T{0};
     const StateSpace<plant_states<P>, NU, NY, T> quiet{.A = given.A, .B = given.B, .C = given.C, .D = given.D, .Ts = given.Ts};
     if (!damp::finite_positive(Ts) || !damp::isfinite(given.Ts) || (discrete && !(damp::abs(given.Ts - Ts) <= T{8} * eps<T>() * Ts))) {
-        decltype(sampled_model(quiet, Ts, Domain::plant, delays_of(opts...))) out{};
+        decltype(filtered_model(quiet, Ts, Domain::plant, delays_of(opts...), filter_of(opts...))) out{};
         out.status = DesignStatus::invalid_sample_time;
         return out;
     }
-    return sampled_model(quiet, Ts, discrete ? Domain::plant : Domain::sampled, delays_of(opts...));
+    return filtered_model(quiet, Ts, discrete ? Domain::plant : Domain::sampled, delays_of(opts...), filter_of(opts...));
 }
 
 } // namespace damp::design::detail

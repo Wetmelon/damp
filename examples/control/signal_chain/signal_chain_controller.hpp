@@ -34,20 +34,20 @@ inline constexpr double kFullScale = 10.0; // [bar]
 inline constexpr design::FOPDT kPressure{.K = 0.1, .L = 0.02, .tau = 0.5}; // [bar per %], [s], [s]
 inline constexpr double        kOverlap = 10.0;                            // [%] the valve passes nothing within ± this much of center
 
-/// The low-pass on the pressure. Its cutoff is written once: the filter and the PI both read it
+/// The low-pass on the pressure. Its cutoff is written once: the PI's design reads this result too
 inline constexpr double kCutoff = 5.0; // [Hz]
 inline constexpr auto   kSmooth = design::lowpass<1>({.cutoff = kCutoff}, kTs);
 
 /**
  * @brief SIMC's PI on the pressure as the law reads it, behind the low-pass
  *
- * The filter's lag, 1/(2π·fc), is far shorter than τ and adds to the model's dead time, and the
- * InputDelay is the hold's half period. The law clamps and slews its own command, so its integral
+ * The MeasurementFilter puts the low-pass in the loop, its lag, about 1/(2π·fc), in the model's dead
+ * time, and the InputDelay is the hold's half period. The law clamps and slews its own command, so its integral
  * holds against both limits. The clamp leaves the valve room for the overlap the tick adds.
  */
 inline constexpr auto kPressurePi = design::pid(
-    design::FOPDT{.K = kPressure.K, .L = kPressure.L + (1.0 / (2.0 * numbers::pi_v<double> * kCutoff)), .tau = kPressure.tau}, kTs, design::SIMC{.tau_c = 0.15},
-    design::InputDelay{0.5 * kTs}, design::ActuatorLimits{.lower = {-(100.0 - kOverlap)}, .upper = {100.0 - kOverlap}},
+    kPressure, kTs, design::SIMC{.tau_c = 0.15}, design::MeasurementFilter{kSmooth}, design::InputDelay{0.5 * kTs},
+    design::ActuatorLimits{.lower = {-(100.0 - kOverlap)}, .upper = {100.0 - kOverlap}},
     design::ActuatorRateLimits{.lower = {-400.0}, .upper = {400.0}}
 );
 

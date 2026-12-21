@@ -166,6 +166,7 @@ What the gain does not depend on is an option, not part of the cost.
   - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
   - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
   - `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` carry the delays.
+  - `MeasurementFilter{kLpf}` carries the filter on a PID's reading, by its own design result, so that its cutoff is written once.
 
 ### The reference and the target
 

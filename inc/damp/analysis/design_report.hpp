@@ -289,7 +289,7 @@ void gains(std::ostream& os, const std::string& indent, const R& r) {
 
 // ---- the loop -----------------------------------------------------------------------------
 
-/** @brief Calls @p f with the options of @p opts that are not of the kind Require: the delays, which the plant and the margins take. */
+/** @brief Calls @p f with the options of @p opts that are not of the kind Require: the delays and the filter on the reading, which the plant and the margins take. */
 template<typename F, typename... Opts>
 decltype(auto) with_delays(const F& f, const Opts&... opts) {
     auto kept = std::tuple_cat([](const auto& o) {
@@ -328,20 +328,13 @@ template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
     if (mat::all_of(readings.F, [](T v) { return v == T{0}; })) {
         return sorted_eigenvalues(closed_on<NR>(sys.A, sys.B, readings.S, law).A);
     }
-    Matrix<NX + NU, NX + NU, T> A{};
-    Matrix<NX + NU, NU, T>      B{};
-    Matrix<NZ, NX + NU, T>      S{};
-    mat::block<NX, NX>(A, 0, 0) = sys.A;
-    mat::block<NX, NU>(B, 0, 0) = sys.B;
-    mat::block<NU, NU>(B, NX, 0) = Matrix<NU, NU, T>::identity();
-    mat::block<NZ, NX>(S, 0, 0) = readings.S;
-    mat::block<NZ, NU>(S, 0, NX) = readings.F;
-    return sorted_eigenvalues(closed_on<NR>(A, B, S, law).A);
+    const auto held = design::detail::held_command_model(StateSpace<NX, NU, NZ, T>{.A = sys.A, .B = sys.B, .C = readings.S, .D = readings.F, .Ts = sys.Ts});
+    return sorted_eigenvalues(closed_on<NR>(held.A, held.B, held.C, law).A);
 }
 
 /**
- * @brief The closed loop's eigenvalues: the plant @p plant at the law's period, its delays among
- *        @p delays, closed with the law's tick (`res.to_state_space()`). Empty where the plant
+ * @brief The closed loop's eigenvalues: the plant @p plant at the law's period, its delays and
+ *        the filter on its reading among @p delays, closed with the law's tick (`res.to_state_space()`). Empty where the plant
  *        cannot be sampled at the law's period.
  */
 template<typename R, typename P, typename... Opts>
@@ -589,7 +582,7 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
  * @param name The law's name in the product, the report's heading
  * @param res  The design's result
  * @param rest Optional: the plant the law was designed on, then design::Require and the design's
- *             InputDelay and OutputDelay
+ *             InputDelay, OutputDelay, and MeasurementFilter
  * @return Whether every check passed.
  *
  * @note Compare with MATLAB®'s Simulink Report Generator, which writes a model's parameters to a

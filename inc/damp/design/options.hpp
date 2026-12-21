@@ -71,6 +71,7 @@ struct ObserverPoles {};         ///< ObserverPoles or ObserverJordanPoles: a po
 struct ObserverGain {};          ///< ObserverGain: a filter's gain, given
 struct InputDelay {};            ///< InputDelay: input transport delay
 struct OutputDelay {};           ///< OutputDelay: measurement transport delay
+struct MeasurementFilter {};     ///< MeasurementFilter: the filter on the reading, part of the loop
 struct Handover {};              ///< Handover: the fade of a law's command after track()
 struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
@@ -616,6 +617,12 @@ consteval bool refuse_known_option() {
             option_of_kinds<Given, Kinds...>,
             "OutputDelay is carried by a filter: an option of design::observer, kalman, mhe and close_loop, and of design::state_feedback and mpc with a "
             "filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::MeasurementFilter>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "MeasurementFilter puts the filter on the reading in the loop a PID is tuned on: an option of design::pid and loop_margins, not of this design. A design "
+            "on a StateSpace takes a continuous filter in its plant, series(plant, filter) (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::OutputLimits> || damp::is_same_v<K, kind::Terminal>) {
         static_assert(

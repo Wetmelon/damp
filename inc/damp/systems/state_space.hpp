@@ -994,6 +994,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
 namespace design::detail {
 using ::damp::detail::finite_model;
+using ::damp::detail::is_state_space_v;
+using ::damp::detail::same_sample_time;
 } // namespace design::detail
 
 } // namespace damp

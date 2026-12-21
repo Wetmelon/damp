@@ -132,7 +132,7 @@ inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::Obser
 // SISO laws
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover, kind::Require>);
+static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::MeasurementFilter, kind::OperatingPoint, kind::Handover, kind::Require>);
 static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics, kind::Handover>);
 static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay, kind::Require>); // lead, lag, lead_lag: an InputDelay on a continuous plant, a Require on a plant
 static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>);                                                                        // repetitive: its robustness filter; an add-on, clamped with its law
@@ -242,7 +242,7 @@ static_assert(takes_exactly<
               kind::InnerTicks,
               kind::InputDelay,
               kind::OutputDelay>);
-static_assert(takes_exactly<detail::loop_margins_options, kind::InputDelay, kind::OutputDelay>); // the delays the law's design took
+static_assert(takes_exactly<detail::loop_margins_options, kind::InputDelay, kind::OutputDelay, kind::MeasurementFilter>); // the delays the law's design took, and its filter on the reading
 
 // ---------------------------------------------------------------------------------------------
 // Model inverses

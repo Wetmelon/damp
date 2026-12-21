@@ -105,6 +105,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `MeasuredDisturbance` |  |  |  |  |  |  | ✓ |  |  |
 | `InputDelay` | ✓ |  | ✓ |  |  |  | ✓ |  |  |
 | `OutputDelay` |  |  |  |  |  |  | ✓ |  |  |
+| `MeasurementFilter` | ✓ |  |  |  |  |  |  |  |  |
 | `Handover` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
@@ -117,7 +118,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 <!-- /option-matrix -->
 
 - `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too, and its `Require` its own, checked on the loop it runs and not forwarded to the primary.
-- `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it.
+- `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it. Its `MeasurementFilter` is the filter on the reading, in the same loop.
 
 ### LQ and MPC
 
@@ -178,6 +179,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | --- | --- |
 | `InputDelay` | ✓ |
 | `OutputDelay` | ✓ |
+| `MeasurementFilter` | ✓ |
 <!-- /option-matrix -->
 
 - `loop_margins(plant, res, opts...)` takes no `Ts`: the period is the law's. Give it the delays the law's design took; a law on the measured state that misses an `InputDelay` does not compile.

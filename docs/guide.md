@@ -91,6 +91,14 @@ A delay is an option of a design on the continuous plant with `Ts`, not a parame
 - `OutputDelay<N, ColVec<NY>>{{θ₁, θ₂}}` gives each output its own delay. One design can take both an `InputDelay` and an `OutputDelay`.
 - `discretize(sys, Ts, design::InputDelay{θu}, design::OutputDelay{θy})` gives a discrete model with both built in, to design on as on any plant.
 
+**A filter on the reading (`MeasurementFilter`):**
+
+- A filter ahead of a law is part of its loop: a first-order low-pass at `fc` takes `atan(ωc/(2π·fc))` of phase at the crossover `ωc`.
+- `design::pid(model, Ts, rule, design::MeasurementFilter{kLpf})` takes the filter's design result, the one its `Law` runs, so the cutoff is written once. The law does not run the filter: `u = pi.step(r, lpf.step(y))`.
+- `SIMC` and `AMIGO` take its low-frequency delay as dead time, and `LoopShape` fits and certifies the loop with the filter in it. A `Require` measures the loop with it, and so does `design::loop_margins(plant, res, design::MeasurementFilter{kLpf})`.
+- It also takes a model, for a filter that is not in the firmware, such as an anti-alias RC: `design::MeasurementFilter{design::lowpass_1st({.cutoff = 1e3})}`, without `Ts`.
+- An estimator's design does not take it. A continuous filter goes in its plant, `series(plant, filter)`, whose states the filter then estimates.
+
 ## An encoder at a fraction of the tick rate
 
 The encoder gives an angle `θ`, and the law needs the speed `ω` and perhaps a load `d`. A full-order filter on `[θ, ω]` (with an `InputDisturbance`, on `d` too) carries `θ̂ += ω̂·Ts` through each `predict()`, so `θ̂` moves with `ω̂` on every control tick. A reading then corrects `θ̂`, `ω̂`, and `d̂` together through the gain. Call `predict()` every tick, and `update()` only when a reading arrives. Design the gain for the reading interval, `N·Ts`, and run it on the model of the tick:

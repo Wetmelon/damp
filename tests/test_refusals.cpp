@@ -23,6 +23,9 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/design/margins.hpp"
+#include "damp/design/measurement_filter.hpp"
+#include "damp/design/model_result.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/tracked_outputs.hpp"
@@ -30,9 +33,13 @@
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/observer.hpp"
+#include "damp/filters/differentiator.hpp"
+#include "damp/filters/fir.hpp"
+#include "damp/filters/iir_design.hpp"
 #include "damp/law.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/systems/transfer_function.hpp"
 #include "doctest.h"
 
 namespace {
@@ -217,5 +224,41 @@ TEST_SUITE("Refusals") {
         CHECK(detail::ultimate_require_fits<AMIGO, Require>);
         CHECK(detail::ultimate_require_fits<LoopShape<double>>);
         CHECK(!detail::ultimate_require_fits<LoopShape<double>, Require>);
+    }
+
+    TEST_CASE("a MeasurementFilter holds a linear filter of one reading: a design, or its model") {
+        CHECK(detail::filters_reading<LowPassResult<1>>);
+        CHECK(detail::filters_reading<LowPassResult<3, float>>);
+        CHECK(detail::filters_reading<FirstOrderSectionResult<double>>);
+        CHECK(detail::filters_reading<BiquadResult<double>>);
+        CHECK(detail::filters_reading<SecondOrderSectionsResult<2, double>>);
+        CHECK(detail::filters_reading<FirResult<16>>);
+        CHECK(detail::filters_reading<TransferFunctionResult<2, 2>>); // a filter design without Ts
+        CHECK(detail::filters_reading<damp::TransferFunction<1, 2>>);
+        CHECK(detail::filters_reading<damp::StateSpace<2, 1, 1>>);
+        CHECK(!detail::filters_reading<damp::StateSpace<2, 1, 2>>);         // a quadrature generator: two outputs
+        CHECK(!detail::filters_reading<StateSpaceResult<2, 1, 2>>);         // and its design
+        CHECK(!detail::filters_reading<PIDResult<double>>);                 // a law: r and y in
+        CHECK(!detail::filters_reading<ExactDifferentiatorResult<double>>); // not linear
+        CHECK(!detail::filters_reading<double>);                            // a cutoff is no filter
+    }
+
+    TEST_CASE("a MeasurementFilter is in the loop that SIMC, AMIGO, and LoopShape tune on a model without it") {
+        CHECK(detail::tunes_through_filter<SIMC<double>, FOPDT<double>>);
+        CHECK(detail::tunes_through_filter<AMIGO, FOPDT<double>>);
+        CHECK(detail::tunes_through_filter<LoopShape<double>, damp::StateSpace<1, 1, 1>>);
+        CHECK(!detail::tunes_through_filter<AMIGO, Ultimate<double>>); // the relay test ran through it
+        CHECK(!detail::tunes_through_filter<LoopShape<double>, Ultimate<double>>);
+        CHECK(!detail::tunes_through_filter<PolePlacement<double>, damp::StateSpace<1, 1, 1>>);
+        CHECK(!detail::tunes_through_filter<Poles<2, double>, damp::StateSpace<1, 1, 1>>);
+    }
+
+    TEST_CASE("loop_margins takes a MeasurementFilter with a law that reads the plant's one output") {
+        using Filtered = MeasurementFilter<LowPassResult<1>>;
+        using Lqr = decltype(state_feedback(kCart, kTs, LQRCost{.Q = diag(1.0, 1.0), .R = 1.0}));
+        CHECK(detail::filter_on_reading<PIDResult<double>, 1, Filtered>);
+        CHECK(!detail::filter_on_reading<PIDResult<double>, 2, Filtered>);
+        CHECK(!detail::filter_on_reading<Lqr, 1, Filtered>); // it reads the state
+        CHECK(detail::filter_on_reading<Lqr, 1>);
     }
 }

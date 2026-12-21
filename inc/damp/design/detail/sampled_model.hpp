@@ -9,14 +9,16 @@
 /**
  * @file sampled_model.hpp
  * @brief The discrete model a design is on: its time domain (Domain), the plant's check
- *        (plant_status), the delay traits and checks, and sampled_model, which samples a
- *        continuous plant with its delays
+ *        (plant_status), the delay traits and checks, sampled_model, which samples a
+ *        continuous plant with its delays, and filtered_model, which reads it through a filter
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/measurement_filter.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -196,6 +198,109 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     }
     out.law = *d;
     return out;
+}
+
+/**
+ * @brief The discrete plant @p sys with its last command held in NU more states, so that a reading
+ *        taken before the tick's command is its C alone: y(k) = C x(k) + D u(k−1)
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr StateSpace<NX + NU, NU, NY, T> held_command_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    StateSpace<NX + NU, NU, NY, T> out{.Ts = sys.Ts};
+    mat::block<NX, NX>(out.A, 0, 0) = sys.A;
+    mat::block<NX, NU>(out.B, 0, 0) = sys.B;
+    mat::block<NU, NU>(out.B, NX, 0) = Matrix<NU, NU, T>::identity();
+    mat::block<NY, NX>(out.C, 0, 0) = sys.C;
+    mat::block<NY, NU>(out.C, 0, NX) = sys.D;
+    return out;
+}
+
+/** @brief No filter on the reading: a design's loop reads the plant (filtered_model). */
+struct NoFilter {};
+
+/** @brief What a plant's reading takes of the command, for filtered_model. */
+enum class Feedthrough : uint8_t {
+    held, ///< Perhaps something: the last command is held in a state, which D reads
+    none, ///< Nothing by the model's form (an FOPDT's lag), and no state for it
+};
+
+/** @brief The filter among a design's options, or NoFilter. */
+template<typename... Opts>
+[[nodiscard]] constexpr auto filter_of(const Opts&... opts) {
+    return option<kind::MeasurementFilter>(NoFilter{}, opts...);
+}
+
+/**
+ * @brief Whether a loop at @p Ts takes the filter @p model
+ * @return its own design's status where that failed; invalid_parameter for an entry that is not
+ *         finite; invalid_sample_time for a discrete one at another period; else ok
+ */
+template<typename Sys, typename T>
+[[nodiscard]] constexpr DesignStatus filter_status(const ReadingFilter<Sys>& model, T Ts) {
+    if (model.status != DesignStatus::ok) {
+        return model.status;
+    }
+    if (!finite_model(model.sys)) {
+        return DesignStatus::invalid_parameter;
+    }
+    const auto own = model.sys.Ts;
+    using S = damp::remove_cvref_t<decltype(own)>;
+    if (damp::isfinite(own) && own == S{0}) { // finite first: under -ffast-math, x86 reads NaN == 0 as true
+        return DesignStatus::ok;
+    }
+    const bool same = same_sample_time(static_cast<T>(own), Ts) || same_sample_time(own, static_cast<S>(Ts)); // in the coarser scalar of the two
+    return same ? DesignStatus::ok : DesignStatus::invalid_sample_time;
+}
+
+/**
+ * @brief The discrete model a law reads through @p filter (NoFilter: sampled_model's as it is): a
+ *        continuous filter sampled with the plant, a discrete one after the sampled plant, whose
+ *        reading is of the command before (held_command_model)
+ *
+ * The states are the plant's, the delay's, the last command, and the filter's, in an order that
+ * depends on the filter's time domain, and the noise channels are left out: a model to certify a
+ * loop on, not to estimate with.
+ * @tparam Through Whether the plant's reading may take the command, whose state is then in the model
+ * @return status filter_status's, invalid_sample_time for a continuous filter on a discrete plant,
+ *         else sampled_model's
+ */
+template<Feedthrough Through = Feedthrough::held, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename Filter>
+[[nodiscard]] constexpr auto
+filtered_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, Domain domain, const Delay& delay, const Filter& filter) {
+    if constexpr (damp::is_same_v<Filter, NoFilter>) {
+        return sampled_model(sys, Ts, domain, delay);
+    } else {
+        const auto       model = reading_filter(filter.filter);
+        const auto       lag = damp::as<T>(model.sys);
+        constexpr size_t NF = reading_filter_states<damp::remove_cvref_t<decltype(model)>>;
+        using Out = SampledModel<NX + delay_states<Delay, NU, NY> + ((Through == Feedthrough::held) ? NU : 0) + NF, NU, NY, T, 0, 0>;
+        const StateSpace<NF, NY, NY, T> F{.A = lag.A, .B = lag.B, .C = lag.C, .D = lag.D, .Ts = (lag.Ts == T{0}) ? T{0} : Ts};
+        const StateSpace<NX, NU, NY, T> quiet{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts};
+        if (const DesignStatus st = filter_status(model, Ts); st != DesignStatus::ok) {
+            return Out{.status = st};
+        }
+        const auto at_reading = [](const auto& sampled) {
+            if constexpr (Through == Feedthrough::held) {
+                return held_command_model(sampled);
+            } else {
+                return sampled;
+            }
+        };
+        if (F.Ts != T{0}) {
+            const auto sampled = sampled_model(quiet, Ts, domain, delay);
+            if (sampled.status != DesignStatus::ok) {
+                return Out{.status = sampled.status};
+            }
+            const auto read = ::damp::series(at_reading(sampled.law), F);
+            return read ? Out{.law = *read} : Out{.status = DesignStatus::invalid_sample_time};
+        }
+        const auto analog = ::damp::series(quiet, F);
+        if (!analog) {
+            return Out{.status = DesignStatus::invalid_sample_time}; // a continuous filter is sampled with its plant
+        }
+        const auto sampled = sampled_model(*analog, Ts, domain, delay);
+        return Out{.law = at_reading(sampled.law), .status = sampled.status};
+    }
 }
 
 } // namespace detail

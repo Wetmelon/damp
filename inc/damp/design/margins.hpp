@@ -22,6 +22,7 @@
 #include "damp/design/detail/law_loop.hpp"
 #include "damp/design/detail/shown_modes.hpp"
 #include "damp/design/fopdt.hpp"
+#include "damp/design/measurement_filter.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
@@ -778,13 +779,13 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
 [[nodiscard]] constexpr LoopMarginsResult<NU, T> margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const StateSpace<NC, NB, NU, T>& law, size_t whole = 0) {
     using Out = LoopMarginsResult<NU, T>;
     using Cplx = damp::complex<T>;
-    constexpr size_t  NR = InnerLaw<R>::references;
-    constexpr size_t  NZ = NB - NR;
-    const auto        readings = loop_readings<R, NZ>(sys);
-    const auto&       S = readings.S;
-    const auto&       F = readings.F;
-    const bool continuous = law.Ts == T{0};
-    const bool fed = !mat::all_of(F, [](T v) { return v == T{0}; });
+    constexpr size_t NR = InnerLaw<R>::references;
+    constexpr size_t NZ = NB - NR;
+    const auto       readings = loop_readings<R, NZ>(sys);
+    const auto&      S = readings.S;
+    const auto&      F = readings.F;
+    const bool       continuous = law.Ts == T{0};
+    const bool       fed = !mat::all_of(F, [](T v) { return v == T{0}; });
 
     const InputLoop<NX, NU, NZ, NC, T> loop{
         .A = damp::as<Cplx>(sys.A),
@@ -817,15 +818,8 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
     } else if (continuous) {
         return refused<Out>(DesignStatus::invalid_parameter);
     } else {
-        Matrix<NX + NU, NX + NU, T> A{};
-        Matrix<NX + NU, NU, T>      B{};
-        Matrix<NZ, NX + NU, T>      Sh{};
-        mat::block<NX, NX>(A, 0, 0) = sys.A;
-        mat::block<NX, NU>(B, 0, 0) = sys.B;
-        mat::block<NU, NU>(B, NX, 0) = Matrix<NU, NU, T>::identity();
-        mat::block<NZ, NX>(Sh, 0, 0) = S;
-        mat::block<NZ, NU>(Sh, 0, NX) = F;
-        stable = holds_what_it_reads<HiddenModes::at_rest, NR>(A, B, Sh, law);
+        const auto held = held_command_model(StateSpace<NX, NU, NZ, T>{.A = sys.A, .B = sys.B, .C = S, .D = F, .Ts = law.Ts});
+        stable = holds_what_it_reads<HiddenModes::at_rest, NR>(held.A, held.B, held.C, law);
     }
     if (!stable) {
         return refused<Out>(DesignStatus::not_stabilizable);
@@ -848,12 +842,12 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
 }
 
 /**
- * @brief The margins of the design @p res on the plant @p sys (a StateSpace), its delays among
- *        @p opts: sampled at the law's period, or as given for a continuous law on a continuous plant
+ * @brief The margins of the design @p res on the plant @p sys (a StateSpace), its delays and the
+ *        filter on its reading among @p opts: sampled at the law's period, or as given for a continuous law on a continuous plant
  *
  * Refused with the design's status where it failed, with invalid_sample_time where the periods do
- * not agree (plant_at_inner_period) or a continuous law is given a discrete plant or a delay, and
- * with margins_of_loop's statuses.
+ * not agree (plant_at_inner_period) or a continuous law is given a discrete plant, a delay, or a filter,
+ * and with margins_of_loop's statuses.
  */
 template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr LoopMarginsResult<NU, T> margins_on_plant(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const R& res, const Opts&... opts) {
@@ -863,8 +857,8 @@ template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
     }
     const auto law = res.to_state_space();
     if (law.Ts == T{0}) {
-        constexpr bool kDelayed = option_count<kind::InputDelay, Opts...> + option_count<kind::OutputDelay, Opts...> > 0;
-        if (kDelayed || sys.Ts != T{0}) {
+        constexpr bool kSampled = option_count<kind::InputDelay, Opts...> + option_count<kind::OutputDelay, Opts...> + option_count<kind::MeasurementFilter, Opts...> > 0;
+        if (kSampled || sys.Ts != T{0}) {
             return refused<Out>(DesignStatus::invalid_sample_time);
         }
         return margins_of_loop<R>(StateSpace<NX, NU, NY, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts}, law);
@@ -944,16 +938,16 @@ template<typename T>
 
 /**
  * @brief The margins of the design @p res on the FOPDT @p model behind the dead time @p dead [s]
- *        (its L and the loop's InputDelay): K/(τs + 1) sampled at the law's period with the
- *        fraction of a period exact (sampled_model's InputDelay), and z^{−d} for the d whole periods
+ *        (its L and the loop's InputDelay), read through @p filter (NoFilter: none): K/(τs + 1) sampled at the law's period with the
+ *        fraction of a period exact (filtered_model's InputDelay), and z^{−d} for the d whole periods
  *
  * The whole periods are no states of the loop, so a long dead time costs no larger matrices:
  * stability is counted by closes_stable. Refused with the design's status where it failed, with
  * invalid_parameter for a model or a dead time out of its domain or a dead time of more than
  * kDeadPeriods periods, and with margins_of_loop's statuses.
  */
-template<typename R, typename T>
-[[nodiscard]] constexpr LoopMarginsResult<1, T> margins_on_fopdt(const FOPDT<T>& model, T dead, const R& res) {
+template<typename R, typename T, typename Filter = NoFilter>
+[[nodiscard]] constexpr LoopMarginsResult<1, T> margins_on_fopdt(const FOPDT<T>& model, T dead, const R& res, const Filter& filter = {}) {
     using Out = LoopMarginsResult<1, T>;
     if (!res.success) {
         return refused<Out>(res.status);
@@ -972,15 +966,19 @@ template<typename R, typename T>
         whole += T{1}; // a few ulps short of a whole period is one
     }
     const T    fraction = damp::min(damp::max(dead - (whole * Ts), T{0}), Ts);
-    const auto sampled = sampled_model(fopdt_lag(model), Ts, Domain::sampled, InputDelay<1, T>{fraction});
+    const auto sampled = filtered_model<Feedthrough::none>(fopdt_lag(model), Ts, Domain::sampled, InputDelay<1, T>{fraction}, filter);
     if (sampled.status != DesignStatus::ok) {
         return refused<Out>(sampled.status);
     }
     return margins_of_loop<R>(sampled.law, law, static_cast<size_t>(whole));
 }
 
-/** @brief The options design::loop_margins takes: the delays its design took. */
-using loop_margins_options = option_set<kind::InputDelay, kind::OutputDelay>;
+/** @brief The options design::loop_margins takes: the delays its design took, and the filter on its reading. */
+using loop_margins_options = option_set<kind::InputDelay, kind::OutputDelay, kind::MeasurementFilter>;
+
+/** @brief Whether the law @p R on a plant of @p NY outputs has a loop for the filter among @p Opts, if any: a filter is on one reading, which the law reads. */
+template<typename R, size_t NY, typename... Opts>
+inline constexpr bool filter_on_reading = option_count<kind::MeasurementFilter, Opts...> == 0 || (NY == 1 && !InnerLaw<R>::reads_state);
 
 /** @brief The compile-time check of design::loop_margins' call: a law's design whose commands are the plant's inputs. */
 template<typename P, typename R, typename... Opts>
@@ -996,9 +994,11 @@ consteval bool check_loop_margins() {
         constexpr bool kInputs = law_shape<R>::NY == plant_inputs<P>;
         constexpr bool kScalar = damp::is_same_v<typename law_shape<R>::T, plant_scalar_t<P>>;
         static_assert(kInputs, "The law commands the plant's inputs: its design and the plant given to loop_margins have the same number of them.");
+        constexpr bool kFilter = filter_on_reading<R, plant_outputs<P>, Opts...>;
         static_assert(kScalar, "The design and the plant given to loop_margins are in the same scalar: convert one, res.as<U>() or the plant's.");
+        static_assert(kFilter, "A MeasurementFilter is on one reading, which the law reads: loop_margins takes it with a law on the output of a plant with one, not a law on the state.");
         loop_margins_options::check<Opts...>();
-        return kInputs && kScalar;
+        return kInputs && kScalar && kFilter;
     }
 }
 
@@ -1048,9 +1048,10 @@ consteval bool check_fopdt_margins() {
  *        sensitivity Ms, the balanced disk margin, and the bandwidth, at each plant input.
  *
  * The loop is the one the firmware runs: the plant sampled at the law's period with the design's
- * delays (the same InputDelay and OutputDelay among @p opts), closed with the law's tick
- * (`res.to_state_space()`), every limit inactive, and broken at the plant's inputs. A law on a
- * continuous plant designed without a period (a continuous LQ gain) closes on the continuous plant.
+ * delays and the filter on its reading (the same InputDelay, OutputDelay, and MeasurementFilter
+ * among @p opts), closed with the law's tick (`res.to_state_space()`), every limit inactive, and
+ * broken at the plant's inputs. A law on a continuous plant designed without a period (a continuous
+ * LQ gain) closes on the continuous plant.
  * Give the plant the law was designed on for its own margins, or another, a plant with a changed
  * parameter, to see how the margins move with it: the result says whether the loop is still stable.
  *
@@ -1093,12 +1094,12 @@ consteval bool check_fopdt_margins() {
  *
  * @param plant The plant the law closes on, a `StateSpace` or a linearization, continuous or at the law's period.
  * @param res   The law's design, any linear law's result: design::pid, pr, lead_lag, adrc, smith_predictor, state_feedback, or mpc's (its unconstrained law).
- * @param opts  Trailing options, in any order, at most one of each kind: the design's InputDelay and OutputDelay.
+ * @param opts  Trailing options, in any order, at most one of each kind: the design's InputDelay, OutputDelay, and MeasurementFilter.
  * @return The margins at each plant input and the worst of them (@ref LoopMarginsResult).
  *
  * @par Errors
  * - The design's own status, where it failed.
- * - `invalid_sample_time`: the plant is discrete at another period than the law's, or a continuous law is given a discrete plant or a delay.
+ * - `invalid_sample_time`: the plant is discrete at another period than the law's, or a continuous law is given a discrete plant, a delay, or a filter. Also a `MeasurementFilter` at another period, or a continuous one on a discrete plant.
  * - `not_stabilizable`: the law does not hold the plant: the closed loop has a pole outside the stability boundary.
  * - `invalid_parameter`: a continuous law reads an output with a feedthrough, an algebraic loop.
  *
@@ -1152,7 +1153,7 @@ template<PlantModel P, typename R, typename... Opts>
  *
  * @param model The FOPDT the law closes on, a step test's fit: its K, its L, and its τ.
  * @param res   The law's design, a SISO law that reads the plant's output: design::pid, pr, lead_lag, adrc, or smith_predictor's.
- * @param opts  Trailing options, in any order, at most one of each kind: an InputDelay or an OutputDelay the loop adds to L.
+ * @param opts  Trailing options, in any order, at most one of each kind: an InputDelay or an OutputDelay the loop adds to L, and the MeasurementFilter it reads through.
  * @return The margins of the loop (@ref LoopMarginsResult).
  *
  * @par Errors
@@ -1176,7 +1177,7 @@ template<typename T, typename R, typename... Opts>
         return LoopMarginsResult<1, T>{}; // the message says why: nothing further
     } else {
         const auto delayed = detail::delay_seconds<T>(opts...);
-        return delayed ? detail::margins_on_fopdt(model, model.L + *delayed, res) : detail::refused<LoopMarginsResult<1, T>>(DesignStatus::invalid_parameter);
+        return delayed ? detail::margins_on_fopdt(model, model.L + *delayed, res, detail::filter_of(opts...)) : detail::refused<LoopMarginsResult<1, T>>(DesignStatus::invalid_parameter);
     }
 }
 
