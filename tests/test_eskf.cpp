@@ -19,6 +19,7 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
@@ -421,14 +422,15 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
 
         by_fn.predict([&](T) { return F; }, dt);
         by_f.predict(F, dt);
-        CHECK(by_f.error_state() == by_fn.error_state());
-        CHECK(by_f.covariance() == by_fn.covariance());
+        // two inlined copies of one formula: to a few ulps, as fused multiply-adds and fast-math round them
+        CHECK(damp::test::within_ulps(by_f.error_state(), by_fn.error_state()));
+        CHECK(damp::test::within_ulps(by_f.covariance(), by_fn.covariance()));
         CHECK(by_f.last_status() == UpdateStatus::ok);
 
         by_fn_g.predict([&](T) { return ErrorStateJacobian<T, 3>{.F = F, .G = G}; }, dt);
         by_fg.predict({.F = F, .G = G}, dt);
-        CHECK(by_fg.error_state() == by_fn_g.error_state());
-        CHECK(by_fg.covariance() == by_fn_g.covariance());
+        CHECK(damp::test::within_ulps(by_fg.error_state(), by_fn_g.error_state()));
+        CHECK(damp::test::within_ulps(by_fg.covariance(), by_fn_g.covariance()));
 
         const ColVec<3, T>    held_x = by_f.error_state();
         const Matrix<3, 3, T> held_P = by_f.covariance();

@@ -113,7 +113,11 @@ void check_hand(Law& law, const Matrix<1, 5, T>& K) {
         bool    outer = false;
         const T expected = hand_command<T>(K, xt, xi, static_cast<T>(kLean), static_cast<T>(kShare), inner, outer);
         const T u = law.control(ColVec<1, T>{T{0}});
-        CHECK(within_ulps(u, expected, T{64}, T{1}));
+        T terms = damp::abs(K(0, 4) * xi); // the command is what is left of K·[x; ξ]: held to its terms' rounding
+        for (size_t i = 0; i < 4; ++i) {
+            terms += damp::abs(K(0, i) * xt(i));
+        }
+        CHECK(within_ulps(u, expected, T{64}, T{1} + terms));
         inner_bound += inner ? 1 : 0;
         outer_bound += outer ? 1 : 0;
         law.predict();

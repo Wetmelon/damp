@@ -594,8 +594,8 @@ void check_start_and_reset(E& e) {
     } else {
         CHECK(e.last_status() == UpdateStatus::refused);
     }
-    CHECK(estimate_of<T>(e) == x);
-    CHECK(disturbance_of<T>(e) == d);
+    CHECK(damp::test::within_ulps(estimate_of<T>(e), x)); // read out again: the point added by a second inlined copy
+    CHECK(damp::test::within_ulps(disturbance_of<T>(e), d));
     CHECK(e.valid());
 }
 
