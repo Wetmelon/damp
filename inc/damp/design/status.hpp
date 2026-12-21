@@ -107,6 +107,12 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
      *        say which).
      */
     margins_not_met,
+    /**
+     * @brief The designs of a schedule (design::schedule) differ in more than their gains: their
+     *        sample period, their limits, their operating point, or the outputs their integrators
+     *        read. ScheduleResult::failed_point names the first that differs from point 0.
+     */
+    not_schedulable,
 };
 
 } // namespace design
@@ -277,6 +283,11 @@ inline void margins_not_met() noexcept {
     refuse_failed_design();
 }
 
+/** @brief Refused: the designs of a schedule differ in more than their gains (sample period, limits, operating point, or integrated outputs). */
+inline void not_schedulable() noexcept {
+    refuse_failed_design();
+}
+
 } // namespace design_refused
 
 /**
@@ -325,6 +336,9 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
             return;
         case design::DesignStatus::margins_not_met:
             design_refused::margins_not_met();
+            return;
+        case design::DesignStatus::not_schedulable:
+            design_refused::not_schedulable();
             return;
         case design::DesignStatus::ok:
         default:

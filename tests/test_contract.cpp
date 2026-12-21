@@ -50,6 +50,7 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
@@ -99,6 +100,13 @@ using PI = PIController<float>;
 using CascadePI = Cascade<PI, PI, float>;
 using SwitchedPI = SwitchedController<PI, PI, PI, float>;
 
+/** @brief A table of PIs over one scheduling variable (design::schedule) and its spellings. */
+struct kScheduledPi {
+    static constexpr auto table = design::schedule({0.0, 1.0}, [](double p) { return design::pid(design::Parallel{.Kp = 1.0 + p, .Ki = 2.0}, 0.01); });
+    using Law = damp::Law<table, float>;               ///< The table in flash
+    using Dense = damp::Law<table, float>::Dense;      ///< The table in RAM
+};
+
 /** @brief A cascade's handover: track(u, r, y_outer, y_inner), as its step takes both readings. */
 template<typename C, typename T>
 concept CascadeTracking = requires(C c, T u, T r, T y_outer, T y_inner) { c.track(u, r, y_outer, y_inner); };
@@ -139,6 +147,7 @@ static_assert(SisoLaw<ADRCController<2, float>, float>);
 static_assert(SisoLaw<SmithPredictor<16, float>, float>);
 static_assert(SisoLaw<SmithPredictor<16, float, SMCController<float>>, float>);
 static_assert(SisoLaw<SwitchedPI, float>);
+static_assert(SisoLaw<kScheduledPi::Law, float> && SisoLaw<kScheduledPi::Dense, float>); // a table of PIs (design::schedule, #93)
 
 // Each holds a move limit beside its actuator limit (#193), as the LQ laws and MPC do.
 static_assert(HoldsMoveLimit<PIDController<float>, float> && HoldsMoveLimit<PController<float>, float> && HoldsMoveLimit<PRController<double, 3>, double>);
